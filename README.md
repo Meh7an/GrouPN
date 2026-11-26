@@ -9,11 +9,12 @@ WireGuard, carried by wgframe framing through sing-box VLESS + REALITY. It repla
 | Path | What |
 |------|------|
 | `shared/` | Types and constants every crate shares |
+| `wgframe/` | WireGuard's UDP as one framed TCP stream: a library and a drop-in for the Go tool |
 | `proto/` | The app <-> agent protobuf contract |
 | `apps/` | The native Windows, macOS and Linux apps |
 | `design/` | The UI design |
 
-More crates (`core`, `wgframe`, `agent`, `server`, `ctl`) join the workspace as they are built.
+More crates (`core`, `agent`, `server`, `ctl`) join the workspace as they are built.
 
 ## Development
 
@@ -29,3 +30,19 @@ cargo test --workspace --locked
 ```
 
 CI runs the same checks on Windows, Linux and macOS.
+
+## wgframe
+
+The hub's binary is static (musl) and cross-links from any host with rust-lld:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --release -p wgframe --target x86_64-unknown-linux-musl
+```
+
+The interop tests run against the Go wgframe and are ignored by default. Two of them idle past
+the Go server's 5-minute timeout.
+
+```sh
+WGFRAME_GO_BIN=/path/to/go/wgframe cargo test -p wgframe --test relay -- --ignored
+```

@@ -2,3 +2,8 @@
 # with lld by default since Rust 1.90, and the macOS system linker is already fast.
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"
+
+# The hub's static wgframe cross-links from any host: the musl target ships its own C runtime,
+# so rust-lld needs no Linux toolchain.
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
