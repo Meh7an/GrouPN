@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["shared", "wgframe"]
+members = ["shared", "spikes/ipc", "wgframe"]
 
 # Release binaries are deployed (wgframe on the hub and the nodes): one codegen unit and LTO for
 # speed, stripped like the Go build's `-s -w`.

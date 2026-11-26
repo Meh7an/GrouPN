@@ -1,5 +1,7 @@
 # Build output
 /target/
+/spikes/ipc/client-cs/bin/
+/spikes/ipc/client-cs/obj/
 
 # Server state and generator output: private keys, VLESS UUIDs, REALITY keys and short_ids.
 state.json

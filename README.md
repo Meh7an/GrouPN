@@ -13,6 +13,7 @@ WireGuard, carried by wgframe framing through sing-box VLESS + REALITY. It repla
 | `proto/` | The app <-> agent protobuf contract |
 | `apps/` | The native Windows, macOS and Linux apps |
 | `design/` | The UI design |
+| `spikes/` | Throwaway risk spikes; M3.1 replaces `spikes/ipc` (M0.3) with the agent's IPC |
 
 More crates (`core`, `agent`, `server`, `ctl`) join the workspace as they are built.
 
@@ -45,4 +46,24 @@ the Go server's 5-minute timeout.
 
 ```sh
 WGFRAME_GO_BIN=/path/to/go/wgframe cargo test -p wgframe --test relay -- --ignored
+```
+
+## IPC spike
+
+`spikes/ipc` serves gRPC on a Windows named pipe and a Linux Unix socket. Its Windows tests
+cover the pipe DACL with restricted tokens, so they need no second account. A C# client
+(.NET 10) holds a stream for a set time:
+
+```sh
+cargo run -p ipc-spike -- serve groupn-spike
+dotnet run --project spikes/ipc/client-cs -- groupn-spike 600
+```
+
+The cross-user socket test needs root and util-linux `setpriv`, so it is ignored by default.
+Build it for musl and run it in a Linux VM or WSL as root, with `IPC_SPIKE_BIN` pointing at
+the Linux `ipc-spike` binary:
+
+```sh
+cargo test -p ipc-spike --no-run --target x86_64-unknown-linux-musl
+sudo IPC_SPIKE_BIN=target/x86_64-unknown-linux-musl/debug/ipc-spike <uds test binary> --include-ignored
 ```

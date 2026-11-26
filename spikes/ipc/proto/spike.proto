@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package groupn.spike.v1;
+
+option csharp_namespace = "GrouPN.Spike.V1";
+
+// The M0.3 spike contract: one server stream and one unary call over the local transports.
+service Spike {
+  // Streams one tick per interval until the client cancels.
+  rpc Watch(WatchRequest) returns (stream Tick);
+  // Returns the caller's identity as the server saw it when the connection was accepted.
+  rpc WhoAmI(WhoAmIRequest) returns (Caller);
+}
+
+message WatchRequest {
+  uint32 interval_ms = 1;
+}
+
+message Tick {
+  uint64 seq = 1;
+  int64 unix_ms = 2;
+}
+
+message WhoAmIRequest {}
+
+message Caller {
+  // A SID string on Windows, a uid on Unix.
+  string user = 1;
+  uint32 pid = 2;
+  // An elevated administrator on Windows, uid 0 on Unix.
+  bool admin = 3;
+  // The logon session on Windows; the gid and supplementary groups on Unix.
+  string detail = 4;
+}
