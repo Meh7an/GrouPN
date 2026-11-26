@@ -1,0 +1,7 @@
+# Pinned so a new stable release cannot turn `clippy -D warnings` red without a code change.
+# Formatting uses a dated nightly instead (FMT_TOOLCHAIN in .github/workflows/ci.yml), because
+# rustfmt.toml relies on options that are still nightly-only.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

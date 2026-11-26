@@ -1,0 +1,34 @@
+# Build output
+/target/
+
+# Server state and generator output: private keys, VLESS UUIDs, REALITY keys and short_ids.
+state.json
+out/
+*.db
+*.sqlite
+*.sqlite3
+
+# Client bundles and the configs inside them
+bundles/
+*.conf
+sing-box*.json
+
+# Keys and certificates
+*.key
+*.pem
+*.crt
+*.cer
+*.csr
+*.p12
+*.pfx
+privatekey
+id_ed25519*
+id_ecdsa*
+id_rsa*
+!*.pub
+
+# Local environment and tool settings
+.env
+.env.*
+.claude/settings.local.json
+.DS_Store

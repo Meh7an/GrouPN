@@ -1,0 +1,4 @@
+# Only the Windows MSVC default linker (link.exe) is slow enough to replace: x86_64 Linux links
+# with lld by default since Rust 1.90, and the macOS system linker is already fast.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
