@@ -93,3 +93,25 @@ sudo installer -pkg target/groupn-spike-pkg/GrouPNSpike.pkg -target /
 sh spikes/macos/front-test.sh spikes/macos/.build/out/Products/Debug/spike-watch 10 open
 sudo sh spikes/macos/pkg/uninstall.sh
 ```
+
+## Tray spikes
+
+`spikes/tray-windows` is a WinUI 3 app (Windows App SDK 2.7, .NET 10, H.NotifyIcon.WinUI) with
+a tray icon, its menu, a popup at the icon and a main window. It builds packaged by default, or
+unpackaged and self-contained with `-p:SpikeUnpackaged=true`. Packaged `dotnet run` needs
+Developer Mode.
+
+```sh
+dotnet build spikes/tray-windows -p:Platform=x64 -p:SpikeUnpackaged=true
+WINAPP_CLI_TELEMETRY_OPTOUT=1 dotnet run --project spikes/tray-windows -p:Platform=x64 \
+    -p:WinAppRunDevTools=off
+```
+
+`spikes/tray-linux` (crate `tray-spike`) is a ksni tray plus a GTK 4 / libadwaita window. It
+needs `libgtk-4-dev` and `libadwaita-1-dev` and does nothing on other OSes. To run it from the
+app grid, copy the binary to `~/.local/bin` and `groupn.spike.Tray.desktop` to
+`~/.local/share/applications` with an absolute `Exec` path.
+
+```sh
+cargo build -p tray-spike
+```

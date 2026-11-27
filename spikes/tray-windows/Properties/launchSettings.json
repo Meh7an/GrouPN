@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "TraySpike (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "TraySpike (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

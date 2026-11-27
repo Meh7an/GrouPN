@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="TraySpike.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel
+            MaxWidth="560"
+            Padding="24"
+            HorizontalAlignment="Left"
+            Spacing="16">
+            <TextBlock x:Name="StatusText" Style="{StaticResource TitleTextBlockStyle}" />
+
+            <StackPanel Orientation="Horizontal" Spacing="16">
+                <Button
+                    x:Name="ConnectButton"
+                    VerticalAlignment="Bottom"
+                    Click="OnConnectClick"
+                    Style="{StaticResource AccentButtonStyle}" />
+                <ToggleSwitch
+                    x:Name="AutoFlipSwitch"
+                    Header="Simulate state changes"
+                    Toggled="OnAutoFlipToggled" />
+            </StackPanel>
+
+            <ComboBox
+                x:Name="MenuModeBox"
+                Header="Tray context menu mode"
+                SelectionChanged="OnMenuModeChanged" />
+
+            <Button Click="OnNotifyClick" Content="Show a tray notification" />
+
+            <TextBlock x:Name="FrontingText" TextWrapping="Wrap" />
+
+            <TextBlock
+                x:Name="EnvironmentText"
+                IsTextSelectionEnabled="True"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                TextWrapping="Wrap" />
+
+            <Button Click="OnQuitClick" Content="Quit" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

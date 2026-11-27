@@ -36,6 +36,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # The Linux tray spike links GTK 4 and libadwaita; its crate is empty on other OSes.
+      - name: Install GTK and libadwaita
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev
+
       - name: Install toolchains
         run: |
           rustup toolchain install

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GrouPN Tray Spike
+Comment=M0.5 tray spike (throwaway)
+Exec=tray-spike
+Icon=network-vpn
+Categories=Network;
+StartupNotify=true
