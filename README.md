@@ -13,7 +13,7 @@ WireGuard, carried by wgframe framing through sing-box VLESS + REALITY. It repla
 | `proto/` | The app <-> agent protobuf contract |
 | `apps/` | The native Windows, macOS and Linux apps |
 | `design/` | The UI design |
-| `spikes/` | Throwaway risk spikes; M3.1 replaces `spikes/ipc` (M0.3) with the agent's IPC |
+| `spikes/` | Throwaway risk spikes: `ipc` (M0.3) gives way to the agent's IPC in M3.1, `macos` (M0.4) to the macOS app |
 
 More crates (`core`, `agent`, `server`, `ctl`) join the workspace as they are built.
 
@@ -50,7 +50,7 @@ WGFRAME_GO_BIN=/path/to/go/wgframe cargo test -p wgframe --test relay -- --ignor
 
 ## IPC spike
 
-`spikes/ipc` serves gRPC on a Windows named pipe and a Linux Unix socket. Its Windows tests
+`spikes/ipc` serves gRPC on a Windows named pipe and a Linux or macOS Unix socket. Its Windows tests
 cover the pipe DACL with restricted tokens, so they need no second account. A C# client
 (.NET 10) holds a stream for a set time:
 
@@ -66,4 +66,30 @@ the Linux `ipc-spike` binary:
 ```sh
 cargo test -p ipc-spike --no-run --target x86_64-unknown-linux-musl
 sudo IPC_SPIKE_BIN=target/x86_64-unknown-linux-musl/debug/ipc-spike <uds test binary> --include-ignored
+```
+
+On macOS the same test needs only root: run the uds test binary from `cargo test -p ipc-spike
+--no-run` with `sudo` and `--include-ignored`.
+
+## macOS spike
+
+`spikes/macos` is a Swift package (runs on macOS 15+, builds with Swift 6.4 tools): the `SpikeClient`
+library (grpc-swift-2 over the Unix socket), the `spike-watch` command line and the
+`SpikeMenuBar` app. Codegen runs through the grpc-swift-protobuf build plugin, which builds its
+own protoc. The tests start the Rust server:
+
+```sh
+cargo build -p ipc-spike
+IPC_SPIKE_BIN=$PWD/target/debug/ipc-spike swift test --package-path spikes/macos
+```
+
+`pkg/build-pkg.sh` builds `target/groupn-spike-pkg/GrouPNSpike.pkg`: the ad-hoc signed daemon,
+its launchd plist and the menu-bar app. Its postinstall creates the `_groupnspike` group, adds
+the console user and starts the daemon on `/var/run/groupn-spike/ipc.sock`.
+
+```sh
+sh spikes/macos/pkg/build-pkg.sh
+sudo installer -pkg target/groupn-spike-pkg/GrouPNSpike.pkg -target /
+sh spikes/macos/front-test.sh spikes/macos/.build/out/Products/Debug/spike-watch 10 open
+sudo sh spikes/macos/pkg/uninstall.sh
 ```

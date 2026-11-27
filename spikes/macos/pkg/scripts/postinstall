@@ -1,0 +1,29 @@
+#!/bin/sh
+# Runs as root after the payload is in place: creates the socket's access group, adds the
+# logged-in user to it, and starts the daemon.
+set -eu
+
+label=groupn.spike.daemon
+group=_groupnspike
+plist="/Library/LaunchDaemons/$label.plist"
+
+# $3 is the target volume; the daemon only runs from the boot volume.
+if [ "${3:-/}" != "/" ]; then
+    exit 0
+fi
+
+if ! dscl . -read "/Groups/$group" >/dev/null 2>&1; then
+    dseditgroup -o create -r "GrouPN Spike" "$group"
+fi
+
+console_user=$(stat -f %Su /dev/console)
+case "$console_user" in
+    "" | root | loginwindow | _mbsetupuser) ;;
+    *) dseditgroup -o edit -a "$console_user" -t user "$group" ;;
+esac
+
+# launchd does not create the log directory that the plist names.
+mkdir -p /Library/Logs/GrouPNSpike
+
+launchctl bootout "system/$label" 2>/dev/null || true
+launchctl bootstrap system "$plist"

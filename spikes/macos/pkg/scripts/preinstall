@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs as root before the payload is copied: stops a running spike daemon so an upgrade can
+# replace its binary.
+set -u
+
+launchctl bootout system/groupn.spike.daemon 2>/dev/null || true
+exit 0

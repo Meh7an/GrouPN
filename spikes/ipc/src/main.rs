@@ -1,4 +1,4 @@
-//! The M0.3 spike binary: `serve`, `whoami` and `watch` over this OS's local transport.
+//! The IPC spike binary: `serve`, `whoami` and `watch` over this OS's local transport.
 
 use std::{env, process::ExitCode, time::Duration};
 
@@ -7,10 +7,11 @@ use ipc_spike::proto::{WatchRequest, WhoAmIRequest, spike_client::SpikeClient};
 use tokio::time::{Instant, timeout_at};
 use tonic::transport::Channel;
 
-const USAGE: &str = "usage: ipc-spike serve ADDRESS [GID] | whoami ADDRESS | \
+const USAGE: &str = "usage: ipc-spike serve ADDRESS [GROUP] | whoami ADDRESS | \
                      watch ADDRESS SECONDS [INTERVAL_MS]\n\
                      ADDRESS is a pipe name (NAME or \\\\.\\pipe\\NAME) on Windows and a socket \
-                     path on Linux, where serve also takes the allowed GID";
+                     path on Linux and macOS, where serve also takes the allowed group (a gid \
+                     or a name)";
 #[cfg(windows)]
 const PIPE_PREFIX: &str = r"\\.\pipe\";
 const DEFAULT_INTERVAL_MS: u32 = 1000;
@@ -57,16 +58,17 @@ async fn serve(address: &str, rest: &[&str]) -> Result<()> {
     serve_incoming(incoming).await
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn serve(address: &str, rest: &[&str]) -> Result<()> {
     use std::path::Path;
 
     use ipc_spike::uds;
 
-    let [gid] = rest else { bail!(USAGE) };
-    let gid: u32 = gid.parse()?;
-    let incoming = uds::incoming(Path::new(address), gid)
-        .with_context(|| format!("binding socket {address}"))?;
+    let [group] = rest else { bail!(USAGE) };
+    let gid = uds::resolve_group(group).with_context(|| format!("resolving group {group}"))?;
+    let path = Path::new(address);
+    uds::prepare(path, gid).with_context(|| format!("preparing socket {address}"))?;
+    let incoming = uds::incoming(path, gid).with_context(|| format!("binding socket {address}"))?;
     println!(
         "serving on {address}, group {gid}, mode {:o}",
         uds::SOCKET_MODE
@@ -74,13 +76,13 @@ async fn serve(address: &str, rest: &[&str]) -> Result<()> {
     serve_incoming(incoming).await
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 async fn serve(_address: &str, _rest: &[&str]) -> Result<()> {
-    bail!("the spike has no transport for this OS; macOS is M0.4")
+    bail!("the spike has no transport for this OS")
 }
 
 /// Serves the spike service on the authorized connections from `incoming` until it ends.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 async fn serve_incoming<T>(
     incoming: tokio_stream::wrappers::ReceiverStream<std::io::Result<ipc_spike::PeerConn<T>>>,
 ) -> Result<()>
@@ -112,14 +114,14 @@ fn pipe_name(address: &str) -> String {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn channel(address: &str) -> Result<Channel> {
     Ok(ipc_spike::uds::channel(std::path::Path::new(address)).await?)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 async fn channel(_address: &str) -> Result<Channel> {
-    bail!("the spike has no transport for this OS; macOS is M0.4")
+    bail!("the spike has no transport for this OS")
 }
 
 async fn connect(address: &str) -> Result<SpikeClient<Channel>> {

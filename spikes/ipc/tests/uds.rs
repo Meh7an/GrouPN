@@ -1,7 +1,7 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::{
-    env, fs,
+    env, fs, io,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -15,7 +15,10 @@ use ipc_spike::{
     },
     uds,
 };
-use tokio::{net::UnixListener, task};
+use tokio::{
+    net::{UnixListener, UnixStream},
+    task,
+};
 use tonic::transport::Server;
 
 /// A gid no test process belongs to.
@@ -34,7 +37,7 @@ struct SocketDir(PathBuf);
 impl SocketDir {
     fn new() -> Self {
         let index = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let dir = env::temp_dir().join(format!("groupn-spike-{}-{index}", std::process::id()));
+        let dir = temp_base().join(format!("groupn-spike-{}-{index}", std::process::id()));
         fs::create_dir(&dir).expect("socket directory");
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("directory mode");
         Self(dir)
@@ -48,6 +51,16 @@ impl SocketDir {
 impl Drop for SocketDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// macOS's per-user temp folder sits under a 0700 directory that the root test's other uids
+/// cannot cross, and its long path eats into the 104 bytes a socket path may have.
+fn temp_base() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/tmp")
+    } else {
+        env::temp_dir()
     }
 }
 
@@ -146,10 +159,47 @@ async fn test_uds_caller_outside_group_refused_by_server() {
     );
 }
 
+#[tokio::test]
+async fn test_uds_socket_without_write_permission_refused_by_kernel() {
+    if own_uid() == 0 {
+        eprintln!("skipped: root passes every file mode");
+        return;
+    }
+    let dir = SocketDir::new();
+    serve(
+        uds::bind(&dir.socket(), own_gid()).expect("bound"),
+        own_gid(),
+    );
+    fs::set_permissions(dir.socket(), fs::Permissions::from_mode(0o440)).expect("read-only");
+    let refused = UnixStream::connect(dir.socket())
+        .await
+        .expect_err("connect() needs write permission on the socket file");
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+}
+
+#[test]
+fn test_uds_prepare_creates_group_directory_and_clears_stale_socket() {
+    let dir = SocketDir::new();
+    let socket = dir.0.join("run").join("agent.sock");
+    uds::prepare(&socket, own_gid()).expect("prepared");
+    let metadata = fs::metadata(dir.0.join("run")).expect("directory metadata");
+    assert_eq!(metadata.mode() & 0o777, uds::DIR_MODE);
+    assert_eq!(metadata.gid(), own_gid());
+
+    drop(std::os::unix::net::UnixListener::bind(&socket).expect("a stale socket"));
+    uds::prepare(&socket, own_gid()).expect("stale socket removed");
+    assert!(!socket.exists());
+
+    fs::write(&socket, b"not a socket").expect("a plain file");
+    let error = uds::prepare(&socket, own_gid()).expect_err("a plain file is kept");
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+}
+
 /// Runs the spike binary's `whoami` against `path` as another uid, through util-linux setpriv.
 ///
 /// A binary cross-built on Windows carries a Windows path in `CARGO_BIN_EXE_ipc-spike`, so the
 /// WSL run passes the Linux path in `IPC_SPIKE_BIN`.
+#[cfg(target_os = "linux")]
 async fn whoami_as(path: &Path, uid: u32, gid: u32, groups: Option<u32>) -> Output {
     let binary = env::var_os("IPC_SPIKE_BIN").map_or_else(
         || PathBuf::from(env!("CARGO_BIN_EXE_ipc-spike")),
@@ -169,12 +219,56 @@ async fn whoami_as(path: &Path, uid: u32, gid: u32, groups: Option<u32>) -> Outp
         .expect("blocking task joined")
 }
 
+/// Runs the spike binary's `whoami` against `path` as another uid, switching credentials in
+/// the child before exec, since macOS has no setpriv.
+///
+/// The binary is copied beside the socket first: macOS home folders are 0750, so the other
+/// uids cannot reach `target/`.
+#[cfg(target_os = "macos")]
+async fn whoami_as(path: &Path, uid: u32, gid: u32, groups: Option<u32>) -> Output {
+    use std::os::unix::process::CommandExt;
+
+    let binary = path.with_file_name("ipc-spike");
+    if !binary.exists() {
+        fs::copy(env!("CARGO_BIN_EXE_ipc-spike"), &binary).expect("binary copied");
+    }
+    // XNU keeps the effective gid in the first slot of the group list, so the list starts
+    // with `gid` and setgid() cannot push the supplementary group out.
+    let list: Vec<libc::gid_t> = std::iter::once(gid).chain(groups).collect();
+    let count = libc::c_int::try_from(list.len()).expect("a short group list");
+    let mut command = Command::new(binary);
+    command.arg("whoami").arg(path);
+    // SAFETY: the closure runs in the forked child before exec and only makes the
+    // async-signal-safe setgroups, setgid and setuid calls.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setgroups(count, list.as_ptr()) != 0
+                || libc::setgid(gid) != 0
+                || libc::setuid(uid) != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    task::spawn_blocking(move || command.output().expect("whoami ran"))
+        .await
+        .expect("blocking task joined")
+}
+
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs root and setpriv; run in the WSL lab"]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "needs root and setpriv; run in the WSL lab"
+)]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "needs root; run the test binary with sudo"
+)]
 async fn test_uds_other_users_checked_by_kernel_then_server() {
     let dir = SocketDir::new();
     let socket = dir.socket();
@@ -200,7 +294,7 @@ async fn test_uds_other_users_checked_by_kernel_then_server() {
     assert!(primary.status.success(), "{}", stderr(&primary));
 
     // With the file opened to everyone, the kernel lets the outsider connect and only the
-    // server's SO_PEERCRED/SO_PEERGROUPS check stands.
+    // server's own credential check stands.
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o666)).expect("loosened mode");
     let past_kernel = whoami_as(&socket, OUTSIDER_UID, OUTSIDER_UID, None).await;
     assert!(
