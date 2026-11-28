@@ -20,7 +20,6 @@ pub struct Selection {
 /// The tunnel's state, as the status view and the tray show it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum ConnectionState {
     /// Not connected. *always* rules may still be active (see [`AgentStatus::rules`]).
     Off,
@@ -59,7 +58,6 @@ impl ConnectionState {
 /// Where one kind of traffic goes right now: the route line's patterns in the design.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum RouteState {
     /// Through the VPN (solid).
     Through,
@@ -93,7 +91,6 @@ pub struct Routes {
 /// Whether the local wgframe stream carries traffic both ways.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum StreamHealth {
     /// Packets go both ways.
     Flowing,
@@ -108,7 +105,6 @@ pub enum StreamHealth {
 /// The state of a local port the agent needs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum PortHealth {
     Listening,
     NotListening,
@@ -121,7 +117,6 @@ pub enum PortHealth {
 /// The state of a child process the agent supervises.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum ProcessHealth {
     Running {
         restarts_24h: u32,
@@ -162,6 +157,12 @@ pub struct HealthCheck {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentStatus {
     pub connection: ConnectionState,
+    /// The profile and exit route the next connect uses, which the status view shows while
+    /// off; `None` until a profile is imported.
+    pub selection: Option<Selection>,
+    /// The exit routes this device can use: REALITY, and the CDN once the server has it.
+    #[serde(default)]
+    pub exits: Vec<Exit>,
     pub routes: Routes,
     pub rules: RuleCounts,
     /// This device's overlay address; `None` until a profile is imported.
@@ -220,6 +221,8 @@ mod tests {
                 selection: full_over_reality(),
                 since: Timestamp::from_unix_seconds(1_764_320_100),
             },
+            selection: Some(full_over_reality()),
+            exits: vec![Exit::Reality],
             routes: Routes {
                 lan: Some(RouteState::Unreachable),
                 internet: Some(RouteState::Waiting),
@@ -252,5 +255,17 @@ mod tests {
         };
         let json = serde_json::to_string(&status).unwrap();
         assert_eq!(serde_json::from_str::<AgentStatus>(&json).unwrap(), status);
+    }
+
+    #[test]
+    fn test_agent_status_without_a_profile_reads_empty_exits() {
+        let json = concat!(
+            r#"{"connection":{"state":"off"},"selection":null,"#,
+            r#""routes":{"lan":null,"internet":null,"always":null,"never":null},"#,
+            r#""rules":{"always":0,"never":0},"address":null,"health":null}"#
+        );
+        let status: AgentStatus = serde_json::from_str(json).unwrap();
+        assert!(status.exits.is_empty());
+        assert_eq!(status.selection, None);
     }
 }

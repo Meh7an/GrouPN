@@ -1,0 +1,634 @@
+//! Every `shared` value survives the trip to protobuf bytes and back unchanged.
+
+use std::{fmt::Debug, net::Ipv4Addr, num::NonZeroU16};
+
+use contract::{
+    AgentError, BundleSummary, Error, MappingError, RuleImport, SkipReason, SkippedLine,
+    admin_outcome_to_proto, v1,
+};
+use prost::Message;
+use shared::{
+    AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AgentStatus,
+    AuditEntry, AuditOutcome, CdnPort, CdnSettings, ClientProfile, ConnectionState, DeviceKind,
+    DomainMatch, DomainProblem, EncodedKind, Exit, HealthCheck, HostNumber, LabelProblem,
+    LocalService, Peer, PeerName, PeerStatus, PortHealth, Presence, ProcessHealth, Profile,
+    Protocol, Reachability, RealityPublicKey, RouteState, Routes, RoutingRule, RuleCounts,
+    RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint, ServiceEntry, ServiceSpec,
+    ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth, ValidationError, VlessUuid,
+    WgPrivateKey, WgPublicKey,
+    api::{
+        AddressChangeRequest, AdminChallenge, AdminChallengeRequest, ApiError, AuditLog,
+        FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction, SshSignature,
+    },
+};
+
+/// Sends `value` through its message and the wire format, and checks it comes back equal.
+fn round_trip<S, P>(value: S)
+where
+    S: Clone + Debug + PartialEq + TryFrom<P, Error = MappingError>,
+    P: From<S> + Message + Default,
+{
+    let bytes = P::from(value.clone()).encode_to_vec();
+    let decoded = P::decode(bytes.as_slice()).unwrap();
+    assert_eq!(S::try_from(decoded).unwrap(), value);
+}
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_unix_seconds(seconds)
+}
+
+fn host(number: u8) -> HostNumber {
+    HostNumber::new(number).unwrap()
+}
+
+fn name(text: &str) -> PeerName {
+    text.parse().unwrap()
+}
+
+fn full_over_reality() -> Selection {
+    Selection {
+        profile: Profile::Full,
+        exit: Exit::Reality,
+    }
+}
+
+fn node() -> Peer {
+    let subnet = "192.168.50.0/24".parse().unwrap();
+    Peer::new(name("nas-04"), DeviceKind::Node, host(24), vec![subnet]).unwrap()
+}
+
+fn phone() -> Peer {
+    Peer::new(name("phone-05"), DeviceKind::App, host(26), vec![]).unwrap()
+}
+
+fn rule(text: &str) -> RoutingRule {
+    RoutingRule::parse(text, DomainMatch::WithSubdomains).unwrap()
+}
+
+fn spec(service: &str, protocol: Protocol, port: u16) -> ServiceSpec {
+    ServiceSpec {
+        name: service.parse().unwrap(),
+        protocol,
+        port: NonZeroU16::new(port).unwrap(),
+    }
+}
+
+fn fingerprint_text() -> String {
+    format!("SHA256:{}8", "/".repeat(42))
+}
+
+fn nonce() -> Nonce {
+    "0f".repeat(32).parse().unwrap()
+}
+
+fn healthy_check(stream: StreamHealth, frame_port: PortHealth) -> HealthCheck {
+    HealthCheck {
+        checked_at: at(1_764_320_160),
+        tunnel: Some(TunnelHealth {
+            up: true,
+            mtu: Some(60000),
+            latest_handshake: Some(at(1_764_320_148)),
+            received_bytes: 1_200_000_000,
+            sent_bytes: 384_000_000,
+            stream,
+        }),
+        frame_port: Some(frame_port),
+        sing_box: ProcessHealth::Running { restarts_24h: 0 },
+        legacy_services: vec![],
+    }
+}
+
+#[test]
+fn test_agent_status_round_trips_in_every_connection_state() {
+    let states = [
+        ConnectionState::Off,
+        ConnectionState::Connecting {
+            selection: full_over_reality(),
+        },
+        ConnectionState::Connected {
+            selection: full_over_reality(),
+            since: at(1_764_320_040),
+        },
+        ConnectionState::Reconnecting {
+            selection: Selection {
+                profile: Profile::Lan,
+                exit: Exit::Cdn,
+            },
+            since: at(1_764_320_050),
+        },
+        ConnectionState::Down {
+            selection: Selection {
+                profile: Profile::Internet,
+                exit: Exit::Reality,
+            },
+            since: at(1_764_320_100),
+        },
+    ];
+    for connection in states {
+        round_trip::<_, v1::AgentStatus>(AgentStatus {
+            connection,
+            selection: Some(full_over_reality()),
+            exits: vec![Exit::Reality, Exit::Cdn],
+            routes: Routes {
+                lan: Some(RouteState::Through),
+                internet: Some(RouteState::Waiting),
+                always: Some(RouteState::Bypassed),
+                never: Some(RouteState::Direct),
+            },
+            rules: RuleCounts {
+                always: 3,
+                never: 2,
+            },
+            address: Some(Ipv4Addr::new(10, 66, 0, 21)),
+            health: Some(healthy_check(StreamHealth::Flowing, PortHealth::Listening)),
+        });
+    }
+}
+
+#[test]
+fn test_agent_status_without_a_profile_round_trips() {
+    round_trip::<_, v1::AgentStatus>(AgentStatus {
+        connection: ConnectionState::Off,
+        selection: None,
+        exits: vec![],
+        routes: Routes {
+            lan: None,
+            internet: None,
+            always: Some(RouteState::Unreachable),
+            never: None,
+        },
+        rules: RuleCounts::default(),
+        address: None,
+        health: None,
+    });
+}
+
+#[test]
+fn test_health_check_round_trips_in_every_state() {
+    let streams = [
+        StreamHealth::Flowing,
+        StreamHealth::SendOnly {
+            since: at(1_764_320_100),
+        },
+        StreamHealth::Idle,
+        StreamHealth::Closed,
+    ];
+    let ports = [
+        PortHealth::Listening,
+        PortHealth::NotListening,
+        PortHealth::InUse {
+            by: Some("StealthSingBox".to_owned()),
+        },
+        PortHealth::InUse { by: None },
+    ];
+    for (stream, port) in streams.into_iter().zip(ports) {
+        round_trip::<_, v1::HealthCheck>(healthy_check(stream, port));
+    }
+    for sing_box in [
+        ProcessHealth::Running { restarts_24h: 2 },
+        ProcessHealth::CrashLoop { restarts_24h: 120 },
+        ProcessHealth::Stopped,
+    ] {
+        round_trip::<_, v1::HealthCheck>(HealthCheck {
+            checked_at: at(1),
+            tunnel: Some(TunnelHealth {
+                up: false,
+                mtu: None,
+                latest_handshake: None,
+                received_bytes: 0,
+                sent_bytes: 0,
+                stream: StreamHealth::Closed,
+            }),
+            frame_port: None,
+            sing_box,
+            legacy_services: vec!["StealthSingBox".to_owned(), "wgframe".to_owned()],
+        });
+    }
+}
+
+#[test]
+fn test_peer_list_round_trips_with_presence() {
+    round_trip::<_, v1::PeerList>(PeerList {
+        peers: vec![
+            PeerStatus {
+                peer: node(),
+                presence: Presence::Online {
+                    last_handshake: at(1_764_320_148),
+                },
+            },
+            PeerStatus {
+                peer: phone(),
+                presence: Presence::Offline {
+                    last_seen: Some(at(1_764_313_000)),
+                },
+            },
+            PeerStatus {
+                peer: Peer::new(name("desk-01"), DeviceKind::Node, host(22), vec![]).unwrap(),
+                presence: Presence::Offline { last_seen: None },
+            },
+        ],
+    });
+}
+
+#[test]
+fn test_addresses_round_trip() {
+    round_trip::<_, v1::AddressLease>(AddressLease {
+        peer: name("royal-pc"),
+        host: host(11),
+        since: at(1_764_262_500),
+    });
+    round_trip::<_, v1::FreeAddresses>(FreeAddresses {
+        hosts: vec![host(2), host(30), host(254)],
+    });
+    round_trip::<_, v1::RequestAddressRequest>(AddressChangeRequest { host: host(30) });
+}
+
+#[test]
+fn test_overlay_host_carries_the_address_for_display() {
+    let message = v1::OverlayHost::from(host(22));
+    assert_eq!(message.number, 22);
+    assert_eq!(message.address, "10.66.0.22");
+}
+
+#[test]
+fn test_services_round_trip_in_every_reachability() {
+    let reachabilities = [
+        Reachability::NotChecked,
+        Reachability::Checking,
+        Reachability::Reachable {
+            checked_at: at(1_764_320_520),
+        },
+        Reachability::Unreachable {
+            checked_at: at(1_764_320_520),
+        },
+    ];
+    round_trip::<_, v1::ServiceList>(ServiceList {
+        services: reachabilities
+            .into_iter()
+            .map(|reachability| ServiceEntry {
+                peer: name("nas-04"),
+                service: spec("Photos web app", Protocol::Tcp, 8080),
+                reachability,
+            })
+            .collect(),
+    });
+    round_trip::<_, v1::LocalServiceList>(vec![
+        LocalService {
+            service: spec("Game server", Protocol::Udp, 27015),
+            announced: true,
+        },
+        LocalService {
+            service: spec("Printer settings page", Protocol::Tcp, 631),
+            announced: false,
+        },
+    ]);
+}
+
+#[test]
+fn test_rule_lists_round_trip_in_order() {
+    let mut lists = RuleLists::new();
+    lists
+        .add(RuleListKind::Never, rule("media.example.com"))
+        .unwrap();
+    lists
+        .add(RuleListKind::Always, rule("example.com"))
+        .unwrap();
+    let exact = RoutingRule::parse("intranet.example.org", DomainMatch::Exact).unwrap();
+    lists.add(RuleListKind::Always, exact).unwrap();
+    lists
+        .add(RuleListKind::Never, rule("198.51.100.7"))
+        .unwrap();
+    lists
+        .add(RuleListKind::Always, rule("203.0.113.0/24"))
+        .unwrap();
+    round_trip::<_, v1::RuleLists>(lists);
+}
+
+#[test]
+fn test_rule_import_round_trips() {
+    round_trip::<_, v1::RuleImport>(RuleImport {
+        added: RuleCounts {
+            always: 6,
+            never: 3,
+        },
+        skipped: vec![
+            SkippedLine {
+                line: 2,
+                text: "example.com".to_owned(),
+                reason: SkipReason::AlreadyIn(RuleListKind::Always),
+            },
+            SkippedLine {
+                line: 7,
+                text: "300.1.1.1".to_owned(),
+                reason: SkipReason::Invalid(ValidationError::Address {
+                    input: "300.1.1.1".to_owned(),
+                }),
+            },
+        ],
+    });
+}
+
+#[test]
+fn test_bundle_summary_round_trips() {
+    round_trip::<_, v1::BundleSummary>(BundleSummary {
+        peer: node(),
+        exits: vec![Exit::Reality],
+    });
+}
+
+#[test]
+fn test_every_admin_action_round_trips() {
+    let cdn = |edge: Option<&str>| CdnSettings {
+        domain: "cdn.example.com".parse().unwrap(),
+        origin_port: CdnPort::new(8443).unwrap(),
+        edge: edge.map(|edge| edge.parse().unwrap()),
+    };
+    let actions = [
+        AdminAction::Unlock,
+        AdminAction::AddPeer { peer: phone() },
+        AdminAction::AddPeer { peer: node() },
+        AdminAction::RevokePeer {
+            name: name("laptop-02"),
+        },
+        AdminAction::ReaddressPeer {
+            name: name("nas-04"),
+            host: host(24),
+        },
+        AdminAction::ExportBundle {
+            name: name("phone-05"),
+        },
+        AdminAction::SetPeerServices {
+            name: name("desk-01"),
+            services: vec![spec("SSH", Protocol::Tcp, 22)],
+        },
+        AdminAction::SetRealitySni {
+            sni: "www.example.com".parse().unwrap(),
+        },
+        AdminAction::SetCdn {
+            cdn: Some(cdn(Some("104.16.0.1"))),
+        },
+        AdminAction::SetCdn {
+            cdn: Some(cdn(Some("edge.example.net"))),
+        },
+        AdminAction::SetCdn {
+            cdn: Some(cdn(None)),
+        },
+        AdminAction::SetCdn { cdn: None },
+    ];
+    for action in actions {
+        round_trip::<_, v1::AdminAction>(action.clone());
+        round_trip::<_, v1::CreateAdminChallengeRequest>(AdminChallengeRequest { action });
+    }
+}
+
+#[test]
+fn test_admin_challenge_and_signature_round_trip() {
+    round_trip::<_, v1::AdminChallenge>(AdminChallenge {
+        nonce: nonce(),
+        action: AdminAction::RevokePeer {
+            name: name("laptop-02"),
+        },
+        issued_at: at(1_764_262_500),
+        expires_at: at(1_764_262_560),
+    });
+    let signature: SshSignature =
+        "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n"
+            .parse()
+            .unwrap();
+    round_trip::<_, v1::RunAdminActionRequest>(SignedAdminAction {
+        nonce: nonce(),
+        signature,
+    });
+}
+
+fn every_api_error() -> Vec<ApiError> {
+    vec![
+        ApiError::NotAPeer,
+        ApiError::PeerNotFound {
+            name: name("laptop-09"),
+        },
+        ApiError::NameTaken {
+            name: name("desk-01"),
+        },
+        ApiError::AddressTaken {
+            host: host(22),
+            by: name("desk-01"),
+        },
+        ApiError::PoolFull,
+        ApiError::AdminOnly,
+        ApiError::Invalid {
+            message: "a peer cannot announce port 0".to_owned(),
+        },
+        ApiError::ChallengeUnknown,
+        ApiError::ChallengeUsed,
+        ApiError::ChallengeExpired,
+        ApiError::SignatureInvalid,
+        ApiError::KeyNotAdmin,
+        ApiError::Internal,
+    ]
+}
+
+#[test]
+fn test_audit_log_round_trips_with_every_refusal() {
+    let signer = AdminKeyRef {
+        fingerprint: fingerprint_text().parse().unwrap(),
+        algorithm: AdminKeyAlgorithm::SkEd25519,
+        comment: "you@laptop-07".to_owned(),
+    };
+    let mut entries = vec![AuditEntry {
+        at: at(1_764_262_500),
+        action: AdminAction::RevokePeer {
+            name: name("laptop-02"),
+        },
+        signer: Some(AdminKeyRef {
+            algorithm: AdminKeyAlgorithm::Ed25519,
+            ..signer.clone()
+        }),
+        outcome: AuditOutcome::Done,
+    }];
+    entries.extend(every_api_error().into_iter().map(|reason| AuditEntry {
+        at: at(1_764_200_000),
+        action: AdminAction::Unlock,
+        signer: None,
+        outcome: AuditOutcome::Refused { reason },
+    }));
+    entries.push(AuditEntry {
+        at: at(1_764_200_001),
+        action: AdminAction::Unlock,
+        signer: Some(signer),
+        outcome: AuditOutcome::Refused {
+            reason: ApiError::KeyNotAdmin,
+        },
+    });
+    round_trip::<_, v1::AuditLog>(AuditLog { entries });
+}
+
+fn every_validation_error() -> Vec<ValidationError> {
+    let encoded = [
+        EncodedKind::WgPrivateKey,
+        EncodedKind::WgPublicKey,
+        EncodedKind::RealityPrivateKey,
+        EncodedKind::RealityPublicKey,
+        EncodedKind::ShortId,
+        EncodedKind::VlessUuid,
+        EncodedKind::TlsPrivateKey,
+        EncodedKind::Certificate,
+        EncodedKind::CdnPath,
+        EncodedKind::KeyFingerprint,
+        EncodedKind::Nonce,
+        EncodedKind::SshSignature,
+    ];
+    let labels = [
+        LabelProblem::Empty,
+        LabelProblem::TooLong,
+        LabelProblem::Uppercase,
+        LabelProblem::BadCharacter,
+        LabelProblem::HyphenAtEdge,
+    ];
+    let domains = [
+        DomainProblem::Empty,
+        DomainProblem::NotAscii,
+        DomainProblem::TooLong,
+        DomainProblem::Label(LabelProblem::HyphenAtEdge),
+        DomainProblem::NumericLastLabel,
+    ];
+    let texts = [
+        TextProblem::Empty,
+        TextProblem::TooLong,
+        TextProblem::ControlCharacter,
+        TextProblem::EdgeWhitespace,
+    ];
+    let mut errors: Vec<ValidationError> =
+        encoded.into_iter().map(ValidationError::Encoding).collect();
+    errors.extend(labels.into_iter().map(|problem| ValidationError::PeerName {
+        name: "Laptop".to_owned(),
+        problem,
+    }));
+    errors.extend(domains.into_iter().map(|problem| ValidationError::Domain {
+        input: "-bad.example".to_owned(),
+        problem,
+    }));
+    errors.extend(texts.into_iter().map(ValidationError::ServiceName));
+    errors.extend([
+        ValidationError::HostNumber(255),
+        ValidationError::NotInOverlay(Ipv4Addr::new(10, 67, 0, 3)),
+        ValidationError::Address {
+            input: "300.1.1.1".to_owned(),
+        },
+        ValidationError::HostBitsSet {
+            input: "203.0.113.7/24".to_owned(),
+            network: "203.0.113.0/24".parse().unwrap(),
+        },
+        ValidationError::ZeroPrefix,
+        ValidationError::SubnetInOverlay("10.66.0.0/16".parse().unwrap()),
+        ValidationError::DuplicateSubnet("192.168.50.0/24".parse().unwrap()),
+        ValidationError::SubnetsOnApp,
+        ValidationError::CdnPort(443),
+    ]);
+    errors
+}
+
+#[test]
+fn test_every_error_round_trips() {
+    let mut errors: Vec<Error> = every_api_error().into_iter().map(Error::Server).collect();
+    errors.extend(every_validation_error().into_iter().map(Error::Invalid));
+    errors.push(Error::Rule(RuleError::AlreadyInList {
+        rule: rule("example.com"),
+        list: RuleListKind::Always,
+    }));
+    errors.extend(
+        [
+            AgentError::NoProfile,
+            AgentError::NotConnected,
+            AgentError::LanUnavailable {
+                profile: Profile::Internet,
+            },
+            AgentError::ServerUnreachable,
+            AgentError::Busy,
+            AgentError::ExitUnavailable { exit: Exit::Cdn },
+            AgentError::RuleNotFound {
+                rule: rule("203.0.113.0/24"),
+            },
+            AgentError::BundleNotRecognized,
+            AgentError::BundleForPhone {
+                name: name("phone-03"),
+            },
+            AgentError::AgentFailure,
+        ]
+        .into_iter()
+        .map(Error::Agent),
+    );
+    for error in errors {
+        round_trip::<_, v1::Error>(error);
+    }
+}
+
+fn sample_profile() -> ClientProfile {
+    ClientProfile {
+        peer: node(),
+        wg_private_key: WgPrivateKey::from_bytes([1; 32]),
+        vless_uuid: VlessUuid::from_bytes([2; 16]),
+        server: ServerEndpoint {
+            address: Ipv4Addr::new(203, 0, 113, 10),
+            reality_sni: "www.example.com".parse().unwrap(),
+            reality_public_key: RealityPublicKey::from_bytes([3; 32]),
+            short_id: ShortId::from_bytes([4; 8]),
+            wg_public_key: WgPublicKey::from_bytes([5; 32]),
+        },
+        cdn: None,
+        lan_routes: vec!["10.66.0.0/24".parse().unwrap()],
+        app_hosts: vec![host(26)],
+        node_mtu: 60000,
+        app_mtu: 9000,
+    }
+}
+
+#[test]
+fn test_admin_outcome_maps_every_variant_and_exports_bundles_as_files() {
+    use v1::admin_outcome::Outcome;
+
+    let export = |profile: ClientProfile| v1::ExportedFile {
+        name: format!("{}.groupn", profile.peer.name()),
+        content: b"opaque bundle bytes".to_vec(),
+    };
+    let lease = AddressLease {
+        peer: name("nas-04"),
+        host: host(24),
+        since: at(1_764_262_500),
+    };
+    let cases = [
+        AdminOutcome::Unlocked,
+        AdminOutcome::PeerAdded { peer: phone() },
+        AdminOutcome::PeerRevoked {
+            name: name("laptop-02"),
+        },
+        AdminOutcome::PeerReaddressed {
+            lease: lease.clone(),
+        },
+        AdminOutcome::BundleExported {
+            profile: Box::new(sample_profile()),
+        },
+        AdminOutcome::PeerServicesSet {
+            name: name("desk-01"),
+        },
+        AdminOutcome::SettingsChanged,
+    ];
+    let outcomes: Vec<Outcome> = cases
+        .into_iter()
+        .map(|outcome| admin_outcome_to_proto(outcome, export).outcome.unwrap())
+        .collect();
+    assert!(matches!(outcomes[0], Outcome::Unlocked(_)));
+    assert!(matches!(&outcomes[1], Outcome::PeerAdded(added)
+        if Peer::try_from(added.peer.clone().unwrap()).unwrap() == phone()));
+    assert!(matches!(&outcomes[2], Outcome::PeerRevoked(revoked) if revoked.name == "laptop-02"));
+    assert!(matches!(&outcomes[3], Outcome::PeerReaddressed(readdressed)
+        if AddressLease::try_from(readdressed.lease.clone().unwrap()).unwrap() == lease));
+    let Outcome::BundleExported(exported) = &outcomes[4] else {
+        panic!("expected BundleExported, got {:?}", outcomes[4]);
+    };
+    let file = exported.file.as_ref().unwrap();
+    assert_eq!(file.name, "nas-04.groupn");
+    assert_eq!(file.content, b"opaque bundle bytes");
+    assert!(matches!(&outcomes[5], Outcome::PeerServicesSet(set) if set.name == "desk-01"));
+    assert!(matches!(outcomes[6], Outcome::SettingsChanged(_)));
+}

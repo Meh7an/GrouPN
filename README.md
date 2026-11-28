@@ -9,6 +9,7 @@ WireGuard, carried by wgframe framing through sing-box VLESS + REALITY. It repla
 | Path | What |
 |------|------|
 | `shared/` | Types and constants every crate shares |
+| `contract/` | The app <-> agent contract in Rust (tonic) and its mapping to `shared` |
 | `wgframe/` | WireGuard's UDP as one framed TCP stream: a library and a drop-in for the Go tool |
 | `proto/` | The app <-> agent protobuf contract |
 | `apps/` | The native Windows, macOS and Linux apps |
@@ -31,6 +32,19 @@ cargo test --workspace --locked
 ```
 
 CI runs the same checks on Windows, Linux and macOS.
+
+## Agent contract
+
+`proto/groupn/agent/v1/agent.proto` is generated at build time for Rust (`contract/`), C#
+(`apps/windows/AgentContract`) and Swift (`apps/macos/AgentContract`), with no protoc installed
+anywhere. After changing it, copy it into the Swift package (see `proto/README.md`); a test fails
+until the copy matches. CI builds the C# library on Windows and the Swift package on macOS:
+
+```sh
+cd apps/windows && dotnet build AgentContract --configuration Release -warnaserror
+swift build --package-path apps/macos/AgentContract
+swift test --package-path apps/macos/AgentContract
+```
 
 ## wgframe
 

@@ -2,6 +2,8 @@
 /target/
 /spikes/ipc/client-cs/bin/
 /spikes/ipc/client-cs/obj/
+/apps/windows/*/bin/
+/apps/windows/*/obj/
 
 # Server state and generator output: private keys, VLESS UUIDs, REALITY keys and short_ids.
 state.json

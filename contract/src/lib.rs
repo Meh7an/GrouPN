@@ -1,0 +1,30 @@
+//! The contract between the native apps and the agent, `proto/groupn/agent/v1/agent.proto`.
+//!
+//! - [`v1`]: the messages and the `Agent` service as tonic and prost generate them, with
+//!   `v1::agent_server` for the agent and `v1::agent_client` for Rust callers.
+//! - The mapping to and from the `shared` types: `From` toward protobuf, and `TryFrom` back,
+//!   which checks every field and returns a [`MappingError`].
+//! - [`Error`] and [`AgentError`]: why a call was refused, the `Error` message of every unary
+//!   response.
+//! - [`RuleImport`] and [`BundleSummary`]: results with no `shared` counterpart.
+//!
+//! Admin outcomes go one way only. [`admin_outcome_to_proto`] turns an exported bundle into
+//! file bytes, which the apps save as they are.
+
+mod error;
+mod mapping;
+mod types;
+
+pub use error::{AgentError, Error, MappingError};
+pub use mapping::admin_outcome_to_proto;
+pub use types::{BundleSummary, RuleImport, SkipReason, SkippedLine};
+
+/// The contract revision this crate serves, which `GetAgentInfo` reports.
+///
+/// Revision 1 is the first contract (M1.2). Each additive change to the proto raises it by one.
+pub const CONTRACT_REVISION: u32 = 1;
+
+/// The code tonic and prost generate from the contract.
+pub mod v1 {
+    tonic::include_proto!("groupn.agent.v1");
+}

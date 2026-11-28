@@ -17,7 +17,6 @@ const MAX_SERVICE_NAME_CHARS: usize = 64;
 /// A service's transport protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[non_exhaustive]
 pub enum Protocol {
     Tcp,
     Udp,
@@ -76,7 +75,6 @@ pub struct ServiceSpec {
 /// Whether the server's last probe reached a service. Only TCP services are probed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum Reachability {
     /// Not probed: a UDP service, or one announced moments ago.
     NotChecked,

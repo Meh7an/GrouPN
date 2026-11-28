@@ -115,7 +115,6 @@ pub struct ClientKeys {
 
 /// Why a `state.json` was refused.
 #[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
 pub enum StateError {
     #[error("state.json is not valid: {0}")]
     Json(#[from] serde_json::Error),

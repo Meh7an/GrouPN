@@ -19,7 +19,6 @@ use crate::{
 /// each one is written to the audit log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum AdminAction {
     /// Proves an admin key and changes nothing; audited like any action.
     Unlock,
@@ -45,7 +44,6 @@ pub enum AdminAction {
 /// What an admin action did, as the server answers it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum AdminOutcome {
     Unlocked,
     PeerAdded { peer: Peer },
@@ -58,7 +56,6 @@ pub enum AdminOutcome {
 
 /// The kind of SSH key that signs admin actions, by its SSH algorithm name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[non_exhaustive]
 pub enum AdminKeyAlgorithm {
     #[serde(rename = "ssh-ed25519")]
     Ed25519,
@@ -121,7 +118,6 @@ pub struct AdminKeyRef {
 /// How an admin action ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum AuditOutcome {
     Done,
     Refused { reason: ApiError },

@@ -18,7 +18,6 @@ use crate::{
 /// and never `/0`. Only IPv4 is accepted, as the method is IPv4-only.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", try_from = "UncheckedRule")]
-#[non_exhaustive]
 pub enum RoutingRule {
     /// This domain only (sing-box `domain`).
     Domain(DomainName),
@@ -33,7 +32,6 @@ pub enum RoutingRule {
 /// How a domain rule matches, as the add form's Match choice sets it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum DomainMatch {
     /// This domain and its subdomains: the default.
     #[default]
@@ -115,7 +113,6 @@ impl TryFrom<UncheckedRule> for RoutingRule {
 /// Which of the two lists a rule is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[non_exhaustive]
 pub enum RuleListKind {
     /// Always via VPN, even while GrouPN is off.
     Always,
@@ -134,7 +131,6 @@ impl fmt::Display for RuleListKind {
 
 /// Why a change to the rule lists was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
 pub enum RuleError {
     /// The same rule is in a list already: this one or the other. A rule is in one list only.
     #[error("{rule} is already in {list}")]

@@ -1,0 +1,326 @@
+//! Admin actions, challenges, outcomes and the audit log.
+
+use shared::{
+    AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry, AuditOutcome,
+    CdnSettings, ClientProfile,
+    api::{AdminChallenge, AdminChallengeRequest, ApiError, AuditLog, SignedAdminAction},
+};
+
+use super::{
+    EnumField, convert, convert_all, convert_optional, encode_all, number, parse, required,
+    required_timestamp, timestamp,
+};
+use crate::{
+    MappingError,
+    v1::{self, admin_action, admin_outcome, audit_outcome},
+};
+
+enum_mapping!(AdminKeyAlgorithm <=> AdminKeyAlgorithm {
+    Ed25519 <=> Ed25519,
+    SkEd25519 <=> SkEd25519,
+});
+
+impl From<CdnSettings> for v1::CdnSettings {
+    fn from(cdn: CdnSettings) -> Self {
+        Self {
+            domain: cdn.domain.to_string(),
+            origin_port: u32::from(cdn.origin_port.get()),
+            edge: cdn.edge.map(|edge| edge.to_string()),
+        }
+    }
+}
+
+impl TryFrom<v1::CdnSettings> for CdnSettings {
+    type Error = MappingError;
+
+    fn try_from(cdn: v1::CdnSettings) -> Result<Self, Self::Error> {
+        const PORT: &str = "CdnSettings.origin_port";
+        let origin_port =
+            shared::CdnPort::new(number(cdn.origin_port, PORT)?).map_err(|source| {
+                MappingError::Invalid {
+                    field: PORT,
+                    source,
+                }
+            })?;
+        Ok(Self {
+            domain: parse(&cdn.domain, "CdnSettings.domain")?,
+            origin_port,
+            edge: cdn
+                .edge
+                .map(|edge| parse(&edge, "CdnSettings.edge"))
+                .transpose()?,
+        })
+    }
+}
+
+impl From<AdminAction> for v1::AdminAction {
+    fn from(action: AdminAction) -> Self {
+        use admin_action::{
+            Action, AddPeer, ExportBundle, ReaddressPeer, RevokePeer, SetCdn, SetPeerServices,
+            SetRealitySni, Unlock,
+        };
+
+        let action = match action {
+            AdminAction::Unlock => Action::Unlock(Unlock {}),
+            AdminAction::AddPeer { peer } => Action::AddPeer(AddPeer {
+                peer: Some(peer.into()),
+            }),
+            AdminAction::RevokePeer { name } => Action::RevokePeer(RevokePeer {
+                name: name.to_string(),
+            }),
+            AdminAction::ReaddressPeer { name, host } => Action::ReaddressPeer(ReaddressPeer {
+                name: name.to_string(),
+                host: Some(host.into()),
+            }),
+            AdminAction::ExportBundle { name } => Action::ExportBundle(ExportBundle {
+                name: name.to_string(),
+            }),
+            AdminAction::SetPeerServices { name, services } => {
+                Action::SetPeerServices(SetPeerServices {
+                    name: name.to_string(),
+                    services: encode_all(services),
+                })
+            }
+            AdminAction::SetRealitySni { sni } => Action::SetRealitySni(SetRealitySni {
+                sni: sni.to_string(),
+            }),
+            AdminAction::SetCdn { cdn } => Action::SetCdn(SetCdn {
+                cdn: cdn.map(Into::into),
+            }),
+        };
+        Self {
+            action: Some(action),
+        }
+    }
+}
+
+impl TryFrom<v1::AdminAction> for AdminAction {
+    type Error = MappingError;
+
+    fn try_from(action: v1::AdminAction) -> Result<Self, Self::Error> {
+        use admin_action::Action;
+
+        const NAME: &str = "AdminAction.name";
+        Ok(match required(action.action, "AdminAction.action")? {
+            Action::Unlock(_) => Self::Unlock,
+            Action::AddPeer(add) => Self::AddPeer {
+                peer: convert(add.peer, "AdminAction.AddPeer.peer")?,
+            },
+            Action::RevokePeer(revoke) => Self::RevokePeer {
+                name: parse(&revoke.name, NAME)?,
+            },
+            Action::ReaddressPeer(readdress) => Self::ReaddressPeer {
+                name: parse(&readdress.name, NAME)?,
+                host: convert(readdress.host, "AdminAction.ReaddressPeer.host")?,
+            },
+            Action::ExportBundle(export) => Self::ExportBundle {
+                name: parse(&export.name, NAME)?,
+            },
+            Action::SetPeerServices(set) => Self::SetPeerServices {
+                name: parse(&set.name, NAME)?,
+                services: convert_all(set.services)?,
+            },
+            Action::SetRealitySni(set) => Self::SetRealitySni {
+                sni: parse(&set.sni, "AdminAction.SetRealitySni.sni")?,
+            },
+            Action::SetCdn(set) => Self::SetCdn {
+                cdn: convert_optional(set.cdn)?,
+            },
+        })
+    }
+}
+
+impl From<AdminChallengeRequest> for v1::CreateAdminChallengeRequest {
+    fn from(request: AdminChallengeRequest) -> Self {
+        Self {
+            action: Some(request.action.into()),
+        }
+    }
+}
+
+impl TryFrom<v1::CreateAdminChallengeRequest> for AdminChallengeRequest {
+    type Error = MappingError;
+
+    fn try_from(request: v1::CreateAdminChallengeRequest) -> Result<Self, Self::Error> {
+        Ok(Self {
+            action: convert(request.action, "CreateAdminChallengeRequest.action")?,
+        })
+    }
+}
+
+impl From<AdminChallenge> for v1::AdminChallenge {
+    fn from(challenge: AdminChallenge) -> Self {
+        Self {
+            nonce: challenge.nonce.to_string(),
+            action: Some(challenge.action.into()),
+            issued_at: Some(timestamp(challenge.issued_at)),
+            expires_at: Some(timestamp(challenge.expires_at)),
+        }
+    }
+}
+
+impl TryFrom<v1::AdminChallenge> for AdminChallenge {
+    type Error = MappingError;
+
+    fn try_from(challenge: v1::AdminChallenge) -> Result<Self, Self::Error> {
+        Ok(Self {
+            nonce: parse(&challenge.nonce, "AdminChallenge.nonce")?,
+            action: convert(challenge.action, "AdminChallenge.action")?,
+            issued_at: required_timestamp(challenge.issued_at, "AdminChallenge.issued_at")?,
+            expires_at: required_timestamp(challenge.expires_at, "AdminChallenge.expires_at")?,
+        })
+    }
+}
+
+impl From<SignedAdminAction> for v1::RunAdminActionRequest {
+    fn from(signed: SignedAdminAction) -> Self {
+        Self {
+            nonce: signed.nonce.to_string(),
+            signature: signed.signature.as_str().to_owned(),
+        }
+    }
+}
+
+impl TryFrom<v1::RunAdminActionRequest> for SignedAdminAction {
+    type Error = MappingError;
+
+    fn try_from(request: v1::RunAdminActionRequest) -> Result<Self, Self::Error> {
+        Ok(Self {
+            nonce: parse(&request.nonce, "RunAdminActionRequest.nonce")?,
+            signature: parse(&request.signature, "RunAdminActionRequest.signature")?,
+        })
+    }
+}
+
+/// Turns what an admin action did into its message.
+///
+/// The server answers an exported bundle with the peer's whole profile, private key included.
+/// `export` renders it as the file the app saves (a node bundle, or a phone's sing-box
+/// profile), so no key ever appears as a typed field. The other outcomes ignore `export`.
+pub fn admin_outcome_to_proto(
+    outcome: AdminOutcome,
+    export: impl FnOnce(ClientProfile) -> v1::ExportedFile,
+) -> v1::AdminOutcome {
+    use admin_outcome::{
+        BundleExported, Outcome, PeerAdded, PeerReaddressed, PeerRevoked, PeerServicesSet,
+        SettingsChanged, Unlocked,
+    };
+
+    let outcome = match outcome {
+        AdminOutcome::Unlocked => Outcome::Unlocked(Unlocked {}),
+        AdminOutcome::PeerAdded { peer } => Outcome::PeerAdded(PeerAdded {
+            peer: Some(peer.into()),
+        }),
+        AdminOutcome::PeerRevoked { name } => Outcome::PeerRevoked(PeerRevoked {
+            name: name.to_string(),
+        }),
+        AdminOutcome::PeerReaddressed { lease } => Outcome::PeerReaddressed(PeerReaddressed {
+            lease: Some(lease.into()),
+        }),
+        AdminOutcome::BundleExported { profile } => Outcome::BundleExported(BundleExported {
+            file: Some(export(*profile)),
+        }),
+        AdminOutcome::PeerServicesSet { name } => Outcome::PeerServicesSet(PeerServicesSet {
+            name: name.to_string(),
+        }),
+        AdminOutcome::SettingsChanged => Outcome::SettingsChanged(SettingsChanged {}),
+    };
+    v1::AdminOutcome {
+        outcome: Some(outcome),
+    }
+}
+
+impl From<AdminKeyRef> for v1::AdminKeyRef {
+    fn from(key: AdminKeyRef) -> Self {
+        Self {
+            fingerprint: key.fingerprint.to_string(),
+            algorithm: key.algorithm.encode(),
+            comment: key.comment,
+        }
+    }
+}
+
+impl TryFrom<v1::AdminKeyRef> for AdminKeyRef {
+    type Error = MappingError;
+
+    fn try_from(key: v1::AdminKeyRef) -> Result<Self, Self::Error> {
+        Ok(Self {
+            fingerprint: parse(&key.fingerprint, "AdminKeyRef.fingerprint")?,
+            algorithm: AdminKeyAlgorithm::decode(key.algorithm, "AdminKeyRef.algorithm")?,
+            comment: key.comment,
+        })
+    }
+}
+
+impl From<AuditOutcome> for v1::AuditOutcome {
+    fn from(outcome: AuditOutcome) -> Self {
+        use audit_outcome::{Refused, Result as Case};
+
+        let result = match outcome {
+            AuditOutcome::Done => Case::Done(v1::Done {}),
+            AuditOutcome::Refused { reason } => Case::Refused(Refused {
+                reason: Some(reason.into()),
+            }),
+        };
+        Self {
+            result: Some(result),
+        }
+    }
+}
+
+impl TryFrom<v1::AuditOutcome> for AuditOutcome {
+    type Error = MappingError;
+
+    fn try_from(outcome: v1::AuditOutcome) -> Result<Self, Self::Error> {
+        use audit_outcome::Result as Case;
+
+        Ok(match required(outcome.result, "AuditOutcome.result")? {
+            Case::Done(_) => Self::Done,
+            Case::Refused(refused) => Self::Refused {
+                reason: convert::<_, ApiError>(refused.reason, "AuditOutcome.Refused.reason")?,
+            },
+        })
+    }
+}
+
+impl From<AuditEntry> for v1::AuditEntry {
+    fn from(entry: AuditEntry) -> Self {
+        Self {
+            at: Some(timestamp(entry.at)),
+            action: Some(entry.action.into()),
+            signer: entry.signer.map(Into::into),
+            outcome: Some(entry.outcome.into()),
+        }
+    }
+}
+
+impl TryFrom<v1::AuditEntry> for AuditEntry {
+    type Error = MappingError;
+
+    fn try_from(entry: v1::AuditEntry) -> Result<Self, Self::Error> {
+        Ok(Self {
+            at: required_timestamp(entry.at, "AuditEntry.at")?,
+            action: convert(entry.action, "AuditEntry.action")?,
+            signer: convert_optional(entry.signer)?,
+            outcome: convert(entry.outcome, "AuditEntry.outcome")?,
+        })
+    }
+}
+
+impl From<AuditLog> for v1::AuditLog {
+    fn from(log: AuditLog) -> Self {
+        Self {
+            entries: encode_all(log.entries),
+        }
+    }
+}
+
+impl TryFrom<v1::AuditLog> for AuditLog {
+    type Error = MappingError;
+
+    fn try_from(log: v1::AuditLog) -> Result<Self, Self::Error> {
+        Ok(Self {
+            entries: convert_all(log.entries)?,
+        })
+    }
+}

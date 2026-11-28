@@ -55,7 +55,6 @@ serde_via_text!(PeerName, as_str);
 /// What kind of device a peer is (gen.py's `mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[non_exhaustive]
 pub enum DeviceKind {
     /// Native WireGuard plus wgframe plus sing-box. Fully reachable, and it can publish real
     /// subnets into the overlay.
@@ -180,7 +179,6 @@ pub(crate) fn check_subnets(
 /// Whether a peer is online, from its latest WireGuard handshake at the hub.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum Presence {
     /// A handshake within [`ONLINE_WINDOW_SECONDS`].
     Online { last_handshake: Timestamp },

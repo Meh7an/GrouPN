@@ -1,0 +1,1152 @@
+// The contract between the native apps and the local agent, over a Windows named pipe or a Unix
+// socket. Rust, C# and Swift code is generated from this file; nothing is written by hand.
+//
+// Rules for changing it within v1: changes are additive. A field number is never reused or
+// renumbered, a removed field is marked `reserved`, and every call has its own request and
+// response messages so each can gain fields alone. Readers ignore fields they do not know.
+//
+// Conventions:
+//   Times are google.protobuf.Timestamp with whole seconds (nanos is 0).
+//   Addresses, ranges, domains, names and fingerprints are strings, such as "10.66.0.21" and
+//   "192.168.50.0/24". The agent checks every string it receives; the apps never parse them.
+//   Every enum starts with an _UNSPECIFIED value, which is never valid.
+//   A unary response holds either its result or an Error. gRPC status codes are kept for
+//   faults below the contract: the agent stopping, a caller the transport refuses, a malformed
+//   message, or a call an older agent does not have (UNIMPLEMENTED).
+//   Secrets never appear as typed fields. Bundles travel as opaque file bytes.
+
+syntax = "proto3";
+
+package groupn.agent.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option csharp_namespace = "GrouPN.Agent.V1";
+
+// The local agent. Every caller the transport admits may use every call; admin actions are
+// guarded by the server, which checks the SSH signature on each one.
+service Agent {
+  // Returns the agent's version and the contract revision it serves.
+  rpc GetAgentInfo(GetAgentInfoRequest) returns (GetAgentInfoResponse);
+
+  // Streams the full status: the current one at once, then again after every change, until the
+  // caller cancels.
+  rpc WatchStatus(WatchStatusRequest) returns (stream WatchStatusResponse);
+
+  // Starts connecting. It returns once the agent has accepted the request; the status stream
+  // shows the progress.
+  rpc Connect(ConnectRequest) returns (ConnectResponse);
+  // Disconnects, or cancels a connect in progress. Always rules keep working while off.
+  rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
+  // Changes the profile. While connected the tunnel restarts with it; while off it is the
+  // profile the next connect uses.
+  rpc SetProfile(SetProfileRequest) returns (SetProfileResponse);
+  // Changes the exit route, the same way as SetProfile.
+  rpc SetExit(SetExitRequest) returns (SetExitResponse);
+
+  // Lists every peer with its presence. Needs the overlay: LAN or Full, connected.
+  rpc ListPeers(ListPeersRequest) returns (ListPeersResponse);
+  // Lists every service the peers announce, with reachability. Needs the overlay.
+  rpc ListServices(ListServicesRequest) returns (ListServicesResponse);
+  // Lists the addresses still free in the server's pool.
+  rpc ListFreeAddresses(ListFreeAddressesRequest) returns (ListFreeAddressesResponse);
+  // Asks the server to move this device to a free address. The tunnel restarts with it.
+  rpc RequestAddress(RequestAddressRequest) returns (RequestAddressResponse);
+
+  // Lists this device's services, announced or not.
+  rpc ListLocalServices(ListLocalServicesRequest) returns (ListLocalServicesResponse);
+  // Replaces this device's services. The announced ones are sent to the server.
+  rpc SetLocalServices(SetLocalServicesRequest) returns (SetLocalServicesResponse);
+
+  // Returns both rule lists, each in the order its rules were added.
+  rpc ListRules(ListRulesRequest) returns (ListRulesResponse);
+  // Parses one value and adds it to the end of a list.
+  rpc AddRule(AddRuleRequest) returns (AddRuleResponse);
+  // Replaces a rule in one step: a new value, the other list, or both.
+  rpc UpdateRule(UpdateRuleRequest) returns (UpdateRuleResponse);
+  // Removes a rule from whichever list holds it.
+  rpc RemoveRule(RemoveRuleRequest) returns (RemoveRuleResponse);
+  // Adds the rules of a rules file. With dry_run set it changes nothing and returns the preview.
+  rpc ImportRules(ImportRulesRequest) returns (ImportRulesResponse);
+  // Returns both lists as a rules file.
+  rpc ExportRules(ExportRulesRequest) returns (ExportRulesResponse);
+
+  // Reads a bundle file and describes it, without importing it.
+  rpc PreviewBundle(PreviewBundleRequest) returns (PreviewBundleResponse);
+  // Imports a bundle file as this device's profile, replacing any earlier one.
+  rpc ImportBundle(ImportBundleRequest) returns (ImportBundleResponse);
+
+  // Asks the server for a single-use challenge bound to one admin action.
+  rpc CreateAdminChallenge(CreateAdminChallengeRequest) returns (CreateAdminChallengeResponse);
+  // Sends the app's signature over a challenge; the server then runs the challenge's action.
+  rpc RunAdminAction(RunAdminActionRequest) returns (RunAdminActionResponse);
+  // Returns the server's audit log, newest first.
+  rpc GetAuditLog(GetAuditLogRequest) returns (GetAuditLogResponse);
+}
+
+// The result of a call that returns nothing else.
+message Done {}
+
+// A file the agent hands to the app to save, such as exported rules or a bundle.
+message ExportedFile {
+  // A suggested file name, without a folder.
+  string name = 1;
+  bytes content = 2;
+}
+
+// ----------------------------------------------------------------------------------------------
+// Profiles, exit routes and the status
+// ----------------------------------------------------------------------------------------------
+
+// Which traffic goes through the VPN.
+enum Profile {
+  PROFILE_UNSPECIFIED = 0;
+  // The overlay and published subnets only; the internet stays direct.
+  PROFILE_LAN = 1;
+  // All internet traffic through REALITY, and no overlay.
+  PROFILE_INTERNET = 2;
+  // Both: the overlay, and the internet through REALITY.
+  PROFILE_FULL = 3;
+}
+
+// How the device reaches the server.
+enum Exit {
+  EXIT_UNSPECIFIED = 0;
+  // Straight to the server on TCP 443.
+  EXIT_REALITY = 1;
+  // Through Cloudflare, once the server has the CDN fallback set up.
+  EXIT_CDN = 2;
+}
+
+// A profile with an exit route.
+message Selection {
+  Profile profile = 1;
+  Exit exit = 2;
+}
+
+// The tunnel's state, as the status view and the tray show it.
+message ConnectionState {
+  // Not connected. Always rules may still be active (AgentStatus.rules).
+  message Off {}
+  // Bringing the tunnel up for the first time.
+  message Connecting {
+    Selection selection = 1;
+  }
+  // Up since `since`.
+  message Connected {
+    Selection selection = 1;
+    google.protobuf.Timestamp since = 2;
+  }
+  // Lost briefly and coming back; `since` is when it dropped.
+  message Reconnecting {
+    Selection selection = 1;
+    google.protobuf.Timestamp since = 2;
+  }
+  // REALITY unreachable since `since`; always rules go direct until it returns.
+  message Down {
+    Selection selection = 1;
+    google.protobuf.Timestamp since = 2;
+  }
+
+  oneof state {
+    Off off = 1;
+    Connecting connecting = 2;
+    Connected connected = 3;
+    Reconnecting reconnecting = 4;
+    Down down = 5;
+  }
+}
+
+// Where one kind of traffic goes: the route line's patterns in the design.
+enum RouteState {
+  ROUTE_STATE_UNSPECIFIED = 0;
+  // Through the VPN (solid).
+  ROUTE_STATE_THROUGH = 1;
+  // Direct, as configured (dashed).
+  ROUTE_STATE_DIRECT = 2;
+  // Held until the tunnel is up (dotted).
+  ROUTE_STATE_WAITING = 3;
+  // Not reachable (dotted, red).
+  ROUTE_STATE_UNREACHABLE = 4;
+  // Meant for the VPN, but direct while it is down (dashed, amber).
+  ROUTE_STATE_BYPASSED = 5;
+}
+
+// Where each kind of traffic goes. An unset field does not apply in this state, such as the
+// overlay in the Internet profile, or a rule list that is empty.
+message Routes {
+  // Traffic to peers and published subnets.
+  optional RouteState lan = 1;
+  // All other internet traffic.
+  optional RouteState internet = 2;
+  // Traffic matching always via VPN rules.
+  optional RouteState always = 3;
+  // Traffic matching never via VPN rules.
+  optional RouteState never = 4;
+}
+
+// How many rules each list holds.
+message RuleCounts {
+  uint32 always = 1;
+  uint32 never = 2;
+}
+
+// Whether the local wgframe stream carries traffic both ways.
+message StreamHealth {
+  // Packets go both ways.
+  message Flowing {}
+  // Packets go out and nothing comes back, since `since`.
+  message SendOnly {
+    google.protobuf.Timestamp since = 1;
+  }
+  // No traffic either way, which is normal while idle.
+  message Idle {}
+  // No stream is open.
+  message Closed {}
+
+  oneof state {
+    Flowing flowing = 1;
+    SendOnly send_only = 2;
+    Idle idle = 3;
+    Closed closed = 4;
+  }
+}
+
+// The state of a local port the agent needs.
+message PortHealth {
+  message Listening {}
+  message NotListening {}
+  // Another program holds the port.
+  message InUse {
+    // The program, when the agent can tell.
+    optional string by = 1;
+  }
+
+  oneof state {
+    Listening listening = 1;
+    NotListening not_listening = 2;
+    InUse in_use = 3;
+  }
+}
+
+// The state of a child process the agent supervises.
+message ProcessHealth {
+  message Running {
+    uint32 restarts_24h = 1;
+  }
+  // It keeps exiting soon after each start; the agent backs off.
+  message CrashLoop {
+    uint32 restarts_24h = 1;
+  }
+  message Stopped {}
+
+  oneof state {
+    Running running = 1;
+    CrashLoop crash_loop = 2;
+    Stopped stopped = 3;
+  }
+}
+
+// The WireGuard tunnel's health.
+message TunnelHealth {
+  // Whether the interface (wg0) is up.
+  bool up = 1;
+  optional uint32 mtu = 2;
+  // Unset before the first handshake.
+  google.protobuf.Timestamp latest_handshake = 3;
+  uint64 received_bytes = 4;
+  uint64 sent_bytes = 5;
+  StreamHealth stream = 6;
+}
+
+// One pass of the agent's health checks, as diagnostics shows it.
+message HealthCheck {
+  google.protobuf.Timestamp checked_at = 1;
+  // WireGuard, when the profile runs it (LAN and Full).
+  TunnelHealth tunnel = 2;
+  // sing-box's frame-in port (127.0.0.1:7000), when the profile runs it.
+  PortHealth frame_port = 3;
+  ProcessHealth sing_box = 4;
+  // Old stealth-lan services found on this device, which can hold its ports.
+  repeated string legacy_services = 5;
+}
+
+// Everything the status stream carries.
+message AgentStatus {
+  ConnectionState connection = 1;
+  // The profile and exit route the next connect uses; unset until a profile is imported.
+  Selection selection = 2;
+  // The exit routes this device can use: REALITY, and the CDN once the server has it.
+  repeated Exit exits = 3;
+  Routes routes = 4;
+  RuleCounts rules = 5;
+  // This device's overlay address; unset until a profile is imported.
+  optional string address = 6;
+  // The latest health check; unset before the first one.
+  HealthCheck health = 7;
+}
+
+// ----------------------------------------------------------------------------------------------
+// Peers and addresses
+// ----------------------------------------------------------------------------------------------
+
+// What kind of device a peer is.
+enum DeviceKind {
+  DEVICE_KIND_UNSPECIFIED = 0;
+  // Native WireGuard, wgframe and sing-box; it can publish real subnets.
+  DEVICE_KIND_NODE = 1;
+  // A phone running the sing-box app alone; the apps call it a phone.
+  DEVICE_KIND_APP = 2;
+}
+
+// A host in the overlay network (10.66.0.0/24).
+message OverlayHost {
+  // The host number, 2 to 254.
+  uint32 number = 1;
+  // The address, such as "10.66.0.22". The agent fills it for display and ignores it on input.
+  string address = 2;
+}
+
+// One device on the overlay.
+message Peer {
+  // One DNS label, such as "royal-pc".
+  string name = 1;
+  DeviceKind kind = 2;
+  OverlayHost host = 3;
+  // The real subnets a node routes into the overlay, such as "192.168.50.0/24".
+  repeated string subnets = 4;
+}
+
+// Whether a peer is online: a WireGuard handshake at the hub in the last 3 minutes.
+message Presence {
+  message Online {
+    google.protobuf.Timestamp last_handshake = 1;
+  }
+  message Offline {
+    // The latest handshake; unset if there never was one.
+    google.protobuf.Timestamp last_seen = 1;
+  }
+
+  oneof state {
+    Online online = 1;
+    Offline offline = 2;
+  }
+}
+
+// A peer with its presence, as the peers list shows it.
+message PeerStatus {
+  Peer peer = 1;
+  Presence presence = 2;
+}
+
+message PeerList {
+  repeated PeerStatus peers = 1;
+}
+
+// A peer's address in the server's pool.
+message AddressLease {
+  string peer = 1;
+  OverlayHost host = 2;
+  // When the peer got this address.
+  google.protobuf.Timestamp since = 3;
+}
+
+message FreeAddresses {
+  repeated OverlayHost hosts = 1;
+}
+
+// ----------------------------------------------------------------------------------------------
+// Services
+// ----------------------------------------------------------------------------------------------
+
+enum Transport {
+  TRANSPORT_UNSPECIFIED = 0;
+  TRANSPORT_TCP = 1;
+  TRANSPORT_UDP = 2;
+}
+
+// A service as its peer announces it.
+message ServiceSpec {
+  // A display name, such as "File share": 1 to 64 characters.
+  string name = 1;
+  Transport transport = 2;
+  // 1 to 65535.
+  uint32 port = 3;
+}
+
+// Whether the server's last probe reached a service. Only TCP services are probed.
+message Reachability {
+  // Not probed: a UDP service, or one announced moments ago.
+  message NotChecked {}
+  // A probe is running.
+  message Checking {}
+  message Reachable {
+    google.protobuf.Timestamp checked_at = 1;
+  }
+  message Unreachable {
+    google.protobuf.Timestamp checked_at = 1;
+  }
+
+  oneof state {
+    NotChecked not_checked = 1;
+    Checking checking = 2;
+    Reachable reachable = 3;
+    Unreachable unreachable = 4;
+  }
+}
+
+// An announced service as other peers see it.
+message ServiceEntry {
+  string peer = 1;
+  ServiceSpec service = 2;
+  Reachability reachability = 3;
+}
+
+message ServiceList {
+  repeated ServiceEntry services = 1;
+}
+
+// A service on this device. Switched off, it stays here but is hidden from peers.
+message LocalService {
+  ServiceSpec service = 1;
+  bool announced = 2;
+}
+
+message LocalServiceList {
+  repeated LocalService services = 1;
+}
+
+// ----------------------------------------------------------------------------------------------
+// Routing rules
+// ----------------------------------------------------------------------------------------------
+
+// One routing rule. A range is never /32 (that is an address) and never /0; IPv4 only.
+message RoutingRule {
+  oneof rule {
+    // This domain only.
+    string domain = 1;
+    // This domain and its subdomains.
+    string domain_suffix = 2;
+    // One IPv4 address.
+    string ip = 3;
+    // An IPv4 range.
+    string cidr = 4;
+  }
+}
+
+// Which of the two lists a rule is in.
+enum RuleList {
+  RULE_LIST_UNSPECIFIED = 0;
+  // Always via VPN, even while GrouPN is off.
+  RULE_LIST_ALWAYS = 1;
+  // Never via VPN, even while connected.
+  RULE_LIST_NEVER = 2;
+}
+
+// How a domain rule matches, as the add form's Match choice sets it.
+enum DomainMatch {
+  DOMAIN_MATCH_UNSPECIFIED = 0;
+  // This domain and its subdomains: the form's default.
+  DOMAIN_MATCH_WITH_SUBDOMAINS = 1;
+  // This domain only.
+  DOMAIN_MATCH_EXACT = 2;
+}
+
+// Both rule lists, each in the order its rules were added. A rule is in at most one list.
+message RuleLists {
+  repeated RoutingRule always = 1;
+  repeated RoutingRule never = 2;
+}
+
+// A line of a rules file that an import skips.
+message SkippedLine {
+  // The line number, from 1.
+  uint32 line = 1;
+  // The line's value, as the file has it.
+  string text = 2;
+  oneof reason {
+    // The rule is in this list already, or earlier in the same file.
+    RuleList already_in = 3;
+    // The value is not a valid rule.
+    ValidationError invalid = 4;
+  }
+}
+
+// What an import adds, or would add with dry_run.
+message RuleImport {
+  RuleCounts added = 1;
+  repeated SkippedLine skipped = 2;
+}
+
+// ----------------------------------------------------------------------------------------------
+// Bundles
+// ----------------------------------------------------------------------------------------------
+
+// What a bundle file holds, for the review step before import.
+message BundleSummary {
+  // The device the bundle is for.
+  Peer peer = 1;
+  // The exit routes it can use.
+  repeated Exit exits = 2;
+}
+
+// ----------------------------------------------------------------------------------------------
+// Admin
+// ----------------------------------------------------------------------------------------------
+
+// The CDN fallback's settings.
+message CdnSettings {
+  // The proxied Cloudflare name of the server.
+  string domain = 1;
+  // The origin port: 2053, 2083, 2087, 2096 or 8443.
+  uint32 origin_port = 2;
+  // A Cloudflare address or name for clients to dial instead of `domain`.
+  optional string edge = 3;
+}
+
+// A change only an admin may make. Each needs a fresh signature and is audited.
+message AdminAction {
+  // Proves an admin key and changes nothing.
+  message Unlock {}
+  // Adds a peer at a free address.
+  message AddPeer {
+    Peer peer = 1;
+  }
+  // Removes a peer's access for good.
+  message RevokePeer {
+    string name = 1;
+  }
+  // Moves a peer to another free address.
+  message ReaddressPeer {
+    string name = 1;
+    OverlayHost host = 2;
+  }
+  // Hands out a peer's bundle: a node bundle, or a phone's sing-box profile.
+  message ExportBundle {
+    string name = 1;
+  }
+  // Replaces the services a peer announces.
+  message SetPeerServices {
+    string name = 1;
+    repeated ServiceSpec services = 2;
+  }
+  // Changes the site REALITY borrows.
+  message SetRealitySni {
+    string sni = 1;
+  }
+  // Sets up or changes the CDN fallback; an unset `cdn` removes it.
+  message SetCdn {
+    CdnSettings cdn = 1;
+  }
+
+  oneof action {
+    Unlock unlock = 1;
+    AddPeer add_peer = 2;
+    RevokePeer revoke_peer = 3;
+    ReaddressPeer readdress_peer = 4;
+    ExportBundle export_bundle = 5;
+    SetPeerServices set_peer_services = 6;
+    SetRealitySni set_reality_sni = 7;
+    SetCdn set_cdn = 8;
+  }
+}
+
+// A single-use challenge bound to one action. The exact bytes the admin key signs come with
+// the SSHSIG spike (M0.6), as a new field.
+message AdminChallenge {
+  // 64 lowercase hex digits.
+  string nonce = 1;
+  AdminAction action = 2;
+  google.protobuf.Timestamp issued_at = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+// What an admin action did.
+message AdminOutcome {
+  message Unlocked {}
+  message PeerAdded {
+    Peer peer = 1;
+  }
+  message PeerRevoked {
+    string name = 1;
+  }
+  message PeerReaddressed {
+    AddressLease lease = 1;
+  }
+  // The bundle file to save; its format comes with the enrollment decision.
+  message BundleExported {
+    ExportedFile file = 1;
+  }
+  message PeerServicesSet {
+    string name = 1;
+  }
+  message SettingsChanged {}
+
+  oneof outcome {
+    Unlocked unlocked = 1;
+    PeerAdded peer_added = 2;
+    PeerRevoked peer_revoked = 3;
+    PeerReaddressed peer_readdressed = 4;
+    BundleExported bundle_exported = 5;
+    PeerServicesSet peer_services_set = 6;
+    SettingsChanged settings_changed = 7;
+  }
+}
+
+// The kind of SSH key that signs admin actions.
+enum AdminKeyAlgorithm {
+  ADMIN_KEY_ALGORITHM_UNSPECIFIED = 0;
+  // ssh-ed25519.
+  ADMIN_KEY_ALGORITHM_ED25519 = 1;
+  // sk-ssh-ed25519@openssh.com, a hardware security key.
+  ADMIN_KEY_ALGORITHM_SK_ED25519 = 2;
+}
+
+// Which admin key signed an action.
+message AdminKeyRef {
+  // "SHA256:" and 43 characters, as ssh-keygen -l prints it.
+  string fingerprint = 1;
+  AdminKeyAlgorithm algorithm = 2;
+  // The key's comment, such as "you@laptop-07".
+  string comment = 3;
+}
+
+// How an admin action ended.
+message AuditOutcome {
+  message Refused {
+    ApiError reason = 1;
+  }
+
+  oneof result {
+    Done done = 1;
+    Refused refused = 2;
+  }
+}
+
+// One line of the audit log.
+message AuditEntry {
+  google.protobuf.Timestamp at = 1;
+  AdminAction action = 2;
+  // The key that signed, when the server could tell.
+  AdminKeyRef signer = 3;
+  AuditOutcome outcome = 4;
+}
+
+// The audit log, newest first.
+message AuditLog {
+  repeated AuditEntry entries = 1;
+}
+
+// ----------------------------------------------------------------------------------------------
+// Errors
+// ----------------------------------------------------------------------------------------------
+
+// Why a call was refused. The apps word the message from the fields.
+message Error {
+  oneof kind {
+    // The server companion refused it.
+    ApiError server = 1;
+    // A value is not valid.
+    ValidationError invalid = 2;
+    // A change to the rule lists is not allowed.
+    RuleError rule = 3;
+    // The agent refused it.
+    AgentError agent = 4;
+  }
+}
+
+// Why the server companion refused a request.
+message ApiError {
+  // The caller is not a peer on the overlay.
+  message NotAPeer {}
+  message PeerNotFound {
+    string name = 1;
+  }
+  message NameTaken {
+    string name = 1;
+  }
+  message AddressTaken {
+    OverlayHost host = 1;
+    // The peer using it.
+    string by = 2;
+  }
+  // No free address is left.
+  message PoolFull {}
+  // Only an admin can make this change.
+  message AdminOnly {}
+  message Invalid {
+    string message = 1;
+  }
+  message ChallengeUnknown {}
+  message ChallengeUsed {}
+  message ChallengeExpired {}
+  message SignatureInvalid {}
+  // The key is not on the admin list.
+  message KeyNotAdmin {}
+  // The server failed; the details are in its log.
+  message ServerFailure {}
+
+  oneof code {
+    NotAPeer not_a_peer = 1;
+    PeerNotFound peer_not_found = 2;
+    NameTaken name_taken = 3;
+    AddressTaken address_taken = 4;
+    PoolFull pool_full = 5;
+    AdminOnly admin_only = 6;
+    Invalid invalid = 7;
+    ChallengeUnknown challenge_unknown = 8;
+    ChallengeUsed challenge_used = 9;
+    ChallengeExpired challenge_expired = 10;
+    SignatureInvalid signature_invalid = 11;
+    KeyNotAdmin key_not_admin = 12;
+    ServerFailure server_failure = 13;
+  }
+}
+
+// Names a key, ID or other encoded value that failed to parse. Errors about secret values name
+// the kind only, never the text.
+enum EncodedKind {
+  ENCODED_KIND_UNSPECIFIED = 0;
+  ENCODED_KIND_WG_PRIVATE_KEY = 1;
+  ENCODED_KIND_WG_PUBLIC_KEY = 2;
+  ENCODED_KIND_REALITY_PRIVATE_KEY = 3;
+  ENCODED_KIND_REALITY_PUBLIC_KEY = 4;
+  ENCODED_KIND_SHORT_ID = 5;
+  ENCODED_KIND_VLESS_UUID = 6;
+  ENCODED_KIND_TLS_PRIVATE_KEY = 7;
+  ENCODED_KIND_CERTIFICATE = 8;
+  ENCODED_KIND_CDN_PATH = 9;
+  ENCODED_KIND_KEY_FINGERPRINT = 10;
+  ENCODED_KIND_NONCE = 11;
+  ENCODED_KIND_SSH_SIGNATURE = 12;
+}
+
+// Why a DNS label (a peer name, or one part of a domain) was refused.
+enum LabelProblem {
+  LABEL_PROBLEM_UNSPECIFIED = 0;
+  LABEL_PROBLEM_EMPTY = 1;
+  // Longer than 63 characters.
+  LABEL_PROBLEM_TOO_LONG = 2;
+  LABEL_PROBLEM_UPPERCASE = 3;
+  // Only letters, digits and hyphens are allowed.
+  LABEL_PROBLEM_BAD_CHARACTER = 4;
+  LABEL_PROBLEM_HYPHEN_AT_EDGE = 5;
+}
+
+// Why a domain name was refused.
+enum DomainProblem {
+  DOMAIN_PROBLEM_UNSPECIFIED = 0;
+  DOMAIN_PROBLEM_EMPTY = 1;
+  // Only ASCII is allowed (the xn-- form).
+  DOMAIN_PROBLEM_NOT_ASCII = 2;
+  // Longer than 253 characters.
+  DOMAIN_PROBLEM_TOO_LONG = 3;
+  // A label is not valid; ValidationError.Domain.label says why.
+  DOMAIN_PROBLEM_LABEL = 4;
+  // The last label is all digits.
+  DOMAIN_PROBLEM_NUMERIC_LAST_LABEL = 5;
+}
+
+// Why a free-text value, such as a service name, was refused.
+enum TextProblem {
+  TEXT_PROBLEM_UNSPECIFIED = 0;
+  TEXT_PROBLEM_EMPTY = 1;
+  TEXT_PROBLEM_TOO_LONG = 2;
+  TEXT_PROBLEM_CONTROL_CHARACTER = 3;
+  // It starts or ends with a space.
+  TEXT_PROBLEM_EDGE_WHITESPACE = 4;
+}
+
+// A value that failed validation.
+message ValidationError {
+  message Encoding {
+    EncodedKind kind = 1;
+  }
+  message PeerName {
+    string name = 1;
+    LabelProblem problem = 2;
+  }
+  // A host number outside 2 to 254.
+  message HostNumber {
+    uint32 value = 1;
+  }
+  message NotInOverlay {
+    string address = 1;
+  }
+  // Not a valid address or range, such as "300.1.1.1".
+  message Address {
+    string input = 1;
+  }
+  // A range with host bits set; `network` is the range it means.
+  message HostBitsSet {
+    string input = 1;
+    string network = 2;
+  }
+  // A range of every address (/0).
+  message ZeroPrefix {}
+  message Domain {
+    string input = 1;
+    DomainProblem problem = 2;
+    // Set when `problem` is DOMAIN_PROBLEM_LABEL.
+    optional LabelProblem label = 3;
+  }
+  // A published subnet overlaps the overlay network.
+  message SubnetInOverlay {
+    string subnet = 1;
+  }
+  message DuplicateSubnet {
+    string subnet = 1;
+  }
+  // A phone cannot publish subnets.
+  message SubnetsOnApp {}
+  // Not a Cloudflare HTTPS port other than 443.
+  message CdnPort {
+    uint32 port = 1;
+  }
+  message ServiceName {
+    TextProblem problem = 1;
+  }
+
+  oneof problem {
+    Encoding encoding = 1;
+    PeerName peer_name = 2;
+    HostNumber host_number = 3;
+    NotInOverlay not_in_overlay = 4;
+    Address address = 5;
+    HostBitsSet host_bits_set = 6;
+    ZeroPrefix zero_prefix = 7;
+    Domain domain = 8;
+    SubnetInOverlay subnet_in_overlay = 9;
+    DuplicateSubnet duplicate_subnet = 10;
+    SubnetsOnApp subnets_on_app = 11;
+    CdnPort cdn_port = 12;
+    ServiceName service_name = 13;
+  }
+}
+
+// Why a change to the rule lists was refused.
+message RuleError {
+  // The same rule is in a list already; a rule is in one list only.
+  message AlreadyInList {
+    RoutingRule rule = 1;
+    RuleList list = 2;
+  }
+
+  oneof kind {
+    AlreadyInList already_in_list = 1;
+  }
+}
+
+// Why the agent itself refused a call.
+message AgentError {
+  // No profile is imported yet.
+  message NoProfile {}
+  // The call needs a connected tunnel.
+  message NotConnected {}
+  // The call needs the overlay, which this profile does not use.
+  message LanUnavailable {
+    Profile profile = 1;
+  }
+  // The server companion did not answer.
+  message ServerUnreachable {}
+  // A change is in progress (connecting, reconnecting or importing); try again once it settles.
+  message Busy {}
+  // This device cannot use the exit route, such as the CDN before the server has it.
+  message ExitUnavailable {
+    Exit exit = 1;
+  }
+  // No list holds the rule.
+  message RuleNotFound {
+    RoutingRule rule = 1;
+  }
+  // The file is not a GrouPN bundle.
+  message BundleNotRecognized {}
+  // The bundle is for a phone, named here; it belongs in the sing-box app.
+  message BundleForPhone {
+    string name = 1;
+  }
+  // The agent failed; the details are in its log.
+  message AgentFailure {}
+
+  oneof kind {
+    NoProfile no_profile = 1;
+    NotConnected not_connected = 2;
+    LanUnavailable lan_unavailable = 3;
+    ServerUnreachable server_unreachable = 4;
+    Busy busy = 5;
+    ExitUnavailable exit_unavailable = 6;
+    RuleNotFound rule_not_found = 7;
+    BundleNotRecognized bundle_not_recognized = 8;
+    BundleForPhone bundle_for_phone = 9;
+    AgentFailure agent_failure = 10;
+  }
+}
+
+// ----------------------------------------------------------------------------------------------
+// Requests and responses
+// ----------------------------------------------------------------------------------------------
+
+message AgentInfo {
+  // The agent's version, such as "0.1.0".
+  string version = 1;
+  // The contract revision the agent serves. Revision 1 is this first contract; each additive
+  // change raises it by one.
+  uint32 contract_revision = 2;
+}
+
+message GetAgentInfoRequest {}
+
+message GetAgentInfoResponse {
+  oneof result {
+    AgentInfo info = 1;
+    Error error = 2;
+  }
+}
+
+message WatchStatusRequest {}
+
+message WatchStatusResponse {
+  AgentStatus status = 1;
+}
+
+message ConnectRequest {
+  // The profile and exit route to use; unset uses AgentStatus.selection.
+  Selection selection = 1;
+}
+
+message ConnectResponse {
+  oneof result {
+    Done done = 1;
+    Error error = 2;
+  }
+}
+
+message DisconnectRequest {}
+
+message DisconnectResponse {
+  oneof result {
+    Done done = 1;
+    Error error = 2;
+  }
+}
+
+message SetProfileRequest {
+  Profile profile = 1;
+}
+
+message SetProfileResponse {
+  oneof result {
+    Done done = 1;
+    Error error = 2;
+  }
+}
+
+message SetExitRequest {
+  Exit exit = 1;
+}
+
+message SetExitResponse {
+  oneof result {
+    Done done = 1;
+    Error error = 2;
+  }
+}
+
+message ListPeersRequest {}
+
+message ListPeersResponse {
+  oneof result {
+    PeerList peers = 1;
+    Error error = 2;
+  }
+}
+
+message ListServicesRequest {}
+
+message ListServicesResponse {
+  oneof result {
+    ServiceList services = 1;
+    Error error = 2;
+  }
+}
+
+message ListFreeAddressesRequest {}
+
+message ListFreeAddressesResponse {
+  oneof result {
+    FreeAddresses free = 1;
+    Error error = 2;
+  }
+}
+
+message RequestAddressRequest {
+  // The host number to move to, 2 to 254.
+  uint32 host = 1;
+}
+
+message RequestAddressResponse {
+  oneof result {
+    AddressLease lease = 1;
+    Error error = 2;
+  }
+}
+
+message ListLocalServicesRequest {}
+
+message ListLocalServicesResponse {
+  oneof result {
+    LocalServiceList services = 1;
+    Error error = 2;
+  }
+}
+
+message SetLocalServicesRequest {
+  repeated LocalService services = 1;
+}
+
+message SetLocalServicesResponse {
+  oneof result {
+    // The list as saved.
+    LocalServiceList services = 1;
+    Error error = 2;
+  }
+}
+
+message ListRulesRequest {}
+
+message ListRulesResponse {
+  oneof result {
+    RuleLists rules = 1;
+    Error error = 2;
+  }
+}
+
+message AddRuleRequest {
+  RuleList list = 1;
+  // An IPv4 address ("203.0.113.7"), an IPv4 range ("203.0.113.0/24") or a domain.
+  string value = 2;
+  // How a domain matches; the agent ignores it for addresses and ranges.
+  DomainMatch domain_match = 3;
+}
+
+message AddRuleResponse {
+  oneof result {
+    // The rule as stored: "203.0.113.7/32" is stored as an address.
+    RoutingRule rule = 1;
+    Error error = 2;
+  }
+}
+
+message UpdateRuleRequest {
+  // The rule to replace.
+  RoutingRule rule = 1;
+  // The list it ends up in: in place if it stays in the same list, at the end of the other.
+  RuleList list = 2;
+  // Its new value and match, as AddRuleRequest takes them.
+  string value = 3;
+  DomainMatch domain_match = 4;
+}
+
+message UpdateRuleResponse {
+  oneof result {
+    RoutingRule rule = 1;
+    Error error = 2;
+  }
+}
+
+message RemoveRuleRequest {
+  RoutingRule rule = 1;
+}
+
+message RemoveRuleResponse {
+  oneof result {
+    // The list the rule was removed from.
+    RuleList removed_from = 1;
+    Error error = 2;
+  }
+}
+
+message ImportRulesRequest {
+  // The rules file, as the app read it.
+  bytes content = 1;
+  // Changes nothing and returns what the import would do.
+  bool dry_run = 2;
+}
+
+message ImportRulesResponse {
+  oneof result {
+    RuleImport report = 1;
+    Error error = 2;
+  }
+}
+
+message ExportRulesRequest {}
+
+message ExportRulesResponse {
+  oneof result {
+    ExportedFile file = 1;
+    Error error = 2;
+  }
+}
+
+message PreviewBundleRequest {
+  // The bundle file the user picked, as the app read it. The agent never opens a user's path.
+  bytes bundle = 1;
+}
+
+message PreviewBundleResponse {
+  oneof result {
+    BundleSummary summary = 1;
+    Error error = 2;
+  }
+}
+
+message ImportBundleRequest {
+  // The same bytes PreviewBundle described.
+  bytes bundle = 1;
+  // The profile to start with; the exit route starts as REALITY.
+  Profile start_profile = 2;
+  // Connects once imported ("Import and connect"); false is "Import only".
+  bool connect = 3;
+}
+
+message ImportBundleResponse {
+  oneof result {
+    BundleSummary summary = 1;
+    Error error = 2;
+  }
+}
+
+message CreateAdminChallengeRequest {
+  AdminAction action = 1;
+}
+
+message CreateAdminChallengeResponse {
+  oneof result {
+    AdminChallenge challenge = 1;
+    Error error = 2;
+  }
+}
+
+message RunAdminActionRequest {
+  // The challenge's nonce.
+  string nonce = 1;
+  // The armored SSH signature, as ssh-keygen -Y sign writes it.
+  string signature = 2;
+}
+
+message RunAdminActionResponse {
+  oneof result {
+    AdminOutcome outcome = 1;
+    Error error = 2;
+  }
+}
+
+message GetAuditLogRequest {}
+
+message GetAuditLogResponse {
+  oneof result {
+    AuditLog log = 1;
+    Error error = 2;
+  }
+}

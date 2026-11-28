@@ -18,7 +18,6 @@ const MAX_CDN_PATH_LEN: usize = 256;
 /// Which traffic a device sends through the VPN: gen.py's three profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[non_exhaustive]
 pub enum Profile {
     /// The overlay and published subnets only; the internet stays direct.
     Lan,
@@ -61,7 +60,6 @@ impl fmt::Display for Profile {
 /// How a device reaches the server (the apps call it the exit route).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[non_exhaustive]
 pub enum Exit {
     /// VLESS + REALITY + Vision on TCP 443, straight to the server.
     Reality,

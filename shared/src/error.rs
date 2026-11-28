@@ -6,7 +6,6 @@ use crate::net::Ipv4Network;
 ///
 /// Errors about secret values name the kind of value only, never the text that was given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum EncodedKind {
     WgPrivateKey,
     WgPublicKey,
@@ -43,7 +42,6 @@ impl fmt::Display for EncodedKind {
 
 /// Why a DNS label (a peer name, or one part of a domain) was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum LabelProblem {
     Empty,
     TooLong,
@@ -66,7 +64,6 @@ impl fmt::Display for LabelProblem {
 
 /// Why a domain name was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum DomainProblem {
     Empty,
     NotAscii,
@@ -89,7 +86,6 @@ impl fmt::Display for DomainProblem {
 
 /// Why a free-text value, such as a service name, was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum TextProblem {
     Empty,
     TooLong,
@@ -110,7 +106,6 @@ impl fmt::Display for TextProblem {
 
 /// A value that failed validation.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
 pub enum ValidationError {
     #[error("not a valid {0}")]
     Encoding(EncodedKind),

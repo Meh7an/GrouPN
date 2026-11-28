@@ -1,0 +1,246 @@
+//! Peers, presence and addresses.
+
+use shared::{
+    AddressLease, DeviceKind, HostNumber, Peer, PeerStatus, Presence,
+    api::{AddressChangeRequest, FreeAddresses, PeerList},
+};
+
+use super::{
+    EnumField, convert, convert_all, decode_enums, encode_all, encode_enums, number,
+    optional_timestamp, parse, parse_all, required, required_timestamp, timestamp,
+};
+use crate::{
+    BundleSummary, MappingError,
+    v1::{self, presence},
+};
+
+enum_mapping!(DeviceKind <=> DeviceKind {
+    Node <=> Node,
+    App <=> App,
+});
+
+/// Reads a host number, 2 to 254.
+pub(super) fn host_number(value: u32, field: &'static str) -> Result<HostNumber, MappingError> {
+    HostNumber::new(number(value, field)?).map_err(|source| MappingError::Invalid { field, source })
+}
+
+impl From<HostNumber> for v1::OverlayHost {
+    fn from(host: HostNumber) -> Self {
+        Self {
+            number: u32::from(host.get()),
+            address: host.address().to_string(),
+        }
+    }
+}
+
+/// Reads the host number only: the address is there for display, and ignored on input.
+impl TryFrom<v1::OverlayHost> for HostNumber {
+    type Error = MappingError;
+
+    fn try_from(host: v1::OverlayHost) -> Result<Self, Self::Error> {
+        host_number(host.number, "OverlayHost.number")
+    }
+}
+
+impl From<Peer> for v1::Peer {
+    fn from(peer: Peer) -> Self {
+        Self {
+            name: peer.name().to_string(),
+            kind: peer.kind().encode(),
+            host: Some(peer.host().into()),
+            subnets: peer.subnets().iter().map(ToString::to_string).collect(),
+        }
+    }
+}
+
+impl TryFrom<v1::Peer> for Peer {
+    type Error = MappingError;
+
+    fn try_from(peer: v1::Peer) -> Result<Self, Self::Error> {
+        Self::new(
+            parse(&peer.name, "Peer.name")?,
+            DeviceKind::decode(peer.kind, "Peer.kind")?,
+            convert(peer.host, "Peer.host")?,
+            parse_all(&peer.subnets, "Peer.subnets")?,
+        )
+        .map_err(|source| MappingError::Invalid {
+            field: "Peer.subnets",
+            source,
+        })
+    }
+}
+
+impl From<Presence> for v1::Presence {
+    fn from(presence: Presence) -> Self {
+        use presence::{Offline, Online, State};
+
+        let state = match presence {
+            Presence::Online { last_handshake } => State::Online(Online {
+                last_handshake: Some(timestamp(last_handshake)),
+            }),
+            Presence::Offline { last_seen } => State::Offline(Offline {
+                last_seen: last_seen.map(timestamp),
+            }),
+        };
+        Self { state: Some(state) }
+    }
+}
+
+impl TryFrom<v1::Presence> for Presence {
+    type Error = MappingError;
+
+    fn try_from(presence: v1::Presence) -> Result<Self, Self::Error> {
+        use presence::State;
+
+        Ok(match required(presence.state, "Presence.state")? {
+            State::Online(state) => Self::Online {
+                last_handshake: required_timestamp(
+                    state.last_handshake,
+                    "Presence.Online.last_handshake",
+                )?,
+            },
+            State::Offline(state) => Self::Offline {
+                last_seen: optional_timestamp(state.last_seen, "Presence.Offline.last_seen")?,
+            },
+        })
+    }
+}
+
+impl From<PeerStatus> for v1::PeerStatus {
+    fn from(status: PeerStatus) -> Self {
+        Self {
+            peer: Some(status.peer.into()),
+            presence: Some(status.presence.into()),
+        }
+    }
+}
+
+impl TryFrom<v1::PeerStatus> for PeerStatus {
+    type Error = MappingError;
+
+    fn try_from(status: v1::PeerStatus) -> Result<Self, Self::Error> {
+        Ok(Self {
+            peer: convert(status.peer, "PeerStatus.peer")?,
+            presence: convert(status.presence, "PeerStatus.presence")?,
+        })
+    }
+}
+
+impl From<PeerList> for v1::PeerList {
+    fn from(list: PeerList) -> Self {
+        Self {
+            peers: encode_all(list.peers),
+        }
+    }
+}
+
+impl TryFrom<v1::PeerList> for PeerList {
+    type Error = MappingError;
+
+    fn try_from(list: v1::PeerList) -> Result<Self, Self::Error> {
+        Ok(Self {
+            peers: convert_all(list.peers)?,
+        })
+    }
+}
+
+impl From<AddressLease> for v1::AddressLease {
+    fn from(lease: AddressLease) -> Self {
+        Self {
+            peer: lease.peer.to_string(),
+            host: Some(lease.host.into()),
+            since: Some(timestamp(lease.since)),
+        }
+    }
+}
+
+impl TryFrom<v1::AddressLease> for AddressLease {
+    type Error = MappingError;
+
+    fn try_from(lease: v1::AddressLease) -> Result<Self, Self::Error> {
+        Ok(Self {
+            peer: parse(&lease.peer, "AddressLease.peer")?,
+            host: convert(lease.host, "AddressLease.host")?,
+            since: required_timestamp(lease.since, "AddressLease.since")?,
+        })
+    }
+}
+
+impl From<FreeAddresses> for v1::FreeAddresses {
+    fn from(free: FreeAddresses) -> Self {
+        Self {
+            hosts: encode_all(free.hosts),
+        }
+    }
+}
+
+impl TryFrom<v1::FreeAddresses> for FreeAddresses {
+    type Error = MappingError;
+
+    fn try_from(free: v1::FreeAddresses) -> Result<Self, Self::Error> {
+        Ok(Self {
+            hosts: convert_all(free.hosts)?,
+        })
+    }
+}
+
+impl From<BundleSummary> for v1::BundleSummary {
+    fn from(summary: BundleSummary) -> Self {
+        Self {
+            peer: Some(summary.peer.into()),
+            exits: encode_enums(summary.exits),
+        }
+    }
+}
+
+impl TryFrom<v1::BundleSummary> for BundleSummary {
+    type Error = MappingError;
+
+    fn try_from(summary: v1::BundleSummary) -> Result<Self, Self::Error> {
+        Ok(Self {
+            peer: convert(summary.peer, "BundleSummary.peer")?,
+            exits: decode_enums(summary.exits, "BundleSummary.exits")?,
+        })
+    }
+}
+
+impl From<AddressChangeRequest> for v1::RequestAddressRequest {
+    fn from(request: AddressChangeRequest) -> Self {
+        Self {
+            host: u32::from(request.host.get()),
+        }
+    }
+}
+
+impl TryFrom<v1::RequestAddressRequest> for AddressChangeRequest {
+    type Error = MappingError;
+
+    fn try_from(request: v1::RequestAddressRequest) -> Result<Self, Self::Error> {
+        Ok(Self {
+            host: host_number(request.host, "RequestAddressRequest.host")?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shared::ValidationError;
+
+    use super::*;
+
+    #[test]
+    fn test_host_number_outside_the_pool_is_refused() {
+        assert!(matches!(
+            host_number(1, "field"),
+            Err(MappingError::Invalid {
+                source: ValidationError::HostNumber(1),
+                ..
+            })
+        ));
+        assert!(matches!(
+            host_number(300, "field"),
+            Err(MappingError::OutOfRange { value: 300, .. })
+        ));
+        assert_eq!(host_number(254, "field").unwrap().get(), 254);
+    }
+}

@@ -1,0 +1,326 @@
+//! The status stream: connection state, routes and health.
+
+use shared::{
+    AgentStatus, ConnectionState, Exit, HealthCheck, PortHealth, ProcessHealth, Profile,
+    RouteState, Routes, Selection, StreamHealth, TunnelHealth,
+};
+
+use super::{
+    EnumField, convert, convert_optional, decode_enums, encode_enums, number, optional_timestamp,
+    parse_address, required, required_timestamp, timestamp,
+};
+use crate::{
+    MappingError,
+    v1::{self, connection_state, port_health, process_health, stream_health},
+};
+
+enum_mapping!(Profile <=> Profile {
+    Lan <=> Lan,
+    Internet <=> Internet,
+    Full <=> Full,
+});
+
+enum_mapping!(Exit <=> Exit {
+    Reality <=> Reality,
+    Cdn <=> Cdn,
+});
+
+enum_mapping!(RouteState <=> RouteState {
+    Through <=> Through,
+    Direct <=> Direct,
+    Waiting <=> Waiting,
+    Unreachable <=> Unreachable,
+    Bypassed <=> Bypassed,
+});
+
+impl From<Selection> for v1::Selection {
+    fn from(selection: Selection) -> Self {
+        Self {
+            profile: selection.profile.encode(),
+            exit: selection.exit.encode(),
+        }
+    }
+}
+
+impl TryFrom<v1::Selection> for Selection {
+    type Error = MappingError;
+
+    fn try_from(selection: v1::Selection) -> Result<Self, Self::Error> {
+        Ok(Self {
+            profile: Profile::decode(selection.profile, "Selection.profile")?,
+            exit: Exit::decode(selection.exit, "Selection.exit")?,
+        })
+    }
+}
+
+impl From<ConnectionState> for v1::ConnectionState {
+    fn from(connection: ConnectionState) -> Self {
+        use connection_state::{Connected, Connecting, Down, Off, Reconnecting, State};
+
+        let state = match connection {
+            ConnectionState::Off => State::Off(Off {}),
+            ConnectionState::Connecting { selection } => State::Connecting(Connecting {
+                selection: Some(selection.into()),
+            }),
+            ConnectionState::Connected { selection, since } => State::Connected(Connected {
+                selection: Some(selection.into()),
+                since: Some(timestamp(since)),
+            }),
+            ConnectionState::Reconnecting { selection, since } => {
+                State::Reconnecting(Reconnecting {
+                    selection: Some(selection.into()),
+                    since: Some(timestamp(since)),
+                })
+            }
+            ConnectionState::Down { selection, since } => State::Down(Down {
+                selection: Some(selection.into()),
+                since: Some(timestamp(since)),
+            }),
+        };
+        Self { state: Some(state) }
+    }
+}
+
+impl TryFrom<v1::ConnectionState> for ConnectionState {
+    type Error = MappingError;
+
+    fn try_from(connection: v1::ConnectionState) -> Result<Self, Self::Error> {
+        use connection_state::State;
+
+        const SELECTION: &str = "ConnectionState.selection";
+        const SINCE: &str = "ConnectionState.since";
+        Ok(match required(connection.state, "ConnectionState.state")? {
+            State::Off(_) => Self::Off,
+            State::Connecting(state) => Self::Connecting {
+                selection: convert(state.selection, SELECTION)?,
+            },
+            State::Connected(state) => Self::Connected {
+                selection: convert(state.selection, SELECTION)?,
+                since: required_timestamp(state.since, SINCE)?,
+            },
+            State::Reconnecting(state) => Self::Reconnecting {
+                selection: convert(state.selection, SELECTION)?,
+                since: required_timestamp(state.since, SINCE)?,
+            },
+            State::Down(state) => Self::Down {
+                selection: convert(state.selection, SELECTION)?,
+                since: required_timestamp(state.since, SINCE)?,
+            },
+        })
+    }
+}
+
+impl From<Routes> for v1::Routes {
+    fn from(routes: Routes) -> Self {
+        Self {
+            lan: routes.lan.map(EnumField::encode),
+            internet: routes.internet.map(EnumField::encode),
+            always: routes.always.map(EnumField::encode),
+            never: routes.never.map(EnumField::encode),
+        }
+    }
+}
+
+impl TryFrom<v1::Routes> for Routes {
+    type Error = MappingError;
+
+    fn try_from(routes: v1::Routes) -> Result<Self, Self::Error> {
+        let read = |value: Option<i32>, field| {
+            value
+                .map(|value| RouteState::decode(value, field))
+                .transpose()
+        };
+        Ok(Self {
+            lan: read(routes.lan, "Routes.lan")?,
+            internet: read(routes.internet, "Routes.internet")?,
+            always: read(routes.always, "Routes.always")?,
+            never: read(routes.never, "Routes.never")?,
+        })
+    }
+}
+
+impl From<StreamHealth> for v1::StreamHealth {
+    fn from(health: StreamHealth) -> Self {
+        use stream_health::{Closed, Flowing, Idle, SendOnly, State};
+
+        let state = match health {
+            StreamHealth::Flowing => State::Flowing(Flowing {}),
+            StreamHealth::SendOnly { since } => State::SendOnly(SendOnly {
+                since: Some(timestamp(since)),
+            }),
+            StreamHealth::Idle => State::Idle(Idle {}),
+            StreamHealth::Closed => State::Closed(Closed {}),
+        };
+        Self { state: Some(state) }
+    }
+}
+
+impl TryFrom<v1::StreamHealth> for StreamHealth {
+    type Error = MappingError;
+
+    fn try_from(health: v1::StreamHealth) -> Result<Self, Self::Error> {
+        use stream_health::State;
+
+        Ok(match required(health.state, "StreamHealth.state")? {
+            State::Flowing(_) => Self::Flowing,
+            State::SendOnly(state) => Self::SendOnly {
+                since: required_timestamp(state.since, "StreamHealth.SendOnly.since")?,
+            },
+            State::Idle(_) => Self::Idle,
+            State::Closed(_) => Self::Closed,
+        })
+    }
+}
+
+impl From<PortHealth> for v1::PortHealth {
+    fn from(health: PortHealth) -> Self {
+        use port_health::{InUse, Listening, NotListening, State};
+
+        let state = match health {
+            PortHealth::Listening => State::Listening(Listening {}),
+            PortHealth::NotListening => State::NotListening(NotListening {}),
+            PortHealth::InUse { by } => State::InUse(InUse { by }),
+        };
+        Self { state: Some(state) }
+    }
+}
+
+impl TryFrom<v1::PortHealth> for PortHealth {
+    type Error = MappingError;
+
+    fn try_from(health: v1::PortHealth) -> Result<Self, Self::Error> {
+        use port_health::State;
+
+        Ok(match required(health.state, "PortHealth.state")? {
+            State::Listening(_) => Self::Listening,
+            State::NotListening(_) => Self::NotListening,
+            State::InUse(state) => Self::InUse { by: state.by },
+        })
+    }
+}
+
+impl From<ProcessHealth> for v1::ProcessHealth {
+    fn from(health: ProcessHealth) -> Self {
+        use process_health::{CrashLoop, Running, State, Stopped};
+
+        let state = match health {
+            ProcessHealth::Running { restarts_24h } => State::Running(Running { restarts_24h }),
+            ProcessHealth::CrashLoop { restarts_24h } => {
+                State::CrashLoop(CrashLoop { restarts_24h })
+            }
+            ProcessHealth::Stopped => State::Stopped(Stopped {}),
+        };
+        Self { state: Some(state) }
+    }
+}
+
+impl TryFrom<v1::ProcessHealth> for ProcessHealth {
+    type Error = MappingError;
+
+    fn try_from(health: v1::ProcessHealth) -> Result<Self, Self::Error> {
+        use process_health::State;
+
+        Ok(match required(health.state, "ProcessHealth.state")? {
+            State::Running(state) => Self::Running {
+                restarts_24h: state.restarts_24h,
+            },
+            State::CrashLoop(state) => Self::CrashLoop {
+                restarts_24h: state.restarts_24h,
+            },
+            State::Stopped(_) => Self::Stopped,
+        })
+    }
+}
+
+impl From<TunnelHealth> for v1::TunnelHealth {
+    fn from(tunnel: TunnelHealth) -> Self {
+        Self {
+            up: tunnel.up,
+            mtu: tunnel.mtu.map(u32::from),
+            latest_handshake: tunnel.latest_handshake.map(timestamp),
+            received_bytes: tunnel.received_bytes,
+            sent_bytes: tunnel.sent_bytes,
+            stream: Some(tunnel.stream.into()),
+        }
+    }
+}
+
+impl TryFrom<v1::TunnelHealth> for TunnelHealth {
+    type Error = MappingError;
+
+    fn try_from(tunnel: v1::TunnelHealth) -> Result<Self, Self::Error> {
+        Ok(Self {
+            up: tunnel.up,
+            mtu: tunnel
+                .mtu
+                .map(|mtu| number(mtu, "TunnelHealth.mtu"))
+                .transpose()?,
+            latest_handshake: optional_timestamp(
+                tunnel.latest_handshake,
+                "TunnelHealth.latest_handshake",
+            )?,
+            received_bytes: tunnel.received_bytes,
+            sent_bytes: tunnel.sent_bytes,
+            stream: convert(tunnel.stream, "TunnelHealth.stream")?,
+        })
+    }
+}
+
+impl From<HealthCheck> for v1::HealthCheck {
+    fn from(health: HealthCheck) -> Self {
+        Self {
+            checked_at: Some(timestamp(health.checked_at)),
+            tunnel: health.tunnel.map(Into::into),
+            frame_port: health.frame_port.map(Into::into),
+            sing_box: Some(health.sing_box.into()),
+            legacy_services: health.legacy_services,
+        }
+    }
+}
+
+impl TryFrom<v1::HealthCheck> for HealthCheck {
+    type Error = MappingError;
+
+    fn try_from(health: v1::HealthCheck) -> Result<Self, Self::Error> {
+        Ok(Self {
+            checked_at: required_timestamp(health.checked_at, "HealthCheck.checked_at")?,
+            tunnel: convert_optional(health.tunnel)?,
+            frame_port: convert_optional(health.frame_port)?,
+            sing_box: convert(health.sing_box, "HealthCheck.sing_box")?,
+            legacy_services: health.legacy_services,
+        })
+    }
+}
+
+impl From<AgentStatus> for v1::AgentStatus {
+    fn from(status: AgentStatus) -> Self {
+        Self {
+            connection: Some(status.connection.into()),
+            selection: status.selection.map(Into::into),
+            exits: encode_enums(status.exits),
+            routes: Some(status.routes.into()),
+            rules: Some(status.rules.into()),
+            address: status.address.map(|address| address.to_string()),
+            health: status.health.map(Into::into),
+        }
+    }
+}
+
+impl TryFrom<v1::AgentStatus> for AgentStatus {
+    type Error = MappingError;
+
+    fn try_from(status: v1::AgentStatus) -> Result<Self, Self::Error> {
+        Ok(Self {
+            connection: convert(status.connection, "AgentStatus.connection")?,
+            selection: convert_optional(status.selection)?,
+            exits: decode_enums(status.exits, "AgentStatus.exits")?,
+            routes: convert(status.routes, "AgentStatus.routes")?,
+            rules: required(status.rules, "AgentStatus.rules")?.into(),
+            address: status
+                .address
+                .map(|address| parse_address(&address, "AgentStatus.address"))
+                .transpose()?,
+            health: convert_optional(status.health)?,
+        })
+    }
+}

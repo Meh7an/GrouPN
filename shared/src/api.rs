@@ -153,7 +153,6 @@ pub struct ErrorBody {
 /// Why the server refused a request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(tag = "code", rename_all = "snake_case")]
-#[non_exhaustive]
 pub enum ApiError {
     /// The source address is not a peer's own overlay address (decision 5).
     #[error("the caller is not a peer on the overlay")]
