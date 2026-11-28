@@ -1,0 +1,39 @@
+# Design wizard transcript (condensed)
+
+M4.1, 2026-11-28, wizard mode on Claude Code with a Design canvas
+(https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR; explorations on its Explorations page).
+Questions went through the question widget; previews went on the canvas.
+
+| Stage | Question | Shown | Answer |
+|---|---|---|---|
+| Gate | Run M4.1 now? Scripts allowed? | Proceed or adjust; script policy | "yes let us go" (`/design`); no design system; scripts allowed for M4.1 |
+| S0 | Audience, languages, reference feel, mock data | Prefilled brief plus 4 questions | Me plus a few known people; English only; "visually show me please"; sample names |
+| S0 | Which feel? | Canvas: Feel A list-first (recommended), B status-first, C console-first | "B, but make narrow versions of it" |
+| S0/S6 | How does the narrow window reach the rest? | Canvas: B1 hub list (recommended), B2 view switcher, B3 one scroll | B2 |
+| S1, S2 | Framing; platform | Recorded from the picks and ROADMAP.md | No objection |
+| S3 | Accessibility level | AA plus (recommended), AA, AAA; contrast sample | AA plus |
+| S4, S5 | Layer table; first-run flow shape | Layer table; single page (recommended), staged wizard, empty-state import | Single page (confirms the table) |
+| S6 | Lock the view switcher | Canvas: compact and wide forms; per-OS mapping; fallback B1 | Lock it |
+| S7 | Rules tab layout | Canvas: R1 two sections (recommended), R2 switch, R3 one tagged list | R3 |
+| S8 | Disclosure | Auto-accepted (two-way): balanced | Stated, no objection |
+| S9 | Style direction | Canvas tiles: A native quiet, B route line (recommended), C signal panel | B |
+| S10 | Tunnel hue | Canvas: teal (recommended), jade, cobalt, light and dark | Teal |
+| S11-S19 | Platform-fixed stages | One table: system type, calm density, native depth, native icons, calm motion, native components, no charts, code-first handoff | Confirmed with S17 |
+| S17 | Copy voice | Plain (recommended), technical, warm; 5 sample strings each | Plain |
+
+## S20 checks (2026-11-28)
+
+| Check | How | Result |
+|---|---|---|
+| Contrast, every semantic pair | `contrast.py --pairs` (51 pairs: light, dark, high contrast) | First run 50/51. `border.control` `#8a9298` on the window was 2.95:1, so it moved to `#6b7379`. Second run 51/51 pass |
+| UI lint | `lint_ui.py design/screens` | Radii: 16 and 12 px folded into the token radii. The remaining warning is a parser artifact (`6px"><input…` counted as a radius); the real distinct radii are 4, 6, 8, 10 and 9999. 0 errors |
+| Copy lint | `copy_lint.py` over 347 strings pulled from the screens | First run 1 error (the empty-rules sentence at grade 8.3), now fixed. 0 errors, 11 warnings kept on purpose: "unlock" is the roadmap's literal action; "REALITY" is the protocol's name; the three-item lists follow the content (3 OSes, 3 profiles); grade 7.2-7.3 only on annotation notes |
+| Spec check | `check_spec.py` | First run 1 error (no Data visualization section for the active S18 record); a "skipped" section was added. Second run OK: 0 errors, 0 warnings, 0 stale |
+| Re-runs after the fixes | `lint_ui.py`, `copy_lint.py` | UI lint 0 errors, 1 warning (the same parser artifact) over 13 files; copy lint 0 errors, 11 warnings (the same kept kinds) over 369 strings |
+| Screenshots at several widths | Not run. `screenshot.mjs` needs Node, Playwright and a browser download; the built-in browser needs a claude.ai sign-in. Mehran checked the Status board on the canvas by eye: it renders | partial |
+| Keyboard and state exercise | Not run. The boards are static mockups; keyboard behavior is specified per OS in DESIGN.md and tested at M6.2 | not run |
+| Separate evaluator | A fresh Sonnet agent with the rubric and the files only. It read 7 of 12 files and computed contrast by hand | Philosophy 4, Specificity 4, Hierarchy 3, Execution 3, Restraint 3, Variety 3 (threshold 4). Fixes in the next row |
+| Fixes after the evaluator | Edits to the screens | `aria-pressed` removed from the hero; the Off/Connect disc made solid ink; connecting uses a dotted grey "waiting" line; bypassed gets a square end node; teal reserved for tunnel meaning (buttons, segments, links and switches moved to ink, standing for the OS accent); "Exit" renamed "Exit route" (it sat next to Quit); the down state stated once (banner removed); "entries" changed to "rules"; annotation text pulled out of the frames; the Rules import/export icon made distinct from More; the drop zone border made solid; the Linux menu status glyph fixed; a states board added (PartStates) |
+| Not fixed | Reasons | Off-scale 13 and 15 px and spacing 6, 10 and 14 in the mockups (stand-ins; each app uses its own ramp; logged as a scoped exception). No single wide route line under the button (Mehran picked the tile with the card form). Repeated row rhythm (native boxed lists by design). Tray icon legibility at 16 px (M4.2 checks it on a real taskbar) |
+| Restraint pass | Removed one decoration | The check icon beside "Connected" in the hero |
+| Mehran's review | "I don't like connect/disconnect text-only"; a screenshot of "Sign and revoke laptop-02" overflowing its button | Power or cancel glyph added above the hero label (StatusHero, PartStates, the high-contrast hero); the revoke button shortened to "Revoke laptop-02", with signing stated in the dialog body |

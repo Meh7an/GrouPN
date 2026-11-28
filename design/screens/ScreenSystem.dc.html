@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Service unreachable, diagnostics, settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#15191c}a:hover{color:#3c434a}
+</style>
+</helmet>
+<div style="width: 1360px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+
+  <section aria-label="Service unreachable" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Error · the local service doesn't answer</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="none" hint-size="100%,36px"></dc-import>
+      <div style="flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 0 32px; text-align: center">
+        <svg aria-hidden="true" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+        <h3 style="margin: 0; font-size: 20px; font-weight: 600">Can't reach the GrouPN service</h3>
+        <p style="margin: 0; color: #545c63">This app talks to the GrouPN service on this device, and the service isn't answering. It may be stopped or still starting. Your VPN and rules keep their last state.</p>
+        <button style="height: 32px; padding: 0 14px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Try again</button>
+        <p style="margin: 0; font-size: 12px; color: #545c63">Trying again on its own every 5 seconds.</p>
+        <p style="margin: 0; font-size: 12px; color: #545c63">Start it from Services on Windows, launchd on macOS, or systemd on Linux: [service name, set at M3.1].</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Diagnostics" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Diagnostics (More, then Diagnostics)</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="none" hint-size="100%,36px"></dc-import>
+      <div style="padding: 4px 8px 0"><a href="#" style="display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; color: #15191c; text-decoration: none"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>Back</a></div>
+      <div style="padding: 4px 20px 0"><h3 style="margin: 0; font-size: 20px; font-weight: 600">Diagnostics</h3></div>
+      <dl style="margin: 12px 16px 0; padding: 4px 14px; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 0 10px; font-size: 13px">
+        <dt style="padding: 8px 0; color: #545c63; border-bottom: 1px solid #eceef0">Tunnel</dt><dd style="margin: 0; padding: 8px 0; border-bottom: 1px solid #eceef0">wg0 up, MTU 60000</dd>
+        <dt style="padding: 8px 0; color: #545c63; border-bottom: 1px solid #eceef0">Latest handshake</dt><dd style="margin: 0; padding: 8px 0; border-bottom: 1px solid #eceef0">12 s ago</dd>
+        <dt style="padding: 8px 0; color: #545c63; border-bottom: 1px solid #eceef0">Frame port</dt><dd style="margin: 0; padding: 8px 0; font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; border-bottom: 1px solid #eceef0">127.0.0.1:7000 listening</dd>
+        <dt style="padding: 8px 0; color: #545c63; border-bottom: 1px solid #eceef0">Stream</dt><dd style="margin: 0; padding: 8px 0; border-bottom: 1px solid #eceef0">Sending and receiving</dd>
+        <dt style="padding: 8px 0; color: #545c63; border-bottom: 1px solid #eceef0">sing-box</dt><dd style="margin: 0; padding: 8px 0; border-bottom: 1px solid #eceef0">Running, 0 restarts in 24 h</dd>
+        <dt style="padding: 8px 0; color: #545c63">Transfer</dt><dd style="margin: 0; padding: 8px 0">1.2 GB received, 384 MB sent</dd>
+      </dl>
+      <div role="status" style="margin: 12px 16px 0; padding: 10px 12px; display: flex; gap: 10px; align-items: flex-start; background: #fbf1e3; border: 1px solid #8a5300; border-radius: 6px; font-size: 13px">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8a5300" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
+        <span>Old stealth-lan services found: StealthSingBox and wgframe. They can hold port 7000. Stop them before connecting. <a href="#">How to remove them</a></span>
+      </div>
+      <div style="padding: 14px 16px 0; display: flex; flex-direction: column; gap: 6px">
+        <button style="align-self: flex-start; height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Export diagnostics…</button>
+        <span style="font-size: 12px; color: #545c63">Keys, UUIDs and the server's address are removed from the export.</span>
+      </div>
+      <p style="margin: 12px 16px 0; font-size: 12px; color: #545c63">Sample values.</p>
+    </div>
+  </section>
+
+  <section aria-label="Settings" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Settings (More, then Settings)</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="none" hint-size="100%,36px"></dc-import>
+      <div style="padding: 4px 8px 0"><a href="#" style="display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; color: #15191c; text-decoration: none"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>Back</a></div>
+      <div style="padding: 4px 20px 0"><h3 style="margin: 0; font-size: 20px; font-weight: 600">Settings</h3></div>
+      <div style="margin: 12px 16px 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 0 14px; border-bottom: 1px solid #eceef0"><label for="set-login" style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span>Start GrouPN when I sign in</span><span style="font-size: 12px; color: #545c63">The app opens in the tray. The VPN service runs either way.</span></label><input id="set-login" type="checkbox" role="switch" checked style="width: 40px; height: 20px; accent-color: #15191c"></div>
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 0 14px; border-bottom: 1px solid #eceef0"><label for="set-notify" style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span>Notify me when the VPN goes down or comes back</span><span style="font-size: 12px; color: #545c63">So you know when always rules go direct.</span></label><input id="set-notify" type="checkbox" role="switch" checked style="width: 40px; height: 20px; accent-color: #15191c"></div>
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 14px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span>Appearance</span><span style="font-size: 12px; color: #545c63">Follows the Windows light, dark and contrast settings</span></span></div>
+      </div>
+      <h4 style="margin: 16px 16px 6px; font-size: 13px; font-weight: 600">Keyboard</h4>
+      <p style="margin: 0 16px; font-size: 13px; color: #545c63">Ctrl+1 to Ctrl+4 switch between Status, Peers, Services and Rules. Ctrl+Shift+C copies your address.</p>
+      <h4 style="margin: 16px 16px 6px; font-size: 13px; font-weight: 600">About</h4>
+      <p style="margin: 0 16px; font-size: 13px; color: #545c63">GrouPN [version] · service [version]</p>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

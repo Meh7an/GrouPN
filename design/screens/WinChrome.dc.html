@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Window chrome and view switcher</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 100%; display: flex; flex-direction: column; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px; color: {{c.fg}}">
+  <div style="height: 36px; display: flex; align-items: center; padding: 0 6px 0 16px; font-size: 12px; color: {{c.muted}}">
+    <span>{{title}}</span>
+    <div style="flex-grow: 1"></div>
+    <sc-if value="{{showMore}}" hint-placeholder-val="{{ true }}">
+      <button aria-label="More options" style="width: 32px; height: 28px; border: none; border-radius: 4px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{c.fg}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></svg></button>
+    </sc-if>
+  </div>
+  <sc-if value="{{showTabs}}" hint-placeholder-val="{{ true }}">
+    <nav aria-label="Views" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0 12px; border-bottom: 1px solid {{c.border}}">
+      <sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+        <a href="#" aria-current="{{t.ariaCurrent}}" style="height: 40px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; text-decoration: none; color: {{c.fg}}; font-weight: {{t.weight}}; border-bottom: 3px solid {{t.underline}}">{{t.label}}</a>
+      </sc-for>
+    </nav>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"current":{"editor":"enum","options":["status","peers","services","rules","none"],"default":"status"},"dark":{"editor":"boolean","default":false},"title":{"editor":null,"default":"GrouPN"},"$preview":{"width":400,"height":76}}'>
+class Component extends DCLogic {
+renderVals() {
+const current = this.props.current ?? 'status';
+const dark = this.props.dark ?? false;
+const c = dark
+  ? { fg: '#e8ecef', muted: '#9aa4ab', border: '#2e353b' }
+  : { fg: '#15191c', muted: '#545c63', border: '#dde1e4' };
+const names = [['status', 'Status'], ['peers', 'Peers'], ['services', 'Services'], ['rules', 'Rules']];
+const tabs = names.map(([id, label]) => ({
+  label,
+  ariaCurrent: id === current ? 'page' : 'false',
+  weight: id === current ? '600' : '400',
+  underline: id === current ? c.fg : 'transparent',
+}));
+return { c, tabs, title: this.props.title ?? 'GrouPN', showTabs: current !== 'none', showMore: current !== 'none' };
+}
+}
+</script>
+</body>
+</html>

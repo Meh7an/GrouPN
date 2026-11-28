@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Status view states</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#15191c}a:hover{color:#3c434a}
+</style>
+</helmet>
+<div style="width: 1800px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+
+  <section aria-label="Connected" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Connected · Full</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="status" hint-size="100%,76px"></dc-import>
+      <dc-import name="StatusHero" state="connected" hint-size="100%,330px"></dc-import>
+      <div style="padding: 4px 16px 0">
+        <div role="radiogroup" aria-label="Profile" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #6b7379; border-radius: 4px; overflow: hidden; background: #ffffff">
+          <button role="radio" aria-checked="false" style="height: 32px; border: none; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">LAN</button>
+          <button role="radio" aria-checked="false" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Internet</button>
+          <button role="radio" aria-checked="true" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Full</button>
+        </div>
+      </div>
+      <div style="margin: 12px 16px 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px; border-bottom: 1px solid #eceef0"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #545c63">My address</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">10.66.0.21</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy address</button></div>
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #545c63">Exit route</span><span>REALITY</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Change exit route</button></div>
+      </div>
+      <div style="display: flex; gap: 8px; padding: 12px 16px 0; font-size: 13px; color: #545c63"><span>3 always via VPN, 2 never via VPN</span><a href="#">Edit rules</a></div>
+    </div>
+  </section>
+
+  <section aria-label="Connecting" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Connecting or reconnecting</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="status" hint-size="100%,76px"></dc-import>
+      <dc-import name="StatusHero" state="connecting" hint-size="100%,260px"></dc-import>
+      <div style="padding: 4px 16px 0">
+        <div role="radiogroup" aria-label="Profile" aria-disabled="true" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #b6bfc7; border-radius: 4px; overflow: hidden; background: #f6f7f8">
+          <button role="radio" aria-checked="false" disabled style="height: 32px; border: none; background: transparent; color: #6b7379; font: inherit">LAN</button>
+          <button role="radio" aria-checked="false" disabled style="height: 32px; border: none; border-left: 1px solid #b6bfc7; background: transparent; color: #6b7379; font: inherit">Internet</button>
+          <button role="radio" aria-checked="true" disabled style="height: 32px; border: none; border-left: 1px solid #b6bfc7; background: #dde1e4; color: #3c434a; font: inherit; font-weight: 600">Full</button>
+        </div>
+        <p style="margin: 6px 0 0; font-size: 12px; color: #545c63">You can change the profile once the tunnel is up.</p>
+      </div>
+      <div style="margin: 12px 16px 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px; border-bottom: 1px solid #eceef0"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #545c63">My address</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">10.66.0.21</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy address</button></div>
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #545c63">Exit route</span><span>REALITY</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Change exit route</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Off with rules" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Off, 3 rules active</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="status" hint-size="100%,76px"></dc-import>
+      <dc-import name="StatusHero" state="off-rules" hint-size="100%,300px"></dc-import>
+      <div style="padding: 4px 16px 0">
+        <span style="display: block; font-size: 12px; color: #545c63; margin-bottom: 6px">Connect with</span>
+        <div role="radiogroup" aria-label="Profile to connect with" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #6b7379; border-radius: 4px; overflow: hidden; background: #ffffff">
+          <button role="radio" aria-checked="false" style="height: 32px; border: none; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">LAN</button>
+          <button role="radio" aria-checked="false" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Internet</button>
+          <button role="radio" aria-checked="true" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Full</button>
+        </div>
+      </div>
+      <div style="margin: 12px 16px 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #545c63">My address</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">10.66.0.21</span><span style="font-size: 12px; color: #545c63">Reachable by peers once you connect</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy address</button></div>
+      </div>
+      <div style="display: flex; gap: 8px; padding: 12px 16px 0; font-size: 13px; color: #545c63"><span>3 always via VPN, 2 never via VPN</span><a href="#">Edit rules</a></div>
+    </div>
+  </section>
+
+  <section aria-label="VPN down" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">VPN down, rules bypassed</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="status" hint-size="100%,76px"></dc-import>
+      <dc-import name="StatusHero" state="down" hint-size="100%,360px"></dc-import>
+      <div style="padding: 4px 16px 0">
+        <div role="radiogroup" aria-label="Profile" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #6b7379; border-radius: 4px; overflow: hidden; background: #ffffff">
+          <button role="radio" aria-checked="false" style="height: 32px; border: none; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">LAN</button>
+          <button role="radio" aria-checked="false" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Internet</button>
+          <button role="radio" aria-checked="true" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Full</button>
+        </div>
+      </div>
+      <div style="display: flex; gap: 8px; padding: 12px 16px 0; font-size: 13px; color: #545c63"><span>GrouPN keeps trying.</span><a href="#">Open diagnostics</a></div>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1800,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

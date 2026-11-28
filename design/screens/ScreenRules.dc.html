@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Routing rules</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#15191c}a:hover{color:#3c434a}
+</style>
+</helmet>
+<div style="width: 1800px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+
+  <section aria-label="Rules list" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Rules · connected, row menu open</h2>
+    <div style="position: relative; width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="rules" hint-size="100%,76px"></dc-import>
+      <div role="status" style="margin: 12px 16px 0; padding: 10px 12px; background: #e6f4f5; border-radius: 6px; font-size: 13px">Connected in Full. Always rules use the VPN; never rules go direct.</div>
+      <div style="display: flex; align-items: center; gap: 6px; padding: 12px 8px 0 16px">
+        <div role="radiogroup" aria-label="Show" style="display: flex; gap: 6px; flex-grow: 1">
+          <button role="radio" aria-checked="true" style="height: 32px; padding: 0 12px; border-radius: 9999px; border: 1px solid #15191c; background: #15191c; color: #ffffff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer">All · 5</button>
+          <button role="radio" aria-checked="false" style="height: 32px; padding: 0 12px; border-radius: 9999px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 13px; cursor: pointer">Always · 3</button>
+          <button role="radio" aria-checked="false" style="height: 32px; padding: 0 12px; border-radius: 9999px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 13px; cursor: pointer">Never · 2</button>
+        </div>
+        <button aria-label="Import or export rules" style="width: 32px; height: 32px; border: none; border-radius: 4px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 16-4 4-4-4"></path><path d="M17 20V4"></path><path d="m3 8 4-4 4 4"></path><path d="M7 4v16"></path></svg></button>
+      </div>
+      <div style="padding: 12px 16px 0"><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>Add rule</button></div>
+      <ul aria-label="Rules, most specific first" style="list-style: none; margin: 12px 16px 0; padding: 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <li style="display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 4px 0 12px; border-bottom: 1px solid #eceef0"><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid #6b7379; font-size: 12px; flex-shrink: 0"><span style="width: 14px; border-top: 2px dashed #6b7379"></span>Never</span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">media.example.com</span><span style="font-size: 12px; color: #545c63">And subdomains · overrides example.com</span></span><button aria-label="Actions for media.example.com" style="width: 32px; height: 32px; border: none; border-radius: 4px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></svg></button></li>
+        <li style="display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 4px 0 12px; border-bottom: 1px solid #eceef0; background: #eceef0"><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid #00646e; color: #00646e; font-size: 12px; font-weight: 600; flex-shrink: 0"><span style="width: 14px; border-top: 2px solid #00646e"></span>Always</span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">example.com</span><span style="font-size: 12px; color: #545c63">And subdomains</span></span><button aria-label="Actions for example.com" aria-expanded="true" style="width: 32px; height: 32px; border: none; border-radius: 4px; background: #dde1e4; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></svg></button></li>
+        <li style="display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 4px 0 12px; border-bottom: 1px solid #eceef0"><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid #00646e; color: #00646e; font-size: 12px; font-weight: 600; flex-shrink: 0"><span style="width: 14px; border-top: 2px solid #00646e"></span>Always</span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">intranet.example.org</span><span style="font-size: 12px; color: #545c63">This domain only</span></span><button aria-label="Actions for intranet.example.org" style="width: 32px; height: 32px; border: none; border-radius: 4px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></svg></button></li>
+        <li style="display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 4px 0 12px; border-bottom: 1px solid #eceef0"><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid #6b7379; font-size: 12px; flex-shrink: 0"><span style="width: 14px; border-top: 2px dashed #6b7379"></span>Never</span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600; font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">198.51.100.7</span><span style="font-size: 12px; color: #545c63">One address</span></span><button aria-label="Actions for 198.51.100.7" style="width: 32px; height: 32px; border: none; border-radius: 4px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></svg></button></li>
+        <li style="display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 4px 0 12px"><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid #00646e; color: #00646e; font-size: 12px; font-weight: 600; flex-shrink: 0"><span style="width: 14px; border-top: 2px solid #00646e"></span>Always</span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600; font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">203.0.113.0/24</span><span style="font-size: 12px; color: #545c63">Address range</span></span><button aria-label="Actions for 203.0.113.0/24" style="width: 32px; height: 32px; border: none; border-radius: 4px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></svg></button></li>
+      </ul>
+      <div role="menu" aria-label="Actions for example.com" style="position: absolute; top: 336px; right: 24px; width: 210px; padding: 4px; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 8px; font-size: 13px; display: flex; flex-direction: column">
+        <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 12px">Edit</span>
+        <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 12px">Move to Never via VPN</span>
+        <span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span>
+        <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 12px">Remove example.com</span>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Add rule with error" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Add rule · off, entry already in the other list</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="rules" hint-size="100%,76px"></dc-import>
+      <div role="status" style="margin: 12px 16px 0; padding: 10px 12px; background: #eceef0; border-radius: 6px; font-size: 13px">Off. Always rules still use the VPN. Never rules take effect when you connect.</div>
+      <form aria-label="Add rule" style="margin: 12px 16px 0; padding: 14px; background: #ffffff; border: 1px solid #6b7379; border-radius: 6px; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <label for="rule-entry" style="font-size: 13px; font-weight: 600">Domain, address or range</label>
+          <input id="rule-entry" value="example.com" aria-invalid="true" aria-describedby="rule-err" style="height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 4px; border: 2px solid #b3261e; background: #ffffff; font: inherit; color: #15191c">
+          <span id="rule-err" style="display: flex; gap: 6px; align-items: flex-start; font-size: 13px; color: #b3261e"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>example.com is already in Always via VPN. A rule can be in one list only: edit it there, or remove it first.</span>
+        </div>
+        <fieldset style="margin: 0; padding: 0; border: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px"><legend style="padding: 0; margin-bottom: 4px; font-size: 13px; font-weight: 600">Match</legend><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="rule-match" checked>This domain and its subdomains</label><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="rule-match">This domain only</label></fieldset>
+        <fieldset style="margin: 0; padding: 0; border: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px"><legend style="padding: 0; margin-bottom: 4px; font-size: 13px; font-weight: 600">Add to</legend><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="rule-list">Always via VPN, even while GrouPN is off</label><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="rule-list" checked>Never via VPN, even while connected</label></fieldset>
+        <div style="display: flex; gap: 8px; justify-content: flex-end"><button type="button" style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Cancel</button><button type="button" style="height: 32px; padding: 0 12px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Add rule</button></div>
+      </form>
+      <p style="margin: 12px 16px 0; font-size: 12px; color: #545c63">IPs and ranges: 203.0.113.7 or 203.0.113.0/24. Domains match their subdomains unless you pick this domain only.</p>
+    </div>
+  </section>
+
+  <section aria-label="Import preview" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Import · preview while the VPN is down</h2>
+    <div style="position: relative; width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="rules" hint-size="100%,76px"></dc-import>
+      <div role="status" style="margin: 12px 16px 0; padding: 10px 12px; display: flex; gap: 8px; align-items: flex-start; background: #fbf1e3; border: 1px solid #8a5300; border-radius: 6px; font-size: 13px"><span style="width: 18px; margin-top: 8px; flex-shrink: 0; border-top: 2px dashed #8a5300"></span><span>VPN down. Always rules go direct until the tunnel is back.</span></div>
+      <div style="position: absolute; inset: 0; background: rgba(21, 25, 28, 0.4); display: flex; align-items: center; justify-content: center">
+        <div role="dialog" aria-modal="true" aria-labelledby="imp-title" style="width: 352px; box-sizing: border-box; background: #ffffff; border-radius: 8px; border: 1px solid #c8ccd0; overflow: hidden">
+          <div style="padding: 24px 24px 16px; display: flex; flex-direction: column; gap: 12px">
+            <h3 id="imp-title" style="margin: 0; font-size: 20px; font-weight: 600">Import rules from rules.txt?</h3>
+            <p style="margin: 0">9 new rules will be added: 6 to Always via VPN, 3 to Never via VPN.</p>
+            <p style="margin: 0; font-size: 13px; color: #545c63">3 lines are skipped: 2 are already in your lists, and line 7 (300.1.1.1) is not a valid address.</p>
+            <details open style="font-size: 13px"><summary style="cursor: pointer">Show skipped lines</summary><ul style="margin: 6px 0 0; padding-left: 18px; color: #545c63"><li>Line 2: example.com, already in Always via VPN</li><li>Line 5: 198.51.100.7, already in Never via VPN</li><li>Line 7: 300.1.1.1, not a valid address</li></ul></details>
+          </div>
+          <div style="display: flex; gap: 8px; padding: 16px 24px; background: #f3f4f5; border-top: 1px solid #dde1e4">
+            <button style="flex: 1; height: 32px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Import 9 rules</button>
+            <button style="flex: 1; height: 32px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="No rules" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Rules · empty, overflow menu open</h2>
+    <div style="position: relative; width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="rules" hint-size="100%,76px"></dc-import>
+      <div style="display: flex; justify-content: flex-end; padding: 12px 8px 0"><button aria-label="Import or export rules" aria-expanded="true" style="width: 32px; height: 32px; border: none; border-radius: 4px; background: #dde1e4; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 16-4 4-4-4"></path><path d="M17 20V4"></path><path d="m3 8 4-4 4 4"></path><path d="M7 4v16"></path></svg></button></div>
+      <div role="menu" aria-label="Import or export rules" style="position: absolute; top: 124px; right: 12px; width: 180px; padding: 4px; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 8px; font-size: 13px; display: flex; flex-direction: column">
+        <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 12px">Import rules…</span>
+        <span role="menuitem" aria-disabled="true" style="height: 30px; display: flex; align-items: center; padding: 0 12px; color: #6b7379">Export rules…</span>
+      </div>
+      <div style="flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 0 32px; text-align: center">
+        <h3 style="margin: 0; font-size: 20px; font-weight: 600">No rules yet</h3>
+        <p style="margin: 0; color: #545c63">Add a domain or address that should always use the VPN, even while GrouPN is off. Or add one that should never use it.</p>
+        <button style="height: 32px; padding: 0 14px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Add rule</button>
+      </div>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1800,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

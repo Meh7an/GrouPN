@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dark and high contrast</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#15191c}a:hover{color:#3c434a}
+</style>
+</helmet>
+<div style="width: 1360px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+
+  <section aria-label="Dark status" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Dark · Status connected</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #14181c; color: #e8ecef; border: 1px solid #2e353b; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="status" dark="{{ true }}" hint-size="100%,76px"></dc-import>
+      <dc-import name="StatusHero" state="connected" dark="{{ true }}" hint-size="100%,330px"></dc-import>
+      <div style="padding: 4px 16px 0">
+        <div role="radiogroup" aria-label="Profile" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #6b7379; border-radius: 4px; overflow: hidden; background: #1d2226">
+          <button role="radio" aria-checked="false" style="height: 32px; border: none; background: #1d2226; color: #e8ecef; font: inherit; cursor: pointer">LAN</button>
+          <button role="radio" aria-checked="false" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #1d2226; color: #e8ecef; font: inherit; cursor: pointer">Internet</button>
+          <button role="radio" aria-checked="true" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #e8ecef; color: #14181c; font: inherit; font-weight: 600; cursor: pointer">Full</button>
+        </div>
+      </div>
+      <div style="margin: 12px 16px 0; background: #1d2226; border: 1px solid #2e353b; border-radius: 6px; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px; border-bottom: 1px solid #2e353b"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #9aa4ab">My address</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">10.66.0.21</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #2e353b; color: #e8ecef; font: inherit; cursor: pointer">Copy address</button></div>
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #9aa4ab">Exit route</span><span>REALITY</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #2e353b; color: #e8ecef; font: inherit; cursor: pointer">Change exit route</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Dark rules" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Dark · Rules and the down state</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #14181c; color: #e8ecef; border: 1px solid #2e353b; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="rules" dark="{{ true }}" hint-size="100%,76px"></dc-import>
+      <div role="status" style="margin: 12px 16px 0; padding: 10px 12px; display: flex; gap: 8px; align-items: flex-start; background: #33270f; border: 1px solid #f0b45a; border-radius: 6px; font-size: 13px"><span style="width: 18px; margin-top: 8px; flex-shrink: 0; border-top: 2px dashed #f0b45a"></span><span>VPN down. Always rules go direct until the tunnel is back.</span></div>
+      <ul aria-label="Rules, most specific first" style="list-style: none; margin: 12px 16px 0; padding: 0; background: #1d2226; border: 1px solid #2e353b; border-radius: 6px; display: flex; flex-direction: column">
+        <li style="display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 12px; border-bottom: 1px solid #2e353b"><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid #8b949b; font-size: 12px; flex-shrink: 0"><span style="width: 14px; border-top: 2px dashed #8b949b"></span>Never</span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">media.example.com</span><span style="font-size: 12px; color: #9aa4ab">And subdomains · overrides example.com</span></span></li>
+        <li style="display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 12px; border-bottom: 1px solid #2e353b"><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid #7bcdd9; color: #7bcdd9; font-size: 12px; font-weight: 600; flex-shrink: 0"><span style="width: 14px; border-top: 2px solid #7bcdd9"></span>Always</span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">example.com</span><span style="font-size: 12px; color: #9aa4ab">And subdomains</span></span></li>
+        <li style="display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 12px"><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid #7bcdd9; color: #7bcdd9; font-size: 12px; font-weight: 600; flex-shrink: 0"><span style="width: 14px; border-top: 2px solid #7bcdd9"></span>Always</span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600; font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">203.0.113.0/24</span><span style="font-size: 12px; color: #9aa4ab">Address range</span></span></li>
+      </ul>
+      <dc-import name="StatusHero" state="down" dark="{{ true }}" size="popup" hint-size="100%,300px"></dc-import>
+    </div>
+  </section>
+
+  <section aria-label="High contrast" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">High contrast · light reference</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #ffffff; color: #15191c; border: 2px solid #15191c; border-radius: 8px; overflow: hidden">
+      <div style="height: 36px; display: flex; align-items: center; padding: 0 16px; font-size: 12px">GrouPN</div>
+      <nav aria-label="Views" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0 12px; border-bottom: 2px solid #15191c">
+        <a href="#" aria-current="page" style="height: 40px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; color: #15191c; font-weight: 600; text-decoration: underline; border-bottom: 4px solid #15191c">Status</a>
+        <a href="#" style="height: 40px; display: flex; align-items: center; justify-content: center; color: #15191c">Peers</a>
+        <a href="#" style="height: 40px; display: flex; align-items: center; justify-content: center; color: #15191c">Services</a>
+        <a href="#" style="height: 40px; display: flex; align-items: center; justify-content: center; color: #15191c">Rules</a>
+      </nav>
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 20px 12px">
+        <button style="width: 112px; height: 112px; border-radius: 9999px; border: 2px solid #15191c; background: #004c54; color: #ffffff; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px"><svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"></path><path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg><span>Disconnect</span></button>
+        <span style="font-size: 28px; font-weight: 600">Connected</span>
+        <span style="font-size: 13px">Full profile · since 09:14</span>
+        <figure aria-label="Routes now: LAN through the VPN; internet through REALITY; 2 never rules direct" style="margin: 0; align-self: stretch; padding: 10px 14px; border: 2px solid #15191c; border-radius: 6px; display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+          <div style="display: flex; align-items: center; gap: 10px"><span style="width: 10px; height: 10px; border-radius: 9999px; background: #15191c"></span><span style="width: 56px; border-top: 3px solid #004c54"></span><span style="width: 10px; height: 10px; border-radius: 9999px; background: #004c54"></span><span>LAN · through the VPN</span></div>
+          <div style="display: flex; align-items: center; gap: 10px"><span style="width: 10px; height: 10px; border-radius: 9999px; background: #15191c"></span><span style="width: 56px; border-top: 3px solid #004c54"></span><span style="width: 10px; height: 10px; border-radius: 9999px; background: #004c54"></span><span>Internet · through REALITY</span></div>
+          <div style="display: flex; align-items: center; gap: 10px"><span style="width: 10px; height: 10px; border-radius: 9999px; background: #15191c"></span><span style="width: 56px; border-top: 3px dashed #3c434a"></span><span style="width: 10px; height: 10px; border-radius: 9999px; box-sizing: border-box; border: 2px solid #3c434a"></span><span>2 never rules · direct</span></div>
+        </figure>
+      </div>
+      <p style="margin: 8px 16px 0; font-size: 13px">No tints, 2 px borders, underlined current view. Windows contrast themes swap every color for system colors; the line patterns stay.</p>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

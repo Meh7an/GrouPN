@@ -1,0 +1,19 @@
+{
+  "$description": "GrouPN high-contrast reference overrides (light), same paths as tokens.json. In the apps, high contrast follows each OS: Windows contrast themes use system brushes (SystemColorWindowTextColor, SystemColorHighlightColor, SystemColorButtonFaceColor and their pairs) for every custom piece; macOS Increase Contrast and GNOME High Contrast use these values. No alpha text, borders at 2 px, the route line keeps its solid, dashed and dotted patterns.",
+  "color": {
+    "fg": {
+      "muted": {"$type": "color", "$value": "{color.neutral.900}"}
+    },
+    "border": {
+      "subtle": {"$type": "color", "$value": "{color.neutral.700}"},
+      "control": {"$type": "color", "$value": "{color.neutral.900}"}
+    },
+    "tunnel": {
+      "fill": {"$type": "color", "$value": "{color.teal.800}"},
+      "fg": {"$type": "color", "$value": "{color.teal.800}"}
+    },
+    "route": {
+      "direct": {"$type": "color", "$value": "{color.neutral.700}"}
+    }
+  }
+}

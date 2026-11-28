@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Admin unlock and admin screens</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#15191c}a:hover{color:#3c434a}
+</style>
+</helmet>
+<div style="width: 1800px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+
+  <section aria-label="Unlock admin" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Unlock admin (More, then Admin)</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="none" hint-size="100%,36px"></dc-import>
+      <div style="padding: 4px 8px 0"><a href="#" style="display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; color: #15191c; text-decoration: none"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>Back</a></div>
+      <div style="padding: 8px 20px 0; display: flex; flex-direction: column; gap: 8px">
+        <h3 style="margin: 0; font-size: 28px; font-weight: 600">Unlock admin</h3>
+        <p style="margin: 0; color: #545c63">Admin changes need a signature from an SSH key on the server's admin list. GrouPN asks your SSH agent to sign; the key never leaves this device.</p>
+      </div>
+      <fieldset style="margin: 16px 20px 0; padding: 0; border: none; display: flex; flex-direction: column; gap: 8px">
+        <legend style="padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600">Key</legend>
+        <label style="display: flex; gap: 10px; align-items: flex-start; padding: 12px; background: #ffffff; border: 2px solid #15191c; border-radius: 6px"><input type="radio" name="admin-key" checked style="margin-top: 3px"><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">you@laptop-07 · ed25519</span><span style="font-size: 12px; color: #545c63; font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">SHA256:[sample fingerprint]</span></span></label>
+        <label style="display: flex; gap: 10px; align-items: flex-start; padding: 12px; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px"><input type="radio" name="admin-key" style="margin-top: 3px"><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">Security key · sk-ed25519</span><span style="font-size: 12px; color: #545c63">Touch the key when it blinks</span></span></label>
+      </fieldset>
+      <p role="alert" style="margin: 12px 20px 0; display: flex; gap: 6px; align-items: flex-start; font-size: 13px; color: #b3261e"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>The server didn't accept this key. Choose a key on the admin list, or ask an admin to add yours.</p>
+      <div style="padding: 16px 20px 0"><button style="height: 32px; padding: 0 14px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Unlock with this key</button></div>
+      <p style="margin: 12px 20px 0; font-size: 12px; color: #545c63">No keys found? Start your SSH agent, or add a key to it, then come back.</p>
+    </div>
+  </section>
+
+  <section aria-label="Admin hub" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Admin · unlocked</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="none" hint-size="100%,36px"></dc-import>
+      <div style="padding: 4px 8px 0"><a href="#" style="display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; color: #15191c; text-decoration: none"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>Back</a></div>
+      <div style="padding: 8px 20px 0"><h3 style="margin: 0; font-size: 28px; font-weight: 600">Admin</h3></div>
+      <div role="status" style="margin: 12px 16px 0; padding: 10px 12px; display: flex; gap: 10px; align-items: center; background: #eceef0; border-radius: 6px; font-size: 13px">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 9.9-1"></path></svg>
+        <span style="flex-grow: 1">Unlocked as you@laptop-07. Each change asks your key to sign.</span>
+        <button style="height: 28px; padding: 0 10px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 13px; cursor: pointer">Lock</button>
+      </div>
+      <nav aria-label="Admin sections" style="margin: 12px 16px 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid #eceef0; color: #15191c; text-decoration: none"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">Peers</span><span style="font-size: 12px; color: #545c63">Add, re-address or revoke · 6 peers</span></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#545c63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+        <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid #eceef0; color: #15191c; text-decoration: none"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">Bundles</span><span style="font-size: 12px; color: #545c63">Download a node bundle or a phone profile</span></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#545c63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+        <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid #eceef0; color: #15191c; text-decoration: none"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">Services</span><span style="font-size: 12px; color: #545c63">Edit any peer's services</span></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#545c63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+        <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid #eceef0; color: #15191c; text-decoration: none"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">Server settings</span><span style="font-size: 12px; color: #545c63">REALITY SNI, CDN fallback</span></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#545c63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+        <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 12px 0 14px; color: #15191c; text-decoration: none"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">Audit log</span><span style="font-size: 12px; color: #545c63">Every admin change, who signed it, and the result</span></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#545c63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+      </nav>
+    </div>
+  </section>
+
+  <section aria-label="Revoke peer" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Admin peers · revoke confirmation</h2>
+    <div style="position: relative; width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="none" hint-size="100%,36px"></dc-import>
+      <div style="padding: 8px 20px 0; display: flex; align-items: center; gap: 8px"><h3 style="margin: 0; flex-grow: 1; font-size: 20px; font-weight: 600">Admin · Peers</h3><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Add peer…</button></div>
+      <div style="margin: 12px 16px 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 8px 0 14px; border-bottom: 1px solid #eceef0"><span style="flex-grow: 1">desk-01 · Node</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; font-size: 13px; color: #545c63">10.66.0.22</span></div>
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 8px 0 14px; border-bottom: 1px solid #eceef0"><span style="flex-grow: 1">laptop-02 · Node</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; font-size: 13px; color: #545c63">10.66.0.23</span></div>
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 8px 0 14px"><span style="flex-grow: 1">nas-04 · Node</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; font-size: 13px; color: #545c63">10.66.0.24</span></div>
+      </div>
+      <div style="position: absolute; inset: 0; background: rgba(21, 25, 28, 0.4); display: flex; align-items: center; justify-content: center">
+        <div role="alertdialog" aria-modal="true" aria-labelledby="revoke-title" aria-describedby="revoke-body" style="width: 352px; box-sizing: border-box; background: #ffffff; border-radius: 8px; border: 1px solid #c8ccd0; overflow: hidden">
+          <div style="padding: 24px 24px 16px; display: flex; flex-direction: column; gap: 10px">
+            <h3 id="revoke-title" style="margin: 0; font-size: 20px; font-weight: 600">Revoke laptop-02?</h3>
+            <p id="revoke-body" style="margin: 0">laptop-02 loses access now. Its keys can't be restored; it would need a new bundle.</p>
+            <p style="margin: 0; font-size: 13px; color: #545c63">Your key signs this change when you confirm, and it is written to the audit log.</p>
+          </div>
+          <div style="display: flex; gap: 8px; padding: 16px 24px; background: #f3f4f5; border-top: 1px solid #dde1e4">
+            <button style="flex: 1; height: 32px; border-radius: 4px; border: 1px solid #b3261e; background: #ffffff; color: #b3261e; font: inherit; font-weight: 600; cursor: pointer">Revoke laptop-02</button>
+            <button style="flex: 1; height: 32px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Audit log" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Admin · audit log</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="none" hint-size="100%,36px"></dc-import>
+      <div style="padding: 8px 20px 0"><h3 style="margin: 0; font-size: 20px; font-weight: 600">Admin · Audit log</h3></div>
+      <ol style="list-style: none; margin: 12px 16px 0; padding: 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <li style="display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-bottom: 1px solid #eceef0"><span style="font-weight: 600">Revoked laptop-02</span><span style="font-size: 12px; color: #545c63">Today 10:42 · signed by you@laptop-07 · done</span></li>
+        <li style="display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-bottom: 1px solid #eceef0"><span style="font-weight: 600">Added phone-05 at 10.66.0.26</span><span style="font-size: 12px; color: #545c63">Today 10:31 · signed by you@laptop-07 · done</span></li>
+        <li style="display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-bottom: 1px solid #eceef0"><span style="font-weight: 600">Moved nas-04 from 10.66.0.30 to 10.66.0.24</span><span style="font-size: 12px; color: #545c63">Yesterday 18:02 · signed by you@laptop-07 · done</span></li>
+        <li style="display: flex; flex-direction: column; gap: 2px; padding: 10px 14px"><span style="display: flex; align-items: center; gap: 6px; font-weight: 600"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>Unlock refused</span><span style="font-size: 12px; color: #545c63">Yesterday 17:55 · key not on the admin list · refused</span></li>
+      </ol>
+      <p style="margin: 12px 16px 0; font-size: 12px; color: #545c63">Sample entries. Times use the device's locale and time zone.</p>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1800,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

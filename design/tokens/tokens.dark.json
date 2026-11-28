@@ -1,0 +1,45 @@
+{
+  "$description": "GrouPN dark overrides at the same paths as tokens.json; tuned values, not inversions.",
+  "color": {
+    "bg": {
+      "window": {"$type": "color", "$value": "{color.neutral.950}"}
+    },
+    "surface": {
+      "card": {"$type": "color", "$value": "{color.neutral.850}"},
+      "sunken": {"$type": "color", "$value": "{color.neutral.800}"},
+      "selected": {"$type": "color", "$value": "{color.neutral.800}"}
+    },
+    "fg": {
+      "default": {"$type": "color", "$value": "{color.neutral.150}"},
+      "muted": {"$type": "color", "$value": "{color.neutral.350}"},
+      "on-tunnel": {"$type": "color", "$value": "{color.teal.950}"}
+    },
+    "border": {
+      "subtle": {"$type": "color", "$value": "{color.neutral.800}"},
+      "control": {"$type": "color", "$value": "{color.neutral.500}"},
+      "focus": {"$type": "color", "$value": "{color.neutral.150}"}
+    },
+    "tunnel": {
+      "fill": {"$type": "color", "$value": "{color.teal.300}"},
+      "fill-hover": {"$type": "color", "$value": "{color.teal.200}"},
+      "fill-active": {"$type": "color", "$value": "{color.teal.100}"},
+      "fg": {"$type": "color", "$value": "{color.teal.300}"},
+      "bg": {"$type": "color", "$value": "{color.teal.tint-dark}"}
+    },
+    "route": {
+      "direct": {"$type": "color", "$value": "{color.neutral.380}"}
+    },
+    "status": {
+      "down": {
+        "fg": {"$type": "color", "$value": "{color.red.300}"},
+        "bg": {"$type": "color", "$value": "{color.red.tint-dark}"},
+        "border": {"$type": "color", "$value": "{color.red.300}"}
+      },
+      "bypassed": {
+        "fg": {"$type": "color", "$value": "{color.amber.300}"},
+        "bg": {"$type": "color", "$value": "{color.amber.tint-dark}"},
+        "border": {"$type": "color", "$value": "{color.amber.300}"}
+      }
+    }
+  }
+}

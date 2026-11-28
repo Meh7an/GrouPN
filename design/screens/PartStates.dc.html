@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Custom component states</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1360px; height: 430px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px; padding: 32px 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section aria-label="Hero control states" style="display: flex; flex-direction: column; gap: 12px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Hero control (popup size), light</h2>
+    <div style="display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 16px; text-align: center; font-size: 12px">
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><button style="width: 96px; height: 96px; border-radius: 9999px; border: none; background: #15191c; color: #ffffff; font: inherit; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"></path><path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg><span>Connect</span></button><span>Off, default</span></div>
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><button style="width: 96px; height: 96px; border-radius: 9999px; border: none; background: #3c434a; color: #ffffff; font: inherit; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"></path><path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg><span>Connect</span></button><span>Off, hover</span></div>
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><button style="width: 96px; height: 96px; border-radius: 9999px; border: none; background: #15191c; color: #ffffff; font: inherit; font-size: 12px; font-weight: 600; outline: 2px solid #15191c; outline-offset: 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"></path><path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg><span>Connect</span></button><span>Focus visible</span></div>
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><button style="width: 96px; height: 96px; border-radius: 9999px; border: none; background: #00646e; color: #ffffff; font: inherit; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"></path><path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg><span>Disconnect</span></button><span>Connected</span></div>
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><button style="width: 96px; height: 96px; border-radius: 9999px; border: none; background: #00353b; color: #ffffff; font: inherit; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"></path><path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg><span>Disconnect</span></button><span>Connected, pressed</span></div>
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><button style="width: 96px; height: 96px; border-radius: 9999px; box-sizing: border-box; border: 3px solid #00646e; background: #ffffff; color: #00646e; font: inherit; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg><span>Cancel</span></button><span>Connecting (ring pulses)</span></div>
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><button style="width: 96px; height: 96px; border-radius: 9999px; box-sizing: border-box; border: 2px solid #b3261e; background: #fbeceb; color: #b3261e; font: inherit; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"></path><path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg><span>Disconnect</span></button><span>Down, error</span></div>
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><button disabled style="width: 96px; height: 96px; border-radius: 9999px; box-sizing: border-box; border: 1px solid #dde1e4; background: #eceef0; color: #6b7379; font: inherit; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"></path><path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg><span>Connect</span></button><span>Disabled (service unreachable)</span></div>
+    </div>
+  </section>
+  <section aria-label="Copy and view switcher states" style="display: flex; gap: 48px; align-items: flex-start">
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <h2 style="margin: 0; font-size: 14px; font-weight: 600">Copy address</h2>
+      <div style="display: flex; gap: 16px; align-items: center; font-size: 12px">
+        <div style="display: flex; flex-direction: column; gap: 6px; align-items: center"><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 14px">Copy address</button><span>Default</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px; align-items: center"><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 14px; outline: 2px solid #15191c; outline-offset: 2px">Copy address</button><span>Focus visible</span></div>
+        <div style="display: flex; flex-direction: column; gap: 6px; align-items: center"><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 14px; display: inline-flex; align-items: center; gap: 6px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#00646e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>Copied</button><span>For 2 s after a click, announced</span></div>
+      </div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <h2 style="margin: 0; font-size: 14px; font-weight: 600">Rule tags (not interactive)</h2>
+      <div style="display: flex; gap: 12px; align-items: center">
+        <span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid #00646e; color: #00646e; font-size: 12px; font-weight: 600"><span style="width: 14px; border-top: 2px solid #00646e"></span>Always</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid #6b7379; font-size: 12px"><span style="width: 14px; border-top: 2px dashed #6b7379"></span>Never</span>
+      </div>
+      <span style="font-size: 12px; color: #545c63">Read as "Always via VPN" and "Never via VPN".</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <h2 style="margin: 0; font-size: 14px; font-weight: 600">Route line patterns</h2>
+      <div style="display: flex; flex-direction: column; gap: 6px; font-size: 12px">
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 40px; border-top: 3px solid #00646e"></span>Through the VPN</span>
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 40px; border-top: 3px dashed #6b7379"></span>Direct</span>
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 40px; border-top: 3px dotted #6b7379"></span>Waiting (connecting)</span>
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 40px; border-top: 3px dotted #b3261e"></span>Unreachable</span>
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 40px; border-top: 3px dashed #8a5300"></span><span style="width: 10px; height: 10px; border-radius: 2px; background: #8a5300"></span>Bypassed (square end)</span>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":430}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

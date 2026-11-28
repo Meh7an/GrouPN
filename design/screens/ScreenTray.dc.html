@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tray menu, tooltip, popup and popover</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#15191c}a:hover{color:#3c434a}
+</style>
+</helmet>
+<div style="width: 1720px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+
+  <section aria-label="Windows tray menu" style="width: 480px; display: flex; flex-direction: column; gap: 16px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Windows · right-click menu (native Win32)</h2>
+    <div style="display: flex; gap: 4px; align-items: flex-start">
+      <div role="menu" aria-label="GrouPN" style="width: 260px; padding: 4px; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 8px; font-size: 13px; display: flex; flex-direction: column">
+        <span role="menuitem" aria-disabled="true" style="height: 30px; display: flex; align-items: center; padding: 0 12px 0 32px; color: #6b7379">GrouPN · Connected in Full</span>
+        <span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span>
+        <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 12px 0 32px">Disconnect</span>
+        <span role="menuitem" aria-haspopup="true" aria-expanded="true" style="height: 30px; display: flex; align-items: center; padding: 0 12px 0 32px; background: #e4e7ea; border-radius: 4px"><span style="flex-grow: 1">Profile</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
+        <span role="menuitem" aria-haspopup="true" style="height: 30px; display: flex; align-items: center; padding: 0 12px 0 32px"><span style="flex-grow: 1">Exit route</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
+        <span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span>
+        <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 12px 0 32px">Copy my address (10.66.0.21)</span>
+        <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 12px 0 32px">Open GrouPN</span>
+        <span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span>
+        <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 12px 0 32px">Quit GrouPN (VPN stays on)</span>
+      </div>
+      <div role="menu" aria-label="Profile" style="width: 150px; margin-top: 76px; padding: 4px; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 8px; font-size: 13px; display: flex; flex-direction: column">
+        <span role="menuitemradio" aria-checked="false" style="height: 30px; display: flex; align-items: center; padding: 0 12px 0 32px">LAN</span>
+        <span role="menuitemradio" aria-checked="false" style="height: 30px; display: flex; align-items: center; padding: 0 12px 0 32px">Internet</span>
+        <span role="menuitemradio" aria-checked="true" style="height: 30px; display: flex; align-items: center; gap: 12px; padding: 0 12px 0 12px"><span style="width: 8px; height: 8px; border-radius: 9999px; background: #15191c"></span>Full</span>
+      </div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <h3 style="margin: 0; font-size: 13px; font-weight: 600">Tooltip (plain text, at most 127 characters)</h3>
+      <span style="align-self: flex-start; padding: 6px 10px; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 4px; font-size: 12px">GrouPN: connected in Full since 09:14. 3 always rules, 2 never rules.</span>
+      <span style="align-self: flex-start; padding: 6px 10px; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 4px; font-size: 12px">GrouPN: VPN down, reconnecting. 3 always rules go direct until it is back.</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <h3 style="margin: 0; font-size: 13px; font-weight: 600">Tray icon states (shape differs, not only color)</h3>
+      <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; font-size: 12px; text-align: center">
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 4px"><svg role="img" aria-label="Connected icon" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke-width="1.5" stroke-linecap="round"><path d="M5 8 11 4.5M5 8l6 3.5" stroke="#00646e"></path><circle cx="3" cy="8" r="2" fill="#00646e"></circle><circle cx="13" cy="4" r="2" fill="#00646e"></circle><circle cx="13" cy="12" r="2" fill="#00646e"></circle></svg><span>Connected</span></div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 4px"><svg role="img" aria-label="Connecting icon" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke-width="1.5" stroke-linecap="round"><path d="M5 8 11 4.5M5 8l6 3.5" stroke="#00646e" stroke-dasharray="0.1 2"></path><circle cx="3" cy="8" r="2" fill="#00646e"></circle><circle cx="13" cy="4" r="1.6" stroke="#00646e"></circle><circle cx="13" cy="12" r="1.6" stroke="#00646e"></circle></svg><span>Connecting</span></div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 4px"><svg role="img" aria-label="Off icon" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke-width="1.5" stroke-linecap="round"><path d="M5 8 11 4.5M5 8l6 3.5" stroke="#545c63" stroke-dasharray="1.5 1.5"></path><circle cx="3" cy="8" r="1.6" stroke="#545c63"></circle><circle cx="13" cy="4" r="1.6" stroke="#545c63"></circle><circle cx="13" cy="12" r="1.6" stroke="#545c63"></circle></svg><span>Off</span></div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 4px"><svg role="img" aria-label="Off with rules icon" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke-width="1.5" stroke-linecap="round"><path d="M5 8 11 4.5" stroke="#00646e"></path><path d="m5 8 6 3.5" stroke="#545c63" stroke-dasharray="1.5 1.5"></path><circle cx="3" cy="8" r="1.6" stroke="#545c63"></circle><circle cx="13" cy="4" r="2" fill="#00646e"></circle><circle cx="13" cy="12" r="1.6" stroke="#545c63"></circle></svg><span>Off, rules on</span></div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 4px"><svg role="img" aria-label="VPN down icon" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke-width="1.5" stroke-linecap="round"><path d="M5 8 11 4.5M5 8l6 3.5" stroke="#b3261e" stroke-dasharray="0.1 2"></path><circle cx="3" cy="8" r="1.6" stroke="#545c63"></circle><circle cx="13" cy="4" r="1.6" stroke="#545c63"></circle><circle cx="12" cy="12" r="3.5" fill="#b3261e"></circle><path d="M12 10.3v1.9M12 13.6v.1" stroke="#ffffff" stroke-width="1.4"></path></svg><span>Down</span></div>
+      </div>
+      <span style="font-size: 12px; color: #545c63">Drawn on a 16 px grid; also shipped at 20, 24 and 32 px. Dark taskbars get the dark-theme colors.</span>
+    </div>
+  </section>
+
+  <section aria-label="Windows tray popup" style="width: 360px; display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Windows · left-click popup at the icon</h2>
+    <div style="width: 360px; box-sizing: border-box; display: flex; flex-direction: column; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 8px; overflow: hidden; padding-bottom: 16px">
+      <dc-import name="StatusHero" state="connected" size="popup" hint-size="100%,260px"></dc-import>
+      <div style="padding: 0 16px">
+        <div role="radiogroup" aria-label="Profile" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #6b7379; border-radius: 4px; overflow: hidden; background: #ffffff">
+          <button role="radio" aria-checked="false" style="height: 32px; border: none; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">LAN</button>
+          <button role="radio" aria-checked="false" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Internet</button>
+          <button role="radio" aria-checked="true" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Full</button>
+        </div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; padding: 12px 16px 0; font-size: 13px"><span style="flex-grow: 1; color: #545c63">Exit route REALITY ·<span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; color: #15191c">10.66.0.21</span></span></div>
+      <div style="display: flex; gap: 8px; padding: 12px 16px 0">
+        <button style="flex-grow: 1; height: 32px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy address</button>
+        <button style="flex-grow: 1; height: 32px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Open GrouPN</button>
+      </div>
+    </div>
+    <p style="margin: 0; font-size: 12px; color: #545c63">Acrylic surface, always on top, hides when it loses focus. Same content as the Status view, no tabs.</p>
+  </section>
+
+  <section aria-label="macOS menu-bar popover" style="width: 360px; display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">macOS · menu-bar popover</h2>
+    <div style="width: 360px; box-sizing: border-box; display: flex; flex-direction: column; background: #f5f6f7; border: 1px solid #c8ccd0; border-radius: 8px; overflow: hidden">
+      <dc-import name="StatusHero" state="off-rules" size="popup" hint-size="100%,240px"></dc-import>
+      <div style="padding: 0 16px">
+        <div role="radiogroup" aria-label="Profile" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #6b7379; border-radius: 6px; overflow: hidden; background: #ffffff">
+          <button role="radio" aria-checked="false" style="height: 28px; border: none; background: #ffffff; color: #15191c; font: inherit; font-size: 13px; cursor: pointer">LAN</button>
+          <button role="radio" aria-checked="false" style="height: 28px; border: none; border-left: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 13px; cursor: pointer">Internet</button>
+          <button role="radio" aria-checked="true" style="height: 28px; border: none; border-left: 1px solid #6b7379; background: #15191c; color: #ffffff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer">Full</button>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; padding: 8px 8px 8px; margin-top: 12px; border-top: 1px solid #dde1e4; font-size: 13px">
+        <button style="height: 28px; text-align: left; padding: 0 8px; border: none; border-radius: 4px; background: transparent; color: #15191c; font: inherit; cursor: pointer">Copy My Address</button>
+        <button style="height: 28px; text-align: left; padding: 0 8px; border: none; border-radius: 4px; background: transparent; color: #15191c; font: inherit; cursor: pointer">Open GrouPN</button>
+        <button style="height: 28px; text-align: left; padding: 0 8px; border: none; border-radius: 4px; background: transparent; color: #15191c; font: inherit; cursor: pointer">Quit GrouPN</button>
+      </div>
+    </div>
+    <p style="margin: 0; font-size: 12px; color: #545c63">Title case on macOS. Shown here off with 3 rules active. Open GrouPN brings the main window to the front.</p>
+  </section>
+
+  <section aria-label="Linux tray menu" style="width: 320px; display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Linux · tray menu (KDE, GNOME with extension)</h2>
+    <div role="menu" aria-label="GrouPN" style="width: 300px; padding: 4px; background: #fcfcfc; border: 1px solid #c8ccd0; border-radius: 6px; font-size: 13px; display: flex; flex-direction: column">
+      <span role="menuitem" aria-disabled="true" style="height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 10px; color: #6b7379"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke-width="1.5" stroke-linecap="round"><path d="M5 8 11 4.5M5 8l6 3.5" stroke="#b3261e" stroke-dasharray="0.1 2"></path><circle cx="3" cy="8" r="1.6" stroke="#545c63"></circle><circle cx="13" cy="4" r="1.6" stroke="#545c63"></circle><circle cx="12" cy="12" r="3.5" fill="#b3261e"></circle><path d="M12 10.3v1.9M12 13.6v.1" stroke="#ffffff" stroke-width="1.4"></path></svg>VPN down, reconnecting</span>
+      <span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span>
+      <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 10px 0 36px">Disconnect</span>
+      <span role="menuitem" aria-haspopup="true" style="height: 30px; display: flex; align-items: center; padding: 0 10px 0 36px"><span style="flex-grow: 1">Profile</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
+      <span role="menuitem" aria-haspopup="true" style="height: 30px; display: flex; align-items: center; padding: 0 10px 0 36px"><span style="flex-grow: 1">Exit route</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
+      <span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span>
+      <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 10px 0 36px">Copy my address (10.66.0.21)</span>
+      <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 10px 0 36px">Open GrouPN</span>
+      <span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span>
+      <span role="menuitem" style="height: 30px; display: flex; align-items: center; padding: 0 10px 0 36px">Quit GrouPN (VPN stays on)</span>
+    </div>
+    <ul style="margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: #545c63; display: flex; flex-direction: column; gap: 4px">
+      <li>Same items as Windows, through DBusMenu; item icons by theme name.</li>
+      <li>No popup at the icon on Wayland: activate opens the main window.</li>
+      <li>KDE: left click activates, right click opens the menu, tooltips shown.</li>
+      <li>GNOME with the AppIndicator extension: click opens the menu, no tooltip.</li>
+      <li>Stock GNOME: no tray. Window only, and closing it quits the app (the VPN stays on).</li>
+      <li>From docs only; M0.5's Linux checklist is still open.</li>
+    </ul>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1720,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peers and peer detail</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#15191c}a:hover{color:#3c434a}
+</style>
+</helmet>
+<div style="width: 1920px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+
+  <section aria-label="Peers list" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Peers · list</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="peers" hint-size="100%,76px"></dc-import>
+      <div style="padding: 14px 16px 4px; display: flex; flex-direction: column; gap: 6px">
+        <label for="peers-search" style="font-size: 12px; color: #545c63">Search peers</label>
+        <input id="peers-search" type="search" placeholder="nas-04" style="height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; font: inherit; color: #15191c">
+      </div>
+      <p style="margin: 8px 16px 6px; font-size: 12px; color: #545c63">5 peers · 4 online</p>
+      <div style="margin: 0 16px; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid #eceef0; color: #15191c; text-decoration: none"><span style="width: 10px; height: 10px; border-radius: 9999px; background: #00646e; flex-shrink: 0"></span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">desk-01</span><span style="font-size: 12px; color: #545c63">Node · Online · 2 services</span></span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; font-size: 13px; color: #545c63">10.66.0.22</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#545c63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+        <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid #eceef0; color: #15191c; text-decoration: none"><span style="width: 10px; height: 10px; border-radius: 9999px; background: #00646e; flex-shrink: 0"></span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">laptop-02</span><span style="font-size: 12px; color: #545c63">Node · Online</span></span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; font-size: 13px; color: #545c63">10.66.0.23</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#545c63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+        <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid #eceef0; color: #15191c; text-decoration: none"><span style="width: 10px; height: 10px; border-radius: 9999px; background: #00646e; flex-shrink: 0"></span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">nas-04</span><span style="font-size: 12px; color: #545c63">Node · Online · 1 subnet · 2 services</span></span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; font-size: 13px; color: #545c63">10.66.0.24</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#545c63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+        <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid #eceef0; color: #15191c; text-decoration: none"><span style="width: 10px; height: 10px; border-radius: 9999px; background: #00646e; flex-shrink: 0"></span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">phone-05</span><span style="font-size: 12px; color: #545c63">Phone · Online</span></span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; font-size: 13px; color: #545c63">10.66.0.26</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#545c63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+        <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 12px 0 14px; color: #15191c; text-decoration: none"><span style="width: 10px; height: 10px; border-radius: 9999px; box-sizing: border-box; border: 2px solid #6b7379; flex-shrink: 0"></span><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">phone-03</span><span style="font-size: 12px; color: #545c63">Phone · Last seen 2 h ago</span></span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; font-size: 13px; color: #545c63">10.66.0.25</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#545c63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+      </div>
+      <p style="margin: 12px 16px 0; font-size: 12px; color: #545c63">Online means a handshake in the last 3 minutes. Filled dot: online. Hollow dot: offline.</p>
+    </div>
+  </section>
+
+  <section aria-label="Peer detail" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Peer detail · node with a subnet</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="peers" hint-size="100%,76px"></dc-import>
+      <div style="padding: 8px 8px 0"><a href="#" style="display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; color: #15191c; text-decoration: none"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>Peers</a></div>
+      <div style="padding: 4px 16px 12px; display: flex; flex-direction: column; gap: 2px">
+        <h3 style="margin: 0; font-size: 20px; font-weight: 600">nas-04</h3>
+        <span style="color: #545c63; font-size: 13px">Node · Online · last handshake 48 s ago</span>
+      </div>
+      <div style="margin: 0 16px; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px; border-bottom: 1px solid #eceef0"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #545c63">Address</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">10.66.0.24</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy address</button></div>
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 14px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #545c63">Published subnet</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">192.168.50.0/24</span><span style="font-size: 12px; color: #545c63">Devices on nas-04's network, reached through nas-04</span></span></div>
+      </div>
+      <h4 style="margin: 16px 16px 6px; font-size: 14px; font-weight: 600">Services</h4>
+      <div style="margin: 0 16px; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px; border-bottom: 1px solid #eceef0"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">File share</span><span style="display: flex; align-items: center; gap: 4px; font-size: 12px; color: #545c63">TCP 445 ·<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#00646e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>Reachable</span></span><button style="height: 32px; padding: 0 10px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy 10.66.0.24:445</button></div>
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">Photos web app</span><span style="display: flex; align-items: center; gap: 4px; font-size: 12px; color: #545c63">TCP 8080 ·<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#00646e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>Reachable</span></span><button style="height: 32px; padding: 0 10px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Open in browser</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Peers wide" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Peers · wide window, list and detail (offline phone)</h2>
+    <div style="width: 960px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="peers" hint-size="100%,76px"></dc-import>
+      <div style="flex-grow: 1; display: flex; min-height: 0">
+        <div style="width: 340px; border-right: 1px solid #dde1e4; display: flex; flex-direction: column">
+          <div style="padding: 14px 16px 8px; display: flex; flex-direction: column; gap: 6px">
+            <label for="peers-wide-search" style="font-size: 12px; color: #545c63">Search peers</label>
+            <input id="peers-wide-search" type="search" placeholder="nas-04" style="height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; font: inherit; color: #15191c">
+          </div>
+          <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 16px; color: #15191c; text-decoration: none"><span style="width: 10px; height: 10px; border-radius: 9999px; background: #00646e"></span><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">desk-01</span><span style="font-size: 12px; color: #545c63">Node · Online</span></span></a>
+          <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 16px; color: #15191c; text-decoration: none"><span style="width: 10px; height: 10px; border-radius: 9999px; background: #00646e"></span><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">laptop-02</span><span style="font-size: 12px; color: #545c63">Node · Online</span></span></a>
+          <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 16px; color: #15191c; text-decoration: none"><span style="width: 10px; height: 10px; border-radius: 9999px; background: #00646e"></span><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">nas-04</span><span style="font-size: 12px; color: #545c63">Node · Online</span></span></a>
+          <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 16px; color: #15191c; text-decoration: none"><span style="width: 10px; height: 10px; border-radius: 9999px; background: #00646e"></span><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">phone-05</span><span style="font-size: 12px; color: #545c63">Phone · Online</span></span></a>
+          <a href="#" aria-current="true" style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 16px; background: #eceef0; color: #15191c; text-decoration: none; box-shadow: inset 3px 0 0 #15191c"><span style="width: 10px; height: 10px; border-radius: 9999px; box-sizing: border-box; border: 2px solid #6b7379"></span><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">phone-03</span><span style="font-size: 12px; color: #545c63">Phone · Last seen 2 h ago</span></span></a>
+        </div>
+        <div style="flex-grow: 1; min-width: 0; padding: 20px 28px; display: flex; flex-direction: column; gap: 16px">
+          <div style="display: flex; flex-direction: column; gap: 2px">
+            <h3 style="margin: 0; font-size: 20px; font-weight: 600">phone-03</h3>
+            <span style="color: #545c63; font-size: 13px">Phone · Last seen 2 h ago</span>
+          </div>
+          <div style="background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+            <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #545c63">Address</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">10.66.0.25</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy address</button></div>
+          </div>
+          <p style="margin: 0; color: #545c63">Phones run the sing-box app. They reach every device, and peers reach them while they are online. Phones don't announce services.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,405 @@
+# GrouPN design decision log (design-wizard). Append-only; only "status" may change on a record.
+# Format: the YAML subset of the design-wizard template (flat maps, inline lists, no multi-line strings).
+
+project: "GrouPN"
+skill_version: 1.0.0
+records:
+  - id: D001
+    stage: S0
+    title: Intake and context scan
+    question: "Audience, languages, reference feel and mock data, with the rest prefilled from ROADMAP.md and PROGRESS.md"
+    axis: null
+    options: []
+    recommended: null
+    choice: brief
+    modules: []
+    values: ["stack=windows:csharp-winui3-wasdk2.7+h.notifyicon; macos:swiftui-menubarextra-macos15; linux:rust-gtk4-libadwaita+ksni", "host=claude-code+design-canvas", "canvas=https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR", "platforms=windows11,macos15+,linux-gnome+kde", "languages=en", "brand_system=none", "regulated=none", "audience=mixed: owner-admin expert plus a few node owners who mostly connect and find peers", "reference_feel=status-first (canvas Feel B), narrow window", "mock_data=sample names on 10.66.0.x, no secrets, no server public IP", "constraint=every tray action also in the main window", "constraint=windows tray menu is native win32: text, disabled, check, radio, submenu, separator; tooltip plain text max 127 chars", "constraint=linux: no popup at the tray on wayland; stock gnome has no tray, window only, closing quits (docs only, M0.5 linux checklist open)"]
+    reason: "Mehran answered audience, languages and mock data, and picked the status-first sketch with a request for narrow versions."
+    decided_by: user
+    door: two-way
+    depends_on: []
+    constrains: [S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16, S17, S18, S19, S20]
+    revisit_if: "The audience, the platforms or the languages change."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D002
+    stage: S1
+    title: Product framing and primary job
+    question: "Which framing of the problem should the design serve first?"
+    axis: scope breadth
+    options: []
+    recommended: null
+    choice: frame.connection-at-a-glance
+    modules: []
+    values: ["job=When I am at any of my devices, I want to see and change my connection and profile at a glance, so I can use the LAN or the private internet path without thinking about the tunnel", "secondary=peers, services and routing rules one view away", "audience=mixed (owner-admin plus a few node owners)", "activation=first connect after importing a bundle", "metrics=leading: connect or switch profile from the tray in one action; find a peer address or service port in under 10 s"]
+    reason: "Fixed by the brief and the status-first feel pick (D001); recorded, not asked."
+    decided_by: auto
+    door: one-way
+    depends_on: [D001]
+    constrains: [S4, S5, S6, S7, S17]
+    revisit_if: "The activation event changes or reaching peers becomes the primary job."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D003
+    stage: S2
+    title: Platform and surface strategy
+    question: "How should the product meet its platforms?"
+    axis: native fidelity vs brand uniformity
+    options: []
+    recommended: null
+    choice: platform.desktop-pro
+    modules: [platform.desktop-pro, platform.multi-platform]
+    values: ["platforms=windows11 winui3 fluent2; macos15+ swiftui hig; linux gtk4 libadwaita gnome-hig, kde via ksni", "strategy=native controls per OS, one shared semantic token set mapped per app (platform modes, not forks)", "units=windows epx; macos pt; gtk px (logical)", "surfaces=tray menu (win32 native, dbusmenu on linux), tray popup (windows) and menu-bar popover (macos), main window (all; only surface on stock gnome)", "targets=each OS control floor, never below WCAG 2.5.8 24x24"]
+    reason: "Fixed by ROADMAP.md (three native apps, per-OS adaptation, shared tokens); recorded, not asked."
+    decided_by: auto
+    door: one-way
+    depends_on: [D001]
+    constrains: [S6, S7, S11, S12, S13, S14, S15, S16, S19]
+    revisit_if: "A platform is added or dropped, or an app changes framework."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D004
+    stage: S3
+    title: Accessibility and inclusion level
+    question: "What accessibility target should every screen meet?"
+    axis: strictness
+    options: [a11y.aa-plus, a11y.aa, a11y.aaa]
+    recommended: a11y.aa-plus
+    choice: a11y.aa-plus
+    modules: [a11y.aa-plus]
+    values: ["level=aa-plus", "apca=advisory", "high_contrast_theme=yes (windows contrast themes, macos increase contrast, gnome high contrast)", "themes=light+dark following the OS", "status=never color alone: lightness + icon + text", "body_text_target=7:1", "legal_basis=none (private tool)"]
+    reason: "Status is the hero and must read under each OS's high-contrast and color-blind conditions; Mehran picked the recommendation."
+    decided_by: user
+    door: one-way
+    depends_on: [D001]
+    constrains: [S10, S11, S12, S13, S15, S16, S18]
+    revisit_if: "A user with a specific access need joins, or a platform's high-contrast mode cannot be mapped."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D005
+    stage: S4
+    title: Scope and feature layers
+    question: "How much goes into the first version, and in which layer does each feature live?"
+    axis: appetite
+    options: []
+    recommended: null
+    choice: scope.roadmap-full
+    modules: []
+    values: ["l0=connect/disconnect, profile, exit, my address with copy, health states, rules summary (status view and tray menu)", "l1=peers with presence and peer detail; services with ports and reachability; routing rules lists with add, edit, remove", "l2=rules import and export; change my address; my announced services; bundle import after first run; admin unlock and admin screens; diagnostics; app settings", "first_run=bundle import", "deferred=phone QR, kill switch, multiple servers, desktop widgets", "flag=enrollment model undecided (bundle vs one-time token); bundle designed, token later fits the same first step"]
+    reason: "Scope fixed by ROADMAP.md M4.1 and M5.x; layers follow the status-first view-switcher pick; Mehran confirmed the table."
+    decided_by: user
+    door: one-way
+    depends_on: [D001, D002]
+    constrains: [S5, S6, S7, S8]
+    revisit_if: "An L1 feature becomes the most used, or the enrollment model changes first run."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D006
+    stage: S5
+    title: Core flow (first-run bundle import)
+    question: "What shape should the first-run bundle import take?"
+    axis: guidance vs flexibility
+    options: [flow.single-page-progressive, flow.staged-wizard, flow.dashboard-first]
+    recommended: flow.single-page-progressive
+    choice: flow.single-page-progressive
+    modules: [flow.single-page-progressive]
+    values: ["steps=2 (choose or drop the file; review and Import and connect)", "entry=first launch with no bundle, or More > Import bundle", "exit=status view connecting then connected", "review=device name, address, kind, profiles, start profile", "errors=inline at the file: wrong file type, bundle already used on another device, agent not running", "main_job_flow=one action from the status view or the tray"]
+    reason: "Fewest steps to the first connect while still catching a wrong bundle before keys are installed."
+    decided_by: user
+    door: two-way
+    depends_on: [D002, D005]
+    constrains: [S6, S7]
+    revisit_if: "Enrollment moves to one-time tokens, or users skip the review."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D007
+    stage: S6
+    title: Information architecture and navigation
+    question: "How should the narrow status-first window reach everything below the hero?"
+    axis: simplicity vs scalability
+    options: [nav.hub-spoke, nav.tab-bar, nav.single-page]
+    recommended: nav.hub-spoke
+    choice: nav.tab-bar
+    modules: [nav.tab-bar]
+    values: ["areas=Status, Peers, Services, Rules", "more_menu=Import bundle, Diagnostics, Admin, Settings, Quit", "depth=2 (list, then detail)", "default_width=about 400", "wide=from about 720: list and detail side by side, switcher in the title or header bar", "tray_surfaces=popup and popover show the Status content only, plus Open GrouPN", "windows=SelectorBar under the title bar (or NavigationView Top); More is a MenuFlyout", "macos=segmented picker in the window toolbar; Settings in the standard Settings window and app menu", "gnome=AdwViewStack; AdwViewSwitcher in the header bar when wide, AdwViewSwitcherBar at the bottom when narrow; More is the main menu", "fallback=nav.hub-spoke (canvas B1)", "canvas=NarrowTabs, NavCompact, NavExpanded"]
+    reason: "Mehran picked the view switcher over the recommended hub list and locked it after seeing the compact and wide forms."
+    decided_by: user
+    door: one-way
+    depends_on: [D002, D003, D005, D006]
+    constrains: [S7, S8, S16]
+    revisit_if: "A fifth top-level area is needed, or the switcher does not fit at 400 px in one of the three toolkits."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D008
+    stage: S7
+    title: Key screens and layouts (round 1)
+    question: "Which layout should the Rules tab use?"
+    axis: hierarchy and density
+    options: [page.rules-two-sections, page.rules-switch, page.rules-one-list-tagged]
+    recommended: page.rules-two-sections
+    choice: page.rules-one-list-tagged
+    modules: []
+    values: ["rules=one list sorted most specific first, Always and Never tags (filled vs outlined, text always), filter chips All / Always / Never with counts, inline add with entry plus an Add to choice, row actions menu, import and export in the overflow menu, a state line on what the rules do now (canvas RulesCombined)", "status=hero with connect control, profile segmented control, address row with Copy address, exit row with Change exit, rules summary line (canvas NarrowTabs)", "peers=search, list with presence; detail page with Back when narrow, list and detail side by side from about 720 px (canvas NavCompact, NavExpanded)", "services=same list-detail pattern as peers, grouped by peer, copy address:port or open", "first_run=single page per D006", "tray_popup=status content only plus Open GrouPN", "admin=More > Admin opens its own sub-list: Peers, Bundles, Services, Settings, Audit log"]
+    reason: "Mehran picked the tagged single list over the recommended two sections; the other screens follow the shapes already shown and accepted."
+    decided_by: user
+    door: two-way
+    depends_on: [D002, D003, D005, D006, D007]
+    constrains: [S8, S12, S20]
+    revisit_if: "Entries get added to the wrong list, or the tagged list exceeds about 50 entries."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D009
+    stage: S8
+    title: Disclosure strategy
+    question: "What shows up front, and where do advanced features live?"
+    axis: minimal vs power-forward
+    options: [disclosure.balanced, disclosure.minimal, disclosure.power-forward]
+    recommended: disclosure.balanced
+    choice: disclosure.balanced
+    modules: [disclosure.balanced]
+    values: ["l0_visible=connect, profile, exit, my address, health state, rules summary", "l1=Peers, Services, Rules views", "l2=More menu: Import bundle, Diagnostics, Admin, Settings; rules import and export; change my address; my announced services", "expert_layer=Diagnostics view plus shortcuts (Ctrl or Cmd + 1-4 for the views); the tray menu as a parallel fast path"]
+    reason: "Mixed audience (D001) maps to the balanced strategy; the S4 layer table already places every feature. Two-way door, auto-accepted and stated to Mehran."
+    decided_by: auto
+    door: two-way
+    depends_on: [D005, D007, D008]
+    constrains: [S16, S17]
+    revisit_if: "The other node owners ask for diagnostics up front, or never open the L1 views."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D010
+    stage: S9
+    title: Style direction
+    question: "Which style direction fits GrouPN's content layer, with native chrome?"
+    axis: 8-axis style vector (expected, balanced, bold)
+    options: [style.native-quiet, style.route-line, style.signal-panel]
+    recommended: style.route-line
+    choice: style.route-line
+    modules: [style.fluent-2]
+    values: ["axes=D2 S3 Z1 C3 K3 O2 P1 E2", "base=native platform styles (Fluent 2, macOS HIG, Adwaita) in chrome and controls", "accent=GrouPN content layer: fixed status palette, not the OS accent", "signature=route line: a small diagram under the hero, solid through the VPN, dashed direct, dotted for unreachable; the same line glyphs tag Always and Never rules", "type=system fonts per OS", "color=color.tonal-brand with one tunnel hue and tinted neutrals (hue at S10)", "depth=native", "layout=native density, comfortable", "motion=native transitions", "a11y=every route line has a text label and an accessible name for the whole figure", "anti_attractor=no glowing power button, shield, navy, world map or green-as-brand", "canvas=StyleRoute"]
+    reason: "The route line explains which traffic goes where in every named state, and fixed status colors avoid clashing with the user's OS accent; Mehran picked the recommendation."
+    decided_by: user
+    door: two-way
+    depends_on: [D001]
+    constrains: [S10, S11, S12, S13, S14, S15, S17, S18]
+    revisit_if: "The route line cannot be drawn accessibly in one of the three toolkits, or users misread solid and dashed."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D011
+    stage: S10
+    title: Color
+    question: "Which hue means through the VPN?"
+    axis: hue, at equal lightness and chroma
+    options: [color.tonal-brand.teal, color.tonal-brand.jade, color.tonal-brand.cobalt]
+    recommended: color.tonal-brand.teal
+    choice: color.tonal-brand.teal
+    modules: [color.tonal-brand]
+    values: ["seed=#0b6e79 (oklch 0.4931 0.082 207.26)", "tunnel_fill_light=#00646e (step 700, white text 6.89:1)", "tunnel_fill_dark=#7bcdd9 (step 300, text #001f23 9.49:1)", "neutral_tint=cool grey around hue 240, chroma 0.002-0.015", "status_down=#b3261e light, #ff8f85 dark", "status_bypassed=#8a5300 light, #f0b45a dark", "direct_line=#6b7379 light (4.50:1 on window), #8b949b dark (5.78:1)", "theme=light+dark following the OS", "hc=map to each OS's system colors (Windows contrast themes, macOS Increase Contrast, GNOME High Contrast)", "min_text_ratio=4.5, body target 7", "canvas=ColorHues"]
+    reason: "Teal stays apart from red and amber under red-green color blindness and is no OS's default accent; Mehran picked the recommendation."
+    decided_by: user
+    door: two-way
+    depends_on: [D004, D010]
+    constrains: [S13, S18]
+    revisit_if: "Users read teal as a warning or as the OS accent, or a CVD simulation fails a status pair."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D012
+    stage: S11
+    title: Typography
+    question: "Which type kit and fonts?"
+    axis: none (fixed by the platform)
+    options: []
+    recommended: null
+    choice: type.system-per-os
+    modules: []
+    values: ["windows=Segoe UI Variable (Text and Display), Fluent type ramp", "macos=SF Pro via the system font, SwiftUI text styles (Dynamic Type sizes on macOS)", "gnome=Adwaita Sans via the system font, libadwaita style classes (title-1..4, heading, body, caption)", "mono=addresses and ports only: Cascadia Mono on Windows, SF Mono on macOS, Adwaita Mono on GNOME", "numerals=tabular for addresses, ports, counts and times", "custom_face=none"]
+    reason: "Native apps use the system font and ramp (D003); recorded, not asked; Mehran confirmed the S11-S19 table."
+    decided_by: auto
+    door: two-way
+    depends_on: [D003, D004, D010]
+    constrains: [S12, S14, S18]
+    revisit_if: "A brand typeface is introduced."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D013
+    stage: S12
+    title: Spacing and density
+    question: "How dense should the layout be?"
+    axis: density
+    options: []
+    recommended: null
+    choice: layout.calm
+    modules: [layout.calm]
+    values: ["grid=4 px base, each OS's own spacing for native controls", "rows=list rows at least 44 px, two-line rows 52-56 px", "window=default about 400 x 760, minimum 360 x 560, list and detail from about 720", "targets=native control sizes, never below 24 x 24"]
+    reason: "Comfortable density fits a glanceable status app in a narrow window; recorded and confirmed with the S11-S19 table."
+    decided_by: auto
+    door: two-way
+    depends_on: [D003, D004, D008, D010]
+    constrains: [S13, S16]
+    revisit_if: "Peer or rule lists routinely exceed one screen."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D014
+    stage: S13
+    title: Radius and depth
+    question: "Which radius and depth recipe?"
+    axis: none (fixed by the platform)
+    options: []
+    recommended: null
+    choice: depth.platform-glass
+    modules: [depth.platform-glass]
+    values: ["windows=Mica on the main window, Acrylic on the tray popup and flyouts, Fluent corner radius (controls 4, overlays 8)", "macos=system materials in the popover and window, standard control shapes; Liquid Glass only where the system applies it (macOS 26+)", "gnome=Adwaita flat surfaces, boxed lists, card style class", "custom=hero control is a circle; rule tags radius 10 (pill); route line nodes 5; inner radius = outer minus padding; no custom shadows", "reduced_transparency=solid fallbacks from the system"]
+    reason: "Native materials per OS (D003); only the custom pieces get radius tokens; confirmed with the S11-S19 table."
+    decided_by: auto
+    door: two-way
+    depends_on: [D003, D004, D010, D011, D013]
+    constrains: [S16]
+    revisit_if: "A custom surface beyond the hero, route line and tags is added."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D015
+    stage: S14
+    title: Iconography and imagery
+    question: "Which icon set and imagery?"
+    axis: none (fixed by the platform)
+    options: []
+    recommended: null
+    choice: icons.native-per-os
+    modules: [icons.fluent-system-icons, icons.sf-symbols]
+    values: ["windows=Fluent System Icons (Segoe Fluent Icons in WinUI)", "macos=SF Symbols (Apple platforms only)", "gnome=Adwaita symbolic icons by theme name (also the tray menu item icons)", "custom=route line glyphs (solid, dashed, dotted) drawn by each app", "tray_icon=GrouPN mark with a state badge, designed at S20", "imagery=none; no illustrations"]
+    reason: "One native set per OS keeps each app consistent with its platform; recorded and confirmed."
+    decided_by: auto
+    door: two-way
+    depends_on: [D003, D010, D012]
+    constrains: [S16]
+    revisit_if: "A shared illustration or brand mark is needed across apps."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D016
+    stage: S15
+    title: Motion
+    question: "Which motion kit?"
+    axis: none (native transitions)
+    options: []
+    recommended: null
+    choice: motion.b-calm
+    modules: [motion.b-calm]
+    values: ["state_change=hero and route line crossfade 150 ms ease-out", "connecting=slow ring pulse, 1.6 s period, stops when connected or failed", "views=native page and view-switcher transitions", "tray=no motion", "reduced_motion=no pulse, instant swap, spinner replaced by a static Connecting label"]
+    reason: "Calm, purposeful motion only where state changes; recorded and confirmed."
+    decided_by: auto
+    door: two-way
+    depends_on: [D004, D010]
+    constrains: [S16, S18]
+    revisit_if: "Users miss state changes, or the pulse reads as an alarm."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D017
+    stage: S16
+    title: Components and states
+    question: "Which component foundation?"
+    axis: none (fixed by the platform)
+    options: []
+    recommended: null
+    choice: components.native
+    modules: [components.native]
+    values: ["windows=WinUI 3 controls (Button, ToggleButton, SelectorBar, ListView, InfoBar, ContentDialog, MenuFlyout, TeachingTip)", "macos=SwiftUI controls (Button, Picker segmented, List, Form, sheet, alert, Menu)", "gnome=libadwaita widgets (AdwViewSwitcher, AdwActionRow, AdwPreferencesGroup, AdwBanner, AdwAlertDialog, AdwToast, AdwStatusPage)", "custom=StatusHero, RouteLine, RuleTag (each with all 8 states)", "states=default, hover, focus-visible, active, disabled, loading, empty, error for every interactive component"]
+    reason: "Native controls per OS (D003); one-way, confirmed by Mehran with the S11-S19 table."
+    decided_by: user
+    door: one-way
+    depends_on: [D003, D004, D007, D009, D013, D014, D015, D016]
+    constrains: [S20]
+    revisit_if: "A toolkit lacks a control the screens need."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D018
+    stage: S17
+    title: Copy voice
+    question: "Which copy voice should GrouPN speak in?"
+    axis: warmth vs terseness
+    options: [voice.plain, voice.technical, voice.warm]
+    recommended: voice.plain
+    choice: voice.plain
+    modules: [voice.plain]
+    values: ["jargon=none in Status, Peers, Services, Rules; real terms in Diagnostics and Admin", "casing=sentence case on Windows and GNOME; title case for macOS buttons and menu items", "tooltip=plain text, at most 127 characters on Windows", "errors=what happened plus how to fix it, no blame", "destructive=verb + object in title and button, consequence and reversibility in the body", "numbers=Intl formatting; relative times under 24 h"]
+    reason: "Mixed audience; short strings fit 400 px and the tray tooltip; Mehran picked the recommendation."
+    decided_by: user
+    door: two-way
+    depends_on: [D002, D009, D010]
+    constrains: [S20]
+    revisit_if: "The other node owners misread a status string."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D019
+    stage: S18
+    title: Data visualization
+    question: "Which chart style?"
+    axis: none
+    options: []
+    recommended: null
+    choice: skipped
+    modules: []
+    values: ["reason=no charts; Diagnostics shows plain numbers"]
+    reason: "The product shows no charts; recorded and confirmed."
+    decided_by: auto
+    door: two-way
+    depends_on: [D004, D010, D011, D012, D016]
+    constrains: [S20]
+    revisit_if: "Diagnostics adds throughput history."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D020
+    stage: S19
+    title: Handoff format
+    question: "How is the design handed to the three app milestones?"
+    axis: none
+    options: []
+    recommended: null
+    choice: handoff.code-first
+    modules: [handoff.code-first]
+    values: ["files=design/DESIGN.md, design/tokens/tokens.json (DTCG), design/tokens/tokens.css, per-OS mapping tables in DESIGN.md, design/screens/ (exported artboards)", "visual_reference=the Design canvas (private artifact)", "consumers=M4.2 Windows, M4.3 macOS, M4.4 Linux, then M5.x"]
+    reason: "The apps are built from the repo; the canvas is the visual reference; recorded and confirmed."
+    decided_by: auto
+    door: two-way
+    depends_on: [D003]
+    constrains: [S20]
+    revisit_if: "A Figma or design-tool handoff becomes necessary."
+    status: active
+    supersedes: null
+    date: 2026-11-28
+  - id: D021
+    stage: S20
+    title: Build, verify and lock
+    question: "Approve the M4.1 design?"
+    axis: null
+    options: []
+    recommended: null
+    choice: locked
+    modules: []
+    values: ["contrast=51 of 51 semantic pairs pass (light, dark, high contrast) after border.control moved to #6b7379", "lint_ui=0 errors, 1 warning (parser artifact on radii)", "copy_lint=0 errors, 11 kept warnings, 369 strings, grade 3.6", "check_spec=OK", "evaluator=Philosophy 4, Specificity 4, Hierarchy 3, Execution 3, Restraint 3, Variety 3; main findings fixed, rest logged in transcript.md", "restraint=removed the check icon beside Connected", "review=power and cancel glyphs on the hero control; revoke button shortened", "not_run=multi-width screenshots (no Playwright, browser sign-in needed), keyboard exercise (static mockups; M6.2)"]
+    reason: "Mehran approved the design after his review fixes."
+    decided_by: user
+    door: one-way
+    depends_on: [D017, D018, D019, D020]
+    constrains: []
+    revisit_if: "A change request reopens a stage (change mode)."
+    status: active
+    supersedes: null
+    date: 2026-11-28

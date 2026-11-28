@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Exit picker, my address, internet mode</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#15191c}a:hover{color:#3c434a}
+</style>
+</helmet>
+<div style="width: 1360px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+
+  <section aria-label="Exit picker" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Exit route picker (from Change exit route)</h2>
+    <div style="position: relative; width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="status" hint-size="100%,76px"></dc-import>
+      <dc-import name="StatusHero" state="connected" hint-size="100%,330px"></dc-import>
+      <div style="position: absolute; inset: 0; background: rgba(21, 25, 28, 0.4); display: flex; align-items: center; justify-content: center">
+        <div role="dialog" aria-modal="true" aria-labelledby="exit-title" style="width: 352px; box-sizing: border-box; background: #ffffff; border-radius: 8px; border: 1px solid #c8ccd0; overflow: hidden">
+          <div style="padding: 24px 24px 16px; display: flex; flex-direction: column; gap: 14px">
+            <h3 id="exit-title" style="margin: 0; font-size: 20px; font-weight: 600">Choose exit route</h3>
+            <fieldset style="margin: 0; padding: 0; border: none; display: flex; flex-direction: column; gap: 12px">
+              <legend style="padding: 0; margin-bottom: 4px; font-size: 13px; color: #545c63">How this device reaches the server</legend>
+              <label style="display: flex; gap: 10px; align-items: flex-start"><input type="radio" name="exit" checked style="margin-top: 3px"><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">REALITY</span><span style="font-size: 13px; color: #545c63">Straight to the server over port 443. Fastest.</span></span></label>
+              <label style="display: flex; gap: 10px; align-items: flex-start; color: #6b7379"><input type="radio" name="exit" disabled style="margin-top: 3px"><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">CDN fallback</span><span style="font-size: 13px">Through Cloudflare when the server is blocked. Slower.</span><span style="font-size: 13px">Not set up on the server yet.</span></span></label>
+            </fieldset>
+            <p style="margin: 0; font-size: 13px; color: #545c63">Changing the exit reconnects the tunnel for a few seconds.</p>
+          </div>
+          <div style="display: flex; gap: 8px; padding: 16px 24px; background: #f3f4f5; border-top: 1px solid #dde1e4">
+            <button style="flex: 1; height: 32px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Use REALITY</button>
+            <button style="flex: 1; height: 32px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Change my address" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">My address · change (address taken)</h2>
+    <div style="position: relative; width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="status" hint-size="100%,76px"></dc-import>
+      <dc-import name="StatusHero" state="connected" hint-size="100%,330px"></dc-import>
+      <div style="position: absolute; inset: 0; background: rgba(21, 25, 28, 0.4); display: flex; align-items: center; justify-content: center">
+        <div role="dialog" aria-modal="true" aria-labelledby="addr-title" style="width: 352px; box-sizing: border-box; background: #ffffff; border-radius: 8px; border: 1px solid #c8ccd0; overflow: hidden">
+          <div style="padding: 24px 24px 16px; display: flex; flex-direction: column; gap: 12px">
+            <h3 id="addr-title" style="margin: 0; font-size: 20px; font-weight: 600">Change my address</h3>
+            <p style="margin: 0; font-size: 13px; color: #545c63">Now <span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; color: #15191c">10.66.0.21</span>. Peers reach this device at the new address within a minute.</p>
+            <div style="display: flex; flex-direction: column; gap: 6px">
+              <label for="addr-new" style="font-size: 13px; font-weight: 600">New address</label>
+              <span id="addr-hint" style="font-size: 12px; color: #545c63">Free addresses come from the server's pool.</span>
+              <div style="display: flex; align-items: center; gap: 4px; font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace"><span>10.66.0.</span><input id="addr-new" value="22" inputmode="numeric" aria-invalid="true" aria-describedby="addr-hint addr-err" style="width: 64px; height: 32px; box-sizing: border-box; padding: 0 8px; border-radius: 4px; border: 2px solid #b3261e; background: #ffffff; font: inherit; color: #15191c"></div>
+              <span id="addr-err" style="display: flex; gap: 6px; align-items: flex-start; font-size: 13px; color: #b3261e"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>10.66.0.22 is used by desk-01. Pick a free address.</span>
+            </div>
+            <p style="margin: 0; font-size: 13px; color: #545c63">The tunnel restarts with the new address.</p>
+          </div>
+          <div style="display: flex; gap: 8px; padding: 16px 24px; background: #f3f4f5; border-top: 1px solid #dde1e4">
+            <button style="flex: 1; height: 32px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Change address</button>
+            <button style="flex: 1; height: 32px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p style="margin: 0; width: 400px; font-size: 12px; color: #545c63">Open question (Waiting on Mehran, before M2.6): may a normal peer change its own address? If it becomes admin-only, this row shows "Ask an admin to change it" instead.</p>
+  </section>
+
+  <section aria-label="LAN features unavailable" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Peers in the Internet profile</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="WinChrome" current="peers" hint-size="100%,76px"></dc-import>
+      <div style="flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 0 32px; text-align: center">
+        <svg aria-hidden="true" width="64" height="64" viewBox="0 0 16 16" fill="none" stroke-width="1" stroke-linecap="round"><path d="M5 8 11 4.5" stroke="#00646e"></path><path d="m5 8 6 3.5" stroke="#6b7379" stroke-dasharray="1 1"></path><circle cx="3" cy="8" r="2" fill="#15191c"></circle><circle cx="13" cy="4" r="2" fill="#00646e"></circle><circle cx="13" cy="12" r="1.6" stroke="#6b7379"></circle></svg>
+        <h3 style="margin: 0; font-size: 20px; font-weight: 600">LAN features are off in the Internet profile</h3>
+        <p style="margin: 0; color: #545c63">This profile sends only internet traffic through GrouPN, so peers and their services can't be reached. Full gives you both; LAN gives you peers only.</p>
+        <div style="display: flex; gap: 8px">
+          <button style="height: 32px; padding: 0 14px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Switch to Full</button>
+          <button style="height: 32px; padding: 0 14px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Switch to LAN</button>
+        </div>
+      </div>
+    </div>
+    <p style="margin: 0; width: 400px; font-size: 12px; color: #545c63">The Services tab shows the same page. The agent reports this state (M3.4) rather than failing.</p>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
