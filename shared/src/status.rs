@@ -1,0 +1,256 @@
+//! What the agent reports: the connection state, where each kind of traffic goes, and health.
+
+use std::net::Ipv4Addr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    profile::{Exit, Profile},
+    rules::RuleCounts,
+    time::Timestamp,
+};
+
+/// The profile and exit route a connection uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Selection {
+    pub profile: Profile,
+    pub exit: Exit,
+}
+
+/// The tunnel's state, as the status view and the tray show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ConnectionState {
+    /// Not connected. *always* rules may still be active (see [`AgentStatus::rules`]).
+    Off,
+    /// Bringing the tunnel up for the first time.
+    Connecting { selection: Selection },
+    /// Up since `since`.
+    Connected {
+        selection: Selection,
+        since: Timestamp,
+    },
+    /// Lost briefly; the agent is bringing it back. `since` is when it dropped.
+    Reconnecting {
+        selection: Selection,
+        since: Timestamp,
+    },
+    /// REALITY has been unreachable since `since`; *always* rules go direct until it returns.
+    Down {
+        selection: Selection,
+        since: Timestamp,
+    },
+}
+
+impl ConnectionState {
+    /// Returns the selection the agent is connecting or connected with; `None` while off.
+    pub const fn selection(&self) -> Option<Selection> {
+        match self {
+            Self::Off => None,
+            Self::Connecting { selection }
+            | Self::Connected { selection, .. }
+            | Self::Reconnecting { selection, .. }
+            | Self::Down { selection, .. } => Some(*selection),
+        }
+    }
+}
+
+/// Where one kind of traffic goes right now: the route line's patterns in the design.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RouteState {
+    /// Through the VPN (solid).
+    Through,
+    /// Direct, as configured (dashed).
+    Direct,
+    /// Held until the tunnel is up (dotted).
+    Waiting,
+    /// Not reachable (dotted, red).
+    Unreachable,
+    /// Meant for the VPN, but going direct while it is down (dashed, amber).
+    Bypassed,
+}
+
+/// Where each kind of traffic goes. `None` means the kind does not apply in this state, such
+/// as the overlay in the `internet` profile or a rule list that is empty.
+///
+/// The agent decides these, so the policy for internet traffic while REALITY is down (direct,
+/// or waiting) lives in one place (M2.2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Routes {
+    /// Traffic to peers and published subnets.
+    pub lan: Option<RouteState>,
+    /// All other internet traffic.
+    pub internet: Option<RouteState>,
+    /// Traffic matching *always via VPN* rules.
+    pub always: Option<RouteState>,
+    /// Traffic matching *never via VPN* rules.
+    pub never: Option<RouteState>,
+}
+
+/// Whether the local wgframe stream carries traffic both ways.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum StreamHealth {
+    /// Packets go both ways.
+    Flowing,
+    /// Packets go out and nothing comes back, since `since`: the one-way stream of M0.2.
+    SendOnly { since: Timestamp },
+    /// No traffic either way, which is normal while idle.
+    Idle,
+    /// No stream is open.
+    Closed,
+}
+
+/// The state of a local port the agent needs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PortHealth {
+    Listening,
+    NotListening,
+    /// Another program holds the port, named when the agent can tell.
+    InUse {
+        by: Option<String>,
+    },
+}
+
+/// The state of a child process the agent supervises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ProcessHealth {
+    Running {
+        restarts_24h: u32,
+    },
+    /// It keeps exiting soon after each start; the agent backs off.
+    CrashLoop {
+        restarts_24h: u32,
+    },
+    Stopped,
+}
+
+/// The WireGuard tunnel's health.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TunnelHealth {
+    /// Whether the interface (wg0) is up.
+    pub up: bool,
+    pub mtu: Option<u16>,
+    pub latest_handshake: Option<Timestamp>,
+    pub received_bytes: u64,
+    pub sent_bytes: u64,
+    pub stream: StreamHealth,
+}
+
+/// One pass of the agent's health checks (decision 8), as diagnostics shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthCheck {
+    pub checked_at: Timestamp,
+    /// WireGuard, when the profile runs it (`lan` and `full`).
+    pub tunnel: Option<TunnelHealth>,
+    /// sing-box's `frame-in` port (127.0.0.1:7000), when the profile runs it.
+    pub frame_port: Option<PortHealth>,
+    pub sing_box: ProcessHealth,
+    /// Old stealth-lan services found on this device, which can hold its ports.
+    pub legacy_services: Vec<String>,
+}
+
+/// Everything the status stream carries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentStatus {
+    pub connection: ConnectionState,
+    pub routes: Routes,
+    pub rules: RuleCounts,
+    /// This device's overlay address; `None` until a profile is imported.
+    pub address: Option<Ipv4Addr>,
+    /// The latest health check; `None` before the first one.
+    pub health: Option<HealthCheck>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn full_over_reality() -> Selection {
+        Selection {
+            profile: Profile::Full,
+            exit: Exit::Reality,
+        }
+    }
+
+    #[test]
+    fn test_connection_state_serde_is_tagged() {
+        let state = ConnectionState::Connected {
+            selection: full_over_reality(),
+            since: Timestamp::from_unix_seconds(1_764_320_040),
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        let expected = concat!(
+            r#"{"state":"connected","selection":{"profile":"full","exit":"reality"},"#,
+            r#""since":1764320040}"#
+        );
+        assert_eq!(json, expected);
+        assert_eq!(
+            serde_json::from_str::<ConnectionState>(&json).unwrap(),
+            state
+        );
+        assert_eq!(
+            serde_json::to_string(&ConnectionState::Off).unwrap(),
+            r#"{"state":"off"}"#
+        );
+    }
+
+    #[test]
+    fn test_connection_state_selection_is_none_only_while_off() {
+        assert_eq!(ConnectionState::Off.selection(), None);
+        let down = ConnectionState::Down {
+            selection: full_over_reality(),
+            since: Timestamp::from_unix_seconds(1),
+        };
+        assert_eq!(down.selection(), Some(full_over_reality()));
+    }
+
+    #[test]
+    fn test_agent_status_serde_round_trips() {
+        let status = AgentStatus {
+            connection: ConnectionState::Down {
+                selection: full_over_reality(),
+                since: Timestamp::from_unix_seconds(1_764_320_100),
+            },
+            routes: Routes {
+                lan: Some(RouteState::Unreachable),
+                internet: Some(RouteState::Waiting),
+                always: Some(RouteState::Bypassed),
+                never: Some(RouteState::Direct),
+            },
+            rules: RuleCounts {
+                always: 3,
+                never: 2,
+            },
+            address: Some(Ipv4Addr::new(10, 66, 0, 21)),
+            health: Some(HealthCheck {
+                checked_at: Timestamp::from_unix_seconds(1_764_320_160),
+                tunnel: Some(TunnelHealth {
+                    up: true,
+                    mtu: Some(60000),
+                    latest_handshake: Some(Timestamp::from_unix_seconds(1_764_320_148)),
+                    received_bytes: 1_200_000_000,
+                    sent_bytes: 384_000_000,
+                    stream: StreamHealth::SendOnly {
+                        since: Timestamp::from_unix_seconds(1_764_320_100),
+                    },
+                }),
+                frame_port: Some(PortHealth::InUse {
+                    by: Some("StealthSingBox".to_owned()),
+                }),
+                sing_box: ProcessHealth::CrashLoop { restarts_24h: 120 },
+                legacy_services: vec!["StealthSingBox".to_owned(), "wgframe".to_owned()],
+            }),
+        };
+        let json = serde_json::to_string(&status).unwrap();
+        assert_eq!(serde_json::from_str::<AgentStatus>(&json).unwrap(), status);
+    }
+}

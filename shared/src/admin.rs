@@ -1,0 +1,200 @@
+//! Admin actions, the keys that sign them, and the audit log (decision 6).
+
+use std::{fmt, str::FromStr};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    api::ApiError,
+    encoding::{self, serde_via_text},
+    error::{EncodedKind, ValidationError},
+    net::{DomainName, HostNumber},
+    peer::{AddressLease, Peer, PeerName},
+    profile::{CdnSettings, ClientProfile},
+    service::ServiceSpec,
+    time::Timestamp,
+};
+
+/// A change only an admin may make. Each one needs a fresh signature from an admin key, and
+/// each one is written to the audit log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AdminAction {
+    /// Proves an admin key and changes nothing; audited like any action.
+    Unlock,
+    /// Adds a peer at a free address.
+    AddPeer { peer: Peer },
+    /// Removes a peer's access for good; its keys cannot be restored.
+    RevokePeer { name: PeerName },
+    /// Moves a peer to another free address.
+    ReaddressPeer { name: PeerName, host: HostNumber },
+    /// Hands out a peer's profile, private key included.
+    ExportBundle { name: PeerName },
+    /// Replaces the services a peer announces.
+    SetPeerServices {
+        name: PeerName,
+        services: Vec<ServiceSpec>,
+    },
+    /// Changes the site REALITY borrows.
+    SetRealitySni { sni: DomainName },
+    /// Sets up, changes or removes the CDN fallback.
+    SetCdn { cdn: Option<CdnSettings> },
+}
+
+/// What an admin action did, as the server answers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AdminOutcome {
+    Unlocked,
+    PeerAdded { peer: Peer },
+    PeerRevoked { name: PeerName },
+    PeerReaddressed { lease: AddressLease },
+    BundleExported { profile: Box<ClientProfile> },
+    PeerServicesSet { name: PeerName },
+    SettingsChanged,
+}
+
+/// The kind of SSH key that signs admin actions, by its SSH algorithm name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum AdminKeyAlgorithm {
+    #[serde(rename = "ssh-ed25519")]
+    Ed25519,
+    /// A hardware security key.
+    #[serde(rename = "sk-ssh-ed25519@openssh.com")]
+    SkEd25519,
+}
+
+/// An SSH key's SHA256 fingerprint, as `ssh-keygen -l` prints it: `SHA256:` and 43 characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KeyFingerprint([u8; 32]);
+
+impl KeyFingerprint {
+    const PREFIX: &'static str = "SHA256:";
+
+    /// Wraps the SHA-256 digest of a public key blob.
+    pub const fn from_digest(digest: [u8; 32]) -> Self {
+        Self(digest)
+    }
+
+    /// Returns the SHA-256 digest.
+    pub const fn digest(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl FromStr for KeyFingerprint {
+    type Err = ValidationError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.strip_prefix(Self::PREFIX)
+            .and_then(encoding::decode_std_no_pad_base64_32)
+            .map(Self)
+            .ok_or(ValidationError::Encoding(EncodedKind::KeyFingerprint))
+    }
+}
+
+impl fmt::Display for KeyFingerprint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}{}",
+            Self::PREFIX,
+            encoding::encode_std_no_pad_base64(&self.0)
+        )
+    }
+}
+
+serde_via_text!(KeyFingerprint, to_string);
+
+/// Which admin key signed an action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminKeyRef {
+    pub fingerprint: KeyFingerprint,
+    pub algorithm: AdminKeyAlgorithm,
+    /// The key's comment, such as `you@laptop-07`.
+    pub comment: String,
+}
+
+/// How an admin action ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AuditOutcome {
+    Done,
+    Refused { reason: ApiError },
+}
+
+/// One line of the audit log: every admin action, who signed it, and the result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditEntry {
+    pub at: Timestamp,
+    pub action: AdminAction,
+    /// The key that signed, when the server could tell.
+    pub signer: Option<AdminKeyRef>,
+    pub outcome: AuditOutcome,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::peer::DeviceKind;
+
+    fn fingerprint_text() -> String {
+        format!("SHA256:{}8", "/".repeat(42))
+    }
+
+    #[test]
+    fn test_admin_action_serde_is_tagged() {
+        let host = HostNumber::new(26).unwrap();
+        let peer = Peer::new("phone-05".parse().unwrap(), DeviceKind::App, host, vec![]).unwrap();
+        let action = AdminAction::AddPeer { peer };
+        let json = serde_json::to_string(&action).unwrap();
+        assert_eq!(
+            json,
+            r#"{"action":"add_peer","peer":{"name":"phone-05","kind":"app","host":26,"subnets":[]}}"#
+        );
+        assert_eq!(serde_json::from_str::<AdminAction>(&json).unwrap(), action);
+        assert_eq!(
+            serde_json::to_string(&AdminAction::Unlock).unwrap(),
+            r#"{"action":"unlock"}"#
+        );
+    }
+
+    #[test]
+    fn test_key_fingerprint_round_trips() {
+        let text = fingerprint_text();
+        let fingerprint: KeyFingerprint = text.parse().unwrap();
+        assert_eq!(fingerprint.digest(), &[0xff; 32]);
+        assert_eq!(fingerprint.to_string(), text);
+        assert!(
+            text.replace("SHA256:", "MD5:")
+                .parse::<KeyFingerprint>()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn test_audit_entry_serde_round_trips() {
+        let entry = AuditEntry {
+            at: Timestamp::from_unix_seconds(1_764_262_500),
+            action: AdminAction::Unlock,
+            signer: Some(AdminKeyRef {
+                fingerprint: fingerprint_text().parse().unwrap(),
+                algorithm: AdminKeyAlgorithm::SkEd25519,
+                comment: "you@laptop-07".to_owned(),
+            }),
+            outcome: AuditOutcome::Refused {
+                reason: ApiError::KeyNotAdmin,
+            },
+        };
+        let json = serde_json::to_string(&entry).unwrap();
+        assert!(json.contains(r#""algorithm":"sk-ssh-ed25519@openssh.com""#));
+        assert!(
+            json.contains(r#""outcome":{"result":"refused","reason":{"code":"key_not_admin"}}"#)
+        );
+        assert_eq!(serde_json::from_str::<AuditEntry>(&json).unwrap(), entry);
+    }
+}

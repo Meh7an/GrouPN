@@ -1,0 +1,407 @@
+//! Routing rules (decision 9): per-device *always via VPN* and *never via VPN* lists.
+//!
+//! This module checks entries and keeps the lists consistent. Resolving overlaps (the more
+//! specific entry wins) and rendering rules into sing-box configs belong to `core` (M2.1).
+
+use std::{fmt, net::Ipv4Addr};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    error::ValidationError,
+    net::{DomainName, Ipv4Network, looks_like_ipv4},
+};
+
+/// One routing rule. Each kind matches one sing-box rule field.
+///
+/// A range is never `/32` (that is stored as an address, so both spellings are the same rule)
+/// and never `/0`. Only IPv4 is accepted, as the method is IPv4-only.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", try_from = "UncheckedRule")]
+#[non_exhaustive]
+pub enum RoutingRule {
+    /// This domain only (sing-box `domain`).
+    Domain(DomainName),
+    /// This domain and its subdomains (sing-box `domain_suffix`).
+    DomainSuffix(DomainName),
+    /// One IPv4 address (sing-box `ip_cidr` with `/32`).
+    Ip(Ipv4Addr),
+    /// An IPv4 range (sing-box `ip_cidr`).
+    Cidr(Ipv4Network),
+}
+
+/// How a domain rule matches, as the add form's Match choice sets it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DomainMatch {
+    /// This domain and its subdomains: the default.
+    #[default]
+    WithSubdomains,
+    /// This domain only.
+    Exact,
+}
+
+impl RoutingRule {
+    /// Parses one value as the add form takes it: an IPv4 address (`203.0.113.7`), an IPv4
+    /// range (`203.0.113.0/24`) or a domain. `domain_match` applies to domains only.
+    ///
+    /// # Errors
+    /// [`ValidationError::Address`] for a malformed address or range (such as `300.1.1.1`),
+    /// [`ValidationError::HostBitsSet`], [`ValidationError::ZeroPrefix`], or
+    /// [`ValidationError::Domain`].
+    pub fn parse(input: &str, domain_match: DomainMatch) -> Result<Self, ValidationError> {
+        if input.contains('/') {
+            return input.parse::<Ipv4Network>().and_then(Self::from_network);
+        }
+        if looks_like_ipv4(input) {
+            return input
+                .parse()
+                .map(Self::Ip)
+                .map_err(|_| ValidationError::Address {
+                    input: input.to_owned(),
+                });
+        }
+        let name = input.parse()?;
+        Ok(match domain_match {
+            DomainMatch::WithSubdomains => Self::DomainSuffix(name),
+            DomainMatch::Exact => Self::Domain(name),
+        })
+    }
+
+    /// Turns a network into a rule: `/32` becomes an address, `/0` is refused.
+    fn from_network(network: Ipv4Network) -> Result<Self, ValidationError> {
+        match network.prefix_len() {
+            0 => Err(ValidationError::ZeroPrefix),
+            32 => Ok(Self::Ip(network.network())),
+            _ => Ok(Self::Cidr(network)),
+        }
+    }
+}
+
+impl fmt::Display for RoutingRule {
+    /// Writes the rule's value, without its match kind.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Domain(name) | Self::DomainSuffix(name) => write!(f, "{name}"),
+            Self::Ip(address) => write!(f, "{address}"),
+            Self::Cidr(network) => write!(f, "{network}"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum UncheckedRule {
+    Domain(DomainName),
+    DomainSuffix(DomainName),
+    Ip(Ipv4Addr),
+    Cidr(Ipv4Network),
+}
+
+impl TryFrom<UncheckedRule> for RoutingRule {
+    type Error = ValidationError;
+
+    fn try_from(rule: UncheckedRule) -> Result<Self, Self::Error> {
+        match rule {
+            UncheckedRule::Domain(name) => Ok(Self::Domain(name)),
+            UncheckedRule::DomainSuffix(name) => Ok(Self::DomainSuffix(name)),
+            UncheckedRule::Ip(address) => Ok(Self::Ip(address)),
+            UncheckedRule::Cidr(network) => Self::from_network(network),
+        }
+    }
+}
+
+/// Which of the two lists a rule is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum RuleListKind {
+    /// Always via VPN, even while GrouPN is off.
+    Always,
+    /// Never via VPN, even while connected.
+    Never,
+}
+
+impl fmt::Display for RuleListKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Always => "always via VPN",
+            Self::Never => "never via VPN",
+        })
+    }
+}
+
+/// Why a change to the rule lists was refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RuleError {
+    /// The same rule is in a list already: this one or the other. A rule is in one list only.
+    #[error("{rule} is already in {list}")]
+    AlreadyInList {
+        rule: RoutingRule,
+        list: RuleListKind,
+    },
+}
+
+/// How many rules each list holds, for "Off, 3 rules active" and the tray tooltip.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleCounts {
+    pub always: u32,
+    pub never: u32,
+}
+
+impl RuleCounts {
+    /// Returns the number of rules in both lists.
+    pub const fn total(self) -> u32 {
+        self.always.saturating_add(self.never)
+    }
+}
+
+/// A device's two rule lists. A rule is in at most one list, once; each list keeps the order
+/// rules were added in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "UncheckedRuleLists")]
+pub struct RuleLists {
+    always: Vec<RoutingRule>,
+    never: Vec<RoutingRule>,
+}
+
+impl RuleLists {
+    /// Returns empty lists, which change nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns one list's rules, in the order they were added.
+    pub fn list(&self, kind: RuleListKind) -> &[RoutingRule] {
+        match kind {
+            RuleListKind::Always => &self.always,
+            RuleListKind::Never => &self.never,
+        }
+    }
+
+    /// Whether both lists are empty.
+    pub fn is_empty(&self) -> bool {
+        self.always.is_empty() && self.never.is_empty()
+    }
+
+    /// Returns how many rules each list holds.
+    pub fn counts(&self) -> RuleCounts {
+        let count = |rules: &[RoutingRule]| u32::try_from(rules.len()).unwrap_or(u32::MAX);
+        RuleCounts {
+            always: count(&self.always),
+            never: count(&self.never),
+        }
+    }
+
+    /// Returns the list that holds `rule`, if any.
+    pub fn find(&self, rule: &RoutingRule) -> Option<RuleListKind> {
+        if self.always.contains(rule) {
+            Some(RuleListKind::Always)
+        } else if self.never.contains(rule) {
+            Some(RuleListKind::Never)
+        } else {
+            None
+        }
+    }
+
+    /// Adds `rule` to the end of one list.
+    ///
+    /// # Errors
+    /// [`RuleError::AlreadyInList`] when either list holds the same rule already.
+    pub fn add(&mut self, kind: RuleListKind, rule: RoutingRule) -> Result<(), RuleError> {
+        if let Some(list) = self.find(&rule) {
+            return Err(RuleError::AlreadyInList { rule, list });
+        }
+        match kind {
+            RuleListKind::Always => self.always.push(rule),
+            RuleListKind::Never => self.never.push(rule),
+        }
+        Ok(())
+    }
+
+    /// Removes `rule` from whichever list holds it, and returns that list.
+    pub fn remove(&mut self, rule: &RoutingRule) -> Option<RuleListKind> {
+        let kind = self.find(rule)?;
+        let list = match kind {
+            RuleListKind::Always => &mut self.always,
+            RuleListKind::Never => &mut self.never,
+        };
+        list.retain(|kept| kept != rule);
+        Some(kind)
+    }
+}
+
+#[derive(Deserialize)]
+struct UncheckedRuleLists {
+    #[serde(default)]
+    always: Vec<RoutingRule>,
+    #[serde(default)]
+    never: Vec<RoutingRule>,
+}
+
+impl TryFrom<UncheckedRuleLists> for RuleLists {
+    type Error = RuleError;
+
+    fn try_from(unchecked: UncheckedRuleLists) -> Result<Self, Self::Error> {
+        let mut lists = Self::new();
+        for rule in unchecked.always {
+            lists.add(RuleListKind::Always, rule)?;
+        }
+        for rule in unchecked.never {
+            lists.add(RuleListKind::Never, rule)?;
+        }
+        Ok(lists)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(input: &str) -> RoutingRule {
+        RoutingRule::parse(input, DomainMatch::WithSubdomains).unwrap()
+    }
+
+    #[test]
+    fn test_routing_rule_parse_each_kind() {
+        assert!(matches!(rule("example.com"), RoutingRule::DomainSuffix(_)));
+        assert!(matches!(
+            RoutingRule::parse("example.com", DomainMatch::Exact).unwrap(),
+            RoutingRule::Domain(_)
+        ));
+        assert_eq!(
+            rule("203.0.113.7"),
+            RoutingRule::Ip(Ipv4Addr::new(203, 0, 113, 7))
+        );
+        assert!(matches!(rule("203.0.113.0/24"), RoutingRule::Cidr(_)));
+    }
+
+    #[test]
+    fn test_routing_rule_slash_32_is_the_same_rule_as_the_address() {
+        assert_eq!(rule("203.0.113.7/32"), rule("203.0.113.7"));
+        assert_eq!(rule("203.0.113.7/32").to_string(), "203.0.113.7");
+    }
+
+    #[test]
+    fn test_routing_rule_bad_address_is_not_a_domain() {
+        assert!(matches!(
+            RoutingRule::parse("300.1.1.1", DomainMatch::WithSubdomains),
+            Err(ValidationError::Address { .. })
+        ));
+        assert!(matches!(
+            RoutingRule::parse("203.0.113.7/24", DomainMatch::WithSubdomains),
+            Err(ValidationError::HostBitsSet { .. })
+        ));
+        assert!(matches!(
+            RoutingRule::parse("0.0.0.0/0", DomainMatch::WithSubdomains),
+            Err(ValidationError::ZeroPrefix)
+        ));
+        assert!(RoutingRule::parse("2001:db8::1", DomainMatch::WithSubdomains).is_err());
+        assert!(RoutingRule::parse("https://example.com/", DomainMatch::Exact).is_err());
+    }
+
+    #[test]
+    fn test_routing_rule_serde_names_the_kind() {
+        let json = serde_json::to_string(&rule("media.example.com")).unwrap();
+        assert_eq!(json, r#"{"domain_suffix":"media.example.com"}"#);
+        assert_eq!(
+            serde_json::from_str::<RoutingRule>(&json).unwrap(),
+            rule("media.example.com")
+        );
+        let stored_slash_32: RoutingRule =
+            serde_json::from_str(r#"{"cidr":"1.2.3.4/32"}"#).unwrap();
+        assert_eq!(stored_slash_32, rule("1.2.3.4"));
+        assert!(serde_json::from_str::<RoutingRule>(r#"{"cidr":"0.0.0.0/0"}"#).is_err());
+    }
+
+    #[test]
+    fn test_rule_lists_same_rule_in_other_list_is_refused() {
+        let mut lists = RuleLists::new();
+        lists
+            .add(RuleListKind::Always, rule("example.com"))
+            .unwrap();
+        assert_eq!(
+            lists.add(RuleListKind::Never, rule("example.com")),
+            Err(RuleError::AlreadyInList {
+                rule: rule("example.com"),
+                list: RuleListKind::Always
+            })
+        );
+    }
+
+    #[test]
+    fn test_rule_lists_same_rule_twice_is_refused() {
+        let mut lists = RuleLists::new();
+        lists
+            .add(RuleListKind::Never, rule("198.51.100.7"))
+            .unwrap();
+        assert!(matches!(
+            lists.add(RuleListKind::Never, rule("198.51.100.7/32")),
+            Err(RuleError::AlreadyInList {
+                list: RuleListKind::Never,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn test_rule_lists_exact_and_suffix_of_one_domain_may_differ() {
+        let mut lists = RuleLists::new();
+        lists
+            .add(RuleListKind::Always, rule("example.com"))
+            .unwrap();
+        let exact = RoutingRule::parse("example.com", DomainMatch::Exact).unwrap();
+        lists.add(RuleListKind::Never, exact).unwrap();
+        assert_eq!(
+            lists.counts(),
+            RuleCounts {
+                always: 1,
+                never: 1
+            }
+        );
+        assert_eq!(lists.counts().total(), 2);
+    }
+
+    #[test]
+    fn test_rule_lists_remove_reports_the_list() {
+        let mut lists = RuleLists::new();
+        lists
+            .add(RuleListKind::Always, rule("intranet.example.org"))
+            .unwrap();
+        assert_eq!(
+            lists.remove(&rule("intranet.example.org")),
+            Some(RuleListKind::Always)
+        );
+        assert_eq!(lists.remove(&rule("intranet.example.org")), None);
+        assert!(lists.is_empty());
+    }
+
+    #[test]
+    fn test_rule_lists_serde_round_trips_in_order() {
+        let mut lists = RuleLists::new();
+        lists
+            .add(RuleListKind::Always, rule("media.example.com"))
+            .unwrap();
+        lists
+            .add(RuleListKind::Always, rule("example.com"))
+            .unwrap();
+        lists
+            .add(RuleListKind::Never, rule("203.0.113.0/24"))
+            .unwrap();
+        let json = serde_json::to_string(&lists).unwrap();
+        let back: RuleLists = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, lists);
+        assert_eq!(
+            back.list(RuleListKind::Always)[0],
+            rule("media.example.com")
+        );
+    }
+
+    #[test]
+    fn test_rule_lists_serde_refuses_a_rule_in_both_lists() {
+        let json = r#"{"always":[{"ip":"1.2.3.4"}],"never":[{"cidr":"1.2.3.4/32"}]}"#;
+        assert!(serde_json::from_str::<RuleLists>(json).is_err());
+    }
+}

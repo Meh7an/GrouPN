@@ -1,4 +1,58 @@
 //! Types and constants shared by every crate in the workspace.
+//!
+//! - [`method`]: the method's fixed overlay network and ports.
+//! - Peers, profiles and exit routes, and [`ClientProfile`], everything one device needs.
+//! - Routing rules (decision 9): [`RoutingRule`] and [`RuleLists`].
+//! - The agent's status ([`AgentStatus`]), services, and admin actions with their audit log.
+//! - [`ServerState`], the exact contents of gen.py's `out/state.json`.
+//! - [`api`]: the messages between the agent and the server companion.
+//!
+//! Secret values (private keys, the short_id, VLESS UUIDs, the CDN's TLS key) have their own
+//! types: `Debug` and `Display` print [`REDACTED`], memory is wiped on drop, and only their
+//! `expose_*` methods give the value.
+
+mod admin;
+pub mod api;
+mod encoding;
+mod error;
+mod keys;
+pub mod method;
+mod net;
+mod peer;
+mod profile;
+mod rules;
+mod secret;
+mod service;
+mod state_json;
+mod status;
+mod time;
+
+pub use admin::{
+    AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry, AuditOutcome,
+    KeyFingerprint,
+};
+pub use error::{DomainProblem, EncodedKind, LabelProblem, TextProblem, ValidationError};
+pub use keys::{
+    CertificatePem, RealityPrivateKey, RealityPublicKey, ShortId, TlsPrivateKeyPem, VlessUuid,
+    WgPrivateKey, WgPublicKey,
+};
+pub use net::{DomainName, Host, HostNumber, Ipv4Network};
+pub use peer::{
+    AddressLease, DeviceKind, ONLINE_WINDOW_SECONDS, Peer, PeerName, PeerStatus, Presence,
+};
+pub use profile::{
+    CdnEndpoint, CdnPath, CdnPort, CdnSettings, ClientProfile, Exit, Profile, ServerEndpoint,
+    ServerSettings,
+};
+pub use rules::{DomainMatch, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists};
+pub use secret::REDACTED;
+pub use service::{LocalService, Protocol, Reachability, ServiceEntry, ServiceName, ServiceSpec};
+pub use state_json::{CdnKeys, ClientKeys, ServerKeys, ServerState, StateError};
+pub use status::{
+    AgentStatus, ConnectionState, HealthCheck, PortHealth, ProcessHealth, RouteState, Routes,
+    Selection, StreamHealth, TunnelHealth,
+};
+pub use time::Timestamp;
 
 /// The product's display name.
 ///
