@@ -155,6 +155,7 @@ impl From<AdminChallenge> for v1::AdminChallenge {
             action: Some(challenge.action.into()),
             issued_at: Some(timestamp(challenge.issued_at)),
             expires_at: Some(timestamp(challenge.expires_at)),
+            message: challenge.message,
         }
     }
 }
@@ -163,11 +164,17 @@ impl TryFrom<v1::AdminChallenge> for AdminChallenge {
     type Error = MappingError;
 
     fn try_from(challenge: v1::AdminChallenge) -> Result<Self, Self::Error> {
+        if challenge.message.is_empty() {
+            return Err(MappingError::Missing {
+                field: "AdminChallenge.message",
+            });
+        }
         Ok(Self {
             nonce: parse(&challenge.nonce, "AdminChallenge.nonce")?,
             action: convert(challenge.action, "AdminChallenge.action")?,
             issued_at: required_timestamp(challenge.issued_at, "AdminChallenge.issued_at")?,
             expires_at: required_timestamp(challenge.expires_at, "AdminChallenge.expires_at")?,
+            message: challenge.message,
         })
     }
 }

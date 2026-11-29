@@ -22,7 +22,8 @@ pub use types::{BundleSummary, RuleImport, SkipReason, SkippedLine};
 /// The contract revision this crate serves, which `GetAgentInfo` reports.
 ///
 /// Revision 1 is the first contract (M1.2). Each additive change to the proto raises it by one.
-pub const CONTRACT_REVISION: u32 = 1;
+/// Revision 2 adds `AdminChallenge.message`, the text an admin key signs (M0.6).
+pub const CONTRACT_REVISION: u32 = 2;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

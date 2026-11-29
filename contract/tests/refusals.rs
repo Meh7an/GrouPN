@@ -4,7 +4,7 @@ use contract::{MappingError, v1};
 use prost::Message;
 use shared::{
     AgentStatus, ConnectionState, HostNumber, LabelProblem, Peer, Profile, RoutingRule, RuleLists,
-    Selection, ServiceSpec, ValidationError,
+    Selection, ServiceSpec, ValidationError, api::AdminChallenge,
 };
 
 fn reality_full() -> v1::Selection {
@@ -20,6 +20,16 @@ fn test_missing_required_message_is_refused() {
         AgentStatus::try_from(v1::AgentStatus::default()),
         Err(MappingError::Missing {
             field: "AgentStatus.connection"
+        })
+    );
+}
+
+#[test]
+fn test_admin_challenge_without_its_message_is_refused() {
+    assert_eq!(
+        AdminChallenge::try_from(v1::AdminChallenge::default()),
+        Err(MappingError::Missing {
+            field: "AdminChallenge.message"
         })
     );
 }

@@ -15,7 +15,7 @@ WireGuard, carried by wgframe framing through sing-box VLESS + REALITY. It repla
 | `fake-agent/` | A fake agent on the contract with scripted states, for the apps until the real agent (M3.1) and for UI tests after |
 | `apps/` | The native Windows, macOS and Linux apps |
 | `design/` | The UI design |
-| `spikes/` | Throwaway risk spikes: `ipc` (M0.3) gives way to the agent's IPC in M3.1, `macos` (M0.4) to the macOS app |
+| `spikes/` | Throwaway risk spikes: `ipc` (M0.3) gives way to the agent's IPC in M3.1, `macos` (M0.4) to the macOS app, `sshsig` (M0.6) to the admin API in M3.3 |
 
 More crates (`core`, `agent`, `server`, `ctl`) join the workspace as they are built.
 
@@ -173,4 +173,18 @@ app grid, copy the binary to `~/.local/bin` and `groupn.spike.Tray.desktop` to
 
 ```sh
 cargo build -p tray-spike
+```
+
+## SSHSIG spike
+
+`spikes/sshsig` (crate `sshsig-spike`) is the server's half of the admin challenge: a
+single-use challenge bound to one action and one caller, and the check of an SSHSIG signature
+over its text (namespace `groupn-admin-v1`) by an ssh-ed25519 or sk-ssh-ed25519 admin key. Its
+interop tests run `ssh-keygen` on keys they make in a temp dir.
+
+`demo` walks through one challenge by hand. It writes the challenge, prints the
+`ssh-keygen -Y sign` command, waits while you run it, verifies, then shows the replay refused.
+
+```sh
+cargo run -p sshsig-spike -- demo --admin-key ~/.ssh/id_ed25519.pub
 ```

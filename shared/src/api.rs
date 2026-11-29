@@ -55,14 +55,20 @@ pub struct AdminChallengeRequest {
     pub action: AdminAction,
 }
 
-/// A single-use challenge bound to one action. The exact bytes the admin key signs are set by
-/// the SSHSIG spike (M0.6).
+/// The SSHSIG namespace of every admin signature, as `ssh-keygen -Y sign -n` takes it.
+pub const ADMIN_SIGNATURE_NAMESPACE: &str = "groupn-admin-v1";
+
+/// A single-use challenge bound to one action and to the peer that asked for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminChallenge {
     pub nonce: Nonce,
     pub action: AdminAction,
     pub issued_at: Timestamp,
     pub expires_at: Timestamp,
+    /// The text the admin key signs, unchanged, in [`ADMIN_SIGNATURE_NAMESPACE`]. The server
+    /// wrote it from the fields above and verifies against its own copy, never against one a
+    /// client sends back.
+    pub message: String,
 }
 
 /// A signed answer to a challenge; the server then runs the challenge's action.

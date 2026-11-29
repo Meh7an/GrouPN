@@ -551,14 +551,16 @@ message AdminAction {
   }
 }
 
-// A single-use challenge bound to one action. The exact bytes the admin key signs come with
-// the SSHSIG spike (M0.6), as a new field.
+// A single-use challenge bound to one action and to the peer that asked for it.
 message AdminChallenge {
   // 64 lowercase hex digits.
   string nonce = 1;
   AdminAction action = 2;
   google.protobuf.Timestamp issued_at = 3;
   google.protobuf.Timestamp expires_at = 4;
+  // The text the admin key signs, unchanged, with SSHSIG namespace "groupn-admin-v1". The
+  // server wrote it from the fields above and verifies against its own copy.
+  string message = 5;
 }
 
 // What an admin action did.

@@ -1,6 +1,14 @@
 [workspace]
 resolver = "3"
-members = ["contract", "fake-agent", "shared", "spikes/ipc", "spikes/tray-linux", "wgframe"]
+members = [
+    "contract",
+    "fake-agent",
+    "shared",
+    "spikes/ipc",
+    "spikes/sshsig",
+    "spikes/tray-linux",
+    "wgframe",
+]
 
 # Release binaries are deployed (wgframe on the hub and the nodes): one codegen unit and LTO for
 # speed, stripped like the Go build's `-s -w`.

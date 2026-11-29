@@ -390,6 +390,7 @@ fn test_admin_challenge_and_signature_round_trip() {
         },
         issued_at: at(1_764_262_500),
         expires_at: at(1_764_262_560),
+        message: "GrouPN admin challenge v1\naction: {\"action\":\"unlock\"}\n".to_owned(),
     });
     let signature: SshSignature =
         "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n"
