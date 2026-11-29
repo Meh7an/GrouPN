@@ -59,12 +59,13 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
-  # The C# client library for the Windows app. Grpc.Tools compiles the contract at build time.
-  # apps/windows/global.json pins the SDK band (10.0.4xx), which the runner image has.
+  # The Windows app, its view models and their tests, and the contract library that Grpc.Tools
+  # compiles at build time. apps/windows/global.json pins the SDK band (10.0.4xx), which the
+  # runner image has.
   csharp:
     name: C# (windows-latest)
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
@@ -73,9 +74,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build the contract library
+      - name: Build
         working-directory: apps/windows
-        run: dotnet build AgentContract --configuration Release -warnaserror
+        run: dotnet build GrouPN.slnx --configuration Release -warnaserror
+
+      - name: Test the view models
+        working-directory: apps/windows
+        run: dotnet test GrouPN.slnx --configuration Release --no-build
 
   # The Swift package for the macOS app. Its build plugin compiles the contract, building protoc
   # from source, so nothing is installed.

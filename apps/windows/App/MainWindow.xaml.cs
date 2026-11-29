@@ -1,0 +1,106 @@
+using System.Windows.Input;
+using GrouPN.ViewModels;
+using H.NotifyIcon;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Windows.Graphics;
+
+namespace GrouPN;
+
+/// <summary>
+/// The main window: narrow and status-first, 400 wide and 760 tall. Only its height changes
+/// (at least 560); the width stays 400 and it does not maximize (Mehran, M4.2). Closing it only
+/// hides it, because the tray owns the app's lifetime and Quit is the one way out.
+/// </summary>
+public sealed partial class MainWindow : Window
+{
+    private const double WidthDips = 400;
+    private const double HeightDips = 760;
+    private const double MinHeightDips = 560;
+
+    private readonly IntPtr _hwnd;
+    private uint _limitsDpi;
+    private bool _quitting;
+
+    public MainWindow(ShellViewModel shell, ICommand quit)
+    {
+        InitializeComponent();
+        _hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+
+        Title = ProductInfo.Name;
+        AppTitleBar.Title = ProductInfo.Name;
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        AppWindow.SetIcon("Assets/AppIcon.ico");
+        SizeToDesign();
+
+        // A secondary page's Back is the title bar's own back button, where Windows puts it.
+        AppTitleBar.IsBackButtonVisible = shell.IsBackVisible;
+        AppTitleBar.BackRequested += (_, _) => shell.BackCommand.Execute(null);
+        shell.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ShellViewModel.IsBackVisible))
+            {
+                AppTitleBar.IsBackButtonVisible = shell.IsBackVisible;
+            }
+        };
+
+        AppWindow.Closing += (_, args) =>
+        {
+            if (_quitting)
+            {
+                return;
+            }
+            args.Cancel = true;
+            this.Hide(enableEfficiencyMode: true);
+        };
+
+        RootFrame.Navigate(typeof(MainPage), new MainPageContext(shell, quit));
+        // The limits are pixels, so a move to a monitor with another scale needs them again.
+        RootFrame.Loaded += (_, _) => RootFrame.XamlRoot.Changed += (_, _) => ApplySizeLimits();
+    }
+
+    public void ShowInFront()
+    {
+        this.Show(disableEfficiencyMode: true);
+        Activate();
+        Native.SetForegroundWindow(_hwnd);
+    }
+
+    public void CloseForQuit()
+    {
+        _quitting = true;
+        Close();
+    }
+
+    private void SizeToDesign()
+    {
+        var dpi = Native.GetDpiForWindow(_hwnd);
+        AppWindow.Resize(
+            new SizeInt32(Native.Scale(WidthDips, dpi), Native.Scale(HeightDips, dpi)));
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            // Maximizing would change the width.
+            presenter.IsMaximizable = false;
+        }
+        ApplySizeLimits();
+    }
+
+    /// <summary>
+    /// Holds the width at 400 and the height at 560 or more, at this monitor's scale.
+    /// </summary>
+    private void ApplySizeLimits()
+    {
+        var dpi = Native.GetDpiForWindow(_hwnd);
+        if (dpi == _limitsDpi || AppWindow.Presenter is not OverlappedPresenter presenter)
+        {
+            return;
+        }
+        _limitsDpi = dpi;
+        var width = Native.Scale(WidthDips, dpi);
+        presenter.PreferredMinimumWidth = width;
+        presenter.PreferredMaximumWidth = width;
+        presenter.PreferredMinimumHeight = Native.Scale(MinHeightDips, dpi);
+    }
+}

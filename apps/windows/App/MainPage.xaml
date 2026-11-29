@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  The main window's content: the view switcher with More on the views, Back on a secondary page,
+  and the page the shell picks.
+-->
+<Page
+    x:Class="GrouPN.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:GrouPN"
+    xmlns:views="using:GrouPN.Views"
+    xmlns:vm="using:GrouPN.ViewModels"
+    KeyboardAcceleratorPlacementMode="Hidden">
+
+    <Page.KeyboardAccelerators>
+        <KeyboardAccelerator Invoked="OnShowStatus" Key="Number1" Modifiers="Control" />
+        <KeyboardAccelerator Invoked="OnCopyAddress" Key="C" Modifiers="Control,Shift" />
+        <!-- Back on a secondary page: the title bar's back button, Alt+Left or Esc. -->
+        <KeyboardAccelerator Invoked="OnBack" Key="Left" Modifiers="Menu" />
+        <KeyboardAccelerator Invoked="OnBack" Key="Escape" />
+    </Page.KeyboardAccelerators>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Padding="8,0" Visibility="{x:Bind Shell.IsSwitcherVisible, Mode=OneWay}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <!-- Peers, Services and Rules arrive in M5.2 to M5.5. -->
+            <SelectorBar x:Name="Views">
+                <SelectorBarItem
+                    x:Name="StatusItem"
+                    IsSelected="True"
+                    Text="{x:Bind vm:Strings.ViewStatus}" />
+                <SelectorBarItem IsEnabled="False" Text="{x:Bind vm:Strings.ViewPeers}" />
+                <SelectorBarItem IsEnabled="False" Text="{x:Bind vm:Strings.ViewServices}" />
+                <SelectorBarItem IsEnabled="False" Text="{x:Bind vm:Strings.ViewRules}" />
+            </SelectorBar>
+            <Button
+                Grid.Column="1"
+                Width="40"
+                Height="36"
+                Padding="0"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="{x:Bind vm:Strings.More}"
+                Background="Transparent"
+                BorderThickness="0"
+                ToolTipService.ToolTip="{x:Bind vm:Strings.More}">
+                <FontIcon FontSize="16" Glyph="&#xE712;" />
+                <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuFlyoutItem
+                            Command="{x:Bind Shell.ShowImportCommand}"
+                            Text="{x:Bind vm:Strings.MoreImportBundle}" />
+                        <!-- Diagnostics (M6.1), Admin (M5.4) and Settings are later milestones. -->
+                        <MenuFlyoutItem
+                            IsEnabled="False"
+                            Text="{x:Bind vm:Strings.MoreDiagnostics}" />
+                        <MenuFlyoutItem IsEnabled="False" Text="{x:Bind vm:Strings.MoreAdmin}" />
+                        <MenuFlyoutItem IsEnabled="False" Text="{x:Bind vm:Strings.MoreSettings}" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem
+                            Command="{x:Bind Quit}"
+                            Text="{x:Bind Shell.Status.QuitLabel, Mode=OneWay}" />
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <StackPanel
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Spacing="12"
+                Visibility="{x:Bind local:MainPage.Is(Shell.Page, 0), Mode=OneWay}">
+                <ProgressRing IsActive="True" />
+                <TextBlock
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind vm:ProductText.Starting}" />
+            </StackPanel>
+            <views:UnreachableView
+                ViewModel="{x:Bind Shell}"
+                Visibility="{x:Bind local:MainPage.Is(Shell.Page, 1), Mode=OneWay}" />
+            <views:FirstRunView
+                Heading="{x:Bind Shell.Heading, Mode=OneWay}"
+                ViewModel="{x:Bind Shell.FirstRun}"
+                Visibility="{x:Bind local:MainPage.IsBundlePage(Shell.Page), Mode=OneWay}" />
+            <views:StatusView
+                ViewModel="{x:Bind Shell.Status}"
+                Visibility="{x:Bind local:MainPage.Is(Shell.Page, 3), Mode=OneWay}" />
+        </Grid>
+    </Grid>
+</Page>

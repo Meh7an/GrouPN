@@ -283,6 +283,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "fake-agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "contract",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "shared",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tower",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

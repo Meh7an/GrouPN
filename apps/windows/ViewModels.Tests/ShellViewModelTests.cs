@@ -1,0 +1,144 @@
+using System.Globalization;
+using GrouPN.ViewModels.Status;
+
+namespace GrouPN.ViewModels.Tests;
+
+[TestClass]
+public sealed class ShellViewModelTests
+{
+    private readonly FakeGateway _gateway = new();
+    private readonly ManualDelay _delay = new();
+    private readonly CancellationTokenSource _stop = new();
+
+    private (ShellViewModel Shell, Task Running) Start()
+    {
+        var status = new StatusViewModel(
+            _gateway,
+            new FakeClipboard(),
+            new FixedTime(),
+            CultureInfo.InvariantCulture,
+            _delay.Wait);
+        var firstRun = new FirstRunViewModel(_gateway, new NoPicker());
+        var shell = new ShellViewModel(_gateway, status, firstRun, _delay.Wait);
+        return (shell, shell.RunAsync(_stop.Token));
+    }
+
+    [TestCleanup]
+    public void Stop() => _stop.Cancel();
+
+    [TestMethod]
+    public async Task Starts_on_the_starting_page_until_the_first_status()
+    {
+        var (shell, _) = Start();
+        Assert.AreEqual(ShellPage.Starting, shell.Page);
+        Assert.IsFalse(shell.IsSwitcherVisible);
+
+        _gateway.Push(Statuses.Off());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        Assert.IsTrue(shell.IsSwitcherVisible);
+    }
+
+    [TestMethod]
+    public async Task A_status_without_a_profile_shows_first_run()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.FirstRun());
+        await Wait.Until(() => shell.Page == ShellPage.FirstRun);
+        Assert.AreEqual("Set up GrouPN", shell.Heading);
+
+        _gateway.Push(Statuses.Connecting());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+    }
+
+    [TestMethod]
+    public async Task A_missing_agent_shows_the_unreachable_page_and_retries()
+    {
+        _gateway.Unavailable = true;
+        var (shell, _) = Start();
+        await Wait.Until(() => shell.Page == ShellPage.Unreachable);
+        Assert.AreEqual("GrouPN · Can't reach the service", shell.Status.TrayLine);
+        Assert.AreEqual(1, _gateway.Watches);
+
+        _gateway.Unavailable = false;
+        _gateway.Push(Statuses.Connected());
+        _delay.ReleaseAll();
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        Assert.AreEqual(2, _gateway.Watches);
+        Assert.AreEqual(HeroState.Connected, shell.Status.HeroState);
+    }
+
+    [TestMethod]
+    public async Task Try_again_retries_without_waiting()
+    {
+        _gateway.Unavailable = true;
+        var (shell, _) = Start();
+        await Wait.Until(() => _delay.Pending == 1);
+
+        shell.RetryCommand.Execute(null);
+
+        await Wait.Until(() => _gateway.Watches == 2);
+    }
+
+    [TestMethod]
+    public async Task A_stream_the_agent_ends_counts_as_unreachable()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Off());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+
+        _gateway.EndStream();
+
+        await Wait.Until(() => shell.Page == ShellPage.Unreachable);
+        Assert.IsFalse(shell.Status.IsReachable);
+    }
+
+    [TestMethod]
+    public async Task Import_bundle_is_a_secondary_page_with_back()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Off());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+
+        shell.ShowImportCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Import, shell.Page);
+        Assert.IsTrue(shell.IsBackVisible);
+        Assert.IsFalse(shell.IsSwitcherVisible);
+        Assert.AreEqual("Import bundle", shell.Heading);
+        Assert.IsFalse(shell.ShowImportCommand.CanExecute(null));
+
+        // A status while importing keeps the page.
+        _gateway.Push(Statuses.Connected());
+        await Wait.Until(() => shell.Status.HeroState == HeroState.Connected);
+        Assert.AreEqual(ShellPage.Import, shell.Page);
+
+        shell.BackCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+    }
+
+    [TestMethod]
+    public async Task A_finished_import_returns_to_the_views()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Off());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        shell.ShowImportCommand.Execute(null);
+
+        await shell.FirstRun.LoadAsync(new PickedFile("laptop-07.groupn", [1, 2, 3]));
+        await shell.FirstRun.ImportOnlyCommand.ExecuteAsync(null);
+
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+    }
+
+    [TestMethod]
+    public async Task Stopping_ends_the_loop()
+    {
+        var (_, running) = Start();
+        _stop.Cancel();
+        await running.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    private sealed class NoPicker : IBundlePicker
+    {
+        public Task<PickedFile?> PickAsync() => Task.FromResult<PickedFile?>(null);
+    }
+}

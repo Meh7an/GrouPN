@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/App/">
+    <Project Path="App/GrouPN.csproj" />
+  </Folder>
+  <Project Path="AgentContract/AgentContract.csproj" />
+  <Project Path="ViewModels.Tests/ViewModels.Tests.csproj" />
+  <Project Path="ViewModels/ViewModels.csproj" />
+</Solution>

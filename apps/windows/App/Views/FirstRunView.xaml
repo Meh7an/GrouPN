@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  First run's single page (design/screens/ScreenFirstRun.dc.html), which also serves More, then
+  Import bundle.
+-->
+<UserControl
+    x:Class="GrouPN.Views.FirstRunView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:vm="using:GrouPN.ViewModels">
+
+    <ScrollViewer>
+        <StackPanel
+            Padding="16"
+            AllowDrop="True"
+            Background="Transparent"
+            DragOver="OnDragOver"
+            Drop="OnDrop"
+            Spacing="16">
+            <TextBlock
+                AutomationProperties.HeadingLevel="Level1"
+                Style="{StaticResource SubtitleTextBlockStyle}"
+                Text="{x:Bind Heading, Mode=OneWay}" />
+
+            <!-- 1: no bundle yet -->
+            <StackPanel
+                Spacing="16"
+                Visibility="{x:Bind local:FirstRunView.IsChoose(ViewModel.Step), Mode=OneWay}">
+                <TextBlock
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.FirstRunIntro}"
+                    TextWrapping="WrapWholeWords" />
+                <Grid MinHeight="168">
+                    <Rectangle
+                        RadiusX="6"
+                        RadiusY="6"
+                        Stroke="{ThemeResource GrouPNBorderControlBrush}"
+                        StrokeDashArray="4,3"
+                        StrokeThickness="1.5" />
+                    <StackPanel Padding="16" VerticalAlignment="Center" Spacing="12">
+                        <FontIcon FontSize="28" Glyph="&#xE8E5;" />
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="{x:Bind vm:Strings.DropHere}" />
+                        <Button
+                            HorizontalAlignment="Center"
+                            Command="{x:Bind ViewModel.ChooseFileCommand, Mode=OneWay}"
+                            Content="{x:Bind vm:Strings.ChooseBundle}"
+                            Style="{StaticResource AccentButtonStyle}" />
+                    </StackPanel>
+                </Grid>
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.NoBundleHint}"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
+
+            <!-- 2: review, then import and connect -->
+            <StackPanel
+                Spacing="16"
+                Visibility="{x:Bind local:FirstRunView.IsReview(ViewModel.Step), Mode=OneWay}">
+                <Border Style="{StaticResource GrouPNCardStyle}">
+                    <Grid Style="{StaticResource GrouPNRowStyle}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon VerticalAlignment="Center" FontSize="16" Glyph="&#xE8A5;" />
+                        <TextBlock
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="{x:Bind ViewModel.FileName, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis" />
+                        <HyperlinkButton
+                            Grid.Column="2"
+                            Command="{x:Bind ViewModel.ChooseFileCommand, Mode=OneWay}"
+                            Content="{x:Bind vm:Strings.ChooseAnother}" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource GrouPNCardStyle}">
+                    <Grid ColumnSpacing="16" RowSpacing="4" Padding="0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock
+                            Style="{StaticResource GrouPNRowLabelStyle}"
+                            Text="{x:Bind vm:Strings.ReviewDevice}" />
+                        <TextBlock
+                            Grid.Column="1"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="{x:Bind ViewModel.Device, Mode=OneWay}" />
+                        <TextBlock
+                            Grid.Row="1"
+                            Style="{StaticResource GrouPNRowLabelStyle}"
+                            Text="{x:Bind vm:Strings.ReviewKind}" />
+                        <TextBlock
+                            Grid.Row="1"
+                            Grid.Column="1"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="{x:Bind ViewModel.Kind, Mode=OneWay}" />
+                        <TextBlock
+                            Grid.Row="2"
+                            Style="{StaticResource GrouPNRowLabelStyle}"
+                            Text="{x:Bind vm:Strings.ReviewAddress}" />
+                        <TextBlock
+                            Grid.Row="2"
+                            Grid.Column="1"
+                            Style="{StaticResource GrouPNAddressTextStyle}"
+                            Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
+                        <TextBlock
+                            Grid.Row="3"
+                            Style="{StaticResource GrouPNRowLabelStyle}"
+                            Text="{x:Bind vm:Strings.ReviewProfiles}" />
+                        <TextBlock
+                            Grid.Row="3"
+                            Grid.Column="1"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="{x:Bind vm:Strings.ProfilesAll}" />
+                    </Grid>
+                </Border>
+
+                <StackPanel Spacing="8">
+                    <TextBlock
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Text="{x:Bind vm:Strings.StartWith}" />
+                    <controls:Segmented
+                        HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="{x:Bind vm:Strings.StartWith}"
+                        SelectedIndex="{x:Bind ViewModel.StartProfileIndex, Mode=TwoWay}">
+                        <controls:SegmentedItem>
+                            <TextBlock FontSize="14" Text="{x:Bind vm:Strings.ProfileLan}" />
+                        </controls:SegmentedItem>
+                        <controls:SegmentedItem>
+                            <TextBlock FontSize="14" Text="{x:Bind vm:Strings.ProfileInternet}" />
+                        </controls:SegmentedItem>
+                        <controls:SegmentedItem>
+                            <TextBlock FontSize="14" Text="{x:Bind vm:Strings.ProfileFull}" />
+                        </controls:SegmentedItem>
+                    </controls:Segmented>
+                </StackPanel>
+
+                <InfoBar
+                    IsClosable="False"
+                    IsOpen="True"
+                    Message="{x:Bind vm:ProductText.KeysNotice}"
+                    Severity="Informational" />
+
+                <InfoBar
+                    IsClosable="False"
+                    IsOpen="{x:Bind ViewModel.HasImportError, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.ImportError, Mode=OneWay}"
+                    Severity="Error" />
+
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button
+                        Command="{x:Bind ViewModel.ImportAndConnectCommand, Mode=OneWay}"
+                        Content="{x:Bind vm:Strings.ImportAndConnect}"
+                        Style="{StaticResource AccentButtonStyle}" />
+                    <Button
+                        Command="{x:Bind ViewModel.ImportOnlyCommand, Mode=OneWay}"
+                        Content="{x:Bind vm:Strings.ImportOnly}" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- 3: error at the file -->
+            <StackPanel
+                Spacing="16"
+                Visibility="{x:Bind local:FirstRunView.IsFileError(ViewModel.Step), Mode=OneWay}">
+                <Border Style="{StaticResource GrouPNCardStyle}">
+                    <Grid Style="{StaticResource GrouPNRowStyle}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon
+                            VerticalAlignment="Center"
+                            FontSize="16"
+                            Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                            Glyph="&#xE783;" />
+                        <TextBlock
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="{x:Bind ViewModel.FileName, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </Border>
+                <TextBlock
+                    AutomationProperties.LiveSetting="Assertive"
+                    Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind ViewModel.FileError, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords" />
+                <Button
+                    Command="{x:Bind ViewModel.ChooseFileCommand, Mode=OneWay}"
+                    Content="{x:Bind vm:Strings.ChooseAnotherFile}" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

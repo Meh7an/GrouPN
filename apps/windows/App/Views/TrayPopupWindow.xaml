@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  The left-click popup at the tray icon (design/screens/ScreenTray.dc.html): the Status content
+  at popup size, no tabs, plus Open GrouPN.
+-->
+<Window
+    x:Class="GrouPN.Views.TrayPopupWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:vm="using:GrouPN.ViewModels">
+    <Window.SystemBackdrop>
+        <DesktopAcrylicBackdrop />
+    </Window.SystemBackdrop>
+
+    <!--
+      The scroller lays the content out at its full height whatever the window's, so the popup
+      reads that height from Root and sizes itself to it; it never actually scrolls.
+    -->
+    <ScrollViewer
+        HorizontalScrollMode="Disabled"
+        VerticalScrollBarVisibility="Hidden"
+        VerticalScrollMode="Disabled">
+        <StackPanel
+            x:Name="Root"
+            Padding="16"
+            VerticalAlignment="Top"
+            KeyDown="OnKeyDown"
+            Spacing="12">
+            <local:StatusHero IsCompact="True" ViewModel="{x:Bind ViewModel}" />
+            <controls:Segmented
+                HorizontalAlignment="Stretch"
+                AutomationProperties.Name="{x:Bind ViewModel.ProfilePickerName, Mode=OneWay}"
+                IsEnabled="False"
+                SelectedIndex="{x:Bind ViewModel.ProfileIndex, Mode=OneWay}">
+                <!--
+                  Explicit text blocks: with plain string content, this picker drew its middle
+                  label ("Internet") tiny in the popup.
+                -->
+                <controls:SegmentedItem>
+                    <TextBlock FontSize="14" Text="{x:Bind vm:Strings.ProfileLan}" />
+                </controls:SegmentedItem>
+                <controls:SegmentedItem>
+                    <TextBlock FontSize="14" Text="{x:Bind vm:Strings.ProfileInternet}" />
+                </controls:SegmentedItem>
+                <controls:SegmentedItem>
+                    <TextBlock FontSize="14" Text="{x:Bind vm:Strings.ProfileFull}" />
+                </controls:SegmentedItem>
+            </controls:Segmented>
+            <TextBlock
+                HorizontalAlignment="Center"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind ViewModel.PopupExitLine, Mode=OneWay}" />
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button
+                    HorizontalAlignment="Stretch"
+                    Command="{x:Bind ViewModel.CopyAddressCommand}"
+                    Content="{x:Bind ViewModel.CopyButtonLabel, Mode=OneWay}" />
+                <Button
+                    Grid.Column="1"
+                    HorizontalAlignment="Stretch"
+                    Click="OnOpenMainClick"
+                    Content="{x:Bind vm:ProductText.Open}"
+                    Style="{StaticResource AccentButtonStyle}" />
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

@@ -1,0 +1,5 @@
+{
+  "format": "groupn-fake-bundle/1",
+  "peer": { "name": "phone-03", "kind": "app", "host": 31, "subnets": [] },
+  "exits": ["reality"]
+}

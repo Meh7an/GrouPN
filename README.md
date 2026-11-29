@@ -12,6 +12,7 @@ WireGuard, carried by wgframe framing through sing-box VLESS + REALITY. It repla
 | `contract/` | The app <-> agent contract in Rust (tonic) and its mapping to `shared` |
 | `wgframe/` | WireGuard's UDP as one framed TCP stream: a library and a drop-in for the Go tool |
 | `proto/` | The app <-> agent protobuf contract |
+| `fake-agent/` | A fake agent on the contract with scripted states, for the apps until the real agent (M3.1) and for UI tests after |
 | `apps/` | The native Windows, macOS and Linux apps |
 | `design/` | The UI design |
 | `spikes/` | Throwaway risk spikes: `ipc` (M0.3) gives way to the agent's IPC in M3.1, `macos` (M0.4) to the macOS app |
@@ -38,13 +39,57 @@ CI runs the same checks on Windows, Linux and macOS.
 `proto/groupn/agent/v1/agent.proto` is generated at build time for Rust (`contract/`), C#
 (`apps/windows/AgentContract`) and Swift (`apps/macos/AgentContract`), with no protoc installed
 anywhere. After changing it, copy it into the Swift package (see `proto/README.md`); a test fails
-until the copy matches. CI builds the C# library on Windows and the Swift package on macOS:
+until the copy matches. CI builds the C# solution on Windows (the Windows app, below) and the
+Swift package on macOS:
 
 ```sh
-cd apps/windows && dotnet build AgentContract --configuration Release -warnaserror
 swift build --package-path apps/macos/AgentContract
 swift test --package-path apps/macos/AgentContract
 ```
+
+## Fake agent
+
+`fake-agent` serves the contract on the transport the real agent uses, a named pipe on Windows
+(`\\.\pipe\groupn-fake-agent`) and a Unix socket elsewhere (`groupn-fake-agent.sock` in the temp
+folder), and plays scripted states instead of running a tunnel. It touches no WireGuard, sing-box
+or config, and its bundles hold no keys. It serves Connect, Disconnect, SetProfile, SetExit,
+PreviewBundle and ImportBundle; the other calls answer UNIMPLEMENTED, naming the milestone that
+adds them.
+
+```sh
+cargo run -p fake-agent -- --scenario ready
+```
+
+- `--scenario`: `first-run` (the default: no profile), `ready` (laptop-07 imported, off), `rules`
+  (off with 3 always and 2 never rules), `connected`, or `flaky` (drops, reconnects and goes down
+  in a loop).
+- `--connect-fails`: every connect ends down instead of connected.
+- `--endpoint NAME`: another pipe name, or a socket path.
+
+Its console takes `off`, `connecting`, `up`, `reconnecting`, `down`, `busy` and `fail` (the next
+call answers that error), `reset`, `rules A N`, `cdn on|off`, `status`, `help` and `quit`. The
+bundles in `fake-agent/fixtures/` are a node (`laptop-07.groupn`), a phone (`phone-03.groupn`) and a
+file that is not a bundle.
+
+## Windows app
+
+`apps/windows` holds the WinUI 3 app (`App/`, Windows App SDK 2.7, .NET 10), its view models
+(`ViewModels/`, a plain net10.0 library) with their MSTest tests (`ViewModels.Tests/`), and the
+contract client (`AgentContract/`), all in `GrouPN.slnx`. The app is unpackaged and
+self-contained, so `GrouPN.exe` runs from its build folder with nothing registered or installed.
+.NET lives in `C:\Dev\dotnet` on ROYAL-PC; the build needs `DOTNET_ROOT` set to it.
+
+```sh
+cd apps/windows
+dotnet build GrouPN.slnx -warnaserror
+dotnet test GrouPN.slnx
+App/bin/Debug/net10.0-windows10.0.26100.0/win-x64/GrouPN.exe
+```
+
+The app finds the agent on the pipe named by `--agent-pipe NAME`, then `GROUPN_AGENT_PIPE`, then
+the fake agent's `groupn-fake-agent` until M3.1 sets the real agent's name. A second launch brings
+the running app's window to the front. Unhandled exceptions go to
+`%LOCALAPPDATA%\GrouPN\crash.log`.
 
 ## wgframe
 

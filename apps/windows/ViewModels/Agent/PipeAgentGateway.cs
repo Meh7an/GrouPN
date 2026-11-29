@@ -1,0 +1,143 @@
+using System.IO.Pipes;
+using System.Runtime.CompilerServices;
+using System.Security.Principal;
+using Google.Protobuf;
+using Grpc.Core;
+using Grpc.Net.Client;
+using GrouPN.Agent.V1;
+using AgentClient = GrouPN.Agent.V1.Agent.AgentClient;
+
+namespace GrouPN.ViewModels.Agent;
+
+/// <summary>
+/// The agent over its named pipe, with the M0.3 channel: every HTTP/2 connection is a pipe
+/// opened by <see cref="SocketsHttpHandler.ConnectCallback"/>.
+/// </summary>
+public sealed class PipeAgentGateway : IAgentGateway, IDisposable
+{
+    // A missing pipe is waited for this long before the call fails as unavailable.
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
+
+    private readonly GrpcChannel _channel;
+    private readonly AgentClient _client;
+
+    public PipeAgentGateway(string pipeName)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            ConnectCallback = (_, cancellationToken) => OpenPipeAsync(pipeName, cancellationToken),
+        };
+        // The authority is never resolved: every connection comes from ConnectCallback.
+        _channel = GrpcChannel.ForAddress(
+            "http://localhost",
+            new GrpcChannelOptions { HttpHandler = handler });
+        _client = new AgentClient(_channel);
+    }
+
+    public void Dispose() => _channel.Dispose();
+
+    public async IAsyncEnumerable<AgentStatus> WatchStatusAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        using var call = _client.WatchStatus(
+            new WatchStatusRequest(),
+            cancellationToken: cancellationToken);
+        while (true)
+        {
+            bool more;
+            try
+            {
+                more = await call.ResponseStream.MoveNext(cancellationToken);
+            }
+            catch (RpcException error) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw Translate(error);
+            }
+            if (!more)
+            {
+                yield break;
+            }
+            yield return call.ResponseStream.Current.Status;
+        }
+    }
+
+    public Task<ConnectResponse> ConnectAsync(CancellationToken cancellationToken) =>
+        Invoke(options => _client.ConnectAsync(new ConnectRequest(), options), cancellationToken);
+
+    public Task<DisconnectResponse> DisconnectAsync(CancellationToken cancellationToken) =>
+        Invoke(
+            options => _client.DisconnectAsync(new DisconnectRequest(), options),
+            cancellationToken);
+
+    public Task<PreviewBundleResponse> PreviewBundleAsync(
+        ReadOnlyMemory<byte> bundle,
+        CancellationToken cancellationToken)
+    {
+        var request = new PreviewBundleRequest { Bundle = ByteString.CopyFrom(bundle.Span) };
+        return Invoke(options => _client.PreviewBundleAsync(request, options), cancellationToken);
+    }
+
+    public Task<ImportBundleResponse> ImportBundleAsync(
+        ReadOnlyMemory<byte> bundle,
+        Profile startProfile,
+        bool connect,
+        CancellationToken cancellationToken)
+    {
+        var request = new ImportBundleRequest
+        {
+            Bundle = ByteString.CopyFrom(bundle.Span),
+            StartProfile = startProfile,
+            Connect = connect,
+        };
+        return Invoke(options => _client.ImportBundleAsync(request, options), cancellationToken);
+    }
+
+    private static async ValueTask<Stream> OpenPipeAsync(
+        string pipeName,
+        CancellationToken cancellationToken)
+    {
+        // Identification lets the agent read this process's token without acting as it.
+        var pipe = new NamedPipeClientStream(
+            ".",
+            pipeName,
+            PipeDirection.InOut,
+            PipeOptions.Asynchronous,
+            TokenImpersonationLevel.Identification);
+        try
+        {
+            await pipe.ConnectAsync(ConnectTimeout, cancellationToken);
+            return pipe;
+        }
+        catch
+        {
+            await pipe.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static async Task<T> Invoke<T>(
+        Func<CallOptions, AsyncUnaryCall<T>> call,
+        CancellationToken cancellationToken)
+    {
+        var options = new CallOptions(
+            deadline: DateTime.UtcNow + CallTimeout,
+            cancellationToken: cancellationToken);
+        try
+        {
+            return await call(options).ResponseAsync;
+        }
+        catch (RpcException error) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw Translate(error);
+        }
+    }
+
+    private static AgentException Translate(RpcException error) =>
+        error.StatusCode switch
+        {
+            StatusCode.Unavailable or StatusCode.DeadlineExceeded or StatusCode.Cancelled =>
+                new AgentUnavailableException(error.Status.Detail, error),
+            _ => new AgentFaultException(error.Status.Detail, error),
+        };
+}

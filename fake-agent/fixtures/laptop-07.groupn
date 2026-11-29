@@ -1,0 +1,5 @@
+{
+  "format": "groupn-fake-bundle/1",
+  "peer": { "name": "laptop-07", "kind": "node", "host": 21, "subnets": [] },
+  "exits": ["reality"]
+}

@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Every string the Windows app shows, in English (design/DESIGN.md, Content). Sentence case,
+  plain voice. "{0}" in a string marked "product" is ProductInfo.Name. Counts come in pairs:
+  the One key for 1, the Many key for every other number.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+
+  <!-- Window chrome and More -->
+  <data name="ViewStatus" xml:space="preserve"><value>Status</value></data>
+  <data name="ViewPeers" xml:space="preserve"><value>Peers</value></data>
+  <data name="ViewServices" xml:space="preserve"><value>Services</value></data>
+  <data name="ViewRules" xml:space="preserve"><value>Rules</value></data>
+  <data name="More" xml:space="preserve"><value>More</value></data>
+  <data name="MoreImportBundle" xml:space="preserve"><value>Import bundle…</value></data>
+  <data name="MoreDiagnostics" xml:space="preserve"><value>Diagnostics</value></data>
+  <data name="MoreAdmin" xml:space="preserve"><value>Admin</value></data>
+  <data name="MoreSettings" xml:space="preserve"><value>Settings</value></data>
+  <data name="Back" xml:space="preserve"><value>Back</value></data>
+  <data name="Quit" xml:space="preserve"><value>Quit {0}</value><comment>product</comment></data>
+  <data name="QuitVpnStaysOn" xml:space="preserve"><value>Quit {0} (VPN stays on)</value><comment>product</comment></data>
+  <data name="Open" xml:space="preserve"><value>Open {0}</value><comment>product</comment></data>
+  <data name="Starting" xml:space="preserve"><value>Looking for the {0} service…</value><comment>product</comment></data>
+
+  <!-- The status hero -->
+  <data name="ActionConnect" xml:space="preserve"><value>Connect</value></data>
+  <data name="ActionDisconnect" xml:space="preserve"><value>Disconnect</value></data>
+  <data name="ActionCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="TitleOff" xml:space="preserve"><value>Off</value></data>
+  <data name="TitleOffRulesOne" xml:space="preserve"><value>Off · 1 rule active</value></data>
+  <data name="TitleOffRulesMany" xml:space="preserve"><value>Off · {0} rules active</value></data>
+  <data name="TitleConnecting" xml:space="preserve"><value>Connecting…</value></data>
+  <data name="TitleConnected" xml:space="preserve"><value>Connected</value></data>
+  <data name="TitleReconnecting" xml:space="preserve"><value>Reconnecting…</value></data>
+  <data name="TitleDown" xml:space="preserve"><value>VPN down</value></data>
+  <data name="TitleDownBypassed" xml:space="preserve"><value>VPN down, rules bypassed</value></data>
+  <data name="SubtitleOff" xml:space="preserve"><value>Nothing goes through the VPN</value></data>
+  <data name="SubtitleOffRules" xml:space="preserve"><value>Always rules still use the VPN</value></data>
+  <data name="SubtitleProfile" xml:space="preserve"><value>{0} profile</value><comment>{0}: the profile name</comment></data>
+  <data name="SubtitleConnected" xml:space="preserve"><value>{0} profile · since {1}</value><comment>{0}: profile; {1}: time or date</comment></data>
+  <data name="SubtitleReconnecting" xml:space="preserve"><value>{0} profile · dropped at {1}</value></data>
+  <data name="SubtitleDown" xml:space="preserve"><value>{0} profile · down since {1}</value></data>
+  <data name="ProfileLan" xml:space="preserve"><value>LAN</value></data>
+  <data name="ProfileInternet" xml:space="preserve"><value>Internet</value></data>
+  <data name="ProfileFull" xml:space="preserve"><value>Full</value></data>
+  <data name="ExitReality" xml:space="preserve"><value>REALITY</value></data>
+  <data name="ExitCdn" xml:space="preserve"><value>CDN fallback</value></data>
+
+  <!-- The route figure: "{subject} · {route}" -->
+  <data name="RouteLine" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="RoutesName" xml:space="preserve"><value>Routes now: {0}</value></data>
+  <data name="RoutesSeparator" xml:space="preserve"><value>; </value></data>
+  <data name="SubjectLan" xml:space="preserve"><value>LAN</value></data>
+  <data name="SubjectInternet" xml:space="preserve"><value>Internet</value></data>
+  <data name="SubjectEverything" xml:space="preserve"><value>Everything</value></data>
+  <data name="SubjectEverythingElse" xml:space="preserve"><value>Everything else</value></data>
+  <data name="AlwaysRulesOne" xml:space="preserve"><value>1 always rule</value></data>
+  <data name="AlwaysRulesMany" xml:space="preserve"><value>{0} always rules</value></data>
+  <data name="NeverRulesOne" xml:space="preserve"><value>1 never rule</value></data>
+  <data name="NeverRulesMany" xml:space="preserve"><value>{0} never rules</value></data>
+  <data name="RouteThroughVpn" xml:space="preserve"><value>through the VPN</value></data>
+  <data name="RouteThroughExit" xml:space="preserve"><value>through {0}</value><comment>{0}: REALITY or the CDN fallback</comment></data>
+  <data name="RouteThroughCdn" xml:space="preserve"><value>the CDN fallback</value></data>
+  <data name="RouteDirect" xml:space="preserve"><value>direct</value></data>
+  <data name="RouteWaiting" xml:space="preserve"><value>waiting for the tunnel</value></data>
+  <data name="RouteUnreachable" xml:space="preserve"><value>unreachable until the tunnel returns</value></data>
+  <data name="RouteBypassed" xml:space="preserve"><value>direct for now</value></data>
+  <data name="RouteStarting" xml:space="preserve"><value>Starting the tunnel to the server</value></data>
+
+  <!-- The status view -->
+  <data name="ProfilePicker" xml:space="preserve"><value>Profile</value></data>
+  <data name="ProfilePickerOff" xml:space="preserve"><value>Profile to connect with</value></data>
+  <data name="ConnectWith" xml:space="preserve"><value>Connect with</value></data>
+  <data name="ProfileHint" xml:space="preserve"><value>You can change the profile once the tunnel is up.</value></data>
+  <data name="MyAddress" xml:space="preserve"><value>My address</value></data>
+  <data name="AddressNoteOff" xml:space="preserve"><value>Reachable by peers once you connect</value></data>
+  <data name="CopyAddress" xml:space="preserve"><value>Copy address</value></data>
+  <data name="AddressCopied" xml:space="preserve"><value>Address copied</value></data>
+  <data name="ExitRoute" xml:space="preserve"><value>Exit route</value></data>
+  <data name="ChangeExitRoute" xml:space="preserve"><value>Change exit route</value></data>
+  <data name="AlwaysViaVpn" xml:space="preserve"><value>{0} always via VPN</value></data>
+  <data name="NeverViaVpn" xml:space="preserve"><value>{0} never via VPN</value></data>
+  <data name="RulesSummary" xml:space="preserve"><value>{0}, {1}</value></data>
+  <data name="NoRules" xml:space="preserve"><value>No rules</value></data>
+  <data name="EditRules" xml:space="preserve"><value>Edit rules</value></data>
+  <data name="KeepsTrying" xml:space="preserve"><value>{0} keeps trying.</value><comment>product</comment></data>
+  <data name="OpenDiagnostics" xml:space="preserve"><value>Open diagnostics</value></data>
+
+  <!-- The tray menu, its status line and the tooltip (at most 127 characters) -->
+  <data name="TrayLine" xml:space="preserve"><value>{0} · {1}</value><comment>product · state</comment></data>
+  <data name="TrayConnected" xml:space="preserve"><value>Connected in {0}</value></data>
+  <data name="TrayConnecting" xml:space="preserve"><value>Connecting in {0}</value></data>
+  <data name="TrayReconnecting" xml:space="preserve"><value>Reconnecting in {0}</value></data>
+  <data name="TrayOff" xml:space="preserve"><value>Off</value></data>
+  <data name="TrayDown" xml:space="preserve"><value>VPN down, reconnecting</value></data>
+  <data name="TrayNotSetUp" xml:space="preserve"><value>Not set up yet</value></data>
+  <data name="TrayUnreachable" xml:space="preserve"><value>Can't reach the service</value></data>
+  <data name="MenuProfile" xml:space="preserve"><value>Profile</value></data>
+  <data name="MenuExitRoute" xml:space="preserve"><value>Exit route</value></data>
+  <data name="MenuCopyAddress" xml:space="preserve"><value>Copy my address ({0})</value></data>
+  <data name="MenuCopyAddressNone" xml:space="preserve"><value>Copy my address</value></data>
+  <data name="PopupExitLine" xml:space="preserve"><value>{0} {1}</value><comment>"Exit route" and its name</comment></data>
+  <data name="PopupExitLineAddress" xml:space="preserve"><value>{0} · {1}</value><comment>the exit line and this device's address</comment></data>
+  <data name="TooltipConnected" xml:space="preserve"><value>{0}: connected in {1} since {2}.</value><comment>product; profile; time</comment></data>
+  <data name="TooltipConnecting" xml:space="preserve"><value>{0}: connecting in {1}.</value></data>
+  <data name="TooltipReconnecting" xml:space="preserve"><value>{0}: reconnecting in {1}.</value></data>
+  <data name="TooltipOff" xml:space="preserve"><value>{0}: off.</value></data>
+  <data name="TooltipDown" xml:space="preserve"><value>{0}: VPN down, reconnecting.</value></data>
+  <data name="TooltipNotSetUp" xml:space="preserve"><value>{0}: not set up yet.</value></data>
+  <data name="TooltipUnreachable" xml:space="preserve"><value>{0}: can't reach the {0} service.</value></data>
+  <data name="TooltipRules" xml:space="preserve"><value>{0}.</value><comment>{0}: "3 always rules, 2 never rules"</comment></data>
+  <data name="TooltipRulesPair" xml:space="preserve"><value>{0}, {1}</value></data>
+  <data name="TooltipOffRulesOne" xml:space="preserve"><value>1 always rule still uses the VPN.</value></data>
+  <data name="TooltipOffRulesMany" xml:space="preserve"><value>{0} always rules still use the VPN.</value></data>
+  <data name="TooltipDownRulesOne" xml:space="preserve"><value>1 always rule goes direct until it is back.</value></data>
+  <data name="TooltipDownRulesMany" xml:space="preserve"><value>{0} always rules go direct until it is back.</value></data>
+
+  <!-- Errors -->
+  <data name="ErrorUnavailable" xml:space="preserve"><value>Can't reach the {0} service.</value><comment>product</comment></data>
+  <data name="ErrorBusy" xml:space="preserve"><value>{0} is busy with another change. Try again in a moment.</value><comment>product</comment></data>
+  <data name="ErrorAgentFailure" xml:space="preserve"><value>The {0} service ran into a problem. Try again.</value><comment>product</comment></data>
+  <data name="ErrorNoProfile" xml:space="preserve"><value>Import a bundle first.</value></data>
+  <data name="ErrorNotConnected" xml:space="preserve"><value>Connect first.</value></data>
+  <data name="ErrorLanUnavailable" xml:space="preserve"><value>LAN features are off in the {0} profile.</value></data>
+  <data name="ErrorServerUnreachable" xml:space="preserve"><value>The server didn't answer. Check this device's internet connection.</value></data>
+  <data name="ErrorExitUnavailable" xml:space="preserve"><value>This device can't use the {0} exit route.</value></data>
+  <data name="ErrorRefused" xml:space="preserve"><value>The {0} service refused this.</value><comment>product</comment></data>
+
+  <!-- Can't reach the service -->
+  <data name="UnreachableTitle" xml:space="preserve"><value>Can't reach the {0} service</value><comment>product</comment></data>
+  <data name="UnreachableBody" xml:space="preserve"><value>This app talks to the {0} service on this device, and the service isn't answering. It may be stopped or still starting. Your VPN and rules keep their last state.</value><comment>product</comment></data>
+  <data name="TryAgain" xml:space="preserve"><value>Try again</value></data>
+  <data name="RetryNote" xml:space="preserve"><value>Trying again on its own every 5 seconds.</value></data>
+  <data name="UnreachableHint" xml:space="preserve"><value>Start it from Services in Windows.</value><comment>The service's name comes with M3.1.</comment></data>
+
+  <!-- First run and Import bundle -->
+  <data name="FirstRunTitle" xml:space="preserve"><value>Set up {0}</value><comment>product</comment></data>
+  <data name="ImportBundleTitle" xml:space="preserve"><value>Import bundle</value></data>
+  <data name="FirstRunIntro" xml:space="preserve"><value>Import the bundle file your admin made for this device. It holds this device's keys and settings.</value></data>
+  <data name="DropHere" xml:space="preserve"><value>Drop the bundle file here</value></data>
+  <data name="ChooseBundle" xml:space="preserve"><value>Choose bundle file…</value></data>
+  <data name="NoBundleHint" xml:space="preserve"><value>No bundle yet? Ask your admin to create one for this device.</value></data>
+  <data name="ChooseAnother" xml:space="preserve"><value>Choose another</value></data>
+  <data name="ChooseAnotherFile" xml:space="preserve"><value>Choose another file…</value></data>
+  <data name="ReviewDevice" xml:space="preserve"><value>Device</value></data>
+  <data name="ReviewKind" xml:space="preserve"><value>Kind</value></data>
+  <data name="ReviewAddress" xml:space="preserve"><value>Address</value></data>
+  <data name="ReviewProfiles" xml:space="preserve"><value>Profiles</value></data>
+  <data name="KindNodeThisComputer" xml:space="preserve"><value>Node, this computer</value></data>
+  <data name="ProfilesAll" xml:space="preserve"><value>LAN, Internet, Full</value></data>
+  <data name="StartWith" xml:space="preserve"><value>Start with</value></data>
+  <data name="KeysNotice" xml:space="preserve"><value>The bundle holds this device's private keys. {0} keeps them in its service; delete the file after import.</value><comment>product</comment></data>
+  <data name="ImportAndConnect" xml:space="preserve"><value>Import and connect</value></data>
+  <data name="ImportOnly" xml:space="preserve"><value>Import only</value></data>
+  <data name="BundleFileType" xml:space="preserve"><value>{0} bundle</value><comment>product; the file picker's filter name</comment></data>
+  <data name="ErrorBundleForPhone" xml:space="preserve"><value>This bundle is for a phone. Import it in the sing-box app on {0}, and choose the bundle made for this computer here.</value><comment>{0}: the phone's name</comment></data>
+  <data name="ErrorNotABundle" xml:space="preserve"><value>This file isn't a {0} bundle. Choose the .groupn file your admin sent.</value><comment>product</comment></data>
+  <data name="ErrorServiceNotRunning" xml:space="preserve"><value>The {0} service isn't running on this device, so the bundle can't be imported. Start the service, then try again.</value><comment>product</comment></data>
+  <data name="ErrorFileUnreadable" xml:space="preserve"><value>This file can't be read. Choose another copy of the bundle.</value></data>
+</root>

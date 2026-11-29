@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The Status view (design/screens/ScreenStatus.dc.html). -->
+<UserControl
+    x:Class="GrouPN.Views.StatusView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:vm="using:GrouPN.ViewModels">
+
+    <ScrollViewer>
+        <StackPanel Padding="16,24,16,16" Spacing="16">
+            <local:StatusHero ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.IsDownBannerVisible, Mode=OneWay}"
+                Message="{x:Bind vm:ProductText.KeepsTrying}"
+                Severity="Error">
+                <InfoBar.ActionButton>
+                    <!-- Diagnostics arrives in M6.1. -->
+                    <HyperlinkButton
+                        Content="{x:Bind vm:Strings.OpenDiagnostics}"
+                        IsEnabled="False" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasActionError, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ActionError, Mode=OneWay}"
+                Severity="Error" />
+
+            <StackPanel Spacing="8">
+                <TextBlock
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.ConnectWith}"
+                    Visibility="{x:Bind ViewModel.IsConnectWithVisible, Mode=OneWay}" />
+                <!-- Changing the profile arrives in M5.1; until then it shows the profile only. -->
+                <controls:Segmented
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.Name="{x:Bind ViewModel.ProfilePickerName, Mode=OneWay}"
+                    IsEnabled="False"
+                    SelectedIndex="{x:Bind ViewModel.ProfileIndex, Mode=OneWay}">
+                    <controls:SegmentedItem>
+                        <TextBlock FontSize="14" Text="{x:Bind vm:Strings.ProfileLan}" />
+                    </controls:SegmentedItem>
+                    <controls:SegmentedItem>
+                        <TextBlock FontSize="14" Text="{x:Bind vm:Strings.ProfileInternet}" />
+                    </controls:SegmentedItem>
+                    <controls:SegmentedItem>
+                        <TextBlock FontSize="14" Text="{x:Bind vm:Strings.ProfileFull}" />
+                    </controls:SegmentedItem>
+                </controls:Segmented>
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.ProfileHint}"
+                    Visibility="{x:Bind ViewModel.IsProfileHintVisible, Mode=OneWay}" />
+            </StackPanel>
+
+            <Border
+                Style="{StaticResource GrouPNCardStyle}"
+                Visibility="{x:Bind ViewModel.IsInfoCardVisible, Mode=OneWay}">
+                <StackPanel>
+                    <Grid
+                        Style="{StaticResource GrouPNRowStyle}"
+                        Visibility="{x:Bind ViewModel.IsAddressRowVisible, Mode=OneWay}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Style="{StaticResource GrouPNRowLabelStyle}"
+                            Text="{x:Bind vm:Strings.MyAddress}" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock
+                                Style="{StaticResource GrouPNAddressTextStyle}"
+                                Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.AddressNote, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.HasAddressNote, Mode=OneWay}" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="2"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            AutomationProperties.Name="{x:Bind vm:Strings.CopyAddress}"
+                            Command="{x:Bind ViewModel.CopyAddressCommand, Mode=OneWay}"
+                            ToolTipService.ToolTip="{x:Bind vm:Strings.CopyAddress}">
+                            <FontIcon FontSize="16" Glyph="&#xE8C8;" />
+                        </Button>
+                    </Grid>
+
+                    <Grid
+                        Style="{StaticResource GrouPNRowStyle}"
+                        Visibility="{x:Bind ViewModel.IsExitRowVisible, Mode=OneWay}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Style="{StaticResource GrouPNRowLabelStyle}"
+                            Text="{x:Bind vm:Strings.ExitRoute}" />
+                        <TextBlock
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="{x:Bind ViewModel.ExitName, Mode=OneWay}" />
+                        <!-- The exit route picker arrives in M5.1. -->
+                        <HyperlinkButton
+                            Grid.Column="2"
+                            Content="{x:Bind vm:Strings.ChangeExitRoute}"
+                            IsEnabled="False" />
+                    </Grid>
+
+                    <Grid
+                        Style="{StaticResource GrouPNRowStyle}"
+                        Visibility="{x:Bind ViewModel.IsRulesRowVisible, Mode=OneWay}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="{x:Bind ViewModel.RulesSummary, Mode=OneWay}"
+                            TextWrapping="WrapWholeWords" />
+                        <!-- The Rules view arrives in M5.5. -->
+                        <HyperlinkButton
+                            Grid.Column="1"
+                            Content="{x:Bind vm:Strings.EditRules}"
+                            IsEnabled="False" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.IsAddressCopied, Mode=OneWay}"
+                Message="{x:Bind vm:Strings.AddressCopied}"
+                Severity="Success" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

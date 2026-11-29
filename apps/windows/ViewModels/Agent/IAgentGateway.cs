@@ -1,0 +1,45 @@
+using GrouPN.Agent.V1;
+
+namespace GrouPN.ViewModels.Agent;
+
+/// <summary>
+/// The calls the shell makes to the local agent. Each returns the contract's response as it is;
+/// a fault below the contract throws an <see cref="AgentException"/>.
+/// </summary>
+public interface IAgentGateway
+{
+    /// <summary>
+    /// Streams the status: the current one first, then every change, until the caller cancels.
+    /// The sequence ends when the agent ends the stream.
+    /// </summary>
+    IAsyncEnumerable<AgentStatus> WatchStatusAsync(CancellationToken cancellationToken);
+
+    /// <summary>Starts connecting with the saved selection.</summary>
+    Task<ConnectResponse> ConnectAsync(CancellationToken cancellationToken);
+
+    /// <summary>Disconnects, or cancels a connect in progress.</summary>
+    Task<DisconnectResponse> DisconnectAsync(CancellationToken cancellationToken);
+
+    /// <summary>Describes a bundle file without importing it.</summary>
+    Task<PreviewBundleResponse> PreviewBundleAsync(
+        ReadOnlyMemory<byte> bundle,
+        CancellationToken cancellationToken);
+
+    /// <summary>Imports a bundle file as this device's profile.</summary>
+    Task<ImportBundleResponse> ImportBundleAsync(
+        ReadOnlyMemory<byte> bundle,
+        Profile startProfile,
+        bool connect,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>A call that failed below the contract.</summary>
+public class AgentException(string message, Exception? inner) : Exception(message, inner);
+
+/// <summary>The agent does not answer: it is stopped, still starting, or went away.</summary>
+public sealed class AgentUnavailableException(string message, Exception? inner)
+    : AgentException(message, inner);
+
+/// <summary>The agent answered with a fault, such as a call it does not have.</summary>
+public sealed class AgentFaultException(string message, Exception? inner)
+    : AgentException(message, inner);
