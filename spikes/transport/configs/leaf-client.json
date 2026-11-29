@@ -1,0 +1,25 @@
+{
+  "log": { "level": "warn" },
+  "inbounds": [{ "protocol": "socks", "tag": "socks-in", "address": "127.0.0.1", "port": 1080 }],
+  "outbounds": [
+    {
+      "protocol": "chain",
+      "tag": "reality",
+      "settings": { "actors": ["reality-tls", "reality-vless"] }
+    },
+    {
+      "protocol": "reality",
+      "tag": "reality-tls",
+      "settings": {
+        "serverName": "www.microsoft.com",
+        "publicKey": "@REALITY_PUBLIC_KEY@",
+        "shortId": "@SHORT_ID@"
+      }
+    },
+    {
+      "protocol": "vless",
+      "tag": "reality-vless",
+      "settings": { "address": "127.0.0.1", "port": 8443, "uuid": "@VLESS_UUID@" }
+    }
+  ]
+}

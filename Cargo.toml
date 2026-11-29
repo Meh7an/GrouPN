@@ -6,6 +6,7 @@ members = [
     "shared",
     "spikes/ipc",
     "spikes/sshsig",
+    "spikes/transport/clienthello-dump",
     "spikes/tray-linux",
     "wgframe",
 ]

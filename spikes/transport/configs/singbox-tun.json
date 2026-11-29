@@ -1,0 +1,35 @@
+{
+  "log": { "level": "warn" },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": ["172.19.0.1/30"],
+      "mtu": 9000,
+      "auto_route": true,
+      "route_address": ["198.19.255.1/32"],
+      "dns_mode": "disabled"
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "reality",
+      "server": "127.0.0.1",
+      "server_port": 8443,
+      "uuid": "@VLESS_UUID@",
+      "flow": "xtls-rprx-vision",
+      "tls": {
+        "enabled": true,
+        "server_name": "www.microsoft.com",
+        "utls": { "enabled": true, "fingerprint": "chrome" },
+        "reality": {
+          "enabled": true,
+          "public_key": "@REALITY_PUBLIC_KEY@",
+          "short_id": "@SHORT_ID@"
+        }
+      }
+    }
+  ],
+  "route": { "final": "reality" }
+}

@@ -1,0 +1,35 @@
+{
+  "log": { "level": "warn" },
+  "inbounds": [
+    {
+      "type": "direct",
+      "tag": "frame-in",
+      "listen": "127.0.0.1",
+      "listen_port": 7000,
+      "network": "tcp",
+      "override_address": "127.0.0.1",
+      "override_port": 7001
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "reality",
+      "server": "127.0.0.1",
+      "server_port": 8443,
+      "uuid": "@VLESS_UUID@",
+      "flow": "xtls-rprx-vision",
+      "tls": {
+        "enabled": true,
+        "server_name": "www.microsoft.com",
+        "utls": { "enabled": true, "fingerprint": "chrome" },
+        "reality": {
+          "enabled": true,
+          "public_key": "@REALITY_PUBLIC_KEY@",
+          "short_id": "@SHORT_ID@"
+        }
+      }
+    }
+  ],
+  "route": { "final": "reality" }
+}

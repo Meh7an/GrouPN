@@ -15,7 +15,7 @@ WireGuard, carried by wgframe framing through sing-box VLESS + REALITY. It repla
 | `fake-agent/` | A fake agent on the contract with scripted states, for the apps until the real agent (M3.1) and for UI tests after |
 | `apps/` | The native Windows, macOS and Linux apps |
 | `design/` | The UI design |
-| `spikes/` | Throwaway risk spikes: `ipc` (M0.3) gives way to the agent's IPC in M3.1, `macos` (M0.4) to the macOS app, `sshsig` (M0.6) to the admin API in M3.3 |
+| `spikes/` | Throwaway risk spikes: `ipc` (M0.3) gives way to the agent's IPC in M3.1, `macos` (M0.4) to the macOS app, `sshsig` (M0.6) to the admin API in M3.3, `transport` (M0.8) measured Rust clients against sing-box |
 
 More crates (`core`, `agent`, `server`, `ctl`) join the workspace as they are built.
 
@@ -187,4 +187,20 @@ interop tests run `ssh-keygen` on keys they make in a temp dir.
 
 ```sh
 cargo run -p sshsig-spike -- demo --admin-key ~/.ssh/id_ed25519.pub
+```
+
+## Transport spike
+
+`spikes/transport` measures Rust VLESS + REALITY + Vision clients (shoes, leaf) against
+sing-box on a loopback bench: iperf3, then the client, then a local sing-box REALITY server
+with throwaway keys. `bench.sh` renders the configs from `configs/` and runs the frame path, the
+TUN path (root) and ClientHello captures; `clienthello-dump` (crate) saves and prints a client's
+first TLS record with its JA4. Keys, binaries and results stay in `~/Files/groupn-m0.8/`
+(`GROUPN_BENCH_DIR`); the findings are in `spikes/transport/NOTES.md`.
+
+```sh
+spikes/transport/bench.sh render
+spikes/transport/bench.sh frame 6 30
+sudo spikes/transport/bench.sh tun 3 20
+spikes/transport/bench.sh hello shoes 3
 ```

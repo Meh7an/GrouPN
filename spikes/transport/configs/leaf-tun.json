@@ -1,0 +1,37 @@
+{
+  "log": { "level": "warn" },
+  "inbounds": [
+    {
+      "protocol": "tun",
+      "tag": "tun-in",
+      "settings": {
+        "name": "utun98",
+        "address": "172.21.0.1",
+        "gateway": "172.21.0.2",
+        "netmask": "255.255.255.252",
+        "mtu": 9000
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "chain",
+      "tag": "reality",
+      "settings": { "actors": ["reality-tls", "reality-vless"] }
+    },
+    {
+      "protocol": "reality",
+      "tag": "reality-tls",
+      "settings": {
+        "serverName": "www.microsoft.com",
+        "publicKey": "@REALITY_PUBLIC_KEY@",
+        "shortId": "@SHORT_ID@"
+      }
+    },
+    {
+      "protocol": "vless",
+      "tag": "reality-vless",
+      "settings": { "address": "127.0.0.1", "port": 8443, "uuid": "@VLESS_UUID@" }
+    }
+  ]
+}

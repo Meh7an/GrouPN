@@ -1,0 +1,26 @@
+[
+  {
+    "device_name": "utun99",
+    "address": "172.20.0.1",
+    "netmask": "255.255.255.252",
+    "destination": "172.20.0.2",
+    "mtu": 9000,
+    "rules": [
+      {
+        "masks": "0.0.0.0/0",
+        "action": "allow",
+        "client_chain": {
+          "address": "127.0.0.1:8443",
+          "protocol": {
+            "type": "reality",
+            "public_key": "@REALITY_PUBLIC_KEY@",
+            "short_id": "@SHORT_ID@",
+            "sni_hostname": "www.microsoft.com",
+            "vision": true,
+            "protocol": { "type": "vless", "user_id": "@VLESS_UUID@" }
+          }
+        }
+      }
+    ]
+  }
+]
