@@ -1,0 +1,217 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index a6f405d..2111854 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -20,7 +20,7 @@ resolver = "3"
+ 
+ [patch.crates-io]
+ # REALITY patches on stable rustls: reality/0.23.46-f04804fa1334. Pins the patched commit, not the branch.
+-rustls = { git = "https://github.com/cfal/rustls", rev = "f1a23c187330386e9e7f14a21dbae368034dc430" }
++rustls = { path = "../rustls/rustls" }
+ blake3 = { git = "https://github.com/cfal/BLAKE3", rev = "5bd8a7ef060bac222502a449bb89b7bdcdb8ec09" }
+ # Bounds buffered H3 frames before payload reads and skips unknown frames incrementally.
+ h3 = { git = "https://github.com/cfal/h3", rev = "90e3013710e35143d1969dc3421f5951fbe49966" }
+@@ -201,6 +201,7 @@ uuid = "1"
+ webpki-roots = { version = "*" }
+ x509-parser = { version = "*", default-features = false, features = ["verify-aws"] }
+ zeroize = "*"
++reality-hello = { version = "0.1.0", path = "../../../Projects/GrouPN/spikes/transport/reality-hello" }
+ 
+ [dev-dependencies]
+ tokio = { version = "*", features = ["test-util"] }
+diff --git a/src/reality/reality_rustls_adapter.rs b/src/reality/reality_rustls_adapter.rs
+index 6f6848b..051150c 100644
+--- a/src/reality/reality_rustls_adapter.rs
++++ b/src/reality/reality_rustls_adapter.rs
+@@ -59,7 +59,10 @@ struct VerificationContext {
+ pub(super) struct ClientAuthentication {
+     server_key: [u8; 32],
+     short_id: [u8; 8],
++    server_name: String,
+     shared: Option<Zeroizing<[u8; 32]>>,
++    hybrid_public: Vec<u8>,
++    classic_public: Option<[u8; 32]>,
+     context: Arc<Mutex<VerificationContext>>,
+ }
+ 
+@@ -91,7 +94,13 @@ pub(super) fn client_authentication(
+         ClientAuthentication {
+             server_key: config.public_key,
+             short_id: config.short_id,
++            server_name: match &config.server_name {
++                ServerName::DnsName(name) => name.as_ref().to_owned(),
++                _ => String::new(),
++            },
+             shared: None,
++            hybrid_public: Vec::new(),
++            classic_public: None,
+             context: context.clone(),
+         },
+         RealityVerifier {
+@@ -102,11 +111,54 @@ pub(super) fn client_authentication(
+     )
+ }
+ 
++static SEAL_CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
++/// M0.9: check reality-hello's seal against shoes' own aws-lc-rs implementation on every
++/// handshake, and log the running count.
++fn cross_check_seal(
++    shared: &[u8; 32],
++    hello: &[u8],
++    fields: &reality_hello::session_id::SessionIdFields,
++    sealed: &reality_hello::session_id::Sealed,
++) -> Result<(), Error> {
++    let random = hello.get(6..38).ok_or_else(crypto_error)?;
++    let auth = derive_auth_key(shared, &random[..20], b"REALITY").map_err(|_| crypto_error())?;
++    let mut plaintext = [0; 16];
++    plaintext[..3].copy_from_slice(&fields.version);
++    plaintext[4..8].copy_from_slice(&fields.unix_time.to_be_bytes());
++    plaintext[8..].copy_from_slice(&fields.short_id);
++    let mut aad = hello.to_vec();
++    aad.get_mut(39..71).ok_or_else(crypto_error)?.fill(0);
++    let id = encrypt_session_id(&plaintext, &auth, &random[20..], &aad)
++        .map_err(|_| crypto_error())?;
++    if id != sealed.session_id || auth != sealed.auth_key {
++        log::error!("M0.9 seal cross-check failed");
++        return Err(crypto_error());
++    }
++    let count = SEAL_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
++    if count == 1 || count % 100 == 0 {
++        log::info!("M0.9 seal cross-check ok, {count} handshakes");
++    }
++    Ok(())
++}
++
+ struct ClientExchange {
+     private: Zeroizing<[u8; 32]>,
+     mlkem: Option<kem::DecapsulationKey>,
+     public: Vec<u8>,
+     group: NamedGroup,
++    // Chrome sends a standalone X25519 share with its own key, not the hybrid's X25519 half.
++    classic: Option<(Zeroizing<[u8; 32]>, [u8; 32])>,
++}
++
++fn x25519_key() -> Result<(Zeroizing<[u8; 32]>, [u8; 32]), Error> {
++    let mut private = Zeroizing::new([0; 32]);
++    rand::rng().fill_bytes(private.as_mut());
++    let key = agreement::PrivateKey::from_private_key(&agreement::X25519, private.as_ref())
++        .map_err(|_| crypto_error())?;
++    let public = key.compute_public_key().map_err(|_| crypto_error())?;
++    let public = public.as_ref().try_into().map_err(|_| crypto_error())?;
++    Ok((private, public))
+ }
+ 
+ impl ActiveKeyExchange for ClientExchange {
+@@ -145,13 +197,15 @@ impl ActiveKeyExchange for ClientExchange {
+     }
+ 
+     fn hybrid_component(&self) -> Option<(NamedGroup, &[u8])> {
+-        (self.group == NamedGroup::X25519MLKEM768)
+-            .then(|| (NamedGroup::X25519, &self.public[self.public.len() - 32..]))
++        self.classic
++            .as_ref()
++            .map(|(_, public)| (NamedGroup::X25519, public.as_slice()))
+     }
+ 
+     fn complete_hybrid_component(self: Box<Self>, peer: &[u8]) -> Result<SharedSecret, Error> {
++        let (private, _) = self.classic.as_ref().ok_or_else(crypto_error)?;
+         let peer = peer.try_into().map_err(|_| crypto_error())?;
+-        let shared = Zeroizing::new(perform_ecdh(&self.private, peer).map_err(|_| crypto_error())?);
++        let shared = Zeroizing::new(perform_ecdh(private, peer).map_err(|_| crypto_error())?);
+         Ok(SharedSecret::from(shared.as_ref()))
+     }
+ }
+@@ -164,15 +218,17 @@ impl rustls::reality::ClientHooks for ClientAuthentication {
+         if !matches!(kx.name(), NamedGroup::X25519 | NamedGroup::X25519MLKEM768) {
+             return Err(crypto_error());
+         }
+-        let mut private = Zeroizing::new([0; 32]);
+-        rand::rng().fill_bytes(private.as_mut());
+-        let key = agreement::PrivateKey::from_private_key(&agreement::X25519, private.as_ref())
+-            .map_err(|_| crypto_error())?;
+-        let public = key.compute_public_key().map_err(|_| crypto_error())?;
++        let (private, public) = x25519_key()?;
++        let hybrid = kx.name() == NamedGroup::X25519MLKEM768;
++        let classic = if hybrid { Some(x25519_key()?) } else { None };
++        let auth_private = classic
++            .as_ref()
++            .map_or(&private, |(key, _)| key);
+         self.shared = Some(Zeroizing::new(
+-            perform_ecdh(&private, &self.server_key).map_err(|_| crypto_error())?,
++            perform_ecdh(auth_private, &self.server_key).map_err(|_| crypto_error())?,
+         ));
+-        let (mlkem, mut share) = if kx.name() == NamedGroup::X25519MLKEM768 {
++        self.classic_public = classic.as_ref().map(|(_, public)| *public);
++        let (mlkem, mut share) = if hybrid {
+             let key =
+                 kem::DecapsulationKey::generate(&kem::ML_KEM_768).map_err(|_| crypto_error())?;
+             let public = key
+@@ -183,33 +239,52 @@ impl rustls::reality::ClientHooks for ClientAuthentication {
+         } else {
+             (None, Vec::new())
+         };
+-        share.extend_from_slice(public.as_ref());
++        share.extend_from_slice(&public);
++        self.hybrid_public = share.clone();
+         Ok(Box::new(ClientExchange {
+             private,
+             mlkem,
+             public: share,
+             group: kx.name(),
++            classic,
+         }))
+     }
+ 
++    fn client_hello(&mut self, hello: Vec<u8>) -> Result<Vec<u8>, Error> {
++        use reality_hello::chrome158::{KeyShares, Params, client_hello};
++        let random = reality_hello::session_id::client_random(&hello).map_err(|_| crypto_error())?;
++        let classic = self.classic_public.as_ref().ok_or_else(crypto_error)?;
++        let hybrid = self
++            .hybrid_public
++            .as_slice()
++            .try_into()
++            .map_err(|_| crypto_error())?;
++        let params = Params {
++            random: &random,
++            server_name: &self.server_name,
++            key_shares: KeyShares {
++                x25519_mlkem768: hybrid,
++                x25519: classic,
++            },
++        };
++        let mut rng = rand::rng();
++        Ok(client_hello(&params, &mut |out| rng.fill_bytes(out)))
++    }
++
+     fn session_id(&mut self, hello: &[u8]) -> Result<[u8; 32], Error> {
++        use reality_hello::session_id::{SessionIdFields, seal};
+         let shared = self.shared.take().ok_or_else(crypto_error)?;
+-        let random = hello.get(6..38).ok_or_else(crypto_error)?;
+-        let auth = Zeroizing::new(
+-            derive_auth_key(&shared, &random[..20], b"REALITY").map_err(|_| crypto_error())?,
+-        );
+         let timestamp =
+             crate::clock::unix_seconds().map_err(|_| Error::FailedToGetCurrentTime)? as u32;
+-        let mut plaintext = Zeroizing::new([0; 16]);
+-        plaintext[..3].copy_from_slice(&[1, 8, 0]);
+-        plaintext[4..8].copy_from_slice(&timestamp.to_be_bytes());
+-        plaintext[8..].copy_from_slice(&self.short_id);
+-        let mut aad = hello.to_vec();
+-        aad.get_mut(39..71).ok_or_else(crypto_error)?.fill(0);
+-        let id = encrypt_session_id(&plaintext, &auth, &random[20..], &aad)
+-            .map_err(|_| crypto_error())?;
+-        self.context.lock().auth = Some(auth);
+-        Ok(id)
++        let fields = SessionIdFields {
++            version: [1, 8, 0],
++            unix_time: timestamp,
++            short_id: self.short_id,
++        };
++        let sealed = seal(&shared, hello, &fields).map_err(|_| crypto_error())?;
++        cross_check_seal(&shared, hello, &fields, &sealed)?;
++        self.context.lock().auth = Some(Zeroizing::new(sealed.auth_key));
++        Ok(sealed.session_id)
+     }
+ 
+     fn server_hello(&mut self, client: &[u8], server: &[u8]) -> Result<(), Error> {

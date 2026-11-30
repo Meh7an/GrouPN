@@ -7,7 +7,8 @@ use hello::ClientHello;
 
 const RECORD_HEADER_LEN: usize = 5;
 const USAGE: &str = "usage:\n  clienthello-dump listen <addr:port> <out.bin>\n  \
-                     clienthello-dump show <record.bin>...";
+                     clienthello-dump show <record.bin>...\n  \
+                     clienthello-dump raw <record.bin>...";
 
 type CliResult = Result<(), Box<dyn Error>>;
 
@@ -35,6 +36,29 @@ fn show(paths: &[String]) -> CliResult {
     for path in paths {
         println!("== {path}");
         report(&hello::parse_record(&fs::read(path)?)?);
+    }
+    Ok(())
+}
+
+fn raw(paths: &[String]) -> CliResult {
+    const SHOWN_IN_FULL: usize = 256;
+    const SHOWN_EDGE: usize = 68;
+    let hex = |bytes: &[u8]| -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() };
+    for path in paths {
+        let record = fs::read(path)?;
+        let hello = hello::parse_record(&record)?;
+        println!("== {path}");
+        println!("record_version: {:02x}{:02x}", record[1], record[2]);
+        for ext in &hello.extensions {
+            let data = &ext.data;
+            let shown = if data.len() <= SHOWN_IN_FULL {
+                hex(data)
+            } else {
+                let tail = &data[data.len() - SHOWN_EDGE..];
+                format!("{}...{}", hex(&data[..SHOWN_EDGE]), hex(tail))
+            };
+            println!("{:04x} len {:4}: {shown}", ext.kind, data.len());
+        }
     }
     Ok(())
 }
@@ -89,6 +113,7 @@ fn run(args: &[String]) -> CliResult {
     match args {
         [command, addr, out] if command == "listen" => listen(addr, Path::new(out)),
         [command, paths @ ..] if command == "show" && !paths.is_empty() => show(paths),
+        [command, paths @ ..] if command == "raw" && !paths.is_empty() => raw(paths),
         _ => Err(USAGE.into()),
     }
 }

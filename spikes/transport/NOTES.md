@@ -97,3 +97,79 @@ post-quantum key share).
 
 Also open for a real switch: shoes is not on crates.io at 0.3.8 (forked rustls, smoltcp, h3,
 BLAKE3 and hickory-dns pinned by git), and on macOS the agent must configure the utun itself.
+
+# M0.9: Chrome-shaped REALITY ClientHello in Rust
+
+Question: can a Rust client send a ClientHello shaped like current Chrome's that also carries
+REALITY's sealed session id, accepted by sing-box 1.14.4 and still above 1000 Mbps?
+
+## Target: Chrome 158.0.8127.37 on royalmac (2026-11-30)
+
+`clienthello-dump listen 127.0.0.1:9443`, Chrome opened `https://localhost:9443`, 3
+connections, 1917-2013 bytes, one TLS record (record version 0301):
+
+- JA4_r `t13d1517h2_002f,0035,009c,009d,1301,1302,1303,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0012,0017,001b,0023,002b,002d,0033,44cd,ca34,fe0d,ff01_0904,0905,0906,0403,0804,0401,0503,0805,0501,0806,0601`,
+  the same on all 3.
+- Ciphers: GREASE, then 1301,1302,1303,c02b,c02f,c02c,c030,cca9,cca8,c013,c014,009c,009d,
+  002f,0035.
+- 17 extensions, shuffled per connection between a leading empty GREASE extension and a
+  trailing one holding one zero byte: SNI, EMS, renegotiation_info, groups, point formats,
+  ALPN (h2, http/1.1), status_request, signature_algorithms, SCT, key_share, psk modes,
+  supported_versions, compress_certificate (brotli), session_ticket, ALPS (`44cd`, h2), trust
+  anchors (`ca34`, 28 ids, 186 bytes), GREASE ECH (`fe0d`, payload 144 or 240 bytes seen). No
+  padding.
+- Groups: GREASE, X25519MLKEM768, X25519, P-256, P-384. Key shares: GREASE (1 byte),
+  X25519MLKEM768 (1216), X25519 (32). The hybrid's X25519 half and the standalone X25519 share
+  use different keys.
+- Signature algorithms start with a GREASE value, then ML-DSA (0904, 0905, 0906), then the
+  classic list. GREASE values differ per slot and per connection.
+- Against M0.8's sing-box uTLS chrome (`t13d1516h2`): Chrome 158 adds the trust anchors
+  extension, the signature GREASE and ML-DSA, and the X25519MLKEM768 share.
+- A first capture (`hello/apple-unknown-*.bin`, `t13d2013h2`: 3DES suites, fixed order, no
+  ALPS or ECH) came from Apple's TLS stack, not Chrome, and is not the target.
+
+## Candidates
+
+1. BoringSSL through `boring` 5.6.1 (or `boring2` 4.15.15): fails its precondition. Neither
+   binding, nor BoringSSL's `ssl.h`, lets a client set the legacy session id after the hello
+   is built or reach the X25519 key share's private key; the ClientHello callbacks are
+   server-side. Only a patched BoringSSL could do REALITY; not tried.
+2. shoes' rustls fork (`cfal/rustls` `f1a23c18`), patched: the winner.
+   - `rustls-chrome158.patch`: one optional `ClientHooks::client_hello` hook that replaces the
+     encoded hello before the session id is sealed; rustls checks that the replacement keeps
+     its random, a 32-byte session id and every key share it offered.
+   - `reality-hello` (this folder): Chrome 158's lists as data, the ClientHello builder and
+     the REALITY session-id seal (RustCrypto AES-GCM and HKDF), 14 unit tests, one against the
+     Chrome capture in `fixtures/`.
+   - `shoes-chrome158.patch`: shoes' REALITY client calls `reality-hello` for the hello and the
+     seal, uses a separate X25519 key for the standalone share like Chrome, and checks every
+     seal against its own aws-lc-rs implementation (`M0.9 seal cross-check ok` in the log).
+   - Built in `~/Files/groupn-m0.9/` (clones of the fork and of shoes v0.3.8), into the M0.8
+     shoes `target/` to save disk; 3 min 53 s.
+3. Our own TLS 1.3 client: not needed.
+
+## Findings
+
+- ClientHello, 3 connections against `clienthello-dump`: JA4_r equal to Chrome 158's, the
+  extension order different on each, GREASE values different on each.
+- Interop with sing-box 1.14.4's REALITY server: 5 of 5 `bench.sh interop shoes` runs pass. The
+  M0.8 shoes binary passed 3 of 5 in the same session: the misses are the harness (`nc -l`
+  serves one connection, and the port probe can take it), not REALITY.
+- Frame path, 3 rounds of 30 s, client order and direction alternating, one
+  `benchmark_exclusive` lease for the whole run (2026-11-30, outside noise 3.6% CPU on average,
+  12% peak):
+
+  | Direction | sing-box median (min-max) Mbps | shoes Chrome 158 median (min-max) Mbps | shoes/sing-box | Client cores sing-box / shoes |
+  |---|---|---|---|---|
+  | up | 8083 (7992-8096) | 7956 (7945-8168) | 0.98 | 0.95 / 0.86 |
+  | down | 9910 (9873-9915) | 9211 (9041-9237) | 0.93 | 1.12 / 1.25 |
+
+  The same ratios as M0.8's unpatched shoes (0.99, 0.93): the Chrome-shaped hello costs nothing
+  measurable on a long stream.
+
+## Verdict
+
+Pass. JA4_r equal to Chrome 158's, REALITY accepted by sing-box 1.14.4, and the frame path at
+about 8 and 9 times the 1000 Mbps bar. The proposed amendments to the method, decisions 2-3,
+the Tech Stack, M0.7 and M2.1-M2.5 wait on Mehran. Not covered: the TUN path, Windows and
+Linux, a live server, an Xray server, and anything past the ClientHello.
