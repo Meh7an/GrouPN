@@ -7,7 +7,7 @@ members = [
     "spikes/ipc",
     "spikes/sshsig",
     "spikes/transport/clienthello-dump",
-    "spikes/transport/reality-hello",
+    "spikes/transport/reality-hello", "spikes/transport/tun-windows",
     "spikes/tray-linux",
     "wgframe",
 ]
