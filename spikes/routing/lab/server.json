@@ -1,0 +1,42 @@
+{
+  "log": { "level": "info", "timestamp": true },
+  "dns": {
+    "servers": [
+      { "type": "udp", "tag": "upstream", "server": "1.1.1.1", "bind_interface": "@IFACE@" }
+    ]
+  },
+  "inbounds": [
+    {
+      "type": "vless",
+      "tag": "vless-in",
+      "listen": "127.0.0.1",
+      "listen_port": 8443,
+      "users": [{ "name": "lab", "uuid": "@VLESS_UUID@", "flow": "xtls-rprx-vision" }],
+      "tls": {
+        "enabled": true,
+        "server_name": "www.microsoft.com",
+        "reality": {
+          "enabled": true,
+          "handshake": {
+            "server": "www.microsoft.com",
+            "server_port": 443,
+            "bind_interface": "@IFACE@"
+          },
+          "private_key": "@REALITY_PRIVATE_KEY@",
+          "short_id": ["@SHORT_ID@"]
+        }
+      }
+    }
+  ],
+  "outbounds": [
+    { "type": "direct", "tag": "direct", "bind_interface": "@IFACE@" },
+    { "type": "direct", "tag": "loopback" }
+  ],
+  "route": {
+    "default_domain_resolver": "upstream",
+    "rules": [
+      { "ip_cidr": ["127.0.0.0/8"], "action": "route", "outbound": "loopback" },
+      { "action": "route", "outbound": "direct" }
+    ]
+  }
+}

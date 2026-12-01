@@ -1,0 +1,21 @@
+[package]
+name = "routing-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+aes = "0.9.4"
+aes-gcm = "0.11.1"
+anyhow = "1.0.105"
+hkdf = "0.13.0"
+sha2 = "0.11.2"
+shared = { version = "0.1.0", path = "../../shared" }
+simple-dns = "0.13.1"
+smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "socket-tcp", "assembler-max-segment-count-32"] }
+socket2 = { version = "0.6.5", features = ["all"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time"] }
+tun-rs = { version = "2.8.18", features = ["interruptible"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+system-configuration = "0.8.0"

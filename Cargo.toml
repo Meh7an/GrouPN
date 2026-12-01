@@ -5,6 +5,7 @@ members = [
     "fake-agent",
     "shared",
     "spikes/ipc",
+    "spikes/routing",
     "spikes/sshsig",
     "spikes/transport/clienthello-dump",
     "spikes/transport/reality-hello", "spikes/transport/tun-windows",
