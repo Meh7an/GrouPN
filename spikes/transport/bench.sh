@@ -1,13 +1,29 @@
 #!/usr/bin/env bash
 # Loopback bench for M0.8: iperf3 -> client -> local sing-box REALITY server -> iperf3.
+# BENCH_PATH=cdn (M0.11) swaps in the CDN exit: VLESS over WebSocket + TLS to a local sing-box
+# inbound with gen.py's CDN settings, shoes sending Chrome 158's wss:// hello.
 # Works with the bash 3.2 that macOS ships.
 set -euo pipefail
 umask 077
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
-WORK=${GROUPN_BENCH_DIR:-$HOME/Files/groupn-m0.8}
-KEYS=$WORK/keys/bench.env
+BENCH_PATH=${BENCH_PATH:-reality}
+case $BENCH_PATH in
+reality)
+    WORK=${GROUPN_BENCH_DIR:-$HOME/Files/groupn-m0.8}
+    KEYS=$WORK/keys/bench.env
+    ;;
+cdn)
+    WORK=${GROUPN_BENCH_DIR:-$HOME/Files/groupn-m0.11}
+    KEYS=$WORK/keys/cdn.env
+    export GROUPN_CHROME_HELLO=1
+    ;;
+*)
+    echo "BENCH_PATH must be reality or cdn" >&2
+    exit 2
+    ;;
+esac
 RUN=$WORK/run
 RESULTS=${GROUPN_RESULTS_DIR:-$WORK/results}
 SING_BOX=${SING_BOX:-/usr/local/bin/sing-box}
@@ -29,6 +45,7 @@ usage() {
     cat >&2 <<'EOF'
 usage:
   bench.sh render                       fill the templates with the bench keys into $WORK/run
+                                        (BENCH_PATH=cdn: the CDN exit, singbox and shoes only)
   bench.sh smoke CLIENT                 one 5 s run each way (CLIENT: singbox or shoes)
   bench.sh interop CLIENT               one connection through the stack (also leaf)
   bench.sh frame ROUNDS SECS [FIRST]    alternating rounds, results appended to frame.tsv
@@ -57,10 +74,34 @@ cleanup() {
 }
 trap cleanup EXIT
 
+render_cdn() {
+    local name template
+    for name in server singbox-client shoes-client; do
+        template=${name/-client/-cdn-client}
+        [ "$name" = server ] && template=server-cdn
+        jq --arg uuid "$VLESS_UUID" --arg path "$CDN_PATH" --arg fp "$CERT_SHA256" \
+            --arg cert "$WORK/keys/cdn.crt" --arg key "$WORK/keys/cdn.key" \
+            'walk(if type == "string" then
+                gsub("@VLESS_UUID@"; $uuid) | gsub("@CDN_PATH@"; $path)
+                | gsub("@CERT_SHA256@"; $fp) | gsub("@CERT_PATH@"; $cert)
+                | gsub("@KEY_PATH@"; $key)
+              else . end)' \
+            "$HERE/configs/$template.json" >"$RUN/$name.json"
+    done
+    "$SING_BOX" check -c "$RUN/server.json"
+    "$SING_BOX" check -c "$RUN/singbox-client.json"
+    "$SHOES" check "$RUN/shoes-client.json" >/dev/null
+    echo "rendered and checked: $RUN"
+}
+
 render() {
     mkdir -p "$RUN"
     # shellcheck disable=SC1090
     . "$KEYS"
+    if [ "$BENCH_PATH" = cdn ]; then
+        render_cdn
+        return
+    fi
     local name
     for name in server singbox-client shoes-client leaf-client singbox-tun shoes-tun leaf-tun; do
         jq --arg priv "$REALITY_PRIVATE_KEY" --arg pub "$REALITY_PUBLIC_KEY" \
@@ -173,7 +214,7 @@ interop() {
     poke "$client" >/dev/null 2>&1
     sleep 0.5
     if grep -q x "$RUN/interop.out"; then
-        echo "$client: a byte reached 127.0.0.1:$IPERF_PORT through the local REALITY server"
+        echo "$client: a byte reached 127.0.0.1:$IPERF_PORT through the local $BENCH_PATH server"
     else
         echo "$client: nothing reached 127.0.0.1:$IPERF_PORT" >&2
         cleanup

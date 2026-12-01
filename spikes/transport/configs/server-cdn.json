@@ -1,0 +1,21 @@
+{
+  "log": { "level": "warn" },
+  "inbounds": [
+    {
+      "type": "vless",
+      "tag": "cdn-in",
+      "listen": "127.0.0.1",
+      "listen_port": 8443,
+      "users": [{ "name": "bench", "uuid": "@VLESS_UUID@" }],
+      "tls": {
+        "enabled": true,
+        "server_name": "cdn.groupn.test",
+        "certificate_path": "@CERT_PATH@",
+        "key_path": "@KEY_PATH@"
+      },
+      "transport": { "type": "ws", "path": "@CDN_PATH@" }
+    }
+  ],
+  "outbounds": [{ "type": "direct", "tag": "direct" }],
+  "route": { "rules": [{ "action": "route", "outbound": "direct" }] }
+}

@@ -1,0 +1,35 @@
+{
+  "log": { "level": "warn" },
+  "inbounds": [
+    {
+      "type": "direct",
+      "tag": "frame-in",
+      "listen": "127.0.0.1",
+      "listen_port": 7000,
+      "network": "tcp",
+      "override_address": "127.0.0.1",
+      "override_port": 7001
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "cdn",
+      "server": "127.0.0.1",
+      "server_port": 8443,
+      "uuid": "@VLESS_UUID@",
+      "tls": {
+        "enabled": true,
+        "server_name": "cdn.groupn.test",
+        "certificate_path": "@CERT_PATH@",
+        "utls": { "enabled": true, "fingerprint": "chrome" }
+      },
+      "transport": {
+        "type": "ws",
+        "path": "@CDN_PATH@",
+        "headers": { "Host": "cdn.groupn.test" }
+      }
+    }
+  ],
+  "route": { "final": "cdn" }
+}

@@ -1,8 +1,127 @@
+diff --git a/rustls/src/client/client_conn.rs b/rustls/src/client/client_conn.rs
+index 40e9f77a..d72301a1 100644
+--- a/rustls/src/client/client_conn.rs
++++ b/rustls/src/client/client_conn.rs
+@@ -758,12 +758,45 @@ mod connection {
+             config.resumption = super::Resumption::disabled();
+             let alpn = config.alpn_protocols.clone();
+             Ok(Self {
+-                inner: ConnectionCommon::from(ConnectionCore::for_client_with_reality(
++                inner: ConnectionCommon::from(ConnectionCore::for_client_with_hooks(
+                     Arc::new(config),
+                     name,
+                     ClientExtensionsInput::from_alpn(alpn),
+                     Protocol::Tcp,
+                     Some(hooks),
++                    None,
++                )?),
++            })
++        }
++
++        /// Make an ordinary TLS 1.3 connection that sends the hook's ClientHello.
++        ///
++        /// Certificate verification is the config's. TLS 1.2, ECH (GREASE excepted) and early
++        /// data are rejected; resumption is disabled for this connection.
++        pub fn new_with_hello(
++            config: Arc<ClientConfig>,
++            name: ServerName<'static>,
++            hook: alloc::boxed::Box<dyn crate::reality::HelloHook>,
++        ) -> Result<Self, Error> {
++            if config.supports_version(crate::ProtocolVersion::TLSv1_2, Protocol::Tcp)
++                || matches!(config.ech_mode, Some(super::EchMode::Enable(_)))
++                || config.enable_early_data
++            {
++                return Err(Error::General(
++                    "invalid caller-hello client configuration".into(),
++                ));
++            }
++            let mut config = (*config).clone();
++            config.resumption = super::Resumption::disabled();
++            let alpn = config.alpn_protocols.clone();
++            Ok(Self {
++                inner: ConnectionCommon::from(ConnectionCore::for_client_with_hooks(
++                    Arc::new(config),
++                    name,
++                    ClientExtensionsInput::from_alpn(alpn),
++                    Protocol::Tcp,
++                    None,
++                    Some(hook),
+                 )?),
+             })
+         }
+@@ -905,15 +938,16 @@ impl ConnectionCore<ClientConnectionData> {
+         extra_exts: ClientExtensionsInput<'static>,
+         proto: Protocol,
+     ) -> Result<Self, Error> {
+-        Self::for_client_with_reality(config, name, extra_exts, proto, None)
++        Self::for_client_with_hooks(config, name, extra_exts, proto, None, None)
+     }
+ 
+-    fn for_client_with_reality(
++    fn for_client_with_hooks(
+         config: Arc<ClientConfig>,
+         name: ServerName<'static>,
+         extra_exts: ClientExtensionsInput<'static>,
+         proto: Protocol,
+         reality: Option<alloc::boxed::Box<dyn crate::reality::ClientHooks>>,
++        hello_hook: Option<alloc::boxed::Box<dyn crate::reality::HelloHook>>,
+     ) -> Result<Self, Error> {
+         let mut common_state = CommonState::new(Side::Client);
+         common_state.set_max_fragment_size(config.max_fragment_size)?;
+@@ -925,6 +959,7 @@ impl ConnectionCore<ClientConnectionData> {
+             common_state.fips = false;
+         }
+         data.reality = reality;
++        data.hello_hook = hello_hook;
+ 
+         let mut cx = hs::ClientContext {
+             common: &mut common_state,
+@@ -1122,6 +1157,7 @@ pub struct ClientConnectionData {
+     pub(super) ech_status: EchStatus,
+     pub(super) reality: Option<alloc::boxed::Box<dyn crate::reality::ClientHooks>>,
+     pub(super) reality_client_hello: Vec<u8>,
++    pub(super) hello_hook: Option<alloc::boxed::Box<dyn crate::reality::HelloHook>>,
+ }
+ 
+ impl ClientConnectionData {
+@@ -1131,6 +1167,7 @@ impl ClientConnectionData {
+             ech_status: EchStatus::NotOffered,
+             reality: None,
+             reality_client_hello: Vec::new(),
++            hello_hook: None,
+         }
+     }
+ }
 diff --git a/rustls/src/client/hs.rs b/rustls/src/client/hs.rs
-index a1b79944..75f16b26 100644
+index a1b79944..8fa4d14e 100644
 --- a/rustls/src/client/hs.rs
 +++ b/rustls/src/client/hs.rs
-@@ -508,7 +508,8 @@ fn emit_client_hello_for_retry(
+@@ -162,6 +162,14 @@ impl ClientHelloInput {
+             }
+             cx.common.kx_state = KxState::Start(group);
+             Some(exchange)
++        } else if let Some(hook) = cx.data.hello_hook.as_mut() {
++            let group = self.config.provider.kx_groups[0];
++            let exchange = hook.start_key_exchange(group)?;
++            if exchange.group() != group.name() {
++                return Err(crate::reality::incompatible());
++            }
++            cx.common.kx_state = KxState::Start(group);
++            Some(exchange)
+         } else if self.config.needs_key_share() {
+             Some(tls13::initial_key_share(
+                 &self.config,
+@@ -207,7 +215,8 @@ fn emit_client_hello_for_retry(
+     cx: &mut ClientContext<'_>,
+     mut ech_state: Option<EchState>,
+ ) -> NextStateOrError<'static> {
+-    if cx.data.reality.is_some() && retryreq.is_some() {
++    // A caller-encoded hello is built once, from the first key exchange only.
++    if (cx.data.reality.is_some() || cx.data.hello_hook.is_some()) && retryreq.is_some() {
+         return Err(crate::reality::incompatible());
+     }
+     let config = &input.config;
+@@ -508,7 +517,8 @@ fn emit_client_hello_for_retry(
          let HandshakePayload::ClientHello(hello) = &mut parsed.0 else {
              return Err(crate::reality::incompatible());
          };
@@ -12,8 +131,30 @@ index a1b79944..75f16b26 100644
          if bytes.get(38) != Some(&32) || bytes.len() < 71 {
              return Err(crate::reality::incompatible());
          }
+@@ -518,6 +528,21 @@ fn emit_client_hello_for_retry(
+         hello.session_id = input.session_id;
+         cx.data.reality_client_hello = bytes.clone();
+         *encoded = Payload::new(bytes);
++    } else if let Some(hook) = cx.data.hello_hook.as_mut() {
++        let MessagePayload::Handshake { parsed, encoded } = &mut ch.payload else {
++            return Err(crate::reality::incompatible());
++        };
++        let HandshakePayload::ClientHello(hello) = &parsed.0 else {
++            return Err(crate::reality::incompatible());
++        };
++        let mut bytes = hook.client_hello(encoded.bytes().to_vec())?;
++        crate::reality::check_client_hello(hello, &bytes)?;
++        let session_id = input.session_id.as_ref();
++        if bytes.get(38) != Some(&32) || bytes.len() < 71 || session_id.len() != 32 {
++            return Err(crate::reality::incompatible());
++        }
++        bytes[39..71].copy_from_slice(session_id);
++        *encoded = Payload::new(bytes);
+     } else {
+         trace!("Sending ClientHello {ch:#?}");
+     }
 diff --git a/rustls/src/reality.rs b/rustls/src/reality.rs
-index 00d35aa6..ab9a5386 100644
+index 00d35aa6..64344935 100644
 --- a/rustls/src/reality.rs
 +++ b/rustls/src/reality.rs
 @@ -12,7 +12,8 @@ use crate::msgs::base::Payload;
@@ -41,7 +182,29 @@ index 00d35aa6..ab9a5386 100644
      /// Authenticate the final encoded ClientHello by replacing only its 32-byte
      /// legacy session ID. `hello` includes the handshake header, not a record header.
      /// Rustls updates both the encoded hello and its retained session-ID state.
-@@ -325,6 +334,30 @@ pub(crate) fn incompatible() -> Error {
+@@ -38,6 +47,21 @@ pub trait ClientHooks: Debug + Send + Sync {
+     fn server_hello(&mut self, client: &[u8], server: &[u8]) -> Result<(), Error>;
+ }
+ 
++/// State owned by exactly one ordinary TLS 1.3 client connection that sends a caller-encoded
++/// ClientHello. Certificate verification, the session ID and the key schedule stay rustls's.
++pub trait HelloHook: Debug + Send + Sync {
++    /// Start the TLS exchange. The returned group must match `group`.
++    fn start_key_exchange(
++        &mut self,
++        group: &'static dyn SupportedKxGroup,
++    ) -> Result<Box<dyn ActiveKeyExchange>, Error>;
++
++    /// Replace rustls's encoded ClientHello with the caller's own encoding. `hello` includes
++    /// the handshake header. The result must keep rustls's random and every key share rustls
++    /// offered, and carry a 32-byte session ID slot, which rustls fills with its own.
++    fn client_hello(&mut self, hello: Vec<u8>) -> Result<Vec<u8>, Error>;
++}
++
+ /// A target-derived ServerHello and fresh exchange, bound to one ClientHello.
+ ///
+ /// Construction validates the target and performs key exchange through the provider.
+@@ -325,6 +349,30 @@ pub(crate) fn incompatible() -> Error {
      crate::PeerIncompatible::RealityUnsupported.into()
  }
  

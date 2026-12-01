@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index a6f405d..2111854 100644
+index a6f405d..3ac3d6e 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -20,7 +20,7 @@ resolver = "3"
@@ -11,6 +11,15 @@ index a6f405d..2111854 100644
  blake3 = { git = "https://github.com/cfal/BLAKE3", rev = "5bd8a7ef060bac222502a449bb89b7bdcdb8ec09" }
  # Bounds buffered H3 frames before payload reads and skips unknown frames incrementally.
  h3 = { git = "https://github.com/cfal/h3", rev = "90e3013710e35143d1969dc3421f5951fbe49966" }
+@@ -172,7 +172,7 @@ rust-argon2 = "*"
+ rustc-hash = "*"
+ regex = { version = "1", default-features = false, features = ["std", "perf"] }
+ regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "perf"] }
+-rustls = "=0.23.46"
++rustls = { version = "=0.23.46", features = ["brotli"] }
+ serde = { version = "*", features = ["derive", "std"] }
+ serde_json = { version = "*", features = ["preserve_order"] }
+ serde_yaml = "*"
 @@ -201,6 +201,7 @@ uuid = "1"
  webpki-roots = { version = "*" }
  x509-parser = { version = "*", default-features = false, features = ["verify-aws"] }
@@ -19,8 +28,20 @@ index a6f405d..2111854 100644
  
  [dev-dependencies]
  tokio = { version = "*", features = ["test-util"] }
+diff --git a/src/reality/mod.rs b/src/reality/mod.rs
+index 3dba80c..7de46c0 100644
+--- a/src/reality/mod.rs
++++ b/src/reality/mod.rs
+@@ -20,6 +20,7 @@ pub(crate) use tests::reality_fixtures::{default_target_records, established_pai
+ 
+ pub use reality_cipher_suite::{CipherSuite, DEFAULT_CIPHER_SUITES};
+ pub(crate) use reality_config::parse_server_name;
++pub(crate) use reality_rustls_adapter::ChromeWebSocketHello;
+ #[allow(unused_imports)]
+ pub use reality_mldsa::{
+     VerifyKey as Mldsa65VerifyKey, decode_mldsa65_seed, decode_mldsa65_verify,
 diff --git a/src/reality/reality_rustls_adapter.rs b/src/reality/reality_rustls_adapter.rs
-index 6f6848b..051150c 100644
+index 6f6848b..ef02cb6 100644
 --- a/src/reality/reality_rustls_adapter.rs
 +++ b/src/reality/reality_rustls_adapter.rs
 @@ -59,7 +59,10 @@ struct VerificationContext {
@@ -34,21 +55,18 @@ index 6f6848b..051150c 100644
      context: Arc<Mutex<VerificationContext>>,
  }
  
-@@ -91,7 +94,13 @@ pub(super) fn client_authentication(
+@@ -91,7 +94,10 @@ pub(super) fn client_authentication(
          ClientAuthentication {
              server_key: config.public_key,
              short_id: config.short_id,
-+            server_name: match &config.server_name {
-+                ServerName::DnsName(name) => name.as_ref().to_owned(),
-+                _ => String::new(),
-+            },
++            server_name: dns_name(&config.server_name),
              shared: None,
 +            hybrid_public: Vec::new(),
 +            classic_public: None,
              context: context.clone(),
          },
          RealityVerifier {
-@@ -102,11 +111,54 @@ pub(super) fn client_authentication(
+@@ -102,11 +108,54 @@ pub(super) fn client_authentication(
      )
  }
  
@@ -103,7 +121,7 @@ index 6f6848b..051150c 100644
  }
  
  impl ActiveKeyExchange for ClientExchange {
-@@ -145,13 +197,15 @@ impl ActiveKeyExchange for ClientExchange {
+@@ -145,71 +194,162 @@ impl ActiveKeyExchange for ClientExchange {
      }
  
      fn hybrid_component(&self) -> Option<(NamedGroup, &[u8])> {
@@ -122,68 +140,163 @@ index 6f6848b..051150c 100644
          Ok(SharedSecret::from(shared.as_ref()))
      }
  }
-@@ -164,15 +218,17 @@ impl rustls::reality::ClientHooks for ClientAuthentication {
-         if !matches!(kx.name(), NamedGroup::X25519 | NamedGroup::X25519MLKEM768) {
-             return Err(crypto_error());
-         }
+ 
++/// Chrome's exchange for one connection: for the hybrid group, the X25519MLKEM768 share plus a
++/// standalone X25519 share with its own key.
++fn chrome_exchange(kx: &'static dyn SupportedKxGroup) -> Result<ClientExchange, Error> {
++    if !matches!(kx.name(), NamedGroup::X25519 | NamedGroup::X25519MLKEM768) {
++        return Err(crypto_error());
++    }
++    let (private, public) = x25519_key()?;
++    let hybrid = kx.name() == NamedGroup::X25519MLKEM768;
++    let classic = if hybrid { Some(x25519_key()?) } else { None };
++    let (mlkem, mut share) = if hybrid {
++        let key = kem::DecapsulationKey::generate(&kem::ML_KEM_768).map_err(|_| crypto_error())?;
++        let public = key
++            .encapsulation_key()
++            .and_then(|key| key.key_bytes())
++            .map_err(|_| crypto_error())?;
++        (Some(key), public.as_ref().to_vec())
++    } else {
++        (None, Vec::new())
++    };
++    share.extend_from_slice(&public);
++    Ok(ClientExchange {
++        private,
++        mlkem,
++        public: share,
++        group: kx.name(),
++        classic,
++    })
++}
++
++fn chrome_client_hello(
++    shape: reality_hello::chrome158::Shape,
++    server_name: &str,
++    hello: &[u8],
++    hybrid_public: &[u8],
++    classic_public: Option<&[u8; 32]>,
++) -> Result<Vec<u8>, Error> {
++    use reality_hello::chrome158::{KeyShares, Params, client_hello};
++    let random = reality_hello::session_id::client_random(hello).map_err(|_| crypto_error())?;
++    let classic = classic_public.ok_or_else(crypto_error)?;
++    let hybrid = hybrid_public.try_into().map_err(|_| crypto_error())?;
++    let params = Params {
++        shape,
++        random: &random,
++        server_name,
++        key_shares: KeyShares {
++            x25519_mlkem768: hybrid,
++            x25519: classic,
++        },
++    };
++    let mut rng = rand::rng();
++    Ok(client_hello(&params, &mut |out| rng.fill_bytes(out)))
++}
++
++fn dns_name(name: &ServerName<'_>) -> String {
++    match name {
++        ServerName::DnsName(name) => name.as_ref().to_owned(),
++        _ => String::new(),
++    }
++}
++
++/// M0.11: Chrome 158's `wss://` hello on an ordinary TLS connection; rustls checks the
++/// certificate as configured.
++#[derive(Debug)]
++pub(crate) struct ChromeWebSocketHello {
++    server_name: String,
++    hybrid_public: Vec<u8>,
++    classic_public: Option<[u8; 32]>,
++}
++
++impl ChromeWebSocketHello {
++    pub(crate) fn new(server_name: &ServerName<'_>) -> Self {
++        Self {
++            server_name: dns_name(server_name),
++            hybrid_public: Vec::new(),
++            classic_public: None,
++        }
++    }
++}
++
++impl rustls::reality::HelloHook for ChromeWebSocketHello {
++    fn start_key_exchange(
++        &mut self,
++        kx: &'static dyn SupportedKxGroup,
++    ) -> Result<Box<dyn ActiveKeyExchange>, Error> {
++        let exchange = chrome_exchange(kx)?;
++        self.classic_public = exchange.classic.as_ref().map(|(_, public)| *public);
++        self.hybrid_public = exchange.public.clone();
++        Ok(Box::new(exchange))
++    }
++
++    fn client_hello(&mut self, hello: Vec<u8>) -> Result<Vec<u8>, Error> {
++        chrome_client_hello(
++            reality_hello::chrome158::Shape::WebSocket,
++            &self.server_name,
++            &hello,
++            &self.hybrid_public,
++            self.classic_public.as_ref(),
++        )
++    }
++}
++
+ impl rustls::reality::ClientHooks for ClientAuthentication {
+     fn start_key_exchange(
+         &mut self,
+         kx: &'static dyn SupportedKxGroup,
+     ) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+-        if !matches!(kx.name(), NamedGroup::X25519 | NamedGroup::X25519MLKEM768) {
+-            return Err(crypto_error());
+-        }
 -        let mut private = Zeroizing::new([0; 32]);
 -        rand::rng().fill_bytes(private.as_mut());
 -        let key = agreement::PrivateKey::from_private_key(&agreement::X25519, private.as_ref())
 -            .map_err(|_| crypto_error())?;
 -        let public = key.compute_public_key().map_err(|_| crypto_error())?;
-+        let (private, public) = x25519_key()?;
-+        let hybrid = kx.name() == NamedGroup::X25519MLKEM768;
-+        let classic = if hybrid { Some(x25519_key()?) } else { None };
-+        let auth_private = classic
++        let exchange = chrome_exchange(kx)?;
++        let auth_private = exchange
++            .classic
 +            .as_ref()
-+            .map_or(&private, |(key, _)| key);
++            .map_or(&exchange.private, |(key, _)| key);
          self.shared = Some(Zeroizing::new(
 -            perform_ecdh(&private, &self.server_key).map_err(|_| crypto_error())?,
 +            perform_ecdh(auth_private, &self.server_key).map_err(|_| crypto_error())?,
          ));
 -        let (mlkem, mut share) = if kx.name() == NamedGroup::X25519MLKEM768 {
-+        self.classic_public = classic.as_ref().map(|(_, public)| *public);
-+        let (mlkem, mut share) = if hybrid {
-             let key =
-                 kem::DecapsulationKey::generate(&kem::ML_KEM_768).map_err(|_| crypto_error())?;
-             let public = key
-@@ -183,33 +239,52 @@ impl rustls::reality::ClientHooks for ClientAuthentication {
-         } else {
-             (None, Vec::new())
-         };
+-            let key =
+-                kem::DecapsulationKey::generate(&kem::ML_KEM_768).map_err(|_| crypto_error())?;
+-            let public = key
+-                .encapsulation_key()
+-                .and_then(|key| key.key_bytes())
+-                .map_err(|_| crypto_error())?;
+-            (Some(key), public.as_ref().to_vec())
+-        } else {
+-            (None, Vec::new())
+-        };
 -        share.extend_from_slice(public.as_ref());
-+        share.extend_from_slice(&public);
-+        self.hybrid_public = share.clone();
-         Ok(Box::new(ClientExchange {
-             private,
-             mlkem,
-             public: share,
-             group: kx.name(),
-+            classic,
-         }))
-     }
- 
-+    fn client_hello(&mut self, hello: Vec<u8>) -> Result<Vec<u8>, Error> {
-+        use reality_hello::chrome158::{KeyShares, Params, client_hello};
-+        let random = reality_hello::session_id::client_random(&hello).map_err(|_| crypto_error())?;
-+        let classic = self.classic_public.as_ref().ok_or_else(crypto_error)?;
-+        let hybrid = self
-+            .hybrid_public
-+            .as_slice()
-+            .try_into()
-+            .map_err(|_| crypto_error())?;
-+        let params = Params {
-+            random: &random,
-+            server_name: &self.server_name,
-+            key_shares: KeyShares {
-+                x25519_mlkem768: hybrid,
-+                x25519: classic,
-+            },
-+        };
-+        let mut rng = rand::rng();
-+        Ok(client_hello(&params, &mut |out| rng.fill_bytes(out)))
+-        Ok(Box::new(ClientExchange {
+-            private,
+-            mlkem,
+-            public: share,
+-            group: kx.name(),
+-        }))
++        self.classic_public = exchange.classic.as_ref().map(|(_, public)| *public);
++        self.hybrid_public = exchange.public.clone();
++        Ok(Box::new(exchange))
 +    }
 +
++    fn client_hello(&mut self, hello: Vec<u8>) -> Result<Vec<u8>, Error> {
++        chrome_client_hello(
++            reality_hello::chrome158::Shape::Page,
++            &self.server_name,
++            &hello,
++            &self.hybrid_public,
++            self.classic_public.as_ref(),
++        )
+     }
+ 
      fn session_id(&mut self, hello: &[u8]) -> Result<[u8; 32], Error> {
 +        use reality_hello::session_id::{SessionIdFields, seal};
          let shared = self.shared.take().ok_or_else(crypto_error)?;
@@ -215,3 +328,182 @@ index 6f6848b..051150c 100644
      }
  
      fn server_hello(&mut self, client: &[u8], server: &[u8]) -> Result<(), Error> {
+@@ -311,3 +451,83 @@ impl rustls::sign::Signer for RealitySigningKey {
+         SignatureScheme::ED25519
+     }
+ }
++
++#[cfg(test)]
++mod chrome_hello_tests {
++    use super::*;
++
++    const NAME: &str = "cdn.groupn.test";
++
++    fn transfer(from: &mut rustls::Connection, to: &mut rustls::Connection) {
++        let mut wire = Vec::new();
++        while from.wants_write() {
++            from.write_tls(&mut wire).unwrap();
++        }
++        let mut rest = wire.as_slice();
++        while !rest.is_empty() {
++            to.read_tls(&mut rest).unwrap();
++            to.process_new_packets().unwrap();
++        }
++    }
++
++    fn configs() -> (rustls::ClientConfig, rustls::ServerConfig) {
++        let cert = rcgen::generate_simple_self_signed(vec![NAME.into()]).unwrap();
++        let mut roots = rustls::RootCertStore::empty();
++        roots.add(cert.cert.der().clone()).unwrap();
++        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
++        let mut client = rustls::ClientConfig::builder_with_provider(provider)
++            .with_ech(crate::rustls_config_util::chrome_ech_grease())
++            .unwrap()
++            .with_root_certificates(roots)
++            .with_no_client_auth();
++        client.alpn_protocols = vec![b"http/1.1".to_vec()];
++        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
++        let mut server = rustls::ServerConfig::builder()
++            .with_no_client_auth()
++            .with_single_cert(vec![cert.cert.der().clone()], key.into())
++            .unwrap();
++        server.alpn_protocols = vec![b"http/1.1".to_vec()];
++        (client, server)
++    }
++
++    #[test]
++    fn test_chrome_hello_handshake_with_compressed_certificate_completes() {
++        let (client, server) = configs();
++        assert!(!client.cert_decompressors.is_empty());
++        assert!(!server.cert_compressors.is_empty());
++        let name = ServerName::try_from(NAME).unwrap();
++        let hook = Box::new(ChromeWebSocketHello::new(&name));
++        let mut client = rustls::Connection::Client(
++            rustls::ClientConnection::new_with_hello(Arc::new(client), name, hook).unwrap(),
++        );
++        let mut server =
++            rustls::Connection::Server(rustls::ServerConnection::new(Arc::new(server)).unwrap());
++        for _ in 0..4 {
++            transfer(&mut client, &mut server);
++            transfer(&mut server, &mut client);
++        }
++        assert!(!client.is_handshaking() && !server.is_handshaking());
++        assert_eq!(client.alpn_protocol(), Some(&b"http/1.1"[..]));
++        let rustls::Connection::Server(server) = &server else {
++            unreachable!()
++        };
++        assert_eq!(server.server_name(), Some(NAME));
++        assert_eq!(
++            client.negotiated_key_exchange_group().map(|group| group.name()),
++            Some(NamedGroup::X25519MLKEM768)
++        );
++    }
++
++    #[test]
++    fn test_chrome_hello_refuses_tls12_capable_config() {
++        let cert = rcgen::generate_simple_self_signed(vec![NAME.into()]).unwrap();
++        let mut roots = rustls::RootCertStore::empty();
++        roots.add(cert.cert.der().clone()).unwrap();
++        let client = rustls::ClientConfig::builder()
++            .with_root_certificates(roots)
++            .with_no_client_auth();
++        let name = ServerName::try_from(NAME).unwrap();
++        let hook = Box::new(ChromeWebSocketHello::new(&name));
++        assert!(rustls::ClientConnection::new_with_hello(Arc::new(client), name, hook).is_err());
++    }
++}
+diff --git a/src/rustls_config_util.rs b/src/rustls_config_util.rs
+index 0daec9f..c655825 100644
+--- a/src/rustls_config_util.rs
++++ b/src/rustls_config_util.rs
+@@ -9,6 +9,17 @@ use crate::config::TlsKeyExchangeGroups;
+ #[cfg(test)]
+ mod hybrid_tests;
+ 
++/// M0.11: Chrome's hello carries GREASE ECH, so rustls must accept a server's retry configs.
++pub(crate) fn chrome_ech_grease() -> rustls::client::EchMode {
++    use rand::Rng;
++    let mut placeholder = vec![0; 32];
++    rand::rng().fill_bytes(&mut placeholder);
++    rustls::client::EchMode::Grease(rustls::client::EchGreaseConfig::new(
++        rustls::crypto::aws_lc_rs::hpke::DH_KEM_X25519_HKDF_SHA256_AES_128,
++        rustls::crypto::hpke::HpkePublicKey(placeholder),
++    ))
++}
++
+ pub fn try_create_client_config(
+     verify_webpki: bool,
+     server_fingerprints: Vec<String>,
+@@ -22,7 +33,9 @@ pub fn try_create_client_config(
+         crypto_provider_with_groups(key_exchange_groups),
+         crate::clock::time_provider(),
+     );
+-    let builder = if tls13_only || key_exchange_groups.requires_hybrid() {
++    let builder = if crate::tls_client_handler::chrome_hello_enabled() {
++        builder.with_ech(chrome_ech_grease())
++    } else if tls13_only || key_exchange_groups.requires_hybrid() {
+         builder.with_protocol_versions(&[&rustls::version::TLS13])
+     } else {
+         builder.with_safe_default_protocol_versions()
+diff --git a/src/tls_client_handler.rs b/src/tls_client_handler.rs
+index 666b757..53a5688 100644
+--- a/src/tls_client_handler.rs
++++ b/src/tls_client_handler.rs
+@@ -22,10 +22,23 @@ pub enum TlsInnerClientHandler {
+     VisionVless { uuid: Box<[u8]>, udp_enabled: bool },
+ }
+ 
++/// M0.11: `GROUPN_CHROME_HELLO=1` sends Chrome 158's `wss://` hello on every TLS client hop.
++pub(crate) fn chrome_hello_enabled() -> bool {
++    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ENABLED.get_or_init(|| std::env::var_os("GROUPN_CHROME_HELLO").is_some_and(|v| v == "1"))
++}
++
+ impl TlsClientHandler {
+     fn create_connection(&self) -> Result<rustls::ClientConnection, rustls::Error> {
+-        let mut connection =
+-            rustls::ClientConnection::new(self.client_config.clone(), self.server_name.clone())?;
++        let mut connection = if chrome_hello_enabled() {
++            rustls::ClientConnection::new_with_hello(
++                self.client_config.clone(),
++                self.server_name.clone(),
++                Box::new(crate::reality::ChromeWebSocketHello::new(&self.server_name)),
++            )?
++        } else {
++            rustls::ClientConnection::new(self.client_config.clone(), self.server_name.clone())?
++        };
+         if let Some(size) = self.tls_buffer_size {
+             // Vision peers require the UUID and first frame header in one TLS record.
+             let size = match self.handler {
+@@ -96,7 +109,16 @@ impl TlsClientHandler {
+             TlsInnerClientHandler::VisionVless { .. } => TlsReadMode::PreserveRecords,
+             TlsInnerClientHandler::Default(_) => TlsReadMode::Stream,
+         };
+-        CryptoTlsStream::handshake(client_stream, connection, mode, &[]).await
++        let stream = CryptoTlsStream::handshake(client_stream, connection, mode, &[]).await?;
++        if chrome_hello_enabled() {
++            log::info!(
++                "M0.11 tls to {:?}: alpn {:?}, group {:?}",
++                self.server_name,
++                stream.alpn_protocol().map(String::from_utf8_lossy),
++                stream.negotiated_group(),
++            );
++        }
++        Ok(stream)
+     }
+ }
+ 
+diff --git a/src/websocket/websocket_handler.rs b/src/websocket/websocket_handler.rs
+index 8843dd1..acb017d 100644
+--- a/src/websocket/websocket_handler.rs
++++ b/src/websocket/websocket_handler.rs
+@@ -549,6 +549,9 @@ impl ClientHandshake {
+ 
+         let mut status = first_line.split_whitespace();
+         if !matches!(status.next(), Some("HTTP/1.1" | "HTTP/1.0")) || status.next() != Some("101") {
++            if crate::tls_client_handler::chrome_hello_enabled() {
++                log::info!("M0.11 websocket upgrade refused: {first_line}");
++            }
+             return Err(std::io::Error::other("Bad websocket response status"));
+         }
+         if !has_token(&response_headers, "upgrade", "websocket") {

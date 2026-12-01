@@ -254,3 +254,81 @@ busy machine; that is 0.96 and 0.91 of sing-box's own TUN with less CPU on uploa
 first candidate, was enough; ipstack and netstack-smoltcp were not tried. Not covered: a quiet
 machine, many flows, UDP and IPv6, crash cleanup (an orphaned adapter after Ctrl+C), routing
 beside Tailscale beyond the one /32, and a live server.
+
+# M0.11: the node's CDN exit in the Rust transport
+
+Question: can the Rust transport carry the node's `cdn` exit (VLESS over WebSocket + TLS
+through Cloudflare) with a Chrome-shaped ClientHello, accepted by sing-box 1.14.4 and above
+1000 Mbps both ways, so nodes run no sing-box?
+
+## Setup
+
+- gen.py's CDN shape (`meh7an/stealth-lan` `8d0ea85`): the server inbound is VLESS with no
+  `flow`, TLS with a self-signed cert (`sing-box generate tls-keypair CDN_DOMAIN -m 120`) and
+  no `alpn`, transport `ws` with only `path`; the client dials CDN_EDGE or CDN_DOMAIN on 443
+  with uTLS chrome, `ws` path and `Host: CDN_DOMAIN`, no early data.
+- `BENCH_PATH=cdn bench.sh ...` (work folder `~/Files/groupn-m0.11/`): iperf3 -> client on
+  127.0.0.1:7000 -> sing-box 1.14.4 `cdn-in` on 127.0.0.1:8443 (`configs/server-cdn.json`,
+  throwaway cert for `cdn.groupn.test`, throwaway UUID and path) -> iperf3. Clients:
+  `singbox-cdn-client.json` (gen.py's outbound, trusting the cert file) and
+  `shoes-cdn-client.json` (TLS pinned to the cert's SHA-256, then websocket, then VLESS).
+- shoes v0.3.8 and the rustls fork from M0.9, with both patches here updated:
+  - `rustls-chrome158.patch`: beside REALITY's hooks, `ClientConnection::new_with_hello` and a
+    `HelloHook` trait (`start_key_exchange`, `client_hello`). rustls keeps its own certificate
+    check, random session id and key schedule; the replaced hello is checked as for REALITY
+    (random, key shares, a 32-byte session id slot), HelloRetryRequest is refused, and a
+    config that allows TLS 1.2, real ECH or early data is refused.
+  - `shoes-chrome158.patch`: `ChromeWebSocketHello` sharing M0.9's Chrome key exchange (a
+    separate X25519 key for the standalone share); `GROUPN_CHROME_HELLO=1` turns it on for
+    every TLS client hop and sets ECH GREASE and TLS 1.3 only; rustls' `brotli` feature on;
+    two log lines for the probe; two handshake tests.
+  - `reality-hello`: `Shape::Page` (M0.9) and `Shape::WebSocket`, with the `wss://` capture as
+    `fixtures/chrome158-wss.bin` and 3 more tests (17 in all).
+- Built in `~/Files/groupn-m0.11/` (copies of the M0.9 clones, own `target/`), 3 min 25 s.
+
+## Target: Chrome 158 opening `wss://localhost:9443/` (2026-12-01)
+
+3 of 3 connections: JA4 `t13d1516h1`, ALPN `http/1.1` only and no ALPS (`44cd`); everything
+else as M0.9's `https://` capture (ciphers, groups, the two key shares, ML-DSA, trust anchors,
+brotli certificate compression, GREASE ECH), order shuffled per connection. A WebSocket on a
+fresh connection never offers h2, so an edge can only answer HTTP/1.1, and shoes' HTTP/1.1
+Upgrade fits; RFC 8441 is not needed (Chrome uses it only on an existing h2 session).
+
+## Findings
+
+- ClientHello on the CDN leg, 3 connections: shoes' JA4_r equal to Chrome's `wss://` capture
+  on all 3. sing-box 1.14.4's uTLS chrome on the same leg differs: it offers ALPN `http/1.1`
+  (its `ws` transport sets it) but still sends ALPS for h2, and lacks ML-DSA and trust anchors.
+- Interop: both clients carry a byte through sing-box 1.14.4's `cdn-in`.
+- Frame path, 3 rounds of 30 s, client order and direction alternating, one
+  `benchmark_exclusive` lease (2026-12-01, outside noise 3.7% CPU on average, 10% peak):
+
+  | Direction | sing-box median (min-max) Mbps | shoes Chrome 158 median (min-max) Mbps | shoes/sing-box | Client cores sing-box / shoes |
+  |---|---|---|---|---|
+  | up | 6029 (5948-6084) | 3821 (3759-3847) | 0.63 | 0.89 / 0.69 |
+  | down | 7602 (7573-7607) | 6858 (6796-6983) | 0.90 | 1.16 / 1.29 |
+
+  shoes' upload over WebSocket is the weak side while it uses under one core, so it waits on
+  something (frame sizes or flushes in its WebSocket writer); not chased here.
+- Handshake tests (shoes, in memory): the hook against a rustls server that compresses its
+  certificate with brotli completes, picks `http/1.1` and X25519MLKEM768; a TLS 1.2-capable
+  config is refused.
+- Cloudflare probe (Mehran's approval, 2026-12-01, one connection from royalmac): the Chrome
+  hello to `www.cloudflare.com:443`, certificate checked against webpki roots, then one
+  WebSocket Upgrade `GET /`. The edge chose ALPN `http/1.1` and X25519MLKEM768, the handshake
+  completed, and the site answered `HTTP/1.1 200 OK` (no upgrade there). Whether the edge sent
+  a compressed certificate or ECH retry configs is not visible; rustls accepted whatever it
+  sent.
+- shoes' own REALITY tests: 66 pass, 3 fail on expectations of shoes' original hello (2 key
+  shares where Chrome sends 3 with GREASE; a plain-X25519 config, which Chrome's two-key hello
+  cannot use; a different error kind on a real-certificate server). They follow from M0.9's
+  hello; the M0.11 refactor keeps its key order and bytes. Not rerun on M0.9's sources, which
+  no longer build against the updated `reality-hello`.
+
+## Verdict
+
+Pass. JA4_r equal to Chrome 158's `wss://` hello, sing-box 1.14.4 accepts the stream, and
+3821 up / 6858 down Mbps on loopback, several times the 1000 Mbps bar; a Cloudflare edge
+completes the handshake and answers HTTP/1.1. Not covered: a run through Cloudflare to our own
+origin (CDN_DOMAIN is empty), Cloudflare's idle timeout and restarts on long WebSockets, the
+upload gap to sing-box, and Windows and Linux.

@@ -1,6 +1,6 @@
 //! Chrome 158's ClientHello, as captured from Chrome 158.0.8127.37 on macOS (royalmac,
-//! 2026-11-30), with caller-supplied random and key shares and a zeroed session id that REALITY
-//! seals afterwards.
+//! 2026-11-30 for a page, 2026-12-01 for a WebSocket), with caller-supplied random and key
+//! shares and a zeroed session id that REALITY seals or rustls fills afterwards.
 
 use crate::session_id::SESSION_ID_LEN;
 
@@ -21,7 +21,8 @@ const SUPPORTED_GROUPS: [u16; 4] = [X25519_MLKEM768, X25519, 0x0017, 0x0018];
 const SIGNATURE_ALGORITHMS: [u16; 11] = [
     0x0904, 0x0905, 0x0906, 0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601,
 ];
-const ALPN: [&[u8]; 2] = [b"h2", b"http/1.1"];
+const ALPN_PAGE: [&[u8]; 2] = [b"h2", b"http/1.1"];
+const ALPN_WEBSOCKET: [&[u8]; 1] = [b"http/1.1"];
 const ALPS: [&[u8]; 1] = [b"h2"];
 const CERT_COMPRESSION_BROTLI: u16 = 0x0002;
 
@@ -69,7 +70,8 @@ pub mod ext {
     pub const RENEGOTIATION_INFO: u16 = 0xff01;
 }
 
-/// Every non-GREASE extension Chrome 158 sends, before its per-connection shuffle.
+/// Every non-GREASE extension Chrome 158 sends for a page, before its per-connection shuffle.
+/// A WebSocket's own connection sends the same without ALPS.
 pub const EXTENSIONS: [u16; 17] = [
     ext::SERVER_NAME,
     ext::EXTENDED_MASTER_SECRET,
@@ -98,9 +100,32 @@ pub struct KeyShares<'a> {
     pub x25519: &'a [u8; X25519_LEN],
 }
 
+/// Which of Chrome's connections the hello copies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// A page load: ALPN h2 and http/1.1, with ALPS for h2.
+    Page,
+    /// A `wss://` WebSocket on a fresh connection: ALPN http/1.1 only, no ALPS.
+    WebSocket,
+}
+
+impl Shape {
+    fn alpn(self) -> &'static [&'static [u8]] {
+        match self {
+            Self::Page => &ALPN_PAGE,
+            Self::WebSocket => &ALPN_WEBSOCKET,
+        }
+    }
+
+    fn sends(self, kind: u16) -> bool {
+        self == Self::Page || kind != ext::APPLICATION_SETTINGS
+    }
+}
+
 /// What the caller decides; everything else is Chrome's or drawn from `fill`.
 #[derive(Debug, Clone, Copy)]
 pub struct Params<'a> {
+    pub shape: Shape,
     pub random: &'a [u8; 32],
     pub server_name: &'a str,
     pub key_shares: KeyShares<'a>,
@@ -185,8 +210,11 @@ fn random_below(fill: &mut dyn FnMut(&mut [u8]), bound: usize) -> usize {
 }
 
 /// Chrome's order for one connection: BoringSSL shuffles every non-GREASE extension.
-fn shuffled_extensions(fill: &mut dyn FnMut(&mut [u8])) -> [u16; 17] {
-    let mut order = EXTENSIONS;
+fn shuffled_extensions(shape: Shape, fill: &mut dyn FnMut(&mut [u8])) -> Vec<u16> {
+    let mut order: Vec<u16> = EXTENSIONS
+        .into_iter()
+        .filter(|kind| shape.sends(*kind))
+        .collect();
     for i in (1..order.len()).rev() {
         order.swap(i, random_below(fill, i + 1));
     }
@@ -242,7 +270,7 @@ fn put_extension_body(
                 [grease.signature].into_iter().chain(SIGNATURE_ALGORITHMS),
             );
         }),
-        ext::ALPN => put_protocol_list(out, &ALPN),
+        ext::ALPN => put_protocol_list(out, params.shape.alpn()),
         ext::KEY_SHARE => with_len16(out, |out| {
             put_u16(out, grease.group);
             with_len16(out, |out| out.push(0));
@@ -289,11 +317,12 @@ fn put_extension(
 }
 
 /// Encode a Chrome 158 ClientHello handshake message (4-byte header, no record header). The
-/// session id is 32 zero bytes for [`crate::session_id::seal`] to fill. `fill` supplies the
-/// per-connection randomness: GREASE values, the extension order and the GREASE ECH.
+/// session id is 32 zero bytes for [`crate::session_id::seal`] or rustls to fill. `fill`
+/// supplies the per-connection randomness: GREASE values, the extension order and the GREASE
+/// ECH.
 pub fn client_hello(params: &Params<'_>, fill: &mut dyn FnMut(&mut [u8])) -> Vec<u8> {
     let grease = Grease::draw(fill);
-    let order = shuffled_extensions(fill);
+    let order = shuffled_extensions(params.shape, fill);
     let mut out = vec![CLIENT_HELLO];
     with_len(&mut out, 3, |out| {
         put_u16(out, LEGACY_VERSION);
@@ -321,6 +350,7 @@ mod tests {
     use super::*;
 
     const CHROME_RECORD: &[u8] = include_bytes!("../fixtures/chrome158.bin");
+    const CHROME_WSS_RECORD: &[u8] = include_bytes!("../fixtures/chrome158-wss.bin");
     const RECORD_HEADER_LEN: usize = 5;
     const SESSION_ID_OFFSET: usize = 39;
 
@@ -398,6 +428,10 @@ mod tests {
         parse(&CHROME_RECORD[RECORD_HEADER_LEN..])
     }
 
+    fn chrome_wss() -> Parsed {
+        parse(&CHROME_WSS_RECORD[RECORD_HEADER_LEN..])
+    }
+
     fn seeded(seed: u64) -> impl FnMut(&mut [u8]) {
         let mut state = seed | 1;
         move |out: &mut [u8]| {
@@ -413,8 +447,9 @@ mod tests {
     const MLKEM: [u8; X25519_MLKEM768_LEN] = [0x5c; X25519_MLKEM768_LEN];
     const CLASSIC: [u8; X25519_LEN] = [0x3d; X25519_LEN];
 
-    fn ours(seed: u64) -> Vec<u8> {
+    fn shaped(shape: Shape, seed: u64) -> Vec<u8> {
         let params = Params {
+            shape,
             random: &[0x42; 32],
             server_name: "www.microsoft.com",
             key_shares: KeyShares {
@@ -423,6 +458,46 @@ mod tests {
             },
         };
         client_hello(&params, &mut seeded(seed))
+    }
+
+    fn ours(seed: u64) -> Vec<u8> {
+        shaped(Shape::Page, seed)
+    }
+
+    fn ours_wss(seed: u64) -> Vec<u8> {
+        shaped(Shape::WebSocket, seed)
+    }
+
+    const FIXED_EXTENSIONS: [u16; 10] = [
+        ext::STATUS_REQUEST,
+        ext::EC_POINT_FORMATS,
+        ext::ALPN,
+        ext::SIGNED_CERTIFICATE_TIMESTAMP,
+        ext::EXTENDED_MASTER_SECRET,
+        ext::COMPRESS_CERTIFICATE,
+        ext::SESSION_TICKET,
+        ext::PSK_KEY_EXCHANGE_MODES,
+        ext::TRUST_ANCHORS,
+        ext::RENEGOTIATION_INFO,
+    ];
+
+    const GREASED_LISTS: [(u16, usize); 3] = [
+        (ext::SUPPORTED_GROUPS, 2),
+        (ext::SIGNATURE_ALGORITHMS, 2),
+        (ext::SUPPORTED_VERSIONS, 1),
+    ];
+
+    fn assert_extension_bytes_match(ours: &Parsed, chrome: &Parsed) {
+        for kind in FIXED_EXTENSIONS {
+            assert_eq!(ours.extension(kind), chrome.extension(kind), "{kind:04x}");
+        }
+        for (kind, from) in GREASED_LISTS {
+            assert_eq!(
+                without_grease(ours.extension(kind), from),
+                without_grease(chrome.extension(kind), from),
+                "{kind:04x}"
+            );
+        }
     }
 
     #[test]
@@ -446,32 +521,42 @@ mod tests {
     #[test]
     fn test_client_hello_fixed_extensions_match_chrome_bytes() {
         let (ours, chrome) = (parse(&ours(3)), chrome());
-        for kind in [
-            ext::STATUS_REQUEST,
-            ext::EC_POINT_FORMATS,
-            ext::ALPN,
-            ext::SIGNED_CERTIFICATE_TIMESTAMP,
-            ext::EXTENDED_MASTER_SECRET,
-            ext::COMPRESS_CERTIFICATE,
-            ext::SESSION_TICKET,
-            ext::PSK_KEY_EXCHANGE_MODES,
-            ext::APPLICATION_SETTINGS,
-            ext::TRUST_ANCHORS,
-            ext::RENEGOTIATION_INFO,
-        ] {
-            assert_eq!(ours.extension(kind), chrome.extension(kind), "{kind:04x}");
-        }
-        for (kind, from) in [
-            (ext::SUPPORTED_GROUPS, 2),
-            (ext::SIGNATURE_ALGORITHMS, 2),
-            (ext::SUPPORTED_VERSIONS, 1),
-        ] {
-            assert_eq!(
-                without_grease(ours.extension(kind), from),
-                without_grease(chrome.extension(kind), from),
-                "{kind:04x}"
-            );
-        }
+        assert_extension_bytes_match(&ours, &chrome);
+        let alps = ext::APPLICATION_SETTINGS;
+        assert_eq!(ours.extension(alps), chrome.extension(alps));
+    }
+
+    #[test]
+    fn test_websocket_hello_extension_set_matches_chrome() {
+        let (ours, chrome) = (parse(&ours_wss(9)), chrome_wss());
+        assert_eq!(ours.kinds_without_grease(), chrome.kinds_without_grease());
+        assert_eq!(ours.extensions.len(), chrome.extensions.len());
+        assert!(
+            !ours
+                .kinds_without_grease()
+                .contains(&ext::APPLICATION_SETTINGS)
+        );
+    }
+
+    #[test]
+    fn test_websocket_hello_extensions_match_chrome_bytes() {
+        let (ours, chrome) = (parse(&ours_wss(10)), chrome_wss());
+        assert_extension_bytes_match(&ours, &chrome);
+        assert_eq!(ours.extension(ext::ALPN), b"\x00\x09\x08http/1.1");
+        assert_eq!(ours.ciphers[1..], chrome.ciphers[1..]);
+    }
+
+    #[test]
+    fn test_websocket_hello_key_shares_have_chrome_layout() {
+        let (ours, chrome) = (parse(&ours_wss(11)), chrome_wss());
+        let (share, theirs) = (
+            ours.extension(ext::KEY_SHARE),
+            chrome.extension(ext::KEY_SHARE),
+        );
+        assert_eq!(share.len(), theirs.len());
+        assert_eq!(share[4..11], theirs[4..11]);
+        let classic = 11 + X25519_MLKEM768_LEN;
+        assert_eq!(share[classic..classic + 4], theirs[classic..classic + 4]);
     }
 
     #[test]
