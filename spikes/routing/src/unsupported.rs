@@ -1,7 +1,10 @@
-//! The Windows and Linux halves of M0.7 come later; until then the spike runs on macOS only
-//! and this stub keeps the workspace building on every CI runner.
+//! The Linux half of M0.7 comes later; until then the spike runs on macOS and Windows only and
+//! this stub keeps the workspace building on every CI runner.
 
-use std::{io, marker::PhantomData, net::Ipv4Addr, num::NonZeroU32, sync::Arc, time::Duration};
+use std::{
+    io, marker::PhantomData, net::Ipv4Addr, num::NonZeroU32, path::Path, str::FromStr, sync::Arc,
+    time::Duration,
+};
 
 use socket2::Socket;
 
@@ -10,7 +13,7 @@ use crate::stack::{PacketIo, Wake};
 fn unsupported() -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        "routing-spike runs on macOS only so far",
+        "routing-spike runs on macOS and Windows only so far",
     )
 }
 
@@ -26,6 +29,7 @@ impl Tun {
         _stack_address: Ipv4Addr,
         _prefix_len: u8,
         _mtu: u16,
+        _wintun: Option<&Path>,
     ) -> io::Result<Self> {
         Err(unsupported())
     }
@@ -129,34 +133,47 @@ impl Routes {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct ResolverFiles;
+/// Only `off` until this OS has split DNS.
+#[derive(Debug, Clone, Copy, Default)]
+pub enum ResolverKind {
+    #[default]
+    Off,
+}
 
-impl ResolverFiles {
-    /// # Errors
-    ///
-    /// Always: not built for this OS yet.
-    pub fn write(_domains: &[String], _nameserver: Ipv4Addr) -> io::Result<Self> {
-        Err(unsupported())
-    }
+impl FromStr for ResolverKind {
+    type Err = String;
 
-    pub fn undo_line(&self) -> String {
-        String::new()
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "off" => Ok(Self::Off),
+            _ => Err(format!("unknown resolver {value:?}")),
+        }
     }
 }
 
 #[derive(Debug)]
-pub struct DynamicResolver;
+pub enum ScopedDns {}
 
-impl DynamicResolver {
+impl ScopedDns {
     /// # Errors
     ///
-    /// Always: not built for this OS yet.
-    pub fn set(_domains: &[String], _nameserver: Ipv4Addr) -> io::Result<Self> {
-        Err(unsupported())
+    /// Never: `off` sets nothing.
+    pub fn set(
+        _kind: ResolverKind,
+        _domains: &[String],
+        _nameserver: Ipv4Addr,
+    ) -> io::Result<Option<Self>> {
+        Ok(None)
     }
 
     pub fn undo_line(&self) -> String {
-        String::new()
+        match *self {}
     }
+}
+
+/// # Errors
+///
+/// Never: nothing was ever added on this OS.
+pub fn sweep_leftovers() -> io::Result<()> {
+    Ok(())
 }

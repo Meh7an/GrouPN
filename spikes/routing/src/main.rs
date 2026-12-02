@@ -19,25 +19,32 @@ mod udp;
 
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "macos")]
-use macos as os;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod unsupported;
+#[cfg(windows)]
+mod windows;
 use std::{
     collections::HashMap,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     num::NonZeroU32,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc::RecvTimeoutError,
     },
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail};
+#[cfg(target_os = "macos")]
+use macos as os;
 use shared::{DomainMatch, RoutingRule, RuleListKind, RuleLists};
 use tokio::sync::mpsc;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 use unsupported as os;
+#[cfg(windows)]
+use windows as os;
 
 use crate::{
     fakeip::FakePool,
@@ -54,6 +61,7 @@ use crate::{
 const OS_ADDRESS: Ipv4Addr = Ipv4Addr::new(198, 19, 0, 1);
 const STACK_ADDRESS: Ipv4Addr = Ipv4Addr::new(198, 19, 0, 2);
 const PREFIX_LEN: u8 = 30;
+const LINK_BROADCAST: Ipv4Addr = Ipv4Addr::new(198, 19, 0, 3);
 const FAKE_NETWORK: Ipv4Addr = Ipv4Addr::new(198, 18, 0, 0);
 const FAKE_PREFIX_LEN: u8 = 16;
 /// The two halves of the IPv4 space: together they outrank the default route without
@@ -64,8 +72,11 @@ const DEFAULT_HALVES: [(Ipv4Addr, u8); 2] = [
 ];
 const TCP_BUFFER: usize = 256 * 1024;
 const UDP_OUT_QUEUE: usize = 1024;
+/// How often the stop file and the time limit are checked.
+const STOP_POLL: Duration = Duration::from_millis(250);
 
 const USAGE: &str = "usage: sudo routing-spike --mode off|lan|internet|full [options]
+       (Windows: from an elevated prompt or as SYSTEM)
   --always VALUE        an *always* rule (domain with subdomains, IP or CIDR; =domain: exact)
   --never VALUE         a *never* rule, as --always
   --when-down wait|direct
@@ -76,45 +87,12 @@ const USAGE: &str = "usage: sudo routing-spike --mode off|lan|internet|full [opt
   --upstream-dns ADDR   the resolver for names the agent does not answer (default 1.1.1.1:53)
   --probe HOST:PORT     dialed through the transport while it is down (default 1.1.1.1:443)
   --mtu N               the TUN's MTU (default 1500)
-  --resolver files|dynamic-store|off
-                        how the *always* domains' queries reach the agent (default files)";
-
-/// How the *always* domains' queries are pointed at the agent.
-#[derive(Debug, Clone, Copy)]
-enum ResolverKind {
-    Files,
-    DynamicStore,
-    Off,
-}
-
-impl std::str::FromStr for ResolverKind {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "files" => Ok(Self::Files),
-            "dynamic-store" => Ok(Self::DynamicStore),
-            "off" => Ok(Self::Off),
-            _ => Err(format!("unknown resolver {value:?}")),
-        }
-    }
-}
-
-/// The scoped resolvers in place; removed on drop.
-#[derive(Debug)]
-enum ScopedDns {
-    Files(os::ResolverFiles),
-    DynamicStore(os::DynamicResolver),
-}
-
-impl ScopedDns {
-    fn undo_line(&self) -> String {
-        match self {
-            Self::Files(files) => files.undo_line(),
-            Self::DynamicStore(store) => store.undo_line(),
-        }
-    }
-}
+  --resolver KIND       how the *always* domains' queries reach the agent; macOS:
+                        files (default), dynamic-store or off; Windows: nrpt (default), with
+                        +ipconfig and +bare as options (nrpt+ipconfig+bare), or off
+  --wintun PATH         Windows: the wintun.dll to load
+  --stop-file PATH      stop and clean up once this file exists (removed at start)
+  --max-secs N          stop and clean up after N seconds; 0 for no limit (default 600)";
 
 #[derive(Debug)]
 struct Args {
@@ -127,7 +105,10 @@ struct Args {
     upstream_dns: SocketAddrV4,
     probe: Target,
     mtu: u16,
-    resolver: ResolverKind,
+    resolver: os::ResolverKind,
+    wintun: Option<PathBuf>,
+    stop_file: Option<PathBuf>,
+    max_secs: u64,
 }
 
 impl Args {
@@ -144,7 +125,10 @@ impl Args {
             upstream_dns: SocketAddrV4::new(Ipv4Addr::new(1, 1, 1, 1), 53),
             probe: Target::Address(SocketAddrV4::new(Ipv4Addr::new(1, 1, 1, 1), 443)),
             mtu: 1500,
-            resolver: ResolverKind::Files,
+            resolver: os::ResolverKind::default(),
+            wintun: None,
+            stop_file: None,
+            max_secs: 600,
         };
         while let Some(flag) = args.next() {
             let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
@@ -165,6 +149,9 @@ impl Args {
                 "--probe" => parsed.probe = parse_target(&value()?)?,
                 "--mtu" => parsed.mtu = value()?.parse()?,
                 "--resolver" => parsed.resolver = value()?.parse().map_err(anyhow::Error::msg)?,
+                "--wintun" => parsed.wintun = Some(value()?.into()),
+                "--stop-file" => parsed.stop_file = Some(value()?.into()),
+                "--max-secs" => parsed.max_secs = value()?.parse()?,
                 _ => bail!("unknown flag {flag:?}\n{USAGE}"),
             }
         }
@@ -197,12 +184,19 @@ fn parse_target(value: &str) -> anyhow::Result<Target> {
 }
 
 #[cfg_attr(
-    not(target_os = "macos"),
+    not(any(target_os = "macos", windows)),
     allow(clippy::default_constructed_unit_structs, clippy::drop_non_drop)
 )]
 fn main() -> anyhow::Result<()> {
     let args = Args::parse()?;
     logging::start();
+    if let Some(path) = &args.stop_file
+        && path.exists()
+    {
+        std::fs::remove_file(path)
+            .with_context(|| format!("removing the old stop file {}", path.display()))?;
+    }
+    os::sweep_leftovers().context("sweeping what an earlier run left")?;
     let matcher = Matcher::new(&args.rules);
     let physical = os::default_route().context("reading the default route")?;
     log!(
@@ -213,8 +207,14 @@ fn main() -> anyhow::Result<()> {
         physical.gateway
     );
 
-    let tun = os::Tun::open(OS_ADDRESS, STACK_ADDRESS, PREFIX_LEN, args.mtu)
-        .context("opening the TUN")?;
+    let tun = os::Tun::open(
+        OS_ADDRESS,
+        STACK_ADDRESS,
+        PREFIX_LEN,
+        args.mtu,
+        args.wintun.as_deref(),
+    )
+    .context("opening the TUN")?;
     log!(
         "tun {} {OS_ADDRESS} -> {STACK_ADDRESS}, mtu {}",
         tun.name(),
@@ -233,14 +233,17 @@ fn main() -> anyhow::Result<()> {
         routes.undo_line(),
         resolvers
             .as_ref()
-            .map(ScopedDns::undo_line)
+            .map(os::ScopedDns::undo_line)
             .unwrap_or_default(),
     ]
     .into_iter()
     .filter(|line| !line.is_empty())
-    .collect::<Vec<_>>()
-    .join("; ");
-    log!("undo after a crash: sudo sh -c '{undo}'");
+    .collect::<Vec<_>>();
+    if cfg!(windows) {
+        log!("undo after a crash (elevated cmd): {}", undo.join(" & "));
+    } else {
+        log!("undo after a crash: sudo sh -c '{}'", undo.join("; "));
+    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -263,6 +266,7 @@ fn main() -> anyhow::Result<()> {
         tunnel,
         outbound,
         dns_address: STACK_ADDRESS,
+        link_broadcast: LINK_BROADCAST,
         runtime: runtime.handle().clone(),
         udp_out: udp_tx,
         waker: tun.waker(),
@@ -288,14 +292,17 @@ fn main() -> anyhow::Result<()> {
                 &stop,
             )
         });
-        log!("running; press Enter to stop");
-        let mut line = String::new();
-        let read = std::io::stdin().read_line(&mut line);
+        let limit = (args.max_secs > 0).then(|| Duration::from_secs(args.max_secs));
+        log!(
+            "running; stops on Enter, the stop file or after {} s",
+            args.max_secs
+        );
+        let reason = wait_for_stop(args.stop_file.as_deref(), limit);
+        log!("stopping: {reason}");
         stop.store(true, Ordering::Release);
         waker.wake();
-        let stats = stack.join();
-        read.map(|_| stats)
-    })?;
+        stack.join()
+    });
     match stats {
         Ok(Ok(stats)) => log!("stopped: {stats:?}"),
         Ok(Err(error)) => log!("the stack stopped: {error}"),
@@ -308,6 +315,33 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Blocks until a line on stdin, `stop_file` appears, or `limit` passes, and says which. End of
+/// input is not a request: a detached run has no console.
+fn wait_for_stop(stop_file: Option<&Path>, limit: Option<Duration>) -> &'static str {
+    let (enter_tx, enter_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        if matches!(std::io::stdin().read_line(&mut line), Ok(read) if read > 0) {
+            // The receiver only goes away once the run is already stopping.
+            let _ = enter_tx.send(());
+        }
+    });
+    let deadline = limit.map(|limit| Instant::now() + limit);
+    loop {
+        match enter_rx.recv_timeout(STOP_POLL) {
+            Ok(()) => return "Enter",
+            Err(RecvTimeoutError::Disconnected) => std::thread::sleep(STOP_POLL),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if stop_file.is_some_and(Path::exists) {
+            return "the stop file";
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return "the time limit";
+        }
+    }
+}
+
 /// Routes and resolver files for the mode; what was added stays in `routes` either way, so a
 /// failure part way still cleans up.
 fn setup(
@@ -316,7 +350,7 @@ fn setup(
     tun: &os::Tun,
     physical: &os::DefaultRoute,
     routes: &mut os::Routes,
-) -> anyhow::Result<Option<ScopedDns>> {
+) -> anyhow::Result<Option<os::ScopedDns>> {
     routes.via_tun(FAKE_NETWORK, FAKE_PREFIX_LEN, tun.name())?;
     for (network, prefix_len) in matcher.networks(RuleListKind::Always) {
         routes.via_tun(network, prefix_len, tun.name())?;
@@ -342,15 +376,5 @@ fn setup(
     if domains.is_empty() {
         return Ok(None);
     }
-    Ok(match args.resolver {
-        ResolverKind::Files => Some(ScopedDns::Files(os::ResolverFiles::write(
-            &domains,
-            STACK_ADDRESS,
-        )?)),
-        ResolverKind::DynamicStore => Some(ScopedDns::DynamicStore(os::DynamicResolver::set(
-            &domains,
-            STACK_ADDRESS,
-        )?)),
-        ResolverKind::Off => None,
-    })
+    Ok(os::ScopedDns::set(args.resolver, &domains, STACK_ADDRESS)?)
 }

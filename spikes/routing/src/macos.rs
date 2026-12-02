@@ -52,6 +52,8 @@ impl std::fmt::Debug for Tun {
 }
 
 impl Tun {
+    /// `_wintun` is Windows' driver DLL; macOS has its utun built in.
+    ///
     /// # Errors
     ///
     /// Fails without root, or when macOS refuses the address or MTU.
@@ -60,6 +62,7 @@ impl Tun {
         stack_address: Ipv4Addr,
         prefix_len: u8,
         mtu: u16,
+        _wintun: Option<&Path>,
     ) -> io::Result<Self> {
         let device = DeviceBuilder::new()
             .ipv4(os_address, prefix_len, Some(stack_address))
@@ -316,6 +319,71 @@ fn route(action: &str, network: Ipv4Addr, prefix_len: u8, via: &Via) -> io::Resu
             String::from_utf8_lossy(&output.stderr).trim()
         )))
     }
+}
+
+/// How the *always* domains' queries are pointed at the agent.
+#[derive(Debug, Clone, Copy, Default)]
+pub enum ResolverKind {
+    #[default]
+    Files,
+    DynamicStore,
+    Off,
+}
+
+impl std::str::FromStr for ResolverKind {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "files" => Ok(Self::Files),
+            "dynamic-store" => Ok(Self::DynamicStore),
+            "off" => Ok(Self::Off),
+            _ => Err(format!("unknown resolver {value:?}")),
+        }
+    }
+}
+
+/// The scoped resolvers in place; removed on drop.
+#[derive(Debug)]
+pub enum ScopedDns {
+    Files(ResolverFiles),
+    DynamicStore(DynamicResolver),
+}
+
+impl ScopedDns {
+    /// # Errors
+    ///
+    /// When the resolver files or the dynamic store key cannot be written.
+    pub fn set(
+        kind: ResolverKind,
+        domains: &[String],
+        nameserver: Ipv4Addr,
+    ) -> io::Result<Option<Self>> {
+        Ok(match kind {
+            ResolverKind::Files => Some(Self::Files(ResolverFiles::write(domains, nameserver)?)),
+            ResolverKind::DynamicStore => Some(Self::DynamicStore(DynamicResolver::set(
+                domains, nameserver,
+            )?)),
+            ResolverKind::Off => None,
+        })
+    }
+
+    pub fn undo_line(&self) -> String {
+        match self {
+            Self::Files(files) => files.undo_line(),
+            Self::DynamicStore(store) => store.undo_line(),
+        }
+    }
+}
+
+/// Sweeps nothing: what a crash leaves on macOS (gateway routes, resolver files) is removed by
+/// the printed undo line.
+///
+/// # Errors
+///
+/// Never.
+pub fn sweep_leftovers() -> io::Result<()> {
+    Ok(())
 }
 
 /// `/etc/resolver/<domain>` files sending those domains' queries to the agent, removed on drop.

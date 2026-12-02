@@ -49,6 +49,8 @@ pub struct Router {
     pub outbound: Outbound,
     /// The stack's address on the TUN, where the agent's resolver answers.
     pub dns_address: Ipv4Addr,
+    /// The TUN subnet's own broadcast address.
+    pub link_broadcast: Ipv4Addr,
     pub runtime: tokio::runtime::Handle,
     pub udp_out: mpsc::Sender<Vec<u8>>,
     pub waker: Arc<dyn Wake>,
@@ -79,8 +81,10 @@ impl Dispatch for Dispatcher {
         };
         let router = &self.0;
         let destination = datagram.destination;
-        // macOS sends mDNS and other link-local multicast out of every interface, the TUN too.
-        if destination.ip().is_multicast() || destination.ip().is_broadcast() {
+        // macOS sends mDNS and other link-local multicast out of every interface, the TUN too;
+        // Windows sends NetBIOS to the TUN subnet's broadcast address.
+        let ip = *destination.ip();
+        if ip.is_multicast() || ip.is_broadcast() || ip == router.link_broadcast {
             return;
         }
         let to_resolver = destination.port() == DNS_PORT
