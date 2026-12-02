@@ -112,6 +112,11 @@ pub struct CdnSettings {
 /// The CDN origin port: one of Cloudflare's HTTPS ports other than 443, which REALITY holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u16", into = "u16")]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Integer)
+)]
 pub struct CdnPort(u16);
 
 impl CdnPort {
@@ -154,6 +159,11 @@ impl From<CdnPort> for u16 {
 ///
 /// It starts with `/` and holds only visible ASCII without `?`, `#`, `%`, `"` or `\`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub struct CdnPath(String);
 
 impl CdnPath {

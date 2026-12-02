@@ -11,6 +11,7 @@ out/
 *.db
 *.sqlite
 *.sqlite3
+.diesel_lock
 
 # Client bundles and the configs inside them
 bundles/

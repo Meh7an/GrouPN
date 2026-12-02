@@ -1,0 +1,470 @@
+//! The repository against a temporary database. Every key and ID is fake: one byte repeated.
+
+use std::num::NonZeroU16;
+
+use diesel::{
+    ExpressionMethods, QueryDsl, RunQueryDsl,
+    result::{DatabaseErrorKind, Error},
+    sql_query,
+    sqlite::SqliteConnection,
+};
+use server::db::{
+    DbError,
+    models::ChallengeRow,
+    open,
+    repo::{self, AnnouncedService, PeerKeys},
+    schema::peers,
+};
+use shared::{
+    AdminAction, AdminKeyAlgorithm, AdminKeyRef, AuditEntry, AuditOutcome, CdnKeys, CdnPort,
+    CdnSettings, DeviceKind, Host, HostNumber, KeyFingerprint, Peer, PeerName, Protocol,
+    Reachability, ServerSettings, ServerState, ServiceSpec, Timestamp, VlessUuid, WgPrivateKey,
+    WgPublicKey,
+    api::{ApiError, Nonce},
+};
+use tempfile::TempDir;
+
+const STATE_FIXTURE: &str = include_str!("../../shared/tests/fixtures/state.fake.json");
+const FAKE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----\nZmFrZS1rZXk=\n-----END PRIVATE KEY-----\n";
+const FAKE_CERT_PEM: &str =
+    "-----BEGIN CERTIFICATE-----\nZmFrZS1jZXJ0\n-----END CERTIFICATE-----\n";
+
+fn open_temp() -> (TempDir, SqliteConnection) {
+    let dir = TempDir::new().unwrap();
+    let conn = open(&dir.path().join("groupn.db")).unwrap();
+    (dir, conn)
+}
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_unix_seconds(1_764_600_000 + seconds)
+}
+
+fn host(number: u8) -> HostNumber {
+    HostNumber::new(number).unwrap()
+}
+
+fn name(text: &str) -> PeerName {
+    text.parse().unwrap()
+}
+
+fn peer(peer_name: &str, kind: DeviceKind, number: u8, subnets: &[&str]) -> Peer {
+    let subnets = subnets
+        .iter()
+        .map(|subnet| subnet.parse().unwrap())
+        .collect();
+    Peer::new(name(peer_name), kind, host(number), subnets).unwrap()
+}
+
+fn keys(seed: u8) -> PeerKeys {
+    PeerKeys {
+        vless_uuid: VlessUuid::from_bytes([seed; 16]),
+        wg_private_key: Some(WgPrivateKey::from_bytes([seed; 32])),
+        wg_public_key: WgPublicKey::from_bytes([seed.wrapping_add(0x80); 32]),
+    }
+}
+
+fn is_unique_violation(result: Result<(), DbError>) -> bool {
+    matches!(
+        result,
+        Err(DbError::Query(Error::DatabaseError(
+            DatabaseErrorKind::UniqueViolation,
+            _
+        )))
+    )
+}
+
+fn signer(seed: u8) -> AdminKeyRef {
+    AdminKeyRef {
+        fingerprint: KeyFingerprint::from_digest([seed; 32]),
+        algorithm: AdminKeyAlgorithm::SkEd25519,
+        comment: "admin@laptop-02".to_owned(),
+    }
+}
+
+#[test]
+fn test_fake_state_json_when_stored_reads_back_the_same_keys() {
+    let state = ServerState::from_json(STATE_FIXTURE).unwrap();
+    let (_dir, mut conn) = open_temp();
+
+    repo::save_server_keys(&mut conn, &state.server).unwrap();
+    for (index, client) in state.clients().iter().enumerate() {
+        let number = u8::try_from(index).unwrap() + 2;
+        let device = Peer::new(
+            client.name.clone(),
+            DeviceKind::Node,
+            host(number),
+            Vec::new(),
+        );
+        let client_keys = PeerKeys {
+            vless_uuid: client.vless_uuid.clone(),
+            wg_private_key: Some(client.wg_private_key.clone()),
+            wg_public_key: client.wg_public_key,
+        };
+        repo::insert_peer(&mut conn, &device.unwrap(), &client_keys, at(0)).unwrap();
+    }
+
+    assert_eq!(
+        repo::load_server_keys(&mut conn).unwrap(),
+        Some(state.server.clone())
+    );
+    let stored = repo::active_peers(&mut conn).unwrap();
+    assert_eq!(stored.len(), state.clients().len());
+    for (stored, client) in stored.iter().zip(state.clients()) {
+        assert_eq!(stored.peer.name(), &client.name);
+        assert_eq!(stored.keys.vless_uuid, client.vless_uuid);
+        assert_eq!(
+            stored.keys.wg_private_key.as_ref(),
+            Some(&client.wg_private_key)
+        );
+        assert_eq!(stored.keys.wg_public_key, client.wg_public_key);
+    }
+}
+
+#[test]
+fn test_server_keys_when_saved_again_replace_the_row_and_cdn_keys() {
+    let mut server = ServerState::from_json(STATE_FIXTURE).unwrap().server;
+    let (_dir, mut conn) = open_temp();
+    assert_eq!(repo::load_server_keys(&mut conn).unwrap(), None);
+
+    server.cdn = Some(CdnKeys {
+        domain: "cdn.example.com".parse().unwrap(),
+        private_key: FAKE_KEY_PEM.parse().unwrap(),
+        certificate: FAKE_CERT_PEM.parse().unwrap(),
+        path: "/fedcba9876543210".parse().unwrap(),
+    });
+    repo::save_server_keys(&mut conn, &server).unwrap();
+    assert_eq!(
+        repo::load_server_keys(&mut conn).unwrap(),
+        Some(server.clone())
+    );
+
+    server.cdn = None;
+    repo::save_server_keys(&mut conn, &server).unwrap();
+    assert_eq!(repo::load_server_keys(&mut conn).unwrap(), Some(server));
+}
+
+#[test]
+fn test_secret_columns_hold_raw_bytes() {
+    let (_dir, mut conn) = open_temp();
+    repo::insert_peer(
+        &mut conn,
+        &peer("desk-01", DeviceKind::Node, 2, &[]),
+        &keys(0x11),
+        at(0),
+    )
+    .unwrap();
+    let stored: (Option<Vec<u8>>, Vec<u8>) = peers::table
+        .select((peers::wg_private_key, peers::vless_uuid))
+        .first(&mut conn)
+        .unwrap();
+    assert_eq!(stored, (Some(vec![0x11; 32]), vec![0x11; 16]));
+}
+
+#[test]
+fn test_settings_round_trip_with_and_without_cdn() {
+    let (_dir, mut conn) = open_temp();
+    assert_eq!(repo::load_settings(&mut conn).unwrap(), None);
+
+    let mut settings = ServerSettings {
+        server_address: "203.0.113.7".parse().unwrap(),
+        reality_sni: "www.microsoft.com".parse().unwrap(),
+        node_mtu: 60000,
+        app_mtu: 9000,
+        cdn: Some(CdnSettings {
+            domain: "cdn.example.com".parse().unwrap(),
+            origin_port: CdnPort::new(8443).unwrap(),
+            edge: Some("104.16.0.1".parse::<Host>().unwrap()),
+        }),
+    };
+    repo::save_settings(&mut conn, &settings).unwrap();
+    assert_eq!(
+        repo::load_settings(&mut conn).unwrap(),
+        Some(settings.clone())
+    );
+
+    settings.cdn = None;
+    repo::save_settings(&mut conn, &settings).unwrap();
+    assert_eq!(repo::load_settings(&mut conn).unwrap(), Some(settings));
+}
+
+#[test]
+fn test_peer_subnets_keep_their_order() {
+    let (_dir, mut conn) = open_temp();
+    let node = peer(
+        "desk-01",
+        DeviceKind::Node,
+        2,
+        &["192.168.20.0/24", "10.10.0.0/16", "192.168.1.0/24"],
+    );
+    repo::insert_peer(&mut conn, &node, &keys(0x11), at(0)).unwrap();
+    let phone = peer("phone-03", DeviceKind::App, 3, &[]);
+    repo::insert_peer(&mut conn, &phone, &keys(0x22), at(1)).unwrap();
+
+    let stored = repo::active_peers(&mut conn).unwrap();
+    let peers: Vec<&Peer> = stored.iter().map(|stored| &stored.peer).collect();
+    assert_eq!(peers, [&node, &phone]);
+    let found = repo::find_active_peer(&mut conn, &name("desk-01")).unwrap();
+    assert_eq!(found.map(|stored| stored.peer), Some(node));
+}
+
+#[test]
+fn test_peer_with_an_active_name_host_or_subnet_is_refused() {
+    let (_dir, mut conn) = open_temp();
+    let node = peer("desk-01", DeviceKind::Node, 2, &["192.168.20.0/24"]);
+    repo::insert_peer(&mut conn, &node, &keys(0x11), at(0)).unwrap();
+
+    let same_name = peer("desk-01", DeviceKind::Node, 3, &[]);
+    let same_host = peer("desk-02", DeviceKind::Node, 2, &[]);
+    let same_subnet = peer("desk-03", DeviceKind::Node, 4, &["192.168.20.0/24"]);
+    for (index, refused) in [same_name, same_host, same_subnet].iter().enumerate() {
+        let seed = 0x20 + u8::try_from(index).unwrap();
+        let result = repo::insert_peer(&mut conn, refused, &keys(seed), at(1));
+        assert!(
+            is_unique_violation(result),
+            "{} was accepted",
+            refused.name()
+        );
+    }
+    assert_eq!(repo::active_peers(&mut conn).unwrap().len(), 1);
+}
+
+#[test]
+fn test_peer_when_revoked_wipes_its_key_and_frees_its_name_host_and_subnets() {
+    let (_dir, mut conn) = open_temp();
+    let node = peer("desk-01", DeviceKind::Node, 2, &["192.168.20.0/24"]);
+    repo::insert_peer(&mut conn, &node, &keys(0x11), at(0)).unwrap();
+    let http = AnnouncedService {
+        spec: ServiceSpec {
+            name: "Web".parse().unwrap(),
+            protocol: Protocol::Tcp,
+            port: NonZeroU16::new(80).unwrap(),
+        },
+        description: None,
+    };
+    repo::replace_services(&mut conn, &name("desk-01"), &[http], at(1)).unwrap();
+
+    assert!(repo::revoke_peer(&mut conn, &name("desk-01"), at(2)).unwrap());
+    assert!(!repo::revoke_peer(&mut conn, &name("desk-01"), at(3)).unwrap());
+    assert!(repo::active_peers(&mut conn).unwrap().is_empty());
+    assert!(repo::services(&mut conn).unwrap().is_empty());
+    let revoked: (Option<Vec<u8>>, Option<Timestamp>) = peers::table
+        .select((peers::wg_private_key, peers::revoked_at))
+        .first(&mut conn)
+        .unwrap();
+    assert_eq!(revoked, (None, Some(at(2))));
+
+    repo::insert_peer(&mut conn, &node, &keys(0x33), at(4)).unwrap();
+    let stored = repo::active_peers(&mut conn).unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].keys, keys(0x33));
+}
+
+#[test]
+fn test_peer_readdress_moves_only_to_a_free_host() {
+    let (_dir, mut conn) = open_temp();
+    let desk = peer("desk-01", DeviceKind::Node, 2, &[]);
+    repo::insert_peer(&mut conn, &desk, &keys(0x11), at(0)).unwrap();
+    let phone = peer("phone-03", DeviceKind::App, 3, &[]);
+    repo::insert_peer(&mut conn, &phone, &keys(0x22), at(0)).unwrap();
+
+    assert!(repo::readdress_peer(&mut conn, &name("desk-01"), host(40)).unwrap());
+    let taken = repo::readdress_peer(&mut conn, &name("desk-01"), host(3));
+    assert!(is_unique_violation(taken.map(drop)));
+    assert!(!repo::readdress_peer(&mut conn, &name("laptop-02"), host(41)).unwrap());
+
+    let found = repo::find_active_peer(&mut conn, &name("desk-01")).unwrap();
+    assert_eq!(found.map(|stored| stored.peer.host()), Some(host(40)));
+}
+
+#[test]
+fn test_services_replace_and_record_probes() {
+    let (_dir, mut conn) = open_temp();
+    let desk = peer("desk-01", DeviceKind::Node, 2, &[]);
+    repo::insert_peer(&mut conn, &desk, &keys(0x11), at(0)).unwrap();
+    let share = AnnouncedService {
+        spec: ServiceSpec {
+            name: "File share".parse().unwrap(),
+            protocol: Protocol::Tcp,
+            port: NonZeroU16::new(445).unwrap(),
+        },
+        description: Some("Photos and backups".to_owned()),
+    };
+    let game = AnnouncedService {
+        spec: ServiceSpec {
+            name: "Game server".parse().unwrap(),
+            protocol: Protocol::Udp,
+            port: NonZeroU16::new(27015).unwrap(),
+        },
+        description: None,
+    };
+    let desk_name = name("desk-01");
+    let announced = [share.clone(), game.clone()];
+    assert!(repo::replace_services(&mut conn, &desk_name, &announced, at(1)).unwrap());
+    assert!(!repo::replace_services(&mut conn, &name("laptop-02"), &announced, at(1)).unwrap());
+
+    let probed = Reachability::Reachable { checked_at: at(2) };
+    let port = share.spec.port;
+    assert!(repo::set_reachability(&mut conn, &desk_name, Protocol::Tcp, port, probed).unwrap());
+    let unknown = NonZeroU16::new(8080).unwrap();
+    assert!(
+        !repo::set_reachability(&mut conn, &desk_name, Protocol::Tcp, unknown, probed).unwrap()
+    );
+
+    let stored = repo::services(&mut conn).unwrap();
+    let found: Vec<_> = stored
+        .iter()
+        .map(|stored| (&stored.peer, &stored.service, stored.reachability))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (&desk_name, &share, probed),
+            (&desk_name, &game, Reachability::NotChecked),
+        ]
+    );
+
+    assert!(repo::replace_services(&mut conn, &desk_name, std::slice::from_ref(&game), at(3)).unwrap());
+    let stored = repo::services(&mut conn).unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].service, game);
+    assert_eq!(stored[0].announced_at, at(3));
+}
+
+#[test]
+fn test_services_sharing_a_protocol_and_port_are_refused() {
+    let (_dir, mut conn) = open_temp();
+    let desk = peer("desk-01", DeviceKind::Node, 2, &[]);
+    repo::insert_peer(&mut conn, &desk, &keys(0x11), at(0)).unwrap();
+    let web = |label: &str| AnnouncedService {
+        spec: ServiceSpec {
+            name: label.parse().unwrap(),
+            protocol: Protocol::Tcp,
+            port: NonZeroU16::new(80).unwrap(),
+        },
+        description: None,
+    };
+    let result = repo::replace_services(&mut conn, &name("desk-01"), &[web("A"), web("B")], at(1));
+    assert!(is_unique_violation(result.map(drop)));
+    assert!(repo::services(&mut conn).unwrap().is_empty());
+}
+
+#[test]
+fn test_admin_keys_insert_find_and_remove() {
+    let (_dir, mut conn) = open_temp();
+    let key = signer(0x44);
+    repo::insert_admin_key(
+        &mut conn,
+        &key,
+        "sk-ssh-ed25519@openssh.com AAAAfake",
+        at(0),
+    )
+    .unwrap();
+    let twice = repo::insert_admin_key(
+        &mut conn,
+        &key,
+        "sk-ssh-ed25519@openssh.com AAAAfake",
+        at(1),
+    );
+    assert!(is_unique_violation(twice));
+
+    let found = repo::find_admin_key(&mut conn, key.fingerprint)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.key, key);
+    assert_eq!(found.added_at, at(0));
+    assert_eq!(repo::admin_keys(&mut conn).unwrap(), [found]);
+
+    assert!(repo::remove_admin_key(&mut conn, key.fingerprint).unwrap());
+    assert!(!repo::remove_admin_key(&mut conn, key.fingerprint).unwrap());
+    assert_eq!(
+        repo::find_admin_key(&mut conn, key.fingerprint).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn test_challenge_is_spent_once_and_pruned_after_it_expires() {
+    let (_dir, mut conn) = open_temp();
+    let challenge = |seed: u8, issued: i64| ChallengeRow {
+        nonce: Nonce::from_bytes([seed; 32]),
+        caller: host(12),
+        message: format!("GrouPN admin challenge v1\nnonce: fake-{seed}\n"),
+        issued_at: at(issued),
+        expires_at: at(issued + 60),
+        spent_at: None,
+    };
+    let first = challenge(0x55, 0);
+    repo::issue_challenge(&mut conn, &first).unwrap();
+
+    assert!(repo::spend_challenge(&mut conn, first.nonce, at(5)).unwrap());
+    assert!(!repo::spend_challenge(&mut conn, first.nonce, at(6)).unwrap());
+    let found = repo::find_challenge(&mut conn, first.nonce)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.message, first.message);
+    assert_eq!(found.spent_at, Some(at(5)));
+
+    repo::issue_challenge(&mut conn, &challenge(0x66, 59)).unwrap();
+    assert!(
+        repo::find_challenge(&mut conn, first.nonce)
+            .unwrap()
+            .is_some()
+    );
+    repo::issue_challenge(&mut conn, &challenge(0x77, 60)).unwrap();
+    assert!(
+        repo::find_challenge(&mut conn, first.nonce)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn test_audit_log_reads_newest_first_and_refuses_changes() {
+    let (_dir, mut conn) = open_temp();
+    let unlocked = AuditEntry {
+        at: at(0),
+        action: AdminAction::Unlock,
+        signer: Some(signer(0x44)),
+        outcome: AuditOutcome::Done,
+    };
+    let refused = AuditEntry {
+        at: at(1),
+        action: AdminAction::RevokePeer {
+            name: name("laptop-02"),
+        },
+        signer: None,
+        outcome: AuditOutcome::Refused {
+            reason: ApiError::PeerNotFound {
+                name: name("laptop-02"),
+            },
+        },
+    };
+    repo::append_audit(&mut conn, Some(host(12)), &unlocked).unwrap();
+    repo::append_audit(&mut conn, None, &refused).unwrap();
+
+    let log = repo::audit_log(&mut conn, 10).unwrap();
+    let lines: Vec<_> = log.iter().map(|line| (line.caller, &line.entry)).collect();
+    assert_eq!(lines, [(None, &refused), (Some(host(12)), &unlocked)]);
+    assert_eq!(repo::audit_log(&mut conn, 1).unwrap().len(), 1);
+
+    let update = sql_query("UPDATE audit_log SET outcome = 'done'").execute(&mut conn);
+    let delete = sql_query("DELETE FROM audit_log").execute(&mut conn);
+    for result in [update, delete] {
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("append-only"), "{message}");
+    }
+    assert_eq!(repo::audit_log(&mut conn, 10).unwrap().len(), 2);
+}
+
+#[test]
+fn test_peer_kind_column_reads_back_as_written() {
+    let (_dir, mut conn) = open_temp();
+    let phone = peer("phone-03", DeviceKind::App, 3, &[]);
+    repo::insert_peer(&mut conn, &phone, &keys(0x22), at(0)).unwrap();
+    let kind: String = peers::table
+        .select(peers::kind)
+        .filter(peers::host.eq(3))
+        .first(&mut conn)
+        .unwrap();
+    assert_eq!(kind, "app");
+}

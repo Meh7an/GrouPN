@@ -59,6 +59,36 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+  # The server's schema.rs must be what diesel_cli generates from the migrations:
+  # --locked-schema fails instead of rewriting it, and redo runs every down.sql and up.sql.
+  schema:
+    name: Diesel schema (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DIESEL_CLI_VERSION: 2.4.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install diesel_cli
+        run: >-
+          cargo install diesel_cli --version "$DIESEL_CLI_VERSION" --locked
+          --no-default-features --features sqlite-bundled
+
+      - name: Check schema.rs against the migrations
+        working-directory: server
+        run: |
+          database="$RUNNER_TEMP/schema-check.db"
+          diesel migration run --locked-schema --database-url "$database"
+          diesel migration redo --all --locked-schema --database-url "$database"
+
   # The Windows app, its view models and their tests, and the contract library that Grpc.Tools
   # compiles at build time. apps/windows/global.json pins the SDK band (10.0.4xx), which the
   # runner image has.

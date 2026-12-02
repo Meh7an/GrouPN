@@ -17,6 +17,11 @@ const MAX_SERVICE_NAME_CHARS: usize = 64;
 /// A service's transport protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum Protocol {
     Tcp,
     Udp,
@@ -25,6 +30,11 @@ pub enum Protocol {
 /// A service's display name, such as "File share": 1 to 64 characters, no control characters,
 /// no space at either end.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub struct ServiceName(String);
 
 impl ServiceName {

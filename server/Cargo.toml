@@ -1,0 +1,15 @@
+[package]
+name = "server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+diesel = { version = "2.4.0", features = ["sqlite", "returning_clauses_for_sqlite_3_35"] }
+diesel_migrations = { version = "2.4.0", features = ["sqlite"] }
+libsqlite3-sys = { version = "0.40.0", features = ["bundled"] }
+shared = { version = "0.1.0", path = "../shared", features = ["diesel"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -19,6 +19,11 @@ use crate::{
 /// each one is written to the audit log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum AdminAction {
     /// Proves an admin key and changes nothing; audited like any action.
     Unlock,
@@ -56,6 +61,11 @@ pub enum AdminOutcome {
 
 /// The kind of SSH key that signs admin actions, by its SSH algorithm name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum AdminKeyAlgorithm {
     #[serde(rename = "ssh-ed25519")]
     Ed25519,
@@ -66,6 +76,11 @@ pub enum AdminKeyAlgorithm {
 
 /// An SSH key's SHA256 fingerprint, as `ssh-keygen -l` prints it: `SHA256:` and 43 characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Binary)
+)]
 pub struct KeyFingerprint([u8; 32]);
 
 impl KeyFingerprint {

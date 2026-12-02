@@ -1,0 +1,138 @@
+use std::net::Ipv4Addr;
+
+use diesel::{OptionalExtension, QueryDsl, RunQueryDsl, SelectableHelper, SqliteConnection};
+use shared::{CdnKeys, CdnSettings, ServerKeys, ServerSettings};
+
+use super::corrupt;
+use crate::db::{
+    DbError,
+    models::{NewServerSecrets, NewSettings, SINGLE_ROW_ID, ServerSecretsRow, SettingsRow},
+    schema::{server_secrets, settings},
+};
+
+/// Stores the server's keys, replacing any stored before.
+///
+/// # Errors
+/// [`DbError::Query`].
+pub fn save_server_keys(conn: &mut SqliteConnection, keys: &ServerKeys) -> Result<(), DbError> {
+    let cdn = keys.cdn.as_ref();
+    let row = NewServerSecrets {
+        id: SINGLE_ROW_ID,
+        reality_private_key: &keys.reality_private_key,
+        reality_public_key: &keys.reality_public_key,
+        short_id: &keys.short_id,
+        wg_private_key: &keys.wg_private_key,
+        wg_public_key: &keys.wg_public_key,
+        cdn_domain: cdn.map(|cdn| &cdn.domain),
+        cdn_private_key: cdn.map(|cdn| &cdn.private_key),
+        cdn_certificate: cdn.map(|cdn| &cdn.certificate),
+        cdn_path: cdn.map(|cdn| &cdn.path),
+    };
+    diesel::replace_into(server_secrets::table)
+        .values(&row)
+        .execute(conn)?;
+    Ok(())
+}
+
+/// Returns the server's keys, or `None` before they are stored.
+///
+/// # Errors
+/// [`DbError::Query`], or [`DbError::Corrupt`] for a partial set of CDN keys.
+pub fn load_server_keys(conn: &mut SqliteConnection) -> Result<Option<ServerKeys>, DbError> {
+    server_secrets::table
+        .select(ServerSecretsRow::as_select())
+        .first(conn)
+        .optional()?
+        .map(server_keys_from_row)
+        .transpose()
+}
+
+fn server_keys_from_row(row: ServerSecretsRow) -> Result<ServerKeys, DbError> {
+    let cdn = match (
+        row.cdn_domain,
+        row.cdn_private_key,
+        row.cdn_certificate,
+        row.cdn_path,
+    ) {
+        (Some(domain), Some(private_key), Some(certificate), Some(path)) => Some(CdnKeys {
+            domain,
+            private_key,
+            certificate,
+            path,
+        }),
+        (None, None, None, None) => None,
+        _ => return Err(corrupt("server_secrets", "cdn_domain")),
+    };
+    Ok(ServerKeys {
+        reality_private_key: row.reality_private_key,
+        reality_public_key: row.reality_public_key,
+        short_id: row.short_id,
+        wg_private_key: row.wg_private_key,
+        wg_public_key: row.wg_public_key,
+        cdn,
+    })
+}
+
+/// Stores the server-wide settings, replacing any stored before.
+///
+/// # Errors
+/// [`DbError::Query`].
+pub fn save_settings(
+    conn: &mut SqliteConnection,
+    server_settings: &ServerSettings,
+) -> Result<(), DbError> {
+    let cdn = server_settings.cdn.as_ref();
+    let row = NewSettings {
+        id: SINGLE_ROW_ID,
+        server_address: server_settings.server_address.to_string(),
+        reality_sni: &server_settings.reality_sni,
+        node_mtu: i32::from(server_settings.node_mtu),
+        app_mtu: i32::from(server_settings.app_mtu),
+        cdn_domain: cdn.map(|cdn| &cdn.domain),
+        cdn_origin_port: cdn.map(|cdn| cdn.origin_port),
+        cdn_edge: cdn.and_then(|cdn| cdn.edge.as_ref()),
+    };
+    diesel::replace_into(settings::table)
+        .values(&row)
+        .execute(conn)?;
+    Ok(())
+}
+
+/// Returns the server-wide settings, or `None` before they are stored.
+///
+/// # Errors
+/// [`DbError::Query`], or [`DbError::Corrupt`] for a value outside its type.
+pub fn load_settings(conn: &mut SqliteConnection) -> Result<Option<ServerSettings>, DbError> {
+    settings::table
+        .select(SettingsRow::as_select())
+        .first(conn)
+        .optional()?
+        .map(settings_from_row)
+        .transpose()
+}
+
+fn settings_from_row(row: SettingsRow) -> Result<ServerSettings, DbError> {
+    const TABLE: &str = "settings";
+    let server_address: Ipv4Addr = row
+        .server_address
+        .parse()
+        .map_err(|_| corrupt(TABLE, "server_address"))?;
+    let node_mtu = u16::try_from(row.node_mtu).map_err(|_| corrupt(TABLE, "node_mtu"))?;
+    let app_mtu = u16::try_from(row.app_mtu).map_err(|_| corrupt(TABLE, "app_mtu"))?;
+    let cdn = match (row.cdn_domain, row.cdn_origin_port, row.cdn_edge) {
+        (Some(domain), Some(origin_port), edge) => Some(CdnSettings {
+            domain,
+            origin_port,
+            edge,
+        }),
+        (None, None, None) => None,
+        _ => return Err(corrupt(TABLE, "cdn_domain")),
+    };
+    Ok(ServerSettings {
+        server_address,
+        reality_sni: row.reality_sni,
+        node_mtu,
+        app_mtu,
+        cdn,
+    })
+}

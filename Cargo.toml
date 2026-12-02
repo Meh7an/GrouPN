@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "contract",
     "fake-agent",
+    "server",
     "shared",
     "spikes/ipc",
     "spikes/routing",

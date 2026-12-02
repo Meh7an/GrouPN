@@ -10,6 +10,8 @@
 //! Secret values (private keys, the short_id, VLESS UUIDs, the CDN's TLS key) have their own
 //! types: `Debug` and `Display` print [`REDACTED`], memory is wiped on drop, and only their
 //! `expose_*` methods give the value.
+//!
+//! With the `diesel` feature, these types also map to the server's SQLite columns.
 
 mod admin;
 pub mod api;
@@ -23,6 +25,8 @@ mod profile;
 mod rules;
 mod secret;
 mod service;
+#[cfg(feature = "diesel")]
+mod sql;
 mod state_json;
 mod status;
 mod time;

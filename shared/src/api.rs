@@ -86,6 +86,11 @@ pub struct AuditLog {
 
 /// A challenge's nonce: 32 random bytes as 64 lowercase hex digits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Binary)
+)]
 pub struct Nonce([u8; 32]);
 
 impl Nonce {
@@ -159,6 +164,11 @@ pub struct ErrorBody {
 /// Why the server refused a request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(tag = "code", rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum ApiError {
     /// The source address is not a peer's own overlay address (decision 5).
     #[error("the caller is not a peer on the overlay")]

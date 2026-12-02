@@ -19,6 +19,11 @@ const MAX_DOMAIN_LEN: usize = 253;
 /// The host part of an overlay address `10.66.0.<n>`, from 2 to 254. `.1` is the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Integer)
+)]
 pub struct HostNumber(u8);
 
 impl HostNumber {
@@ -85,6 +90,11 @@ impl fmt::Display for HostNumber {
 
 /// An IPv4 network in canonical form, with the host bits clear, as in `192.168.10.0/24`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub struct Ipv4Network(Ipv4Net);
 
 impl Ipv4Network {
@@ -184,6 +194,11 @@ serde_via_text!(Ipv4Network, to_string);
 /// Parsing lowercases the name and drops one final dot. Unicode names must be given in their
 /// `xn--` form.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub struct DomainName(String);
 
 impl DomainName {
@@ -238,6 +253,11 @@ serde_via_text!(DomainName, as_str);
 
 /// A host to dial: an IPv4 address or a domain name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum Host {
     Ip(Ipv4Addr),
     Domain(DomainName),

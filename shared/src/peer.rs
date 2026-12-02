@@ -21,6 +21,11 @@ pub const ONLINE_WINDOW_SECONDS: i64 = 180;
 /// device's bundle folder, its VLESS user and its peer in the server's `wg0.conf`, so
 /// uppercase is refused rather than lowercased.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub struct PeerName(String);
 
 impl PeerName {
@@ -55,6 +60,11 @@ serde_via_text!(PeerName, as_str);
 /// What kind of device a peer is (gen.py's `mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum DeviceKind {
     /// Native WireGuard plus wgframe plus sing-box. Fully reachable, and it can publish real
     /// subnets into the overlay.

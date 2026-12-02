@@ -18,6 +18,11 @@ macro_rules! private_key {
     ($(#[$doc:meta])* $name:ident, $kind:ident, $decode:path, $encode:path) => {
         $(#[$doc])*
         #[derive(Debug, Clone, PartialEq, Eq)]
+        #[cfg_attr(
+            feature = "diesel",
+            derive(diesel::AsExpression, diesel::FromSqlRow),
+            diesel(sql_type = diesel::sql_types::Binary)
+        )]
         pub struct $name(Secret<[u8; 32]>);
 
         impl $name {
@@ -57,6 +62,11 @@ macro_rules! public_key {
     ($(#[$doc:meta])* $name:ident, $kind:ident, $decode:path, $encode:path) => {
         $(#[$doc])*
         #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        #[cfg_attr(
+            feature = "diesel",
+            derive(diesel::AsExpression, diesel::FromSqlRow),
+            diesel(sql_type = diesel::sql_types::Binary)
+        )]
         pub struct $name([u8; 32]);
 
         impl $name {
@@ -139,12 +149,22 @@ public_key!(
 /// The REALITY short_id the server accepts: 8 bytes as 16 lowercase hex digits, as
 /// `sing-box generate rand --hex 8` prints it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Binary)
+)]
 pub struct ShortId(Secret<[u8; 8]>);
 
 impl ShortId {
     /// Wraps raw short_id bytes.
     pub fn from_bytes(bytes: [u8; 8]) -> Self {
         Self(Secret::new(bytes))
+    }
+
+    /// Returns the raw short_id bytes.
+    pub fn expose_bytes(&self) -> &[u8; 8] {
+        self.0.expose()
     }
 
     /// Returns the short_id in hex, for writing configs. The text is wiped when dropped.
@@ -169,6 +189,11 @@ serde_via_text!(ShortId, expose_text);
 /// A device's VLESS user ID: a lowercase hyphenated UUID, as `sing-box generate uuid` prints
 /// it. It is the device's credential at the server's VLESS inbounds.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Binary)
+)]
 pub struct VlessUuid(Secret<[u8; 16]>);
 
 impl VlessUuid {
@@ -204,6 +229,11 @@ serde_via_text!(VlessUuid, expose_text);
 /// The CDN inbound's TLS private key, as one PEM block that ends with a newline (gen.py stores
 /// the key part of `sing-box generate tls-keypair` that way).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub struct TlsPrivateKeyPem(Secret<String>);
 
 impl TlsPrivateKeyPem {
@@ -230,6 +260,11 @@ serde_via_text!(TlsPrivateKeyPem, expose_text);
 
 /// The CDN inbound's self-signed certificate, as one PEM block that ends with a newline.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub struct CertificatePem(String);
 
 impl CertificatePem {

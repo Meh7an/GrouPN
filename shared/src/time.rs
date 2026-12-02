@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 /// it for the viewer ("2 h ago").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::BigInt)
+)]
 pub struct Timestamp(i64);
 
 impl Timestamp {
