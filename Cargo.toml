@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "agent",
     "contract",
     "core",
     "fake-agent",

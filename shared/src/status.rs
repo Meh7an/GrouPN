@@ -114,7 +114,7 @@ pub enum PortHealth {
     },
 }
 
-/// The state of a child process the agent supervises.
+/// The state of a part the agent supervises: one of its own tasks or a child process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ProcessHealth {
@@ -126,6 +126,42 @@ pub enum ProcessHealth {
         restarts_24h: u32,
     },
     Stopped,
+}
+
+/// One part the agent supervises and its state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessEntry {
+    /// The part's name, as in `transport` or `wireguard-go`.
+    pub name: String,
+    pub health: ProcessHealth,
+}
+
+/// Why the exit route's latest attempt failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExitFailure {
+    /// The server or the network refused the connection.
+    Refused,
+    /// Nothing answered in time.
+    Timeout,
+    /// The TLS or REALITY handshake failed.
+    Tls,
+    /// The server took the handshake but refused this device's VLESS user.
+    Auth,
+    /// Any other error, such as a reset mid-handshake.
+    Other,
+}
+
+/// The health of the exit route the agent uses (REALITY or the CDN).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExitHealth {
+    pub exit: Exit,
+    /// The latest handshake that went through; `None` before the first.
+    pub last_success: Option<Timestamp>,
+    /// Failed attempts in a row; zero once one goes through.
+    pub failures: u32,
+    /// Why the latest failed attempt failed; `None` before the first failure.
+    pub last_failure: Option<ExitFailure>,
 }
 
 /// The WireGuard tunnel's health.
@@ -146,9 +182,14 @@ pub struct HealthCheck {
     pub checked_at: Timestamp,
     /// WireGuard, when the profile runs it (`lan` and `full`).
     pub tunnel: Option<TunnelHealth>,
-    /// sing-box's `frame-in` port (127.0.0.1:7000), when the profile runs it.
+    /// wgframe's UDP endpoint (127.0.0.1:51821), when the profile runs WireGuard.
     pub frame_port: Option<PortHealth>,
-    pub sing_box: ProcessHealth,
+    /// The parts the agent supervises: its own tasks and any child process.
+    pub processes: Vec<ProcessEntry>,
+    /// The exit route, while the tunnel or the *always* rules use it.
+    pub exit: Option<ExitHealth>,
+    /// Whether the agent's own TUN is up; `None` when no TUN is needed.
+    pub router_tun_up: Option<bool>,
     /// Old stealth-lan services found on this device, which can hold its ports.
     pub legacy_services: Vec<String>,
 }
@@ -247,9 +288,19 @@ mod tests {
                     },
                 }),
                 frame_port: Some(PortHealth::InUse {
-                    by: Some("StealthSingBox".to_owned()),
+                    by: Some("wgframe".to_owned()),
                 }),
-                sing_box: ProcessHealth::CrashLoop { restarts_24h: 120 },
+                processes: vec![ProcessEntry {
+                    name: "wireguard-go".to_owned(),
+                    health: ProcessHealth::CrashLoop { restarts_24h: 120 },
+                }],
+                exit: Some(ExitHealth {
+                    exit: Exit::Reality,
+                    last_success: Some(Timestamp::from_unix_seconds(1_764_320_000)),
+                    failures: 3,
+                    last_failure: Some(ExitFailure::Refused),
+                }),
+                router_tun_up: Some(true),
                 legacy_services: vec!["StealthSingBox".to_owned(), "wgframe".to_owned()],
             }),
         };

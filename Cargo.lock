@@ -38,6 +38,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent"
+version = "0.1.0"
+dependencies = [
+ "overlay-core",
+ "shared",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "wgframe",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"

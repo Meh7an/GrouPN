@@ -1,10 +1,10 @@
-//! The node side: WireGuard's UDP endpoint, carried over one reconnecting TCP stream.
+//! The node side: WireGuard's UDP endpoint, carried over one reconnecting stream.
 
 use std::{convert::Infallible, io, mem, net::SocketAddr, sync::Arc, time::Duration};
 
 use tokio::{
-    net::{TcpStream, UdpSocket},
-    sync::mpsc,
+    net::UdpSocket,
+    sync::{mpsc, watch},
     time::{Instant, sleep_until, timeout},
 };
 use tracing::{debug, info, warn};
@@ -12,9 +12,10 @@ use tracing::{debug, info, warn};
 use crate::{
     error::Error,
     pump::{BufferPool, Delivery, LatestSource, QUEUE_LEN, StreamEnd, downlink, enqueue, uplink},
-    socket::{bind_udp, tune_tcp},
+    socket::bind_udp,
     stall::StallWatch,
     task::Scoped,
+    upstream::Upstream,
 };
 
 const DEFAULT_STALL_TIMEOUT: Duration = Duration::from_secs(15);
@@ -23,14 +24,15 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// While the upstream stays down, one failed attempt in this many is logged as a warning.
 const FAILURES_PER_WARNING: u32 = 60;
 
-/// Settings for a [`Client`].
+/// Settings for a [`Client`]. The upstream is a TCP address for the command line, or the
+/// embedding program's own [`Upstream`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct ClientConfig {
+pub struct ClientConfig<U = SocketAddr> {
     /// Where WireGuard sends its datagrams, its peer endpoint: `127.0.0.1:51821` on a node.
     pub udp_listen: SocketAddr,
-    /// The stream's far end, the local proxy's inbound: `127.0.0.1:7000` on a node.
-    pub tcp_upstream: SocketAddr,
+    /// The stream's far end: a local proxy's inbound, or the agent's in-process transport.
+    pub upstream: U,
     /// How long a WireGuard handshake initiation may go unanswered, with nothing at all coming
     /// back, before the stream counts as dead and is replaced.
     pub stall_timeout: Duration,
@@ -38,37 +40,58 @@ pub struct ClientConfig {
     pub redial_interval: Duration,
 }
 
-impl ClientConfig {
+impl<U> ClientConfig<U> {
     /// Creates settings with a 15 s stall timeout and a 1 s redial interval.
-    pub fn new(udp_listen: SocketAddr, tcp_upstream: SocketAddr) -> Self {
+    pub fn new(udp_listen: SocketAddr, upstream: U) -> Self {
         Self {
             udp_listen,
-            tcp_upstream,
+            upstream,
             stall_timeout: DEFAULT_STALL_TIMEOUT,
             redial_interval: DEFAULT_REDIAL_INTERVAL,
         }
     }
 }
 
-/// A client with WireGuard's endpoint bound, ready to [`run`](Self::run).
-#[derive(Debug)]
-pub struct Client {
-    config: ClientConfig,
-    socket: Arc<UdpSocket>,
+/// What a client's stream has done so far, for a supervisor's health checks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StreamStatus {
+    /// Whether a stream is open now.
+    pub open: bool,
+    /// Streams opened since the client started.
+    pub opened: u64,
+    /// Streams replaced because WireGuard's handshakes went unanswered: the one-way stream.
+    pub stalls: u64,
+    /// Failed attempts in a row to open a stream; zero once one opens.
+    pub failures: u32,
 }
 
-impl Client {
+/// A client with WireGuard's endpoint bound, ready to [`run`](Self::run).
+#[derive(Debug)]
+pub struct Client<U = SocketAddr> {
+    config: ClientConfig<U>,
+    socket: Arc<UdpSocket>,
+    status: watch::Sender<StreamStatus>,
+}
+
+impl<U: Upstream> Client<U> {
     /// Binds WireGuard's UDP endpoint. Must be called inside a Tokio runtime.
     ///
     /// # Errors
     /// Returns [`Error::BindUdp`] when the address cannot be bound.
-    pub async fn bind(config: ClientConfig) -> Result<Self, Error> {
+    pub async fn bind(config: ClientConfig<U>) -> Result<Self, Error> {
         let addr = config.udp_listen;
         let socket = bind_udp(addr).map_err(|source| Error::BindUdp { addr, source })?;
         Ok(Self {
             config,
             socket: Arc::new(socket),
+            status: watch::Sender::new(StreamStatus::default()),
         })
+    }
+
+    /// Returns a receiver that sees every change to the stream's status.
+    pub fn status(&self) -> watch::Receiver<StreamStatus> {
+        self.status.subscribe()
     }
 
     /// Returns the bound UDP address.
@@ -79,7 +102,7 @@ impl Client {
         self.socket.local_addr()
     }
 
-    /// Carries WireGuard's datagrams over one TCP stream until the UDP socket fails.
+    /// Carries WireGuard's datagrams over one stream until the UDP socket fails.
     ///
     /// The stream is replaced when it closes, fails or stalls, with at most one connection
     /// attempt per redial interval. Datagrams queue up while no stream is open, and a full
@@ -109,23 +132,37 @@ impl Client {
         source: &Arc<LatestSource>,
         pool: &BufferPool,
     ) -> Infallible {
-        let upstream = self.config.tcp_upstream;
-        let mut failures: u32 = 0;
+        let upstream = &self.config.upstream;
         loop {
             let attempt = Instant::now();
-            match connect(upstream).await {
-                Ok(stream) => {
+            match open(upstream).await {
+                Ok(halves) => {
                     info!(%upstream, "connected");
-                    failures = 0;
-                    match self.carry(stream, queued, source, pool).await {
-                        end @ StreamEnd::Stalled(_) => {
-                            warn!(%upstream, reason = %end, "replacing a stalled stream");
+                    self.status.send_modify(|status| {
+                        status.open = true;
+                        status.opened = status.opened.saturating_add(1);
+                        status.failures = 0;
+                    });
+                    let end = self.carry(halves, queued, source, pool).await;
+                    let stalled = matches!(end, StreamEnd::Stalled(_));
+                    self.status.send_modify(|status| {
+                        status.open = false;
+                        if stalled {
+                            status.stalls = status.stalls.saturating_add(1);
                         }
-                        end => info!(%upstream, reason = %end, "stream closed, reconnecting"),
+                    });
+                    if stalled {
+                        warn!(%upstream, reason = %end, "replacing a stalled stream");
+                    } else {
+                        info!(%upstream, reason = %end, "stream closed, reconnecting");
                     }
                 }
                 Err(error) => {
-                    failures = failures.saturating_add(1);
+                    let mut failures = 0;
+                    self.status.send_modify(|status| {
+                        status.failures = status.failures.saturating_add(1);
+                        failures = status.failures;
+                    });
                     if failures == 1 || failures.is_multiple_of(FAILURES_PER_WARNING) {
                         warn!(%upstream, %error, failures, "connecting failed");
                     } else {
@@ -139,12 +176,11 @@ impl Client {
 
     async fn carry(
         &self,
-        stream: TcpStream,
+        (read, write): (U::Reader, U::Writer),
         queued: &mut mpsc::Receiver<Vec<u8>>,
         source: &Arc<LatestSource>,
         pool: &BufferPool,
     ) -> StreamEnd {
-        let (read, write) = stream.into_split();
         let watch = Arc::new(StallWatch::new(Instant::now()));
         let delivery = Delivery::LatestSource {
             socket: Arc::clone(&self.socket),
@@ -159,12 +195,10 @@ impl Client {
     }
 }
 
-async fn connect(upstream: SocketAddr) -> io::Result<TcpStream> {
-    let stream = timeout(CONNECT_TIMEOUT, TcpStream::connect(upstream))
+async fn open<U: Upstream>(upstream: &U) -> io::Result<(U::Reader, U::Writer)> {
+    timeout(CONNECT_TIMEOUT, upstream.open())
         .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connecting timed out"))??;
-    tune_tcp(&stream);
-    Ok(stream)
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connecting timed out"))?
 }
 
 /// Queues WireGuard's datagrams and remembers where they came from, until the socket fails.

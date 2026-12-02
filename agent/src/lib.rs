@@ -1,0 +1,27 @@
+//! The privileged agent's platform-neutral core (M2.2): the connection state machine that
+//! drives the status stream, the health checks of decision 8, and the supervisor that restarts
+//! the parts that stop.
+//!
+//! Every OS-facing part sits behind a trait in [`parts`]; M2.3-M2.5 implement them per OS, and
+//! M2.7 and M2.8 bring the real transport and router. wgframe runs in-process and opens its
+//! stream straight into the transport.
+
+mod agent;
+mod error;
+#[cfg(test)]
+mod fake;
+mod logs;
+pub mod parts;
+mod process;
+mod restart;
+mod routes;
+
+pub use agent::{
+    Agent, AgentHandle, HANDSHAKE_STALE_SECS, HEALTH_EVERY, LEGACY_EVERY, PROBE_EVERY, Parts,
+    Settings, WHEN_DOWN,
+};
+pub use error::Error;
+pub use logs::{LOG_FILE_LIMIT, LOG_FILES, RotatingLog};
+pub use process::{ChildError, ChildExit, ChildSpec, ProcessRunner, RunningChild, supervise_child};
+pub use restart::{RestartTracker, Scoped, supervise};
+pub use routes::routes;

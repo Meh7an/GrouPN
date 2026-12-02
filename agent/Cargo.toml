@@ -1,0 +1,17 @@
+[package]
+name = "agent"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+overlay-core = { version = "0.1.0", path = "../core" }
+shared = { version = "0.1.0", path = "../shared" }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt", "sync", "time", "macros", "io-util"] }
+tracing = "0.1.44"
+wgframe = { version = "0.1.0", path = "../wgframe" }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["test-util", "rt", "macros"] }

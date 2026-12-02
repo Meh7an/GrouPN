@@ -404,6 +404,28 @@ async fn test_client_with_unanswered_handshakes_replaces_the_stream() {
 }
 
 #[tokio::test]
+async fn test_client_status_counts_the_stalled_stream() {
+    let upstream = SilentUpstream::bind().await;
+    let mut config = ClientConfig::new((LOCALHOST, 0).into(), upstream.addr);
+    config.stall_timeout = SHORT_STALL;
+    let client = Client::bind(config).await.expect("bind the client");
+    let client_udp = client.local_addr().expect("client address");
+    let mut status = client.status();
+    let _client = Background::spawn(client.run());
+    let node = bind_udp();
+    let deadline = Instant::now() + REPLY_WAIT;
+    while status.borrow_and_update().stalls == 0 && Instant::now() < deadline {
+        node.send_to(&handshake_initiation(), client_udp)
+            .await
+            .expect("send an initiation");
+        sleep(Duration::from_millis(50)).await;
+    }
+    let seen = *status.borrow();
+    assert!(seen.stalls >= 1, "no stall reported: {seen:?}");
+    assert!(seen.opened >= 1, "no stream reported: {seen:?}");
+}
+
+#[tokio::test]
 async fn test_client_with_unanswered_data_keeps_the_stream() {
     let upstream = SilentUpstream::bind().await;
     let (client_udp, _client) = start_client(upstream.addr, SHORT_STALL).await;
@@ -468,7 +490,7 @@ async fn test_client_bind_on_a_taken_port_fails() {
     let taken = bind_udp();
     let config = ClientConfig::new(
         taken.local_addr().expect("taken address"),
-        (LOCALHOST, 9).into(),
+        SocketAddr::from((LOCALHOST, 9)),
     );
     assert!(matches!(
         Client::bind(config).await,

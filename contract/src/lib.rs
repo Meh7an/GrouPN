@@ -23,7 +23,9 @@ pub use types::{BundleSummary, RuleImport, SkipReason, SkippedLine};
 ///
 /// Revision 1 is the first contract (M1.2). Each additive change to the proto raises it by one.
 /// Revision 2 adds `AdminChallenge.message`, the text an admin key signs (M0.6).
-pub const CONTRACT_REVISION: u32 = 2;
+/// Revision 3 adds `HealthCheck.processes`, `exit` and `router_tun_up`, deprecates `sing_box`,
+/// and points `frame_port` at wgframe's UDP endpoint, since nodes run no sing-box (M2.2).
+pub const CONTRACT_REVISION: u32 = 3;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

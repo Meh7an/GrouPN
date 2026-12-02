@@ -292,7 +292,7 @@ Licenses to carry: none in the apps (native icon sets ship with each OS). The ca
 
 1. **Enrollment model** (Waiting on Mehran, before M2.6). The design uses bundle files. A one-time token would add a field to the same first-run page.
 2. **Self-service address change** (same item). If it becomes admin-only, the address row says "Ask an admin to change it".
-3. **Internet traffic in Full or Internet while REALITY is down.** Decision 9 covers only always entries, which fail open. The mock shows internet as "waiting for the tunnel"; M2.2 decides, and the copy follows.
+3. **Internet traffic in Full or Internet while REALITY is down.** Decided at M2.2 (Mehran, 2026-12-02): it waits. Unmatched flows are reset until the tunnel is back, and the copy stays "waiting for the tunnel". Always entries still fail open (decision 9).
 4. **"Already in use on desk-01".** This error needs a server check; it ships only if M2.6 or M3.2 can answer it before enrollment.
 5. **CDN exit route.** It is disabled until `CDN_DOMAIN` is set (Waiting on Mehran, before M5.1).
 6. **Tray icon at 16 px.** The hollow nodes and dotted lines are drawn on a 16 px grid. M4.2 checks them on a real taskbar at 100% scaling, light and dark, and thickens them if they blur.

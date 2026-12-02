@@ -1,13 +1,14 @@
 //! The status stream: connection state, routes and health.
 
 use shared::{
-    AgentStatus, ConnectionState, Exit, HealthCheck, PortHealth, ProcessHealth, Profile,
-    RouteState, Routes, Selection, StreamHealth, TunnelHealth,
+    AgentStatus, ConnectionState, Exit, ExitFailure, ExitHealth, HealthCheck, PortHealth,
+    ProcessEntry, ProcessHealth, Profile, RouteState, Routes, Selection, StreamHealth,
+    TunnelHealth,
 };
 
 use super::{
-    EnumField, convert, convert_optional, decode_enums, encode_enums, number, optional_timestamp,
-    parse_address, required, required_timestamp, timestamp,
+    EnumField, convert, convert_all, convert_optional, decode_enums, encode_all, encode_enums,
+    number, optional_timestamp, parse_address, required, required_timestamp, timestamp,
 };
 use crate::{
     MappingError,
@@ -23,6 +24,14 @@ enum_mapping!(Profile <=> Profile {
 enum_mapping!(Exit <=> Exit {
     Reality <=> Reality,
     Cdn <=> Cdn,
+});
+
+enum_mapping!(ExitFailure <=> ExitFailure {
+    Refused <=> Refused,
+    Timeout <=> Timeout,
+    Tls <=> Tls,
+    Auth <=> Auth,
+    Other <=> Other,
 });
 
 enum_mapping!(RouteState <=> RouteState {
@@ -232,6 +241,53 @@ impl TryFrom<v1::ProcessHealth> for ProcessHealth {
     }
 }
 
+impl From<ProcessEntry> for v1::ProcessEntry {
+    fn from(entry: ProcessEntry) -> Self {
+        Self {
+            name: entry.name,
+            health: Some(entry.health.into()),
+        }
+    }
+}
+
+impl TryFrom<v1::ProcessEntry> for ProcessEntry {
+    type Error = MappingError;
+
+    fn try_from(entry: v1::ProcessEntry) -> Result<Self, Self::Error> {
+        Ok(Self {
+            name: entry.name,
+            health: convert(entry.health, "ProcessEntry.health")?,
+        })
+    }
+}
+
+impl From<ExitHealth> for v1::ExitHealth {
+    fn from(health: ExitHealth) -> Self {
+        Self {
+            exit: health.exit.encode(),
+            last_success: health.last_success.map(timestamp),
+            failures: health.failures,
+            last_failure: health.last_failure.map(EnumField::encode),
+        }
+    }
+}
+
+impl TryFrom<v1::ExitHealth> for ExitHealth {
+    type Error = MappingError;
+
+    fn try_from(health: v1::ExitHealth) -> Result<Self, Self::Error> {
+        Ok(Self {
+            exit: Exit::decode(health.exit, "ExitHealth.exit")?,
+            last_success: optional_timestamp(health.last_success, "ExitHealth.last_success")?,
+            failures: health.failures,
+            last_failure: health
+                .last_failure
+                .map(|failure| ExitFailure::decode(failure, "ExitHealth.last_failure"))
+                .transpose()?,
+        })
+    }
+}
+
 impl From<TunnelHealth> for v1::TunnelHealth {
     fn from(tunnel: TunnelHealth) -> Self {
         Self {
@@ -272,8 +328,11 @@ impl From<HealthCheck> for v1::HealthCheck {
             checked_at: Some(timestamp(health.checked_at)),
             tunnel: health.tunnel.map(Into::into),
             frame_port: health.frame_port.map(Into::into),
-            sing_box: Some(health.sing_box.into()),
             legacy_services: health.legacy_services,
+            processes: encode_all(health.processes),
+            exit: health.exit.map(Into::into),
+            router_tun_up: health.router_tun_up,
+            ..Self::default()
         }
     }
 }
@@ -286,7 +345,9 @@ impl TryFrom<v1::HealthCheck> for HealthCheck {
             checked_at: required_timestamp(health.checked_at, "HealthCheck.checked_at")?,
             tunnel: convert_optional(health.tunnel)?,
             frame_port: convert_optional(health.frame_port)?,
-            sing_box: convert(health.sing_box, "HealthCheck.sing_box")?,
+            processes: convert_all(health.processes)?,
+            exit: convert_optional(health.exit)?,
+            router_tun_up: health.router_tun_up,
             legacy_services: health.legacy_services,
         })
     }

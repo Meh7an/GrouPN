@@ -1,0 +1,1302 @@
+//! The connection state machine: it brings the exit, wgframe, WireGuard and the router up and
+//! down, reacts to what they report, runs the health checks, and publishes the status stream.
+
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    time::Duration,
+};
+
+use overlay_core::{Mode, RouterInput, RouterPlan, TransportConfig, TunnelState, WhenDown};
+use shared::{
+    AgentStatus, CdnEndpoint, ClientProfile, ConnectionState, Exit, ExitFailure, ExitHealth,
+    HealthCheck, Host, PortHealth, ProcessEntry, ProcessHealth, Profile, RuleLists, Selection,
+    StreamHealth, Timestamp, TunnelHealth, method::LOCAL_FRAME_UDP_PORT,
+};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    time::{MissedTickBehavior, interval},
+};
+use tracing::warn;
+use wgframe::{Client, ClientConfig, StreamStatus, Upstream};
+
+use crate::{
+    error::Error,
+    parts::{Clock, Router, Signal, SystemProbe, Transport, TunnelBackend, WireGuardStats},
+    restart::{Scoped, supervise},
+    routes::routes,
+};
+
+/// How often the health checks run.
+pub const HEALTH_EVERY: Duration = Duration::from_secs(5);
+/// How often a down exit is tried again (M0.7).
+pub const PROBE_EVERY: Duration = Duration::from_secs(2);
+/// How often the legacy services are looked for.
+pub const LEGACY_EVERY: Duration = Duration::from_secs(60);
+/// WireGuard re-handshakes every 2 minutes under traffic; a handshake older than this while
+/// sending marks the stream as one-way.
+pub const HANDSHAKE_STALE_SECS: i64 = 180;
+/// Internet traffic waits while REALITY is down (Locked Decisions, 2026-12-02).
+pub const WHEN_DOWN: WhenDown = WhenDown::Wait;
+const WGFRAME: &str = "wgframe";
+const COMMAND_QUEUE: usize = 16;
+const SIGNAL_QUEUE: usize = 64;
+
+/// Where the agent's own pieces listen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    /// wgframe's UDP endpoint, WireGuard's peer: 127.0.0.1:51821 on a node.
+    pub frame_listen: SocketAddr,
+    /// How long wgframe lets a handshake go unanswered before it replaces its stream.
+    pub frame_stall_timeout: Duration,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, LOCAL_FRAME_UDP_PORT)),
+            frame_stall_timeout: Duration::from_secs(15),
+        }
+    }
+}
+
+/// The parts the agent drives.
+#[derive(Debug)]
+pub struct Parts<T, R, W, S, C> {
+    pub transport: T,
+    pub router: R,
+    pub tunnel: W,
+    pub probe: S,
+    pub clock: C,
+}
+
+type Reply = oneshot::Sender<Result<(), Error>>;
+
+#[derive(Debug)]
+enum Command {
+    Import {
+        profile: Box<ClientProfile>,
+        selection: Selection,
+        reply: Reply,
+    },
+    SetRules {
+        lists: RuleLists,
+        reply: Reply,
+    },
+    Connect {
+        selection: Option<Selection>,
+        reply: Reply,
+    },
+    Disconnect {
+        reply: Reply,
+    },
+    Select {
+        selection: Selection,
+        reply: Reply,
+    },
+}
+
+/// Talks to a running [`Agent`]: requests, the status stream, and the signal channel the
+/// transport and the router report through.
+#[derive(Debug, Clone)]
+pub struct AgentHandle {
+    commands: mpsc::Sender<Command>,
+    signals: mpsc::Sender<Signal>,
+    status: watch::Receiver<AgentStatus>,
+}
+
+impl AgentHandle {
+    /// Takes a device profile and the selection the next connect uses, dropping any tunnel up
+    /// for the previous one.
+    ///
+    /// # Errors
+    /// [`Error::ExitUnavailable`] when the profile has no such exit.
+    pub async fn import(&self, profile: ClientProfile, selection: Selection) -> Result<(), Error> {
+        self.call(|reply| Command::Import {
+            profile: Box::new(profile),
+            selection,
+            reply,
+        })
+        .await
+    }
+
+    /// Replaces the routing rules; the router follows at once, connected or off.
+    ///
+    /// # Errors
+    /// [`Error::Backend`] when the router refuses the new plan.
+    pub async fn set_rules(&self, lists: RuleLists) -> Result<(), Error> {
+        self.call(|reply| Command::SetRules { lists, reply }).await
+    }
+
+    /// Connects with `selection`, or with the stored one. An exit that does not answer leaves
+    /// the agent down and probing, which is not an error.
+    ///
+    /// # Errors
+    /// [`Error::NoProfile`], [`Error::ExitUnavailable`], [`Error::PortInUse`] when another
+    /// program holds wgframe's port, or [`Error::Backend`].
+    pub async fn connect(&self, selection: Option<Selection>) -> Result<(), Error> {
+        self.call(|reply| Command::Connect { selection, reply })
+            .await
+    }
+
+    /// Disconnects; the exit stays up while *always* rules need it.
+    ///
+    /// # Errors
+    /// [`Error::Backend`] when the router refuses the off plan.
+    pub async fn disconnect(&self) -> Result<(), Error> {
+        self.call(|reply| Command::Disconnect { reply }).await
+    }
+
+    /// Changes the profile or the exit. While connected, a profile change reconfigures
+    /// WireGuard and the router in place, and an exit change reconnects the transport.
+    ///
+    /// # Errors
+    /// As [`connect`](Self::connect).
+    pub async fn select(&self, selection: Selection) -> Result<(), Error> {
+        self.call(|reply| Command::Select { selection, reply })
+            .await
+    }
+
+    /// Returns the status stream.
+    pub fn status(&self) -> watch::Receiver<AgentStatus> {
+        self.status.clone()
+    }
+
+    /// Returns the channel the transport and the router report through.
+    pub fn signals(&self) -> mpsc::Sender<Signal> {
+        self.signals.clone()
+    }
+
+    async fn call(&self, command: impl FnOnce(Reply) -> Command) -> Result<(), Error> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(command(reply))
+            .await
+            .map_err(|_| Error::Stopped)?;
+        answer.await.map_err(|_| Error::Stopped)?
+    }
+}
+
+/// Why the agent is reconnecting, so the matching check can settle it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    /// The exit is being replaced (an exit switch or a CDN WebSocket close).
+    Exit,
+    /// wgframe's stream went one-way and was replaced.
+    Stream,
+    /// The TUN or wg0 disappeared.
+    Tunnel,
+}
+
+/// What the transport holds and how its exit has done.
+#[derive(Debug, Clone, Copy, Default)]
+struct ExitTrack {
+    /// The exit the transport is connected or connecting to; `None` while it holds none.
+    target: Option<Exit>,
+    up: bool,
+    last_success: Option<Timestamp>,
+    failures: u32,
+    last_failure: Option<ExitFailure>,
+}
+
+#[derive(Debug)]
+struct Frame {
+    _task: Scoped,
+    status: watch::Receiver<StreamStatus>,
+    health: watch::Receiver<ProcessHealth>,
+}
+
+#[derive(Debug)]
+struct State {
+    profile: Option<ClientProfile>,
+    transport_config: Option<TransportConfig>,
+    rules: RuleLists,
+    selection: Option<Selection>,
+    connection: ConnectionState,
+    reconnect: Option<Cause>,
+    exit: ExitTrack,
+    wireguard_up: bool,
+    overlay_since: Option<Timestamp>,
+    last_stream: StreamStatus,
+    last_stats: Option<WireGuardStats>,
+    send_only_since: Option<Timestamp>,
+    legacy: Vec<String>,
+    health: Option<HealthCheck>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            profile: None,
+            transport_config: None,
+            rules: RuleLists::new(),
+            selection: None,
+            connection: ConnectionState::Off,
+            reconnect: None,
+            exit: ExitTrack::default(),
+            wireguard_up: false,
+            overlay_since: None,
+            last_stream: StreamStatus::default(),
+            last_stats: None,
+            send_only_since: None,
+            legacy: Vec::new(),
+            health: None,
+        }
+    }
+}
+
+/// The agent's connection state machine. Run it with [`run`](Self::run); talk to it through
+/// its [`AgentHandle`].
+#[derive(Debug)]
+pub struct Agent<T, R, W, S, C> {
+    parts: Parts<T, R, W, S, C>,
+    settings: Settings,
+    commands: mpsc::Receiver<Command>,
+    signals: mpsc::Receiver<Signal>,
+    status: watch::Sender<AgentStatus>,
+    state: State,
+    frame: Option<Frame>,
+}
+
+enum Event {
+    Command(Command),
+    Signal(Signal),
+    Health,
+    Probe,
+    Legacy,
+    Frame,
+    Closed,
+}
+
+impl<T, R, W, S, C> Agent<T, R, W, S, C>
+where
+    T: Transport,
+    R: Router,
+    W: TunnelBackend,
+    S: SystemProbe,
+    C: Clock,
+{
+    /// Creates an agent that is off, with no profile, and its handle.
+    pub fn new(parts: Parts<T, R, W, S, C>, settings: Settings) -> (Self, AgentHandle) {
+        let (command_tx, commands) = mpsc::channel(COMMAND_QUEUE);
+        let (signal_tx, signals) = mpsc::channel(SIGNAL_QUEUE);
+        let state = State::default();
+        let (status, status_rx) = watch::channel(AgentStatus {
+            connection: ConnectionState::Off,
+            selection: None,
+            exits: Vec::new(),
+            routes: shared::Routes::default(),
+            rules: state.rules.counts(),
+            address: None,
+            health: None,
+        });
+        let agent = Self {
+            parts,
+            settings,
+            commands,
+            signals,
+            status,
+            state,
+            frame: None,
+        };
+        let handle = AgentHandle {
+            commands: command_tx,
+            signals: signal_tx,
+            status: status_rx,
+        };
+        (agent, handle)
+    }
+
+    /// Runs until every handle is dropped, then takes everything down.
+    pub async fn run(mut self) {
+        let mut health = ticks(HEALTH_EVERY);
+        let mut probe = ticks(PROBE_EVERY);
+        let mut legacy = ticks(LEGACY_EVERY);
+        loop {
+            let probing = self.probing();
+            let frame_status = self.frame.as_mut().map(|frame| &mut frame.status);
+            let frame = async move {
+                match frame_status {
+                    Some(status) => status.changed().await.is_ok(),
+                    None => std::future::pending().await,
+                }
+            };
+            let event = tokio::select! {
+                command = self.commands.recv() => command.map_or(Event::Closed, Event::Command),
+                Some(signal) = self.signals.recv() => Event::Signal(signal),
+                _ = health.tick() => Event::Health,
+                _ = probe.tick(), if probing => Event::Probe,
+                _ = legacy.tick() => Event::Legacy,
+                true = frame => Event::Frame,
+            };
+            match event {
+                Event::Command(command) => self.handle(command).await,
+                Event::Signal(signal) => {
+                    self.on_signal(signal).await;
+                    self.health_pass().await;
+                }
+                Event::Health => self.health_pass().await,
+                Event::Probe => {
+                    self.probe().await;
+                    self.health_pass().await;
+                }
+                Event::Legacy => self.state.legacy = self.parts.probe.legacy_services().await,
+                Event::Frame => {
+                    if self.on_frame_status() {
+                        self.health_pass().await;
+                    }
+                }
+                Event::Closed => {
+                    self.shut_down().await;
+                    return;
+                }
+            }
+        }
+    }
+
+    async fn handle(&mut self, command: Command) {
+        let (result, reply) = match command {
+            Command::Import {
+                profile,
+                selection,
+                reply,
+            } => (self.import(*profile, selection).await, reply),
+            Command::SetRules { lists, reply } => (self.set_rules(lists).await, reply),
+            Command::Connect { selection, reply } => (self.connect(selection).await, reply),
+            Command::Disconnect { reply } => (self.disconnect().await, reply),
+            Command::Select { selection, reply } => (self.select(selection).await, reply),
+        };
+        self.health_pass().await;
+        let _ = reply.send(result);
+    }
+
+    async fn import(&mut self, profile: ClientProfile, selection: Selection) -> Result<(), Error> {
+        check_exit(&profile, selection.exit)?;
+        self.overlay_down().await;
+        self.release_exit().await;
+        self.state.connection = ConnectionState::Off;
+        self.state.reconnect = None;
+        self.state.transport_config = Some(TransportConfig::new(&profile));
+        self.state.profile = Some(profile);
+        self.state.selection = Some(selection);
+        self.sync_off().await
+    }
+
+    async fn set_rules(&mut self, lists: RuleLists) -> Result<(), Error> {
+        self.state.rules = lists;
+        if self.state.connection == ConnectionState::Off {
+            self.sync_off().await
+        } else {
+            self.apply_router().await
+        }
+    }
+
+    async fn connect(&mut self, selection: Option<Selection>) -> Result<(), Error> {
+        let profile = self.state.profile.as_ref().ok_or(Error::NoProfile)?;
+        let selection = selection.or(self.state.selection).ok_or(Error::NoProfile)?;
+        check_exit(profile, selection.exit)?;
+        if self.state.connection != ConnectionState::Off {
+            return self.select(selection).await;
+        }
+        self.state.legacy = self.parts.probe.legacy_services().await;
+        if selection.profile.uses_overlay() {
+            self.check_frame_port().await?;
+        }
+        self.state.selection = Some(selection);
+        self.state.connection = ConnectionState::Connecting { selection };
+        self.publish();
+        self.ensure_exit(selection.exit).await;
+        if let Err(error) = self.bring_up(selection).await {
+            warn!(%error, "connecting failed");
+            let _ = self.disconnect().await;
+            return Err(error);
+        }
+        self.settle(selection);
+        Ok(())
+    }
+
+    async fn disconnect(&mut self) -> Result<(), Error> {
+        self.overlay_down().await;
+        self.state.connection = ConnectionState::Off;
+        self.state.reconnect = None;
+        self.sync_off().await
+    }
+
+    async fn select(&mut self, selection: Selection) -> Result<(), Error> {
+        let profile = self.state.profile.as_ref().ok_or(Error::NoProfile)?;
+        check_exit(profile, selection.exit)?;
+        let Some(current) = self.state.connection.selection() else {
+            self.state.selection = Some(selection);
+            return self.sync_off().await;
+        };
+        if selection.profile.uses_overlay() && !current.profile.uses_overlay() {
+            self.check_frame_port().await?;
+        }
+        self.state.selection = Some(selection);
+        if selection.exit != current.exit {
+            self.reconnecting(selection, Cause::Exit);
+            self.connect_exit(selection.exit).await;
+        }
+        if !selection.profile.uses_overlay() {
+            self.overlay_down().await;
+        }
+        self.bring_up(selection).await?;
+        self.settle(selection);
+        Ok(())
+    }
+
+    /// While off, keeps the exit connected for *always* rules, or lets it go.
+    async fn sync_off(&mut self) -> Result<(), Error> {
+        let exit = self.state.selection.map(|selection| selection.exit);
+        match exit {
+            Some(exit) if self.state.rules.counts().always > 0 && self.state.profile.is_some() => {
+                self.ensure_exit(exit).await;
+            }
+            _ => self.release_exit().await,
+        }
+        self.apply_router().await
+    }
+
+    async fn on_signal(&mut self, signal: Signal) {
+        match signal {
+            Signal::ExitFailed(failure) => {
+                if self.state.exit.target.is_none() {
+                    return;
+                }
+                let was_up = self.state.exit.up;
+                self.record_exit(Err(failure));
+                if was_up {
+                    warn!(?failure, "the exit went down; rules fail open");
+                    self.after_exit_change().await;
+                }
+            }
+            Signal::ExitClosed => {
+                let Some(exit) = self.state.exit.target else {
+                    return;
+                };
+                if let Some(selection) = self.state.connection.selection() {
+                    self.reconnecting(selection, Cause::Exit);
+                    self.publish();
+                }
+                self.connect_exit(exit).await;
+                self.after_exit_change().await;
+            }
+            Signal::TunLost => {
+                if let Some(selection) = self.state.connection.selection() {
+                    self.reconnecting(selection, Cause::Tunnel);
+                    self.state.wireguard_up = false;
+                    self.publish();
+                    self.recover_tunnel(selection).await;
+                } else {
+                    self.apply_router_logged().await;
+                }
+            }
+        }
+    }
+
+    async fn probe(&mut self) {
+        let Some(exit) = self.state.exit.target else {
+            return;
+        };
+        if self.connect_exit(exit).await {
+            self.after_exit_change().await;
+        }
+    }
+
+    /// Follows a change of the exit's health: the router fails open or comes back, and the
+    /// connection settles on connected or down.
+    async fn after_exit_change(&mut self) {
+        self.apply_router_logged().await;
+        if let Some(selection) = self.state.connection.selection() {
+            self.settle(selection);
+        }
+    }
+
+    async fn recover_tunnel(&mut self, selection: Selection) {
+        match self.bring_up(selection).await {
+            Ok(()) => self.settle(selection),
+            Err(error) => warn!(%error, "the TUN is not back yet"),
+        }
+    }
+
+    /// Brings WireGuard and wgframe up when the profile uses the overlay, then the router.
+    async fn bring_up(&mut self, selection: Selection) -> Result<(), Error> {
+        if selection.profile.uses_overlay() {
+            self.overlay_up().await?;
+        }
+        self.apply_router().await
+    }
+
+    /// Reads wgframe's stream status; returns whether it changed the connection.
+    fn on_frame_status(&mut self) -> bool {
+        let Some(frame) = &mut self.frame else {
+            return false;
+        };
+        let status = *frame.status.borrow_and_update();
+        let stalled = status.stalls > self.state.last_stream.stalls;
+        self.state.last_stream = status;
+        match self.state.connection {
+            ConnectionState::Connected { selection, .. } if stalled => {
+                warn!("wgframe's stream went one-way and was replaced");
+                let now = self.parts.clock.now();
+                self.state.send_only_since.get_or_insert(now);
+                self.reconnecting(selection, Cause::Stream);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    async fn health_pass(&mut self) {
+        let now = self.parts.clock.now();
+        if let (Some(Cause::Tunnel), Some(selection)) =
+            (self.state.reconnect, self.state.connection.selection())
+        {
+            self.recover_tunnel(selection).await;
+        }
+        let overlay = self
+            .state
+            .connection
+            .selection()
+            .is_some_and(|selection| selection.profile.uses_overlay());
+        let tunnel = if overlay {
+            match self.parts.tunnel.stats().await {
+                Ok(stats) => Some(self.assess_stream(stats, now)),
+                Err(error) => {
+                    warn!(%error, "reading WireGuard's state failed");
+                    None
+                }
+            }
+        } else {
+            self.state.last_stats = None;
+            None
+        };
+        let frame_port = if overlay {
+            Some(
+                self.parts
+                    .probe
+                    .udp_port(self.settings.frame_listen.port())
+                    .await,
+            )
+        } else {
+            None
+        };
+        let processes = self
+            .frame
+            .as_ref()
+            .map(|frame| {
+                vec![ProcessEntry {
+                    name: WGFRAME.to_owned(),
+                    health: *frame.health.borrow(),
+                }]
+            })
+            .unwrap_or_default();
+        let exit = self.state.exit;
+        self.state.health = Some(HealthCheck {
+            checked_at: now,
+            tunnel,
+            frame_port,
+            processes,
+            exit: exit.target.map(|target| ExitHealth {
+                exit: target,
+                last_success: exit.last_success,
+                failures: exit.failures,
+                last_failure: exit.last_failure,
+            }),
+            router_tun_up: self.parts.router.tun_up(),
+            legacy_services: self.state.legacy.clone(),
+        });
+        self.publish();
+    }
+
+    /// Judges the stream from WireGuard's counters: a handshake older than
+    /// [`HANDSHAKE_STALE_SECS`] while sending and receiving nothing replaces the stream, and
+    /// traffic coming back settles a stream reconnect.
+    fn assess_stream(&mut self, stats: WireGuardStats, now: Timestamp) -> TunnelHealth {
+        let previous = self.state.last_stats.replace(stats);
+        let received = previous.is_some_and(|last| stats.received_bytes > last.received_bytes);
+        let sent = previous.is_some_and(|last| stats.sent_bytes > last.sent_bytes);
+        let handshake = stats.latest_handshake.or(self.state.overlay_since);
+        let stale = handshake.is_some_and(|at| now.seconds_since(at) > HANDSHAKE_STALE_SECS);
+        if received {
+            self.state.send_only_since = None;
+            if let (Some(Cause::Stream), Some(selection)) =
+                (self.state.reconnect, self.state.connection.selection())
+            {
+                self.settle(selection);
+            }
+        } else if sent && stale && self.state.send_only_since.is_none() {
+            warn!("WireGuard sends and its handshake is stale; replacing the stream");
+            self.state.send_only_since = Some(now);
+            self.frame = Some(self.start_frame());
+            self.state.last_stream = StreamStatus::default();
+            if let ConnectionState::Connected { selection, .. } = self.state.connection {
+                self.reconnecting(selection, Cause::Stream);
+            }
+        }
+        let open = self
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.status.borrow().open);
+        let stream = match self.state.send_only_since {
+            Some(since) => StreamHealth::SendOnly { since },
+            None if !open => StreamHealth::Closed,
+            None if received => StreamHealth::Flowing,
+            None => StreamHealth::Idle,
+        };
+        TunnelHealth {
+            up: stats.up,
+            mtu: stats.mtu,
+            latest_handshake: stats.latest_handshake,
+            received_bytes: stats.received_bytes,
+            sent_bytes: stats.sent_bytes,
+            stream,
+        }
+    }
+
+    async fn check_frame_port(&self) -> Result<(), Error> {
+        let port = self.settings.frame_listen.port();
+        match self.parts.probe.udp_port(port).await {
+            PortHealth::InUse { by } => Err(Error::PortInUse { port, by }),
+            PortHealth::Listening | PortHealth::NotListening => Ok(()),
+        }
+    }
+
+    /// Connects `exit` unless the transport already carries it.
+    async fn ensure_exit(&mut self, exit: Exit) {
+        if self.state.exit.target != Some(exit) || !self.state.exit.up {
+            self.connect_exit(exit).await;
+        }
+    }
+
+    /// Connects `exit` and records the outcome; returns whether it is up.
+    async fn connect_exit(&mut self, exit: Exit) -> bool {
+        let Some(config) = &self.state.transport_config else {
+            return false;
+        };
+        if self.state.exit.target != Some(exit) {
+            self.state.exit = ExitTrack::default();
+        }
+        let outcome = self.parts.transport.connect(config, exit).await;
+        self.state.exit.target = Some(exit);
+        self.record_exit(outcome)
+    }
+
+    fn record_exit(&mut self, outcome: Result<(), ExitFailure>) -> bool {
+        let exit = &mut self.state.exit;
+        match outcome {
+            Ok(()) => {
+                exit.up = true;
+                exit.failures = 0;
+                exit.last_success = Some(self.parts.clock.now());
+            }
+            Err(failure) => {
+                exit.up = false;
+                exit.failures = exit.failures.saturating_add(1);
+                exit.last_failure = Some(failure);
+            }
+        }
+        exit.up
+    }
+
+    async fn release_exit(&mut self) {
+        if self.state.exit.target.is_some() {
+            self.parts.transport.disconnect().await;
+            self.state.exit = ExitTrack::default();
+        }
+    }
+
+    async fn overlay_up(&mut self) -> Result<(), Error> {
+        if self.frame.is_none() {
+            self.frame = Some(self.start_frame());
+            self.state.overlay_since = Some(self.parts.clock.now());
+        }
+        if !self.state.wireguard_up {
+            let profile = self.state.profile.as_ref().ok_or(Error::NoProfile)?;
+            self.parts.tunnel.up(profile).await?;
+            self.state.wireguard_up = true;
+        }
+        Ok(())
+    }
+
+    async fn overlay_down(&mut self) {
+        if self.state.wireguard_up {
+            if let Err(error) = self.parts.tunnel.down().await {
+                warn!(%error, "taking WireGuard down failed");
+            }
+            self.state.wireguard_up = false;
+        }
+        self.frame = None;
+        self.state.overlay_since = None;
+        self.state.last_stats = None;
+        self.state.last_stream = StreamStatus::default();
+        self.state.send_only_since = None;
+    }
+
+    fn start_frame(&self) -> Frame {
+        let (stream_tx, status) = watch::channel(StreamStatus::default());
+        let (health_tx, health) = watch::channel(ProcessHealth::Stopped);
+        let listen = self.settings.frame_listen;
+        let stall = self.settings.frame_stall_timeout;
+        let upstream = self.parts.transport.upstream();
+        let task = supervise(
+            WGFRAME,
+            move || run_frame(listen, stall, upstream.clone(), stream_tx.clone()),
+            health_tx,
+        );
+        Frame {
+            _task: task,
+            status,
+            health,
+        }
+    }
+
+    async fn apply_router(&mut self) -> Result<(), Error> {
+        let Some(profile) = &self.state.profile else {
+            return Ok(());
+        };
+        let mode = match (self.state.connection, self.state.selection) {
+            (ConnectionState::Off, _) | (_, None) => Mode::Off,
+            (_, Some(selection)) => mode(selection.profile),
+        };
+        let exit = self
+            .state
+            .exit
+            .target
+            .or(self.state.selection.map(|selection| selection.exit))
+            .unwrap_or(Exit::Reality);
+        let plan = RouterPlan::new(RouterInput {
+            lists: &self.state.rules,
+            mode,
+            tunnel: if self.state.exit.up {
+                TunnelState::Up
+            } else {
+                TunnelState::Down
+            },
+            when_down: WHEN_DOWN,
+            server_address: exit_address(profile, exit),
+        });
+        self.parts.router.apply(&plan).await?;
+        Ok(())
+    }
+
+    async fn apply_router_logged(&mut self) {
+        if let Err(error) = self.apply_router().await {
+            warn!(%error, "the router refused its plan");
+        }
+    }
+
+    fn reconnecting(&mut self, selection: Selection, cause: Cause) {
+        self.state.connection = ConnectionState::Reconnecting {
+            selection,
+            since: self.parts.clock.now(),
+        };
+        self.state.reconnect = Some(cause);
+    }
+
+    /// Ends a transition: connected while the exit is up, down while it is not.
+    fn settle(&mut self, selection: Selection) {
+        let now = self.parts.clock.now();
+        self.state.connection = match (self.state.exit.up, self.state.connection) {
+            (true, ConnectionState::Connected { since, .. }) => {
+                ConnectionState::Connected { selection, since }
+            }
+            (true, _) => ConnectionState::Connected {
+                selection,
+                since: now,
+            },
+            (false, ConnectionState::Down { since, .. }) => {
+                ConnectionState::Down { selection, since }
+            }
+            (false, _) => ConnectionState::Down {
+                selection,
+                since: now,
+            },
+        };
+        self.state.reconnect = None;
+    }
+
+    fn probing(&self) -> bool {
+        self.state.exit.target.is_some() && !self.state.exit.up
+    }
+
+    fn publish(&self) {
+        let state = &self.state;
+        let status = AgentStatus {
+            connection: state.connection,
+            selection: state.selection,
+            exits: state
+                .profile
+                .as_ref()
+                .map(ClientProfile::exits)
+                .unwrap_or_default(),
+            routes: routes(
+                state.connection,
+                state.selection,
+                state.rules.counts(),
+                state.exit.up,
+            ),
+            rules: state.rules.counts(),
+            address: state.profile.as_ref().map(|profile| profile.peer.address()),
+            health: state.health.clone(),
+        };
+        self.status.send_if_modified(|current| {
+            let changed = *current != status;
+            if changed {
+                *current = status;
+            }
+            changed
+        });
+    }
+
+    async fn shut_down(&mut self) {
+        self.overlay_down().await;
+        self.release_exit().await;
+        self.state.connection = ConnectionState::Off;
+        self.state.rules = RuleLists::new();
+        self.apply_router_logged().await;
+        self.publish();
+    }
+}
+
+/// One run of wgframe's client: binds WireGuard's endpoint and carries it through the transport,
+/// reporting each change of its stream.
+async fn run_frame<U: Upstream>(
+    listen: SocketAddr,
+    stall_timeout: Duration,
+    upstream: U,
+    report: watch::Sender<StreamStatus>,
+) -> Result<(), wgframe::Error> {
+    let mut config = ClientConfig::new(listen, upstream);
+    config.stall_timeout = stall_timeout;
+    let client = Client::bind(config).await?;
+    let mut status = client.status();
+    let forward = async {
+        while status.changed().await.is_ok() {
+            report.send_replace(*status.borrow_and_update());
+        }
+    };
+    tokio::select! {
+        result = client.run() => result.map(|never| match never {}),
+        () = forward => Ok(()),
+    }
+}
+
+fn ticks(every: Duration) -> tokio::time::Interval {
+    let mut ticks = interval(every);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    ticks
+}
+
+fn check_exit(profile: &ClientProfile, exit: Exit) -> Result<(), Error> {
+    if profile.exits().contains(&exit) {
+        Ok(())
+    } else {
+        Err(Error::ExitUnavailable { exit })
+    }
+}
+
+fn mode(profile: Profile) -> Mode {
+    match profile {
+        Profile::Lan => Mode::Lan,
+        Profile::Internet => Mode::Internet,
+        Profile::Full => Mode::Full,
+    }
+}
+
+/// The exit's own address, which the router keeps out of its capture. A CDN edge given as a
+/// name is not resolved here, so the REALITY server's address stands in until M2.7/M2.8 do.
+fn exit_address(profile: &ClientProfile, exit: Exit) -> Ipv4Addr {
+    match (exit, &profile.cdn) {
+        (
+            Exit::Cdn,
+            Some(CdnEndpoint {
+                edge: Some(Host::Ip(address)),
+                ..
+            }),
+        ) => *address,
+        _ => profile.server.address,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use overlay_core::Route;
+    use shared::{DomainMatch, RouteState, RoutingRule, RuleListKind};
+    use tokio::time::{sleep, timeout};
+
+    use super::*;
+    use crate::fake::{
+        CLOCK_START, FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel, sample_profile,
+    };
+
+    const WAIT: Duration = Duration::from_secs(30);
+
+    struct Harness {
+        handle: AgentHandle,
+        transport: Arc<FakeTransport>,
+        router: Arc<FakeRouter>,
+        tunnel: Arc<FakeTunnel>,
+        probe: Arc<FakeProbe>,
+    }
+
+    impl Harness {
+        fn start(settings: Settings) -> Self {
+            let transport = Arc::new(FakeTransport::default());
+            let router = Arc::new(FakeRouter::default());
+            let tunnel = Arc::new(FakeTunnel::default());
+            let probe = Arc::new(FakeProbe::default());
+            let parts = Parts {
+                transport: Arc::clone(&transport),
+                router: Arc::clone(&router),
+                tunnel: Arc::clone(&tunnel),
+                probe: Arc::clone(&probe),
+                clock: FakeClock::default(),
+            };
+            let (agent, handle) = Agent::new(parts, settings);
+            tokio::spawn(agent.run());
+            Self {
+                handle,
+                transport,
+                router,
+                tunnel,
+                probe,
+            }
+        }
+
+        async fn imported(profile: Profile) -> Self {
+            let harness = Self::start(Settings {
+                frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                ..Settings::default()
+            });
+            harness
+                .handle
+                .import(sample_profile(), selection(profile, Exit::Reality))
+                .await
+                .unwrap();
+            harness
+        }
+
+        fn status(&self) -> AgentStatus {
+            self.handle.status().borrow().clone()
+        }
+
+        async fn until(&self, check: impl FnMut(&AgentStatus) -> bool) -> AgentStatus {
+            let mut status = self.handle.status();
+            timeout(WAIT, status.wait_for(check))
+                .await
+                .expect("the status changed in time")
+                .expect("the agent is running")
+                .clone()
+        }
+
+        async fn signal(&self, signal: Signal) {
+            self.handle.signals().send(signal).await.unwrap();
+        }
+    }
+
+    fn selection(profile: Profile, exit: Exit) -> Selection {
+        Selection { profile, exit }
+    }
+
+    fn always(entry: &str) -> RuleLists {
+        let mut lists = RuleLists::new();
+        let rule = RoutingRule::parse(entry, DomainMatch::default()).unwrap();
+        lists.add(RuleListKind::Always, rule).unwrap();
+        lists
+    }
+
+    fn is_connected(status: &AgentStatus) -> bool {
+        matches!(status.connection, ConnectionState::Connected { .. })
+    }
+
+    fn is_down(status: &AgentStatus) -> bool {
+        matches!(status.connection, ConnectionState::Down { .. })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_connect_with_the_frame_port_held_is_refused_naming_the_holder() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.probe.set_legacy(&["StealthSingBox", "wgframe"]);
+        agent.probe.set_port(PortHealth::InUse {
+            by: Some("wgframe".to_owned()),
+        });
+
+        let refused = agent.handle.connect(None).await;
+
+        assert_eq!(
+            refused,
+            Err(Error::PortInUse {
+                port: 0,
+                by: Some("wgframe".to_owned()),
+            })
+        );
+        assert_eq!(agent.tunnel.ups(), 0);
+        let status = agent.status();
+        assert_eq!(status.connection, ConnectionState::Off);
+        let health = status.health.expect("a health check ran");
+        assert_eq!(health.legacy_services, ["StealthSingBox", "wgframe"]);
+
+        agent
+            .handle
+            .connect(Some(selection(Profile::Internet, Exit::Reality)))
+            .await
+            .unwrap();
+        assert!(
+            is_connected(&agent.status()),
+            "internet needs no frame port"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_profile_switch_reconfigures_wireguard_and_the_router_in_place() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.connect(None).await.unwrap();
+        let ConnectionState::Connected { since, .. } = agent.status().connection else {
+            panic!("not connected: {:?}", agent.status().connection);
+        };
+        assert_eq!(agent.tunnel.ups(), 1);
+        assert_eq!(agent.router.last_plan().mode, Mode::Full);
+        let health = agent.status().health.expect("a health check ran");
+        assert_eq!(health.processes[0].name, WGFRAME);
+        assert_eq!(health.frame_port, Some(PortHealth::NotListening));
+        sleep(Duration::from_secs(30)).await;
+
+        agent
+            .handle
+            .select(selection(Profile::Internet, Exit::Reality))
+            .await
+            .unwrap();
+        assert_eq!(agent.tunnel.downs(), 1);
+        assert_eq!(agent.router.last_plan().mode, Mode::Internet);
+        let status = agent.status();
+        assert_eq!(
+            status.connection,
+            ConnectionState::Connected {
+                selection: selection(Profile::Internet, Exit::Reality),
+                since,
+            }
+        );
+        let health = status.health.expect("a health check ran");
+        assert_eq!(health.tunnel, None);
+        assert!(health.processes.is_empty(), "wgframe stopped");
+
+        agent
+            .handle
+            .select(selection(Profile::Lan, Exit::Reality))
+            .await
+            .unwrap();
+        assert_eq!(agent.tunnel.ups(), 2);
+        assert_eq!(agent.router.last_plan().mode, Mode::Lan);
+        assert_eq!(
+            agent.transport.connects(),
+            [Exit::Reality],
+            "the transport stayed connected"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_exit_switch_reconnects_the_transport_and_excludes_the_new_exit() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.connect(None).await.unwrap();
+
+        agent
+            .handle
+            .select(selection(Profile::Full, Exit::Cdn))
+            .await
+            .unwrap();
+
+        assert_eq!(agent.transport.connects(), [Exit::Reality, Exit::Cdn]);
+        assert_eq!(agent.tunnel.ups(), 1);
+        assert_eq!(agent.router.last_plan().excluded_routes, ["104.16.1.1/32"]);
+        let status = agent.status();
+        assert_eq!(
+            status.connection.selection(),
+            Some(selection(Profile::Full, Exit::Cdn))
+        );
+        assert!(is_connected(&status));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_off_with_always_rules_captures_only_those_entries() {
+        let agent = Harness::imported(Profile::Full).await;
+        assert!(agent.transport.connects().is_empty());
+
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+
+        let status = agent.status();
+        assert_eq!(status.connection, ConnectionState::Off);
+        assert_eq!(status.rules.always, 1);
+        assert_eq!(status.routes.always, Some(RouteState::Through));
+        assert_eq!(status.routes.internet, Some(RouteState::Direct));
+        let plan = agent.router.last_plan();
+        assert_eq!(plan.mode, Mode::Off);
+        assert_eq!(plan.tun_routes, ["203.0.113.7/32"]);
+        assert_eq!(plan.tunnel, TunnelState::Up);
+        assert_eq!(plan.unmatched, Route::Direct);
+        assert_eq!(agent.transport.connects(), [Exit::Reality]);
+        assert_eq!(agent.tunnel.ups(), 0, "WireGuard stays off");
+
+        agent.handle.set_rules(RuleLists::new()).await.unwrap();
+
+        assert_eq!(agent.transport.disconnects(), 1);
+        assert!(agent.router.last_plan().tun_routes.is_empty());
+        assert_eq!(agent.status().routes.always, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_exit_failure_fails_open_and_a_probe_brings_it_back() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+        agent.handle.connect(None).await.unwrap();
+        agent.transport.fail_with(Some(ExitFailure::Refused));
+
+        agent.signal(Signal::ExitFailed(ExitFailure::Refused)).await;
+
+        let down = agent.until(is_down).await;
+        assert_eq!(down.routes.internet, Some(RouteState::Waiting));
+        assert_eq!(down.routes.always, Some(RouteState::Bypassed));
+        assert_eq!(down.routes.lan, Some(RouteState::Unreachable));
+        let plan = agent.router.last_plan();
+        assert_eq!(plan.tunnel, TunnelState::Down);
+        assert_eq!(plan.unmatched, Route::Refuse, "internet waits");
+        assert_eq!(plan.entries[0].route, Route::Direct, "always fails open");
+        sleep(Duration::from_secs(5)).await;
+        let still_down = agent.status();
+        assert!(is_down(&still_down));
+        let exit = still_down.health.and_then(|health| health.exit).unwrap();
+        assert!(exit.failures >= 2, "the probes kept failing: {exit:?}");
+        assert_eq!(exit.last_failure, Some(ExitFailure::Refused));
+
+        agent.transport.fail_with(None);
+
+        let back = agent.until(is_connected).await;
+        assert_eq!(back.routes.always, Some(RouteState::Through));
+        assert_eq!(back.routes.internet, Some(RouteState::Through));
+        let plan = agent.router.last_plan();
+        assert_eq!(plan.tunnel, TunnelState::Up);
+        assert_eq!(plan.unmatched, Route::Vpn);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_off_with_rules_while_the_exit_is_down_bypasses_them_until_it_returns() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.transport.fail_with(Some(ExitFailure::Timeout));
+
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+
+        let status = agent.status();
+        assert_eq!(status.connection, ConnectionState::Off);
+        assert_eq!(status.routes.always, Some(RouteState::Bypassed));
+        let plan = agent.router.last_plan();
+        assert_eq!((plan.mode, plan.tunnel), (Mode::Off, TunnelState::Down));
+        assert_eq!(plan.entries[0].route, Route::Direct);
+
+        agent.transport.fail_with(None);
+
+        agent
+            .until(|status| status.routes.always == Some(RouteState::Through))
+            .await;
+        assert_eq!(agent.router.last_plan().tunnel, TunnelState::Up);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_stale_handshake_while_sending_replaces_the_stream_until_traffic_returns() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.connect(None).await.unwrap();
+        agent.tunnel.set_stats(WireGuardStats {
+            up: true,
+            mtu: Some(60000),
+            latest_handshake: Some(Timestamp::from_unix_seconds(CLOCK_START - 200)),
+            received_bytes: 0,
+            sent_bytes: 4096,
+        });
+
+        let stale = agent
+            .until(|status| matches!(status.connection, ConnectionState::Reconnecting { .. }))
+            .await;
+        let stream = stale
+            .health
+            .and_then(|health| health.tunnel)
+            .unwrap()
+            .stream;
+        assert!(
+            matches!(stream, StreamHealth::SendOnly { .. }),
+            "{stream:?}"
+        );
+
+        agent.tunnel.set_stats(WireGuardStats {
+            up: true,
+            mtu: Some(60000),
+            latest_handshake: Some(Timestamp::from_unix_seconds(CLOCK_START + 10)),
+            received_bytes: 2048,
+            sent_bytes: 8192,
+        });
+
+        let back = agent.until(is_connected).await;
+        let stream = back.health.and_then(|health| health.tunnel).unwrap().stream;
+        assert_eq!(stream, StreamHealth::Flowing);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_lost_tun_brings_wireguard_and_the_router_back() {
+        let agent = Harness::imported(Profile::Lan).await;
+        agent.handle.connect(None).await.unwrap();
+
+        agent.signal(Signal::TunLost).await;
+        sleep(Duration::from_secs(1)).await;
+
+        assert_eq!(agent.tunnel.ups(), 2);
+        assert!(is_connected(&agent.status()));
+    }
+
+    #[tokio::test]
+    async fn test_one_way_frame_stream_is_reported_as_send_only() {
+        let port = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|socket| socket.local_addr())
+            .unwrap()
+            .port();
+        let frame = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let agent = Harness::start(Settings {
+            frame_listen: frame,
+            frame_stall_timeout: Duration::from_millis(200),
+        });
+        agent
+            .handle
+            .import(sample_profile(), selection(Profile::Full, Exit::Reality))
+            .await
+            .unwrap();
+        agent.handle.connect(None).await.unwrap();
+        let wireguard = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut initiation = vec![0; 148];
+        initiation[0] = 1;
+
+        let mut status = agent.handle.status();
+        let stalled = timeout(WAIT, async {
+            loop {
+                wireguard.send_to(&initiation, frame).unwrap();
+                let reconnecting = status.borrow_and_update().clone();
+                if matches!(
+                    reconnecting.connection,
+                    ConnectionState::Reconnecting { .. }
+                ) {
+                    return reconnecting;
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the one-way stream was reported");
+
+        let stream = stalled
+            .health
+            .and_then(|health| health.tunnel)
+            .unwrap()
+            .stream;
+        assert!(
+            matches!(stream, StreamHealth::SendOnly { .. }),
+            "{stream:?}"
+        );
+    }
+}

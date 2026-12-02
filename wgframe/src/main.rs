@@ -46,7 +46,7 @@ async fn run(mode: Mode) -> Result<Infallible> {
             let config =
                 ClientConfig::new(resolve("udp", &udp).await?, resolve("tcp", &tcp).await?);
             let client = Client::bind(config.clone()).await?;
-            info!(udp = %config.udp_listen, tcp = %config.tcp_upstream, "client started");
+            info!(udp = %config.udp_listen, tcp = %config.upstream, "client started");
             client.run().await.map_err(anyhow::Error::from)
         }
         Mode::Server { tcp, udp } => {

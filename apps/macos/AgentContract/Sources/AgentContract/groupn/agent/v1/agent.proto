@@ -229,7 +229,7 @@ message PortHealth {
   }
 }
 
-// The state of a child process the agent supervises.
+// The state of a part the agent supervises: one of its own tasks or a child process.
 message ProcessHealth {
   message Running {
     uint32 restarts_24h = 1;
@@ -245,6 +245,39 @@ message ProcessHealth {
     CrashLoop crash_loop = 2;
     Stopped stopped = 3;
   }
+}
+
+// One part the agent supervises and its state.
+message ProcessEntry {
+  // The part's name, as in "transport" or "wireguard-go".
+  string name = 1;
+  ProcessHealth health = 2;
+}
+
+// Why the exit route's latest attempt failed.
+enum ExitFailure {
+  EXIT_FAILURE_UNSPECIFIED = 0;
+  // The server or the network refused the connection.
+  EXIT_FAILURE_REFUSED = 1;
+  // Nothing answered in time.
+  EXIT_FAILURE_TIMEOUT = 2;
+  // The TLS or REALITY handshake failed.
+  EXIT_FAILURE_TLS = 3;
+  // The server took the handshake but refused this device's VLESS user.
+  EXIT_FAILURE_AUTH = 4;
+  // Any other error, such as a reset mid-handshake.
+  EXIT_FAILURE_OTHER = 5;
+}
+
+// The health of the exit route the agent uses (REALITY or the CDN).
+message ExitHealth {
+  Exit exit = 1;
+  // The latest handshake that went through; unset before the first.
+  google.protobuf.Timestamp last_success = 2;
+  // Failed attempts in a row; zero once one goes through.
+  uint32 failures = 3;
+  // Why the latest failed attempt failed; unset before the first failure.
+  optional ExitFailure last_failure = 4;
 }
 
 // The WireGuard tunnel's health.
@@ -264,11 +297,19 @@ message HealthCheck {
   google.protobuf.Timestamp checked_at = 1;
   // WireGuard, when the profile runs it (LAN and Full).
   TunnelHealth tunnel = 2;
-  // sing-box's frame-in port (127.0.0.1:7000), when the profile runs it.
+  // wgframe's UDP endpoint (127.0.0.1:51821), when the profile runs WireGuard. Until revision 3
+  // it named sing-box's frame-in port.
   PortHealth frame_port = 3;
-  ProcessHealth sing_box = 4;
+  // Nodes run no sing-box since revision 3; agents leave it unset and clients ignore it.
+  ProcessHealth sing_box = 4 [deprecated = true];
   // Old stealth-lan services found on this device, which can hold its ports.
   repeated string legacy_services = 5;
+  // The parts the agent supervises: its own tasks and any child process (revision 3).
+  repeated ProcessEntry processes = 6;
+  // The exit route, while the tunnel or the always rules use it (revision 3).
+  ExitHealth exit = 7;
+  // Whether the agent's own TUN is up; unset when no TUN is needed (revision 3).
+  optional bool router_tun_up = 8;
 }
 
 // Everything the status stream carries.

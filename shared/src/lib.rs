@@ -53,8 +53,8 @@ pub use secret::REDACTED;
 pub use service::{LocalService, Protocol, Reachability, ServiceEntry, ServiceName, ServiceSpec};
 pub use state_json::{CdnKeys, ClientKeys, ServerKeys, ServerState, StateError};
 pub use status::{
-    AgentStatus, ConnectionState, HealthCheck, PortHealth, ProcessHealth, RouteState, Routes,
-    Selection, StreamHealth, TunnelHealth,
+    AgentStatus, ConnectionState, ExitFailure, ExitHealth, HealthCheck, PortHealth, ProcessEntry,
+    ProcessHealth, RouteState, Routes, Selection, StreamHealth, TunnelHealth,
 };
 pub use time::Timestamp;
 

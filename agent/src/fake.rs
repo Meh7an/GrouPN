@@ -1,0 +1,317 @@
+//! Fakes for every part, recording what the agent asked of them.
+
+use std::{
+    fmt, io,
+    net::Ipv4Addr,
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU32, Ordering},
+    },
+};
+
+use overlay_core::{RouterPlan, TransportConfig};
+use shared::{
+    CdnEndpoint, ClientProfile, DeviceKind, Exit, ExitFailure, HostNumber, Peer, PortHealth,
+    ServerEndpoint, Timestamp,
+};
+use tokio::{
+    io::{DuplexStream, ReadHalf, WriteHalf, duplex, split},
+    time::Instant,
+};
+
+use crate::{
+    parts::{BackendError, Clock, Router, SystemProbe, Transport, TunnelBackend, WireGuardStats},
+    process::{ChildExit, ChildSpec, ProcessRunner, RunningChild},
+};
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap()
+}
+
+/// A node profile with both exits, as in shared's tests.
+pub fn sample_profile() -> ClientProfile {
+    let host = |number| HostNumber::new(number).unwrap();
+    let peer = Peer::new(
+        "desk-01".parse().unwrap(),
+        DeviceKind::Node,
+        host(22),
+        vec![],
+    )
+    .unwrap();
+    ClientProfile {
+        peer,
+        wg_private_key: format!("{}d3c=", "d3d3".repeat(10)).parse().unwrap(),
+        vless_uuid: "22222222-2222-4222-8222-222222222222".parse().unwrap(),
+        server: ServerEndpoint {
+            address: Ipv4Addr::new(198, 51, 100, 10),
+            reality_sni: "www.example.com".parse().unwrap(),
+            reality_public_key: format!("{}IiI", "IiIi".repeat(10)).parse().unwrap(),
+            short_id: "0123456789abcdef".parse().unwrap(),
+            wg_public_key: format!("{}REQ=", "RERE".repeat(10)).parse().unwrap(),
+        },
+        cdn: Some(CdnEndpoint {
+            domain: "cdn.example.com".parse().unwrap(),
+            edge: Some("104.16.1.1".parse().unwrap()),
+            path: "/fedcba9876543210".parse().unwrap(),
+        }),
+        lan_routes: vec!["10.66.0.0/24".parse().unwrap()],
+        app_hosts: vec![host(23)],
+        node_mtu: 60000,
+        app_mtu: 9000,
+    }
+}
+
+/// A transport whose exits answer or fail as the test says; its streams swallow everything.
+#[derive(Debug, Default)]
+pub struct FakeTransport {
+    connects: Mutex<Vec<Exit>>,
+    failing: Mutex<Option<ExitFailure>>,
+    disconnects: AtomicU32,
+    far_ends: Arc<Mutex<Vec<DuplexStream>>>,
+}
+
+impl FakeTransport {
+    pub fn fail_with(&self, failure: Option<ExitFailure>) {
+        *lock(&self.failing) = failure;
+    }
+
+    pub fn connects(&self) -> Vec<Exit> {
+        lock(&self.connects).clone()
+    }
+
+    pub fn disconnects(&self) -> u32 {
+        self.disconnects.load(Ordering::Relaxed)
+    }
+}
+
+impl Transport for Arc<FakeTransport> {
+    type Upstream = FakeUpstream;
+
+    async fn connect(&self, _config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
+        lock(&self.connects).push(exit);
+        match *lock(&self.failing) {
+            Some(failure) => Err(failure),
+            None => Ok(()),
+        }
+    }
+
+    async fn disconnect(&self) {
+        self.disconnects.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn upstream(&self) -> FakeUpstream {
+        FakeUpstream {
+            far_ends: Arc::clone(&self.far_ends),
+        }
+    }
+}
+
+/// Opens in-memory streams whose far ends stay open and never answer.
+#[derive(Debug, Clone)]
+pub struct FakeUpstream {
+    far_ends: Arc<Mutex<Vec<DuplexStream>>>,
+}
+
+impl fmt::Display for FakeUpstream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the fake transport")
+    }
+}
+
+impl wgframe::Upstream for FakeUpstream {
+    type Reader = ReadHalf<DuplexStream>;
+    type Writer = WriteHalf<DuplexStream>;
+
+    async fn open(&self) -> io::Result<(Self::Reader, Self::Writer)> {
+        let (near, far) = duplex(1 << 20);
+        lock(&self.far_ends).push(far);
+        Ok(split(near))
+    }
+}
+
+/// A router that keeps every plan it was given.
+#[derive(Debug, Default)]
+pub struct FakeRouter {
+    plans: Mutex<Vec<RouterPlan>>,
+}
+
+impl FakeRouter {
+    pub fn last_plan(&self) -> RouterPlan {
+        lock(&self.plans)
+            .last()
+            .cloned()
+            .expect("a plan was applied")
+    }
+}
+
+impl Router for Arc<FakeRouter> {
+    async fn apply(&self, plan: &RouterPlan) -> Result<(), BackendError> {
+        lock(&self.plans).push(plan.clone());
+        Ok(())
+    }
+
+    fn tun_up(&self) -> Option<bool> {
+        lock(&self.plans)
+            .last()
+            .is_some_and(|plan| !plan.tun_routes.is_empty())
+            .then_some(true)
+    }
+}
+
+/// WireGuard that counts ups and downs and reports the stats the test sets.
+#[derive(Debug, Default)]
+pub struct FakeTunnel {
+    ups: AtomicU32,
+    downs: AtomicU32,
+    stats: Mutex<WireGuardStats>,
+}
+
+impl FakeTunnel {
+    pub fn ups(&self) -> u32 {
+        self.ups.load(Ordering::Relaxed)
+    }
+
+    pub fn downs(&self) -> u32 {
+        self.downs.load(Ordering::Relaxed)
+    }
+
+    pub fn set_stats(&self, stats: WireGuardStats) {
+        *lock(&self.stats) = stats;
+    }
+}
+
+impl TunnelBackend for Arc<FakeTunnel> {
+    async fn up(&self, _profile: &ClientProfile) -> Result<(), BackendError> {
+        self.ups.fetch_add(1, Ordering::Relaxed);
+        lock(&self.stats).up = true;
+        Ok(())
+    }
+
+    async fn down(&self) -> Result<(), BackendError> {
+        self.downs.fetch_add(1, Ordering::Relaxed);
+        lock(&self.stats).up = false;
+        Ok(())
+    }
+
+    async fn stats(&self) -> Result<WireGuardStats, BackendError> {
+        Ok(*lock(&self.stats))
+    }
+}
+
+/// Port and legacy-service answers the test sets.
+#[derive(Debug)]
+pub struct FakeProbe {
+    port: Mutex<PortHealth>,
+    legacy: Mutex<Vec<String>>,
+}
+
+impl Default for FakeProbe {
+    fn default() -> Self {
+        Self {
+            port: Mutex::new(PortHealth::NotListening),
+            legacy: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl FakeProbe {
+    pub fn set_port(&self, health: PortHealth) {
+        *lock(&self.port) = health;
+    }
+
+    pub fn set_legacy(&self, services: &[&str]) {
+        *lock(&self.legacy) = services.iter().map(|&name| name.to_owned()).collect();
+    }
+}
+
+impl SystemProbe for Arc<FakeProbe> {
+    async fn udp_port(&self, _port: u16) -> PortHealth {
+        lock(&self.port).clone()
+    }
+
+    async fn legacy_services(&self) -> Vec<String> {
+        lock(&self.legacy).clone()
+    }
+}
+
+/// Wall-clock seconds that follow Tokio's clock, so paused tests move it too.
+#[derive(Debug)]
+pub struct FakeClock {
+    origin: Instant,
+}
+
+/// Where [`FakeClock`] starts.
+pub const CLOCK_START: i64 = 1_764_320_000;
+
+impl Default for FakeClock {
+    fn default() -> Self {
+        Self {
+            origin: Instant::now(),
+        }
+    }
+}
+
+impl Clock for FakeClock {
+    fn now(&self) -> Timestamp {
+        let elapsed = i64::try_from(self.origin.elapsed().as_secs()).unwrap();
+        Timestamp::from_unix_seconds(CLOCK_START + elapsed)
+    }
+}
+
+/// Starts children that print their output and exit at once, or fail to start.
+#[derive(Debug)]
+pub struct FakeRunner {
+    output: Option<&'static [u8]>,
+    spawned: AtomicU32,
+}
+
+impl FakeRunner {
+    pub fn exiting_with(output: &'static [u8]) -> Self {
+        Self {
+            output: Some(output),
+            spawned: AtomicU32::new(0),
+        }
+    }
+
+    pub fn failing_to_spawn() -> Self {
+        Self {
+            output: None,
+            spawned: AtomicU32::new(0),
+        }
+    }
+
+    pub fn spawned(&self) -> u32 {
+        self.spawned.load(Ordering::Relaxed)
+    }
+}
+
+impl ProcessRunner for FakeRunner {
+    type Child = FakeChild;
+
+    fn spawn(&self, _spec: &ChildSpec) -> io::Result<FakeChild> {
+        self.spawned.fetch_add(1, Ordering::Relaxed);
+        match self.output {
+            Some(output) => Ok(FakeChild {
+                output: Some(output),
+            }),
+            None => Err(io::Error::from(io::ErrorKind::NotFound)),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct FakeChild {
+    output: Option<&'static [u8]>,
+}
+
+impl RunningChild for FakeChild {
+    type Output = &'static [u8];
+
+    fn take_output(&mut self) -> Vec<&'static [u8]> {
+        self.output.take().into_iter().collect()
+    }
+
+    async fn wait(&mut self) -> io::Result<ChildExit> {
+        Ok(ChildExit { code: Some(1) })
+    }
+}

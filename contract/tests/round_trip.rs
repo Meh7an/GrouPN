@@ -10,12 +10,12 @@ use prost::Message;
 use shared::{
     AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AgentStatus,
     AuditEntry, AuditOutcome, CdnPort, CdnSettings, ClientProfile, ConnectionState, DeviceKind,
-    DomainMatch, DomainProblem, EncodedKind, Exit, HealthCheck, HostNumber, LabelProblem,
-    LocalService, Peer, PeerName, PeerStatus, PortHealth, Presence, ProcessHealth, Profile,
-    Protocol, Reachability, RealityPublicKey, RouteState, Routes, RoutingRule, RuleCounts,
-    RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint, ServiceEntry, ServiceSpec,
-    ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth, ValidationError, VlessUuid,
-    WgPrivateKey, WgPublicKey,
+    DomainMatch, DomainProblem, EncodedKind, Exit, ExitFailure, ExitHealth, HealthCheck,
+    HostNumber, LabelProblem, LocalService, Peer, PeerName, PeerStatus, PortHealth, Presence,
+    ProcessEntry, ProcessHealth, Profile, Protocol, Reachability, RealityPublicKey, RouteState,
+    Routes, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint,
+    ServiceEntry, ServiceSpec, ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth,
+    ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
     api::{
         AddressChangeRequest, AdminChallenge, AdminChallengeRequest, ApiError, AuditLog,
         FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction, SshSignature,
@@ -93,7 +93,17 @@ fn healthy_check(stream: StreamHealth, frame_port: PortHealth) -> HealthCheck {
             stream,
         }),
         frame_port: Some(frame_port),
-        sing_box: ProcessHealth::Running { restarts_24h: 0 },
+        processes: vec![ProcessEntry {
+            name: "transport".to_owned(),
+            health: ProcessHealth::Running { restarts_24h: 0 },
+        }],
+        exit: Some(ExitHealth {
+            exit: Exit::Reality,
+            last_success: Some(at(1_764_320_150)),
+            failures: 0,
+            last_failure: None,
+        }),
+        router_tun_up: Some(true),
         legacy_services: vec![],
     }
 }
@@ -184,11 +194,22 @@ fn test_health_check_round_trips_in_every_state() {
     for (stream, port) in streams.into_iter().zip(ports) {
         round_trip::<_, v1::HealthCheck>(healthy_check(stream, port));
     }
-    for sing_box in [
+    let failures = [
+        Some(ExitFailure::Refused),
+        Some(ExitFailure::Timeout),
+        Some(ExitFailure::Tls),
+        Some(ExitFailure::Auth),
+        Some(ExitFailure::Other),
+    ];
+    for (process, last_failure) in [
         ProcessHealth::Running { restarts_24h: 2 },
         ProcessHealth::CrashLoop { restarts_24h: 120 },
         ProcessHealth::Stopped,
-    ] {
+    ]
+    .into_iter()
+    .cycle()
+    .zip(failures)
+    {
         round_trip::<_, v1::HealthCheck>(HealthCheck {
             checked_at: at(1),
             tunnel: Some(TunnelHealth {
@@ -200,10 +221,37 @@ fn test_health_check_round_trips_in_every_state() {
                 stream: StreamHealth::Closed,
             }),
             frame_port: None,
-            sing_box,
+            processes: vec![ProcessEntry {
+                name: "wireguard-go".to_owned(),
+                health: process,
+            }],
+            exit: Some(ExitHealth {
+                exit: Exit::Cdn,
+                last_success: None,
+                failures: 4,
+                last_failure,
+            }),
+            router_tun_up: None,
             legacy_services: vec!["StealthSingBox".to_owned(), "wgframe".to_owned()],
         });
     }
+}
+
+#[test]
+fn test_health_check_from_revision_2_reads_without_the_new_fields() {
+    #[expect(deprecated, reason = "an older agent still sends sing_box")]
+    let old = v1::HealthCheck {
+        checked_at: Some(prost_types::Timestamp {
+            seconds: 1,
+            nanos: 0,
+        }),
+        sing_box: Some(ProcessHealth::Stopped.into()),
+        ..v1::HealthCheck::default()
+    };
+    let health = HealthCheck::try_from(old).unwrap();
+    assert!(health.processes.is_empty());
+    assert_eq!(health.exit, None);
+    assert_eq!(health.router_tun_up, None);
 }
 
 #[test]
