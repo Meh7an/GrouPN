@@ -13,6 +13,13 @@ members = [
     "spikes/tray-linux",
     "wgframe",
 ]
+exclude = ["vendor/smoltcp"]
+
+# smoltcp 0.14.0 as published, plus one fix in src/socket/tcp.rs: a FIN whose segment was trimmed
+# at the right edge of the receive window is ignored, instead of closing the stream without the
+# trimmed octets. Upstream main still has the bug. Drop this patch once a release fixes it.
+[patch.crates-io]
+smoltcp = { path = "vendor/smoltcp" }
 
 # Release binaries are deployed (wgframe on the hub and the nodes): one codegen unit and LTO for
 # speed, stripped like the Go build's `-s -w`.
