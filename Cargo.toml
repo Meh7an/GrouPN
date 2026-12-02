@@ -15,7 +15,10 @@ members = [
     "spikes/tray-linux",
     "wgframe",
 ]
-exclude = ["vendor/smoltcp"]
+# vendor/rustls is cfal's rustls fork with REALITY hooks (github.com/cfal/rustls, f1a23c18, on
+# rustls 0.23.46), packaged by `cargo package`. Only `transport` depends on it, by path; it does
+# not replace crates.io rustls for other crates.
+exclude = ["vendor/rustls", "vendor/smoltcp"]
 
 # smoltcp 0.14.0 as published, plus one fix in src/socket/tcp.rs: a FIN whose segment was trimmed
 # at the right edge of the receive window is ignored, instead of closing the stream without the
