@@ -323,7 +323,9 @@ fn test_services_replace_and_record_probes() {
         ]
     );
 
-    assert!(repo::replace_services(&mut conn, &desk_name, std::slice::from_ref(&game), at(3)).unwrap());
+    assert!(
+        repo::replace_services(&mut conn, &desk_name, std::slice::from_ref(&game), at(3)).unwrap()
+    );
     let stored = repo::services(&mut conn).unwrap();
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].service, game);
