@@ -196,6 +196,10 @@ fn parse_target(value: &str) -> anyhow::Result<Target> {
     Ok(Target::Name(host.to_owned(), port.parse()?))
 }
 
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(clippy::default_constructed_unit_structs, clippy::drop_non_drop)
+)]
 fn main() -> anyhow::Result<()> {
     let args = Args::parse()?;
     logging::start();
