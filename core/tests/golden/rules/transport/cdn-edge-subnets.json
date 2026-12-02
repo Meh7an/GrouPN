@@ -1,0 +1,19 @@
+{
+  "reality": {
+    "server": "203.0.113.10",
+    "server_port": 443,
+    "server_name": "www.example.com",
+    "public_key": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+    "short_id": "0123456789abcdef",
+    "uuid": "55555555-5555-4555-8555-555555555555",
+    "flow": "xtls-rprx-vision"
+  },
+  "cdn": {
+    "server": "198.51.100.7",
+    "server_port": 443,
+    "server_name": "cdn.example.com",
+    "path": "/fedcba9876543210",
+    "host": "cdn.example.com",
+    "uuid": "55555555-5555-4555-8555-555555555555"
+  }
+}

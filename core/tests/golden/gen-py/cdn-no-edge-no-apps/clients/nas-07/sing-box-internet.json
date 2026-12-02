@@ -1,0 +1,86 @@
+{
+  "log": {
+    "level": "warn"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": [
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "mtu": 1280,
+      "auto_route": true,
+      "stack": "mixed",
+      "strict_route": true
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "reality",
+      "server": "198.51.100.20",
+      "server_port": 443,
+      "uuid": "88888888-8888-4888-8888-888888888888",
+      "flow": "xtls-rprx-vision",
+      "tls": {
+        "enabled": true,
+        "server_name": "www.example.org",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        },
+        "reality": {
+          "enabled": true,
+          "public_key": "__________________________________________8",
+          "short_id": "ffeeddccbbaa9988"
+        }
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "dns": {
+    "servers": [
+      {
+        "type": "https",
+        "tag": "remote",
+        "server": "1.1.1.1",
+        "detour": "reality"
+      }
+    ],
+    "final": "remote",
+    "strategy": "ipv4_only"
+  },
+  "route": {
+    "rules": [
+      {
+        "ip_version": 6,
+        "port": [
+          53
+        ],
+        "action": "hijack-dns"
+      },
+      {
+        "ip_version": 6,
+        "action": "reject"
+      },
+      {
+        "action": "sniff"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "direct"
+      }
+    ],
+    "final": "reality",
+    "auto_detect_interface": true
+  }
+}

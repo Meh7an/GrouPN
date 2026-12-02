@@ -1,0 +1,143 @@
+{
+  "log": {
+    "level": "warn"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": [
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "mtu": 9000,
+      "auto_route": true,
+      "stack": "mixed",
+      "route_address": [
+        "10.66.0.0/24",
+        "192.168.10.0/24",
+        "192.168.20.0/24",
+        "172.16.5.0/24",
+        "203.0.113.0/24",
+        "198.51.100.9/32",
+        "198.18.0.0/15"
+      ]
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "reality",
+      "server": "203.0.113.10",
+      "server_port": 443,
+      "uuid": "33333333-3333-4333-8333-333333333333",
+      "flow": "xtls-rprx-vision",
+      "tls": {
+        "enabled": true,
+        "server_name": "www.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        },
+        "reality": {
+          "enabled": true,
+          "public_key": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+          "short_id": "0123456789abcdef"
+        }
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "endpoints": [
+    {
+      "type": "wireguard",
+      "tag": "lan",
+      "mtu": 9000,
+      "address": [
+        "10.66.0.13/32"
+      ],
+      "private_key": "u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7s=",
+      "peers": [
+        {
+          "address": "127.0.0.1",
+          "port": 51820,
+          "public_key": "REREREREREREREREREREREREREREREREREREREREREQ=",
+          "allowed_ips": [
+            "10.66.0.0/24",
+            "192.168.10.0/24",
+            "192.168.20.0/24",
+            "172.16.5.0/24"
+          ],
+          "persistent_keepalive_interval": 25
+        }
+      ],
+      "detour": "reality"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "ip_cidr": [
+          "10.66.0.0/24",
+          "192.168.10.0/24",
+          "192.168.20.0/24",
+          "172.16.5.0/24"
+        ],
+        "outbound": "lan"
+      },
+      {
+        "action": "sniff"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "domain": [
+          "api.service.test"
+        ],
+        "domain_suffix": [
+          "example.com"
+        ],
+        "outbound": "reality"
+      },
+      {
+        "ip_cidr": [
+          "198.51.100.9/32",
+          "203.0.113.0/24"
+        ],
+        "outbound": "reality"
+      }
+    ],
+    "final": "direct",
+    "auto_detect_interface": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "fakeip",
+        "tag": "fakeip",
+        "inet4_range": "198.18.0.0/15"
+      },
+      {
+        "type": "local",
+        "tag": "local"
+      }
+    ],
+    "rules": [
+      {
+        "domain": [
+          "api.service.test"
+        ],
+        "domain_suffix": [
+          "example.com"
+        ],
+        "server": "fakeip"
+      }
+    ],
+    "final": "local"
+  }
+}

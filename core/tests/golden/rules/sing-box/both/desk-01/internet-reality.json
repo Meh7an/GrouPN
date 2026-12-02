@@ -1,0 +1,168 @@
+{
+  "log": {
+    "level": "warn"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": [
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "mtu": 9000,
+      "auto_route": true,
+      "stack": "mixed",
+      "strict_route": true,
+      "route_exclude_address": [
+        "203.0.113.7/32",
+        "192.0.2.0/24"
+      ]
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "reality",
+      "server": "203.0.113.10",
+      "server_port": 443,
+      "uuid": "11111111-1111-4111-8111-111111111111",
+      "flow": "xtls-rprx-vision",
+      "tls": {
+        "enabled": true,
+        "server_name": "www.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        },
+        "reality": {
+          "enabled": true,
+          "public_key": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+          "short_id": "0123456789abcdef"
+        }
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "dns": {
+    "servers": [
+      {
+        "type": "https",
+        "tag": "remote",
+        "server": "1.1.1.1",
+        "detour": "reality"
+      },
+      {
+        "type": "local",
+        "tag": "local"
+      }
+    ],
+    "rules": [
+      {
+        "domain": [
+          "api.service.test"
+        ],
+        "server": "remote"
+      },
+      {
+        "domain_suffix": [
+          "cdn.example.com"
+        ],
+        "server": "local"
+      },
+      {
+        "domain_suffix": [
+          "example.com"
+        ],
+        "server": "remote"
+      },
+      {
+        "domain_suffix": [
+          "service.test"
+        ],
+        "server": "local"
+      }
+    ],
+    "final": "remote",
+    "strategy": "ipv4_only"
+  },
+  "route": {
+    "rules": [
+      {
+        "ip_version": 6,
+        "port": [
+          53
+        ],
+        "action": "hijack-dns"
+      },
+      {
+        "ip_version": 6,
+        "action": "reject"
+      },
+      {
+        "action": "sniff"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "domain": [
+          "api.service.test"
+        ],
+        "outbound": "reality"
+      },
+      {
+        "domain_suffix": [
+          "cdn.example.com"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "domain_suffix": [
+          "example.com"
+        ],
+        "outbound": "reality"
+      },
+      {
+        "domain_suffix": [
+          "service.test"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "ip_cidr": [
+          "198.51.100.9/32"
+        ],
+        "outbound": "reality"
+      },
+      {
+        "ip_cidr": [
+          "203.0.113.7/32"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "ip_cidr": [
+          "203.0.113.0/24"
+        ],
+        "outbound": "reality"
+      },
+      {
+        "ip_cidr": [
+          "192.0.2.0/24"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "direct"
+      }
+    ],
+    "final": "reality",
+    "auto_detect_interface": true
+  }
+}

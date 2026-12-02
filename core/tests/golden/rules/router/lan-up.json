@@ -1,0 +1,76 @@
+{
+  "mode": "lan",
+  "tunnel": "up",
+  "tun_routes": [
+    "203.0.113.0/24",
+    "198.51.100.9/32",
+    "198.18.0.0/16"
+  ],
+  "excluded_routes": [],
+  "fake_ip_range": "198.18.0.0/16",
+  "fake_ip_domains": [
+    "example.com",
+    "api.service.test"
+  ],
+  "local_domains": [],
+  "entries": [
+    {
+      "rule": {
+        "domain": "api.service.test"
+      },
+      "list": "always",
+      "route": "vpn"
+    },
+    {
+      "rule": {
+        "domain_suffix": "cdn.example.com"
+      },
+      "list": "never",
+      "route": "direct"
+    },
+    {
+      "rule": {
+        "domain_suffix": "example.com"
+      },
+      "list": "always",
+      "route": "vpn"
+    },
+    {
+      "rule": {
+        "domain_suffix": "service.test"
+      },
+      "list": "never",
+      "route": "direct"
+    },
+    {
+      "rule": {
+        "ip": "198.51.100.9"
+      },
+      "list": "always",
+      "route": "vpn"
+    },
+    {
+      "rule": {
+        "ip": "203.0.113.7"
+      },
+      "list": "never",
+      "route": "direct"
+    },
+    {
+      "rule": {
+        "cidr": "203.0.113.0/24"
+      },
+      "list": "always",
+      "route": "vpn"
+    },
+    {
+      "rule": {
+        "cidr": "192.0.2.0/24"
+      },
+      "list": "never",
+      "route": "direct"
+    }
+  ],
+  "unmatched": "direct",
+  "unmatched_private": "direct"
+}

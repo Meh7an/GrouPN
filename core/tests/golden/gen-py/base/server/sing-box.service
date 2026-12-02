@@ -1,0 +1,13 @@
+[Unit]
+Description=sing-box REALITY
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/sing-box run -c /etc/stealth-lan/sing-box.json
+Restart=always
+RestartSec=2
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

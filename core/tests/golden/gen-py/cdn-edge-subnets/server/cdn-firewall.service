@@ -1,0 +1,12 @@
+[Unit]
+Description=Allow only Cloudflare to reach the CDN origin port
+Before=sing-box.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/etc/stealth-lan/cdn-firewall.sh up
+ExecStop=/etc/stealth-lan/cdn-firewall.sh down
+
+[Install]
+WantedBy=multi-user.target

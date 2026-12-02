@@ -1,0 +1,121 @@
+{
+  "log": {
+    "level": "warn"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": [
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "mtu": 9000,
+      "auto_route": true,
+      "stack": "mixed",
+      "strict_route": true
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "reality",
+      "server": "203.0.113.10",
+      "server_port": 443,
+      "uuid": "33333333-3333-4333-8333-333333333333",
+      "flow": "xtls-rprx-vision",
+      "tls": {
+        "enabled": true,
+        "server_name": "www.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        },
+        "reality": {
+          "enabled": true,
+          "public_key": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+          "short_id": "0123456789abcdef"
+        }
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "endpoints": [
+    {
+      "type": "wireguard",
+      "tag": "lan",
+      "mtu": 9000,
+      "address": [
+        "10.66.0.13/32"
+      ],
+      "private_key": "u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7s=",
+      "peers": [
+        {
+          "address": "127.0.0.1",
+          "port": 51820,
+          "public_key": "REREREREREREREREREREREREREREREREREREREREREQ=",
+          "allowed_ips": [
+            "10.66.0.0/24",
+            "192.168.10.0/24",
+            "192.168.20.0/24",
+            "172.16.5.0/24"
+          ],
+          "persistent_keepalive_interval": 25
+        }
+      ],
+      "detour": "reality"
+    }
+  ],
+  "dns": {
+    "servers": [
+      {
+        "type": "https",
+        "tag": "remote",
+        "server": "1.1.1.1",
+        "detour": "reality"
+      }
+    ],
+    "final": "remote",
+    "strategy": "ipv4_only"
+  },
+  "route": {
+    "rules": [
+      {
+        "ip_version": 6,
+        "port": [
+          53
+        ],
+        "action": "hijack-dns"
+      },
+      {
+        "ip_version": 6,
+        "action": "reject"
+      },
+      {
+        "action": "sniff"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "ip_cidr": [
+          "10.66.0.0/24",
+          "192.168.10.0/24",
+          "192.168.20.0/24",
+          "172.16.5.0/24"
+        ],
+        "outbound": "lan"
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "direct"
+      }
+    ],
+    "final": "reality",
+    "auto_detect_interface": true
+  }
+}

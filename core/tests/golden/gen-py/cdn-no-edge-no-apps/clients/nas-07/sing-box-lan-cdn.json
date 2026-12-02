@@ -1,0 +1,66 @@
+{
+  "log": {
+    "level": "warn"
+  },
+  "inbounds": [
+    {
+      "type": "direct",
+      "tag": "frame-in",
+      "listen": "127.0.0.1",
+      "listen_port": 7000,
+      "network": "tcp",
+      "override_address": "127.0.0.1",
+      "override_port": 7001
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "cdn",
+      "server": "edge.example.net",
+      "server_port": 443,
+      "uuid": "88888888-8888-4888-8888-888888888888",
+      "domain_resolver": "local",
+      "tls": {
+        "enabled": true,
+        "server_name": "edge.example.net",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "transport": {
+        "type": "ws",
+        "path": "/0011223344556677",
+        "headers": {
+          "Host": "edge.example.net"
+        }
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "inbound": [
+          "frame-in"
+        ],
+        "outbound": "cdn"
+      }
+    ],
+    "final": "cdn",
+    "auto_detect_interface": true,
+    "default_domain_resolver": "local"
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "local",
+        "tag": "local"
+      }
+    ]
+  }
+}

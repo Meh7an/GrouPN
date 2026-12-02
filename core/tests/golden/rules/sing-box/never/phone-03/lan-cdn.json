@@ -1,0 +1,103 @@
+{
+  "log": {
+    "level": "warn"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": [
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "mtu": 9000,
+      "auto_route": true,
+      "stack": "mixed",
+      "route_address": [
+        "10.66.0.0/24",
+        "192.168.10.0/24",
+        "192.168.20.0/24",
+        "172.16.5.0/24"
+      ]
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "cdn",
+      "server": "198.51.100.7",
+      "server_port": 443,
+      "uuid": "33333333-3333-4333-8333-333333333333",
+      "domain_resolver": "local",
+      "tls": {
+        "enabled": true,
+        "server_name": "cdn.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "transport": {
+        "type": "ws",
+        "path": "/fedcba9876543210",
+        "headers": {
+          "Host": "cdn.example.com"
+        }
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "endpoints": [
+    {
+      "type": "wireguard",
+      "tag": "lan",
+      "mtu": 9000,
+      "address": [
+        "10.66.0.13/32"
+      ],
+      "private_key": "u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7s=",
+      "peers": [
+        {
+          "address": "127.0.0.1",
+          "port": 51820,
+          "public_key": "REREREREREREREREREREREREREREREREREREREREREQ=",
+          "allowed_ips": [
+            "10.66.0.0/24",
+            "192.168.10.0/24",
+            "192.168.20.0/24",
+            "172.16.5.0/24"
+          ],
+          "persistent_keepalive_interval": 25
+        }
+      ],
+      "detour": "cdn"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "ip_cidr": [
+          "10.66.0.0/24",
+          "192.168.10.0/24",
+          "192.168.20.0/24",
+          "172.16.5.0/24"
+        ],
+        "outbound": "lan"
+      }
+    ],
+    "final": "direct",
+    "auto_detect_interface": true,
+    "default_domain_resolver": "local"
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "local",
+        "tag": "local"
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "settings": {
+    "server_address": "203.0.113.10",
+    "reality_sni": "www.example.com",
+    "node_mtu": 60000,
+    "app_mtu": 9000,
+    "cdn": null
+  },
+  "peers": [
+    {"name": "desk-01", "kind": "node", "host": 11},
+    {"name": "laptop-02", "kind": "node", "host": 12},
+    {"name": "phone-03", "kind": "app", "host": 13},
+    {"name": "tablet-04", "kind": "app", "host": 16}
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "log": {
+    "level": "warn"
+  },
+  "inbounds": [
+    {
+      "type": "direct",
+      "tag": "frame-in",
+      "listen": "127.0.0.1",
+      "listen_port": 7000,
+      "network": "tcp",
+      "override_address": "127.0.0.1",
+      "override_port": 7001
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "cdn",
+      "server": "198.51.100.7",
+      "server_port": 443,
+      "uuid": "11111111-1111-4111-8111-111111111111",
+      "domain_resolver": "local",
+      "tls": {
+        "enabled": true,
+        "server_name": "cdn.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "transport": {
+        "type": "ws",
+        "path": "/fedcba9876543210",
+        "headers": {
+          "Host": "cdn.example.com"
+        }
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "inbound": [
+          "frame-in"
+        ],
+        "outbound": "cdn"
+      }
+    ],
+    "final": "cdn",
+    "auto_detect_interface": true,
+    "default_domain_resolver": "local"
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "local",
+        "tag": "local"
+      }
+    ]
+  }
+}

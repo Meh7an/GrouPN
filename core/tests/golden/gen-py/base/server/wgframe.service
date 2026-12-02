@@ -1,0 +1,13 @@
+[Unit]
+Description=wgframe server (TCP stream -> WireGuard)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/wgframe server -tcp 127.0.0.1:7001 -udp 127.0.0.1:51820
+Restart=always
+RestartSec=2
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

@@ -32,6 +32,10 @@ id_ecdsa*
 id_rsa*
 !*.pub
 
+# overlay-core's golden fixtures: gen.py's output for fake states (repeated-byte keys, fake
+# UUIDs and PEMs, documentation addresses), kept under the names gen.py gives them.
+!/core/tests/golden/**
+
 # Local environment and tool settings
 .env
 .env.*

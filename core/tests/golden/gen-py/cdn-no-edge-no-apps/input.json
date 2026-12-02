@@ -1,0 +1,13 @@
+{
+  "settings": {
+    "server_address": "198.51.100.20",
+    "reality_sni": "www.example.org",
+    "node_mtu": 1420,
+    "app_mtu": 1280,
+    "cdn": {"domain": "edge.example.net", "origin_port": 8443, "edge": null}
+  },
+  "peers": [
+    {"name": "desk-01", "kind": "node", "host": 11},
+    {"name": "nas-07", "kind": "node", "host": 30, "subnets": ["10.20.0.0/16"]}
+  ]
+}

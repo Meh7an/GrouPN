@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "contract",
+    "core",
     "fake-agent",
     "server",
     "shared",
@@ -27,3 +28,11 @@ smoltcp = { path = "vendor/smoltcp" }
 lto = true
 codegen-units = 1
 strip = true
+
+# RSA-2048 key generation for the CDN certificate (overlay-core) is slow unoptimized, so its
+# big-integer math is built optimized in debug builds and tests too.
+[profile.dev.package.rsa]
+opt-level = 3
+
+[profile.dev.package.crypto-bigint]
+opt-level = 3
