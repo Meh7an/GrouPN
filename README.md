@@ -11,6 +11,7 @@ WireGuard, carried by wgframe framing through sing-box VLESS + REALITY. It repla
 | `shared/` | Types and constants every crate shares |
 | `contract/` | The app <-> agent contract in Rust (tonic) and its mapping to `shared` |
 | `wgframe/` | WireGuard's UDP as one framed TCP stream: a library and a drop-in for the Go tool |
+| `transport/` | The node's way out: VLESS over REALITY with Vision, and over the CDN, with Chrome 158's ClientHello |
 | `proto/` | The app <-> agent protobuf contract |
 | `fake-agent/` | A fake agent on the contract with scripted states, for the apps until the real agent (M3.1) and for UI tests after |
 | `apps/` | The native Windows, macOS and Linux apps |
@@ -106,6 +107,21 @@ the Go server's 5-minute timeout.
 ```sh
 WGFRAME_GO_BIN=/path/to/go/wgframe cargo test -p wgframe --test relay -- --ignored
 ```
+
+## Transport
+
+`transport` runs TLS on `vendor/rustls`, cfal's REALITY fork of rustls 0.23.46 plus our ClientHello
+hook, with aws-lc-rs. Building it needs a C compiler; on Windows aarch64, clang-cl.
+
+The tests against sing-box 1.14.4 are ignored by default. They make their own keys and
+certificates, and the REALITY ones reach `www.microsoft.com` for the handshake:
+
+```sh
+SING_BOX_BIN=/path/to/sing-box cargo test -p transport -- --ignored
+```
+
+`spikes/transport/bench.sh` measures the crate's throughput against a local sing-box
+(`BENCH_CLIENTS="singbox groupn"`), through the example `transport/examples/forward.rs`.
 
 ## IPC spike
 

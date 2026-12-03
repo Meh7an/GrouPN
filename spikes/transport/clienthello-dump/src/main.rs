@@ -1,9 +1,9 @@
-mod hello;
-mod ja4;
-
 use std::{env, error::Error, fs, io::Read, net::TcpListener, path::Path, process::ExitCode};
 
-use hello::ClientHello;
+use clienthello_dump::{
+    hello::{self, ClientHello},
+    ja4,
+};
 
 const RECORD_HEADER_LEN: usize = 5;
 const USAGE: &str = "usage:\n  clienthello-dump listen <addr:port> <out.bin>\n  \

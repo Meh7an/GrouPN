@@ -1,0 +1,409 @@
+//! The exits, and the streams through them.
+
+use std::{
+    io,
+    net::{Ipv4Addr, SocketAddr},
+    pin::Pin,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    task::{Context, Poll},
+    time::Duration,
+};
+
+use overlay_core::{CdnExit, RealityExit, TransportConfig};
+use rustls::RootCertStore;
+use shared::{Exit, ExitFailure, Host, method::FRAME_PORT};
+use tokio::{
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf, ReadHalf, WriteHalf},
+    net::TcpStream,
+    sync::mpsc,
+    time::timeout,
+};
+use tracing::{debug, warn};
+
+use crate::{
+    error::Error,
+    guard::{Kill, Killed},
+    reality::{self, RealitySettings},
+    target::Target,
+    tls::{self, TlsStream},
+    vision::VisionStream,
+    vless::{self, Command, Response},
+    ws::{self, WebSocket},
+    xudp::{self, UdpReceiver, UdpSender},
+};
+
+/// How long one dial may take, from TCP to a finished handshake.
+pub const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What an exit did by itself, for the agent's health.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Event {
+    /// A dial through the exit failed.
+    ExitFailed(ExitFailure),
+    /// The CDN closed wgframe's stream, as Cloudflare does on its idle timeout or a deploy.
+    ExitClosed,
+}
+
+/// The node's way out: one exit at a time, REALITY or the CDN.
+#[derive(Clone)]
+pub struct Client {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    active: Mutex<Option<Active>>,
+    events: Option<mpsc::Sender<Event>>,
+    cdn_roots: Arc<RootCertStore>,
+}
+
+#[derive(Clone)]
+struct Active {
+    exit: Exit,
+    config: Arc<TransportConfig>,
+    kill: Arc<Kill>,
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client")
+            .field("exit", &self.active().map(|active| active.exit))
+            .finish_non_exhaustive()
+    }
+}
+
+impl Client {
+    /// Makes a client with no exit. `events` receives what happens to the exit by itself.
+    pub fn new(events: Option<mpsc::Sender<Event>>) -> Self {
+        let mut roots = RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        Self::with_cdn_roots(events, roots)
+    }
+
+    /// As [`Client::new`], trusting only `roots` for the CDN edge, for tests and benches.
+    pub fn with_cdn_roots(events: Option<mpsc::Sender<Event>>, roots: RootCertStore) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                active: Mutex::new(None),
+                events,
+                cdn_roots: Arc::new(roots),
+            }),
+        }
+    }
+
+    /// Connects `exit`, replacing any other, once its handshake has gone through.
+    ///
+    /// # Errors
+    /// Returns why the exit did not answer; a failed probe of the same exit keeps it connected.
+    pub async fn connect(&self, config: &TransportConfig, exit: Exit) -> Result<(), Error> {
+        let same = self
+            .active()
+            .is_some_and(|active| active.exit == exit && *active.config == *config);
+        if !same {
+            self.disconnect();
+        }
+        let config = Arc::new(config.clone());
+        let opened = timeout(DIAL_TIMEOUT, self.open(exit, &config)).await;
+        match opened.unwrap_or(Err(Error::Timeout)) {
+            Ok(_) => {}
+            Err(error) => {
+                debug!(%error, exit = exit.as_str(), "the exit did not answer");
+                return Err(error);
+            }
+        }
+        let mut active = self.active_lock();
+        if active.as_ref().is_none_or(|active| active.exit != exit) {
+            *active = Some(Active {
+                exit,
+                config,
+                kill: Arc::default(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Drops the exit's connections; dials fail until the next connect.
+    pub fn disconnect(&self) {
+        if let Some(active) = self.active_lock().take() {
+            active.kill.kill();
+        }
+    }
+
+    /// Opens the stream wgframe frames through: TCP to the server's wgframe port.
+    ///
+    /// # Errors
+    /// Returns why the dial failed, after reporting it.
+    pub async fn open_frame(&self) -> Result<Stream, Error> {
+        let target = Target::from(SocketAddr::from((Ipv4Addr::LOCALHOST, FRAME_PORT)));
+        self.dial(&target, Command::Tcp, true).await
+    }
+
+    /// Opens a TCP stream to `target`.
+    ///
+    /// # Errors
+    /// Returns why the dial failed, after reporting it.
+    pub async fn connect_tcp(&self, target: &Target) -> Result<Stream, Error> {
+        self.dial(target, Command::Tcp, false).await
+    }
+
+    /// Opens a UDP association to `target`.
+    ///
+    /// # Errors
+    /// Returns why the dial failed, after reporting it.
+    pub async fn connect_udp(
+        &self,
+        target: Target,
+    ) -> Result<(UdpSender<WriteHalf<Stream>>, UdpReceiver<ReadHalf<Stream>>), Error> {
+        let stream = self.dial(&target, Command::Mux, false).await?;
+        let (reader, writer) = tokio::io::split(stream);
+        Ok(xudp::association(reader, writer, target))
+    }
+
+    async fn dial(&self, target: &Target, command: Command, frame: bool) -> Result<Stream, Error> {
+        let Some(active) = self.active() else {
+            return Err(Error::NotConnected);
+        };
+        let request = request(&active, command, target);
+        let dialed = match request {
+            Ok(request) => {
+                let open = self.start(&active, &request);
+                timeout(DIAL_TIMEOUT, open)
+                    .await
+                    .unwrap_or(Err(Error::Timeout))
+            }
+            Err(error) => Err(error),
+        };
+        match dialed {
+            Ok(carrier) if !active.kill.is_killed() => Ok(Stream::new(
+                carrier,
+                &active.kill,
+                frame
+                    .then(|| self.inner.events.clone())
+                    .flatten()
+                    .filter(|_| active.exit == Exit::Cdn),
+            )),
+            Ok(_) => Err(Error::NotConnected),
+            Err(error) => {
+                warn!(%error, exit = active.exit.as_str(), "a dial failed");
+                if let Some(events) = &self.inner.events {
+                    let _ = events.try_send(Event::ExitFailed(error.failure()));
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Opens the exit and sends the VLESS request on it.
+    async fn start(&self, active: &Active, request: &[u8]) -> Result<Carrier, Error> {
+        let mut carrier = self.open(active.exit, &active.config).await?;
+        carrier.send(request).await?;
+        Ok(carrier)
+    }
+
+    /// Runs the exit's handshakes without a request.
+    async fn open(&self, exit: Exit, config: &TransportConfig) -> Result<Carrier, Error> {
+        match exit {
+            Exit::Reality => Ok(Carrier::Reality(Box::new(
+                open_reality(&config.reality).await?,
+            ))),
+            Exit::Cdn => match &config.cdn {
+                Some(cdn) => {
+                    let opened = open_cdn(cdn, Arc::clone(&self.inner.cdn_roots)).await?;
+                    Ok(Carrier::Cdn(Box::new(opened)))
+                }
+                None => Err(Error::NotConnected),
+            },
+        }
+    }
+
+    fn active_lock(&self) -> MutexGuard<'_, Option<Active>> {
+        self.inner
+            .active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn active(&self) -> Option<Active> {
+        self.active_lock().clone()
+    }
+}
+
+/// The VLESS request `active`'s exit expects for `target`.
+fn request(active: &Active, command: Command, target: &Target) -> Result<Vec<u8>, Error> {
+    let (uuid, flow) = match (active.exit, &active.config.cdn) {
+        (Exit::Reality, _) => {
+            let reality = &active.config.reality;
+            (reality.uuid.expose_bytes(), Some(reality.flow))
+        }
+        (Exit::Cdn, Some(cdn)) => (cdn.uuid.expose_bytes(), None),
+        (Exit::Cdn, None) => return Err(Error::NotConnected),
+    };
+    // A Mux request names no target: XUDP's frames carry one per datagram.
+    let target = (command == Command::Tcp).then_some(target);
+    vless::request(uuid, flow, command, target)
+}
+
+/// TCP to the server, then the REALITY handshake.
+async fn open_reality(exit: &RealityExit) -> Result<VisionStream<TcpStream>, Error> {
+    let address = SocketAddr::from((exit.server, exit.server_port));
+    let tcp = connect(address).await?;
+    let settings = RealitySettings {
+        server_key: *exit.public_key.as_bytes(),
+        short_id: *exit.short_id.expose_bytes(),
+        server_name: exit.server_name.as_str().to_owned(),
+    };
+    let connection = reality::connection(&settings).map_err(Error::Tls)?;
+    let tls = TlsStream::handshake(tcp, connection, true).await?;
+    // The stream is padded Vision once a request has gone out; the UUID tells its frames apart.
+    Ok(VisionStream::new(tls, *exit.uuid.expose_bytes()))
+}
+
+/// TCP to the edge, TLS with Chrome's `wss://` hello, then the WebSocket Upgrade.
+async fn open_cdn(
+    exit: &CdnExit,
+    roots: Arc<RootCertStore>,
+) -> Result<WebSocket<TlsStream<TcpStream>>, Error> {
+    let tcp = match &exit.server {
+        Host::Ip(address) => connect(SocketAddr::from((*address, exit.server_port))).await?,
+        Host::Domain(domain) => connect_domain(domain.as_str(), exit.server_port).await?,
+    };
+    let name = exit.server_name.as_str();
+    let connection = tls::cdn_connection(name, roots).map_err(Error::Tls)?;
+    let tls = TlsStream::handshake(tcp, connection, false).await?;
+    ws::connect(tls, exit.host.as_str(), exit.path.as_str()).await
+}
+
+async fn connect(address: SocketAddr) -> Result<TcpStream, Error> {
+    let tcp = TcpStream::connect(address).await.map_err(Error::Connect)?;
+    tcp.set_nodelay(true).map_err(Error::Connect)?;
+    Ok(tcp)
+}
+
+async fn connect_domain(domain: &str, port: u16) -> Result<TcpStream, Error> {
+    let addresses = tokio::net::lookup_host((domain, port))
+        .await
+        .map_err(Error::Connect)?;
+    let mut last = None;
+    for address in addresses {
+        match connect(address).await {
+            Ok(tcp) => return Ok(tcp),
+            Err(error) => last = Some(error),
+        }
+    }
+    Err(last.unwrap_or_else(|| Error::Connect(io::ErrorKind::NotFound.into())))
+}
+
+/// One exit's connection, after its handshakes.
+enum Carrier {
+    Reality(Box<VisionStream<TcpStream>>),
+    Cdn(Box<WebSocket<TlsStream<TcpStream>>>),
+}
+
+impl Carrier {
+    /// Sends a VLESS request: plain on REALITY (Vision pads what follows), a frame on the CDN.
+    async fn send(&mut self, request: &[u8]) -> Result<(), Error> {
+        match self {
+            Self::Reality(stream) => stream.write_plain(request).await.map_err(Error::Io),
+            Self::Cdn(socket) => {
+                socket.write_all(request).await.map_err(Error::Io)?;
+                socket.flush().await.map_err(Error::Io)
+            }
+        }
+    }
+}
+
+/// A stream through the exit, ended when the exit is replaced or disconnected.
+pub struct Stream {
+    carrier: StreamCarrier,
+    read_kill: Killed,
+    write_kill: Killed,
+    closed: Option<mpsc::Sender<Event>>,
+}
+
+/// A carrier with its VLESS response header taken off.
+enum StreamCarrier {
+    Reality(Box<VisionStream<TcpStream>>),
+    Cdn(Box<Response<WebSocket<TlsStream<TcpStream>>>>),
+}
+
+impl Stream {
+    fn new(carrier: Carrier, kill: &Arc<Kill>, closed: Option<mpsc::Sender<Event>>) -> Self {
+        let carrier = match carrier {
+            Carrier::Reality(stream) => StreamCarrier::Reality(stream),
+            Carrier::Cdn(socket) => StreamCarrier::Cdn(Box::new(Response::new(*socket))),
+        };
+        Self {
+            carrier,
+            read_kill: Kill::wait(kill),
+            write_kill: Kill::wait(kill),
+            closed,
+        }
+    }
+
+    fn poll_killed(killed: &mut Killed, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match killed.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(Err(io::ErrorKind::ConnectionAborted.into())),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl AsyncRead for Stream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        if let Poll::Ready(Err(error)) = Self::poll_killed(&mut this.read_kill, cx) {
+            return Poll::Ready(Err(error));
+        }
+        let before = buf.filled().len();
+        let polled = match &mut this.carrier {
+            StreamCarrier::Reality(stream) => Pin::new(stream.as_mut()).poll_read(cx, buf),
+            StreamCarrier::Cdn(stream) => Pin::new(stream.as_mut()).poll_read(cx, buf),
+        };
+        if let Poll::Ready(Ok(())) = &polled
+            && buf.filled().len() == before
+            && buf.remaining() != 0
+            && let Some(events) = this.closed.take()
+        {
+            let _ = events.try_send(Event::ExitClosed);
+        }
+        polled
+    }
+}
+
+impl AsyncWrite for Stream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        if let Poll::Ready(Err(error)) = Self::poll_killed(&mut this.write_kill, cx) {
+            return Poll::Ready(Err(error));
+        }
+        match &mut this.carrier {
+            StreamCarrier::Reality(stream) => Pin::new(stream.as_mut()).poll_write(cx, buf),
+            StreamCarrier::Cdn(stream) => Pin::new(stream.as_mut()).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match &mut self.get_mut().carrier {
+            StreamCarrier::Reality(stream) => Pin::new(stream.as_mut()).poll_flush(cx),
+            StreamCarrier::Cdn(stream) => Pin::new(stream.as_mut()).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        // A stream we close is not one the CDN closed.
+        this.closed = None;
+        match &mut this.carrier {
+            StreamCarrier::Reality(stream) => Pin::new(stream.as_mut()).poll_shutdown(cx),
+            StreamCarrier::Cdn(stream) => Pin::new(stream.as_mut()).poll_shutdown(cx),
+        }
+    }
+}

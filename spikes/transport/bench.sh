@@ -30,13 +30,15 @@ SING_BOX=${SING_BOX:-/usr/local/bin/sing-box}
 SHOES=${SHOES:-$WORK/shoes/target/release/shoes}
 LEAF=${LEAF:-$WORK/leaf/target/release/leaf}
 DUMP=${DUMP:-$REPO/target/debug/clienthello-dump}
+# M2.7's transport crate, through its example.
+GROUPN=${GROUPN:-$REPO/target/release/examples/forward}
 
 FRAME_PORT=7000
 IPERF_PORT=7001
 SERVER_PORT=8443
 DUMP_PORT=9443
 SOCKS_PORT=1080
-CLIENTS="singbox shoes"
+CLIENTS=${BENCH_CLIENTS:-singbox shoes}
 TUN_CLIENTS="singbox shoes leaf"
 TUN_TARGET=198.19.255.1
 PIDS=()
@@ -46,9 +48,10 @@ usage() {
 usage:
   bench.sh render                       fill the templates with the bench keys into $WORK/run
                                         (BENCH_PATH=cdn: the CDN exit, singbox and shoes only)
-  bench.sh smoke CLIENT                 one 5 s run each way (CLIENT: singbox or shoes)
+  bench.sh smoke CLIENT                 one 5 s run each way (CLIENT: singbox, shoes or groupn)
   bench.sh interop CLIENT               one connection through the stack (also leaf)
   bench.sh frame ROUNDS SECS [FIRST]    alternating rounds, results appended to frame.tsv
+                                        (BENCH_CLIENTS="singbox groupn" picks the clients)
   bench.sh summary [frame|tun]          medians per client and direction
   bench.sh hello CLIENT COUNT           save COUNT ClientHellos from CLIENT into $WORK/hello
   sudo bench.sh tun ROUNDS SECS [FIRST [CLIENT...]]
@@ -122,9 +125,16 @@ render() {
     echo "rendered and checked: $RUN"
 }
 
+# A port counts only when the process given owns it: another program may already listen there.
 wait_port() {
-    local port=$1 tries=0
-    until lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do
+    local port=$1 pid=${2:-} tries=0
+    local owner=()
+    if [ -n "$pid" ]; then owner=(-a -p "$pid"); fi
+    until lsof -nP ${owner[@]+"${owner[@]}"} -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do
+        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+            echo "the process for port $port exited; see its log in $RUN" >&2
+            return 1
+        fi
         tries=$((tries + 1))
         if [ "$tries" -gt 100 ]; then
             echo "port $port did not open" >&2
@@ -148,8 +158,24 @@ start_client() {
     singbox) start "$RUN/client-$client.log" "$SING_BOX" run -c "$config" ;;
     shoes) start "$RUN/client-$client.log" "$SHOES" --no-reload "$config" ;;
     leaf) start "$RUN/client-$client.log" "$LEAF" -c "$config" ;;
+    groupn) start "$RUN/client-$client.log" run_groupn ;;
     *) usage ;;
     esac
+}
+
+# The example reads its settings from the environment, so no key is on a command line.
+run_groupn() {
+    # shellcheck disable=SC1090
+    . "$KEYS"
+    export GROUPN_SERVER=127.0.0.1:$SERVER_PORT GROUPN_UUID=$VLESS_UUID
+    if [ "$BENCH_PATH" = cdn ]; then
+        export GROUPN_SERVER_NAME=cdn.groupn.test GROUPN_PATH=$CDN_PATH \
+            GROUPN_CERT=$WORK/keys/cdn.crt
+    else
+        export GROUPN_SERVER_NAME=www.microsoft.com GROUPN_PUBLIC_KEY=$REALITY_PUBLIC_KEY \
+            GROUPN_SHORT_ID=$SHORT_ID
+    fi
+    exec "$GROUPN" "127.0.0.1:$FRAME_PORT" "$BENCH_PATH"
 }
 
 # leaf has no listening forward inbound, so it is reached through SOCKS.
@@ -193,24 +219,24 @@ measure() {
 with_stack() {
     local client=$1 config=$2
     start "$RUN/iperf3.log" iperf3 -s -p "$IPERF_PORT" --forceflush
+    wait_port "$IPERF_PORT" "$LAST_PID"
     start "$RUN/server.log" "$SING_BOX" run -c "$RUN/server.json"
     SERVER_PID=$LAST_PID
+    wait_port "$SERVER_PORT" "$SERVER_PID"
     start_client "$client" "$config"
     CLIENT_PID=$LAST_PID
-    wait_port "$IPERF_PORT"
-    wait_port "$SERVER_PORT"
-    wait_port "$(client_port "$client")"
+    wait_port "$(client_port "$client")" "$CLIENT_PID"
 }
 
 interop() {
     local client=$1
     : >"$RUN/interop.out"
     start "$RUN/interop.out" nc -l 127.0.0.1 "$IPERF_PORT"
+    wait_port "$IPERF_PORT" "$LAST_PID"
     start "$RUN/server.log" "$SING_BOX" run -c "$RUN/server.json"
+    wait_port "$SERVER_PORT" "$LAST_PID"
     start_client "$client" "$RUN/$client-client.json"
-    wait_port "$IPERF_PORT"
-    wait_port "$SERVER_PORT"
-    wait_port "$(client_port "$client")"
+    wait_port "$(client_port "$client")" "$LAST_PID"
     poke "$client" >/dev/null 2>&1
     sleep 0.5
     if grep -q x "$RUN/interop.out"; then

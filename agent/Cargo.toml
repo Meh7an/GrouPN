@@ -10,6 +10,7 @@ shared = { version = "0.1.0", path = "../shared" }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "sync", "time", "macros", "io-util"] }
 tracing = "0.1.44"
+transport = { version = "0.1.0", path = "../transport" }
 wgframe = { version = "0.1.0", path = "../wgframe" }
 
 [dev-dependencies]

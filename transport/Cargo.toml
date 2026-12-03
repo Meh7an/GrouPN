@@ -1,0 +1,25 @@
+[package]
+name = "transport"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+aes-gcm = "0.11.1"
+aws-lc-rs = "1.19.0"
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+hkdf = "0.13.0"
+overlay-core = { version = "0.1.0", path = "../core" }
+rustls = { version = "0.23.46", path = "../vendor/rustls", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum", "brotli"] }
+sha2 = "0.11.2"
+shared = { version = "0.1.0", path = "../shared" }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["net", "io-util", "rt", "sync", "time", "macros"] }
+tracing = "0.1.44"
+webpki-roots = "1.0.12"
+zeroize = "1.9.2"
+
+[dev-dependencies]
+clienthello-dump = { path = "../spikes/transport/clienthello-dump" }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "test-util"] }

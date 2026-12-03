@@ -12,12 +12,13 @@ members = [
     "spikes/sshsig",
     "spikes/transport/clienthello-dump",
     "spikes/transport/reality-hello", "spikes/transport/tun-windows",
-    "spikes/tray-linux",
+    "spikes/tray-linux", "transport",
     "wgframe",
 ]
 # vendor/rustls is cfal's rustls fork with REALITY hooks (github.com/cfal/rustls, f1a23c18, on
-# rustls 0.23.46), packaged by `cargo package`. Only `transport` depends on it, by path; it does
-# not replace crates.io rustls for other crates.
+# rustls 0.23.46), packaged by `cargo package`, plus spikes/transport/rustls-chrome158.patch
+# (hooks that replace the ClientHello). Only `transport` depends on it, by path; it does not
+# replace crates.io rustls for other crates. Not formatted or tested here.
 exclude = ["vendor/rustls", "vendor/smoltcp"]
 
 # smoltcp 0.14.0 as published, plus one fix in src/socket/tcp.rs: a FIN whose segment was trimmed
