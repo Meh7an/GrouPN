@@ -11,8 +11,8 @@ use std::{
 
 use overlay_core::{RouterPlan, TransportConfig};
 use shared::{
-    CdnEndpoint, ClientProfile, DeviceKind, Exit, ExitFailure, HostNumber, Peer, PortHealth,
-    ServerEndpoint, Timestamp,
+    CdnEndpoint, ClientProfile, DeviceKind, DomainName, Exit, ExitFailure, Host, HostNumber, Peer,
+    PortHealth, ServerEndpoint, Timestamp,
 };
 use tokio::{
     io::{DuplexStream, ReadHalf, WriteHalf, duplex, split},
@@ -65,6 +65,7 @@ pub fn sample_profile() -> ClientProfile {
 #[derive(Debug, Default)]
 pub struct FakeTransport {
     connects: Mutex<Vec<Exit>>,
+    edges: Mutex<Vec<Host>>,
     failing: Mutex<Option<ExitFailure>>,
     disconnects: AtomicU32,
     far_ends: Arc<Mutex<Vec<DuplexStream>>>,
@@ -79,6 +80,11 @@ impl FakeTransport {
         lock(&self.connects).clone()
     }
 
+    /// The CDN server of each connect to the CDN exit.
+    pub fn edges(&self) -> Vec<Host> {
+        lock(&self.edges).clone()
+    }
+
     pub fn disconnects(&self) -> u32 {
         self.disconnects.load(Ordering::Relaxed)
     }
@@ -87,8 +93,11 @@ impl FakeTransport {
 impl Transport for Arc<FakeTransport> {
     type Upstream = FakeUpstream;
 
-    async fn connect(&self, _config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
+    async fn connect(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
         lock(&self.connects).push(exit);
+        if let (Exit::Cdn, Some(cdn)) = (exit, &config.cdn) {
+            lock(&self.edges).push(cdn.server.clone());
+        }
         match *lock(&self.failing) {
             Some(failure) => Err(failure),
             None => Ok(()),
@@ -129,13 +138,27 @@ impl wgframe::Upstream for FakeUpstream {
     }
 }
 
-/// A router that keeps every plan it was given.
+/// A router that keeps every plan it was given and resolves every name to the address set.
 #[derive(Debug, Default)]
 pub struct FakeRouter {
     plans: Mutex<Vec<RouterPlan>>,
+    address: Mutex<Option<Ipv4Addr>>,
+    lookups: AtomicU32,
 }
 
 impl FakeRouter {
+    pub fn resolve_to(&self, address: Option<Ipv4Addr>) {
+        *lock(&self.address) = address;
+    }
+
+    pub fn lookups(&self) -> u32 {
+        self.lookups.load(Ordering::Relaxed)
+    }
+
+    pub fn plans(&self) -> Vec<RouterPlan> {
+        lock(&self.plans).clone()
+    }
+
     pub fn last_plan(&self) -> RouterPlan {
         lock(&self.plans)
             .last()
@@ -155,6 +178,11 @@ impl Router for Arc<FakeRouter> {
             .last()
             .is_some_and(|plan| !plan.tun_routes.is_empty())
             .then_some(true)
+    }
+
+    async fn resolve(&self, _name: &DomainName) -> Result<Ipv4Addr, BackendError> {
+        self.lookups.fetch_add(1, Ordering::Relaxed);
+        lock(&self.address).ok_or_else(|| BackendError::new("no resolver answered"))
     }
 }
 

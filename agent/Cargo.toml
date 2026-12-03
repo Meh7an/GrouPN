@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 overlay-core = { version = "0.1.0", path = "../core" }
+router = { version = "0.1.0", path = "../router" }
 shared = { version = "0.1.0", path = "../shared" }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "sync", "time", "macros", "io-util"] }

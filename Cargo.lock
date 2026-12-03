@@ -42,6 +42,7 @@ name = "agent"
 version = "0.1.0"
 dependencies = [
  "overlay-core",
+ "router",
  "shared",
  "tempfile",
  "thiserror",
@@ -2189,7 +2190,7 @@ dependencies = [
  "rsa 0.10.0",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "shared",
  "thiserror",
  "x25519-dalek",
@@ -2618,7 +2619,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "hkdf",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -2689,6 +2690,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "router"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "getrandom 0.4.3",
+ "hkdf",
+ "overlay-core",
+ "sha2 0.11.3",
+ "shared",
+ "simple-dns",
+ "smoltcp",
+ "socket2",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "routing-spike"
 version = "0.1.0"
 dependencies = [
@@ -2696,7 +2716,7 @@ dependencies = [
  "aes-gcm",
  "anyhow",
  "hkdf",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "shared",
  "simple-dns",
  "smoltcp",
@@ -2743,7 +2763,7 @@ dependencies = [
  "pkcs1 0.8.0",
  "pkcs8 0.11.0",
  "rand_core 0.10.1",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "signature 3.0.0",
  "spki 0.8.1",
  "zeroize",
@@ -2956,9 +2976,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -3639,7 +3659,7 @@ dependencies = [
  "hkdf",
  "overlay-core",
  "rustls",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "shared",
  "tempfile",
  "thiserror",

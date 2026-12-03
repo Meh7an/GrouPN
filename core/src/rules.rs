@@ -87,11 +87,7 @@ pub(crate) fn excludable_never_networks(lists: &RuleLists) -> Vec<(Ipv4Addr, u8)
     let always = networks(lists, RuleListKind::Always);
     networks(lists, RuleListKind::Never)
         .into_iter()
-        .filter(|&(never, prefix)| {
-            !always.iter().any(|&(inner, inner_prefix)| {
-                inner_prefix >= prefix && u32::from(inner) & mask(prefix) == u32::from(never)
-            })
-        })
+        .filter(|&never| !always.iter().any(|&inner| holds(never, inner)))
         .collect()
 }
 
@@ -107,6 +103,11 @@ pub(crate) fn domain_names(lists: &RuleLists, kind: RuleListKind) -> Vec<String>
             RoutingRule::Ip(_) | RoutingRule::Cidr(_) => None,
         })
         .collect()
+}
+
+/// Whether the network `outer` holds all of `inner`.
+pub(crate) fn holds(outer: (Ipv4Addr, u8), inner: (Ipv4Addr, u8)) -> bool {
+    inner.1 >= outer.1 && u32::from(inner.0) & mask(outer.1) == u32::from(outer.0)
 }
 
 fn mask(prefix: u8) -> u32 {
@@ -125,11 +126,16 @@ pub struct Matcher {
 impl Matcher {
     /// Builds the lookup tables for both lists.
     pub fn new(lists: &RuleLists) -> Self {
+        Self::from_entries(most_specific_first(lists))
+    }
+
+    /// Builds the lookup tables from entries in any order, as a `RouterPlan` carries them.
+    pub fn from_entries<'a>(
+        entries: impl IntoIterator<Item = (&'a RoutingRule, RuleListKind)>,
+    ) -> Self {
         let mut matcher = Self::default();
-        for kind in [RuleListKind::Always, RuleListKind::Never] {
-            for rule in lists.list(kind) {
-                matcher.insert(rule, kind);
-            }
+        for (rule, kind) in entries {
+            matcher.insert(rule, kind);
         }
         matcher
             .networks

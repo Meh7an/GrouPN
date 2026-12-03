@@ -22,7 +22,7 @@ mod vless;
 mod ws;
 mod xudp;
 
-pub use client::{Client, DIAL_TIMEOUT, Event, Stream};
+pub use client::{Client, DIAL_TIMEOUT, Event, SecureStream, Stream};
 pub use error::Error;
 pub use target::{Target, TargetHost};
 pub use xudp::{MAX_DATAGRAM, UdpReceiver, UdpSender};

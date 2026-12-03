@@ -1,0 +1,121 @@
+//! What the router needs from each OS (M2.3-M2.5): the TUN, its routes and DNS, and sockets that
+//! stay on the physical network.
+
+use std::{
+    io,
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
+
+use socket2::{Domain, Socket};
+
+use crate::net::Network;
+
+/// The packet side of a TUN, as the stack thread uses it.
+pub trait PacketIo {
+    /// Reads one IP packet without blocking; `Ok(None)` when none is waiting.
+    ///
+    /// # Errors
+    /// `InvalidInput` for a packet larger than `buf`; any other error ends the stack.
+    fn try_recv(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>>;
+
+    /// Writes one IP packet.
+    ///
+    /// # Errors
+    /// Any error ends the stack.
+    fn send(&mut self, packet: &[u8]) -> io::Result<()>;
+
+    /// Blocks until a packet may be waiting, [`Wake::wake`] is called, or `timeout` passes.
+    ///
+    /// # Errors
+    /// Any error ends the stack.
+    fn wait(&mut self, timeout: Option<Duration>) -> io::Result<()>;
+}
+
+/// Wakes the stack thread out of [`PacketIo::wait`] from any thread. A wake while the stack is
+/// not waiting is kept for its next wait.
+pub trait Wake: Send + Sync {
+    fn wake(&self);
+}
+
+/// An open TUN. Dropping it closes it.
+pub trait Device: PacketIo + Send + 'static {
+    /// Returns the waker of this device's [`PacketIo::wait`].
+    fn waker(&self) -> Arc<dyn Wake>;
+}
+
+/// The TUN the router asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TunConfig {
+    /// The OS's address on the TUN.
+    pub address: Ipv4Addr,
+    /// The stack's address, where the router's resolver answers.
+    pub resolver: Ipv4Addr,
+    /// The prefix both addresses share.
+    pub prefix_len: u8,
+    pub mtu: u16,
+}
+
+/// Which names' queries the OS sends to the router's resolver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DnsCapture {
+    /// None.
+    None,
+    /// These names and their subdomains.
+    Names(Vec<String>),
+    /// Every name.
+    All,
+}
+
+/// Everything the router wants set while its TUN is up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkConfig {
+    /// The networks routed into the TUN. IPv6 ones need the TUN to have an IPv6 address.
+    pub tun_routes: Vec<Network>,
+    /// The networks kept on the physical interface although a TUN route covers them.
+    pub excluded_routes: Vec<Network>,
+    /// The names sent to the router's resolver.
+    pub dns: DnsCapture,
+}
+
+/// The TUN, routes and DNS of one OS.
+pub trait Platform: Send + Sync + 'static {
+    /// The OS's TUN.
+    type Device: Device;
+
+    /// Opens the TUN with its address and MTU, with no routes into it.
+    ///
+    /// # Errors
+    /// Returns why the OS refused.
+    fn open(&self, tun: &TunConfig) -> impl Future<Output = io::Result<Self::Device>> + Send;
+
+    /// Makes the routes and DNS exactly `wanted`, adding and removing what differs from what this
+    /// platform set before. It also follows network changes on its own until [`clear`](Self::clear).
+    ///
+    /// # Errors
+    /// Returns what could not be set; the router then clears everything.
+    fn configure(&self, wanted: &NetworkConfig) -> impl Future<Output = io::Result<()>> + Send;
+
+    /// Removes everything [`configure`](Self::configure) set; what is gone already is no error.
+    ///
+    /// # Errors
+    /// Returns what could not be removed.
+    fn clear(&self) -> impl Future<Output = io::Result<()>> + Send;
+
+    /// Removes what a crashed run left behind.
+    ///
+    /// # Errors
+    /// Returns what could not be removed.
+    fn sweep(&self) -> impl Future<Output = io::Result<()>> + Send;
+
+    /// Keeps `socket` of family `domain` on the physical interface, whatever the routes say.
+    ///
+    /// # Errors
+    /// Returns why the OS refused.
+    fn bind(&self, socket: &Socket, domain: Domain) -> io::Result<()>;
+
+    /// The physical network's own DNS servers, never the router's resolver. Asked at each lookup,
+    /// so it must answer from memory.
+    fn resolvers(&self) -> Vec<SocketAddr>;
+}

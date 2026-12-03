@@ -5,6 +5,7 @@ members = [
     "contract",
     "core",
     "fake-agent",
+    "router",
     "server",
     "shared",
     "spikes/ipc",

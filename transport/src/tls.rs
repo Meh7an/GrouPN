@@ -67,6 +67,20 @@ pub(crate) fn cdn_connection(
     ClientConnection::new_with_hello(Arc::new(config), server, Box::new(hook))
 }
 
+/// Builds a connection with rustls' own hello, for TLS inside a stream through the exit: the
+/// certificate checked against `roots`, HTTP/1.1 only.
+pub(crate) fn plain_connection(
+    name: &str,
+    roots: Arc<RootCertStore>,
+) -> Result<ClientConnection, TlsError> {
+    let mut config = ClientConfig::builder_with_provider(Arc::new(provider()))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    ClientConnection::new(Arc::new(config), server_name(name)?)
+}
+
 /// Sends Chrome's `wss://` hello on an ordinary TLS connection; rustls checks the certificate.
 #[derive(Debug)]
 struct WssHook {
@@ -481,6 +495,29 @@ mod tests {
             unreachable!()
         };
         assert_eq!(server.server_name(), Some(NAME));
+    }
+
+    #[test]
+    fn test_plain_connection_checks_the_certificate_for_its_name() {
+        for (name, accepted) in [(NAME, true), ("other.groupn.test", false)] {
+            let (server, roots) = server_config(None);
+            let client = plain_connection(name, Arc::new(roots)).unwrap();
+            let mut client = Connection::Client(client);
+            let mut server = Connection::Server(ServerConnection::new(Arc::new(server)).unwrap());
+            let mut result = Ok(());
+            for _ in 0..4 {
+                result = result
+                    .and_then(|()| step(&mut client, &mut server))
+                    .and_then(|()| step(&mut server, &mut client));
+            }
+            assert_eq!(
+                result.is_ok() && !client.is_handshaking(),
+                accepted,
+                "{name}"
+            );
+        }
+        let roots = Arc::new(RootCertStore::empty());
+        assert!(plain_connection("1.1.1.1", roots).is_ok());
     }
 
     #[test]

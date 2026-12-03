@@ -1,0 +1,606 @@
+//! The whole router on an in-memory TUN: real packets through each mode, up and down, both lists.
+
+use std::{
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
+
+use overlay_core::{Mode, RouterInput, RouterPlan, TunnelState, WhenDown};
+use shared::{DomainMatch, RoutingRule, RuleListKind, RuleLists};
+use simple_dns::{RCODE, TYPE};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, UdpSocket},
+    sync::mpsc,
+    time::timeout,
+};
+
+use crate::{
+    Error, Event, Router, TUN,
+    core::MAX_UDP_FLOWS,
+    dns,
+    fake::{Asked, DOH_ANSWER, FakeExit, FakePlatform, Host, Outcome, VPN},
+    net::Target,
+    packet,
+    platform::DnsCapture,
+};
+
+const DIRECT: &[u8] = b"direct";
+/// A public address no list names.
+const PUBLIC: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
+const SHORT: Duration = Duration::from_millis(300);
+
+fn lists(always: &[&str], never: &[&str]) -> RuleLists {
+    let mut lists = RuleLists::new();
+    for (kind, entries) in [(RuleListKind::Always, always), (RuleListKind::Never, never)] {
+        for entry in entries {
+            let rule = RoutingRule::parse(entry, DomainMatch::WithSubdomains).unwrap();
+            lists.add(kind, rule).unwrap();
+        }
+    }
+    lists
+}
+
+/// The lists most tests use: a name and a network on *always*, a name and loopback on *never*.
+fn sample() -> RuleLists {
+    lists(
+        &["always.example", "198.51.100.0/24"],
+        &["never.example", "127.0.0.1"],
+    )
+}
+
+fn plan(lists: &RuleLists, mode: Mode, tunnel: TunnelState) -> RouterPlan {
+    RouterPlan::new(RouterInput {
+        lists,
+        mode,
+        tunnel,
+        when_down: WhenDown::Wait,
+        server_address: Ipv4Addr::new(203, 0, 113, 10),
+    })
+}
+
+struct Rig {
+    router: Router<Arc<FakePlatform>, FakeExit>,
+    platform: Arc<FakePlatform>,
+    exit: FakeExit,
+    events: mpsc::Receiver<Event>,
+    /// The port a direct TCP and UDP server listen on, on loopback.
+    port: u16,
+}
+
+impl Rig {
+    async fn new() -> Self {
+        let platform = Arc::new(FakePlatform::default());
+        platform.set_resolver(resolver().await);
+        let exit = FakeExit::default();
+        let (sender, events) = mpsc::channel(4);
+        Self {
+            router: Router::new(Arc::clone(&platform), exit.clone(), sender),
+            platform,
+            exit,
+            events,
+            port: direct_server().await,
+        }
+    }
+
+    async fn applied(plan: &RouterPlan) -> Self {
+        let rig = Self::new().await;
+        rig.router.apply(plan).await.unwrap();
+        rig
+    }
+
+    fn opens(&self) -> usize {
+        let asked = self.platform.asked();
+        asked.iter().filter(|asked| **asked == Asked::Open).count()
+    }
+
+    fn vpn_reply(payload: &[u8]) -> Vec<u8> {
+        [VPN, payload].concat()
+    }
+
+    /// Sends a TCP request to `address` and expects it through the exit.
+    fn through_exit(&self, host: &mut Host, address: Ipv4Addr, target: Target) {
+        let reply = Self::vpn_reply(b"ping");
+        let got = host.fetch(SocketAddrV4::new(address, self.port), b"ping", reply.len());
+        assert_eq!(got, Outcome::Data(reply));
+        assert_eq!(self.exit.targets().last(), Some(&target));
+    }
+
+    fn direct(&self, host: &mut Host, address: Ipv4Addr) {
+        let dials = self.exit.targets().len();
+        let target = SocketAddrV4::new(address, self.port);
+        let got = host.fetch(target, b"ping", DIRECT.len());
+        assert_eq!(got, Outcome::Data(DIRECT.to_vec()));
+        assert_eq!(self.exit.targets().len(), dials, "nothing went to the exit");
+    }
+
+    fn name(&self, name: &str) -> Target {
+        Target::Name(name.to_owned(), self.port)
+    }
+
+    fn address(&self, address: Ipv4Addr) -> Target {
+        Target::Address(SocketAddrV4::new(address, self.port))
+    }
+}
+
+/// A resolver that answers every name with loopback; its address.
+async fn resolver() -> SocketAddr {
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = socket.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut buffer = [0; 1500];
+        while let Ok((len, from)) = socket.recv_from(&mut buffer).await {
+            let reply = dns::tests::upstream_reply(&buffer[..len], Ipv4Addr::LOCALHOST);
+            let _ = socket.send_to(&reply, from).await;
+        }
+    });
+    address
+}
+
+/// TCP and UDP servers on one loopback port that answer everything with [`DIRECT`].
+async fn direct_server() -> u16 {
+    loop {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let Ok(socket) = UdpSocket::bind(address).await else {
+            continue;
+        };
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buffer = [0; 64];
+                    if stream.read(&mut buffer).await? > 0 {
+                        stream.write_all(DIRECT).await?;
+                    }
+                    Ok::<_, std::io::Error>(())
+                });
+            }
+        });
+        tokio::spawn(async move {
+            let mut buffer = [0; 1500];
+            while let Ok((_, from)) = socket.recv_from(&mut buffer).await {
+                let _ = socket.send_to(DIRECT, from).await;
+            }
+        });
+        return address.port();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_up_sends_each_list_its_way_in_every_mode() {
+    for mode in Mode::ALL {
+        let rig = Rig::applied(&plan(&sample(), mode, TunnelState::Up)).await;
+        let mut host = rig.platform.host();
+        let always = host.address("www.always.example");
+        let never = host.address("never.example");
+        assert!(always.octets().starts_with(&[198, 18]), "{mode:?}");
+
+        rig.through_exit(&mut host, always, rig.name("www.always.example"));
+        rig.direct(&mut host, never);
+        let network = Ipv4Addr::new(198, 51, 100, 7);
+        rig.through_exit(&mut host, network, rig.address(network));
+        rig.direct(&mut host, Ipv4Addr::LOCALHOST);
+        if mode.captures_all() {
+            rig.through_exit(&mut host, PUBLIC, rig.address(PUBLIC));
+        }
+        assert!(rig.platform.binds.load(Ordering::Relaxed) >= 2);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_down_fails_open_and_makes_the_rest_wait_in_every_mode() {
+    for mode in Mode::ALL {
+        let rig = Rig::applied(&plan(&sample(), mode, TunnelState::Down)).await;
+        let mut host = rig.platform.host();
+        let always = host.address("always.example");
+        let never = host.address("never.example");
+
+        rig.direct(&mut host, always);
+        rig.direct(&mut host, never);
+        rig.direct(&mut host, Ipv4Addr::LOCALHOST);
+        if mode.captures_all() {
+            let target = SocketAddrV4::new(PUBLIC, rig.port);
+            assert_eq!(host.fetch(target, b"ping", 1), Outcome::Reset, "{mode:?}");
+        }
+        assert!(rig.exit.targets().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_udp_follows_the_lists_up_and_down() {
+    for tunnel in [TunnelState::Up, TunnelState::Down] {
+        let rig = Rig::applied(&plan(&sample(), Mode::Full, tunnel)).await;
+        let host = rig.platform.host();
+        let always = SocketAddrV4::new(host.address("always.example"), rig.port);
+        let never = SocketAddrV4::new(host.address("never.example"), rig.port);
+        let public = SocketAddrV4::new(PUBLIC, rig.port);
+
+        let through = Some(Rig::vpn_reply(b"ping"));
+        let direct = Some(DIRECT.to_vec());
+        let up = tunnel == TunnelState::Up;
+        let expected = if up { &through } else { &direct };
+        assert_eq!(&host.datagram(4001, always, b"ping"), expected);
+        assert_eq!(host.datagram(4002, never, b"ping"), direct);
+        let waiting = if up { through } else { None };
+        assert_eq!(host.datagram(4003, public, b"ping"), waiting);
+        if up {
+            assert_eq!(rig.exit.targets()[0], rig.name("always.example"));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_dns_answers_follow_the_mode_and_the_tunnel() {
+    for mode in Mode::ALL {
+        for tunnel in [TunnelState::Up, TunnelState::Down] {
+            let rig = Rig::applied(&plan(&sample(), mode, tunnel)).await;
+            let host = rig.platform.host();
+
+            let reply = host.ask("example.com", TYPE::A);
+
+            let addresses = dns::addresses(&reply);
+            match (mode.captures_all(), tunnel) {
+                (false, _) => assert_eq!(addresses, [Ipv4Addr::LOCALHOST]),
+                (true, TunnelState::Up) => assert_eq!(addresses, [DOH_ANSWER]),
+                (true, TunnelState::Down) => {
+                    assert_eq!(dns::tests::rcode(&reply), RCODE::ServerFailure);
+                }
+            }
+            // A listed name's other records go where its flows go.
+            let mail = host.ask("never.example", TYPE::MX);
+            assert_eq!(dns::addresses(&mail), [Ipv4Addr::LOCALHOST]);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_dns_takes_any_resolver_address_only_when_all_is_captured() {
+    let other = SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 53), 53);
+    let query = dns::tests::query("example.com", TYPE::A);
+
+    let full = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    let reply = full.platform.host().datagram(4001, other, &query).unwrap();
+    assert_eq!(dns::addresses(&reply), [DOH_ANSWER]);
+    assert!(full.exit.targets().is_empty());
+
+    let off = Rig::applied(&plan(&sample(), Mode::Off, TunnelState::Up)).await;
+    let reply = off.platform.host().datagram(4001, other, &query).unwrap();
+    assert_eq!(
+        reply,
+        Rig::vpn_reply(&query),
+        "an always address's own flow"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_dns_over_tcp_answers_each_query_on_the_connection() {
+    let rig = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    let mut host = rig.platform.host();
+    let handle = host.connect(SocketAddrV4::new(Ipv4Addr::new(9, 9, 9, 9), 53));
+    for (name, answer) in [
+        ("always.example", Ipv4Addr::new(198, 18, 0, 1)),
+        ("example.com", DOH_ANSWER),
+    ] {
+        let query = dns::tests::query(name, TYPE::A);
+        let message = dns::frame(&query).unwrap();
+
+        let Outcome::Data(reply) = host.exchange(handle, &message, query.len() + 2) else {
+            panic!("the connection was reset");
+        };
+
+        assert_eq!(dns::addresses(&reply[2..]), [answer]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_doh_keeps_its_connection_and_replaces_a_closed_one() {
+    let full = plan(&sample(), Mode::Full, TunnelState::Up);
+    let kept = Rig::applied(&full).await;
+    let host = kept.platform.host();
+    for _ in 0..3 {
+        assert_eq!(host.address("example.com"), DOH_ANSWER);
+    }
+    assert_eq!(kept.exit.tls_dials(), 1);
+
+    let closing = Rig::new().await;
+    closing.exit.close_after_each_reply();
+    closing.router.apply(&full).await.unwrap();
+    let host = closing.platform.host();
+    for _ in 0..3 {
+        assert_eq!(host.address("example.com"), DOH_ANSWER);
+    }
+    assert_eq!(closing.exit.tls_dials(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_failed_dial_routes_the_flow_as_if_down() {
+    let rig = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    rig.exit.fail(true);
+    let mut host = rig.platform.host();
+    let always = host.address("always.example");
+
+    let target = SocketAddrV4::new(always, rig.port);
+    let got = host.fetch(target, b"ping", DIRECT.len());
+    assert_eq!(got, Outcome::Data(DIRECT.to_vec()));
+    let public = SocketAddrV4::new(PUBLIC, rig.port);
+    assert_eq!(host.fetch(public, b"ping", 1), Outcome::Reset);
+    assert_eq!(host.datagram(4001, target, b"ping"), Some(DIRECT.to_vec()));
+    assert_eq!(host.datagram(4002, public, b"ping"), None);
+    let reply = host.ask("example.com", TYPE::A);
+    assert_eq!(dns::tests::rcode(&reply), RCODE::ServerFailure);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_sniffed_names_decide_flows_by_address() {
+    let rules = lists(&["127.0.0.0/8"], &["never.example"]);
+    let rig = Rig::applied(&plan(&rules, Mode::Lan, TunnelState::Up)).await;
+    let mut host = rig.platform.host();
+    let target = SocketAddrV4::new(Ipv4Addr::LOCALHOST, rig.port);
+
+    let never = b"GET / HTTP/1.1\r\nHost: never.example\r\n\r\n";
+    let got = host.fetch(target, never, DIRECT.len());
+    assert_eq!(got, Outcome::Data(DIRECT.to_vec()));
+
+    let other = b"GET / HTTP/1.1\r\nHost: other.example\r\n\r\n";
+    let reply = Rig::vpn_reply(other);
+    let got = host.fetch(target, other, reply.len());
+    assert_eq!(got, Outcome::Data(reply));
+    assert_eq!(rig.exit.targets(), [rig.address(Ipv4Addr::LOCALHOST)]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_rules_change_resets_moved_flows_and_tunnel_change_resets_none() {
+    let rig = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    let mut host = rig.platform.host();
+    let always = host.address("always.example");
+    let reply = Rig::vpn_reply(b"ping");
+    let moved = host.connect(SocketAddrV4::new(PUBLIC, rig.port));
+    let kept = host.connect(SocketAddrV4::new(always, rig.port));
+    for handle in [moved, kept] {
+        let got = host.exchange(handle, b"ping", reply.len());
+        assert_eq!(got, Outcome::Data(reply.clone()));
+    }
+
+    rig.router
+        .apply(&plan(&sample(), Mode::Full, TunnelState::Down))
+        .await
+        .unwrap();
+    assert!(!host.is_reset(moved));
+    assert!(!host.is_reset(kept));
+
+    rig.router
+        .apply(&plan(&sample(), Mode::Full, TunnelState::Up))
+        .await
+        .unwrap();
+    let mut rules = sample();
+    let rule = RoutingRule::parse("203.0.113.7", DomainMatch::WithSubdomains).unwrap();
+    rules.add(RuleListKind::Never, rule).unwrap();
+    rig.router
+        .apply(&plan(&rules, Mode::Full, TunnelState::Up))
+        .await
+        .unwrap();
+    assert!(host.is_reset(moved));
+    assert_eq!(
+        host.exchange(kept, b"ping", 4),
+        Outcome::Data(b"ping".to_vec())
+    );
+    assert_eq!(rig.opens(), 1, "the TUN stayed open");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_plans_configure_the_platform_once_per_change() {
+    let rig = Rig::applied(&plan(&sample(), Mode::Off, TunnelState::Up)).await;
+    rig.router
+        .apply(&plan(&sample(), Mode::Off, TunnelState::Down))
+        .await
+        .unwrap();
+    rig.router
+        .apply(&plan(&sample(), Mode::Full, TunnelState::Up))
+        .await
+        .unwrap();
+    assert_eq!(rig.router.tun_up(), Some(true));
+    rig.router
+        .apply(&plan(&RuleLists::new(), Mode::Off, TunnelState::Up))
+        .await
+        .unwrap();
+    assert_eq!(rig.router.tun_up(), None);
+
+    let asked = rig.platform.asked();
+    let [
+        Asked::Sweep,
+        Asked::Open,
+        Asked::Configure(off),
+        Asked::Configure(full),
+        Asked::Clear,
+    ] = asked.as_slice()
+    else {
+        panic!("{asked:?}");
+    };
+    let texts =
+        |networks: &[crate::Network]| networks.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(texts(&off.tun_routes), ["198.51.100.0/24", "198.18.0.0/16"]);
+    let names = vec!["always.example".to_owned(), "never.example".to_owned()];
+    assert_eq!(off.dns, DnsCapture::Names(names));
+    assert_eq!(full.dns, DnsCapture::All);
+    assert!(texts(&full.tun_routes).contains(&"8000::/1".to_owned()));
+    assert_eq!(
+        texts(&full.excluded_routes),
+        ["203.0.113.10/32", "127.0.0.1/32"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_fake_addresses_survive_the_tun() {
+    let off = plan(&sample(), Mode::Off, TunnelState::Up);
+    let rig = Rig::applied(&off).await;
+    let first = rig.platform.host().address("b.always.example");
+    let empty = plan(&RuleLists::new(), Mode::Off, TunnelState::Up);
+    rig.router.apply(&empty).await.unwrap();
+
+    rig.router.apply(&off).await.unwrap();
+
+    assert_eq!(rig.opens(), 2);
+    let host = rig.platform.host();
+    host.address("a.always.example");
+    assert_eq!(host.address("b.always.example"), first);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_stale_fake_address_is_refused() {
+    let rig = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    let mut host = rig.platform.host();
+    let stale = SocketAddrV4::new(Ipv4Addr::new(198, 18, 9, 9), rig.port);
+
+    assert_eq!(host.fetch(stale, b"ping", 1), Outcome::Reset);
+    assert_eq!(host.datagram(4001, stale, b"ping"), None);
+    assert!(rig.exit.targets().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_lost_tun_is_reported_and_opened_again() {
+    let full = plan(&sample(), Mode::Full, TunnelState::Up);
+    let mut rig = Rig::applied(&full).await;
+
+    rig.platform.break_tun();
+
+    let event = timeout(Duration::from_secs(5), rig.events.recv()).await;
+    assert_eq!(event, Ok(Some(Event::TunLost)));
+    assert_eq!(rig.router.tun_up(), Some(false));
+    rig.router.apply(&full).await.unwrap();
+    assert_eq!(rig.router.tun_up(), Some(true));
+    assert_eq!(rig.opens(), 2);
+    let mut host = rig.platform.host();
+    rig.through_exit(&mut host, PUBLIC, rig.address(PUBLIC));
+    let empty = plan(&RuleLists::new(), Mode::Off, TunnelState::Up);
+    rig.router.apply(&empty).await.unwrap();
+    assert!(rig.events.try_recv().is_err(), "a stop is not a loss");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_refused_platform_leaves_nothing_behind() {
+    let full = plan(&sample(), Mode::Full, TunnelState::Up);
+    let rig = Rig::new().await;
+    rig.platform.refuse_open.store(true, Ordering::Relaxed);
+    assert!(matches!(rig.router.apply(&full).await, Err(Error::Open(_))));
+    assert_eq!(rig.router.tun_up(), Some(false));
+    rig.platform.refuse_open.store(false, Ordering::Relaxed);
+    rig.platform.refuse_configure.store(true, Ordering::Relaxed);
+
+    assert!(matches!(
+        rig.router.apply(&full).await,
+        Err(Error::Configure(_))
+    ));
+
+    assert_eq!(rig.router.tun_up(), Some(false));
+    assert_eq!(rig.platform.asked().last(), Some(&Asked::Clear));
+    rig.platform
+        .refuse_configure
+        .store(false, Ordering::Relaxed);
+
+    rig.router.apply(&full).await.unwrap();
+    assert_eq!(rig.router.tun_up(), Some(true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_ipv6_is_refused_at_once_but_dns_is_answered() {
+    let rig = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    let host = rig.platform.host();
+    let limit = Duration::from_secs(5);
+
+    host.send_packet(packet::tests::syn_v6(443));
+    assert!(host.packet(limit, |packet| is_tcp(packet, RST)).is_some());
+    host.send_packet(packet::tests::datagram_v6(443, b"quic"));
+    let icmp = host.packet(limit, |packet| (packet[6] == ICMPV6).then_some(packet[40]));
+    assert_eq!(icmp, Some(1), "destination unreachable");
+
+    let query = dns::tests::query("always.example", TYPE::A);
+    host.send_packet(packet::tests::datagram_v6(53, &query));
+    let reply = host.packet(limit, |packet| {
+        packet::parse(packet).map(|datagram| datagram.payload.to_vec())
+    });
+    let expected = [Ipv4Addr::new(198, 18, 0, 1)];
+    assert_eq!(dns::addresses(&reply.unwrap()), expected);
+    host.send_packet(packet::tests::syn_v6(53));
+    assert!(
+        host.packet(limit, |packet| is_tcp(packet, SYN | ACK))
+            .is_some()
+    );
+}
+
+const ICMPV6: u8 = 58;
+const TCP: u8 = 6;
+const SYN: u8 = 0x02;
+const RST: u8 = 0x04;
+const ACK: u8 = 0x10;
+
+/// Whether an IPv6 packet is a TCP segment with `flags`.
+fn is_tcp(packet: &[u8], flags: u8) -> Option<()> {
+    (packet[6] == TCP && packet[40 + 13] & flags == flags).then_some(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_noise_and_the_tuns_own_subnet_open_no_flow() {
+    let rig = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    let mut host = rig.platform.host();
+    let client = SocketAddr::from((TUN.address, 5353));
+    for target in [
+        Ipv4Addr::new(224, 0, 0, 251),
+        Ipv4Addr::BROADCAST,
+        Ipv4Addr::new(198, 19, 0, 3),
+        TUN.resolver,
+    ] {
+        let packet = packet::build(client, (target, 5353).into(), b"noise").unwrap();
+        host.send_packet(packet);
+    }
+
+    assert!(host.packet(SHORT, |_| Some(())).is_none());
+    let own = SocketAddrV4::new(TUN.resolver, 80);
+    assert_eq!(host.fetch(own, b"ping", 1), Outcome::Reset);
+    assert!(rig.exit.targets().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_oversized_datagrams_are_dropped_and_counted() {
+    let rig = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    let host = rig.platform.host();
+    let public = SocketAddrV4::new(PUBLIC, rig.port);
+    let client = SocketAddr::from((TUN.address, 4001));
+    let long = packet::build(client, public.into(), &[0; 1001]).unwrap();
+
+    host.send_packet(long);
+
+    assert_eq!(
+        host.datagram(4001, public, b"ping"),
+        Some(Rig::vpn_reply(b"ping"))
+    );
+    let dropped = rig.router.core().counters.oversized.load(Ordering::Relaxed);
+    assert_eq!(dropped, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_udp_flows_past_the_limit_replace_the_oldest() {
+    let rig = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    let host = rig.platform.host();
+    let public = SocketAddrV4::new(PUBLIC, rig.port);
+    for port in 0..=MAX_UDP_FLOWS {
+        let port = 10_000 + u16::try_from(port).unwrap();
+        assert!(host.datagram(port, public, b"ping").is_some());
+    }
+
+    let evicted = rig.router.core().counters.evicted.load(Ordering::Relaxed);
+    assert_eq!(evicted, 1);
+    assert_eq!(rig.exit.targets().len(), MAX_UDP_FLOWS + 1);
+}
+
+#[tokio::test]
+async fn test_resolve_asks_the_physical_resolvers() {
+    let rig = Rig::new().await;
+
+    let address = rig.router.resolve("edge.example").await.unwrap();
+
+    assert_eq!(address, Ipv4Addr::LOCALHOST);
+    rig.platform
+        .set_resolver(SocketAddr::from((Ipv4Addr::LOCALHOST, 1)));
+    assert!(rig.router.resolve("edge.example").await.is_err());
+}

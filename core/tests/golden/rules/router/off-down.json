@@ -1,18 +1,22 @@
 {
   "mode": "off",
   "tunnel": "down",
+  "when_down": "wait",
   "tun_routes": [
     "203.0.113.0/24",
     "198.51.100.9/32",
     "198.18.0.0/16"
   ],
-  "excluded_routes": [],
+  "excluded_routes": [
+    "203.0.113.10/32"
+  ],
   "fake_ip_range": "198.18.0.0/16",
   "fake_ip_domains": [
     "example.com",
-    "api.service.test"
+    "api.service.test",
+    "cdn.example.com",
+    "service.test"
   ],
-  "local_domains": [],
   "entries": [
     {
       "rule": {

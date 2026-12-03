@@ -3,8 +3,9 @@
 //! the parts that stop.
 //!
 //! Every OS-facing part sits behind a trait in [`parts`]; M2.3-M2.5 implement them per OS, M2.7's
-//! `transport` crate is the exit ([`FrameUpstream`]), and M2.8 brings the real router. wgframe
-//! runs in-process and opens its stream straight into the transport.
+//! `transport` crate is the exit ([`FrameUpstream`]), and M2.8's `router` crate is the router, which
+//! reaches the exit through [`VpnExit`]. wgframe runs in-process and opens its stream straight into
+//! the transport.
 
 mod agent;
 mod error;
@@ -16,6 +17,7 @@ pub mod parts;
 mod process;
 mod restart;
 mod routes;
+mod routing;
 
 pub use agent::{
     Agent, AgentHandle, HANDSHAKE_STALE_SECS, HEALTH_EVERY, LEGACY_EVERY, PROBE_EVERY, Parts,
@@ -27,3 +29,4 @@ pub use logs::{LOG_FILE_LIMIT, LOG_FILES, RotatingLog};
 pub use process::{ChildError, ChildExit, ChildSpec, ProcessRunner, RunningChild, supervise_child};
 pub use restart::{RestartTracker, Scoped, supervise};
 pub use routes::routes;
+pub use routing::{VpnExit, VpnReceiver, VpnSender, relay_router_events};

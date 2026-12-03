@@ -1,0 +1,39 @@
+//! The agent's router (M2.8, decision 9): it owns the TUN while a plan needs one and sends each
+//! flow through the exit or direct, by the two rule lists. Proven in M0.7's spike.
+//!
+//! [`Router`] applies overlay-core's `RouterPlan`. The TUN, its routes and DNS are behind
+//! [`Platform`] (M2.3-M2.5), and the exit behind [`Exit`] (the agent implements it over the
+//! transport).
+
+mod core;
+mod direct;
+mod dns;
+mod doh;
+mod error;
+mod exit;
+#[cfg(test)]
+mod fake;
+mod fakeip;
+mod net;
+mod packet;
+mod platform;
+mod router;
+mod sniff;
+mod stack;
+mod table;
+#[cfg(test)]
+mod tests;
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+pub use error::Error;
+pub use exit::{DatagramReceiver, DatagramSender, Exit};
+pub use net::{Network, Target};
+pub use platform::{Device, DnsCapture, NetworkConfig, PacketIo, Platform, TunConfig, Wake};
+pub use router::{Event, MAX_TCP_FLOWS, Router, TUN};
+pub use socket2;
+
+/// Locks a mutex whose data stays whole even when a holder panicked.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

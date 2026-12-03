@@ -1,0 +1,278 @@
+use std::{
+    io::{self, Read, Write},
+    net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+use smoltcp::socket::tcp;
+
+use super::{Config, Dispatch, Stats, flow::Ends, parse_syn, run};
+use crate::{
+    fake::{Host, MemoryTun, STALL_LIMIT, TCP_BUFFER, Wire, WireWaker, receive_all},
+    packet,
+    platform::Wake,
+    router::TUN,
+};
+
+const SERVICE: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 1);
+const PORT: u16 = 7001;
+const MTU: usize = 1500;
+
+/// Carries flows to `PORT` to one local target and refuses every other port.
+#[derive(Debug)]
+struct ToTarget {
+    target: Option<SocketAddr>,
+    runtime: tokio::runtime::Handle,
+    seen: Mutex<Vec<SocketAddr>>,
+}
+
+impl Dispatch for ToTarget {
+    fn tcp(&self, target: SocketAddr, ends: Ends) {
+        self.seen.lock().unwrap().push(target);
+        let Some(address) = self.target.filter(|_| target.port() == PORT) else {
+            ends.refuse();
+            return;
+        };
+        self.runtime.spawn(async move {
+            let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            ends.carry(stream, Vec::new()).await.unwrap();
+        });
+    }
+
+    fn packet(&self, packet: &[u8]) -> bool {
+        packet::is_udp_v4(packet)
+    }
+}
+
+/// A stack on its own thread behind an in-memory TUN, with a host on the other side.
+struct Rig {
+    host: Host,
+    to_stack: Arc<Wire>,
+    stop: Arc<AtomicBool>,
+    stack: JoinHandle<io::Result<Stats>>,
+    dispatch: Arc<ToTarget>,
+    _runtime: tokio::runtime::Runtime,
+}
+
+impl Rig {
+    fn start(target: Option<SocketAddr>) -> Self {
+        Self::with_limit(target, 16)
+    }
+
+    fn with_limit(target: Option<SocketAddr>, max_flows: usize) -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let to_stack = Arc::new(Wire::default());
+        let to_host = Arc::new(Wire::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let config = Config {
+            mtu: MTU,
+            address: TUN.resolver,
+            prefix_len: TUN.prefix_len,
+            tcp_buffer: TCP_BUFFER,
+            max_flows,
+        };
+        let dispatch = Arc::new(ToTarget {
+            target,
+            runtime: runtime.handle().clone(),
+            seen: Mutex::new(Vec::new()),
+        });
+        let stack = {
+            let mut tun = MemoryTun {
+                to_stack: Arc::clone(&to_stack),
+                to_host: Arc::clone(&to_host),
+            };
+            let waker: Arc<dyn Wake> = Arc::new(WireWaker(Arc::clone(&to_stack)));
+            let dispatch = Arc::clone(&dispatch);
+            let stop = Arc::clone(&stop);
+            let (_tx, injected) = tokio::sync::mpsc::channel(1);
+            thread::spawn(move || run(&mut tun, waker, &config, dispatch.as_ref(), injected, &stop))
+        };
+        Self {
+            host: Host::new(Arc::clone(&to_stack), to_host, MTU),
+            to_stack,
+            stop,
+            stack,
+            dispatch,
+            _runtime: runtime,
+        }
+    }
+
+    /// Lets the host's last packets reach the stack so it can retire the flow.
+    fn settle(&mut self) {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_millis(300) {
+            self.host.step();
+        }
+    }
+
+    fn finish(self) -> Stats {
+        self.stop.store(true, Ordering::Release);
+        self.to_stack.wake();
+        self.stack.join().unwrap().unwrap()
+    }
+}
+
+fn service(port: u16) -> SocketAddrV4 {
+    SocketAddrV4::new(SERVICE, port)
+}
+
+fn pattern(len: usize) -> Vec<u8> {
+    (0..len).map(|index| (index % 251) as u8).collect()
+}
+
+#[test]
+fn test_stack_forwarded_flow_carries_both_directions_and_closes() {
+    const UP_BYTES: usize = 3 * 1024 * 1024;
+    const DOWN_BYTES: usize = 2 * 1024 * 1024;
+    let target = TcpListener::bind("127.0.0.1:0").unwrap();
+    let target_addr = target.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = target.accept().unwrap();
+        let mut received = Vec::new();
+        stream.read_to_end(&mut received).unwrap();
+        stream.write_all(&pattern(DOWN_BYTES)).unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
+        received
+    });
+    let mut rig = Rig::start(Some(target_addr));
+    let handle = rig.host.connect(service(PORT));
+    let upload = pattern(UP_BYTES);
+    let mut sent = 0;
+    let mut closed = false;
+    let mut downloaded = Vec::new();
+    let started = std::time::Instant::now();
+    loop {
+        assert!(
+            started.elapsed() < STALL_LIMIT,
+            "stalled: sent {sent}, downloaded {}",
+            downloaded.len()
+        );
+        rig.host.step();
+        let socket = rig.host.socket(handle);
+        if sent < upload.len() && socket.can_send() {
+            sent += socket.send_slice(&upload[sent..]).unwrap();
+        }
+        if sent == upload.len() && !closed {
+            socket.close();
+            closed = true;
+        }
+        receive_all(socket, &mut downloaded);
+        if closed && !socket.may_recv() && !socket.can_recv() {
+            break;
+        }
+    }
+    rig.settle();
+    let stats = rig.finish();
+
+    assert_eq!(server.join().unwrap(), upload);
+    assert_eq!(downloaded, pattern(DOWN_BYTES));
+    assert_eq!(stats.flows_opened, 1);
+    assert_eq!(stats.flows_closed, 1);
+}
+
+#[test]
+fn test_stack_target_end_reaches_client_that_keeps_its_side_open() {
+    const DOWN_BYTES: usize = 2 * 1024 * 1024;
+    let target = TcpListener::bind("127.0.0.1:0").unwrap();
+    let target_addr = target.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = target.accept().unwrap();
+        stream.write_all(&pattern(DOWN_BYTES)).unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
+        // Holds the connection until the client closes, as blast's download does.
+        stream.read_to_end(&mut Vec::new()).unwrap();
+    });
+    let mut rig = Rig::start(Some(target_addr));
+    let handle = rig.host.connect(service(PORT));
+    let mut downloaded = Vec::new();
+    let started = std::time::Instant::now();
+    // The host sends nothing and closes only once the target's end has reached it.
+    loop {
+        assert!(
+            started.elapsed() < STALL_LIMIT,
+            "stalled: downloaded {}",
+            downloaded.len()
+        );
+        rig.host.step();
+        let socket = rig.host.socket(handle);
+        receive_all(socket, &mut downloaded);
+        if socket.state() == tcp::State::CloseWait && !socket.can_recv() {
+            socket.close();
+            break;
+        }
+    }
+    rig.settle();
+    let stats = rig.finish();
+
+    server.join().unwrap();
+    assert_eq!(downloaded, pattern(DOWN_BYTES));
+    assert_eq!(stats.flows_opened, 1);
+    assert_eq!(stats.flows_closed, 1);
+}
+
+#[test]
+fn test_stack_refused_flow_is_reset_after_dispatch_sees_destination() {
+    let mut rig = Rig::start(None);
+    let handle = rig.host.connect(service(9));
+    let started = std::time::Instant::now();
+    while rig.host.socket(handle).state() != tcp::State::Closed {
+        assert!(started.elapsed() < STALL_LIMIT, "no reset arrived");
+        rig.host.step();
+    }
+    let seen = rig.dispatch.seen.lock().unwrap().clone();
+    let stats = rig.finish();
+
+    assert_eq!(seen, [SocketAddr::V4(service(9))]);
+    assert_eq!(stats.flows_opened, 1);
+}
+
+#[test]
+fn test_stack_drops_connections_past_its_limit() {
+    let target = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut rig = Rig::with_limit(Some(target.local_addr().unwrap()), 1);
+    let first = rig.host.connect(service(PORT));
+    rig.host
+        .until(|host| host.socket(first).may_send().then_some(()));
+
+    let second = rig.host.connect(service(PORT));
+    rig.settle();
+
+    assert!(!rig.host.socket(second).may_send());
+    assert!(rig.host.socket(first).may_send());
+    let stats = rig.finish();
+    assert_eq!(stats.flows_opened, 1);
+    assert!(stats.flows_dropped >= 1);
+}
+
+#[test]
+fn test_parse_syn_opening_packet_gives_addresses() {
+    let to_stack = Arc::new(Wire::default());
+    let mut host = Host::new(Arc::clone(&to_stack), Arc::new(Wire::default()), MTU);
+    host.connect(service(PORT));
+    host.flush();
+    let syn = to_stack.pop().unwrap();
+
+    let tuple = parse_syn(&syn).unwrap();
+
+    assert_eq!(tuple.remote.ip(), TUN.address);
+    assert_eq!(tuple.local, SocketAddr::V4(service(PORT)));
+    let v6 = parse_syn(&packet::tests::syn_v6(53)).unwrap();
+    assert_eq!(v6.local.port(), 53);
+    assert!(v6.local.is_ipv6());
+}
+
+#[test]
+fn test_parse_syn_other_packet_gives_none() {
+    assert!(parse_syn(&[0x45, 0, 0, 20]).is_none());
+    assert!(parse_syn(&[]).is_none());
+    assert!(parse_syn(&packet::tests::datagram_v6(53, b"x")).is_none());
+}

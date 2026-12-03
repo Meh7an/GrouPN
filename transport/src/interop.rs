@@ -262,6 +262,25 @@ async fn test_reality_exit_switches_to_raw_for_inner_tls13() {
     assert!(switches::RAW_WRITES.load(Ordering::Relaxed) > 0);
 }
 
+#[tokio::test]
+#[ignore = "needs SING_BOX_BIN"]
+async fn test_cdn_exit_carries_tls_to_a_target() {
+    let (_server, config, mut roots) = cdn_server();
+    let (key, certificate) = cdn_certificate(&"dns.groupn.test".parse().unwrap()).unwrap();
+    let certificate = CertificateDer::from_pem_slice(certificate.as_str().as_bytes()).unwrap();
+    let key = PrivateKeyDer::from_pem_slice(key.expose_text().as_bytes()).unwrap();
+    roots.add(certificate.clone()).unwrap();
+    let client = connected(&config, Exit::Cdn, Some(roots)).await;
+    let port = tls_echo(certificate, key);
+    let stream = client
+        .connect_tls(&target(port), "dns.groupn.test")
+        .await
+        .unwrap();
+    echoes(stream).await;
+    let refused = client.connect_tls(&target(port), "other.groupn.test").await;
+    assert!(matches!(refused, Err(Error::Tls(_))));
+}
+
 /// A blocking TLS 1.3 echo server on loopback; its port.
 fn tls_echo(certificate: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> u16 {
     let config = ServerConfig::builder_with_provider(Arc::new(tls::provider()))

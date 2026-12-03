@@ -1,0 +1,297 @@
+//! The router as the agent drives it: plans in, a TUN that comes and goes with them, and an event
+//! when the TUN goes by itself.
+
+use std::{
+    io,
+    net::Ipv4Addr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::JoinHandle,
+};
+
+use overlay_core::{ROUTER_FAKE_IP_RANGE, RouterPlan};
+use tokio::{runtime::Handle, sync::mpsc, task::spawn_blocking};
+use tracing::{debug, warn};
+
+use crate::{
+    core::{Core, Dispatcher, Link},
+    direct,
+    error::Error,
+    exit::Exit,
+    fakeip::FakePool,
+    net::Network,
+    platform::{Device, DnsCapture, NetworkConfig, Platform, TunConfig, Wake},
+    stack,
+    table::Table,
+};
+
+/// The agent's TUN: its addresses are the method's benchmark range, and the MTU is the apps' (M0.10
+/// measured 3.1 Gbps down at 9000 and 1.2 at 1500).
+pub const TUN: TunConfig = TunConfig {
+    address: Ipv4Addr::new(198, 19, 0, 1),
+    resolver: Ipv4Addr::new(198, 19, 0, 2),
+    prefix_len: 30,
+    mtu: 9000,
+};
+
+const TCP_BUFFER: usize = 256 * 1024;
+/// TCP connections open at once; SYNs past them are dropped.
+pub const MAX_TCP_FLOWS: usize = 2048;
+const PACKET_QUEUE: usize = 1024;
+
+/// What the router reports by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Event {
+    /// The TUN stopped while a plan needed it.
+    TunLost,
+}
+
+/// The agent's router: it applies plans, and owns the TUN while they need one.
+pub struct Router<P: Platform, E: Exit> {
+    core: Arc<Core<P, E>>,
+    events: mpsc::Sender<Event>,
+    life: tokio::sync::Mutex<Life>,
+    /// Whether the last plan needs a TUN.
+    wanted: AtomicBool,
+    alive: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Life {
+    swept: bool,
+    running: Option<Running>,
+    /// What the platform has set; `None` when that is nothing or unknown.
+    network: Option<NetworkConfig>,
+}
+
+/// The stack's thread, stopped when dropped.
+struct Running {
+    stop: Arc<AtomicBool>,
+    waker: Arc<dyn Wake>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Running {
+    fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+        self.waker.wake();
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Reports the stack's end, also when its thread panics.
+struct EndGuard {
+    stop: Arc<AtomicBool>,
+    alive: Arc<AtomicBool>,
+    events: mpsc::Sender<Event>,
+}
+
+impl Drop for EndGuard {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Release);
+        if !self.stop.load(Ordering::Acquire) {
+            let _ = self.events.try_send(Event::TunLost);
+        }
+    }
+}
+
+impl<P: Platform, E: Exit> std::fmt::Debug for Router<P, E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Router")
+            .field("tun_up", &self.tun_up())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<P: Platform, E: Exit> Router<P, E> {
+    /// Makes a router with no plan and no TUN. `events` receives what happens by itself.
+    pub fn new(platform: P, exit: E, events: mpsc::Sender<Event>) -> Self {
+        // The range is a constant, checked by this module's tests.
+        let range = fake_range().expect("the FakeIP range is an IPv4 network");
+        Self {
+            core: Arc::new(Core::new(platform, exit, FakePool::new(range.0, range.1))),
+            events,
+            life: tokio::sync::Mutex::default(),
+            wanted: AtomicBool::new(false),
+            alive: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Switches to `plan`: new flows follow it at once, live ones only when a change of mode or
+    /// rules moves them. A plan with no TUN routes takes the TUN down. The first call also removes
+    /// what a crashed run left.
+    ///
+    /// # Errors
+    /// Returns why the TUN, its routes or its DNS could not be set; the TUN is closed then.
+    pub async fn apply(&self, plan: &RouterPlan) -> Result<(), Error> {
+        let wanted = network(plan)?;
+        let mut life = self.life.lock().await;
+        if !life.swept {
+            if let Err(error) = self.core.platform.sweep().await {
+                warn!(%error, "sweeping what a crash left failed");
+            }
+            life.swept = true;
+        }
+        let table = Table::new(plan);
+        if !table.is_up() {
+            self.core.doh.forget();
+        }
+        self.core.flows.switch(table);
+        let needs_tun = !wanted.tun_routes.is_empty();
+        self.wanted.store(needs_tun, Ordering::Release);
+        if !needs_tun {
+            return self.close(&mut life).await.map_err(Error::Clear);
+        }
+        if life.running.is_some() && !self.alive.load(Ordering::Acquire) {
+            self.close_logged(&mut life).await;
+        }
+        if life.running.is_none() {
+            let device = self.core.platform.open(&TUN).await.map_err(Error::Open)?;
+            life.running = Some(self.start(device).map_err(Error::Stack)?);
+        }
+        if life.network.as_ref() != Some(&wanted) {
+            if let Err(error) = self.core.platform.configure(&wanted).await {
+                self.close_logged(&mut life).await;
+                return Err(Error::Configure(error));
+            }
+            life.network = Some(wanted);
+        }
+        Ok(())
+    }
+
+    /// Whether the TUN is up; `None` while the plan needs none.
+    pub fn tun_up(&self) -> Option<bool> {
+        self.wanted
+            .load(Ordering::Acquire)
+            .then(|| self.alive.load(Ordering::Acquire))
+    }
+
+    /// Resolves a name on the physical network, past the router and the exit.
+    ///
+    /// # Errors
+    /// Returns why no resolver gave an address.
+    pub async fn resolve(&self, name: &str) -> io::Result<Ipv4Addr> {
+        direct::resolve(&self.core.platform, name).await
+    }
+
+    #[cfg(test)]
+    pub fn core(&self) -> &Core<P, E> {
+        &self.core
+    }
+
+    fn start(&self, mut device: P::Device) -> io::Result<Running> {
+        let (packets, injected) = mpsc::channel(PACKET_QUEUE);
+        let waker = device.waker();
+        let link = Link {
+            packets,
+            waker: Arc::clone(&waker),
+            mtu: usize::from(TUN.mtu),
+            resolver: TUN.resolver,
+            prefix_len: TUN.prefix_len,
+        };
+        let dispatcher = Dispatcher {
+            core: Arc::clone(&self.core),
+            link: Arc::new(link),
+            runtime: Handle::current(),
+        };
+        let config = stack::Config {
+            mtu: usize::from(TUN.mtu),
+            address: TUN.resolver,
+            prefix_len: TUN.prefix_len,
+            tcp_buffer: TCP_BUFFER,
+            max_flows: MAX_TCP_FLOWS,
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let guard = EndGuard {
+            stop: Arc::clone(&stop),
+            alive: Arc::clone(&self.alive),
+            events: self.events.clone(),
+        };
+        let mut running = Running {
+            stop: Arc::clone(&stop),
+            waker: Arc::clone(&waker),
+            thread: None,
+        };
+        self.alive.store(true, Ordering::Release);
+        self.core.flows.open();
+        let thread = std::thread::Builder::new()
+            .name("router-stack".to_owned())
+            .spawn(move || {
+                let _guard = guard;
+                match stack::run(&mut device, waker, &config, &dispatcher, injected, &stop) {
+                    Ok(stats) => debug!(?stats, "the stack stopped"),
+                    Err(error) => warn!(%error, "the TUN failed"),
+                }
+            })?;
+        running.thread = Some(thread);
+        Ok(running)
+    }
+
+    /// Takes the routes and DNS back, then ends the flows and closes the TUN.
+    async fn close(&self, life: &mut Life) -> io::Result<()> {
+        let Some(mut running) = life.running.take() else {
+            return Ok(());
+        };
+        life.network = None;
+        let cleared = self.core.platform.clear().await;
+        self.core.close();
+        self.core.doh.forget();
+        running.stop();
+        if let Some(thread) = running.thread.take() {
+            // A panic in the stack has been reported by its guard.
+            let _ = spawn_blocking(move || thread.join()).await;
+        }
+        cleared
+    }
+
+    async fn close_logged(&self, life: &mut Life) {
+        if let Err(error) = self.close(life).await {
+            warn!(%error, "removing the TUN's routes and DNS failed");
+        }
+    }
+}
+
+/// What `plan` needs the platform to set.
+fn network(plan: &RouterPlan) -> Result<NetworkConfig, Error> {
+    let networks = |texts: &[String]| -> Result<Vec<Network>, Error> {
+        texts.iter().map(|text| text.parse()).collect()
+    };
+    let mut names = plan.fake_ip_domains.clone();
+    names.sort();
+    names.dedup();
+    let dns = if plan.mode.captures_all() {
+        DnsCapture::All
+    } else if names.is_empty() {
+        DnsCapture::None
+    } else {
+        DnsCapture::Names(names)
+    };
+    Ok(NetworkConfig {
+        tun_routes: networks(&plan.tun_routes)?,
+        excluded_routes: networks(&plan.excluded_routes)?,
+        dns,
+    })
+}
+
+fn fake_range() -> Option<(Ipv4Addr, u8)> {
+    let (address, prefix_len) = ROUTER_FAKE_IP_RANGE.split_once('/')?;
+    Some((address.parse().ok()?, prefix_len.parse().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_fake_range_is_the_plans() {
+        assert_eq!(fake_range(), Some((Ipv4Addr::new(198, 18, 0, 0), 16)));
+    }
+}

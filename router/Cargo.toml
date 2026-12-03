@@ -1,0 +1,23 @@
+[package]
+name = "router"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+aes = "0.9.4"
+aes-gcm = "0.11.1"
+getrandom = "0.4.3"
+hkdf = "0.13.0"
+overlay-core = { version = "0.1.0", path = "../core" }
+sha2 = "0.11.3"
+shared = { version = "0.1.0", path = "../shared" }
+simple-dns = "0.13.1"
+smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "assembler-max-segment-count-32"] }
+socket2 = "0.6.5"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt", "net", "io-util", "sync", "macros", "time"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "test-util"] }

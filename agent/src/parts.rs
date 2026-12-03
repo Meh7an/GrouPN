@@ -1,8 +1,10 @@
 //! The parts the agent drives, each behind a trait so tests run on fakes and each OS (M2.3-M2.5)
 //! plugs in its own: the transport (M2.7), the router (M2.8), WireGuard, and the system checks.
 
+use std::net::Ipv4Addr;
+
 use overlay_core::{RouterPlan, TransportConfig};
-use shared::{ClientProfile, Exit, ExitFailure, PortHealth, Timestamp};
+use shared::{ClientProfile, DomainName, Exit, ExitFailure, PortHealth, Timestamp};
 
 /// Wall-clock time for the status stream, which reports Unix seconds.
 pub trait Clock: Send + Sync + 'static {
@@ -100,6 +102,15 @@ pub trait Router: Send + Sync + 'static {
 
     /// Whether the TUN is up; `None` while the plan needs none.
     fn tun_up(&self) -> Option<bool>;
+
+    /// Resolves a name with the physical network's resolvers, past the TUN and the exit.
+    ///
+    /// # Errors
+    /// Returns why no resolver gave an IPv4 address.
+    fn resolve(
+        &self,
+        name: &DomainName,
+    ) -> impl Future<Output = Result<Ipv4Addr, BackendError>> + Send;
 }
 
 /// Read-only checks of this device: who holds a port, and which old services are installed.

@@ -1,0 +1,262 @@
+//! The real router behind the agent's [`Router`] trait (M2.8): `router::Router`, its exit over the
+//! in-process transport, and its events as signals.
+
+use std::{
+    io,
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+};
+
+use overlay_core::RouterPlan;
+use shared::DomainName;
+use tokio::{
+    io::{ReadHalf, WriteHalf},
+    sync::mpsc,
+};
+use transport::{
+    Client, MAX_DATAGRAM, SecureStream, Stream, Target, TargetHost, UdpReceiver, UdpSender,
+};
+
+use crate::parts::{BackendError, Router, Signal};
+
+/// The router's way through the exit that is connected.
+#[derive(Debug, Clone)]
+pub struct VpnExit(Client);
+
+impl VpnExit {
+    pub fn new(client: Client) -> Self {
+        Self(client)
+    }
+}
+
+/// The sending half of a UDP flow through the exit.
+pub struct VpnSender(UdpSender<WriteHalf<Stream>>);
+
+/// The receiving half of a UDP flow through the exit.
+pub struct VpnReceiver(UdpReceiver<ReadHalf<Stream>>);
+
+impl router::Exit for VpnExit {
+    type Stream = Stream;
+    type Tls = SecureStream;
+    type Sender = VpnSender;
+    type Receiver = VpnReceiver;
+
+    const MAX_DATAGRAM: usize = MAX_DATAGRAM;
+
+    async fn connect_tcp(&self, target: &router::Target) -> io::Result<Stream> {
+        Ok(self.0.connect_tcp(&transport_target(target)).await?)
+    }
+
+    async fn connect_tls(&self, target: SocketAddrV4, name: &str) -> io::Result<SecureStream> {
+        let target = Target::from(SocketAddr::V4(target));
+        Ok(self.0.connect_tls(&target, name).await?)
+    }
+
+    async fn connect_udp(&self, target: &router::Target) -> io::Result<(VpnSender, VpnReceiver)> {
+        let (sender, receiver) = self.0.connect_udp(transport_target(target)).await?;
+        Ok((VpnSender(sender), VpnReceiver(receiver)))
+    }
+}
+
+impl router::DatagramSender for VpnSender {
+    async fn send(&mut self, payload: &[u8]) -> io::Result<()> {
+        self.0.send(payload).await
+    }
+}
+
+impl router::DatagramReceiver for VpnReceiver {
+    async fn recv(&mut self, out: &mut [u8]) -> io::Result<Option<usize>> {
+        self.0.recv(out).await
+    }
+}
+
+fn transport_target(target: &router::Target) -> Target {
+    match target {
+        router::Target::Address(address) => Target::from(SocketAddr::V4(*address)),
+        router::Target::Name(name, port) => Target {
+            host: TargetHost::Domain(name.clone()),
+            port: *port,
+        },
+    }
+}
+
+impl<P: router::Platform, E: router::Exit> Router for router::Router<P, E> {
+    async fn apply(&self, plan: &RouterPlan) -> Result<(), BackendError> {
+        router::Router::apply(self, plan)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
+
+    fn tun_up(&self) -> Option<bool> {
+        router::Router::tun_up(self)
+    }
+
+    async fn resolve(&self, name: &DomainName) -> Result<Ipv4Addr, BackendError> {
+        router::Router::resolve(self, name.as_str())
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
+}
+
+/// An error with what caused it, for the agent's log.
+fn described(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(error) = source {
+        text.push_str(": ");
+        text.push_str(&error.to_string());
+        source = error.source();
+    }
+    text
+}
+
+/// Passes the router's events to the agent until either side ends.
+pub async fn relay_router_events(
+    mut events: mpsc::Receiver<router::Event>,
+    signals: mpsc::Sender<Signal>,
+) {
+    while let Some(event) = events.recv().await {
+        let signal = match event {
+            router::Event::TunLost => Signal::TunLost,
+            _ => continue,
+        };
+        if signals.send(signal).await.is_err() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::Arc, time::Duration};
+
+    use overlay_core::{Mode, RouterInput, TunnelState, WhenDown};
+    use router::{
+        Device, Exit, NetworkConfig, PacketIo, Platform, TunConfig, Wake,
+        socket2::{Domain, Socket},
+    };
+    use shared::RuleLists;
+
+    use super::*;
+
+    /// A platform that refuses to open a TUN.
+    struct NoTun;
+
+    enum NoDevice {}
+
+    impl PacketIo for NoDevice {
+        fn try_recv(&mut self, _buf: &mut [u8]) -> io::Result<Option<usize>> {
+            match *self {}
+        }
+
+        fn send(&mut self, _packet: &[u8]) -> io::Result<()> {
+            match *self {}
+        }
+
+        fn wait(&mut self, _timeout: Option<Duration>) -> io::Result<()> {
+            match *self {}
+        }
+    }
+
+    impl Device for NoDevice {
+        fn waker(&self) -> Arc<dyn Wake> {
+            match *self {}
+        }
+    }
+
+    impl Platform for NoTun {
+        type Device = NoDevice;
+
+        async fn open(&self, _tun: &TunConfig) -> io::Result<NoDevice> {
+            Err(io::Error::other("not elevated"))
+        }
+
+        async fn configure(&self, _wanted: &NetworkConfig) -> io::Result<()> {
+            Ok(())
+        }
+
+        async fn clear(&self) -> io::Result<()> {
+            Ok(())
+        }
+
+        async fn sweep(&self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn bind(&self, _socket: &Socket, _domain: Domain) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn resolvers(&self) -> Vec<SocketAddr> {
+            Vec::new()
+        }
+    }
+
+    fn plan(mode: Mode) -> RouterPlan {
+        RouterPlan::new(RouterInput {
+            lists: &RuleLists::new(),
+            mode,
+            tunnel: TunnelState::Up,
+            when_down: WhenDown::Wait,
+            server_address: Ipv4Addr::new(203, 0, 113, 10),
+        })
+    }
+
+    #[tokio::test]
+    async fn test_router_trait_drives_the_crate_and_explains_refusals() {
+        let (events, _receiver) = mpsc::channel(1);
+        let exit = VpnExit::new(Client::new(None));
+        let router = router::Router::new(NoTun, exit, events);
+
+        Router::apply(&router, &plan(Mode::Off)).await.unwrap();
+        assert_eq!(Router::tun_up(&router), None);
+        let refused = Router::apply(&router, &plan(Mode::Full)).await;
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "opening the TUN failed: not elevated"
+        );
+        assert_eq!(Router::tun_up(&router), Some(false));
+        let name = "edge.example".parse().unwrap();
+        assert!(Router::resolve(&router, &name).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_exit_dials_fail_while_nothing_is_connected() {
+        let exit = VpnExit::new(Client::new(None));
+        let target = router::Target::Name("example.com".to_owned(), 443);
+
+        let tcp = exit.connect_tcp(&target).await;
+        let udp = exit.connect_udp(&target).await;
+        let tls = exit
+            .connect_tls(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 443), "example.com")
+            .await;
+
+        for error in [tcp.err(), udp.err(), tls.err()] {
+            assert_eq!(error.unwrap().kind(), io::ErrorKind::NotConnected);
+        }
+    }
+
+    #[test]
+    fn test_transport_target_keeps_names_and_addresses() {
+        let address = SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 7), 443);
+        let name = router::Target::Name("example.com".to_owned(), 80);
+
+        assert_eq!(
+            transport_target(&router::Target::Address(address)),
+            Target::from(SocketAddr::V4(address))
+        );
+        assert_eq!(transport_target(&name).to_string(), "example.com:80");
+    }
+
+    #[tokio::test]
+    async fn test_relay_turns_a_lost_tun_into_its_signal() {
+        let (event_tx, events) = mpsc::channel(1);
+        let (signal_tx, mut signals) = mpsc::channel(1);
+        event_tx.send(router::Event::TunLost).await.unwrap();
+        drop(event_tx);
+
+        relay_router_events(events, signal_tx).await;
+
+        assert_eq!(signals.recv().await, Some(Signal::TunLost));
+        assert_eq!(signals.recv().await, None);
+    }
+}

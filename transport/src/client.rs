@@ -80,7 +80,8 @@ impl Client {
         Self::with_cdn_roots(events, roots)
     }
 
-    /// As [`Client::new`], trusting only `roots` for the CDN edge, for tests and benches.
+    /// As [`Client::new`], trusting only `roots` for the CDN edge and
+    /// [`connect_tls`](Self::connect_tls), for tests and benches.
     pub fn with_cdn_roots(events: Option<mpsc::Sender<Event>>, roots: RootCertStore) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -157,6 +158,23 @@ impl Client {
         let stream = self.dial(&target, Command::Mux, false).await?;
         let (reader, writer) = tokio::io::split(stream);
         Ok(xudp::association(reader, writer, target))
+    }
+
+    /// Opens TLS to `target` through the exit, checking its certificate for `name` against the
+    /// public roots. Only the target sees the hello, so it is rustls' own. A handshake the target
+    /// fails is not the exit's failure and is not reported.
+    ///
+    /// # Errors
+    /// Returns why the dial, after reporting it, or the handshake failed.
+    pub async fn connect_tls(&self, target: &Target, name: &str) -> Result<SecureStream, Error> {
+        let roots = Arc::clone(&self.inner.cdn_roots);
+        let connection = tls::plain_connection(name, roots).map_err(Error::Tls)?;
+        let stream = self.connect_tcp(target).await?;
+        let handshake = TlsStream::handshake(stream, connection, false);
+        timeout(DIAL_TIMEOUT, handshake)
+            .await
+            .unwrap_or(Err(Error::Timeout))
+            .map(|tls| SecureStream(Box::new(tls)))
     }
 
     async fn dial(&self, target: &Target, command: Command, frame: bool) -> Result<Stream, Error> {
@@ -405,5 +423,36 @@ impl AsyncWrite for Stream {
             StreamCarrier::Reality(stream) => Pin::new(stream.as_mut()).poll_shutdown(cx),
             StreamCarrier::Cdn(stream) => Pin::new(stream.as_mut()).poll_shutdown(cx),
         }
+    }
+}
+
+/// TLS to a target, inside a stream through the exit.
+pub struct SecureStream(Box<TlsStream<Stream>>);
+
+impl AsyncRead for SecureStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(self.0.as_mut()).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for SecureStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(self.0.as_mut()).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(self.0.as_mut()).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(self.0.as_mut()).poll_shutdown(cx)
     }
 }

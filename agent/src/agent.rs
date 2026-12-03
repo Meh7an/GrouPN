@@ -8,9 +8,9 @@ use std::{
 
 use overlay_core::{Mode, RouterInput, RouterPlan, TransportConfig, TunnelState, WhenDown};
 use shared::{
-    AgentStatus, CdnEndpoint, ClientProfile, ConnectionState, Exit, ExitFailure, ExitHealth,
-    HealthCheck, Host, PortHealth, ProcessEntry, ProcessHealth, Profile, RuleLists, Selection,
-    StreamHealth, Timestamp, TunnelHealth, method::LOCAL_FRAME_UDP_PORT,
+    AgentStatus, CdnEndpoint, ClientProfile, ConnectionState, DomainName, Exit, ExitFailure,
+    ExitHealth, HealthCheck, Host, PortHealth, ProcessEntry, ProcessHealth, Profile, RuleLists,
+    Selection, StreamHealth, Timestamp, TunnelHealth, method::LOCAL_FRAME_UDP_PORT,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -214,6 +214,10 @@ struct State {
     connection: ConnectionState,
     reconnect: Option<Cause>,
     exit: ExitTrack,
+    /// What a CDN edge given as a name resolved to.
+    edge: Option<Ipv4Addr>,
+    /// The mode and exit address of the plan whose TUN is up.
+    captured: Option<(Mode, Ipv4Addr)>,
     wireguard_up: bool,
     overlay_since: Option<Timestamp>,
     last_stream: StreamStatus,
@@ -233,6 +237,8 @@ impl Default for State {
             connection: ConnectionState::Off,
             reconnect: None,
             exit: ExitTrack::default(),
+            edge: None,
+            captured: None,
             wireguard_up: false,
             overlay_since: None,
             last_stream: StreamStatus::default(),
@@ -375,6 +381,7 @@ where
         self.release_exit().await;
         self.state.connection = ConnectionState::Off;
         self.state.reconnect = None;
+        self.state.edge = None;
         self.state.transport_config = Some(TransportConfig::new(&profile));
         self.state.profile = Some(profile);
         self.state.selection = Some(selection);
@@ -670,15 +677,50 @@ where
 
     /// Connects `exit` and records the outcome; returns whether it is up.
     async fn connect_exit(&mut self, exit: Exit) -> bool {
-        let Some(config) = &self.state.transport_config else {
+        let Some(mut config) = self.state.transport_config.clone() else {
             return false;
         };
+        let replaces = self.state.exit.target.is_some_and(|held| held != exit);
         if self.state.exit.target != Some(exit) {
             self.state.exit = ExitTrack::default();
+            self.state.exit.target = Some(exit);
         }
-        let outcome = self.parts.transport.connect(config, exit).await;
-        self.state.exit.target = Some(exit);
+        if let (Exit::Cdn, Some(cdn)) = (exit, &mut config.cdn)
+            && let Host::Domain(name) = &cdn.server
+        {
+            let Some(address) = self.edge_address(name).await else {
+                if replaces {
+                    self.parts.transport.disconnect().await;
+                }
+                return self.record_exit(Err(ExitFailure::Other));
+            };
+            cdn.server = Host::Ip(address);
+        }
+        self.keep_exit_out().await;
+        let outcome = self.parts.transport.connect(&config, exit).await;
         self.record_exit(outcome)
+    }
+
+    /// The address of a CDN edge given as a name, looked up past the tunnel it would carry. A
+    /// failed connect looks it up again.
+    async fn edge_address(&mut self, name: &DomainName) -> Option<Ipv4Addr> {
+        if self.state.edge.is_none() || self.state.exit.failures > 0 {
+            match self.parts.router.resolve(name).await {
+                Ok(address) => self.state.edge = Some(address),
+                Err(error) => warn!(%error, "the CDN edge's name was not resolved"),
+            }
+        }
+        self.state.edge
+    }
+
+    /// Takes the exit's address out of a capture already up, or its dial would enter the TUN.
+    async fn keep_exit_out(&mut self) {
+        if let (Some((mode, address)), Some(profile)) = (self.state.captured, &self.state.profile)
+            && address != self.server_address(profile)
+            && let Err(error) = self.apply_plan(mode).await
+        {
+            warn!(%error, "the router refused its plan");
+        }
     }
 
     fn record_exit(&mut self, outcome: Result<(), ExitFailure>) -> bool {
@@ -751,19 +793,18 @@ where
     }
 
     async fn apply_router(&mut self) -> Result<(), Error> {
-        let Some(profile) = &self.state.profile else {
-            return Ok(());
-        };
         let mode = match (self.state.connection, self.state.selection) {
             (ConnectionState::Off, _) | (_, None) => Mode::Off,
             (_, Some(selection)) => mode(selection.profile),
         };
-        let exit = self
-            .state
-            .exit
-            .target
-            .or(self.state.selection.map(|selection| selection.exit))
-            .unwrap_or(Exit::Reality);
+        self.apply_plan(mode).await
+    }
+
+    async fn apply_plan(&mut self, mode: Mode) -> Result<(), Error> {
+        let Some(profile) = &self.state.profile else {
+            return Ok(());
+        };
+        let server_address = self.server_address(profile);
         let plan = RouterPlan::new(RouterInput {
             lists: &self.state.rules,
             mode,
@@ -773,10 +814,25 @@ where
                 TunnelState::Down
             },
             when_down: WHEN_DOWN,
-            server_address: exit_address(profile, exit),
+            server_address,
         });
+        self.state.captured = None;
         self.parts.router.apply(&plan).await?;
+        if !plan.tun_routes.is_empty() {
+            self.state.captured = Some((mode, server_address));
+        }
         Ok(())
+    }
+
+    /// The exit's own address, which the router keeps out of its capture.
+    fn server_address(&self, profile: &ClientProfile) -> Ipv4Addr {
+        let exit = self
+            .state
+            .exit
+            .target
+            .or(self.state.selection.map(|selection| selection.exit))
+            .unwrap_or(Exit::Reality);
+        exit_address(profile, exit, self.state.edge)
     }
 
     async fn apply_router_logged(&mut self) {
@@ -903,9 +959,9 @@ fn mode(profile: Profile) -> Mode {
     }
 }
 
-/// The exit's own address, which the router keeps out of its capture. A CDN edge given as a
-/// name is not resolved here, so the REALITY server's address stands in until M2.7/M2.8 do.
-fn exit_address(profile: &ClientProfile, exit: Exit) -> Ipv4Addr {
+/// An exit's address. `edge` is what a CDN edge given as a name resolved to; until then the REALITY
+/// server's address stands in, as nothing is dialed yet.
+fn exit_address(profile: &ClientProfile, exit: Exit, edge: Option<Ipv4Addr>) -> Ipv4Addr {
     match (exit, &profile.cdn) {
         (
             Exit::Cdn,
@@ -914,6 +970,7 @@ fn exit_address(profile: &ClientProfile, exit: Exit) -> Ipv4Addr {
                 ..
             }),
         ) => *address,
+        (Exit::Cdn, Some(_)) => edge.unwrap_or(profile.server.address),
         _ => profile.server.address,
     }
 }
@@ -1116,6 +1173,94 @@ mod tests {
             Some(selection(Profile::Full, Exit::Cdn))
         );
         assert!(is_connected(&status));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_exit_switch_leaves_the_new_exit_out_of_the_capture_before_dialing_it() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.connect(None).await.unwrap();
+        agent.transport.fail_with(Some(ExitFailure::Timeout));
+
+        agent
+            .handle
+            .select(selection(Profile::Full, Exit::Cdn))
+            .await
+            .unwrap();
+
+        // The plan for the dial, then the one for its outcome.
+        let plans = agent.router.plans();
+        let [.., before, after] = plans.as_slice() else {
+            panic!("{plans:?}");
+        };
+        assert_eq!(before.excluded_routes, ["104.16.1.1/32"]);
+        assert_eq!(after.excluded_routes, ["104.16.1.1/32"]);
+        assert_eq!(plans.len(), 4, "import, connect, dial, outcome");
+        assert!(is_down(&agent.status()));
+    }
+
+    fn named_edge() -> ClientProfile {
+        let mut profile = sample_profile();
+        profile.cdn.as_mut().unwrap().edge = None;
+        profile
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_named_cdn_edge_is_resolved_and_resolved_again_after_a_failure() {
+        let agent = Harness::start(Settings {
+            frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            ..Settings::default()
+        });
+        let cdn = selection(Profile::Internet, Exit::Cdn);
+        agent.handle.import(named_edge(), cdn).await.unwrap();
+        let first = Ipv4Addr::new(104, 16, 7, 7);
+        let second = Ipv4Addr::new(104, 16, 8, 8);
+        agent.router.resolve_to(Some(first));
+
+        agent.handle.connect(None).await.unwrap();
+
+        assert!(is_connected(&agent.status()));
+        assert_eq!(agent.transport.edges(), [Host::Ip(first)]);
+        assert_eq!(agent.router.last_plan().excluded_routes, ["104.16.7.7/32"]);
+        assert_eq!(agent.router.lookups(), 1);
+
+        agent.router.resolve_to(Some(second));
+        agent.signal(Signal::ExitFailed(ExitFailure::Refused)).await;
+        agent
+            .until(|status| is_connected(status) && agent.router.lookups() > 1)
+            .await;
+
+        assert_eq!(agent.transport.edges().last(), Some(&Host::Ip(second)));
+        assert_eq!(agent.router.last_plan().excluded_routes, ["104.16.8.8/32"]);
+        assert_eq!(
+            agent.router.lookups(),
+            2,
+            "an exit that is up is not asked again"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_named_cdn_edge_that_does_not_resolve_is_an_exit_down() {
+        let agent = Harness::start(Settings {
+            frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            ..Settings::default()
+        });
+        let reality = selection(Profile::Internet, Exit::Reality);
+        agent.handle.import(named_edge(), reality).await.unwrap();
+        agent.handle.connect(None).await.unwrap();
+
+        agent
+            .handle
+            .select(selection(Profile::Internet, Exit::Cdn))
+            .await
+            .unwrap();
+
+        assert!(is_down(&agent.status()));
+        assert!(agent.transport.edges().is_empty());
+        assert_eq!(agent.transport.disconnects(), 1, "REALITY was let go");
+        assert_eq!(agent.router.last_plan().tunnel, TunnelState::Down);
+
+        agent.router.resolve_to(Some(Ipv4Addr::new(104, 16, 7, 7)));
+        agent.until(is_connected).await;
     }
 
     #[tokio::test(start_paused = true)]
