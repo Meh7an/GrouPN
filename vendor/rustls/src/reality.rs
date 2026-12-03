@@ -12,7 +12,8 @@ use crate::msgs::base::Payload;
 use crate::msgs::codec::{Codec, Reader};
 use crate::msgs::enums::{Compression, ExtensionType};
 use crate::msgs::handshake::{
-    HandshakeMessagePayload, HandshakePayload, KeyShareEntry, Random, SessionId,
+    ClientHelloPayload, HandshakeMessagePayload, HandshakePayload, KeyShareEntry, Random,
+    SessionId,
 };
 use crate::msgs::message::{Message, MessagePayload};
 use crate::{CipherSuite, Error, NamedGroup, ProtocolVersion};
@@ -28,6 +29,14 @@ pub trait ClientHooks: Debug + Send + Sync {
         group: &'static dyn SupportedKxGroup,
     ) -> Result<Box<dyn ActiveKeyExchange>, Error>;
 
+    /// Replace rustls's encoded ClientHello with the caller's own encoding, before the
+    /// session ID is authenticated. `hello` includes the handshake header. The result must
+    /// keep rustls's random, a 32-byte session ID and every key share rustls offered; rustls
+    /// checks this. The default keeps rustls's encoding.
+    fn client_hello(&mut self, hello: Vec<u8>) -> Result<Vec<u8>, Error> {
+        Ok(hello)
+    }
+
     /// Authenticate the final encoded ClientHello by replacing only its 32-byte
     /// legacy session ID. `hello` includes the handshake header, not a record header.
     /// Rustls updates both the encoded hello and its retained session-ID state.
@@ -36,6 +45,21 @@ pub trait ClientHooks: Debug + Send + Sync {
     /// Capture the exact finalized hello messages before certificate verification.
     /// Both slices include handshake headers and exclude record headers.
     fn server_hello(&mut self, client: &[u8], server: &[u8]) -> Result<(), Error>;
+}
+
+/// State owned by exactly one ordinary TLS 1.3 client connection that sends a caller-encoded
+/// ClientHello. Certificate verification, the session ID and the key schedule stay rustls's.
+pub trait HelloHook: Debug + Send + Sync {
+    /// Start the TLS exchange. The returned group must match `group`.
+    fn start_key_exchange(
+        &mut self,
+        group: &'static dyn SupportedKxGroup,
+    ) -> Result<Box<dyn ActiveKeyExchange>, Error>;
+
+    /// Replace rustls's encoded ClientHello with the caller's own encoding. `hello` includes
+    /// the handshake header. The result must keep rustls's random and every key share rustls
+    /// offered, and carry a 32-byte session ID slot, which rustls fills with its own.
+    fn client_hello(&mut self, hello: Vec<u8>) -> Result<Vec<u8>, Error>;
 }
 
 /// A target-derived ServerHello and fresh exchange, bound to one ClientHello.
@@ -323,6 +347,30 @@ pub(crate) fn padded_plaintext_len(content_len: usize, padding: usize) -> Result
 
 pub(crate) fn incompatible() -> Error {
     crate::PeerIncompatible::RealityUnsupported.into()
+}
+
+/// Check that a caller-encoded ClientHello keeps what the handshake state relies on: the
+/// random (transcript), the session ID slot, and every key share rustls will complete.
+pub(crate) fn check_client_hello(ours: &ClientHelloPayload, theirs: &[u8]) -> Result<(), Error> {
+    let parsed = HandshakeMessagePayload::read_bytes(theirs).map_err(|_| incompatible())?;
+    let HandshakePayload::ClientHello(theirs) = parsed.0 else {
+        return Err(incompatible());
+    };
+    let shares_kept = ours
+        .key_shares
+        .iter()
+        .flatten()
+        .all(|share| {
+            theirs
+                .key_shares
+                .iter()
+                .flatten()
+                .any(|other| other.group == share.group && other.payload.0 == share.payload.0)
+        });
+    if theirs.random != ours.random || theirs.session_id.as_ref().len() != 32 || !shares_kept {
+        return Err(incompatible());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

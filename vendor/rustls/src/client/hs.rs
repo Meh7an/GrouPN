@@ -162,6 +162,14 @@ impl ClientHelloInput {
             }
             cx.common.kx_state = KxState::Start(group);
             Some(exchange)
+        } else if let Some(hook) = cx.data.hello_hook.as_mut() {
+            let group = self.config.provider.kx_groups[0];
+            let exchange = hook.start_key_exchange(group)?;
+            if exchange.group() != group.name() {
+                return Err(crate::reality::incompatible());
+            }
+            cx.common.kx_state = KxState::Start(group);
+            Some(exchange)
         } else if self.config.needs_key_share() {
             Some(tls13::initial_key_share(
                 &self.config,
@@ -207,7 +215,8 @@ fn emit_client_hello_for_retry(
     cx: &mut ClientContext<'_>,
     mut ech_state: Option<EchState>,
 ) -> NextStateOrError<'static> {
-    if cx.data.reality.is_some() && retryreq.is_some() {
+    // A caller-encoded hello is built once, from the first key exchange only.
+    if (cx.data.reality.is_some() || cx.data.hello_hook.is_some()) && retryreq.is_some() {
         return Err(crate::reality::incompatible());
     }
     let config = &input.config;
@@ -508,7 +517,8 @@ fn emit_client_hello_for_retry(
         let HandshakePayload::ClientHello(hello) = &mut parsed.0 else {
             return Err(crate::reality::incompatible());
         };
-        let mut bytes = encoded.bytes().to_vec();
+        let mut bytes = hooks.client_hello(encoded.bytes().to_vec())?;
+        crate::reality::check_client_hello(hello, &bytes)?;
         if bytes.get(38) != Some(&32) || bytes.len() < 71 {
             return Err(crate::reality::incompatible());
         }
@@ -517,6 +527,21 @@ fn emit_client_hello_for_retry(
         input.session_id = SessionId::read_bytes(&bytes[38..71])?;
         hello.session_id = input.session_id;
         cx.data.reality_client_hello = bytes.clone();
+        *encoded = Payload::new(bytes);
+    } else if let Some(hook) = cx.data.hello_hook.as_mut() {
+        let MessagePayload::Handshake { parsed, encoded } = &mut ch.payload else {
+            return Err(crate::reality::incompatible());
+        };
+        let HandshakePayload::ClientHello(hello) = &parsed.0 else {
+            return Err(crate::reality::incompatible());
+        };
+        let mut bytes = hook.client_hello(encoded.bytes().to_vec())?;
+        crate::reality::check_client_hello(hello, &bytes)?;
+        let session_id = input.session_id.as_ref();
+        if bytes.get(38) != Some(&32) || bytes.len() < 71 || session_id.len() != 32 {
+            return Err(crate::reality::incompatible());
+        }
+        bytes[39..71].copy_from_slice(session_id);
         *encoded = Payload::new(bytes);
     } else {
         trace!("Sending ClientHello {ch:#?}");

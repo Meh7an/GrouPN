@@ -758,12 +758,45 @@ mod connection {
             config.resumption = super::Resumption::disabled();
             let alpn = config.alpn_protocols.clone();
             Ok(Self {
-                inner: ConnectionCommon::from(ConnectionCore::for_client_with_reality(
+                inner: ConnectionCommon::from(ConnectionCore::for_client_with_hooks(
                     Arc::new(config),
                     name,
                     ClientExtensionsInput::from_alpn(alpn),
                     Protocol::Tcp,
                     Some(hooks),
+                    None,
+                )?),
+            })
+        }
+
+        /// Make an ordinary TLS 1.3 connection that sends the hook's ClientHello.
+        ///
+        /// Certificate verification is the config's. TLS 1.2, ECH (GREASE excepted) and early
+        /// data are rejected; resumption is disabled for this connection.
+        pub fn new_with_hello(
+            config: Arc<ClientConfig>,
+            name: ServerName<'static>,
+            hook: alloc::boxed::Box<dyn crate::reality::HelloHook>,
+        ) -> Result<Self, Error> {
+            if config.supports_version(crate::ProtocolVersion::TLSv1_2, Protocol::Tcp)
+                || matches!(config.ech_mode, Some(super::EchMode::Enable(_)))
+                || config.enable_early_data
+            {
+                return Err(Error::General(
+                    "invalid caller-hello client configuration".into(),
+                ));
+            }
+            let mut config = (*config).clone();
+            config.resumption = super::Resumption::disabled();
+            let alpn = config.alpn_protocols.clone();
+            Ok(Self {
+                inner: ConnectionCommon::from(ConnectionCore::for_client_with_hooks(
+                    Arc::new(config),
+                    name,
+                    ClientExtensionsInput::from_alpn(alpn),
+                    Protocol::Tcp,
+                    None,
+                    Some(hook),
                 )?),
             })
         }
@@ -905,15 +938,16 @@ impl ConnectionCore<ClientConnectionData> {
         extra_exts: ClientExtensionsInput<'static>,
         proto: Protocol,
     ) -> Result<Self, Error> {
-        Self::for_client_with_reality(config, name, extra_exts, proto, None)
+        Self::for_client_with_hooks(config, name, extra_exts, proto, None, None)
     }
 
-    fn for_client_with_reality(
+    fn for_client_with_hooks(
         config: Arc<ClientConfig>,
         name: ServerName<'static>,
         extra_exts: ClientExtensionsInput<'static>,
         proto: Protocol,
         reality: Option<alloc::boxed::Box<dyn crate::reality::ClientHooks>>,
+        hello_hook: Option<alloc::boxed::Box<dyn crate::reality::HelloHook>>,
     ) -> Result<Self, Error> {
         let mut common_state = CommonState::new(Side::Client);
         common_state.set_max_fragment_size(config.max_fragment_size)?;
@@ -925,6 +959,7 @@ impl ConnectionCore<ClientConnectionData> {
             common_state.fips = false;
         }
         data.reality = reality;
+        data.hello_hook = hello_hook;
 
         let mut cx = hs::ClientContext {
             common: &mut common_state,
@@ -1122,6 +1157,7 @@ pub struct ClientConnectionData {
     pub(super) ech_status: EchStatus,
     pub(super) reality: Option<alloc::boxed::Box<dyn crate::reality::ClientHooks>>,
     pub(super) reality_client_hello: Vec<u8>,
+    pub(super) hello_hook: Option<alloc::boxed::Box<dyn crate::reality::HelloHook>>,
 }
 
 impl ClientConnectionData {
@@ -1131,6 +1167,7 @@ impl ClientConnectionData {
             ech_status: EchStatus::NotOffered,
             reality: None,
             reality_client_hello: Vec::new(),
+            hello_hook: None,
         }
     }
 }
