@@ -2716,6 +2716,7 @@ dependencies = [
  "aes-gcm",
  "anyhow",
  "hkdf",
+ "route_manager",
  "sha2 0.11.3",
  "shared",
  "simple-dns",
