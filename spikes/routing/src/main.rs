@@ -17,9 +17,11 @@ mod stack;
 mod tunnel;
 mod udp;
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod unsupported;
 #[cfg(windows)]
 mod windows;
@@ -37,11 +39,13 @@ use std::{
 };
 
 use anyhow::{Context, bail};
+#[cfg(target_os = "linux")]
+use linux as os;
 #[cfg(target_os = "macos")]
 use macos as os;
 use shared::{DomainMatch, RoutingRule, RuleListKind, RuleLists};
 use tokio::sync::mpsc;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 use unsupported as os;
 #[cfg(windows)]
 use windows as os;
@@ -89,7 +93,8 @@ const USAGE: &str = "usage: sudo routing-spike --mode off|lan|internet|full [opt
   --mtu N               the TUN's MTU (default 1500)
   --resolver KIND       how the *always* domains' queries reach the agent; macOS:
                         files (default), dynamic-store or off; Windows: nrpt (default), with
-                        +ipconfig and +bare as options (nrpt+ipconfig+bare), or off
+                        +ipconfig and +bare as options (nrpt+ipconfig+bare), or off; Linux:
+                        resolvectl (default) or off
   --wintun PATH         Windows: the wintun.dll to load
   --stop-file PATH      stop and clean up once this file exists (removed at start)
   --max-secs N          stop and clean up after N seconds; 0 for no limit (default 600)";
@@ -184,7 +189,7 @@ fn parse_target(value: &str) -> anyhow::Result<Target> {
 }
 
 #[cfg_attr(
-    not(any(target_os = "macos", windows)),
+    not(any(target_os = "linux", target_os = "macos", windows)),
     allow(clippy::default_constructed_unit_structs, clippy::drop_non_drop)
 )]
 fn main() -> anyhow::Result<()> {

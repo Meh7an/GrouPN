@@ -1,5 +1,4 @@
-//! The Linux half of M0.7 comes later; until then the spike runs on macOS and Windows only and
-//! this stub keeps the workspace building on every CI runner.
+//! The spike runs on Linux, macOS and Windows; this stub keeps it building anywhere else.
 
 use std::{
     io, marker::PhantomData, net::Ipv4Addr, num::NonZeroU32, path::Path, str::FromStr, sync::Arc,
@@ -13,7 +12,7 @@ use crate::stack::{PacketIo, Wake};
 fn unsupported() -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        "routing-spike runs on macOS and Windows only so far",
+        "routing-spike runs on Linux, macOS and Windows only",
     )
 }
 

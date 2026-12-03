@@ -22,3 +22,6 @@ system-configuration = "0.8.0"
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Registry", "Win32_System_Services"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+route_manager = "0.2.18"
