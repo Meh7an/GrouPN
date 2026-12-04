@@ -14,6 +14,20 @@ tracing = "0.1.44"
 tun-rs = { version = "2.8.18", features = ["interruptible"] }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Registry", "Win32_System_Services"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-util = "0.3.34"
+genetlink = "0.3.1"
+netlink-packet-generic = "0.5.0"
+netlink-packet-wireguard = "0.5.1"
+router = { version = "0.1.0", path = "../router" }
+rtnetlink = "0.24.0"
+shared = { version = "0.1.0", path = "../shared" }
+socket2 = { version = "0.6.5", features = ["all"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt", "sync", "time", "net"] }
+tracing = "0.1.44"
+tun-rs = { version = "2.8.18", features = ["interruptible"] }
+
 [dev-dependencies]
 router = { path = "../router" }
 shared = { path = "../shared" }

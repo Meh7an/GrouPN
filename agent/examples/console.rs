@@ -1,6 +1,6 @@
-//! Drives the real agent from a console on Windows, until the CLI exists (M3.1). It connects, so it
-//! runs elevated and changes routes, DNS and adapters; `quit`, Ctrl+C or `--max-secs` takes it all
-//! back.
+//! Drives the real agent from a console on Windows and Linux, until the CLI exists (M3.1). It
+//! connects, so it runs elevated (as root on Linux) and changes routes, DNS and adapters; `quit`,
+//! Ctrl+C or `--max-secs` takes it all back.
 //!
 //! ```text
 //! console --profile <profile.json> [--wireguard <dll>] [--wintun <dll>] [--max-secs <n>]
@@ -8,9 +8,9 @@
 //!
 //! Commands, also from a redirected file: `connect <lan|internet|full> [reality|cdn]`,
 //! `select <...>`, `always <rule>`, `wait <secs>`, `disconnect`, `status`, `quit` (or the end of
-//! the input). The DLLs default to the folder of the program.
+//! the input). The DLLs (Windows only) default to the folder of the program.
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod console {
     use std::{error::Error, fs, path::PathBuf, process::ExitCode, time::Duration};
 
@@ -18,6 +18,9 @@ mod console {
         Agent, AgentHandle, Parts, Settings as AgentSettings, VpnExit, parts::SystemClock,
         relay_events, relay_router_events,
     };
+    #[cfg(target_os = "linux")]
+    use backend::linux::{LinuxProbe, Settings, TunPlatform, WireGuard};
+    #[cfg(windows)]
     use backend::windows::{Settings, TunPlatform, WindowsProbe, WireGuard};
     use shared::{
         ClientProfile, DomainMatch, Exit, Profile, RoutingRule, RuleListKind, RuleLists, Selection,
@@ -33,18 +36,23 @@ mod console {
 
     struct Args {
         profile: PathBuf,
+        #[cfg(windows)]
         wireguard: PathBuf,
+        #[cfg(windows)]
         wintun: PathBuf,
         max: Option<Duration>,
     }
 
     fn args() -> Result<Args> {
+        #[cfg(windows)]
         let folder = std::env::current_exe()?
             .parent()
             .ok_or("the program has no folder")?
             .to_owned();
         let mut profile = None;
+        #[cfg(windows)]
         let mut wireguard = folder.join("wireguard.dll");
+        #[cfg(windows)]
         let mut wintun = folder.join("wintun.dll");
         let mut max = None;
         let mut args = std::env::args().skip(1);
@@ -52,7 +60,9 @@ mod console {
             let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
             match name.as_str() {
                 "--profile" => profile = Some(PathBuf::from(value)),
+                #[cfg(windows)]
                 "--wireguard" => wireguard = PathBuf::from(value),
+                #[cfg(windows)]
                 "--wintun" => wintun = PathBuf::from(value),
                 "--max-secs" => max = Some(Duration::from_secs(value.parse()?)),
                 _ => return Err(format!("unknown option {name}").into()),
@@ -60,7 +70,9 @@ mod console {
         }
         Ok(Args {
             profile: profile.ok_or("--profile is needed")?,
+            #[cfg(windows)]
             wireguard,
+            #[cfg(windows)]
             wintun,
             max,
         })
@@ -87,17 +99,14 @@ mod console {
         let (transport_events, transport_received) = mpsc::channel(16);
         let client = Client::new(Some(transport_events));
         let (router_events, router_received) = mpsc::channel(16);
-        let platform = TunPlatform::new(Settings {
-            wintun: args.wintun,
-            state_file: state_file()?,
-        })?;
+        let (platform, tunnel, probe) = os_parts(&args).await?;
         let router = router::Router::new(platform, VpnExit::new(client.clone()), router_events);
         let (agent, handle) = Agent::new(
             Parts {
                 transport: client,
                 router,
-                tunnel: WireGuard::new(args.wireguard),
-                probe: WindowsProbe::new(),
+                tunnel,
+                probe,
                 clock: SystemClock,
             },
             AgentSettings::default(),
@@ -124,9 +133,30 @@ mod console {
         Ok(())
     }
 
-    fn state_file() -> Result<PathBuf> {
+    #[cfg(windows)]
+    async fn os_parts(args: &Args) -> Result<(TunPlatform, WireGuard, WindowsProbe)> {
         let data = std::env::var_os("ProgramData").ok_or("ProgramData is not set")?;
-        Ok(PathBuf::from(data).join("GrouPN").join("routes"))
+        let platform = TunPlatform::new(Settings {
+            wintun: args.wintun.clone(),
+            state_file: PathBuf::from(data).join("GrouPN").join("routes"),
+        })?;
+        Ok((
+            platform,
+            WireGuard::new(args.wireguard.clone()),
+            WindowsProbe::new(),
+        ))
+    }
+
+    /// The WireGuard link outlives a crash, so a link left up is swept before anything starts.
+    #[cfg(target_os = "linux")]
+    async fn os_parts(_args: &Args) -> Result<(TunPlatform, WireGuard, LinuxProbe)> {
+        let platform = TunPlatform::new(Settings {
+            state_file: PathBuf::from("/run/groupn/routes"),
+        })
+        .await?;
+        let wireguard = WireGuard::new();
+        wireguard.sweep().await?;
+        Ok((platform, wireguard, LinuxProbe::new()))
     }
 
     async fn stop_after(limit: Option<Duration>) {
@@ -198,7 +228,7 @@ mod console {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn main() -> std::process::ExitCode {
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -210,7 +240,7 @@ fn main() -> std::process::ExitCode {
     runtime.block_on(console::main())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() {
-    eprintln!("the console is for Windows only");
+    eprintln!("the console is for Windows and Linux only");
 }

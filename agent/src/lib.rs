@@ -12,6 +12,8 @@ mod error;
 mod exit;
 #[cfg(test)]
 mod fake;
+#[cfg(target_os = "linux")]
+mod linux;
 mod logs;
 pub mod parts;
 mod process;
