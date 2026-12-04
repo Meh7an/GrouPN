@@ -3063,7 +3063,11 @@ dependencies = [
  "diesel",
  "diesel_migrations",
  "libsqlite3-sys",
+ "overlay-core",
+ "serde",
+ "serde_json",
  "shared",
+ "ssh-key",
  "tempfile",
  "thiserror",
 ]

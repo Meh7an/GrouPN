@@ -1,0 +1,74 @@
+//! Test fixtures: a database in a temporary folder, and the golden gen.py cases of
+//! `core/tests/golden/gen-py/` laid out on a fake hub at their installed paths. Every key in
+//! them is fake.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use diesel::SqliteConnection;
+use shared::Timestamp;
+use tempfile::TempDir;
+
+use crate::{db, host::fake::FakeHost, import, render};
+
+pub(crate) const CASES: [&str; 3] = ["base", "cdn-edge-subnets", "cdn-no-edge-no-apps"];
+
+pub(crate) const NOW: Timestamp = Timestamp::from_unix_seconds(1_764_800_000);
+
+pub(crate) struct TestDb {
+    _dir: TempDir,
+    pub(crate) conn: SqliteConnection,
+}
+
+pub(crate) fn test_db() -> TestDb {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = db::open(&dir.path().join("groupn.db")).unwrap();
+    TestDb { _dir: dir, conn }
+}
+
+fn case_dir(case: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../core/tests/golden/gen-py")
+        .join(case)
+}
+
+pub(crate) fn case_file(case: &str, path: &str) -> String {
+    fs::read_to_string(case_dir(case).join(path)).unwrap()
+}
+
+/// The paths of `out/server/` gen.py wrote for a case, from its `MODES` list.
+pub(crate) fn server_paths(case: &str) -> Vec<String> {
+    case_file(case, "MODES")
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(_, path)| path.to_owned())
+        .filter(|path| path.starts_with("server/"))
+        .collect()
+}
+
+/// A hub with gen.py's `out/server/` installed as its README installs it.
+pub(crate) fn installed_host(case: &str) -> FakeHost {
+    server_paths(case)
+        .iter()
+        .fold(FakeHost::default(), |host, path| {
+            let installed = render::installed_path(path).unwrap();
+            host.with_file(installed, &case_file(case, path))
+        })
+}
+
+/// A database imported from a golden case, and its hub.
+pub(crate) fn imported(case: &str) -> (TestDb, FakeHost) {
+    let mut db = test_db();
+    let host = installed_host(case);
+    import::import(
+        &mut db.conn,
+        &host,
+        &case_file(case, "input.json"),
+        &case_file(case, "state.json"),
+        NOW,
+    )
+    .unwrap();
+    (db, host)
+}

@@ -1,5 +1,31 @@
 //! The server companion: GrouPN's control plane on the hub, reachable only inside the VPN.
 //!
-//! [`db`] is its SQLite database, which replaces gen.py's `state.json`.
+//! - [`db`]: its SQLite database, which replaces gen.py's `state.json`.
+//! - [`import`]: the one-time import of gen.py's state; [`render`]: the database as gen.py's
+//!   `out/server/` tree, checked against the installed files.
+//! - [`pool`] and [`identity`]: the `10.66.0.0/24` pool, published subnets, and who a caller
+//!   is (decision 5).
+//! - [`peers`]: add, revoke and re-address, applied to the hub by [`apply`].
+//! - [`presence`] and [`probe`]: who is online, and which services answer.
+//! - [`bundle`]: what an admin hands a new device; [`admin`]: the signed challenge.
+//!
+//! Everything here is synchronous and reaches the hub through [`host::Host`]; there is no
+//! HTTP yet (M3.2).
 
+pub mod admin;
+pub mod apply;
+pub mod bundle;
 pub mod db;
+mod error;
+pub mod host;
+pub mod identity;
+pub mod import;
+pub mod peers;
+pub mod pool;
+pub mod presence;
+pub mod probe;
+pub mod render;
+#[cfg(test)]
+mod testing;
+
+pub use error::Error;
