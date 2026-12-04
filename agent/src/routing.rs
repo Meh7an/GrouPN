@@ -98,7 +98,7 @@ impl<P: router::Platform, E: router::Exit> Router for router::Router<P, E> {
 }
 
 /// An error with what caused it, for the agent's log.
-fn described(error: &dyn std::error::Error) -> String {
+pub(crate) fn described(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(error) = source {

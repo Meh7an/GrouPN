@@ -18,6 +18,8 @@ mod process;
 mod restart;
 mod routes;
 mod routing;
+#[cfg(windows)]
+mod windows;
 
 pub use agent::{
     Agent, AgentHandle, HANDSHAKE_STALE_SECS, HEALTH_EVERY, LEGACY_EVERY, PROBE_EVERY, Parts,

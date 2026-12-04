@@ -1,0 +1,481 @@
+//! The router's `Platform` on Windows: a wintun adapter, routes through IP Helper, NRPT rules for
+//! DNS, and sockets kept on the physical interface by `IP_UNICAST_IF`.
+
+use std::{
+    fmt, fs, io,
+    net::{IpAddr, SocketAddr},
+    os::windows::io::AsRawSocket,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    time::Duration,
+};
+
+use router::{
+    Device, DnsCapture, NetworkConfig, PacketIo, Platform, TUN, TunConfig, Wake,
+    socket2::{Domain, Socket},
+};
+use tokio::task::spawn_blocking;
+use tun_rs::{DeviceBuilder, InterruptEvent, SyncDevice};
+use windows_sys::Win32::Networking::WinSock::{
+    IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, SOCKET, setsockopt,
+};
+
+use super::{
+    network::{self, AdapterSetup, Family, Snapshot, Watch},
+    registry,
+};
+use crate::{
+    nrpt,
+    routes::{self, Route},
+};
+
+/// wintun takes the adapter's alias from the description.
+const ADAPTER_NAME: &str = "GrouPN Router";
+/// Fixed, so a run after a crash finds the same adapter instead of adding another.
+const ADAPTER_GUID: u128 = 0x8d0f_31b6_42c7_4e5a_b9d1_6e73_05ac_28f4;
+/// The TUN's IPv6 address (RFC 4193), so IPv6 routes can enter the TUN; the router rejects them.
+const IPV6_ADDRESS: &str = "fd5e:9a3c:71d4::1";
+const IPV6_PREFIX_LEN: u8 = 126;
+
+/// Where the platform finds its driver and keeps its state.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    /// `wintun.dll`, loaded by this path only.
+    pub wintun: PathBuf,
+    /// The file that lists the routes in place, for the sweep after a crash.
+    pub state_file: PathBuf,
+}
+
+/// The router's TUN, routes and DNS on Windows.
+#[derive(Debug)]
+pub struct TunPlatform {
+    shared: Arc<Shared>,
+    _watch: Watch,
+}
+
+#[derive(Debug)]
+struct Shared {
+    settings: Settings,
+    network: Mutex<Applied>,
+    physical: Mutex<Snapshot>,
+}
+
+/// What is set in Windows now.
+#[derive(Debug, Default)]
+struct Applied {
+    /// The TUN's LUID, while one is open.
+    tun: Option<u64>,
+    wanted: Option<NetworkConfig>,
+    routes: Vec<Route>,
+    dns: bool,
+}
+
+impl TunPlatform {
+    /// Reads the physical network and starts following its changes.
+    ///
+    /// # Errors
+    /// Returns why the watcher could not start.
+    pub fn new(settings: Settings) -> io::Result<Self> {
+        let shared = Arc::new(Shared {
+            settings,
+            network: Mutex::default(),
+            physical: Mutex::new(read_physical().unwrap_or_default()),
+        });
+        let seen = Arc::downgrade(&shared);
+        let watch = Watch::start(move || {
+            if let Some(shared) = Weak::upgrade(&seen) {
+                shared.network_changed();
+            }
+        })?;
+        Ok(Self {
+            shared,
+            _watch: watch,
+        })
+    }
+
+    /// Runs `work` on the blocking pool, since Windows may take its time.
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Shared) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let shared = Arc::clone(&self.shared);
+        spawn_blocking(move || work(&shared))
+            .await
+            .map_err(io::Error::other)?
+    }
+}
+
+fn read_physical() -> io::Result<Snapshot> {
+    network::snapshot(IpAddr::V4(TUN.resolver))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Shared {
+    /// Follows the physical network: excluded routes move to its new path.
+    fn network_changed(&self) {
+        let found = match read_physical() {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::warn!(%error, "reading the network failed");
+                return;
+            }
+        };
+        let mut applied = lock(&self.network);
+        {
+            let mut physical = lock(&self.physical);
+            if *physical == found {
+                return;
+            }
+            tracing::info!(
+                v4 = ?found.v4.as_ref().map(|path| path.index),
+                v6 = ?found.v6.as_ref().map(|path| path.index),
+                resolvers = found.resolvers.len(),
+                "the physical network changed"
+            );
+            *physical = found;
+        }
+        if let Some(wanted) = applied.wanted.clone()
+            && let Err(error) = self.route(&mut applied, &wanted)
+        {
+            tracing::warn!(%error, "following the network change failed");
+        }
+    }
+
+    fn configure(&self, wanted: &NetworkConfig) -> io::Result<()> {
+        let mut applied = lock(&self.network);
+        // Read again now: the watcher may not have settled yet.
+        *lock(&self.physical) = read_physical()?;
+        self.route(&mut applied, wanted)?;
+        applied.wanted = Some(wanted.clone());
+        let rules = nrpt::rules(&wanted.dns);
+        if wanted.dns == DnsCapture::None {
+            if applied.dns {
+                registry::clear_rules()?;
+                applied.dns = false;
+            }
+        } else {
+            if registry::group_policy_rules() {
+                tracing::warn!("Group Policy has name resolution rules, so Windows ignores ours");
+            }
+            applied.dns = true;
+            registry::set_rules(&rules, TUN.resolver)?;
+        }
+        Ok(())
+    }
+
+    /// Makes the routes what `wanted` needs on the physical paths of now.
+    fn route(&self, applied: &mut Applied, wanted: &NetworkConfig) -> io::Result<()> {
+        let tun = applied
+            .tun
+            .ok_or_else(|| io::Error::other("the TUN is not open"))?;
+        let physical = lock(&self.physical).clone();
+        let desired = routes::wanted(wanted, tun, physical.v4.as_ref(), physical.v6.as_ref());
+        // Windows must not hold a route the state file does not know of.
+        let both: Vec<&Route> = applied
+            .routes
+            .iter()
+            .chain(
+                desired
+                    .iter()
+                    .filter(|route| !applied.routes.contains(route)),
+            )
+            .collect();
+        self.save(&both)?;
+        let mut left = Vec::new();
+        for route in applied.routes.drain(..) {
+            if desired.contains(&route) {
+                left.push(route);
+            } else if let Err(error) = network::remove_route(&route) {
+                tracing::warn!(%error, %route, "removing a route failed");
+                // Kept, so that `clear` and the sweep try again.
+                left.push(route);
+            }
+        }
+        applied.routes = left;
+        for route in desired {
+            if !applied.routes.contains(&route) && network::add_route(&route)? {
+                applied.routes.push(route);
+            }
+        }
+        self.save(&applied.routes.iter().collect::<Vec<_>>())
+    }
+
+    fn clear(&self) -> io::Result<()> {
+        let mut applied = lock(&self.network);
+        applied.wanted = None;
+        let mut failure = None;
+        for route in applied.routes.drain(..).rev() {
+            if let Err(error) = network::remove_route(&route) {
+                tracing::warn!(%error, %route, "removing a route failed");
+                failure = Some(error);
+            }
+        }
+        if let Err(error) = registry::clear_rules() {
+            failure = Some(error);
+        } else {
+            applied.dns = false;
+        }
+        if failure.is_none() {
+            self.remove_state()?;
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    /// Removes what a crashed run left. Adapters go with the process that made them.
+    fn sweep(&self) -> io::Result<()> {
+        let left = match fs::read_to_string(&self.settings.state_file) {
+            Ok(text) => text.lines().filter_map(Route::parse).collect(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        for route in &left {
+            match network::remove_route(route) {
+                Ok(()) => tracing::info!(%route, "swept a route"),
+                Err(error) => tracing::warn!(%error, %route, "sweeping a route failed"),
+            }
+        }
+        if registry::clear_rules()? {
+            tracing::info!("swept the name resolution rules");
+        }
+        self.remove_state()
+    }
+
+    fn save(&self, routes: &[&Route]) -> io::Result<()> {
+        let lines: String = routes
+            .iter()
+            .map(|route| route.state_line() + "\n")
+            .collect();
+        if let Some(dir) = self.settings.state_file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&self.settings.state_file, lines)
+    }
+
+    fn remove_state(&self) -> io::Result<()> {
+        match fs::remove_file(&self.settings.state_file) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn open(&self, tun: &TunConfig) -> io::Result<TunDevice> {
+        let device = open_adapter(&self.settings.wintun, tun)?;
+        let luid = network::luid_of_index(device.if_index()?)?;
+        for family in [Family::V4, Family::V6] {
+            network::set_up_interface(AdapterSetup {
+                luid,
+                family,
+                mtu: None,
+            })?;
+        }
+        let mut applied = lock(&self.network);
+        applied.tun = Some(luid);
+        Ok(TunDevice {
+            device,
+            event: Arc::new(InterruptEvent::new()?),
+        })
+    }
+}
+
+fn open_adapter(wintun: &Path, tun: &TunConfig) -> io::Result<SyncDevice> {
+    let wintun = wintun
+        .to_str()
+        .ok_or_else(|| io::Error::other("the path of wintun.dll is not valid UTF-8"))?;
+    DeviceBuilder::new()
+        .name(ADAPTER_NAME)
+        .description(ADAPTER_NAME)
+        .device_guid(ADAPTER_GUID)
+        .wintun_file(wintun.to_owned())
+        .mtu(tun.mtu)
+        // No destination: tun-rs turns one into a default route.
+        .ipv4(tun.address, tun.prefix_len, None)
+        .ipv6(IPV6_ADDRESS, IPV6_PREFIX_LEN)
+        .enable(true)
+        .build_sync()
+}
+
+impl Platform for TunPlatform {
+    type Device = TunDevice;
+
+    async fn open(&self, tun: &TunConfig) -> io::Result<TunDevice> {
+        let tun = *tun;
+        self.blocking(move |shared| shared.open(&tun)).await
+    }
+
+    async fn configure(&self, wanted: &NetworkConfig) -> io::Result<()> {
+        let wanted = wanted.clone();
+        self.blocking(move |shared| shared.configure(&wanted)).await
+    }
+
+    async fn clear(&self) -> io::Result<()> {
+        self.blocking(Shared::clear).await
+    }
+
+    async fn sweep(&self) -> io::Result<()> {
+        self.blocking(Shared::sweep).await
+    }
+
+    fn bind(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
+        let physical = lock(&self.shared.physical);
+        let v6 = domain == Domain::IPV6;
+        let path = if v6 {
+            physical.v6.as_ref().or(physical.v4.as_ref())
+        } else {
+            physical.v4.as_ref()
+        };
+        let index = path
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NetworkUnreachable))?
+            .index;
+        drop(physical);
+        bind_interface(socket, v6, index)
+    }
+
+    fn resolvers(&self) -> Vec<SocketAddr> {
+        lock(&self.shared.physical).resolvers.clone()
+    }
+}
+
+/// Keeps `socket` on the interface `index`, whatever the routes say.
+fn bind_interface(socket: &Socket, v6: bool, index: u32) -> io::Result<()> {
+    // IPv4 takes the index in network byte order, IPv6 in the host's.
+    let (level, option, value) = if v6 {
+        (IPPROTO_IPV6, IPV6_UNICAST_IF, index)
+    } else {
+        (IPPROTO_IP, IP_UNICAST_IF, index.to_be())
+    };
+    let socket = SOCKET::try_from(socket.as_raw_socket()).map_err(io::Error::other)?;
+    let len = i32::try_from(size_of::<u32>()).map_err(io::Error::other)?;
+    // SAFETY: `value` outlives the call and `len` is its size.
+    let result = unsafe { setsockopt(socket, level, option, (&raw const value).cast(), len) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// The open wintun adapter.
+pub struct TunDevice {
+    device: SyncDevice,
+    event: Arc<InterruptEvent>,
+}
+
+// No Debug: tun-rs' types have none.
+impl fmt::Debug for TunDevice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TunDevice").finish_non_exhaustive()
+    }
+}
+
+impl PacketIo for TunDevice {
+    fn try_recv(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        match self.device.try_recv(buf) {
+            Ok(len) => Ok(Some(len)),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn send(&mut self, packet: &[u8]) -> io::Result<()> {
+        self.device.send(packet).map(drop)
+    }
+
+    fn wait(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        match self.device.wait_readable_intr_timeout(&self.event, timeout) {
+            Ok(()) => Ok(()),
+            // The event stays set until reset. Resetting before the stack checks its channels
+            // keeps any wake that lands after this point.
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => self.event.reset(),
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl Device for TunDevice {
+    fn waker(&self) -> Arc<dyn Wake> {
+        Arc::new(Waker(Arc::clone(&self.event)))
+    }
+}
+
+struct Waker(Arc<InterruptEvent>);
+
+impl Wake for Waker {
+    fn wake(&self) {
+        if let Err(error) = self.0.trigger() {
+            tracing::warn!(%error, "waking the stack failed");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, UdpSocket};
+
+    use super::*;
+
+    fn platform(dir: &str) -> TunPlatform {
+        TunPlatform::new(Settings {
+            wintun: PathBuf::from("wintun.dll"),
+            state_file: std::env::temp_dir()
+                .join(format!("groupn-{dir}-{}", std::process::id()))
+                .join("routes"),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn test_physical_network_is_read_and_sockets_bind_to_it() {
+        let platform = platform("bind");
+        let Some(path) = lock(&platform.shared.physical).v4.clone() else {
+            return;
+        };
+        assert!(path.gateway.is_some());
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let socket = Socket::from(socket);
+        platform.bind(&socket, Domain::IPV4).unwrap();
+        assert!(
+            platform
+                .resolvers()
+                .iter()
+                .all(|server| server.ip() != IpAddr::V4(TUN.resolver))
+        );
+    }
+
+    #[test]
+    fn test_routes_need_an_open_tun_and_leave_no_state_file() {
+        let platform = platform("state");
+        let wanted = NetworkConfig {
+            tun_routes: vec!["198.18.0.0/16".parse().unwrap()],
+            excluded_routes: Vec::new(),
+            dns: DnsCapture::None,
+        };
+        let mut applied = lock(&platform.shared.network);
+        assert!(platform.shared.route(&mut applied, &wanted).is_err());
+        assert!(!platform.shared.settings.state_file.exists());
+    }
+
+    #[test]
+    fn test_sweep_reads_the_state_file_and_removes_it() {
+        let platform = platform("sweep");
+        let shared = &platform.shared;
+        // A documentation network on a LUID no interface has: nothing to remove.
+        let route = Route {
+            network: "192.0.2.0/24".parse().unwrap(),
+            luid: u64::MAX,
+            next_hop: None,
+        };
+        shared.save(&[&route]).unwrap();
+
+        let left = fs::read_to_string(&shared.settings.state_file).unwrap();
+        assert_eq!(Route::parse(left.trim()), Some(route));
+        shared.remove_state().unwrap();
+        shared.remove_state().unwrap();
+        assert!(!shared.settings.state_file.exists());
+        fs::remove_dir(shared.settings.state_file.parent().unwrap()).unwrap();
+    }
+}

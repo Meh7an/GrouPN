@@ -41,13 +41,16 @@ dependencies = [
 name = "agent"
 version = "0.1.0"
 dependencies = [
+ "backend",
  "overlay-core",
  "router",
+ "serde_json",
  "shared",
  "tempfile",
  "thiserror",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "transport",
  "wgframe",
 ]
@@ -216,6 +219,20 @@ dependencies = [
  "sync_wrapper",
  "tower-layer",
  "tower-service",
+]
+
+[[package]]
+name = "backend"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "router",
+ "shared",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tun-rs",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
