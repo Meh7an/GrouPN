@@ -6,6 +6,7 @@
 //! - The agent's status ([`AgentStatus`]), services, and admin actions with their audit log.
 //! - [`ServerState`], the exact contents of gen.py's `out/state.json`.
 //! - [`api`]: the messages between the agent and the server companion.
+//! - [`bundle`]: the `.groupn` file that carries a node's profile from the server to the agent.
 //!
 //! Secret values (private keys, the short_id, VLESS UUIDs, the CDN's TLS key) have their own
 //! types: `Debug` and `Display` print [`REDACTED`], memory is wiped on drop, and only their
@@ -15,6 +16,7 @@
 
 mod admin;
 pub mod api;
+pub mod bundle;
 mod encoding;
 mod error;
 mod keys;

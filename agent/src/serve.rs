@@ -1,0 +1,77 @@
+use std::{io, time::Duration};
+
+use contract::v1::agent_server::AgentServer;
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::watch,
+    time::timeout,
+};
+use tokio_stream::Stream;
+use tonic::transport::{Server, server::Connected};
+use tracing::{info, warn};
+
+use crate::{
+    Agent, AgentHandle,
+    parts::{Clock, Router, SystemProbe, Transport, TunnelBackend},
+    rpc::AgentService,
+    store::Store,
+};
+
+/// How long the agent may take to take the tunnel down once the server has stopped.
+pub const STOP_WAIT: Duration = Duration::from_secs(30);
+
+/// Why serving stopped with an error.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ServeError {
+    #[error("cannot read the saved state: {0}")]
+    State(#[from] io::Error),
+    #[error("the IPC server failed: {0}")]
+    Server(#[from] tonic::transport::Error),
+}
+
+/// Runs `agent`, gives it what `store` saved, and serves the contract on `incoming` until
+/// `shutdown` completes. Then the server stops taking calls, open status streams end, and the
+/// agent takes the tunnel down before this returns. The saved state keeps whether the user
+/// left it connected, so the next start connects again.
+///
+/// # Errors
+/// [`ServeError::State`] when the state file cannot be read, [`ServeError::Server`] when the
+/// transport fails.
+pub async fn serve<T, R, W, S, C, I, IO>(
+    agent: Agent<T, R, W, S, C>,
+    handle: AgentHandle,
+    store: Store,
+    incoming: I,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), ServeError>
+where
+    T: Transport,
+    R: Router,
+    W: TunnelBackend,
+    S: SystemProbe,
+    C: Clock,
+    I: Stream<Item = io::Result<IO>>,
+    IO: AsyncRead + AsyncWrite + Connected + Send + Unpin + 'static,
+    IO::ConnectInfo: Clone + Send + Sync + 'static,
+{
+    let running = tokio::spawn(agent.run());
+    let (stop, stopping) = watch::channel(false);
+    let service = AgentService::restore(handle, store, stopping).await?;
+    let signal = async {
+        shutdown.await;
+        info!("stopping");
+        let _ = stop.send(true);
+    };
+    let served = Server::builder()
+        .add_service(AgentServer::new(service))
+        .serve_with_incoming_shutdown(incoming, signal)
+        .await;
+    // The server has dropped the service and its handle, so the agent now stops.
+    match timeout(STOP_WAIT, running).await {
+        Ok(Ok(())) => info!("the agent stopped"),
+        Ok(Err(error)) => warn!("the agent task failed: {error}"),
+        Err(_) => warn!("the agent did not stop within {STOP_WAIT:?}"),
+    }
+    Ok(served?)
+}

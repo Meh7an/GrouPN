@@ -48,7 +48,10 @@ public static class Names
                 ProductInfo.Fill(Strings.ErrorNotABundle),
             AgentError.KindOneofCase.BundleForPhone =>
                 Format(Strings.ErrorBundleForPhone, error.BundleForPhone.Name),
-            _ => ProductInfo.Fill(Strings.ErrorRefused),
+            AgentError.KindOneofCase.PortInUse => string.IsNullOrEmpty(error.PortInUse.By)
+                ? Format(Strings.ErrorPortInUseUnknown, error.PortInUse.Port)
+                : Format(Strings.ErrorPortInUse, error.PortInUse.Port, error.PortInUse.By),
+            _ =>ProductInfo.Fill(Strings.ErrorRefused),
         };
 
     internal static string Format(string format, params object[] args) =>

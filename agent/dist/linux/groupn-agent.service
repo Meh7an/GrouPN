@@ -1,0 +1,19 @@
+[Unit]
+Description=GrouPN agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/groupn-agent run
+Restart=on-failure
+RestartSec=2
+# The saved profile and rules, root's alone. The socket's /run/groupn (0750 root:groupn) is the
+# agent's own, so it outlives a restart and the crash sweep still finds the router's state.
+StateDirectory=groupn
+StateDirectoryMode=0700
+# Taking the tunnel down can wait behind a 5 s exit probe; the agent allows itself 30 s.
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target

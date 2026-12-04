@@ -1,0 +1,448 @@
+//! `groupn`: the agent's command line, on the same contract as the apps (M3.1), for tests and
+//! power use. It talks to the local agent service through its pipe or socket.
+
+mod show;
+
+use std::{path::PathBuf, process::ExitCode};
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand, ValueEnum};
+use contract::v1::{self, agent_client::AgentClient};
+use ipc::Endpoint;
+use shared::AgentStatus;
+use tonic::transport::Channel;
+
+type Client = AgentClient<Channel>;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "groupn",
+    version,
+    about = "Drives the GrouPN agent on this device"
+)]
+struct Cli {
+    /// The agent's pipe (Windows: a name or \\.\pipe\ path) or socket path; the service's by
+    /// default.
+    #[arg(long, global = true)]
+    endpoint: Option<String>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// The agent's version and contract revision.
+    Info,
+    /// The current status.
+    Status {
+        /// Keep printing every change until Ctrl+C.
+        #[arg(long)]
+        watch: bool,
+        /// Print the status as JSON, one object per line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Connects, with this profile and exit or the stored ones.
+    Connect {
+        profile: Option<ProfileArg>,
+        exit: Option<ExitArg>,
+    },
+    /// Disconnects; always rules keep working.
+    Disconnect,
+    /// Changes the profile; while connected the tunnel follows at once.
+    Profile { profile: ProfileArg },
+    /// Changes the exit route; while connected the transport reconnects.
+    Exit { exit: ExitArg },
+    /// Describes a bundle file without importing it.
+    Preview { file: PathBuf },
+    /// Imports a bundle file as this device's profile.
+    Import {
+        file: PathBuf,
+        /// The profile to start with.
+        #[arg(long, value_enum, default_value = "lan")]
+        profile: ProfileArg,
+        /// Connect once imported.
+        #[arg(long)]
+        connect: bool,
+    },
+    /// Lists, adds, changes or removes routing rules.
+    #[command(subcommand)]
+    Rules(RulesCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum RulesCommand {
+    /// Both lists, in the order the rules were added.
+    List,
+    /// Adds an address, a range or a domain to the end of a list.
+    Add {
+        list: ListArg,
+        value: String,
+        /// A domain matches itself only, not its subdomains.
+        #[arg(long)]
+        exact: bool,
+    },
+    /// Replaces a rule: a new value, the other list, or both.
+    Update {
+        /// The rule as listed.
+        rule: String,
+        /// Its new value; the same value when left out.
+        #[arg(long)]
+        to: Option<String>,
+        /// Its list; the one it is in when left out.
+        #[arg(long)]
+        list: Option<ListArg>,
+        /// The new domain matches itself only.
+        #[arg(long)]
+        exact: bool,
+    },
+    /// Removes a rule from whichever list holds it.
+    Remove { rule: String },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ProfileArg {
+    Lan,
+    Internet,
+    Full,
+}
+
+impl From<ProfileArg> for v1::Profile {
+    fn from(profile: ProfileArg) -> Self {
+        match profile {
+            ProfileArg::Lan => Self::Lan,
+            ProfileArg::Internet => Self::Internet,
+            ProfileArg::Full => Self::Full,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ExitArg {
+    Reality,
+    Cdn,
+}
+
+impl From<ExitArg> for v1::Exit {
+    fn from(exit: ExitArg) -> Self {
+        match exit {
+            ExitArg::Reality => Self::Reality,
+            ExitArg::Cdn => Self::Cdn,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ListArg {
+    Always,
+    Never,
+}
+
+impl From<ListArg> for v1::RuleList {
+    fn from(list: ListArg) -> Self {
+        match list {
+            ListArg::Always => Self::Always,
+            ListArg::Never => Self::Never,
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("groupn: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cli: Cli) -> Result<()> {
+    let endpoint = cli
+        .endpoint
+        .as_deref()
+        .map_or_else(Endpoint::agent, Endpoint::named);
+    let channel = ipc::channel(&endpoint)
+        .await
+        .with_context(|| format!("cannot reach the agent at {endpoint}"))?;
+    let mut client = Client::new(channel);
+    match cli.command {
+        Command::Info => info(&mut client).await,
+        Command::Status { watch, json } => status(&mut client, watch, json).await,
+        Command::Connect { profile, exit } => connect(&mut client, profile, exit).await,
+        Command::Disconnect => {
+            let answer = client.disconnect(v1::DisconnectRequest {}).await?;
+            done(answer.into_inner().result.map(|result| match result {
+                v1::disconnect_response::Result::Done(_) => Ok(()),
+                v1::disconnect_response::Result::Error(error) => Err(error),
+            }))
+        }
+        Command::Profile { profile } => {
+            let request = v1::SetProfileRequest {
+                profile: v1::Profile::from(profile).into(),
+            };
+            let answer = client.set_profile(request).await?;
+            done(answer.into_inner().result.map(|result| match result {
+                v1::set_profile_response::Result::Done(_) => Ok(()),
+                v1::set_profile_response::Result::Error(error) => Err(error),
+            }))
+        }
+        Command::Exit { exit } => {
+            let request = v1::SetExitRequest {
+                exit: v1::Exit::from(exit).into(),
+            };
+            let answer = client.set_exit(request).await?;
+            done(answer.into_inner().result.map(|result| match result {
+                v1::set_exit_response::Result::Done(_) => Ok(()),
+                v1::set_exit_response::Result::Error(error) => Err(error),
+            }))
+        }
+        Command::Preview { file } => preview(&mut client, file).await,
+        Command::Import {
+            file,
+            profile,
+            connect,
+        } => import(&mut client, file, profile, connect).await,
+        Command::Rules(command) => rules(&mut client, command).await,
+    }
+}
+
+/// Reads a unary answer that is either done or refused.
+fn done(result: Option<Result<(), v1::Error>>) -> Result<()> {
+    match result {
+        Some(Ok(())) => {
+            println!("ok");
+            Ok(())
+        }
+        Some(Err(error)) => Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    }
+}
+
+/// Words a refusal from the agent.
+fn refused(error: v1::Error) -> anyhow::Error {
+    match contract::Error::try_from(error) {
+        Ok(error) => anyhow::anyhow!("refused: {error}"),
+        Err(error) => anyhow::anyhow!("refused, with an answer this build cannot read: {error}"),
+    }
+}
+
+async fn info(client: &mut Client) -> Result<()> {
+    let answer = client.get_agent_info(v1::GetAgentInfoRequest {}).await?;
+    match answer.into_inner().result {
+        Some(v1::get_agent_info_response::Result::Info(info)) => {
+            println!(
+                "agent {}, contract revision {} (this CLI: {})",
+                info.version,
+                info.contract_revision,
+                contract::CONTRACT_REVISION
+            );
+            Ok(())
+        }
+        Some(v1::get_agent_info_response::Result::Error(error)) => Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    }
+}
+
+async fn status(client: &mut Client, watch: bool, json: bool) -> Result<()> {
+    let mut stream = client
+        .watch_status(v1::WatchStatusRequest {})
+        .await?
+        .into_inner();
+    let mut first = true;
+    while let Some(message) = stream.message().await? {
+        let status = message
+            .status
+            .context("the agent sent a message with no status")?;
+        let status = AgentStatus::try_from(status)
+            .context("the agent sent a status this build cannot read")?;
+        if json {
+            println!("{}", serde_json::to_string(&status)?);
+        } else {
+            if !first {
+                println!();
+            }
+            print!("{}", show::status(&status, shared::Timestamp::now()));
+        }
+        first = false;
+        if !watch {
+            return Ok(());
+        }
+    }
+    bail!("the agent ended the status stream")
+}
+
+async fn connect(
+    client: &mut Client,
+    profile: Option<ProfileArg>,
+    exit: Option<ExitArg>,
+) -> Result<()> {
+    let selection = match (profile, exit) {
+        (None, None) => None,
+        (Some(profile), exit) => Some(v1::Selection {
+            profile: v1::Profile::from(profile).into(),
+            exit: v1::Exit::from(exit.unwrap_or(ExitArg::Reality)).into(),
+        }),
+        (None, Some(_)) => bail!("name the profile too, as in: connect lan cdn"),
+    };
+    let answer = client.connect(v1::ConnectRequest { selection }).await?;
+    done(answer.into_inner().result.map(|result| match result {
+        v1::connect_response::Result::Done(_) => Ok(()),
+        v1::connect_response::Result::Error(error) => Err(error),
+    }))
+}
+
+fn read_file(file: &PathBuf) -> Result<Vec<u8>> {
+    std::fs::read(file).with_context(|| format!("cannot read {}", file.display()))
+}
+
+async fn preview(client: &mut Client, file: PathBuf) -> Result<()> {
+    let bundle = read_file(&file)?;
+    let answer = client
+        .preview_bundle(v1::PreviewBundleRequest { bundle })
+        .await?;
+    match answer.into_inner().result {
+        Some(v1::preview_bundle_response::Result::Summary(summary)) => {
+            print!("{}", show::bundle(summary)?);
+            Ok(())
+        }
+        Some(v1::preview_bundle_response::Result::Error(error)) => Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    }
+}
+
+async fn import(
+    client: &mut Client,
+    file: PathBuf,
+    profile: ProfileArg,
+    connect: bool,
+) -> Result<()> {
+    let request = v1::ImportBundleRequest {
+        bundle: read_file(&file)?,
+        start_profile: v1::Profile::from(profile).into(),
+        connect,
+    };
+    let answer = client.import_bundle(request).await?;
+    match answer.into_inner().result {
+        Some(v1::import_bundle_response::Result::Summary(summary)) => {
+            print!("imported\n{}", show::bundle(summary)?);
+            Ok(())
+        }
+        Some(v1::import_bundle_response::Result::Error(error)) => Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    }
+}
+
+async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
+    match command {
+        RulesCommand::List => {
+            let answer = client.list_rules(v1::ListRulesRequest {}).await?;
+            match answer.into_inner().result {
+                Some(v1::list_rules_response::Result::Rules(rules)) => {
+                    let rules = shared::RuleLists::try_from(rules)
+                        .context("the agent sent rules this build cannot read")?;
+                    print!("{}", show::rules(&rules));
+                    Ok(())
+                }
+                Some(v1::list_rules_response::Result::Error(error)) => Err(refused(error)),
+                None => bail!("the agent sent an empty answer"),
+            }
+        }
+        RulesCommand::Add { list, value, exact } => {
+            let request = v1::AddRuleRequest {
+                list: v1::RuleList::from(list).into(),
+                value,
+                domain_match: domain_match(exact).into(),
+            };
+            let answer = client.add_rule(request).await?;
+            stored(answer.into_inner().result.map(|result| match result {
+                v1::add_rule_response::Result::Rule(rule) => Ok(rule),
+                v1::add_rule_response::Result::Error(error) => Err(error),
+            }))
+        }
+        RulesCommand::Update {
+            rule,
+            to,
+            list,
+            exact,
+        } => {
+            let (old, current) = listed_rule(client, &rule).await?;
+            let request = v1::UpdateRuleRequest {
+                list: v1::RuleList::from(list.unwrap_or(current)).into(),
+                value: to.unwrap_or(rule),
+                domain_match: domain_match(exact).into(),
+                rule: Some(old),
+            };
+            let answer = client.update_rule(request).await?;
+            stored(answer.into_inner().result.map(|result| match result {
+                v1::update_rule_response::Result::Rule(rule) => Ok(rule),
+                v1::update_rule_response::Result::Error(error) => Err(error),
+            }))
+        }
+        RulesCommand::Remove { rule } => {
+            let (old, _) = listed_rule(client, &rule).await?;
+            let answer = client
+                .remove_rule(v1::RemoveRuleRequest { rule: Some(old) })
+                .await?;
+            match answer.into_inner().result {
+                Some(v1::remove_rule_response::Result::RemovedFrom(_)) => {
+                    println!("removed {rule}");
+                    Ok(())
+                }
+                Some(v1::remove_rule_response::Result::Error(error)) => Err(refused(error)),
+                None => bail!("the agent sent an empty answer"),
+            }
+        }
+    }
+}
+
+fn domain_match(exact: bool) -> v1::DomainMatch {
+    if exact {
+        v1::DomainMatch::Exact
+    } else {
+        v1::DomainMatch::WithSubdomains
+    }
+}
+
+/// Finds a rule by its text as `rules list` prints it, so a domain's match need not be given.
+async fn listed_rule(client: &mut Client, text: &str) -> Result<(v1::RoutingRule, ListArg)> {
+    let answer = client.list_rules(v1::ListRulesRequest {}).await?;
+    let rules = match answer.into_inner().result {
+        Some(v1::list_rules_response::Result::Rules(rules)) => {
+            shared::RuleLists::try_from(rules)
+                .context("the agent sent rules this build cannot read")?
+        }
+        Some(v1::list_rules_response::Result::Error(error)) => return Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    };
+    for (kind, list) in [
+        (shared::RuleListKind::Always, ListArg::Always),
+        (shared::RuleListKind::Never, ListArg::Never),
+    ] {
+        if let Some(rule) = rules
+            .list(kind)
+            .iter()
+            .find(|rule| show::rule(rule) == text)
+        {
+            return Ok((rule.clone().into(), list));
+        }
+    }
+    bail!("no list holds {text}; `groupn rules list` shows them")
+}
+
+/// Prints the rule as the agent stored it.
+fn stored(result: Option<Result<v1::RoutingRule, v1::Error>>) -> Result<()> {
+    match result {
+        Some(Ok(rule)) => {
+            let rule = shared::RoutingRule::try_from(rule)
+                .context("the agent sent a rule this build cannot read")?;
+            println!("stored {}", show::rule(&rule));
+            Ok(())
+        }
+        Some(Err(error)) => Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    }
+}

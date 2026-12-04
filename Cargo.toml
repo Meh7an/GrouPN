@@ -3,9 +3,11 @@ resolver = "3"
 members = [
     "agent",
     "backend",
+    "cli",
     "contract",
     "core",
     "fake-agent",
+    "ipc",
     "router",
     "server",
     "shared",
@@ -13,8 +15,9 @@ members = [
     "spikes/routing",
     "spikes/sshsig",
     "spikes/transport/clienthello-dump",
-    "spikes/transport/reality-hello", "spikes/transport/tun-windows",
-    "spikes/tray-linux", "transport",
+    "spikes/transport/tun-windows",
+    "spikes/tray-linux",
+    "transport",
     "wgframe",
 ]
 # vendor/rustls is cfal's rustls fork with REALITY hooks (github.com/cfal/rustls, f1a23c18, on

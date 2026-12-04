@@ -1,0 +1,351 @@
+//! The real agent on this OS: its folders, its parts as `examples/console.rs` wires them, and
+//! its endpoint (M3.1, the names and paths in Locked Decisions).
+
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+use agent::{
+    Agent, Parts, Settings as AgentSettings, VpnExit, parts::SystemClock, relay_events,
+    relay_router_events, serve, store::Store,
+};
+use anyhow::{Context, Result};
+use tokio::sync::mpsc;
+use transport::Client;
+
+/// How many transport or router events wait for the agent before their sender waits.
+const EVENT_QUEUE: usize = 16;
+
+/// The folder of this program, where its helper binaries and DLLs sit.
+fn program_folder() -> Result<PathBuf> {
+    let exe = std::env::current_exe().context("cannot find this program's path")?;
+    exe.parent()
+        .map(Path::to_owned)
+        .context("this program has no folder")
+}
+
+/// Runs the agent until `shutdown` completes, then takes the tunnel down.
+///
+/// # Errors
+/// When a folder, the endpoint or a part cannot be set up, or the server fails.
+#[cfg(windows)]
+pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
+    use backend::windows::{Settings, TunPlatform, WindowsProbe, WireGuard};
+    use ipc::Endpoint;
+
+    let folder = program_folder()?;
+    let data = windows::data_folder()?;
+    windows::lock_down(&data).with_context(|| {
+        format!(
+            "cannot restrict {} to SYSTEM and Administrators",
+            data.display()
+        )
+    })?;
+    let endpoint = Endpoint::agent();
+    let incoming = ipc::pipe::incoming(endpoint.pipe())
+        .with_context(|| format!("cannot listen on {endpoint}"))?;
+    tracing::info!("listening on {endpoint}");
+
+    let platform = TunPlatform::new(Settings {
+        wintun: folder.join("wintun.dll"),
+        state_file: data.join("routes"),
+    })
+    .context("cannot set up the router's TUN")?;
+    let tunnel = WireGuard::new(folder.join("wireguard.dll"));
+    start(
+        platform,
+        tunnel,
+        WindowsProbe::new(),
+        &data,
+        incoming,
+        shutdown,
+    )
+    .await
+}
+
+/// Runs the agent until `shutdown` completes, then takes the tunnel down.
+///
+/// # Errors
+/// When the group, a folder, the endpoint or a part cannot be set up, or the server fails.
+#[cfg(target_os = "linux")]
+pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
+    use backend::linux::{LinuxProbe, Settings, TunPlatform, WireGuard};
+
+    let incoming = unix::listen().await?;
+    let state = PathBuf::from("/var/lib/groupn");
+    unix::private_folder(&state)?;
+    let platform = TunPlatform::new(Settings {
+        state_file: PathBuf::from("/run/groupn/routes"),
+    })
+    .await
+    .context("cannot set up the router's TUN")?;
+    let tunnel = WireGuard::new();
+    // The WireGuard link outlives a crash, so a link left up is swept before anything starts.
+    tunnel
+        .sweep()
+        .await
+        .context("cannot remove a WireGuard link left by an earlier run")?;
+    start(
+        platform,
+        tunnel,
+        LinuxProbe::new(),
+        &state,
+        incoming,
+        shutdown,
+    )
+    .await
+}
+
+/// Runs the agent until `shutdown` completes, then takes the tunnel down.
+///
+/// # Errors
+/// When the group, a folder, the endpoint or a part cannot be set up, or the server fails.
+#[cfg(target_os = "macos")]
+pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
+    use backend::macos::{MacProbe, Settings, TunPlatform, WireGuard, WireGuardSettings};
+
+    let folder = program_folder()?;
+    let incoming = unix::listen().await?;
+    let state = folder.join("state");
+    unix::private_folder(&state)?;
+    let run = PathBuf::from("/var/run/groupn");
+    let platform = TunPlatform::new(Settings {
+        state_file: run.join("routes"),
+    })
+    .await
+    .context("cannot set up the router's TUN")?;
+    let (router_events, router_received) = mpsc::channel(EVENT_QUEUE);
+    // wireguard-go's stops reach the agent as the router's `TunLost`.
+    let tunnel = WireGuard::new(
+        WireGuardSettings {
+            program: folder.join("wireguard-go"),
+            state_dir: run,
+            log_file: PathBuf::from("/Library/Logs/GrouPN/wireguard-go.log"),
+        },
+        router_events.clone(),
+    );
+    // A crash leaves wireguard-go running with the key, so it is swept before anything starts.
+    tunnel
+        .sweep()
+        .await
+        .context("cannot stop a wireguard-go left by an earlier run")?;
+    start_with_events(
+        platform,
+        tunnel,
+        MacProbe::new(),
+        (router_events, router_received),
+        &state,
+        incoming,
+        shutdown,
+    )
+    .await
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn start<P, W, S, I, IO>(
+    platform: P,
+    tunnel: W,
+    probe: S,
+    state: &Path,
+    incoming: I,
+    shutdown: impl Future<Output = ()>,
+) -> Result<()>
+where
+    P: router::Platform,
+    W: agent::parts::TunnelBackend,
+    S: agent::parts::SystemProbe,
+    I: tokio_stream::Stream<Item = io::Result<IO>>,
+    IO: tokio::io::AsyncRead
+        + tokio::io::AsyncWrite
+        + tonic::transport::server::Connected<ConnectInfo = ipc::PeerInfo>
+        + Send
+        + Unpin
+        + 'static,
+{
+    let events = mpsc::channel(EVENT_QUEUE);
+    start_with_events(platform, tunnel, probe, events, state, incoming, shutdown).await
+}
+
+/// Builds the transport, the router and the agent over this OS's parts, then serves.
+async fn start_with_events<P, W, S, I, IO>(
+    platform: P,
+    tunnel: W,
+    probe: S,
+    (router_events, router_received): (mpsc::Sender<router::Event>, mpsc::Receiver<router::Event>),
+    state: &Path,
+    incoming: I,
+    shutdown: impl Future<Output = ()>,
+) -> Result<()>
+where
+    P: router::Platform,
+    W: agent::parts::TunnelBackend,
+    S: agent::parts::SystemProbe,
+    I: tokio_stream::Stream<Item = io::Result<IO>>,
+    IO: tokio::io::AsyncRead
+        + tokio::io::AsyncWrite
+        + tonic::transport::server::Connected<ConnectInfo = ipc::PeerInfo>
+        + Send
+        + Unpin
+        + 'static,
+{
+    let (transport_events, transport_received) = mpsc::channel(EVENT_QUEUE);
+    let client = Client::new(Some(transport_events));
+    let router = router::Router::new(platform, VpnExit::new(client.clone()), router_events);
+    let (agent, handle) = Agent::new(
+        Parts {
+            transport: client,
+            router,
+            tunnel,
+            probe,
+            clock: SystemClock,
+        },
+        AgentSettings::default(),
+    );
+    tokio::spawn(relay_events(transport_received, handle.signals()));
+    tokio::spawn(relay_router_events(router_received, handle.signals()));
+    let store = Store::in_dir(state);
+    serve(agent, handle, store, incoming, shutdown).await?;
+    Ok(())
+}
+
+#[cfg(windows)]
+pub mod windows {
+    use std::{
+        io,
+        path::{Path, PathBuf},
+        ptr,
+    };
+
+    use ipc::win_security::{SecurityDescriptor, check, wide};
+    use windows_sys::Win32::{
+        Foundation::ERROR_SUCCESS,
+        Security::{
+            Authorization::{SE_FILE_OBJECT, SetNamedSecurityInfoW},
+            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner,
+            OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+        },
+    };
+
+    /// The agent's folder: owned by Administrators, full control for SYSTEM and Administrators
+    /// only, inherited by everything inside, nothing inherited from ProgramData.
+    const DATA_SDDL: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+
+    /// `%ProgramData%\GrouPN`, which holds the state file, the router's state and the logs.
+    ///
+    /// # Errors
+    /// When `ProgramData` is not set.
+    pub fn data_folder() -> io::Result<PathBuf> {
+        let data = std::env::var_os("ProgramData")
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "ProgramData is not set"))?;
+        Ok(PathBuf::from(data).join("GrouPN"))
+    }
+
+    /// Creates `dir` if missing and gives it [`DATA_SDDL`], also over a folder a user created
+    /// first (anyone may create folders in ProgramData). The new DACL reaches the files inside.
+    ///
+    /// # Errors
+    /// When the folder cannot be created or its security set.
+    pub fn lock_down(dir: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let descriptor = SecurityDescriptor::from_sddl(DATA_SDDL)?;
+        let mut present = 0;
+        let mut defaulted = 0;
+        let mut dacl = ptr::null_mut();
+        let mut owner = ptr::null_mut();
+        // SAFETY: the descriptor lives across the calls; the out pointers are valid and end up
+        // pointing into it.
+        unsafe {
+            check(GetSecurityDescriptorDacl(
+                descriptor.as_ptr(),
+                &mut present,
+                &mut dacl,
+                &mut defaulted,
+            ))?;
+            check(GetSecurityDescriptorOwner(
+                descriptor.as_ptr(),
+                &mut owner,
+                &mut defaulted,
+            ))?;
+        }
+        let path = dir.to_str().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "a path that is not text")
+        })?;
+        let path = wide(path);
+        // SAFETY: `path` is NUL-terminated; `owner` and `dacl` point into the live descriptor.
+        let status = unsafe {
+            SetNamedSecurityInfoW(
+                path.as_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION
+                    | DACL_SECURITY_INFORMATION
+                    | PROTECTED_DACL_SECURITY_INFORMATION,
+                owner,
+                ptr::null_mut(),
+                dacl,
+                ptr::null(),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unix {
+    use std::{
+        fs, io,
+        os::unix::fs::{PermissionsExt, chown},
+        path::Path,
+        time::Duration,
+    };
+
+    use anyhow::{Context, Result};
+    use ipc::{AGENT_GROUP, Endpoint, uds};
+    use tracing::{info, warn};
+
+    /// How long to wait for the group at boot, when the directory may not answer yet (M0.4).
+    const GROUP_WAIT: Duration = Duration::from_secs(30);
+    const GROUP_RETRY: Duration = Duration::from_secs(2);
+
+    /// Finds the agent's group, waiting a little at boot, and listens on the socket.
+    pub async fn listen() -> Result<uds::Incoming> {
+        let gid = group().await?;
+        let endpoint = Endpoint::agent();
+        let incoming = uds::incoming(endpoint.socket(), gid)
+            .with_context(|| format!("cannot listen on {endpoint}"))?;
+        info!("listening on {endpoint}, group {AGENT_GROUP} ({gid})");
+        Ok(incoming)
+    }
+
+    async fn group() -> Result<u32> {
+        let deadline = tokio::time::Instant::now() + GROUP_WAIT;
+        loop {
+            match uds::resolve_group(AGENT_GROUP) {
+                Ok(gid) => return Ok(gid),
+                Err(error) if tokio::time::Instant::now() < deadline => {
+                    warn!("cannot find group {AGENT_GROUP} yet: {error}");
+                    tokio::time::sleep(GROUP_RETRY).await;
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("the group {AGENT_GROUP} is missing; create it as the steps say")
+                    });
+                }
+            }
+        }
+    }
+
+    /// Creates `dir` if missing and makes it root's alone (0700), also over a folder that
+    /// existed with another owner or mode.
+    pub fn private_folder(dir: &Path) -> Result<()> {
+        let fix = || -> io::Result<()> {
+            fs::create_dir_all(dir)?;
+            chown(dir, Some(0), Some(0))?;
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+        };
+        fix().with_context(|| format!("cannot make {} root's alone", dir.display()))
+    }
+}

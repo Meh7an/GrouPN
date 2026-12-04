@@ -317,7 +317,7 @@ impl From<AgentError> for v1::AgentError {
     fn from(error: AgentError) -> Self {
         use agent_error::{
             AgentFailure, BundleForPhone, BundleNotRecognized, Busy, ExitUnavailable, Kind,
-            LanUnavailable, NoProfile, NotConnected, RuleNotFound, ServerUnreachable,
+            LanUnavailable, NoProfile, NotConnected, PortInUse, RuleNotFound, ServerUnreachable,
         };
 
         let kind = match error {
@@ -339,6 +339,10 @@ impl From<AgentError> for v1::AgentError {
                 name: name.to_string(),
             }),
             AgentError::AgentFailure => Kind::AgentFailure(AgentFailure {}),
+            AgentError::PortInUse { port, by } => Kind::PortInUse(PortInUse {
+                port: port.into(),
+                by: by.unwrap_or_default(),
+            }),
         };
         Self { kind: Some(kind) }
     }
@@ -372,6 +376,10 @@ impl TryFrom<v1::AgentError> for AgentError {
                 name: parse(&error.name, "AgentError.BundleForPhone.name")?,
             },
             Kind::AgentFailure(_) => Self::AgentFailure,
+            Kind::PortInUse(error) => Self::PortInUse {
+                port: number(error.port, "AgentError.PortInUse.port")?,
+                by: Some(error.by).filter(|by| !by.is_empty()),
+            },
         })
     }
 }

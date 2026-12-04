@@ -910,6 +910,12 @@ message AgentError {
   }
   // The agent failed; the details are in its log.
   message AgentFailure {}
+  // Another program holds a UDP port the tunnel needs; the agent stops nothing on its behalf.
+  message PortInUse {
+    uint32 port = 1;
+    // The program holding it, such as "wgframe.exe"; empty when the agent could not tell.
+    string by = 2;
+  }
 
   oneof kind {
     NoProfile no_profile = 1;
@@ -922,6 +928,7 @@ message AgentError {
     BundleNotRecognized bundle_not_recognized = 8;
     BundleForPhone bundle_for_phone = 9;
     AgentFailure agent_failure = 10;
+    PortInUse port_in_use = 11;
   }
 }
 

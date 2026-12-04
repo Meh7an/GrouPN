@@ -227,6 +227,42 @@ impl RuleLists {
         list.retain(|kept| kept != rule);
         Some(kind)
     }
+
+    /// Replaces `old` with `new` in list `kind`: in `old`'s place when `old` is in that list
+    /// already, at its end otherwise. Returns `None`, changing nothing, when no list holds
+    /// `old`.
+    ///
+    /// # Errors
+    /// [`RuleError::AlreadyInList`] when a list holds `new` as another rule than `old`.
+    pub fn replace(
+        &mut self,
+        old: &RoutingRule,
+        kind: RuleListKind,
+        new: RoutingRule,
+    ) -> Option<Result<(), RuleError>> {
+        let from = self.find(old)?;
+        if new != *old
+            && let Some(list) = self.find(&new)
+        {
+            return Some(Err(RuleError::AlreadyInList { rule: new, list }));
+        }
+        if from == kind {
+            if let Some(slot) = self.list_mut(kind).iter_mut().find(|kept| *kept == old) {
+                *slot = new;
+            }
+        } else {
+            self.list_mut(from).retain(|kept| kept != old);
+            self.list_mut(kind).push(new);
+        }
+        Some(Ok(()))
+    }
+
+    fn list_mut(&mut self, kind: RuleListKind) -> &mut Vec<RoutingRule> {
+        match kind {
+            RuleListKind::Always => &mut self.always,
+            RuleListKind::Never => &mut self.never,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -310,6 +346,56 @@ mod tests {
             serde_json::from_str(r#"{"cidr":"1.2.3.4/32"}"#).unwrap();
         assert_eq!(stored_slash_32, rule("1.2.3.4"));
         assert!(serde_json::from_str::<RoutingRule>(r#"{"cidr":"0.0.0.0/0"}"#).is_err());
+    }
+
+    fn lists(always: &[&str], never: &[&str]) -> RuleLists {
+        let mut lists = RuleLists::new();
+        for value in always {
+            lists.add(RuleListKind::Always, rule(value)).unwrap();
+        }
+        for value in never {
+            lists.add(RuleListKind::Never, rule(value)).unwrap();
+        }
+        lists
+    }
+
+    #[test]
+    fn test_rule_lists_replace_in_same_list_keeps_the_place() {
+        let mut replaced = lists(&["a.example", "b.example", "c.example"], &[]);
+        let done = replaced.replace(&rule("b.example"), RuleListKind::Always, rule("x.example"));
+        assert_eq!(done, Some(Ok(())));
+        assert_eq!(
+            replaced,
+            lists(&["a.example", "x.example", "c.example"], &[])
+        );
+    }
+
+    #[test]
+    fn test_rule_lists_replace_into_other_list_goes_to_its_end() {
+        let mut replaced = lists(&["a.example", "b.example"], &["10.1.0.0/16"]);
+        let done = replaced.replace(&rule("a.example"), RuleListKind::Never, rule("a.example"));
+        assert_eq!(done, Some(Ok(())));
+        assert_eq!(
+            replaced,
+            lists(&["b.example"], &["10.1.0.0/16", "a.example"])
+        );
+    }
+
+    #[test]
+    fn test_rule_lists_replace_missing_or_taken_changes_nothing() {
+        let original = lists(&["a.example"], &["b.example"]);
+        let mut replaced = original.clone();
+        let missing = replaced.replace(&rule("z.example"), RuleListKind::Always, rule("y.example"));
+        assert_eq!(missing, None);
+        let taken = replaced.replace(&rule("a.example"), RuleListKind::Always, rule("b.example"));
+        assert_eq!(
+            taken,
+            Some(Err(RuleError::AlreadyInList {
+                rule: rule("b.example"),
+                list: RuleListKind::Never
+            }))
+        );
+        assert_eq!(replaced, original);
     }
 
     #[test]

@@ -1,29 +1,18 @@
 //! What the signed `ExportBundle` action hands out (Mehran, 2026-12-04): a node gets one
-//! `.groupn` file holding its [`ClientProfile`], a phone its sing-box profiles, as gen.py
-//! makes them.
+//! `.groupn` file holding its [`ClientProfile`] (`shared::bundle`), a phone its sing-box
+//! profiles, as gen.py makes them.
 
 use std::fmt;
 
 use diesel::SqliteConnection;
 use overlay_core::GeneratedFile;
-use serde::{Deserialize, Serialize};
-use shared::{ClientProfile, DeviceKind, PeerName, RuleLists, api::ApiError};
+use shared::{
+    ClientProfile, DeviceKind, PeerName, RuleLists,
+    api::ApiError,
+    bundle::{BUNDLE_EXTENSION, BundleFile},
+};
 
 use crate::{error::Error, render};
-
-/// The `format` every node bundle carries; a reader refuses any other.
-pub const BUNDLE_FORMAT: &str = "groupn-bundle/1";
-
-/// The file extension of a node bundle.
-pub const BUNDLE_EXTENSION: &str = "groupn";
-
-/// A node bundle file, as JSON.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BundleFile {
-    pub format: String,
-    pub profile: ClientProfile,
-}
 
 /// A peer's bundle. It holds the peer's private key and UUID: `Debug` prints names only.
 #[derive(Clone, PartialEq, Eq)]
@@ -90,13 +79,9 @@ pub fn export_bundle(conn: &mut SqliteConnection, name: &PeerName) -> Result<Bun
 /// # Errors
 /// [`Error::Render`] if the profile cannot be encoded.
 pub fn encode_node_bundle(profile: ClientProfile) -> Result<String, Error> {
-    let file = BundleFile {
-        format: BUNDLE_FORMAT.to_owned(),
-        profile,
-    };
-    let mut text = serde_json::to_string_pretty(&file).map_err(overlay_core::Error::Json)?;
-    text.push('\n');
-    Ok(text)
+    Ok(BundleFile::new(profile)
+        .to_json()
+        .map_err(overlay_core::Error::Json)?)
 }
 
 #[cfg(test)]
@@ -143,9 +128,8 @@ mod tests {
         };
         assert_eq!(file_name, "lab-05.groupn");
         assert!(contents.ends_with("}\n"));
-        let file: BundleFile = serde_json::from_str(&contents).unwrap();
-        assert_eq!(file.format, BUNDLE_FORMAT);
-        assert_eq!(file.profile, golden_profile(case, "lab-05"));
+        let profile = BundleFile::read(contents.as_bytes()).unwrap();
+        assert_eq!(profile, golden_profile(case, "lab-05"));
     }
 
     #[test]

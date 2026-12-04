@@ -30,6 +30,9 @@ pub enum AgentError {
     /// The agent failed; the details are in its log, never in the answer.
     #[error("the agent failed")]
     AgentFailure,
+    /// Another program holds a UDP port the tunnel needs. The agent stops nothing for it.
+    #[error("UDP port {port} is held by {}", by.as_deref().unwrap_or("another program"))]
+    PortInUse { port: u16, by: Option<String> },
 }
 
 /// Why a call was refused: the `Error` message every unary response can hold.

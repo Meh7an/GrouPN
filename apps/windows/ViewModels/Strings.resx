@@ -136,6 +136,8 @@
   <data name="ErrorLanUnavailable" xml:space="preserve"><value>LAN features are off in the {0} profile.</value></data>
   <data name="ErrorServerUnreachable" xml:space="preserve"><value>The server didn't answer. Check this device's internet connection.</value></data>
   <data name="ErrorExitUnavailable" xml:space="preserve"><value>This device can't use the {0} exit route.</value></data>
+  <data name="ErrorPortInUse" xml:space="preserve"><value>{1} is using UDP port {0}, which the tunnel needs. Stop it, then connect again.</value><comment>{0}: the port number; {1}: the program's name</comment></data>
+  <data name="ErrorPortInUseUnknown" xml:space="preserve"><value>Another program is using UDP port {0}, which the tunnel needs. Stop it, then connect again.</value><comment>{0}: the port number</comment></data>
   <data name="ErrorRefused" xml:space="preserve"><value>The {0} service refused this.</value><comment>product</comment></data>
 
   <!-- Can't reach the service -->

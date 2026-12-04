@@ -6,6 +6,10 @@
 //! `transport` crate is the exit ([`FrameUpstream`]), and M2.8's `router` crate is the router, which
 //! reaches the exit through [`VpnExit`]. wgframe runs in-process and opens its stream straight into
 //! the transport.
+//!
+//! [`serve`] runs an agent behind the contract's `Agent` service ([`AgentService`], M3.1) on the
+//! local pipe or socket, with its state saved across restarts ([`store`]). The `groupn-agent`
+//! binary runs it as a service on each OS.
 
 mod agent;
 mod error;
@@ -22,6 +26,11 @@ mod process;
 mod restart;
 mod routes;
 mod routing;
+mod rpc;
+mod serve;
+pub mod store;
+#[cfg(test)]
+mod tests_ipc;
 #[cfg(windows)]
 mod windows;
 
@@ -36,3 +45,5 @@ pub use process::{ChildError, ChildExit, ChildSpec, ProcessRunner, RunningChild,
 pub use restart::{RestartTracker, Scoped, supervise};
 pub use routes::routes;
 pub use routing::{VpnExit, VpnReceiver, VpnSender, relay_router_events};
+pub use rpc::AgentService;
+pub use serve::{STOP_WAIT, ServeError, serve};

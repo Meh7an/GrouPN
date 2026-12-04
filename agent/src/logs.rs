@@ -63,6 +63,14 @@ impl RotatingLog {
         Ok(())
     }
 
+    /// Flushes the current file.
+    ///
+    /// # Errors
+    /// Returns the OS error from flushing.
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+
     fn rotate(&mut self) -> io::Result<()> {
         if self.files == 1 {
             self.file = File::create(&self.path)?;
@@ -83,6 +91,19 @@ impl RotatingLog {
         let mut name = self.path.clone().into_os_string();
         name.push(format!(".{number}"));
         PathBuf::from(name)
+    }
+}
+
+/// Each write is one record: a trailing newline is dropped, since [`RotatingLog::write_line`]
+/// adds its own. tracing's formatter writes each event in one call.
+impl Write for RotatingLog {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.write_line(buf.strip_suffix(b"\n").unwrap_or(buf))?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        RotatingLog::flush(self)
     }
 }
 

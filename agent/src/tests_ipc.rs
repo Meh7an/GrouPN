@@ -1,0 +1,477 @@
+//! The agent behind its service over a real pipe or socket, on fake parts (M3.1): what the apps
+//! and the CLI see, the state the agent saves, and a restart that restores it.
+
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
+
+use contract::{AgentError, CONTRACT_REVISION, v1};
+use shared::{
+    AgentStatus, ConnectionState, DeviceKind, Exit, Peer, PortHealth, Profile, RuleListKind,
+    bundle::BundleFile,
+};
+use tempfile::TempDir;
+use tokio::{sync::oneshot, task::JoinHandle, time::timeout};
+use tonic::{Code, transport::Channel};
+
+use crate::{
+    Agent, Parts, ServeError, Settings,
+    fake::{FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel, sample_profile},
+    serve,
+    store::{Saved, Store},
+};
+
+type Client = v1::agent_client::AgentClient<Channel>;
+
+const WAIT: Duration = Duration::from_secs(20);
+
+/// One agent on fake parts, served on its own endpoint, with its state folder.
+struct Served {
+    client: Client,
+    probe: Arc<FakeProbe>,
+    tunnel: Arc<FakeTunnel>,
+    stop: Option<oneshot::Sender<()>>,
+    served: JoinHandle<Result<(), ServeError>>,
+}
+
+/// The folders one test's agents share: the state folder and the endpoint's.
+struct Place {
+    state: TempDir,
+    #[cfg(unix)]
+    socket: TempDir,
+}
+
+impl Place {
+    fn new() -> Self {
+        Self {
+            state: tempfile::tempdir().unwrap(),
+            // macOS's per-user temp path eats into the 104 bytes a socket path may have.
+            #[cfg(unix)]
+            socket: tempfile::Builder::new()
+                .prefix("groupn-agent-")
+                .tempdir_in(if cfg!(target_os = "macos") {
+                    std::path::PathBuf::from("/tmp")
+                } else {
+                    std::env::temp_dir()
+                })
+                .unwrap(),
+        }
+    }
+
+    fn store(&self) -> Store {
+        Store::in_dir(self.state.path())
+    }
+
+    fn saved(&self) -> Saved {
+        self.store().load().unwrap()
+    }
+
+    #[cfg(unix)]
+    fn endpoint(&self) -> ipc::Endpoint {
+        ipc::Endpoint::named(self.socket.path().join("run").join("agent.sock"))
+    }
+
+    #[cfg(windows)]
+    fn endpoint(&self) -> ipc::Endpoint {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let index = NEXT.fetch_add(1, Ordering::Relaxed);
+        ipc::Endpoint::named(&format!("groupn-agent-test-{}-{index}", std::process::id()))
+    }
+
+    async fn serve(&self) -> Served {
+        let probe = Arc::new(FakeProbe::default());
+        let tunnel = Arc::new(FakeTunnel::default());
+        let parts = Parts {
+            transport: Arc::new(FakeTransport::default()),
+            router: Arc::new(FakeRouter::default()),
+            tunnel: Arc::clone(&tunnel),
+            probe: Arc::clone(&probe),
+            clock: FakeClock::default(),
+        };
+        let settings = Settings {
+            frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            ..Settings::default()
+        };
+        let (agent, handle) = Agent::new(parts, settings);
+        let endpoint = self.endpoint();
+        #[cfg(unix)]
+        let incoming = ipc::uds::incoming(endpoint.socket(), ipc::uds::current_gid()).unwrap();
+        #[cfg(windows)]
+        let incoming = ipc::pipe::incoming(endpoint.pipe()).unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let shutdown = async {
+            let _ = stopped.await;
+        };
+        let served = tokio::spawn(serve(agent, handle, self.store(), incoming, shutdown));
+        let client = Client::new(ipc::channel(&endpoint).await.unwrap());
+        Served {
+            client,
+            probe,
+            tunnel,
+            stop: Some(stop),
+            served,
+        }
+    }
+}
+
+impl Served {
+    /// Stops the server and waits until the agent has taken everything down.
+    async fn stop(mut self) {
+        let _ = self.stop.take().unwrap().send(());
+        timeout(WAIT, self.served)
+            .await
+            .expect("serving stopped in time")
+            .unwrap()
+            .unwrap();
+    }
+
+    /// Waits on a fresh status stream until `check` holds.
+    async fn until(&mut self, check: impl Fn(&AgentStatus) -> bool) -> AgentStatus {
+        let mut stream = self
+            .client
+            .watch_status(v1::WatchStatusRequest {})
+            .await
+            .unwrap()
+            .into_inner();
+        let found = async {
+            loop {
+                let message = stream.message().await.unwrap().expect("a status");
+                let status = AgentStatus::try_from(message.status.unwrap()).unwrap();
+                if check(&status) {
+                    return status;
+                }
+            }
+        };
+        timeout(WAIT, found)
+            .await
+            .expect("the status changed in time")
+    }
+
+    async fn import(&mut self, bundle: Vec<u8>, connect: bool) -> v1::ImportBundleResponse {
+        self.client
+            .import_bundle(v1::ImportBundleRequest {
+                bundle,
+                start_profile: v1::Profile::Lan.into(),
+                connect,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+    }
+
+    async fn add_rule(&mut self, list: v1::RuleList, value: &str) -> v1::AddRuleResponse {
+        self.client
+            .add_rule(v1::AddRuleRequest {
+                list: list.into(),
+                value: value.to_owned(),
+                domain_match: v1::DomainMatch::WithSubdomains.into(),
+            })
+            .await
+            .unwrap()
+            .into_inner()
+    }
+}
+
+fn node_bundle() -> Vec<u8> {
+    BundleFile::new(sample_profile())
+        .to_json()
+        .unwrap()
+        .into_bytes()
+}
+
+fn phone_bundle() -> Vec<u8> {
+    let mut profile = sample_profile();
+    let host = profile.peer.host();
+    profile.peer = Peer::new("phone-03".parse().unwrap(), DeviceKind::App, host, vec![]).unwrap();
+    BundleFile::new(profile).to_json().unwrap().into_bytes()
+}
+
+fn agent_error(error: Option<v1::Error>) -> AgentError {
+    match contract::Error::try_from(error.expect("an error")).unwrap() {
+        contract::Error::Agent(error) => error,
+        other => panic!("expected an agent error, got {other:?}"),
+    }
+}
+
+fn is_connected(status: &AgentStatus) -> bool {
+    matches!(status.connection, ConnectionState::Connected { .. })
+}
+
+fn rule(value: &str) -> v1::RoutingRule {
+    shared::RoutingRule::parse(value, shared::DomainMatch::WithSubdomains)
+        .unwrap()
+        .into()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_first_run_reports_revision_and_refuses_connect_without_profile() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    let info = served
+        .client
+        .get_agent_info(v1::GetAgentInfoRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::get_agent_info_response::Result::Info(info)) = info.result else {
+        panic!("no info");
+    };
+    assert_eq!(info.contract_revision, CONTRACT_REVISION);
+
+    let status = served.until(|_| true).await;
+    assert_eq!(status.selection, None);
+    let refused = served
+        .client
+        .connect(v1::ConnectRequest { selection: None })
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::connect_response::Result::Error(error)) = refused.result else {
+        panic!("connect without a profile must be refused");
+    };
+    assert_eq!(agent_error(Some(error)), AgentError::NoProfile);
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_bundles_previewed_phone_and_garbage_refused() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    let preview = |bundle| v1::PreviewBundleRequest { bundle };
+    let node = served
+        .client
+        .preview_bundle(preview(node_bundle()))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::preview_bundle_response::Result::Summary(summary)) = node.result else {
+        panic!("a node bundle is described");
+    };
+    assert_eq!(summary.peer.unwrap().name, "desk-01");
+    assert_eq!(summary.exits.len(), 2);
+
+    for (bundle, expected) in [
+        (
+            phone_bundle(),
+            AgentError::BundleForPhone {
+                name: "phone-03".parse().unwrap(),
+            },
+        ),
+        (b"{}".to_vec(), AgentError::BundleNotRecognized),
+    ] {
+        let answer = served
+            .client
+            .preview_bundle(preview(bundle))
+            .await
+            .unwrap()
+            .into_inner();
+        let Some(v1::preview_bundle_response::Result::Error(error)) = answer.result else {
+            panic!("refused");
+        };
+        assert_eq!(agent_error(Some(error)), expected);
+    }
+    assert_eq!(place.saved(), Saved::default(), "a preview changes nothing");
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_import_and_connect_then_disconnect_is_saved() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    let imported = served.import(node_bundle(), true).await;
+    assert!(matches!(
+        imported.result,
+        Some(v1::import_bundle_response::Result::Summary(_))
+    ));
+    served.until(is_connected).await;
+    let saved = place.saved();
+    assert!(saved.connected);
+    assert_eq!(saved.profile, Some(sample_profile()));
+
+    let exit = served
+        .client
+        .set_exit(v1::SetExitRequest {
+            exit: v1::Exit::Cdn.into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(matches!(
+        exit.result,
+        Some(v1::set_exit_response::Result::Done(_))
+    ));
+    assert_eq!(place.saved().selection.unwrap().exit, Exit::Cdn);
+
+    served
+        .client
+        .disconnect(v1::DisconnectRequest {})
+        .await
+        .unwrap();
+    served
+        .until(|status| status.connection == ConnectionState::Off)
+        .await;
+    assert!(!place.saved().connected);
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_frame_port_held_is_refused_as_port_in_use() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    served.import(node_bundle(), false).await;
+    served.probe.set_port(PortHealth::InUse {
+        by: Some("wgframe.exe".to_owned()),
+    });
+    let answer = served
+        .client
+        .connect(v1::ConnectRequest { selection: None })
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::connect_response::Result::Error(error)) = answer.result else {
+        panic!("a held frame port refuses the connect");
+    };
+    assert!(matches!(
+        agent_error(Some(error)),
+        AgentError::PortInUse { by: Some(by), .. } if by == "wgframe.exe"
+    ));
+    assert!(!place.saved().connected);
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_rules_added_updated_removed_and_saved() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    let added = served.add_rule(v1::RuleList::Always, "example.com").await;
+    assert!(matches!(
+        added.result,
+        Some(v1::add_rule_response::Result::Rule(_))
+    ));
+    served
+        .add_rule(v1::RuleList::Always, "203.0.113.0/24")
+        .await;
+    let twice = served.add_rule(v1::RuleList::Never, "example.com").await;
+    let Some(v1::add_rule_response::Result::Error(error)) = twice.result else {
+        panic!("the same rule in both lists is refused");
+    };
+    assert!(matches!(
+        contract::Error::try_from(error).unwrap(),
+        contract::Error::Rule(_)
+    ));
+
+    let updated = served
+        .client
+        .update_rule(v1::UpdateRuleRequest {
+            rule: Some(rule("example.com")),
+            list: v1::RuleList::Never.into(),
+            value: "example.org".to_owned(),
+            domain_match: v1::DomainMatch::WithSubdomains.into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(matches!(
+        updated.result,
+        Some(v1::update_rule_response::Result::Rule(_))
+    ));
+    let removed = served
+        .client
+        .remove_rule(v1::RemoveRuleRequest {
+            rule: Some(rule("203.0.113.0/24")),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        removed.result,
+        Some(v1::remove_rule_response::Result::RemovedFrom(
+            v1::RuleList::Always.into()
+        ))
+    );
+    let missing = served
+        .client
+        .remove_rule(v1::RemoveRuleRequest {
+            rule: Some(rule("203.0.113.0/24")),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::remove_rule_response::Result::Error(error)) = missing.result else {
+        panic!("a rule no list holds is not found");
+    };
+    assert!(matches!(
+        agent_error(Some(error)),
+        AgentError::RuleNotFound { .. }
+    ));
+
+    let saved = place.saved().rules;
+    assert!(saved.list(RuleListKind::Always).is_empty());
+    assert_eq!(saved.list(RuleListKind::Never).len(), 1);
+    let listed = served
+        .client
+        .list_rules(v1::ListRulesRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::list_rules_response::Result::Rules(listed)) = listed.result else {
+        panic!("rules listed");
+    };
+    assert_eq!(shared::RuleLists::try_from(listed).unwrap(), saved);
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_restart_restores_profile_rules_and_connection() {
+    let place = Place::new();
+    let mut first = place.serve().await;
+    first.add_rule(v1::RuleList::Always, "example.com").await;
+    first.import(node_bundle(), true).await;
+    first.until(is_connected).await;
+    first.stop().await;
+
+    let mut second = place.serve().await;
+    let status = second.until(is_connected).await;
+    assert_eq!(status.rules.always, 1);
+    assert_eq!(
+        status.selection.map(|selection| selection.profile),
+        Some(Profile::Lan)
+    );
+    assert!(second.tunnel.ups() > 0);
+    second.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_later_calls_answer_unimplemented() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    let status = served
+        .client
+        .list_peers(v1::ListPeersRequest {})
+        .await
+        .expect_err("not served yet");
+    assert_eq!(status.code(), Code::Unimplemented);
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_stop_ends_open_status_streams() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    let mut stream = served
+        .client
+        .watch_status(v1::WatchStatusRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    stream.message().await.unwrap().expect("the first status");
+    served.stop().await;
+    let ended = timeout(WAIT, stream.message())
+        .await
+        .expect("the stream ended");
+    assert!(!matches!(ended, Ok(Some(_))), "{ended:?}");
+}

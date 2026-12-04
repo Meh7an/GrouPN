@@ -4,10 +4,14 @@ namespace GrouPN.ViewModels.Agent;
 public static class AgentPipe
 {
     /// <summary>
-    /// The pipe used when nothing else names one. It is the fake agent's until M3.1 sets the
-    /// real agent's name here.
+    /// The pipe used when nothing else names one: the agent service's. Only an elevated process
+    /// can create a pipe under <c>ProtectedPrefix\Administrators</c>, so no user program can
+    /// take the name before the service starts. The fake agent is <see cref="FakeAgentName"/>.
     /// </summary>
-    public const string DefaultName = "groupn-fake-agent";
+    public const string DefaultName = @"ProtectedPrefix\Administrators\GrouPN\agent";
+
+    /// <summary>The fake agent's pipe, for UI tests: <c>--agent-pipe groupn-fake-agent</c>.</summary>
+    public const string FakeAgentName = "groupn-fake-agent";
 
     /// <summary>The command-line option that names the pipe.</summary>
     public const string Option = "--agent-pipe";

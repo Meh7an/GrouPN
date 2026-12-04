@@ -603,6 +603,14 @@ fn test_every_error_round_trips() {
                 name: name("phone-03"),
             },
             AgentError::AgentFailure,
+            AgentError::PortInUse {
+                port: 51821,
+                by: Some("wgframe.exe".to_owned()),
+            },
+            AgentError::PortInUse {
+                port: 51821,
+                by: None,
+            },
         ]
         .into_iter()
         .map(Error::Agent),

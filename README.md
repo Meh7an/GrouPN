@@ -13,6 +13,9 @@ WireGuard, carried by wgframe framing through sing-box VLESS + REALITY. It repla
 | `wgframe/` | WireGuard's UDP as one framed TCP stream: a library and a drop-in for the Go tool |
 | `transport/` | The node's way out: VLESS over REALITY with Vision, and over the CDN, with Chrome 158's ClientHello |
 | `proto/` | The app <-> agent protobuf contract |
+| `agent/` | The privileged agent: its state machine, the contract's service, and the `groupn-agent` service binary |
+| `ipc/` | The agent's local transport: a named pipe or Unix socket with caller checks |
+| `cli/` | `groupn`, the agent's command line |
 | `fake-agent/` | A fake agent on the contract with scripted states, for the apps until the real agent (M3.1) and for UI tests after |
 | `apps/` | The native Windows, macOS and Linux apps |
 | `design/` | The UI design |
@@ -46,6 +49,38 @@ Swift package on macOS:
 ```sh
 swift build --package-path apps/macos/AgentContract
 swift test --package-path apps/macos/AgentContract
+```
+
+## Agent service and CLI
+
+`groupn-agent` runs the agent as SYSTEM or root and serves the contract on
+`\\.\pipe\ProtectedPrefix\Administrators\GrouPN\agent` (Windows), `/run/groupn/agent.sock`
+(Linux) or `/var/run/groupn/agent.sock` (macOS). Callers are SYSTEM, Administrators and
+interactive users on Windows, and root and the `groupn` group (`_groupn` on macOS) elsewhere.
+It saves the imported profile, the selection, the rules and whether it was left connected in
+`agent.json` (`C:\ProgramData\GrouPN`, `/var/lib/groupn`, or
+`/Library/Application Support/GrouPN/state`), and connects again at start if it was.
+
+- Windows: `groupn-agent install` (elevated) registers the `GrouPNAgent` service, started by
+  hand for now; `uninstall` stops and removes it. `wireguard.dll` and `wintun.dll` sit beside the
+  exe; logs go to `C:\ProgramData\GrouPN\logs\agent.log`.
+- Linux: `agent/dist/linux/groupn-agent.service` runs `/usr/local/bin/groupn-agent run`; logs go
+  to the journal.
+- macOS: `agent/dist/macos/groupn.agent.plist` runs
+  `/Library/Application Support/GrouPN/groupn-agent`, with `wireguard-go` beside it; logs go to
+  `/Library/Logs/GrouPN/agent.log`.
+
+`groupn-agent run` runs it in the foreground anywhere (`--debug` for more detail). `groupn`
+drives it, on the service's endpoint or another one (`--endpoint`, such as
+`--endpoint groupn-fake-agent` for the fake agent on Windows):
+
+```sh
+groupn info
+groupn status --watch
+groupn import laptop.groupn --profile lan --connect
+groupn connect full cdn
+groupn rules add always example.com
+groupn disconnect
 ```
 
 ## Fake agent

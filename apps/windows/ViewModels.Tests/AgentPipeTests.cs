@@ -5,12 +5,14 @@ namespace GrouPN.ViewModels.Tests;
 [TestClass]
 public sealed class AgentPipeTests
 {
+    private const string Service = @"ProtectedPrefix\Administrators\GrouPN\agent";
+
     private static string? NoEnvironment(string name) => null;
 
     [TestMethod]
-    public void Default_is_the_fake_agent_until_m3_1()
+    public void Default_is_the_agent_service()
     {
-        Assert.AreEqual("groupn-fake-agent", AgentPipe.Resolve([], NoEnvironment));
+        Assert.AreEqual(Service, AgentPipe.Resolve([], NoEnvironment));
     }
 
     [TestMethod]
@@ -24,16 +26,25 @@ public sealed class AgentPipeTests
     }
 
     [TestMethod]
+    public void The_fake_agent_is_reached_by_its_name()
+    {
+        var name = AgentPipe.Resolve(["--agent-pipe", AgentPipe.FakeAgentName], NoEnvironment);
+        Assert.AreEqual("groupn-fake-agent", name);
+    }
+
+    [TestMethod]
     public void A_full_pipe_path_is_reduced_to_its_name()
     {
         var name = AgentPipe.Resolve(["--agent-pipe", @"\\.\pipe\groupn-test"], NoEnvironment);
         Assert.AreEqual("groupn-test", name);
+        var service = AgentPipe.Resolve(["--agent-pipe", @"\\.\pipe\" + Service], NoEnvironment);
+        Assert.AreEqual(Service, service);
     }
 
     [TestMethod]
     public void An_option_without_a_value_falls_back()
     {
-        Assert.AreEqual("groupn-fake-agent", AgentPipe.Resolve(["--agent-pipe"], NoEnvironment));
-        Assert.AreEqual("groupn-fake-agent", AgentPipe.Resolve([], _ => "  "));
+        Assert.AreEqual(Service, AgentPipe.Resolve(["--agent-pipe"], NoEnvironment));
+        Assert.AreEqual(Service, AgentPipe.Resolve([], _ => "  "));
     }
 }
