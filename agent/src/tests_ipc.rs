@@ -470,8 +470,9 @@ async fn test_stop_ends_open_status_streams() {
         .into_inner();
     stream.message().await.unwrap().expect("the first status");
     served.stop().await;
-    let ended = timeout(WAIT, stream.message())
-        .await
-        .expect("the stream ended");
-    assert!(!matches!(ended, Ok(Some(_))), "{ended:?}");
+    // Statuses published before the stop may still be in flight; the stream must end after them.
+    let ended = timeout(WAIT, async {
+        while let Ok(Some(_)) = stream.message().await {}
+    });
+    ended.await.expect("the stream ended");
 }

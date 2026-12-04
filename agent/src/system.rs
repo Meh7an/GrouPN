@@ -18,6 +18,7 @@ use transport::Client;
 const EVENT_QUEUE: usize = 16;
 
 /// The folder of this program, where its helper binaries and DLLs sit.
+#[cfg(any(windows, target_os = "macos"))]
 fn program_folder() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("cannot find this program's path")?;
     exe.parent()
