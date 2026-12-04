@@ -1,7 +1,8 @@
 //! The router's `Platform` on macOS: a utun through tun-rs, routes through `route(8)`, split DNS
 //! through a configd session key, and sockets kept on the physical interface by `IP_BOUND_IF`
-//! (all proven in M0.7). With every name captured, the physical resolvers' addresses are routed
-//! into the utun too, so a resolver on the local subnet is captured as well.
+//! (all proven in M0.7). With every name captured, the key has an empty match domain, and the
+//! physical resolvers' addresses are routed into the utun too, so a resolver on the local subnet
+//! is captured as well; one that is also the gateway is not, or the gateway would go with it.
 
 use std::{
     fmt, fs, io,
@@ -13,7 +14,7 @@ use std::{
 };
 
 use router::{
-    Device, DnsCapture, Network, NetworkConfig, PacketIo, Platform, TUN, TunConfig, Wake,
+    Device, DnsCapture, NetworkConfig, PacketIo, Platform, TUN, TunConfig, Wake,
     socket2::{Domain, Socket},
 };
 use tokio::{
@@ -214,7 +215,9 @@ impl Shared {
         applied.wanted = Some(wanted.clone());
         let names = match &wanted.dns {
             DnsCapture::Names(names) => names.clone(),
-            DnsCapture::None | DnsCapture::All => Vec::new(),
+            // An empty match domain makes the key the resolver for every name.
+            DnsCapture::All => vec![String::new()],
+            DnsCapture::None => Vec::new(),
         };
         if applied.names != names {
             self.store.capture(names.clone(), TUN.resolver).await?;
@@ -231,9 +234,12 @@ impl Shared {
         let physical = lock(&self.physical).clone();
         let mut config = wanted.clone();
         if wanted.dns == DnsCapture::All {
-            config
-                .tun_routes
-                .extend(physical.resolvers.iter().map(|server| host(server.ip())));
+            let resolvers: Vec<IpAddr> = physical.resolvers.iter().map(SocketAddr::ip).collect();
+            config.tun_routes.extend(bsd_routes::resolver_hosts(
+                &resolvers,
+                physical.v4.as_ref(),
+                physical.v6.as_ref(),
+            ));
         }
         let desired = bsd_routes::wanted(&config, &tun, physical.v4.as_ref(), physical.v6.as_ref());
         // macOS must not hold a route the state file does not know of.
@@ -334,13 +340,6 @@ impl Shared {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error),
         }
-    }
-}
-
-fn host(address: IpAddr) -> Network {
-    Network {
-        address,
-        prefix_len: if address.is_ipv4() { 32 } else { 128 },
     }
 }
 
@@ -513,18 +512,6 @@ impl Wake for Waker {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_host_networks_cover_one_address() {
-        assert_eq!(
-            host("10.150.0.11".parse().unwrap()).to_string(),
-            "10.150.0.11/32"
-        );
-        assert_eq!(
-            host("fd7a::53".parse().unwrap()).to_string(),
-            "fd7a::53/128"
-        );
-    }
 
     #[test]
     fn test_route_errors_are_told_apart() {

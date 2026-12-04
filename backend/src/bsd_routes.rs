@@ -190,9 +190,9 @@ pub fn physical_default(output: &str, ours: &[&str]) -> Option<(IpAddr, String)>
 }
 
 /// The routes `wanted` needs: a scoped default for each family whose default halves go into the
-/// TUN (or every `IP_BOUND_IF` socket gets ENETUNREACH), then into the TUN `tun`, then past it
-/// on the physical paths. An excluded network with no physical path is left out until the next
-/// network change.
+/// TUN (or every `IP_BOUND_IF` socket gets ENETUNREACH), then past the TUN on the physical paths,
+/// then into the TUN `tun`, so the exit's address is never captured, not even for a moment. An
+/// excluded network with no physical path is left out until the next network change.
 pub fn wanted(
     wanted: &NetworkConfig,
     tun: &str,
@@ -217,12 +217,32 @@ pub fn wanted(
         .iter()
         .filter_map(|network| Some(Route::via_path(*network, path_for(network)?, false)));
     let mut routes: Vec<Route> = Vec::new();
-    for route in scoped.chain(into_tun).chain(past_it) {
+    for route in scoped.chain(past_it).chain(into_tun) {
         if !routes.contains(&route) {
             routes.push(route);
         }
     }
     routes
+}
+
+/// The host networks of the physical `resolvers`, for routing them into the TUN when every name is
+/// captured, so a resolver on the local subnet is captured too. A resolver that is also a
+/// physical gateway, as a home router is, is left out: routing it into the TUN would take the
+/// gateway, and every route through it, along.
+pub fn resolver_hosts(resolvers: &[IpAddr], v4: Option<&Path>, v6: Option<&Path>) -> Vec<Network> {
+    let gateways: Vec<IpAddr> = [v4, v6]
+        .into_iter()
+        .flatten()
+        .map(|path| path.gateway)
+        .collect();
+    resolvers
+        .iter()
+        .filter(|address| !gateways.contains(address))
+        .map(|&address| Network {
+            address,
+            prefix_len: if address.is_ipv4() { 32 } else { 128 },
+        })
+        .collect()
 }
 
 fn default_of(network: &Network) -> Network {
@@ -288,15 +308,29 @@ mod tests {
             [
                 "-ifscope en0 default 192.168.1.1",
                 "-inet6 -ifscope en0 default fe80::1%en0",
+                "-host 203.0.113.10 192.168.1.1",
                 "-net 0.0.0.0/1 -interface utun9",
                 "-net 128.0.0.0/1 -interface utun9",
                 "-inet6 -net ::/1 -interface utun9",
                 "-inet6 -net 8000::/1 -interface utun9",
-                "-host 203.0.113.10 192.168.1.1",
             ]
         );
         assert!(routes[0].is_scoped_default());
-        assert!(!routes[6].is_scoped_default());
+        assert!(!routes[2].is_scoped_default());
+    }
+
+    #[test]
+    fn test_resolver_hosts_leave_out_a_gateway() {
+        let resolvers: Vec<IpAddr> = ["192.168.1.1", "192.168.1.53", "fe80::1", "fd00::53"]
+            .iter()
+            .map(|text| text.parse().unwrap())
+            .collect();
+        let hosts: Vec<String> = resolver_hosts(&resolvers, Some(&wifi()), Some(&wifi_v6()))
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(hosts, ["192.168.1.53/32", "fd00::53/128"]);
+        assert_eq!(resolver_hosts(&resolvers, None, None).len(), 4);
     }
 
     #[test]

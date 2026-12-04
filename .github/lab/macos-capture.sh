@@ -69,6 +69,10 @@ snap() {
 probe() {
     {
         echo "== $1 probes"
+        scutil --dns | grep -B2 -A4 'nameserver\[0\] : 198\.19\.0\.2' | head -16
+        echo "-- system resolver:"
+        dscacheutil -q host -a name example.org
+        echo "-- dig to the physical resolver:"
         dig +time=2 +tries=1 example.org A | grep -E 'status:|^example\.org|timed out|SERVER'
         curl -sS -o /dev/null -w 'https %{http_code}\n' --max-time 5 https://example.org
     } >> "$out/snapshots.txt" 2>&1
@@ -96,8 +100,13 @@ start quit; wait "$pid"; snap "c2 after the sweep"
 
 state > "$out/final.txt"
 rm -f "$profile"
+failed=0
+if grep -q '^-- 203\.0\.113\.10 goes via utun' "$out/snapshots.txt"; then
+    echo "the exit's address went into a utun"; failed=1
+fi
 if diff "$out/baseline.txt" "$out/final.txt" > "$out/diff.txt"; then
     echo "nothing left: the same as the baseline"
 else
-    echo "differs from the baseline:"; cat "$out/diff.txt"
+    echo "differs from the baseline:"; cat "$out/diff.txt"; failed=1
 fi
+exit "$failed"
