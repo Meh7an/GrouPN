@@ -3,7 +3,7 @@
 //! database's `admin_keys` and `admin_nonces`).
 
 #[cfg(test)]
-mod test_keys;
+pub(crate) mod test_keys;
 
 use diesel::SqliteConnection;
 use shared::{
@@ -27,6 +27,9 @@ use crate::{
 
 /// How long a challenge can be answered, by the server's clock.
 pub const CHALLENGE_LIFETIME_SECONDS: i64 = 60;
+
+/// How long a successful `Unlock` lets its caller read the audit log (Mehran, 2026-12-04).
+pub const UNLOCK_WINDOW_SECONDS: i64 = 15 * 60;
 
 /// The FIDO flag a security key sets when it was touched for this signature.
 const USER_PRESENT: u8 = 0x01;
@@ -140,22 +143,73 @@ pub fn redeem_challenge(
     signature: &SshSignature,
     now: Timestamp,
 ) -> Result<Redeemed, Error> {
+    let attempt = attempt_challenge(conn, caller, nonce, signature, now)?;
+    Ok(Redeemed {
+        signer: attempt.proof?,
+        action: attempt.action,
+    })
+}
+
+/// An attempt on a challenge the caller holds: its action, known even when the proof fails,
+/// so the attempt can be audited.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attempt {
+    pub action: AdminAction,
+    /// The admin key that signed, or why the proof was refused.
+    pub proof: Result<AdminKeyRef, ApiError>,
+}
+
+/// Spends the challenge `nonce` and judges `signature` over it, as [`redeem_challenge`] does,
+/// but returns the action with a refused proof.
+///
+/// # Errors
+/// [`ApiError::ChallengeUnknown`] as [`Error::Refused`], since such a nonce names no action;
+/// otherwise [`Error::Db`].
+pub fn attempt_challenge(
+    conn: &mut SqliteConnection,
+    caller: HostNumber,
+    nonce: &Nonce,
+    signature: &SshSignature,
+    now: Timestamp,
+) -> Result<Attempt, Error> {
     let challenge = repo::find_challenge(conn, *nonce)?
         .filter(|challenge| challenge.caller == caller)
         .ok_or(ApiError::ChallengeUnknown)?;
-    if !repo::spend_challenge(conn, *nonce, now)? {
-        return Err(ApiError::ChallengeUsed.into());
-    }
-    if now >= challenge.expires_at {
-        return Err(ApiError::ChallengeExpired.into());
-    }
     let action = message_action(&challenge.message)?;
-    let signer = verify(
-        &repo::admin_keys(conn)?,
-        challenge.message.as_bytes(),
-        signature,
-    )?;
-    Ok(Redeemed { action, signer })
+    let proof = if !repo::spend_challenge(conn, *nonce, now)? {
+        Err(ApiError::ChallengeUsed)
+    } else if now >= challenge.expires_at {
+        Err(ApiError::ChallengeExpired)
+    } else {
+        verify(
+            &repo::admin_keys(conn)?,
+            challenge.message.as_bytes(),
+            signature,
+        )
+    };
+    Ok(Attempt { action, proof })
+}
+
+/// Whether `caller` unlocked admin in the last [`UNLOCK_WINDOW_SECONDS`] with a key that is
+/// still on the admin list. The audit log is the record, so this survives a restart.
+///
+/// # Errors
+/// [`Error::Db`].
+pub fn unlocked(
+    conn: &mut SqliteConnection,
+    caller: HostNumber,
+    now: Timestamp,
+) -> Result<bool, Error> {
+    let since =
+        Timestamp::from_unix_seconds(now.unix_seconds().saturating_sub(UNLOCK_WINDOW_SECONDS));
+    let keys = repo::admin_keys(conn)?;
+    Ok(repo::unlocks_since(conn, caller, since)?
+        .iter()
+        .filter_map(|unlock| unlock.entry.signer.as_ref())
+        .any(|signer| {
+            keys.iter()
+                .any(|admin| admin.key.fingerprint == signer.fingerprint)
+        }))
 }
 
 /// Reads the action back from the server's own copy of a challenge message.

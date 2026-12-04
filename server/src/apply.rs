@@ -93,7 +93,8 @@ fn rendered<'a>(
         .ok_or(Error::NotRendered(path))
 }
 
-fn write_if_changed(host: &impl Host, file: &GeneratedFile) -> Result<bool, Error> {
+/// Writes `file` at its installed path unless the hub has it already; returns whether it wrote.
+pub(crate) fn write_if_changed(host: &impl Host, file: &GeneratedFile) -> Result<bool, Error> {
     let installed = render::installed_path(&file.path)
         .ok_or_else(|| Error::NotInstallable(file.path.clone()))?;
     let path = Path::new(installed);

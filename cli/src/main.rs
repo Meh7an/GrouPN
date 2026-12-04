@@ -1,6 +1,7 @@
 //! `groupn`: the agent's command line, on the same contract as the apps (M3.1), for tests and
 //! power use. It talks to the local agent service through its pipe or socket.
 
+mod admin;
 mod show;
 
 use std::{path::PathBuf, process::ExitCode};
@@ -69,6 +70,8 @@ enum Command {
     /// Lists, adds, changes or removes routing rules.
     #[command(subcommand)]
     Rules(RulesCommand),
+    /// Admin actions, each signed with an SSH key on the server's admin list.
+    Admin(admin::AdminArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -207,6 +210,7 @@ async fn run(cli: Cli) -> Result<()> {
             connect,
         } => import(&mut client, file, profile, connect).await,
         Command::Rules(command) => rules(&mut client, command).await,
+        Command::Admin(args) => admin::run(&mut client, args).await,
     }
 }
 

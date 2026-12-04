@@ -9,9 +9,11 @@
 //!
 //! [`serve`] runs an agent behind the contract's `Agent` service ([`AgentService`], M3.1) on the
 //! local pipe or socket, with its state saved across restarts ([`store`]). The `groupn-agent`
-//! binary runs it as a service on each OS.
+//! binary runs it as a service on each OS. Admin calls go to the server companion through
+//! [`companion`].
 
 mod agent;
+pub mod companion;
 mod error;
 mod exit;
 #[cfg(test)]
@@ -29,6 +31,8 @@ mod routing;
 mod rpc;
 mod serve;
 pub mod store;
+#[cfg(test)]
+mod tests_admin;
 #[cfg(test)]
 mod tests_ipc;
 #[cfg(windows)]

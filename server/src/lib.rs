@@ -7,11 +7,14 @@
 //!   is (decision 5).
 //! - [`peers`]: add, revoke and re-address, applied to the hub by [`apply`].
 //! - [`presence`] and [`probe`]: who is online, and which services answer.
-//! - [`bundle`]: what an admin hands a new device; [`admin`]: the signed challenge.
+//! - [`bundle`]: what an admin hands a new device; [`admin`]: the signed challenge;
+//!   [`actions`]: what a signed action checks and changes; [`settings`]: REALITY's SNI and
+//!   the CDN fallback.
 //! - [`api`]: the HTTP API on `10.66.0.1`, which runs the rest on blocking threads.
 //!
 //! The logic is synchronous and reaches the hub through [`host::Host`].
 
+pub mod actions;
 pub mod admin;
 pub mod api;
 pub mod apply;
@@ -26,6 +29,7 @@ pub mod pool;
 pub mod presence;
 pub mod probe;
 pub mod render;
+pub mod settings;
 #[cfg(test)]
 mod testing;
 

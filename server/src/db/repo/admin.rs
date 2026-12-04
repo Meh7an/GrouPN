@@ -3,7 +3,8 @@ use diesel::{
     SelectableHelper, SqliteConnection,
 };
 use shared::{
-    AdminKeyRef, AuditEntry, AuditOutcome, HostNumber, KeyFingerprint, Timestamp, api::Nonce,
+    AdminAction, AdminKeyRef, AuditEntry, AuditOutcome, HostNumber, KeyFingerprint, Timestamp,
+    api::Nonce,
 };
 
 use super::corrupt;
@@ -190,6 +191,28 @@ pub fn audit_log(conn: &mut SqliteConnection, limit: i64) -> Result<Vec<StoredAu
     audit_log::table
         .order(audit_log::id.desc())
         .limit(limit)
+        .select(AuditRow::as_select())
+        .load(conn)?
+        .into_iter()
+        .map(stored_audit)
+        .collect()
+}
+
+/// Returns the successful `Unlock`s `caller` made at or after `since`, newest first.
+///
+/// # Errors
+/// [`DbError::Query`], or [`DbError::Corrupt`] as [`audit_log`].
+pub fn unlocks_since(
+    conn: &mut SqliteConnection,
+    caller: HostNumber,
+    since: Timestamp,
+) -> Result<Vec<StoredAudit>, DbError> {
+    audit_log::table
+        .filter(audit_log::caller.eq(caller))
+        .filter(audit_log::at.ge(since))
+        .filter(audit_log::outcome.eq("done"))
+        .filter(audit_log::action.eq(AdminAction::Unlock))
+        .order(audit_log::id.desc())
         .select(AuditRow::as_select())
         .load(conn)?
         .into_iter()

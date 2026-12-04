@@ -5,8 +5,9 @@ use std::fmt::Write;
 use anyhow::{Context, Result};
 use contract::{BundleSummary, v1};
 use shared::{
-    AgentStatus, ConnectionState, ExitHealth, HealthCheck, PortHealth, ProcessHealth, RouteState,
-    RoutingRule, RuleListKind, RuleLists, Selection, StreamHealth, Timestamp, TunnelHealth,
+    AgentStatus, AuditOutcome, ConnectionState, ExitHealth, HealthCheck, PortHealth, ProcessHealth,
+    RouteState, RoutingRule, RuleListKind, RuleLists, Selection, StreamHealth, Timestamp,
+    TunnelHealth, api::AuditLog,
 };
 
 /// The status, one field per line.
@@ -225,6 +226,31 @@ pub fn rules(rules: &RuleLists) -> String {
         }
     }
     text
+}
+
+/// The audit log, newest first: when, the action, who signed it, and how it ended.
+pub fn audit(log: &AuditLog, now: Timestamp) -> Result<String> {
+    let mut text = String::new();
+    if log.entries.is_empty() {
+        text.push_str("(no entries)\n");
+    }
+    for entry in &log.entries {
+        let signer = entry
+            .signer
+            .as_ref()
+            .map_or("no admin key", |signer| signer.comment.as_str());
+        let outcome = match &entry.outcome {
+            AuditOutcome::Done => "done".to_owned(),
+            AuditOutcome::Refused { reason } => format!("refused: {reason}"),
+        };
+        let _ = writeln!(
+            text,
+            "{:>8} ago  {}  {signer}  {outcome}",
+            ago(entry.at, now),
+            serde_json::to_string(&entry.action)?
+        );
+    }
+    Ok(text)
 }
 
 /// What a bundle is for.

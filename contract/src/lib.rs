@@ -9,7 +9,7 @@
 //! - [`RuleImport`] and [`BundleSummary`]: results with no `shared` counterpart.
 //!
 //! Admin outcomes go one way only. [`admin_outcome_to_proto`] turns an exported bundle into
-//! file bytes, which the apps save as they are.
+//! files, which the apps save as they are.
 
 mod error;
 mod mapping;
@@ -26,7 +26,9 @@ pub use types::{BundleSummary, RuleImport, SkipReason, SkippedLine};
 /// Revision 3 adds `HealthCheck.processes`, `exit` and `router_tun_up`, deprecates `sing_box`,
 /// and points `frame_port` at wgframe's UDP endpoint, since nodes run no sing-box (M2.2).
 /// Revision 4 adds `AgentError.PortInUse` (M3.1).
-pub const CONTRACT_REVISION: u32 = 4;
+/// Revision 5 adds `BundleExported.files`, for a phone's several profiles, and
+/// `GetAuditLogRequest.limit` (M3.3).
+pub const CONTRACT_REVISION: u32 = 5;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

@@ -30,15 +30,7 @@ pub fn add_peer(
     now: Timestamp,
 ) -> Result<StoredPeer, Error> {
     let stored = conn.transaction(|conn| {
-        let active = repo::active_peers(conn)?;
-        let others = active.iter().map(|stored| &stored.peer);
-        if others.clone().any(|other| other.name() == peer.name()) {
-            return Err(Error::Refused(ApiError::NameTaken {
-                name: peer.name().clone(),
-            }));
-        }
-        pool::check_host_free(others.clone(), peer.host(), None)?;
-        pool::check_subnets_free(others, &peer)?;
+        check_new_peer(conn, &peer)?;
         let (wg_private_key, wg_public_key) = overlay_core::wg_keypair()?;
         let keys = PeerKeys {
             vless_uuid: overlay_core::vless_uuid()?,
@@ -46,7 +38,7 @@ pub fn add_peer(
             wg_public_key,
         };
         repo::insert_peer(conn, &peer, &keys, now)?;
-        Ok(StoredPeer {
+        Ok::<_, Error>(StoredPeer {
             peer,
             keys,
             created_at: now,
@@ -198,7 +190,49 @@ pub fn request_address(
     commit_readdress(conn, caller.peer.name(), new_host, now)
 }
 
-fn find(conn: &mut SqliteConnection, name: &PeerName) -> Result<StoredPeer, Error> {
+/// Checks that `peer` can join: its name, address and subnets are free.
+///
+/// # Errors
+/// [`ApiError::NameTaken`], [`ApiError::AddressTaken`] or [`ApiError::Invalid`] (an
+/// overlapping subnet) as [`Error::Refused`]; otherwise [`Error::Db`].
+pub fn check_new_peer(conn: &mut SqliteConnection, peer: &Peer) -> Result<(), Error> {
+    let active = repo::active_peers(conn)?;
+    let others = active.iter().map(|stored| &stored.peer);
+    if others.clone().any(|other| other.name() == peer.name()) {
+        return Err(Error::Refused(ApiError::NameTaken {
+            name: peer.name().clone(),
+        }));
+    }
+    pool::check_host_free(others.clone(), peer.host(), None)?;
+    pool::check_subnets_free(others, peer)?;
+    Ok(())
+}
+
+/// Checks that the active peer `name` can move to `new_host`.
+///
+/// # Errors
+/// [`ApiError::PeerNotFound`] or [`ApiError::AddressTaken`] as [`Error::Refused`];
+/// otherwise [`Error::Db`].
+pub fn check_readdress(
+    conn: &mut SqliteConnection,
+    name: &PeerName,
+    new_host: HostNumber,
+) -> Result<(), Error> {
+    find(conn, name)?;
+    let active = repo::active_peers(conn)?;
+    pool::check_host_free(
+        active.iter().map(|stored| &stored.peer),
+        new_host,
+        Some(name),
+    )?;
+    Ok(())
+}
+
+/// Returns the active peer `name`.
+///
+/// # Errors
+/// [`ApiError::PeerNotFound`] as [`Error::Refused`]; otherwise [`Error::Db`].
+pub fn find(conn: &mut SqliteConnection, name: &PeerName) -> Result<StoredPeer, Error> {
     repo::find_active_peer(conn, name)?.ok_or_else(|| not_found(name))
 }
 

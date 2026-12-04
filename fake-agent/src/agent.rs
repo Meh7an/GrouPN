@@ -1,8 +1,9 @@
 //! The fake agent: the contract's `Agent` service over a scripted state.
 //!
 //! Connect, Disconnect, SetProfile, SetExit, PreviewBundle and ImportBundle work as the M1.2
-//! contract describes them; the shell milestones need those. The other calls answer
-//! UNIMPLEMENTED, naming the milestone that adds them here.
+//! contract describes them; the shell milestones need those. The admin calls play the server's
+//! part (the `admin` module, M3.3). The other calls answer UNIMPLEMENTED, naming the milestone
+//! that adds them here.
 
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -13,6 +14,7 @@ use contract::{AgentError, BundleSummary, CONTRACT_REVISION, v1};
 use shared::{
     AgentStatus, ConnectionState, Exit, Profile, RouteState, Routes, RuleCounts, Selection,
     Timestamp,
+    api::{AdminChallengeRequest, ApiError, SignedAdminAction},
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -22,7 +24,7 @@ use tokio::{
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
-use crate::{Scenario, console};
+use crate::{Scenario, admin::Admin, console};
 
 /// How many status messages wait for a slow watcher before the agent waits for it.
 const STATUS_BUFFER: usize = 16;
@@ -156,6 +158,7 @@ struct Inner {
     world: Mutex<World>,
     status: watch::Sender<AgentStatus>,
     options: Options,
+    admin: Mutex<Admin>,
 }
 
 /// The fake agent. Clones share one state.
@@ -197,6 +200,7 @@ impl FakeAgent {
                 world: Mutex::new(world),
                 status,
                 options,
+                admin: Mutex::new(Admin::default()),
             }),
         };
         if scenario.is_flaky() {
@@ -207,6 +211,24 @@ impl FakeAgent {
             agent.run(&mut agent.world(), script);
         }
         agent
+    }
+
+    /// Accepts admin signatures from the OpenSSH public key `line`, as if it were on the
+    /// server's admin list. Without one, every signature answers `KeyNotAdmin`.
+    ///
+    /// # Errors
+    /// When `line` is not an OpenSSH public key.
+    pub fn with_admin_key(self, line: &str) -> Result<Self, ssh_key::Error> {
+        let key = ssh_key::PublicKey::from_openssh(line.trim())?;
+        self.admin().set_key(key);
+        Ok(self)
+    }
+
+    fn admin(&self) -> MutexGuard<'_, Admin> {
+        self.inner
+            .admin
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Returns the current status.
@@ -453,7 +475,7 @@ impl FakeAgent {
         Ok(summary.into())
     }
 
-    fn log<T>(&self, call: &str, result: &Result<T, AgentError>) {
+    fn log<T, E: std::fmt::Display>(&self, call: &str, result: &Result<T, E>) {
         if !self.inner.options.log {
             return;
         }
@@ -730,23 +752,47 @@ impl v1::agent_server::Agent for FakeAgent {
 
     async fn create_admin_challenge(
         &self,
-        _request: Request<v1::CreateAdminChallengeRequest>,
+        request: Request<v1::CreateAdminChallengeRequest>,
     ) -> Result<Response<v1::CreateAdminChallengeResponse>, Status> {
-        Err(not_served("CreateAdminChallenge", "M5.4"))
+        let request = AdminChallengeRequest::try_from(request.into_inner())?;
+        let challenge = self.admin().challenge(request.action);
+        let result: Result<_, ApiError> = Ok(challenge.into());
+        self.log("CreateAdminChallenge", &result);
+        Ok(Response::new(reply!(
+            CreateAdminChallengeResponse,
+            create_admin_challenge_response,
+            Challenge,
+            result
+        )))
     }
 
     async fn run_admin_action(
         &self,
-        _request: Request<v1::RunAdminActionRequest>,
+        request: Request<v1::RunAdminActionRequest>,
     ) -> Result<Response<v1::RunAdminActionResponse>, Status> {
-        Err(not_served("RunAdminAction", "M5.4"))
+        let signed = SignedAdminAction::try_from(request.into_inner())?;
+        let result = self.admin().run(&signed);
+        self.log("RunAdminAction", &result);
+        Ok(Response::new(reply!(
+            RunAdminActionResponse,
+            run_admin_action_response,
+            Outcome,
+            result
+        )))
     }
 
     async fn get_audit_log(
         &self,
         _request: Request<v1::GetAuditLogRequest>,
     ) -> Result<Response<v1::GetAuditLogResponse>, Status> {
-        Err(not_served("GetAuditLog", "M5.4"))
+        let result: Result<_, ApiError> = Ok(self.admin().log().into());
+        self.log("GetAuditLog", &result);
+        Ok(Response::new(reply!(
+            GetAuditLogResponse,
+            get_audit_log_response,
+            Log,
+            result
+        )))
     }
 }
 

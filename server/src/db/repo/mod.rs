@@ -11,6 +11,7 @@ mod server;
 pub use admin::{
     StoredAdminKey, StoredAudit, admin_keys, append_audit, audit_log, find_admin_key,
     find_challenge, insert_admin_key, issue_challenge, remove_admin_key, spend_challenge,
+    unlocks_since,
 };
 pub use peers::{
     AnnouncedService, PeerKeys, StoredPeer, StoredService, active_peers, find_active_peer,

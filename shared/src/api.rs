@@ -41,6 +41,15 @@ pub mod paths {
     pub const ADDRESS: &str = "/v1/address";
     /// `GET`: [`Exits`](super::Exits).
     pub const EXITS: &str = "/v1/exits";
+    /// `POST`: [`AdminChallengeRequest`](super::AdminChallengeRequest), answered with an
+    /// [`AdminChallenge`](super::AdminChallenge).
+    pub const ADMIN_CHALLENGE: &str = "/v1/admin/challenge";
+    /// `POST`: [`SignedAdminAction`](super::SignedAdminAction), answered with an
+    /// [`AdminOutcome`](crate::AdminOutcome).
+    pub const ADMIN_ACTION: &str = "/v1/admin/action";
+    /// `GET`, with an optional `limit` query: [`AuditLog`](super::AuditLog), for a caller that
+    /// unlocked admin recently.
+    pub const AUDIT_LOG: &str = "/v1/admin/audit";
 }
 
 /// Every peer, with presence.
@@ -116,6 +125,22 @@ pub struct SignedAdminAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditLog {
     pub entries: Vec<AuditEntry>,
+}
+
+/// The root step on the hub once the CDN fallback is on: the companion's hardened unit cannot
+/// write `/etc/systemd/system`, and it never touches the firewall (Mehran, 2026-12-04). Until
+/// it runs, the unit is missing, so the companion refuses further changes to the hub.
+pub const CDN_ON_STEP: &str = "sudo groupn-server install-cdn-unit && sudo systemctl \
+     daemon-reload && sudo systemctl enable --now cdn-firewall.service";
+
+/// The root step on the hub once the CDN fallback is off. The firewall script keeps the old
+/// port, so its `down` removes the right rules.
+pub const CDN_OFF_STEP: &str = "sudo systemctl disable --now cdn-firewall.service";
+
+/// The query of [`paths::AUDIT_LOG`]: at most `limit` entries, or the server's default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditQuery {
+    pub limit: Option<u32>,
 }
 
 /// A challenge's nonce: 32 random bytes as 64 lowercase hex digits.

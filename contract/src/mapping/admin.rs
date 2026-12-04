@@ -202,11 +202,12 @@ impl TryFrom<v1::RunAdminActionRequest> for SignedAdminAction {
 /// Turns what an admin action did into its message.
 ///
 /// The server answers an exported bundle with the peer's whole profile, private key included.
-/// `export` renders it as the file the app saves (a node bundle, or a phone's sing-box
-/// profile), so no key ever appears as a typed field. The other outcomes ignore `export`.
+/// `export` renders it as the files the app saves (a node bundle, or a phone's sing-box
+/// profiles), so no key ever appears as a typed field. A single file also fills
+/// `BundleExported.file`. The other outcomes ignore `export`.
 pub fn admin_outcome_to_proto(
     outcome: AdminOutcome,
-    export: impl FnOnce(ClientProfile) -> v1::ExportedFile,
+    export: impl FnOnce(ClientProfile) -> Vec<v1::ExportedFile>,
 ) -> v1::AdminOutcome {
     use admin_outcome::{
         BundleExported, Outcome, PeerAdded, PeerReaddressed, PeerRevoked, PeerServicesSet,
@@ -224,9 +225,14 @@ pub fn admin_outcome_to_proto(
         AdminOutcome::PeerReaddressed { lease } => Outcome::PeerReaddressed(PeerReaddressed {
             lease: Some(lease.into()),
         }),
-        AdminOutcome::BundleExported { profile } => Outcome::BundleExported(BundleExported {
-            file: Some(export(*profile)),
-        }),
+        AdminOutcome::BundleExported { profile } => {
+            let files = export(*profile);
+            let file = match files.as_slice() {
+                [only] => Some(only.clone()),
+                _ => None,
+            };
+            Outcome::BundleExported(BundleExported { file, files })
+        }
         AdminOutcome::PeerServicesSet { name } => Outcome::PeerServicesSet(PeerServicesSet {
             name: name.to_string(),
         }),

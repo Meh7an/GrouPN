@@ -74,6 +74,16 @@ pub enum AdminKeyAlgorithm {
     SkEd25519,
 }
 
+impl AdminKeyAlgorithm {
+    /// The SSH algorithm name, as a `.pub` line starts.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ed25519 => "ssh-ed25519",
+            Self::SkEd25519 => "sk-ssh-ed25519@openssh.com",
+        }
+    }
+}
+
 /// An SSH key's SHA256 fingerprint, as `ssh-keygen -l` prints it: `SHA256:` and 43 characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(

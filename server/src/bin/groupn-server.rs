@@ -1,5 +1,6 @@
-//! `groupn-server`: the companion on the hub, its one-time import of gen.py's state, and the
-//! check that the installed server files are what the database renders.
+//! `groupn-server`: the companion on the hub, its one-time import of gen.py's state, the
+//! check that the installed server files are what the database renders, the admin key list,
+//! and the CDN fallback's root-only unit.
 
 use std::{
     fs,
@@ -11,11 +12,12 @@ use std::{
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use server::{
-    db,
+    admin,
+    db::{self, repo},
     host::{Host, RootedHost},
-    import, render,
+    import, render, settings,
 };
-use shared::{Timestamp, api::SERVER_SOCKET};
+use shared::{KeyFingerprint, Timestamp, api::SERVER_SOCKET};
 
 const DEFAULT_DB: &str = "/var/lib/groupn/server.db";
 
@@ -59,6 +61,32 @@ enum Command {
         #[arg(long)]
         root: Option<PathBuf>,
     },
+    /// The keys that may sign admin actions; changed only here, as root on the hub.
+    AdminKey {
+        #[command(subcommand)]
+        command: AdminKeyCommand,
+        #[arg(long, default_value = DEFAULT_DB, global = true)]
+        db: PathBuf,
+    },
+    /// Installs the CDN fallback's firewall unit, which the companion cannot write itself,
+    /// once the CDN fallback is on. Then: systemctl daemon-reload and enable --now.
+    InstallCdnUnit {
+        #[arg(long, default_value = DEFAULT_DB)]
+        db: PathBuf,
+        /// Writes into a local copy of the hub (`<root>/etc/...`).
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AdminKeyCommand {
+    /// Adds the OpenSSH public key in FILE (ssh-ed25519 or sk-ssh-ed25519@openssh.com).
+    Add { file: PathBuf },
+    /// Lists the keys: fingerprint, algorithm, comment, when added.
+    List,
+    /// Removes the key with this fingerprint (`SHA256:...`); the audit log keeps its copy.
+    Remove { fingerprint: KeyFingerprint },
 }
 
 fn main() -> Result<ExitCode> {
@@ -89,7 +117,63 @@ fn main() -> Result<ExitCode> {
                 None => check_on(&hub()?, &db),
             }
         }
+        Command::AdminKey { command, db } => admin_key(command, &existing(&db)?),
+        Command::InstallCdnUnit { db, root } => {
+            let db = existing(&db)?;
+            match root {
+                Some(root) => install_cdn_unit(&RootedHost::new(root), &db),
+                None => install_cdn_unit(&hub()?, &db),
+            }
+        }
     }
+}
+
+fn admin_key(command: AdminKeyCommand, db: &Path) -> Result<ExitCode> {
+    let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
+    match command {
+        AdminKeyCommand::Add { file } => {
+            let line = fs::read_to_string(&file)
+                .with_context(|| format!("cannot read {}", file.display()))?;
+            let key = admin::add_admin_key(&mut conn, &line, Timestamp::now())?;
+            tracing::info!("admin key added: {}", key.fingerprint);
+            println!("added {} {}", key.fingerprint, key.comment);
+        }
+        AdminKeyCommand::List => {
+            for stored in repo::admin_keys(&mut conn)? {
+                let key = stored.key;
+                println!(
+                    "{}\t{}\t{}\tadded {}",
+                    key.fingerprint,
+                    key.algorithm.as_str(),
+                    key.comment,
+                    stored.added_at.unix_seconds()
+                );
+            }
+        }
+        AdminKeyCommand::Remove { fingerprint } => {
+            if !repo::remove_admin_key(&mut conn, fingerprint)? {
+                bail!("{fingerprint} is not on the admin list");
+            }
+            tracing::info!("admin key removed: {fingerprint}");
+            println!("removed {fingerprint}");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn install_cdn_unit(host: &impl Host, db: &Path) -> Result<ExitCode> {
+    let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
+    let files = render::server_files(&render::deployment(&mut conn)?)?;
+    let Some(unit) = files.iter().find(|file| file.path == settings::CDN_UNIT) else {
+        bail!("the CDN fallback is off, so there is no unit to install");
+    };
+    let installed = render::installed_path(&unit.path)
+        .with_context(|| format!("{} has no installed path", unit.path))?;
+    host.write_file(Path::new(installed), unit.contents.as_bytes(), unit.mode)?;
+    println!(
+        "installed {installed}; now run: systemctl daemon-reload && systemctl enable --now cdn-firewall.service"
+    );
+    Ok(ExitCode::SUCCESS)
 }
 
 fn import_on(host: &impl Host, input: &Path, state: &Path, db: &Path) -> Result<ExitCode> {

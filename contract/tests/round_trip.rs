@@ -644,9 +644,11 @@ fn sample_profile() -> ClientProfile {
 fn test_admin_outcome_maps_every_variant_and_exports_bundles_as_files() {
     use v1::admin_outcome::Outcome;
 
-    let export = |profile: ClientProfile| v1::ExportedFile {
-        name: format!("{}.groupn", profile.peer.name()),
-        content: b"opaque bundle bytes".to_vec(),
+    let export = |profile: ClientProfile| {
+        vec![v1::ExportedFile {
+            name: format!("{}.groupn", profile.peer.name()),
+            content: b"opaque bundle bytes".to_vec(),
+        }]
     };
     let lease = AddressLease {
         peer: name("nas-04"),
@@ -686,6 +688,30 @@ fn test_admin_outcome_maps_every_variant_and_exports_bundles_as_files() {
     let file = exported.file.as_ref().unwrap();
     assert_eq!(file.name, "nas-04.groupn");
     assert_eq!(file.content, b"opaque bundle bytes");
+    assert_eq!(exported.files, std::slice::from_ref(file));
     assert!(matches!(&outcomes[5], Outcome::PeerServicesSet(set) if set.name == "desk-01"));
     assert!(matches!(outcomes[6], Outcome::SettingsChanged(_)));
+}
+
+#[test]
+fn test_admin_outcome_with_several_files_leaves_the_single_file_unset() {
+    use v1::admin_outcome::Outcome;
+
+    let export = |_: ClientProfile| {
+        ["sing-box-lan.json", "sing-box-full.json"]
+            .map(|name| v1::ExportedFile {
+                name: name.to_owned(),
+                content: b"{}".to_vec(),
+            })
+            .to_vec()
+    };
+    let outcome = AdminOutcome::BundleExported {
+        profile: Box::new(sample_profile()),
+    };
+    let Some(Outcome::BundleExported(exported)) = admin_outcome_to_proto(outcome, export).outcome
+    else {
+        panic!("expected BundleExported");
+    };
+    assert_eq!(exported.file, None);
+    assert_eq!(exported.files.len(), 2);
 }

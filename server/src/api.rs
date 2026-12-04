@@ -6,6 +6,7 @@
 //! as `Internal`. The logic below it is synchronous, so each request runs on a blocking thread
 //! with a pooled connection, and one lock keeps changes in order.
 
+mod admin;
 mod error;
 mod routes;
 mod state;
@@ -14,6 +15,7 @@ mod tests;
 
 use std::{future::Future, io, net::SocketAddr};
 
+pub use admin::{DEFAULT_AUDIT_LIMIT, MAX_AUDIT_LIMIT};
 use axum::{
     Router,
     routing::{get, post},
@@ -36,6 +38,9 @@ pub fn router<H: Host + Send + 'static>(state: AppState<H>) -> Router {
         .route(paths::FREE_ADDRESSES, get(routes::free_addresses::<H>))
         .route(paths::ADDRESS, post(routes::request_address::<H>))
         .route(paths::EXITS, get(routes::exits::<H>))
+        .route(paths::ADMIN_CHALLENGE, post(admin::challenge::<H>))
+        .route(paths::ADMIN_ACTION, post(admin::action::<H>))
+        .route(paths::AUDIT_LOG, get(admin::audit::<H>))
         .with_state(state)
 }
 

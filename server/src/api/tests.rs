@@ -23,6 +23,8 @@ use crate::{
     testing::{TestDb, imported, installed_host},
 };
 
+mod admin;
+
 const WG_CONF: &str = "/etc/wireguard/wg0.conf";
 const DESK: [u8; 4] = [10, 66, 0, 11];
 const PHONE: [u8; 4] = [10, 66, 0, 13];

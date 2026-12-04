@@ -1,4 +1,4 @@
-use std::{collections::HashSet, net::SocketAddr};
+use std::net::SocketAddr;
 
 use axum::{
     Json,
@@ -6,20 +6,18 @@ use axum::{
 };
 use shared::{
     AddressLease, PeerName, ServiceEntry, Timestamp,
-    api::{
-        AddressChangeRequest, ApiError, Exits, FreeAddresses, PeerList, ServiceList, SetServices,
-    },
+    api::{AddressChangeRequest, Exits, FreeAddresses, PeerList, ServiceList, SetServices},
 };
 
-use super::{AppError, AppState, MAX_SERVICES};
+use super::{AppError, AppState};
 use crate::{
-    bundle,
-    db::repo::{self, AnnouncedService, StoredService},
+    actions, bundle,
+    db::repo::{self, StoredService},
     host::Host,
     peers, pool, presence, render,
 };
 
-type Source = ConnectInfo<SocketAddr>;
+pub(super) type Source = ConnectInfo<SocketAddr>;
 
 pub(super) async fn peers<H: Host + Send + 'static>(
     State(state): State<AppState<H>>,
@@ -50,20 +48,12 @@ pub(super) async fn set_services<H: Host + Send + 'static>(
     body: Result<Json<SetServices>, JsonRejection>,
 ) -> Result<Json<ServiceList>, AppError> {
     let Json(request) = body?;
-    check_services(&request)?;
-    let announced: Vec<AnnouncedService> = request
-        .services
-        .into_iter()
-        .map(|spec| AnnouncedService {
-            spec,
-            description: None,
-        })
-        .collect();
+    actions::check_services(&request.services)?;
     let guard = state.lock_writes().await;
     let (caller, services) = state
         .as_caller(source, move |conn, _, caller| {
             let name = caller.peer.name().clone();
-            repo::replace_services(conn, &name, &announced, Timestamp::now())?;
+            actions::replace_services(conn, &name, request.services, Timestamp::now())?;
             Ok((name, repo::services(conn)?))
         })
         .await?;
@@ -122,24 +112,6 @@ pub(super) async fn exits<H: Host + Send + 'static>(
         })
         .await?;
     Ok(Json(exits))
-}
-
-/// Refuses more than [`MAX_SERVICES`] services, or one protocol and port listed twice.
-fn check_services(request: &SetServices) -> Result<(), ApiError> {
-    if request.services.len() > MAX_SERVICES {
-        return Err(ApiError::Invalid {
-            message: format!("at most {MAX_SERVICES} services can be announced"),
-        });
-    }
-    let mut seen = HashSet::new();
-    for spec in &request.services {
-        if !seen.insert((spec.protocol, spec.port)) {
-            return Err(ApiError::Invalid {
-                message: format!("port {} is listed twice for one protocol", spec.port),
-            });
-        }
-    }
-    Ok(())
 }
 
 /// The stored services as the API shows them, of one peer only when `peer` is given.

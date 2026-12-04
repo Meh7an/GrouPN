@@ -7,6 +7,7 @@
 //! It never touches WireGuard, sing-box or any real config, and its bundles hold no keys: a fake
 //! bundle is a small JSON file that names a device ([`bundle`]).
 
+mod admin;
 pub mod agent;
 pub mod bundle;
 pub mod console;

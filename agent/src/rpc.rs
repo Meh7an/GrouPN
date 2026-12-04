@@ -2,16 +2,20 @@
 //! and the CLI call through the local pipe or socket.
 //!
 //! Requests that change the agent wait for its answer, so refusals come back typed, and every
-//! accepted change is saved ([`Store`]) before the answer goes out. Peers, services, addresses
-//! and admin calls answer UNIMPLEMENTED until M3.3 and M3.4; rules files wait for their format
-//! (M5.5).
+//! accepted change is saved ([`Store`]) before the answer goes out. Admin calls are relayed to
+//! the server companion, which checks every signature (M3.3). Peers, services and addresses
+//! answer UNIMPLEMENTED until M3.4; rules files wait for their format (M5.5).
 
 use std::{io, sync::Arc};
 
-use contract::{AgentError, BundleSummary, CONTRACT_REVISION, MappingError, v1};
+use contract::{
+    AgentError, BundleSummary, CONTRACT_REVISION, MappingError, admin_outcome_to_proto, v1,
+};
 use shared::{
-    ClientProfile, DeviceKind, DomainMatch, Exit, Profile, RoutingRule, RuleError, RuleListKind,
-    RuleLists, Selection, ValidationError, bundle::BundleFile,
+    AdminOutcome, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit, Profile,
+    RoutingRule, RuleError, RuleListKind, RuleLists, Selection, ValidationError,
+    api::{AdminChallengeRequest, SignedAdminAction},
+    bundle::{BUNDLE_EXTENSION, BundleFile},
 };
 use tokio::sync::{Mutex, MutexGuard, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
@@ -20,6 +24,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     AgentHandle, Error,
+    companion::{Companion, CompanionError},
     store::{Saved, Store},
 };
 
@@ -57,6 +62,22 @@ impl From<MappingError> for Fault {
     }
 }
 
+impl From<CompanionError> for Fault {
+    fn from(error: CompanionError) -> Self {
+        match error {
+            CompanionError::Refused(refusal) => Self::Refused(refusal.into()),
+            CompanionError::Unreachable(reason) => {
+                warn!(%reason, "the server companion did not answer");
+                AgentError::ServerUnreachable.into()
+            }
+            CompanionError::Malformed(reason) => {
+                error!(%reason, "the server companion answered something unexpected");
+                AgentError::AgentFailure.into()
+            }
+        }
+    }
+}
+
 impl From<Error> for Fault {
     fn from(error: Error) -> Self {
         match error {
@@ -91,6 +112,7 @@ macro_rules! reply {
 #[derive(Debug, Clone)]
 pub struct AgentService {
     inner: Arc<Inner>,
+    companion: Companion,
 }
 
 #[derive(Debug)]
@@ -147,7 +169,66 @@ impl AgentService {
                 saved: Mutex::new(saved),
                 stopping,
             }),
+            companion: Companion::default(),
         })
+    }
+
+    /// Relays admin calls to `companion` instead of the one on the overlay.
+    #[must_use]
+    pub fn with_companion(mut self, companion: Companion) -> Self {
+        self.companion = companion;
+        self
+    }
+
+    /// Refuses a call to the companion while connected in `internet`, which has no WireGuard
+    /// path to it. Otherwise the call is tried, as the OS routes the overlay.
+    fn check_overlay(&self) -> Result<(), Fault> {
+        let connection = self.handle().status().borrow().connection;
+        let selection = match connection {
+            ConnectionState::Off => None,
+            ConnectionState::Connecting { selection }
+            | ConnectionState::Connected { selection, .. }
+            | ConnectionState::Reconnecting { selection, .. }
+            | ConnectionState::Down { selection, .. } => Some(selection),
+        };
+        match selection {
+            Some(selection) if selection.profile == Profile::Internet => {
+                Err(AgentError::LanUnavailable {
+                    profile: Profile::Internet,
+                }
+                .into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    async fn admin_challenge_now(
+        &self,
+        request: v1::CreateAdminChallengeRequest,
+    ) -> Result<v1::AdminChallenge, Fault> {
+        let request = AdminChallengeRequest::try_from(request)?;
+        self.check_overlay()?;
+        Ok(self.companion.admin_challenge(&request).await?.into())
+    }
+
+    async fn run_admin_now(
+        &self,
+        request: v1::RunAdminActionRequest,
+    ) -> Result<v1::AdminOutcome, Fault> {
+        let signed = SignedAdminAction::try_from(request)?;
+        self.check_overlay()?;
+        let outcome = self.companion.run_admin_action(&signed).await?;
+        let files = match &outcome {
+            AdminOutcome::BundleExported { profile } => exported_files(profile)?,
+            _ => Vec::new(),
+        };
+        Ok(admin_outcome_to_proto(outcome, |_| files))
+    }
+
+    async fn audit_log_now(&self, request: v1::GetAuditLogRequest) -> Result<v1::AuditLog, Fault> {
+        self.check_overlay()?;
+        let limit = (request.limit > 0).then_some(request.limit);
+        Ok(self.companion.audit_log(limit).await?.into())
     }
 
     fn handle(&self) -> &AgentHandle {
@@ -300,6 +381,39 @@ fn parse_rule(value: &str, matching: v1::DomainMatch) -> Result<RoutingRule, Fau
 fn required_rule(rule: Option<v1::RoutingRule>, field: &'static str) -> Result<RoutingRule, Fault> {
     let rule = rule.ok_or(MappingError::Missing { field })?;
     Ok(RoutingRule::try_from(rule)?)
+}
+
+/// Renders an exported profile as the files to save: a node's `.groupn` bundle, or a phone's
+/// sing-box profiles, as the server would make them.
+fn exported_files(profile: &ClientProfile) -> Result<Vec<v1::ExportedFile>, Fault> {
+    let failed = |error: &dyn std::fmt::Display| {
+        error!(%error, "cannot render an exported bundle");
+        Fault::from(AgentError::AgentFailure)
+    };
+    match profile.peer.kind() {
+        DeviceKind::Node => {
+            let content = BundleFile::new(profile.clone())
+                .to_json()
+                .map_err(|error| failed(&error))?;
+            Ok(vec![v1::ExportedFile {
+                name: format!("{}.{BUNDLE_EXTENSION}", profile.peer.name()),
+                content: content.into_bytes(),
+            }])
+        }
+        DeviceKind::App => Ok(overlay_core::client_files(profile, &RuleLists::new())
+            .map_err(|error| failed(&error))?
+            .into_iter()
+            .map(|file| v1::ExportedFile {
+                name: file
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&file.path)
+                    .to_owned(),
+                content: file.contents.into_bytes(),
+            })
+            .collect()),
+    }
 }
 
 fn later(call: &str, milestone: &str) -> Status {
@@ -534,22 +648,35 @@ impl v1::agent_server::Agent for AgentService {
 
     async fn create_admin_challenge(
         &self,
-        _request: Request<v1::CreateAdminChallengeRequest>,
+        request: Request<v1::CreateAdminChallengeRequest>,
     ) -> Result<Response<v1::CreateAdminChallengeResponse>, Status> {
-        Err(later("CreateAdminChallenge", "M3.3"))
+        let result = self.admin_challenge_now(request.into_inner()).await;
+        reply!(
+            CreateAdminChallengeResponse,
+            create_admin_challenge_response,
+            Challenge,
+            result
+        )
     }
 
     async fn run_admin_action(
         &self,
-        _request: Request<v1::RunAdminActionRequest>,
+        request: Request<v1::RunAdminActionRequest>,
     ) -> Result<Response<v1::RunAdminActionResponse>, Status> {
-        Err(later("RunAdminAction", "M3.3"))
+        let result = self.run_admin_now(request.into_inner()).await;
+        reply!(
+            RunAdminActionResponse,
+            run_admin_action_response,
+            Outcome,
+            result
+        )
     }
 
     async fn get_audit_log(
         &self,
-        _request: Request<v1::GetAuditLogRequest>,
+        request: Request<v1::GetAuditLogRequest>,
     ) -> Result<Response<v1::GetAuditLogResponse>, Status> {
-        Err(later("GetAuditLog", "M3.3"))
+        let result = self.audit_log_now(request.into_inner()).await;
+        reply!(GetAuditLogResponse, get_audit_log_response, Log, result)
     }
 }

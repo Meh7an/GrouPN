@@ -1,6 +1,8 @@
 //! The `groupn` binary against the fake agent on its real transport.
 
 use std::{
+    io::ErrorKind,
+    path::Path,
     process::{Command, Output},
     sync::atomic::{AtomicU32, Ordering},
     time::Duration,
@@ -10,16 +12,18 @@ use fake_agent::{
     FakeAgent, Options, Scenario, Timings,
     transport::{self, Endpoint},
 };
+use tempfile::TempDir;
 
 /// A fake agent on its own pipe or socket, removed when the test ends.
 struct Fake(Endpoint);
 
 impl Fake {
     fn start(scenario: Scenario) -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let index = NEXT.fetch_add(1, Ordering::Relaxed);
-        let endpoint = Endpoint::named(&format!("groupn-cli-test-{}-{index}", std::process::id()));
-        let agent = FakeAgent::new(Options {
+        Self::serve(Self::agent(scenario))
+    }
+
+    fn agent(scenario: Scenario) -> FakeAgent {
+        FakeAgent::new(Options {
             scenario,
             connect_fails: false,
             timings: Timings {
@@ -27,7 +31,13 @@ impl Fake {
                 ..Timings::default()
             },
             log: false,
-        });
+        })
+    }
+
+    fn serve(agent: FakeAgent) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let index = NEXT.fetch_add(1, Ordering::Relaxed);
+        let endpoint = Endpoint::named(&format!("groupn-cli-test-{}-{index}", std::process::id()));
         let incoming = transport::listen(&endpoint).unwrap();
         tokio::spawn(transport::serve(agent, incoming));
         Self(endpoint)
@@ -123,4 +133,148 @@ async fn test_missing_agent_is_named() {
 
 fn missing_endpoint(fake: &Fake) -> String {
     format!("{}-missing", fake.0.path().display())
+}
+
+/// Makes a throwaway ed25519 key named `name` in `dir` with ssh-keygen and returns its public
+/// line, or `None` where ssh-keygen is not installed (only a Windows machine may lack it).
+fn make_key(dir: &Path, name: &str) -> Option<String> {
+    let made = Command::new("ssh-keygen")
+        .args([
+            "-q",
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-C",
+            "admin@cli-test",
+            "-f",
+            name,
+        ])
+        .current_dir(dir)
+        .env_remove("SSH_AUTH_SOCK")
+        .output();
+    match made {
+        Ok(output) => assert!(output.status.success(), "{}", stderr(&output)),
+        Err(error) if error.kind() == ErrorKind::NotFound && cfg!(windows) => {
+            eprintln!("skipped: ssh-keygen is not installed");
+            return None;
+        }
+        Err(error) => panic!("running ssh-keygen: {error}"),
+    }
+    Some(std::fs::read_to_string(dir.join(format!("{name}.pub"))).unwrap())
+}
+
+/// A fake agent whose admin list holds a new key, with the key's folder.
+fn admin_fake() -> Option<(Fake, TempDir)> {
+    let keys = tempfile::tempdir().unwrap();
+    let line = make_key(keys.path(), "admin")?;
+    let agent = Fake::agent(Scenario::Ready).with_admin_key(&line).unwrap();
+    Some((Fake::serve(agent), keys))
+}
+
+fn key_arg(keys: &TempDir, name: &str) -> String {
+    keys.path().join(name).display().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_admin_unlock_signs_with_a_key_file_and_is_audited() {
+    let Some((fake, keys)) = admin_fake() else {
+        return;
+    };
+    let key = key_arg(&keys, "admin");
+    let unlock = fake.groupn(&["admin", "--key", &key, "unlock"]);
+    assert!(unlock.status.success(), "{}", stderr(&unlock));
+    assert!(stdout(&unlock).contains("unlocked"), "{}", stdout(&unlock));
+
+    let audit = fake.groupn(&["admin", "audit"]);
+    assert!(audit.status.success(), "{}", stderr(&audit));
+    assert!(
+        stdout(&audit).contains(r#"{"action":"unlock"}"#),
+        "{}",
+        stdout(&audit)
+    );
+    assert!(stdout(&audit).contains("done"), "{}", stdout(&audit));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_admin_key_off_the_list_is_refused() {
+    let Some((fake, keys)) = admin_fake() else {
+        return;
+    };
+    make_key(keys.path(), "stranger").unwrap();
+    let key = key_arg(&keys, "stranger");
+    let unlock = fake.groupn(&["admin", "--key", &key, "unlock"]);
+    assert!(!unlock.status.success());
+    assert!(
+        stderr(&unlock).contains("refused: the key is not on the admin list"),
+        "{}",
+        stderr(&unlock)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_admin_bundle_is_written_once_into_the_folder() {
+    let Some((fake, keys)) = admin_fake() else {
+        return;
+    };
+    let key = key_arg(&keys, "admin");
+    let out = tempfile::tempdir().unwrap();
+    let folder = out.path().display().to_string();
+    let args = [
+        "admin",
+        "--key",
+        &key,
+        "bundle",
+        "laptop-07",
+        "--out",
+        &folder,
+    ];
+    let first = fake.groupn(&args);
+    assert!(first.status.success(), "{}", stderr(&first));
+    assert!(out.path().join("laptop-07.groupn").is_file());
+    let second = fake.groupn(&args);
+    assert!(
+        !second.status.success(),
+        "an existing bundle is never overwritten"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_admin_revoke_asks_first_and_needs_a_key() {
+    let Some((fake, keys)) = admin_fake() else {
+        return;
+    };
+    let key = key_arg(&keys, "admin");
+    let unanswered = fake.groupn(&["admin", "--key", &key, "peer", "revoke", "laptop-02"]);
+    assert!(!unanswered.status.success());
+    assert!(
+        stderr(&unanswered).contains("not signed"),
+        "{}",
+        stderr(&unanswered)
+    );
+
+    let yes = fake.groupn(&[
+        "admin",
+        "--key",
+        &key,
+        "--yes",
+        "peer",
+        "revoke",
+        "laptop-02",
+    ]);
+    assert!(yes.status.success(), "{}", stderr(&yes));
+    assert!(
+        stdout(&yes).contains("revoked laptop-02"),
+        "{}",
+        stdout(&yes)
+    );
+
+    let keyless = Command::new(env!("CARGO_BIN_EXE_groupn"))
+        .arg("--endpoint")
+        .arg(fake.0.path())
+        .args(["admin", "unlock"])
+        .env_remove("GROUPN_ADMIN_KEY")
+        .output()
+        .unwrap();
+    assert!(stderr(&keyless).contains("--key"), "{}", stderr(&keyless));
 }

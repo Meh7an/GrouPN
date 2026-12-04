@@ -80,7 +80,8 @@ service Agent {
   rpc CreateAdminChallenge(CreateAdminChallengeRequest) returns (CreateAdminChallengeResponse);
   // Sends the app's signature over a challenge; the server then runs the challenge's action.
   rpc RunAdminAction(RunAdminActionRequest) returns (RunAdminActionResponse);
-  // Returns the server's audit log, newest first.
+  // Returns the server's audit log, newest first. The server answers it only to a device that
+  // unlocked admin (the Unlock action) in the last 15 minutes.
   rpc GetAuditLog(GetAuditLogRequest) returns (GetAuditLogResponse);
 }
 
@@ -562,7 +563,7 @@ message AdminAction {
     string name = 1;
     OverlayHost host = 2;
   }
-  // Hands out a peer's bundle: a node bundle, or a phone's sing-box profile.
+  // Hands out a peer's bundle: a node bundle, or a phone's sing-box profiles.
   message ExportBundle {
     string name = 1;
   }
@@ -616,9 +617,13 @@ message AdminOutcome {
   message PeerReaddressed {
     AddressLease lease = 1;
   }
-  // The bundle file to save; its format comes with the enrollment decision.
+  // The files to save. A node gets one `.groupn` bundle; a phone gets its sing-box profiles,
+  // one per profile and exit.
   message BundleExported {
+    // The bundle when it is a single file (a node's); unset for a phone.
     ExportedFile file = 1;
+    // Every file, the node's bundle included.
+    repeated ExportedFile files = 2;
   }
   message PeerServicesSet {
     string name = 1;
@@ -1192,7 +1197,10 @@ message RunAdminActionResponse {
   }
 }
 
-message GetAuditLogRequest {}
+message GetAuditLogRequest {
+  // The most entries to return; 0 asks for the server's default.
+  uint32 limit = 1;
+}
 
 message GetAuditLogResponse {
   oneof result {
