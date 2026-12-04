@@ -18,10 +18,7 @@ impl Fake {
     fn start(scenario: Scenario) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let index = NEXT.fetch_add(1, Ordering::Relaxed);
-        let endpoint = Endpoint::named(&format!(
-            "groupn-cli-test-{}-{index}",
-            std::process::id()
-        ));
+        let endpoint = Endpoint::named(&format!("groupn-cli-test-{}-{index}", std::process::id()));
         let agent = FakeAgent::new(Options {
             scenario,
             connect_fails: false,
@@ -67,7 +64,11 @@ async fn test_info_and_status_of_a_ready_agent() {
     let fake = Fake::start(Scenario::Ready);
     let info = fake.groupn(&["info"]);
     assert!(info.status.success(), "{}", stderr(&info));
-    assert!(stdout(&info).contains("(fake), contract revision"), "{}", stdout(&info));
+    assert!(
+        stdout(&info).contains("(fake), contract revision"),
+        "{}",
+        stdout(&info)
+    );
 
     let status = fake.groupn(&["status"]);
     assert!(status.status.success(), "{}", stderr(&status));
