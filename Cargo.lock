@@ -42,6 +42,7 @@ name = "agent"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "backend",
  "contract",
  "http-body-util",
@@ -52,6 +53,7 @@ dependencies = [
  "router",
  "serde",
  "serde_json",
+ "server",
  "shared",
  "tempfile",
  "thiserror",

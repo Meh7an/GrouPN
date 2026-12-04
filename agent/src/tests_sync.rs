@@ -1,0 +1,482 @@
+//! The agent against a real companion (M3.4): the server's own routes and database on loopback,
+//! over a hub in memory, imported from gen.py's `base` golden case (fake keys). The companion
+//! sees each connection as coming from the overlay address the fake WireGuard is up on, so an
+//! address change is followed as on a real tunnel.
+
+use std::{
+    fs,
+    net::{Ipv4Addr, SocketAddr},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+
+use axum::serve::{Listener, ListenerExt};
+use contract::{AgentError, v1};
+use server::{
+    api::AppState,
+    db::{DbConnection, DbPool},
+    host::fake::FakeHost,
+};
+use shared::{
+    CdnPort, CdnSettings, DeviceKind, Exit, LocalService, Peer, PeerStatus, Presence, Profile,
+    Timestamp,
+    api::{ApiError, PeerList, ServiceList},
+    bundle::BundleFile,
+};
+use tempfile::TempDir;
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::watch,
+};
+use tonic::Request;
+use v1::agent_server::Agent as _;
+
+use crate::{
+    Agent, Parts, Settings,
+    companion::Companion,
+    fake::{FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel},
+    rpc::AgentService,
+    store::{Saved, Store},
+};
+
+/// phone-03's WireGuard public key in the golden case.
+const PHONE_KEY: &str = "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo=";
+
+/// How long a test waits for something the agent does in the background.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+fn golden(path: &str) -> String {
+    let case = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/golden/gen-py/base");
+    fs::read_to_string(case.join(path)).unwrap()
+}
+
+/// The hub with gen.py's `out/server/` files at their installed paths.
+fn installed_hub() -> FakeHost {
+    golden("MODES")
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(_, path)| path)
+        .filter(|path| path.starts_with("server/"))
+        .fold(FakeHost::default(), |hub, path| {
+            let installed = server::render::installed_path(path).unwrap();
+            hub.with_file(installed, &golden(path))
+        })
+}
+
+/// Accepts the agent's connections as if they came from its overlay address: the one the fake
+/// WireGuard is up on, or loopback (no peer) while it is down.
+struct Overlay {
+    listener: TcpListener,
+    tunnel: Arc<FakeTunnel>,
+}
+
+impl Listener for Overlay {
+    type Io = TcpStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (TcpStream, SocketAddr) {
+        loop {
+            if let Ok((stream, from)) = self.listener.accept().await {
+                let address = self
+                    .tunnel
+                    .profile()
+                    .map_or(Ipv4Addr::LOCALHOST, |profile| profile.peer.address());
+                return (stream, SocketAddr::from((address, from.port())));
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+}
+
+struct Lab {
+    service: AgentService,
+    tunnel: Arc<FakeTunnel>,
+    router: Arc<FakeRouter>,
+    pool: DbPool,
+    store: Store,
+    _server_dir: TempDir,
+    _agent_dir: TempDir,
+    _stop: watch::Sender<bool>,
+}
+
+/// A companion on the golden case, phone-03 online, and an agent holding desk-01's bundle.
+async fn lab(connect: Option<Profile>) -> Lab {
+    let server_dir = tempfile::tempdir().unwrap();
+    let db_path = server_dir.path().join("server.db");
+    let mut conn = server::db::open(&db_path).unwrap();
+    let hub = installed_hub();
+    let now = Timestamp::now();
+    server::import::import(
+        &mut conn,
+        &hub,
+        &golden("input.json"),
+        &golden("state.json"),
+        now,
+    )
+    .unwrap();
+    let profile = server::bundle::client_profile(&mut conn, &"desk-01".parse().unwrap()).unwrap();
+    let handshakes = format!("{PHONE_KEY}\t{}\n", now.unix_seconds());
+    let pool = server::db::open_pool(&db_path, 4).unwrap();
+    let state = AppState::new(
+        pool.clone(),
+        hub.with_handshakes(&handshakes),
+        Duration::from_millis(100),
+    );
+
+    let tunnel = Arc::new(FakeTunnel::default());
+    let router = Arc::new(FakeRouter::default());
+    let parts = Parts {
+        transport: Arc::new(FakeTransport::default()),
+        router: Arc::clone(&router),
+        tunnel: Arc::clone(&tunnel),
+        probe: Arc::new(FakeProbe::default()),
+        clock: FakeClock::default(),
+    };
+    let settings = Settings {
+        frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        ..Settings::default()
+    };
+    let (agent, handle) = Agent::new(parts, settings);
+    tokio::spawn(agent.run());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let overlay = Overlay {
+        listener,
+        tunnel: Arc::clone(&tunnel),
+    };
+    let app = server::api::router(state).into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move { axum::serve(overlay.tap_io(|_| {}), app).await });
+
+    let agent_dir = tempfile::tempdir().unwrap();
+    let store = Store::in_dir(agent_dir.path());
+    let (stop, stopping) = watch::channel(false);
+    let service = AgentService::restore(handle, store.clone(), stopping)
+        .await
+        .unwrap()
+        .with_companion(Companion::new(address));
+    let bundle = BundleFile::new(profile).to_json().unwrap().into_bytes();
+    let request = v1::ImportBundleRequest {
+        bundle,
+        start_profile: v1::Profile::from(connect.unwrap_or(Profile::Lan)).into(),
+        connect: connect.is_some(),
+    };
+    let response = service
+        .import_bundle(Request::new(request))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(
+        matches!(
+            response.result,
+            Some(v1::import_bundle_response::Result::Summary(_))
+        ),
+        "{response:?}"
+    );
+    Lab {
+        service,
+        tunnel,
+        router,
+        pool,
+        store,
+        _server_dir: server_dir,
+        _agent_dir: agent_dir,
+        _stop: stop,
+    }
+}
+
+fn refusal(error: v1::Error) -> contract::Error {
+    contract::Error::try_from(error).unwrap()
+}
+
+impl Lab {
+    async fn peers(&self) -> Result<PeerList, contract::Error> {
+        let response = self
+            .service
+            .list_peers(Request::new(v1::ListPeersRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        match response.result.unwrap() {
+            v1::list_peers_response::Result::Peers(peers) => Ok(peers.try_into().unwrap()),
+            v1::list_peers_response::Result::Error(error) => Err(refusal(error)),
+        }
+    }
+
+    async fn services(&self) -> Result<ServiceList, contract::Error> {
+        let response = self
+            .service
+            .list_services(Request::new(v1::ListServicesRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        match response.result.unwrap() {
+            v1::list_services_response::Result::Services(list) => Ok(list.try_into().unwrap()),
+            v1::list_services_response::Result::Error(error) => Err(refusal(error)),
+        }
+    }
+
+    async fn free(&self) -> Result<Vec<u8>, contract::Error> {
+        let response = self
+            .service
+            .list_free_addresses(Request::new(v1::ListFreeAddressesRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        match response.result.unwrap() {
+            v1::list_free_addresses_response::Result::Free(free) => Ok(free
+                .hosts
+                .iter()
+                .map(|host| u8::try_from(host.number).unwrap())
+                .collect()),
+            v1::list_free_addresses_response::Result::Error(error) => Err(refusal(error)),
+        }
+    }
+
+    async fn request_address(&self, host: u32) -> Result<v1::AddressLease, contract::Error> {
+        let response = self
+            .service
+            .request_address(Request::new(v1::RequestAddressRequest { host }))
+            .await
+            .unwrap()
+            .into_inner();
+        match response.result.unwrap() {
+            v1::request_address_response::Result::Lease(lease) => Ok(lease),
+            v1::request_address_response::Result::Error(error) => Err(refusal(error)),
+        }
+    }
+
+    async fn set_local(&self, services: &[(&str, bool)]) -> Result<(), contract::Error> {
+        let services = services
+            .iter()
+            .map(|(text, announced)| {
+                let (key, name) = text.split_once('=').unwrap();
+                let (_, port) = key.split_once('/').unwrap();
+                v1::LocalService {
+                    service: Some(v1::ServiceSpec {
+                        name: name.to_owned(),
+                        transport: v1::Transport::Tcp.into(),
+                        port: port.parse().unwrap(),
+                    }),
+                    announced: *announced,
+                }
+            })
+            .collect();
+        let response = self
+            .service
+            .set_local_services(Request::new(v1::SetLocalServicesRequest { services }))
+            .await
+            .unwrap()
+            .into_inner();
+        match response.result.unwrap() {
+            v1::set_local_services_response::Result::Services(_) => Ok(()),
+            v1::set_local_services_response::Result::Error(error) => Err(refusal(error)),
+        }
+    }
+
+    async fn set_exit(&self, exit: Exit) {
+        let request = v1::SetExitRequest {
+            exit: v1::Exit::from(exit).into(),
+        };
+        let response = self
+            .service
+            .set_exit(Request::new(request))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(
+            matches!(
+                response.result,
+                Some(v1::set_exit_response::Result::Done(_))
+            ),
+            "{response:?}"
+        );
+    }
+
+    /// The names of the services the server lists for desk-01.
+    async fn announced_by_desk(&self) -> Vec<String> {
+        self.services()
+            .await
+            .unwrap()
+            .services
+            .into_iter()
+            .filter(|entry| entry.peer.as_str() == "desk-01")
+            .map(|entry| entry.service.name.as_str().to_owned())
+            .collect()
+    }
+
+    fn saved(&self) -> Saved {
+        self.store.load().unwrap()
+    }
+
+    fn status(&self) -> shared::AgentStatus {
+        self.service.status().borrow().clone()
+    }
+
+    /// Changes the server's state behind the agent's back, on a hub of its own.
+    fn on_server<T>(&self, change: impl FnOnce(&mut DbConnection, &FakeHost) -> T) -> T {
+        let mut conn = self.pool.get().unwrap();
+        change(&mut conn, &installed_hub())
+    }
+}
+
+fn presence_of<'a>(peers: &'a [PeerStatus], name: &str) -> &'a PeerStatus {
+    peers
+        .iter()
+        .find(|status| status.peer.name().as_str() == name)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn test_peers_lists_every_peer_with_live_presence_phones_included() {
+    let lab = lab(Some(Profile::Lan)).await;
+    let peers = lab.peers().await.unwrap().peers;
+    let names: Vec<&str> = peers
+        .iter()
+        .map(|status| status.peer.name().as_str())
+        .collect();
+    assert_eq!(names, ["desk-01", "laptop-02", "phone-03", "tablet-04"]);
+    let phone = presence_of(&peers, "phone-03");
+    assert_eq!(phone.peer.kind(), DeviceKind::App);
+    assert!(matches!(phone.presence, Presence::Online { .. }));
+    assert!(matches!(
+        presence_of(&peers, "tablet-04").presence,
+        Presence::Offline { last_seen: None }
+    ));
+}
+
+#[tokio::test]
+async fn test_internet_mode_reports_the_lan_features_unavailable() {
+    let lab = lab(Some(Profile::Internet)).await;
+    let unavailable = contract::Error::Agent(AgentError::LanUnavailable {
+        profile: Profile::Internet,
+    });
+    assert_eq!(lab.peers().await.unwrap_err(), unavailable);
+    assert_eq!(lab.services().await.unwrap_err(), unavailable);
+    assert_eq!(lab.free().await.unwrap_err(), unavailable);
+    assert_eq!(lab.request_address(20).await.unwrap_err(), unavailable);
+    assert_eq!(lab.status().routes.lan, None);
+}
+
+#[tokio::test]
+async fn test_address_change_needs_the_agents_own_tunnel() {
+    let lab = lab(None).await;
+    assert_eq!(
+        lab.request_address(20).await.unwrap_err(),
+        contract::Error::Agent(AgentError::NotConnected)
+    );
+    assert_eq!(lab.saved().profile.unwrap().peer.host().get(), 11);
+}
+
+#[tokio::test]
+async fn test_address_change_moves_the_tunnel_and_is_confirmed_from_the_new_address() {
+    let lab = lab(Some(Profile::Lan)).await;
+    assert!(lab.free().await.unwrap().contains(&20));
+    let lease = lab.request_address(20).await.unwrap();
+    assert_eq!(lease.peer, "desk-01");
+    assert_eq!(lease.host.unwrap().number, 20);
+    let up = lab.tunnel.profile().unwrap();
+    assert_eq!(up.peer.address(), Ipv4Addr::new(10, 66, 0, 20));
+    assert_eq!(lab.saved().profile.unwrap().peer.host().get(), 20);
+    assert_eq!(lab.status().address, Some(Ipv4Addr::new(10, 66, 0, 20)));
+    let peers = lab.peers().await.unwrap().peers;
+    assert_eq!(presence_of(&peers, "desk-01").peer.host().get(), 20);
+    assert!(!lab.free().await.unwrap().contains(&20));
+}
+
+#[tokio::test]
+async fn test_local_services_are_announced_hidden_and_announced_again() {
+    let lab = lab(Some(Profile::Lan)).await;
+    lab.set_local(&[("tcp/445=Files", true), ("tcp/8080=Web", false)])
+        .await
+        .unwrap();
+    assert_eq!(lab.announced_by_desk().await, ["Files"]);
+    assert_eq!(lab.saved().services.len(), 2);
+
+    lab.set_local(&[("tcp/445=Files", false), ("tcp/8080=Web", false)])
+        .await
+        .unwrap();
+    assert!(lab.announced_by_desk().await.is_empty());
+
+    lab.set_local(&[("tcp/445=Files", true)]).await.unwrap();
+    lab.on_server(|conn, _| {
+        server::actions::replace_services(
+            conn,
+            &"desk-01".parse().unwrap(),
+            vec![],
+            Timestamp::now(),
+        )
+    })
+    .unwrap();
+    assert!(lab.announced_by_desk().await.is_empty());
+    lab.service.sync_round().await.unwrap();
+    assert_eq!(lab.announced_by_desk().await, ["Files"]);
+
+    let twice = lab
+        .set_local(&[("tcp/445=Files", true), ("tcp/445=Again", false)])
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(twice, contract::Error::Server(ApiError::Invalid { .. })),
+        "{twice:?}"
+    );
+    let saved: Vec<LocalService> = lab.saved().services;
+    assert_eq!(saved.len(), 1);
+}
+
+#[tokio::test]
+async fn test_sync_follows_a_new_subnet_and_the_cdn_coming_and_going() {
+    let lab = lab(Some(Profile::Lan)).await;
+    lab.router.resolve_to(Some(Ipv4Addr::new(104, 16, 7, 7)));
+    let ups = lab.tunnel.ups();
+    lab.on_server(|conn, hub| {
+        let nas = Peer::new(
+            "nas-05".parse().unwrap(),
+            DeviceKind::Node,
+            20.try_into().unwrap(),
+            vec!["192.168.60.0/24".parse().unwrap()],
+        )
+        .unwrap();
+        server::peers::add_peer(conn, hub, nas, Timestamp::now()).unwrap();
+        let cdn = CdnSettings {
+            domain: "cdn.example.com".parse().unwrap(),
+            origin_port: CdnPort::new(8443).unwrap(),
+            edge: None,
+        };
+        server::settings::set_cdn(conn, hub, Some(cdn)).unwrap();
+    });
+    lab.service.sync_round().await.unwrap();
+
+    let up = lab.tunnel.profile().unwrap();
+    let routes: Vec<String> = up.lan_routes.iter().map(ToString::to_string).collect();
+    assert!(routes.contains(&"192.168.60.0/24".to_owned()), "{routes:?}");
+    assert!(lab.tunnel.ups() > ups);
+    assert_eq!(lab.status().exits, [Exit::Reality, Exit::Cdn]);
+    assert!(lab.saved().profile.unwrap().cdn.is_some());
+
+    lab.set_exit(Exit::Cdn).await;
+    assert_eq!(lab.saved().selection.unwrap().exit, Exit::Cdn);
+    lab.on_server(|conn, hub| server::settings::set_cdn(conn, hub, None).unwrap());
+    lab.service.sync_round().await.unwrap();
+    assert_eq!(lab.status().exits, [Exit::Reality]);
+    assert_eq!(lab.status().selection.unwrap().exit, Exit::Reality);
+    assert_eq!(lab.saved().selection.unwrap().exit, Exit::Reality);
+}
+
+#[tokio::test]
+async fn test_spawned_sync_announces_once_the_agent_reaches_the_overlay() {
+    let lab = lab(None).await;
+    let _sync = lab.service.spawn_sync();
+    lab.set_local(&[("tcp/445=Files", true)]).await.unwrap();
+    let connect = v1::ConnectRequest { selection: None };
+    lab.service.connect(Request::new(connect)).await.unwrap();
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    while lab.announced_by_desk().await.is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "never announced");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}

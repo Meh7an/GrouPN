@@ -3,7 +3,7 @@
 //! The server knows the caller by its own overlay source address (decision 5), so no request
 //! names the caller. Readers ignore unknown fields, so either side can gain fields first.
 
-use std::{fmt, net::SocketAddrV4, str::FromStr};
+use std::{collections::HashSet, fmt, net::SocketAddrV4, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +68,30 @@ pub struct ServiceList {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetServices {
     pub services: Vec<ServiceSpec>,
+}
+
+/// The most services one peer may announce.
+pub const MAX_SERVICES: usize = 64;
+
+/// Refuses more than [`MAX_SERVICES`] services, or one protocol and port listed twice.
+///
+/// # Errors
+/// [`ApiError::Invalid`], as the companion answers a list it refuses.
+pub fn check_services(services: &[ServiceSpec]) -> Result<(), ApiError> {
+    if services.len() > MAX_SERVICES {
+        return Err(ApiError::Invalid {
+            message: format!("at most {MAX_SERVICES} services can be announced"),
+        });
+    }
+    let mut seen = HashSet::new();
+    for spec in services {
+        if !seen.insert((spec.protocol, spec.port)) {
+            return Err(ApiError::Invalid {
+                message: format!("port {} is listed twice for one protocol", spec.port),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// The host numbers still free in the pool.

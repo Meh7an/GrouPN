@@ -93,6 +93,10 @@ enum Command {
         selection: Selection,
         reply: Reply,
     },
+    Update {
+        profile: Box<ClientProfile>,
+        reply: Reply,
+    },
 }
 
 /// Talks to a running [`Agent`]: requests, the status stream, and the signal channel the
@@ -154,6 +158,21 @@ impl AgentHandle {
     pub async fn select(&self, selection: Selection) -> Result<(), Error> {
         self.call(|reply| Command::Select { selection, reply })
             .await
+    }
+
+    /// Replaces the profile with a newer one of the same device, keeping the tunnel up: the
+    /// transport reconnects only when the exit in use changed, and WireGuard goes down and up
+    /// only when its own settings did (routes, phones, address). A selected exit the profile no
+    /// longer has falls back to REALITY.
+    ///
+    /// # Errors
+    /// [`Error::NoProfile`] before an import, or [`Error::Backend`].
+    pub async fn update(&self, profile: ClientProfile) -> Result<(), Error> {
+        self.call(|reply| Command::Update {
+            profile: Box::new(profile),
+            reply,
+        })
+        .await
     }
 
     /// Returns the status stream.
@@ -370,6 +389,7 @@ where
             Command::Connect { selection, reply } => (self.connect(selection).await, reply),
             Command::Disconnect { reply } => (self.disconnect().await, reply),
             Command::Select { selection, reply } => (self.select(selection).await, reply),
+            Command::Update { profile, reply } => (self.update(*profile).await, reply),
         };
         self.health_pass().await;
         let _ = reply.send(result);
@@ -445,6 +465,50 @@ where
         }
         if !selection.profile.uses_overlay() {
             self.overlay_down().await;
+        }
+        self.bring_up(selection).await?;
+        self.settle(selection);
+        Ok(())
+    }
+
+    async fn update(&mut self, profile: ClientProfile) -> Result<(), Error> {
+        let old = self.state.profile.take().ok_or(Error::NoProfile)?;
+        let config = TransportConfig::new(&profile);
+        let held = self.state.exit.target;
+        let exit_changed = held.is_some_and(|exit| {
+            self.state
+                .transport_config
+                .as_ref()
+                .is_none_or(|old| !same_exit(old, &config, exit))
+        });
+        let tunnel_changed = !same_tunnel(&old, &profile);
+        let selection = self
+            .state
+            .selection
+            .map(|selection| available(&profile, selection));
+        self.state.transport_config = Some(config);
+        self.state.profile = Some(profile);
+        self.state.selection = selection;
+        let Some(selection) = selection else {
+            return Ok(());
+        };
+        let Some(current) = self.state.connection.selection() else {
+            if exit_changed {
+                self.state.edge = None;
+                self.connect_exit(selection.exit).await;
+            }
+            return self.sync_off().await;
+        };
+        if exit_changed || current.exit != selection.exit {
+            self.reconnecting(selection, Cause::Exit);
+            self.state.edge = None;
+            self.connect_exit(selection.exit).await;
+        }
+        if tunnel_changed && self.state.wireguard_up {
+            if let Err(error) = self.parts.tunnel.down().await {
+                warn!(%error, "taking WireGuard down for the new profile failed");
+            }
+            self.state.wireguard_up = false;
         }
         self.bring_up(selection).await?;
         self.settle(selection);
@@ -949,6 +1013,38 @@ fn check_exit(profile: &ClientProfile, exit: Exit) -> Result<(), Error> {
     } else {
         Err(Error::ExitUnavailable { exit })
     }
+}
+
+/// `selection`, with REALITY in place of an exit `profile` no longer has.
+fn available(profile: &ClientProfile, selection: Selection) -> Selection {
+    if profile.exits().contains(&selection.exit) {
+        selection
+    } else {
+        warn!(exit = ?selection.exit, "the server no longer offers this exit; using REALITY");
+        Selection {
+            exit: Exit::Reality,
+            ..selection
+        }
+    }
+}
+
+/// Whether `exit` is dialed the same way in both configs.
+fn same_exit(old: &TransportConfig, new: &TransportConfig, exit: Exit) -> bool {
+    match exit {
+        Exit::Reality => old.reality == new.reality,
+        Exit::Cdn => old.cdn == new.cdn,
+    }
+}
+
+/// Whether WireGuard would come up the same for both profiles.
+fn same_tunnel(old: &ClientProfile, new: &ClientProfile) -> bool {
+    old.peer == new.peer
+        && old.wg_private_key == new.wg_private_key
+        && old.server.wg_public_key == new.server.wg_public_key
+        && old.lan_routes == new.lan_routes
+        && old.app_hosts == new.app_hosts
+        && old.node_mtu == new.node_mtu
+        && old.app_mtu == new.app_mtu
 }
 
 fn mode(profile: Profile) -> Mode {

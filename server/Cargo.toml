@@ -21,6 +21,10 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "s
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 
+[features]
+# The recording fake hub (`host::fake`), for other crates' tests against a real companion.
+test-support = []
+
 [dev-dependencies]
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }

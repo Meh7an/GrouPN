@@ -24,8 +24,7 @@ pub const APPLY_DELAY: Duration = Duration::from_secs(2);
 /// How often every TCP service is probed.
 pub const PROBE_INTERVAL: Duration = Duration::from_secs(60);
 
-/// The most services one peer may announce.
-pub const MAX_SERVICES: usize = 64;
+pub use shared::api::MAX_SERVICES;
 
 /// What every request shares: the database, the hub, and the lock that keeps changes in order.
 #[derive(Debug)]

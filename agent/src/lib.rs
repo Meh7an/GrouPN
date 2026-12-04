@@ -31,10 +31,13 @@ mod routing;
 mod rpc;
 mod serve;
 pub mod store;
+pub mod sync;
 #[cfg(test)]
 mod tests_admin;
 #[cfg(test)]
 mod tests_ipc;
+#[cfg(test)]
+mod tests_sync;
 #[cfg(windows)]
 mod windows;
 

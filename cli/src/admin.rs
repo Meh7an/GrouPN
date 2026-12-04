@@ -7,7 +7,6 @@
 use std::{
     fs::OpenOptions,
     io::{self, BufRead, Write},
-    num::NonZeroU16,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -16,12 +15,15 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use contract::v1;
 use shared::{
-    AddressLease, AdminAction, CdnPort, CdnSettings, DeviceKind, HostNumber, Peer, Protocol,
-    ServiceSpec, Timestamp,
+    AddressLease, AdminAction, CdnPort, CdnSettings, DeviceKind, HostNumber, Peer, Timestamp,
     api::{ADMIN_SIGNATURE_NAMESPACE, AdminChallenge, AuditLog, CDN_OFF_STEP, CDN_ON_STEP},
 };
 
-use crate::{Client, refused, show};
+use crate::{
+    Client,
+    overlay::{free_hosts, parse_service},
+    refused, show,
+};
 
 /// The environment variable that names the admin key when `--key` is not given.
 const KEY_VARIABLE: &str = "GROUPN_ADMIN_KEY";
@@ -75,9 +77,9 @@ enum PeerCommand {
         name: String,
         #[arg(long, value_enum)]
         kind: KindArg,
-        /// Its host number, 2 to 254, as in 10.66.0.N.
+        /// Its host number, 2 to 254, as in 10.66.0.N; the first free one when left out.
         #[arg(long)]
-        host: u8,
+        host: Option<u8>,
         /// A subnet the node publishes; repeat for more.
         #[arg(long = "subnet")]
         subnets: Vec<String>,
@@ -123,7 +125,7 @@ pub async fn run(client: &mut Client, args: AdminArgs) -> Result<()> {
     let (action, out) = match command {
         AdminCommand::Audit { limit } => return audit(client, limit).await,
         AdminCommand::Unlock => (AdminAction::Unlock, None),
-        AdminCommand::Peer(command) => (peer_action(command)?, None),
+        AdminCommand::Peer(command) => (peer_action(client, command).await?, None),
         AdminCommand::Bundle { name, out } => (
             AdminAction::ExportBundle {
                 name: name.parse()?,
@@ -158,7 +160,7 @@ pub async fn run(client: &mut Client, args: AdminArgs) -> Result<()> {
     report(&action, outcome, out.as_deref())
 }
 
-fn peer_action(command: PeerCommand) -> Result<AdminAction> {
+async fn peer_action(client: &mut Client, command: PeerCommand) -> Result<AdminAction> {
     Ok(match command {
         PeerCommand::Add {
             name,
@@ -174,8 +176,15 @@ fn peer_action(command: PeerCommand) -> Result<AdminAction> {
                 .iter()
                 .map(|subnet| subnet.parse())
                 .collect::<Result<_, _>>()?;
+            let host = match host {
+                Some(host) => HostNumber::new(host)?,
+                None => *free_hosts(client)
+                    .await?
+                    .first()
+                    .context("the server has no free address left")?,
+            };
             AdminAction::AddPeer {
-                peer: Peer::new(name.parse()?, kind, HostNumber::new(host)?, subnets)?,
+                peer: Peer::new(name.parse()?, kind, host, subnets)?,
             }
         }
         PeerCommand::Revoke { name } => AdminAction::RevokePeer {
@@ -200,27 +209,6 @@ fn cdn_action(command: CdnCommand) -> Result<AdminAction> {
     Ok(AdminAction::SetCdn { cdn })
 }
 
-/// Reads a service as `tcp/22=SSH`.
-fn parse_service(text: &str) -> Result<ServiceSpec> {
-    let parse = || -> Option<(Protocol, NonZeroU16, &str)> {
-        let (protocol, rest) = text.split_once('/')?;
-        let (port, name) = rest.split_once('=')?;
-        let protocol = match protocol {
-            "tcp" => Protocol::Tcp,
-            "udp" => Protocol::Udp,
-            _ => return None,
-        };
-        Some((protocol, port.parse().ok()?, name))
-    };
-    let (protocol, port, name) =
-        parse().with_context(|| format!("{text}: write a service as tcp/22=SSH"))?;
-    Ok(ServiceSpec {
-        name: name.parse()?,
-        protocol,
-        port,
-    })
-}
-
 /// Changes that cut a device off or reach every device ask first, as the design's
 /// destructive confirmation does.
 fn needs_confirmation(action: &AdminAction) -> bool {
@@ -234,10 +222,14 @@ fn needs_confirmation(action: &AdminAction) -> bool {
 }
 
 fn confirm(action: &AdminAction) -> Result<bool> {
-    eprint!(
-        "{}\nSign this change? [y/N] ",
-        serde_json::to_string(action)?
-    );
+    eprintln!("{}", serde_json::to_string(action)?);
+    if matches!(action, AdminAction::SetRealitySni { .. }) {
+        eprintln!(
+            "Nodes on REALITY lose the server until they read the new SNI: over the CDN \
+             exit, or from a new bundle. Phones need new profiles."
+        );
+    }
+    eprint!("Sign this change? [y/N] ");
     io::stderr().flush()?;
     let mut answer = String::new();
     io::stdin().lock().read_line(&mut answer)?;
@@ -392,17 +384,6 @@ async fn audit(client: &mut Client, limit: Option<u32>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_parse_service_reads_protocol_port_and_name() {
-        let spec = parse_service("udp/51820=Game server").unwrap();
-        assert_eq!(spec.protocol, Protocol::Udp);
-        assert_eq!(spec.port.get(), 51820);
-        assert_eq!(spec.name.as_str(), "Game server");
-        for bad in ["tcp22=SSH", "sctp/22=SSH", "tcp/0=SSH", "tcp/22"] {
-            assert!(parse_service(bad).is_err(), "{bad}");
-        }
-    }
 
     #[test]
     fn test_write_new_refuses_a_folder_in_the_name_and_an_existing_file() {

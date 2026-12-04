@@ -192,11 +192,17 @@ pub struct FakeTunnel {
     ups: AtomicU32,
     downs: AtomicU32,
     stats: Mutex<WireGuardStats>,
+    profile: Mutex<Option<ClientProfile>>,
 }
 
 impl FakeTunnel {
     pub fn ups(&self) -> u32 {
         self.ups.load(Ordering::Relaxed)
+    }
+
+    /// The profile WireGuard is up for; `None` while it is down.
+    pub fn profile(&self) -> Option<ClientProfile> {
+        lock(&self.profile).clone()
     }
 
     pub fn downs(&self) -> u32 {
@@ -209,15 +215,17 @@ impl FakeTunnel {
 }
 
 impl TunnelBackend for Arc<FakeTunnel> {
-    async fn up(&self, _profile: &ClientProfile) -> Result<(), BackendError> {
+    async fn up(&self, profile: &ClientProfile) -> Result<(), BackendError> {
         self.ups.fetch_add(1, Ordering::Relaxed);
         lock(&self.stats).up = true;
+        *lock(&self.profile) = Some(profile.clone());
         Ok(())
     }
 
     async fn down(&self) -> Result<(), BackendError> {
         self.downs.fetch_add(1, Ordering::Relaxed);
         lock(&self.stats).up = false;
+        *lock(&self.profile) = None;
         Ok(())
     }
 

@@ -1,5 +1,6 @@
 //! What the agent remembers across restarts and reboots (M3.1): the imported profile, the
-//! selection, the rules, and whether the user left it connected. One JSON file, readable by
+//! selection, the rules, whether the user left it connected, and the device's own services
+//! (M3.4). One JSON file, readable by
 //! root or SYSTEM only (the folder is locked down at start), replaced whole on every change.
 
 use std::{
@@ -9,7 +10,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use shared::{ClientProfile, RuleLists, Selection};
+use shared::{ClientProfile, LocalService, RuleLists, Selection};
 use tracing::error;
 
 /// The `format` of the file this build writes; a file of another format is set aside.
@@ -29,6 +30,9 @@ pub struct Saved {
     pub rules: RuleLists,
     /// Whether the user's last word was Connect, so a restart connects again.
     pub connected: bool,
+    /// This device's services, announced or hidden; absent in files written before M3.4.
+    #[serde(default)]
+    pub services: Vec<LocalService>,
 }
 
 impl Default for Saved {
@@ -39,6 +43,7 @@ impl Default for Saved {
             selection: None,
             rules: RuleLists::new(),
             connected: false,
+            services: Vec::new(),
         }
     }
 }

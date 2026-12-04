@@ -3,33 +3,45 @@
 //!
 //! Requests that change the agent wait for its answer, so refusals come back typed, and every
 //! accepted change is saved ([`Store`]) before the answer goes out. Admin calls are relayed to
-//! the server companion, which checks every signature (M3.3). Peers, services and addresses
-//! answer UNIMPLEMENTED until M3.4; rules files wait for their format (M5.5).
+//! the server companion, which checks every signature (M3.3); so are peers, services and
+//! address changes, and the [`sync`] task keeps the profile current (M3.4). Rules files wait
+//! for their format (M5.5).
 
-use std::{io, sync::Arc};
+use std::{io, sync::Arc, time::Duration};
 
 use contract::{
     AgentError, BundleSummary, CONTRACT_REVISION, MappingError, admin_outcome_to_proto, v1,
 };
 use shared::{
-    AdminOutcome, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit, Profile,
-    RoutingRule, RuleError, RuleListKind, RuleLists, Selection, ValidationError,
-    api::{AdminChallengeRequest, SignedAdminAction},
+    AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
+    LocalService, Peer, PeerStatus, Profile, RoutingRule, RuleError, RuleListKind, RuleLists,
+    Selection, ServiceSpec, ValidationError,
+    api::{
+        AddressChangeRequest, AdminChallengeRequest, Exits, ServiceList, SetServices,
+        SignedAdminAction, check_services,
+    },
     bundle::{BUNDLE_EXTENSION, BundleFile},
 };
-use tokio::sync::{Mutex, MutexGuard, mpsc, watch};
+use tokio::sync::{Mutex, MutexGuard, Notify, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 use tracing::{error, info, warn};
 
 use crate::{
-    AgentHandle, Error,
+    AgentHandle, Error, Scoped,
     companion::{Companion, CompanionError},
     store::{Saved, Store},
+    sync,
 };
 
 /// How many status messages wait for a slow watcher before the stream waits for it.
 const STATUS_BUFFER: usize = 16;
+
+/// How often a moved device calls from its new address to confirm the hub followed; the hub
+/// moves about 2 s after its answer.
+const CONFIRM_EVERY: Duration = Duration::from_secs(2);
+/// How many confirming calls a move makes before it gives up on them.
+const CONFIRM_TRIES: u32 = 15;
 
 /// Why a call did not succeed: refused under the contract, or a fault below it.
 #[derive(Debug)]
@@ -123,6 +135,8 @@ struct Inner {
     saved: Mutex<Saved>,
     /// Turns true when the server stops, ending the status streams so it can finish.
     stopping: watch::Receiver<bool>,
+    /// Runs the next sync round now: after a services change or an address change.
+    wake: Notify,
 }
 
 impl AgentService {
@@ -168,6 +182,7 @@ impl AgentService {
                 store,
                 saved: Mutex::new(saved),
                 stopping,
+                wake: Notify::new(),
             }),
             companion: Companion::default(),
         })
@@ -178,6 +193,101 @@ impl AgentService {
     pub fn with_companion(mut self, companion: Companion) -> Self {
         self.companion = companion;
         self
+    }
+
+    /// Starts keeping this device current with the companion ([`sync`]); it stops when the
+    /// returned task is dropped.
+    #[must_use]
+    pub fn spawn_sync(&self) -> Scoped {
+        Scoped::spawn(sync::run(self.clone()))
+    }
+
+    pub(crate) fn status(&self) -> watch::Receiver<AgentStatus> {
+        self.handle().status()
+    }
+
+    /// Completes when a change asks for a sync round now.
+    pub(crate) async fn woken(&self) {
+        self.inner.wake.notified().await;
+    }
+
+    /// One sync round: the exits, the peers and the services read; the profile follows them,
+    /// and this device's services are announced again when the server's copy differs.
+    pub(crate) async fn sync_round(&self) -> Result<(), CompanionError> {
+        let exits = self.companion.exits().await?;
+        let peers = self.companion.peers().await?;
+        let services = self.companion.services().await?;
+        self.refresh(Some(&exits), Some(&peers.peers)).await;
+        self.announce(Some(&services)).await
+    }
+
+    /// Hands the agent the profile with the server's exits and routes, and saves it, when they
+    /// changed anything.
+    async fn refresh(&self, exits: Option<&Exits>, peers: Option<&[PeerStatus]>) {
+        let mut saved = self.saved().await;
+        let Some(profile) = saved.profile.clone() else {
+            return;
+        };
+        let refreshed = sync::refreshed(&profile, exits, peers);
+        if refreshed == profile {
+            return;
+        }
+        match self.handle().update(refreshed.clone()).await {
+            Ok(()) => {
+                info!("the profile follows the server's exits and peers");
+                saved.profile = Some(refreshed);
+                saved.selection = self.current_selection().or(saved.selection);
+                self.save(&saved);
+            }
+            Err(error) => warn!(%error, "the profile from the server was refused"),
+        }
+    }
+
+    /// Announces this device's services unless `server` already lists exactly them.
+    async fn announce(&self, server: Option<&ServiceList>) -> Result<(), CompanionError> {
+        let saved = self.saved().await;
+        let Some(me) = saved
+            .profile
+            .as_ref()
+            .map(|profile| profile.peer.name().clone())
+        else {
+            return Ok(());
+        };
+        let wanted = sync::announced(&saved.services);
+        if server.is_some_and(|server| sync::listed(&wanted, server, &me)) {
+            return Ok(());
+        }
+        let count = wanted.len();
+        self.companion
+            .set_services(&SetServices { services: wanted })
+            .await?;
+        info!(count, "announced this device's services");
+        Ok(())
+    }
+
+    /// Refuses a change to this device's own address unless the agent is connected through its
+    /// own tunnel: a legacy tunnel would lose the hub once it moves.
+    fn check_own_tunnel(&self) -> Result<(), Fault> {
+        let connection = self.handle().status().borrow().connection;
+        if sync::on_overlay(connection) {
+            return Ok(());
+        }
+        Err(match connection {
+            state
+                if state
+                    .selection()
+                    .is_some_and(|s| s.profile == Profile::Internet) =>
+            {
+                AgentError::LanUnavailable {
+                    profile: Profile::Internet,
+                }
+            }
+            ConnectionState::Connecting { .. } | ConnectionState::Reconnecting { .. } => {
+                AgentError::Busy
+            }
+            _ => AgentError::NotConnected,
+        }
+        .into())
     }
 
     /// Refuses a call to the companion while connected in `internet`, which has no WireGuard
@@ -229,6 +339,104 @@ impl AgentService {
         self.check_overlay()?;
         let limit = (request.limit > 0).then_some(request.limit);
         Ok(self.companion.audit_log(limit).await?.into())
+    }
+
+    async fn list_peers_now(&self) -> Result<v1::PeerList, Fault> {
+        self.check_overlay()?;
+        let peers = self.companion.peers().await?;
+        self.refresh(None, Some(&peers.peers)).await;
+        Ok(peers.into())
+    }
+
+    async fn list_services_now(&self) -> Result<v1::ServiceList, Fault> {
+        self.check_overlay()?;
+        Ok(self.companion.services().await?.into())
+    }
+
+    async fn free_addresses_now(&self) -> Result<v1::FreeAddresses, Fault> {
+        self.check_overlay()?;
+        Ok(self.companion.free_addresses().await?.into())
+    }
+
+    /// Moves this device: the server's lease, the profile saved with the new address, WireGuard
+    /// up on it, then a call from it to confirm the hub followed. The lease is committed on the
+    /// server, so it stands even when the confirmation fails; the sync keeps trying.
+    async fn request_address_now(
+        &self,
+        request: v1::RequestAddressRequest,
+    ) -> Result<v1::AddressLease, Fault> {
+        let request = AddressChangeRequest::try_from(request)?;
+        self.check_own_tunnel()?;
+        let mut saved = self.saved().await;
+        let profile = saved.profile.clone().ok_or(AgentError::NoProfile)?;
+        let lease = self.companion.request_address(&request).await?;
+        if lease.host == profile.peer.host() {
+            return Ok(lease.into());
+        }
+        let peer = &profile.peer;
+        let moved = Peer::new(
+            peer.name().clone(),
+            peer.kind(),
+            lease.host,
+            peer.subnets().to_vec(),
+        )?;
+        let moved = ClientProfile {
+            peer: moved,
+            ..profile
+        };
+        self.handle().update(moved.clone()).await?;
+        saved.profile = Some(moved);
+        self.save(&saved);
+        drop(saved);
+        info!(host = %lease.host, "moved to a new address");
+        if self.confirm_address().await {
+            info!("the server answers at the new address");
+        } else {
+            warn!("the server did not answer at the new address yet; the sync keeps trying");
+        }
+        self.inner.wake.notify_one();
+        Ok(lease.into())
+    }
+
+    /// Calls the companion from the new address until it answers or the tries run out.
+    async fn confirm_address(&self) -> bool {
+        for _ in 0..CONFIRM_TRIES {
+            tokio::time::sleep(CONFIRM_EVERY).await;
+            if self.companion.peers().await.is_ok() {
+                return true;
+            }
+        }
+        false
+    }
+
+    async fn local_services(&self) -> Vec<LocalService> {
+        self.saved().await.services.clone()
+    }
+
+    /// Checks and saves this device's services, then announces them when the server can be
+    /// reached; otherwise the next sync round does.
+    async fn set_local_services_now(
+        &self,
+        request: v1::SetLocalServicesRequest,
+    ) -> Result<v1::LocalServiceList, Fault> {
+        let services = request
+            .services
+            .into_iter()
+            .map(LocalService::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+        let specs: Vec<ServiceSpec> = services.iter().map(|local| local.service.clone()).collect();
+        check_services(&specs).map_err(|refusal| Fault::Refused(refusal.into()))?;
+        let mut saved = self.saved().await;
+        saved.services = services.clone();
+        self.save(&saved);
+        drop(saved);
+        if self.check_overlay().is_ok()
+            && let Err(error) = self.announce(None).await
+        {
+            warn!(%error, "the services are saved; the next sync announces them");
+        }
+        self.inner.wake.notify_one();
+        Ok(services.into())
     }
 
     fn handle(&self) -> &AgentHandle {
@@ -524,42 +732,73 @@ impl v1::agent_server::Agent for AgentService {
         &self,
         _request: Request<v1::ListPeersRequest>,
     ) -> Result<Response<v1::ListPeersResponse>, Status> {
-        Err(later("ListPeers", "M3.4"))
+        let result = self.list_peers_now().await;
+        reply!(ListPeersResponse, list_peers_response, Peers, result)
     }
 
     async fn list_services(
         &self,
         _request: Request<v1::ListServicesRequest>,
     ) -> Result<Response<v1::ListServicesResponse>, Status> {
-        Err(later("ListServices", "M3.4"))
+        let result = self.list_services_now().await;
+        reply!(
+            ListServicesResponse,
+            list_services_response,
+            Services,
+            result
+        )
     }
 
     async fn list_free_addresses(
         &self,
         _request: Request<v1::ListFreeAddressesRequest>,
     ) -> Result<Response<v1::ListFreeAddressesResponse>, Status> {
-        Err(later("ListFreeAddresses", "M3.4"))
+        let result = self.free_addresses_now().await;
+        reply!(
+            ListFreeAddressesResponse,
+            list_free_addresses_response,
+            Free,
+            result
+        )
     }
 
     async fn request_address(
         &self,
-        _request: Request<v1::RequestAddressRequest>,
+        request: Request<v1::RequestAddressRequest>,
     ) -> Result<Response<v1::RequestAddressResponse>, Status> {
-        Err(later("RequestAddress", "M3.4"))
+        let result = self.request_address_now(request.into_inner()).await;
+        reply!(
+            RequestAddressResponse,
+            request_address_response,
+            Lease,
+            result
+        )
     }
 
     async fn list_local_services(
         &self,
         _request: Request<v1::ListLocalServicesRequest>,
     ) -> Result<Response<v1::ListLocalServicesResponse>, Status> {
-        Err(later("ListLocalServices", "M3.4"))
+        let services = self.local_services().await;
+        reply!(
+            ListLocalServicesResponse,
+            list_local_services_response,
+            Services,
+            Ok::<_, Fault>(services.into())
+        )
     }
 
     async fn set_local_services(
         &self,
-        _request: Request<v1::SetLocalServicesRequest>,
+        request: Request<v1::SetLocalServicesRequest>,
     ) -> Result<Response<v1::SetLocalServicesResponse>, Status> {
-        Err(later("SetLocalServices", "M3.4"))
+        let result = self.set_local_services_now(request.into_inner()).await;
+        reply!(
+            SetLocalServicesResponse,
+            set_local_services_response,
+            Services,
+            result
+        )
     }
 
     async fn list_rules(

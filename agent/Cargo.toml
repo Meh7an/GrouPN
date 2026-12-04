@@ -30,6 +30,8 @@ transport = { version = "0.1.0", path = "../transport" }
 wgframe = { version = "0.1.0", path = "../wgframe" }
 
 [dev-dependencies]
+axum = "0.8.9"
+server = { path = "../server", features = ["test-support"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["test-util", "rt", "macros"] }
 

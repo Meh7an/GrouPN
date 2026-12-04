@@ -13,7 +13,7 @@ use super::{Host, HostError};
 
 /// One step the companion took on the fake hub, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Call {
+pub enum Call {
     Write(PathBuf),
     SyncConf(String),
     SetRoute(HostNumber, u16),
@@ -23,7 +23,7 @@ pub(crate) enum Call {
 
 /// A hub in memory: its files, the handshakes `wg` reports and the TCP ports that answer.
 #[derive(Debug, Default)]
-pub(crate) struct FakeHost {
+pub struct FakeHost {
     files: Mutex<BTreeMap<PathBuf, (Vec<u8>, FileMode)>>,
     calls: Mutex<Vec<Call>>,
     handshakes: Mutex<String>,
@@ -32,7 +32,7 @@ pub(crate) struct FakeHost {
 }
 
 impl FakeHost {
-    pub(crate) fn with_file(self, path: &str, contents: &str) -> Self {
+    pub fn with_file(self, path: &str, contents: &str) -> Self {
         self.files.lock().unwrap().insert(
             PathBuf::from(path),
             (contents.as_bytes().to_vec(), FileMode::Secret),
@@ -40,22 +40,22 @@ impl FakeHost {
         self
     }
 
-    pub(crate) fn with_handshakes(self, text: &str) -> Self {
+    pub fn with_handshakes(self, text: &str) -> Self {
         *self.handshakes.lock().unwrap() = text.to_owned();
         self
     }
 
-    pub(crate) fn with_reachable(mut self, address: SocketAddrV4) -> Self {
+    pub fn with_reachable(mut self, address: SocketAddrV4) -> Self {
         self.reachable.insert(address);
         self
     }
 
-    pub(crate) fn failing_syncconf(mut self) -> Self {
+    pub fn failing_syncconf(mut self) -> Self {
         self.fail_syncconf = true;
         self
     }
 
-    pub(crate) fn file(&self, path: &str) -> Option<String> {
+    pub fn file(&self, path: &str) -> Option<String> {
         self.files
             .lock()
             .unwrap()
@@ -63,7 +63,7 @@ impl FakeHost {
             .map(|(contents, _)| String::from_utf8(contents.clone()).unwrap())
     }
 
-    pub(crate) fn mode(&self, path: &str) -> Option<FileMode> {
+    pub fn mode(&self, path: &str) -> Option<FileMode> {
         self.files
             .lock()
             .unwrap()
@@ -71,7 +71,7 @@ impl FakeHost {
             .map(|(_, mode)| *mode)
     }
 
-    pub(crate) fn take_calls(&self) -> Vec<Call> {
+    pub fn take_calls(&self) -> Vec<Call> {
         std::mem::take(&mut self.calls.lock().unwrap())
     }
 

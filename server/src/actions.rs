@@ -1,13 +1,11 @@
 //! Signed admin actions (decision 6): their preconditions, checked when the challenge is issued
 //! so a doomed action never asks for a signature, and again when it runs; then the change.
 
-use std::collections::HashSet;
-
 use diesel::SqliteConnection;
-use shared::{AdminAction, AdminOutcome, PeerName, ServiceSpec, Timestamp, api::ApiError};
+pub use shared::api::check_services;
+use shared::{AdminAction, AdminOutcome, PeerName, ServiceSpec, Timestamp};
 
 use crate::{
-    api::MAX_SERVICES,
     bundle,
     db::repo::{self, AnnouncedService},
     error::Error,
@@ -111,27 +109,6 @@ pub fn run(
             done(AdminOutcome::SettingsChanged)
         }
     })
-}
-
-/// Refuses more than [`MAX_SERVICES`] services, or one protocol and port listed twice.
-///
-/// # Errors
-/// [`ApiError::Invalid`].
-pub fn check_services(services: &[ServiceSpec]) -> Result<(), ApiError> {
-    if services.len() > MAX_SERVICES {
-        return Err(ApiError::Invalid {
-            message: format!("at most {MAX_SERVICES} services can be announced"),
-        });
-    }
-    let mut seen = HashSet::new();
-    for spec in services {
-        if !seen.insert((spec.protocol, spec.port)) {
-            return Err(ApiError::Invalid {
-                message: format!("port {} is listed twice for one protocol", spec.port),
-            });
-        }
-    }
-    Ok(())
 }
 
 /// Replaces the services `name` announces, as the peer itself does.

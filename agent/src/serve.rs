@@ -58,6 +58,7 @@ where
     let running = tokio::spawn(agent.run());
     let (stop, stopping) = watch::channel(false);
     let service = AgentService::restore(handle, store, stopping).await?;
+    let sync = service.spawn_sync();
     let signal = async {
         shutdown.await;
         info!("stopping");
@@ -67,7 +68,9 @@ where
         .add_service(AgentServer::new(service))
         .serve_with_incoming_shutdown(incoming, signal)
         .await;
-    // The server has dropped the service and its handle, so the agent now stops.
+    drop(sync);
+    // The server and the sync task have dropped the service and its handle, so the agent now
+    // stops.
     match timeout(STOP_WAIT, running).await {
         Ok(Ok(())) => info!("the agent stopped"),
         Ok(Err(error)) => warn!("the agent task failed: {error}"),

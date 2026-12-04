@@ -1,13 +1,14 @@
 //! Plain-text views of what the agent answers. `status --json` prints every field instead.
 
-use std::fmt::Write;
+use std::{fmt::Write, num::NonZeroU16};
 
 use anyhow::{Context, Result};
 use contract::{BundleSummary, v1};
 use shared::{
-    AgentStatus, AuditOutcome, ConnectionState, ExitHealth, HealthCheck, PortHealth, ProcessHealth,
-    RouteState, RoutingRule, RuleListKind, RuleLists, Selection, StreamHealth, Timestamp,
-    TunnelHealth, api::AuditLog,
+    AgentStatus, AuditOutcome, ConnectionState, DeviceKind, ExitHealth, HealthCheck, LocalService,
+    PortHealth, Presence, ProcessHealth, Protocol, Reachability, RouteState, RoutingRule,
+    RuleListKind, RuleLists, Selection, StreamHealth, Timestamp, TunnelHealth,
+    api::{AuditLog, PeerList, ServiceList},
 };
 
 /// The status, one field per line.
@@ -251,6 +252,103 @@ pub fn audit(log: &AuditLog, now: Timestamp) -> Result<String> {
         );
     }
     Ok(text)
+}
+
+/// Every peer, one per line: name, node or phone, address, presence, and published subnets.
+pub fn peers(list: &PeerList, now: Timestamp) -> String {
+    let mut text = String::new();
+    if list.peers.is_empty() {
+        text.push_str("(no peers)\n");
+    }
+    for status in &list.peers {
+        let peer = &status.peer;
+        let kind = match peer.kind() {
+            DeviceKind::Node => "node",
+            DeviceKind::App => "phone",
+        };
+        let presence = match status.presence {
+            Presence::Online { last_handshake } => {
+                format!("online, handshake {} ago", ago(last_handshake, now))
+            }
+            Presence::Offline {
+                last_seen: Some(seen),
+            } => format!("offline, last seen {} ago", ago(seen, now)),
+            Presence::Offline { last_seen: None } => "offline, never seen".to_owned(),
+        };
+        let _ = write!(
+            text,
+            "{:<16}{kind:<7}{:<14}{presence}",
+            peer.name().as_str(),
+            peer.address().to_string()
+        );
+        if !peer.subnets().is_empty() {
+            let subnets: Vec<String> = peer.subnets().iter().map(ToString::to_string).collect();
+            let _ = write!(text, ", publishes {}", subnets.join(", "));
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// A service's protocol and port as the CLI takes and shows them, such as `tcp/445`.
+pub fn service_key(protocol: Protocol, port: NonZeroU16) -> String {
+    let protocol = match protocol {
+        Protocol::Tcp => "tcp",
+        Protocol::Udp => "udp",
+    };
+    format!("{protocol}/{port}")
+}
+
+/// Every announced service, one per line: the peer, the port, the name and the last probe.
+pub fn services(list: &ServiceList, now: Timestamp) -> String {
+    let mut text = String::new();
+    if list.services.is_empty() {
+        text.push_str("(no services)\n");
+    }
+    for entry in &list.services {
+        let spec = &entry.service;
+        let reachability = match entry.reachability {
+            Reachability::NotChecked => "not checked".to_owned(),
+            Reachability::Checking => "checking".to_owned(),
+            Reachability::Reachable { checked_at } => {
+                format!("reachable {} ago", ago(checked_at, now))
+            }
+            Reachability::Unreachable { checked_at } => {
+                format!("unreachable {} ago", ago(checked_at, now))
+            }
+        };
+        let _ = writeln!(
+            text,
+            "{:<16}{:<11}{:<24}{reachability}",
+            entry.peer.as_str(),
+            service_key(spec.protocol, spec.port),
+            spec.name.as_str()
+        );
+    }
+    text
+}
+
+/// This device's services, announced or hidden.
+pub fn local_services(services: &[LocalService]) -> String {
+    let mut text = String::new();
+    if services.is_empty() {
+        text.push_str("(no services)\n");
+    }
+    for local in services {
+        let spec = &local.service;
+        let shown = if local.announced {
+            "announced"
+        } else {
+            "hidden"
+        };
+        let _ = writeln!(
+            text,
+            "{:<11}{:<24}{shown}",
+            service_key(spec.protocol, spec.port),
+            spec.name.as_str()
+        );
+    }
+    text
 }
 
 /// What a bundle is for.

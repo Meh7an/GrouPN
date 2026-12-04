@@ -2,6 +2,7 @@
 //! power use. It talks to the local agent service through its pipe or socket.
 
 mod admin;
+mod overlay;
 mod show;
 
 use std::{path::PathBuf, process::ExitCode};
@@ -70,6 +71,17 @@ enum Command {
     /// Lists, adds, changes or removes routing rules.
     #[command(subcommand)]
     Rules(RulesCommand),
+    /// Every peer with its presence, phones included.
+    Peers {
+        /// Print JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The services the peers announce, or this device's own (`services local`).
+    Services(overlay::ServicesArgs),
+    /// This device's overlay address: the free ones, or a move to one.
+    #[command(subcommand)]
+    Address(overlay::AddressCommand),
     /// Admin actions, each signed with an SSH key on the server's admin list.
     Admin(admin::AdminArgs),
 }
@@ -210,6 +222,9 @@ async fn run(cli: Cli) -> Result<()> {
             connect,
         } => import(&mut client, file, profile, connect).await,
         Command::Rules(command) => rules(&mut client, command).await,
+        Command::Peers { json } => overlay::peers(&mut client, json).await,
+        Command::Services(args) => overlay::services(&mut client, args).await,
+        Command::Address(command) => overlay::address(&mut client, command).await,
         Command::Admin(args) => admin::run(&mut client, args).await,
     }
 }

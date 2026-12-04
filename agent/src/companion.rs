@@ -1,4 +1,4 @@
-//! The agent's client to the server companion (M3.3): JSON over plain HTTP to
+//! The agent's client to the server companion (M3.3, M3.4): JSON over plain HTTP to
 //! `10.66.0.1:8066`, through the overlay. The server knows the agent by its overlay source
 //! address, so no request names the caller.
 
@@ -16,10 +16,11 @@ use hyper_util::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use shared::{
-    AdminOutcome,
+    AddressLease, AdminOutcome,
     api::{
-        AdminChallenge, AdminChallengeRequest, ApiError, AuditLog, ErrorBody, SERVER_SOCKET,
-        SignedAdminAction, paths,
+        AddressChangeRequest, AdminChallenge, AdminChallengeRequest, ApiError, AuditLog, ErrorBody,
+        Exits, FreeAddresses, PeerList, SERVER_SOCKET, ServiceList, SetServices, SignedAdminAction,
+        paths,
     },
 };
 
@@ -57,13 +58,17 @@ impl Default for Companion {
 }
 
 impl Companion {
-    /// A client to the companion at `address`; tests point it at a stub.
+    /// A client to the companion at `address`; tests point it at a stub. Every call opens its
+    /// own connection: one kept open would stay bound to the old overlay address after an
+    /// address change, and the hub drops what it sends.
     pub fn new(address: SocketAddr) -> Self {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(SERVER_TIMEOUT));
         Self {
             address,
-            client: Client::builder(TokioExecutor::new()).build(connector),
+            client: Client::builder(TokioExecutor::new())
+                .pool_max_idle_per_host(0)
+                .build(connector),
         }
     }
 
@@ -100,7 +105,62 @@ impl Companion {
             Some(limit) => format!("{}?limit={limit}", paths::AUDIT_LOG),
             None => paths::AUDIT_LOG.to_owned(),
         };
-        self.call::<(), _>(Method::GET, &path, None).await
+        self.get(&path).await
+    }
+
+    /// Lists every peer with its presence.
+    ///
+    /// # Errors
+    /// [`CompanionError`].
+    pub async fn peers(&self) -> Result<PeerList, CompanionError> {
+        self.get(paths::PEERS).await
+    }
+
+    /// Lists every announced service with its reachability.
+    ///
+    /// # Errors
+    /// [`CompanionError`].
+    pub async fn services(&self) -> Result<ServiceList, CompanionError> {
+        self.get(paths::SERVICES).await
+    }
+
+    /// Replaces the services this device announces; answers them as the server keeps them.
+    ///
+    /// # Errors
+    /// [`CompanionError`].
+    pub async fn set_services(&self, request: &SetServices) -> Result<ServiceList, CompanionError> {
+        self.call(Method::PUT, paths::SERVICES, Some(request)).await
+    }
+
+    /// Lists the host numbers still free in the pool.
+    ///
+    /// # Errors
+    /// [`CompanionError`].
+    pub async fn free_addresses(&self) -> Result<FreeAddresses, CompanionError> {
+        self.get(paths::FREE_ADDRESSES).await
+    }
+
+    /// Moves this device to `request.host`. The server answers before the hub moves.
+    ///
+    /// # Errors
+    /// [`CompanionError`].
+    pub async fn request_address(
+        &self,
+        request: &AddressChangeRequest,
+    ) -> Result<AddressLease, CompanionError> {
+        self.call(Method::POST, paths::ADDRESS, Some(request)).await
+    }
+
+    /// Reads the exit routes as the server has them now.
+    ///
+    /// # Errors
+    /// [`CompanionError`].
+    pub async fn exits(&self) -> Result<Exits, CompanionError> {
+        self.get(paths::EXITS).await
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, CompanionError> {
+        self.call::<(), _>(Method::GET, path, None).await
     }
 
     async fn call<B: Serialize, T: DeserializeOwned>(

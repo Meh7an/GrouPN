@@ -20,7 +20,7 @@ mod wireguard;
 
 pub use cert::{CDN_CERT_MONTHS, cdn_certificate};
 pub use client::{client_files, sing_box_profile};
-pub use deployment::Deployment;
+pub use deployment::{Deployment, OverlayRoutes, overlay_routes};
 pub use error::Error;
 pub use file::{FileMode, GeneratedFile};
 pub use keygen::{

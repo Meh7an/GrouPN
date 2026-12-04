@@ -14,7 +14,7 @@ use shared::{
 };
 use tempfile::TempDir;
 use tokio::{sync::oneshot, task::JoinHandle, time::timeout};
-use tonic::{Code, transport::Channel};
+use tonic::transport::Channel;
 
 use crate::{
     Agent, Parts, ServeError, Settings,
@@ -446,15 +446,19 @@ async fn test_restart_restores_profile_rules_and_connection() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn test_later_calls_answer_unimplemented() {
+async fn test_address_change_while_off_is_refused_over_the_pipe() {
     let place = Place::new();
     let mut served = place.serve().await;
-    let status = served
+    let answer = served
         .client
-        .list_peers(v1::ListPeersRequest {})
+        .request_address(v1::RequestAddressRequest { host: 20 })
         .await
-        .expect_err("not served yet");
-    assert_eq!(status.code(), Code::Unimplemented);
+        .unwrap()
+        .into_inner();
+    let Some(v1::request_address_response::Result::Error(error)) = answer.result else {
+        panic!("an address change while off must be refused");
+    };
+    assert_eq!(agent_error(Some(error)), AgentError::NotConnected);
     served.stop().await;
 }
 

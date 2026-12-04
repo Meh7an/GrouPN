@@ -5,8 +5,8 @@
 //! [`SystemHost`] is the real one, on std; [`RootedHost`] reads a local copy of the hub's
 //! files and changes nothing.
 
-#[cfg(test)]
-pub(crate) mod fake;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake;
 mod rooted;
 
 use std::{net::SocketAddrV4, path::Path, time::Duration};
