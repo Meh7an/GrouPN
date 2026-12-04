@@ -28,6 +28,17 @@ tokio = { version = "1.54.1", features = ["rt", "sync", "time", "net"] }
 tracing = "0.1.44"
 tun-rs = { version = "2.8.18", features = ["interruptible"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.191"
+router = { version = "0.1.0", path = "../router" }
+shared = { version = "0.1.0", path = "../shared" }
+socket2 = { version = "0.6.5", features = ["all"] }
+system-configuration = "0.8.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt", "sync", "time", "net", "process", "io-util"] }
+tracing = "0.1.44"
+tun-rs = { version = "2.8.18", features = ["interruptible"] }
+
 [dev-dependencies]
 router = { path = "../router" }
 shared = { path = "../shared" }

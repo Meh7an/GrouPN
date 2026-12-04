@@ -1,16 +1,18 @@
-//! Drives the real agent from a console on Windows and Linux, until the CLI exists (M3.1). It
-//! connects, so it runs elevated (as root on Linux) and changes routes, DNS and adapters; `quit`,
-//! Ctrl+C or `--max-secs` takes it all back.
+//! Drives the real agent from a console on Windows, Linux and macOS, until the CLI exists (M3.1).
+//! It connects, so it runs elevated (as root on Linux and macOS) and changes routes, DNS and
+//! adapters; `quit`, Ctrl+C or `--max-secs` takes it all back.
 //!
 //! ```text
-//! console --profile <profile.json> [--wireguard <dll>] [--wintun <dll>] [--max-secs <n>]
+//! console --profile <profile.json> [--wireguard <dll>] [--wintun <dll>]
+//!         [--wireguard-go <binary>] [--max-secs <n>]
 //! ```
 //!
 //! Commands, also from a redirected file: `connect <lan|internet|full> [reality|cdn]`,
 //! `select <...>`, `always <rule>`, `wait <secs>`, `disconnect`, `status`, `quit` (or the end of
-//! the input). The DLLs (Windows only) default to the folder of the program.
+//! the input). The DLLs (Windows only) and wireguard-go (macOS only) default to the folder of the
+//! program.
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod console {
     use std::{error::Error, fs, path::PathBuf, process::ExitCode, time::Duration};
 
@@ -20,6 +22,8 @@ mod console {
     };
     #[cfg(target_os = "linux")]
     use backend::linux::{LinuxProbe, Settings, TunPlatform, WireGuard};
+    #[cfg(target_os = "macos")]
+    use backend::macos::{MacProbe, Settings, TunPlatform, WireGuard, WireGuardSettings};
     #[cfg(windows)]
     use backend::windows::{Settings, TunPlatform, WindowsProbe, WireGuard};
     use shared::{
@@ -40,11 +44,13 @@ mod console {
         wireguard: PathBuf,
         #[cfg(windows)]
         wintun: PathBuf,
+        #[cfg(target_os = "macos")]
+        wireguard_go: PathBuf,
         max: Option<Duration>,
     }
 
     fn args() -> Result<Args> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let folder = std::env::current_exe()?
             .parent()
             .ok_or("the program has no folder")?
@@ -54,6 +60,8 @@ mod console {
         let mut wireguard = folder.join("wireguard.dll");
         #[cfg(windows)]
         let mut wintun = folder.join("wintun.dll");
+        #[cfg(target_os = "macos")]
+        let mut wireguard_go = folder.join("wireguard-go");
         let mut max = None;
         let mut args = std::env::args().skip(1);
         while let Some(name) = args.next() {
@@ -64,6 +72,8 @@ mod console {
                 "--wireguard" => wireguard = PathBuf::from(value),
                 #[cfg(windows)]
                 "--wintun" => wintun = PathBuf::from(value),
+                #[cfg(target_os = "macos")]
+                "--wireguard-go" => wireguard_go = PathBuf::from(value),
                 "--max-secs" => max = Some(Duration::from_secs(value.parse()?)),
                 _ => return Err(format!("unknown option {name}").into()),
             }
@@ -74,6 +84,8 @@ mod console {
             wireguard,
             #[cfg(windows)]
             wintun,
+            #[cfg(target_os = "macos")]
+            wireguard_go,
             max,
         })
     }
@@ -99,6 +111,9 @@ mod console {
         let (transport_events, transport_received) = mpsc::channel(16);
         let client = Client::new(Some(transport_events));
         let (router_events, router_received) = mpsc::channel(16);
+        #[cfg(target_os = "macos")]
+        let (platform, tunnel, probe) = os_parts(&args, router_events.clone()).await?;
+        #[cfg(not(target_os = "macos"))]
         let (platform, tunnel, probe) = os_parts(&args).await?;
         let router = router::Router::new(platform, VpnExit::new(client.clone()), router_events);
         let (agent, handle) = Agent::new(
@@ -157,6 +172,30 @@ mod console {
         let wireguard = WireGuard::new();
         wireguard.sweep().await?;
         Ok((platform, wireguard, LinuxProbe::new()))
+    }
+
+    /// A crash leaves wireguard-go running with the key, so it is swept before anything starts.
+    /// Its stops reach the agent as the router's `TunLost`.
+    #[cfg(target_os = "macos")]
+    async fn os_parts(
+        args: &Args,
+        events: mpsc::Sender<router::Event>,
+    ) -> Result<(TunPlatform, WireGuard, MacProbe)> {
+        let state = PathBuf::from("/var/run/groupn");
+        let platform = TunPlatform::new(Settings {
+            state_file: state.join("routes"),
+        })
+        .await?;
+        let wireguard = WireGuard::new(
+            WireGuardSettings {
+                program: args.wireguard_go.clone(),
+                state_dir: state,
+                log_file: PathBuf::from("/Library/Logs/GrouPN/wireguard-go.log"),
+            },
+            events,
+        );
+        wireguard.sweep().await?;
+        Ok((platform, wireguard, MacProbe::new()))
     }
 
     async fn stop_after(limit: Option<Duration>) {
@@ -228,7 +267,7 @@ mod console {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn main() -> std::process::ExitCode {
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -240,7 +279,7 @@ fn main() -> std::process::ExitCode {
     runtime.block_on(console::main())
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn main() {
-    eprintln!("the console is for Windows and Linux only");
+    eprintln!("the console is for Windows, Linux and macOS only");
 }

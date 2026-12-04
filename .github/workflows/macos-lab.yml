@@ -1,0 +1,65 @@
+name: macOS lab
+
+# M2.5's internet and full runs: they cut the runner off the network for about a minute each,
+# so they run only by hand or from a lab/ branch, never with the normal CI.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["lab/**"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  GO_VERSION: "1.27.4"
+  GO_SHA256: 91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4
+  WIREGUARD_GO_COMMIT: b3bc704ef0ee21a36298601a9e1e5ff90377ac52
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  capture:
+    name: Capture runs (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build the console
+        run: cargo build -p agent --example console --locked
+
+      - name: Build wireguard-go
+        run: |
+          lab="$RUNNER_TEMP/wireguard-go-build"
+          mkdir -p "$lab"
+          archive="go$GO_VERSION.darwin-arm64.tar.gz"
+          curl -fsSL -o "$lab/$archive" "https://go.dev/dl/$archive"
+          echo "$GO_SHA256  $lab/$archive" | shasum -a 256 -c -
+          tar -xzf "$lab/$archive" -C "$lab"
+          git clone -q https://github.com/WireGuard/wireguard-go.git "$lab/src"
+          git -C "$lab/src" checkout -q "$WIREGUARD_GO_COMMIT"
+          PATH="$lab/go/bin:$PATH" GOTOOLCHAIN=local GOFLAGS=-trimpath make -C "$lab/src"
+          echo "WIREGUARD_GO=$lab/src/wireguard-go" >> "$GITHUB_ENV"
+
+      - name: Capture runs
+        run: sudo bash .github/lab/macos-capture.sh "$WIREGUARD_GO"
+
+      - name: Show the results
+        if: always()
+        run: |
+          cd target/macos-lab
+          for file in snapshots.txt diff.txt c1.out c1.log c2.log quit.log; do
+            echo "::group::$file"
+            sudo cat "$file" 2>/dev/null
+            echo "::endgroup::"
+          done

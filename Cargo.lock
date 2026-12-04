@@ -227,6 +227,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "genetlink",
+ "libc",
  "libloading",
  "netlink-packet-generic",
  "netlink-packet-wireguard",
@@ -234,6 +235,7 @@ dependencies = [
  "rtnetlink",
  "shared",
  "socket2",
+ "system-configuration",
  "thiserror",
  "tokio",
  "tracing",

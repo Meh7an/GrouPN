@@ -15,6 +15,8 @@ mod fake;
 #[cfg(target_os = "linux")]
 mod linux;
 mod logs;
+#[cfg(target_os = "macos")]
+mod macos;
 pub mod parts;
 mod process;
 mod restart;

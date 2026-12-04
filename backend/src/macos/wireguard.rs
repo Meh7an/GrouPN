@@ -1,0 +1,540 @@
+//! The WireGuard interface on macOS: a utun the agent opens and hands to wireguard-go
+//! (`WG_TUN_FD`), configured over wireguard-go's UAPI socket. The agent sets the utun's address,
+//! MTU and routes itself, and keeps its own copy of the utun until `down`.
+//!
+//! wireguard-go stopping on its own is reported as [`Event::TunLost`], whose recovery calls `up`
+//! again: a restarted wireguard-go would come back with no key. A crashed agent leaves
+//! wireguard-go running with the key; [`WireGuard::sweep`] stops it by the pid file.
+
+use std::{
+    fs, io,
+    net::{IpAddr, Ipv4Addr},
+    os::fd::AsRawFd,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+
+use router::{Event, Network};
+use shared::{
+    ClientProfile, Ipv4Network, Timestamp,
+    method::{OVERLAY_PREFIX_LEN, overlay_network},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::UnixStream,
+    process::{Child, Command},
+    sync::{Mutex, mpsc, oneshot},
+    task::{JoinHandle, spawn_blocking},
+    time::{Instant, sleep, timeout},
+};
+use tun_rs::{DeviceBuilder, SyncDevice};
+
+use super::sys;
+use crate::{bsd_routes::Route, uapi};
+
+/// Where wireguard-go puts its UAPI socket, `<utun>.sock`.
+const UAPI_DIR: &str = "/var/run/wireguard";
+const PID_FILE: &str = "wireguard-go.pid";
+/// The descriptor number the utun has in wireguard-go.
+const TUN_FD: i32 = 3;
+/// How long wireguard-go may take to open its socket, and to answer on it.
+const START_TIMEOUT: Duration = Duration::from_secs(5);
+const STOP_TIMEOUT: Duration = Duration::from_secs(3);
+const POLL: Duration = Duration::from_millis(50);
+/// wireguard-go's log starts over at the next `up` once it is this large.
+const LOG_LIMIT: u64 = 8 << 20;
+
+/// Where wireguard-go and its files are.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    /// The wireguard-go binary.
+    pub program: PathBuf,
+    /// The folder of the pid file, which a reboot clears.
+    pub state_dir: PathBuf,
+    /// wireguard-go's output.
+    pub log_file: PathBuf,
+}
+
+/// Why WireGuard could not be brought up or read.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    #[error("{what} failed")]
+    System {
+        what: &'static str,
+        #[source]
+        source: io::Error,
+    },
+    /// Another interface has this device's overlay address, such as the WireGuard app's tunnel.
+    #[error("{address} is already on {interface}")]
+    AddressTaken { address: IpAddr, interface: String },
+    #[error("wireguard-go refused the configuration (errno {0})")]
+    Refused(i64),
+}
+
+impl Error {
+    fn system(what: &'static str) -> impl FnOnce(io::Error) -> Self {
+        move |source| Self::System { what, source }
+    }
+}
+
+/// The interface's state and the hub's counters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub up: bool,
+    pub mtu: Option<u16>,
+    pub latest_handshake: Option<Timestamp>,
+    pub received_bytes: u64,
+    pub sent_bytes: u64,
+}
+
+/// WireGuard on macOS through wireguard-go, run on the tokio runtime it is called on.
+#[derive(Debug)]
+pub struct WireGuard {
+    settings: Settings,
+    events: mpsc::Sender<Event>,
+    // One change at a time: `up` replaces what `down` removes.
+    running: Mutex<Option<Running>>,
+}
+
+/// A wireguard-go that is up.
+struct Running {
+    name: String,
+    device: SyncDevice,
+    stop: oneshot::Sender<()>,
+    watch: JoinHandle<()>,
+}
+
+impl std::fmt::Debug for Running {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Running")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl WireGuard {
+    /// `events` gets [`Event::TunLost`] when wireguard-go stops on its own.
+    pub fn new(settings: Settings, events: mpsc::Sender<Event>) -> Self {
+        Self {
+            settings,
+            events,
+            running: Mutex::default(),
+        }
+    }
+
+    /// Brings WireGuard up for `profile`, replacing what is up.
+    ///
+    /// # Errors
+    /// Returns why it could not be started or set up; nothing of it is left then.
+    pub async fn up(&self, profile: &ClientProfile) -> Result<(), Error> {
+        let mut running = self.running.lock().await;
+        if let Some(old) = running.take() {
+            self.stop(old).await;
+        }
+        let address = profile.peer.address();
+        if let Some(interface) = holder_of(address)? {
+            return Err(Error::AddressTaken {
+                address: IpAddr::V4(address),
+                interface,
+            });
+        }
+        let device = spawn_blocking(move || open_utun(address))
+            .await
+            .map_err(|error| Error::system("opening the utun")(io::Error::other(error)))?
+            .map_err(Error::system("opening the utun"))?;
+        let name = device.name().map_err(Error::system("naming the utun"))?;
+        let child = self.spawn(&device)?;
+        if let Some(pid) = child.id() {
+            self.save_pid(pid);
+        }
+        let (stop, stopped) = oneshot::channel();
+        let watch = tokio::spawn(watch(child, stopped, self.events.clone()));
+        let started = Running {
+            name,
+            device,
+            stop,
+            watch,
+        };
+        match set_up(&started, profile).await {
+            Ok(()) => {
+                tracing::info!(utun = %started.name, %address, "WireGuard is up");
+                *running = Some(started);
+                Ok(())
+            }
+            Err(error) => {
+                self.stop(started).await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Takes WireGuard down; nothing to take down is no error.
+    ///
+    /// # Errors
+    /// Never; the signature matches the other platforms'.
+    pub async fn down(&self) -> Result<(), Error> {
+        if let Some(running) = self.running.lock().await.take() {
+            self.stop(running).await;
+        }
+        Ok(())
+    }
+
+    /// Stops the wireguard-go a crashed run left, by its pid file, if that process is still a
+    /// wireguard-go of this program.
+    ///
+    /// # Errors
+    /// Returns why the pid file could not be read.
+    pub async fn sweep(&self) -> Result<(), Error> {
+        let _running = self.running.lock().await;
+        let path = self.pid_path();
+        let pid = match fs::read_to_string(&path) {
+            Ok(text) => text.trim().parse::<u32>().ok(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(Error::system("reading the pid file")(error)),
+        };
+        if let Some(pid) = pid
+            && sys::executable(pid).is_some_and(|path| path == self.settings.program)
+        {
+            stop_pid(pid).await;
+            tracing::info!(pid, "swept the wireguard-go a crash left");
+        }
+        remove_file(&path);
+        Ok(())
+    }
+
+    /// Reads the interface's state and the hub's counters.
+    ///
+    /// # Errors
+    /// Returns why wireguard-go could not be asked.
+    pub async fn stats(&self) -> Result<Stats, Error> {
+        let running = self.running.lock().await;
+        let Some(running) = running.as_ref() else {
+            return Ok(Stats::default());
+        };
+        let mtu = running.device.mtu().ok();
+        let reply = ask(&running.name, uapi::GET_REQUEST)
+            .await
+            .map_err(Error::system("asking wireguard-go"))?;
+        let counters = uapi::peer_counters(&reply);
+        Ok(Stats {
+            up: !running.watch.is_finished(),
+            mtu,
+            latest_handshake: counters.latest_handshake,
+            received_bytes: counters.received_bytes,
+            sent_bytes: counters.sent_bytes,
+        })
+    }
+
+    fn spawn(&self, device: &SyncDevice) -> Result<Child, Error> {
+        let log = open_log(&self.settings.log_file).map_err(Error::system("opening the log"))?;
+        let errors = log.try_clone().map_err(Error::system("opening the log"))?;
+        let utun = device.as_raw_fd();
+        let mut command = Command::new(&self.settings.program);
+        command
+            .args(["-f", "utun"])
+            .env("WG_TUN_FD", TUN_FD.to_string())
+            .env("LOG_LEVEL", "error")
+            .stdin(Stdio::null())
+            .stdout(log)
+            .stderr(errors)
+            .kill_on_drop(true);
+        // SAFETY: the closure calls only dup2 and fcntl, which are async-signal-safe, and
+        // touches no memory of the parent.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::dup2(utun, TUN_FD) < 0 || libc::fcntl(TUN_FD, libc::F_SETFD, 0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        command
+            .spawn()
+            .map_err(Error::system("starting wireguard-go"))
+    }
+
+    async fn stop(&self, running: Running) {
+        let _ = running.stop.send(());
+        if let Err(error) = running.watch.await {
+            tracing::warn!(%error, "watching wireguard-go failed");
+        }
+        drop(running.device);
+        remove_file(&self.pid_path());
+        tracing::info!(utun = %running.name, "WireGuard is down");
+    }
+
+    fn pid_path(&self) -> PathBuf {
+        self.settings.state_dir.join(PID_FILE)
+    }
+
+    fn save_pid(&self, pid: u32) {
+        let saved = fs::create_dir_all(&self.settings.state_dir)
+            .and_then(|()| fs::write(self.pid_path(), format!("{pid}\n")));
+        if let Err(error) = saved {
+            tracing::warn!(%error, "writing wireguard-go's pid file failed; a crash would leave it");
+        }
+    }
+}
+
+/// The interface that has `address`, if one does.
+fn holder_of(address: Ipv4Addr) -> Result<Option<String>, Error> {
+    Ok(sys::ipv4_addresses()
+        .map_err(Error::system("reading this machine's addresses"))?
+        .into_iter()
+        .find(|(_, held)| *held == address)
+        .map(|(interface, _)| interface))
+}
+
+/// A utun with the overlay address, pointing at itself as wg-quick sets it, and no routes.
+fn open_utun(address: Ipv4Addr) -> io::Result<SyncDevice> {
+    DeviceBuilder::new()
+        .ipv4(address, OVERLAY_PREFIX_LEN, Some(address))
+        .associate_route(false)
+        .build_sync()
+}
+
+/// Waits for wireguard-go's socket, configures it, then sets the MTU (wireguard-go sets a
+/// passed utun to its default at start) and the routes.
+async fn set_up(running: &Running, profile: &ClientProfile) -> Result<(), Error> {
+    let socket = socket_path(&running.name);
+    let deadline = Instant::now() + START_TIMEOUT;
+    while !socket.exists() {
+        if running.watch.is_finished() {
+            return Err(Error::system("starting wireguard-go")(io::Error::other(
+                "it stopped at once; see its log",
+            )));
+        }
+        if Instant::now() > deadline {
+            return Err(Error::system("starting wireguard-go")(
+                io::ErrorKind::TimedOut.into(),
+            ));
+        }
+        sleep(POLL).await;
+    }
+    let reply = ask(&running.name, &uapi::set_request(profile))
+        .await
+        .map_err(Error::system("configuring wireguard-go"))?;
+    match uapi::errno(&reply) {
+        Some(0) => {}
+        Some(errno) => return Err(Error::Refused(errno)),
+        None => {
+            return Err(Error::system("configuring wireguard-go")(io::Error::other(
+                "no errno in the reply",
+            )));
+        }
+    }
+    running
+        .device
+        .set_mtu(profile.node_mtu)
+        .map_err(Error::system("setting the MTU"))?;
+    for route in routes(profile, &running.name) {
+        let args = route.args();
+        let mut command = vec!["-n", "add"];
+        command.extend(args.iter().map(String::as_str));
+        sys::run("route", &command).map_err(Error::system("adding a route"))?;
+    }
+    Ok(())
+}
+
+/// The routes on the utun: the overlay, the published subnets, then each phone at the app MTU,
+/// as gen.py's PostUp has them.
+pub(crate) fn routes(profile: &ClientProfile, utun: &str) -> Vec<Route> {
+    let networks = std::iter::once(overlay_network())
+        .chain(
+            profile
+                .lan_routes
+                .iter()
+                .copied()
+                .filter(|network| *network != overlay_network()),
+        )
+        .map(|network| Route::on_interface(network_of(&network), utun));
+    let phones = profile.app_hosts.iter().map(|host| Route {
+        mtu: Some(u32::from(profile.app_mtu)),
+        ..Route::on_interface(
+            Network {
+                address: IpAddr::V4(host.address()),
+                prefix_len: 32,
+            },
+            utun,
+        )
+    });
+    networks.chain(phones).collect()
+}
+
+fn network_of(network: &Ipv4Network) -> Network {
+    Network {
+        address: IpAddr::V4(network.network()),
+        prefix_len: network.prefix_len(),
+    }
+}
+
+fn socket_path(utun: &str) -> PathBuf {
+    Path::new(UAPI_DIR).join(format!("{utun}.sock"))
+}
+
+/// Sends one request on wireguard-go's socket and returns the reply.
+async fn ask(utun: &str, request: &str) -> io::Result<String> {
+    timeout(START_TIMEOUT, async {
+        let mut stream = UnixStream::connect(socket_path(utun)).await?;
+        stream.write_all(request.as_bytes()).await?;
+        let mut reply = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            let read = stream.read(&mut chunk).await?;
+            if read == 0 {
+                break;
+            }
+            reply.extend_from_slice(&chunk[..read]);
+            if uapi::is_complete(&String::from_utf8_lossy(&reply)) {
+                break;
+            }
+        }
+        String::from_utf8(reply).map_err(io::Error::other)
+    })
+    .await
+    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+}
+
+/// Runs until wireguard-go stops, reporting it as a lost TUN, or until asked to stop it.
+async fn watch(mut child: Child, stop: oneshot::Receiver<()>, events: mpsc::Sender<Event>) {
+    tokio::select! {
+        status = child.wait() => {
+            match status {
+                Ok(status) => tracing::warn!(%status, "wireguard-go stopped"),
+                Err(error) => tracing::warn!(%error, "waiting for wireguard-go failed"),
+            }
+            let _ = events.try_send(Event::TunLost);
+        }
+        _ = stop => {
+            if let Some(pid) = child.id() {
+                let _ = sys::signal(pid, libc::SIGTERM);
+            }
+            if timeout(STOP_TIMEOUT, child.wait()).await.is_err() {
+                tracing::warn!("wireguard-go did not stop; killing it");
+                let _ = child.kill().await;
+            }
+        }
+    }
+}
+
+/// Stops a process this run did not start: SIGTERM, then SIGKILL after [`STOP_TIMEOUT`].
+async fn stop_pid(pid: u32) {
+    if sys::signal(pid, libc::SIGTERM).is_err() {
+        return;
+    }
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    while sys::executable(pid).is_some() {
+        if Instant::now() > deadline {
+            let _ = sys::signal(pid, libc::SIGKILL);
+            return;
+        }
+        sleep(POLL).await;
+    }
+}
+
+/// Opens the log for appending, starting it over when it has grown past [`LOG_LIMIT`].
+fn open_log(path: &Path) -> io::Result<fs::File> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let large = fs::metadata(path).is_ok_and(|metadata| metadata.len() > LOG_LIMIT);
+    fs::OpenOptions::new()
+        .create(true)
+        .append(!large)
+        .write(true)
+        .truncate(large)
+        .open(path)
+}
+
+fn remove_file(path: &Path) {
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => tracing::warn!(%error, path = %path.display(), "removing a file failed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shared::{
+        DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId, VlessUuid,
+        WgPrivateKey, WgPublicKey,
+    };
+
+    use super::*;
+
+    fn profile() -> ClientProfile {
+        ClientProfile {
+            peer: Peer::new(
+                "mac".parse().unwrap(),
+                DeviceKind::Node,
+                HostNumber::new(200).unwrap(),
+                Vec::new(),
+            )
+            .unwrap(),
+            wg_private_key: WgPrivateKey::from_bytes([7; 32]),
+            vless_uuid: VlessUuid::from_bytes([1; 16]),
+            server: ServerEndpoint {
+                address: Ipv4Addr::new(203, 0, 113, 10),
+                reality_sni: "example.com".parse().unwrap(),
+                reality_public_key: RealityPublicKey::from_bytes([3; 32]),
+                short_id: ShortId::from_bytes([2; 8]),
+                wg_public_key: WgPublicKey::from_bytes([9; 32]),
+            },
+            cdn: None,
+            lan_routes: vec![
+                "10.66.0.0/24".parse().unwrap(),
+                "192.168.240.0/24".parse().unwrap(),
+            ],
+            app_hosts: vec![HostNumber::new(30).unwrap()],
+            node_mtu: 60000,
+            app_mtu: 9000,
+        }
+    }
+
+    #[test]
+    fn test_routes_are_the_overlay_subnets_then_phones_at_their_mtu() {
+        let lines: Vec<String> = routes(&profile(), "utun7")
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "-net 10.66.0.0/24 -interface utun7",
+                "-net 192.168.240.0/24 -interface utun7",
+                "-host 10.66.0.30 -interface utun7 -mtu 9000",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_socket_path_is_named_after_the_utun() {
+        assert_eq!(
+            socket_path("utun7"),
+            PathBuf::from("/var/run/wireguard/utun7.sock")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_sweep_without_a_pid_file_does_nothing() {
+        let dir = std::env::temp_dir().join(format!("groupn-wg-sweep-{}", std::process::id()));
+        let (events, _received) = mpsc::channel(1);
+        let wireguard = WireGuard::new(
+            Settings {
+                program: PathBuf::from("/nonexistent/wireguard-go"),
+                state_dir: dir.clone(),
+                log_file: dir.join("wireguard-go.log"),
+            },
+            events,
+        );
+        wireguard.sweep().await.unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(PID_FILE), format!("{}\n", std::process::id())).unwrap();
+        wireguard.sweep().await.unwrap();
+        assert!(!dir.join(PID_FILE).exists(), "the pid file is removed");
+        fs::remove_dir(&dir).unwrap();
+    }
+}

@@ -1,0 +1,536 @@
+//! The router's `Platform` on macOS: a utun through tun-rs, routes through `route(8)`, split DNS
+//! through a configd session key, and sockets kept on the physical interface by `IP_BOUND_IF`
+//! (all proven in M0.7). With every name captured, the physical resolvers' addresses are routed
+//! into the utun too, so a resolver on the local subnet is captured as well.
+
+use std::{
+    fmt, fs, io,
+    net::{IpAddr, SocketAddr},
+    num::NonZeroU32,
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    time::Duration,
+};
+
+use router::{
+    Device, DnsCapture, Network, NetworkConfig, PacketIo, Platform, TUN, TunConfig, Wake,
+    socket2::{Domain, Socket},
+};
+use tokio::{
+    sync::{Mutex as AsyncMutex, mpsc},
+    task::{JoinHandle, spawn_blocking},
+    time::sleep,
+};
+use tun_rs::{DeviceBuilder, InterruptEvent, SyncDevice};
+
+use super::{dns::Store, notices, sys};
+use crate::bsd_routes::{self, Path, Route, Via};
+
+/// The utun's IPv6 address (RFC 4193), so IPv6 routes can enter it; the router rejects them.
+const IPV6_ADDRESS: &str = "fd5e:9a3c:71d4::1";
+const IPV6_PREFIX_LEN: u8 = 126;
+/// How often the network is read again when no notice came: DNS servers change without one.
+const POLL: Duration = Duration::from_secs(30);
+/// A change comes as several notices; they are handled once, after they settle.
+const SETTLE: Duration = Duration::from_millis(300);
+/// `ENOBUFS`: the utun's queue is full, so the packet is dropped as a link would drop it.
+const NO_BUFFER_SPACE: i32 = 55;
+
+/// Where the platform keeps its state.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    /// The file that lists the routes in place, for the sweep after a crash.
+    pub state_file: PathBuf,
+}
+
+/// The router's utun, routes and DNS on macOS.
+#[derive(Debug)]
+pub struct TunPlatform {
+    shared: Arc<Shared>,
+    watch: JoinHandle<()>,
+}
+
+#[derive(Debug)]
+struct Shared {
+    settings: Settings,
+    store: Store,
+    network: AsyncMutex<Applied>,
+    physical: Mutex<Snapshot>,
+}
+
+/// What is set in macOS now.
+#[derive(Debug, Default)]
+struct Applied {
+    /// The open utun's name.
+    tun: Option<String>,
+    wanted: Option<NetworkConfig>,
+    routes: Vec<Route>,
+    /// The names configd sends to the router; empty for none.
+    names: Vec<String>,
+}
+
+/// The physical network as it is now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Snapshot {
+    v4: Option<Path>,
+    v6: Option<Path>,
+    resolvers: Vec<SocketAddr>,
+}
+
+impl TunPlatform {
+    /// Reads the physical network and starts following its changes, on the current runtime.
+    ///
+    /// # Errors
+    /// Returns why configd or the routing socket could not be opened.
+    pub async fn new(settings: Settings) -> io::Result<Self> {
+        let store = Store::open()?;
+        let physical = read_physical(&store, &[]).await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "reading the network failed");
+            Snapshot::default()
+        });
+        let shared = Arc::new(Shared {
+            settings,
+            store,
+            network: AsyncMutex::default(),
+            physical: Mutex::new(physical),
+        });
+        let notices = notices::listen()?;
+        let watch = tokio::spawn(follow(Arc::downgrade(&shared), notices));
+        Ok(Self { shared, watch })
+    }
+}
+
+impl Drop for TunPlatform {
+    fn drop(&mut self) {
+        self.watch.abort();
+    }
+}
+
+/// Reads the network again after each settled notice, and at every [`POLL`].
+async fn follow(seen: Weak<Shared>, mut notices: mpsc::Receiver<()>) {
+    let mut listening = true;
+    loop {
+        tokio::select! {
+            more = notices.recv(), if listening => {
+                if more.is_some() {
+                    sleep(SETTLE).await;
+                    while notices.try_recv().is_ok() {}
+                } else {
+                    tracing::warn!("the routing socket stopped; polling only");
+                    listening = false;
+                }
+            }
+            () = sleep(POLL) => {}
+        }
+        let Some(shared) = seen.upgrade() else {
+            return;
+        };
+        shared.network_changed().await;
+    }
+}
+
+/// The physical paths, skipping `ours`, and the physical resolvers.
+async fn read_physical(store: &Store, ours: &[String]) -> io::Result<Snapshot> {
+    let ours = ours.to_vec();
+    let (v4, v6) = spawn_blocking(move || {
+        let ours: Vec<&str> = ours.iter().map(String::as_str).collect();
+        (physical_path("inet", &ours), physical_path("inet6", &ours))
+    })
+    .await
+    .map_err(io::Error::other)?;
+    let resolvers = store
+        .resolvers()
+        .await?
+        .into_iter()
+        .filter(|server| server.ip() != IpAddr::V4(TUN.resolver))
+        .collect();
+    Ok(Snapshot {
+        v4: v4?,
+        v6: v6.unwrap_or_else(|error| {
+            tracing::debug!(%error, "reading the IPv6 routes failed");
+            None
+        }),
+        resolvers,
+    })
+}
+
+fn physical_path(family: &str, ours: &[&str]) -> io::Result<Option<Path>> {
+    let output = sys::run("netstat", &["-rn", "-f", family])?;
+    let Some((gateway, interface)) = bsd_routes::physical_default(&output, ours) else {
+        return Ok(None);
+    };
+    let index = sys::interface_index(&interface)?;
+    Ok(Some(Path {
+        interface,
+        index,
+        gateway,
+    }))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Shared {
+    async fn read_physical(&self, applied: &Applied) -> io::Result<Snapshot> {
+        read_physical(&self.store, applied.tun.as_slice()).await
+    }
+
+    /// Follows the physical network: excluded routes move to its new path.
+    async fn network_changed(&self) {
+        let mut applied = self.network.lock().await;
+        let found = match self.read_physical(&applied).await {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::warn!(%error, "reading the network failed");
+                return;
+            }
+        };
+        {
+            let mut physical = lock(&self.physical);
+            if *physical == found {
+                return;
+            }
+            tracing::info!(
+                v4 = ?found.v4.as_ref().map(|path| &path.interface),
+                v6 = ?found.v6.as_ref().map(|path| &path.interface),
+                resolvers = found.resolvers.len(),
+                "the physical network changed"
+            );
+            *physical = found;
+        }
+        if let Some(wanted) = applied.wanted.clone()
+            && let Err(error) = self.route(&mut applied, &wanted).await
+        {
+            tracing::warn!(%error, "following the network change failed");
+        }
+    }
+
+    async fn configure(&self, wanted: &NetworkConfig) -> io::Result<()> {
+        let mut applied = self.network.lock().await;
+        // Read again now: a notice may not have settled yet.
+        *lock(&self.physical) = self.read_physical(&applied).await?;
+        self.route(&mut applied, wanted).await?;
+        applied.wanted = Some(wanted.clone());
+        let names = match &wanted.dns {
+            DnsCapture::Names(names) => names.clone(),
+            DnsCapture::None | DnsCapture::All => Vec::new(),
+        };
+        if applied.names != names {
+            self.store.capture(names.clone(), TUN.resolver).await?;
+            applied.names = names;
+        }
+        Ok(())
+    }
+
+    /// Makes the routes what `wanted` needs on the physical paths of now.
+    async fn route(&self, applied: &mut Applied, wanted: &NetworkConfig) -> io::Result<()> {
+        let Some(tun) = applied.tun.clone() else {
+            return Err(io::Error::other("the TUN is not open"));
+        };
+        let physical = lock(&self.physical).clone();
+        let mut config = wanted.clone();
+        if wanted.dns == DnsCapture::All {
+            config
+                .tun_routes
+                .extend(physical.resolvers.iter().map(|server| host(server.ip())));
+        }
+        let desired = bsd_routes::wanted(&config, &tun, physical.v4.as_ref(), physical.v6.as_ref());
+        // macOS must not hold a route the state file does not know of.
+        let both: Vec<&Route> = applied
+            .routes
+            .iter()
+            .chain(
+                desired
+                    .iter()
+                    .filter(|route| !applied.routes.contains(route)),
+            )
+            .collect();
+        self.save(&both)?;
+        let mut left = Vec::new();
+        for route in applied.routes.drain(..) {
+            if desired.contains(&route) {
+                left.push(route);
+            } else if let Err(error) = delete_route(route.clone()).await {
+                tracing::warn!(%error, %route, "removing a route failed");
+                // Kept, so that `clear` and the sweep try again.
+                left.push(route);
+            }
+        }
+        applied.routes = left;
+        for route in desired {
+            if applied.routes.contains(&route) {
+                continue;
+            }
+            match add_route(route.clone()).await {
+                Ok(()) => applied.routes.push(route),
+                // The system's own scoped default serves as well, and is not ours to remove.
+                Err(error) if route.is_scoped_default() && exists(&error) => {
+                    tracing::debug!(%route, "a scoped default is there already");
+                }
+                Err(error) => {
+                    self.save(&applied.routes.iter().collect::<Vec<_>>())?;
+                    return Err(error);
+                }
+            }
+        }
+        self.save(&applied.routes.iter().collect::<Vec<_>>())
+    }
+
+    async fn clear(&self) -> io::Result<()> {
+        let mut applied = self.network.lock().await;
+        applied.wanted = None;
+        let mut failure = None;
+        for route in std::mem::take(&mut applied.routes).into_iter().rev() {
+            if let Err(error) = delete_route(route.clone()).await {
+                tracing::warn!(%error, %route, "removing a route failed");
+                applied.routes.push(route);
+                failure = Some(error);
+            }
+        }
+        if !applied.names.is_empty() {
+            match self.store.capture(Vec::new(), TUN.resolver).await {
+                Ok(()) => applied.names.clear(),
+                Err(error) => failure = Some(error),
+            }
+        }
+        if failure.is_none() {
+            self.remove_state()?;
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    /// Removes the routes a crashed run left, as its state file lists them. The utun and the
+    /// routes into it went with that process, and configd removed its DNS key.
+    async fn sweep(&self) -> io::Result<()> {
+        let left: Vec<Route> = match fs::read_to_string(&self.settings.state_file) {
+            Ok(text) => text.lines().filter_map(Route::parse).collect(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        for route in left.into_iter().rev() {
+            match delete_route(route.clone()).await {
+                Ok(()) => tracing::info!(%route, "swept a route"),
+                Err(error) => tracing::warn!(%error, %route, "sweeping a route failed"),
+            }
+        }
+        self.remove_state()
+    }
+
+    fn save(&self, routes: &[&Route]) -> io::Result<()> {
+        let lines: String = routes
+            .iter()
+            .map(|route| route.state_line() + "\n")
+            .collect();
+        if let Some(dir) = self.settings.state_file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&self.settings.state_file, lines)
+    }
+
+    fn remove_state(&self) -> io::Result<()> {
+        match fs::remove_file(&self.settings.state_file) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn host(address: IpAddr) -> Network {
+    Network {
+        address,
+        prefix_len: if address.is_ipv4() { 32 } else { 128 },
+    }
+}
+
+async fn add_route(route: Route) -> io::Result<()> {
+    run_route("add", route).await
+}
+
+/// A route that is gone already is no error, nor is one into a utun that is closed, which took
+/// its routes with it.
+async fn delete_route(route: Route) -> io::Result<()> {
+    if let Via::Interface(name) = &route.via
+        && sys::interface_index(name).is_err()
+    {
+        return Ok(());
+    }
+    match run_route("delete", route).await {
+        Err(error) if error.to_string().contains("not in table") => Ok(()),
+        done => done,
+    }
+}
+
+async fn run_route(action: &'static str, route: Route) -> io::Result<()> {
+    spawn_blocking(move || {
+        let args = route.args();
+        let mut command = vec!["-n", action];
+        command.extend(args.iter().map(String::as_str));
+        sys::run("route", &command).map(drop)
+    })
+    .await
+    .map_err(io::Error::other)?
+}
+
+fn exists(error: &io::Error) -> bool {
+    error.to_string().contains("File exists")
+}
+
+fn open_tun(tun: &TunConfig) -> io::Result<TunDevice> {
+    let device = DeviceBuilder::new()
+        .ipv4(tun.address, tun.prefix_len, Some(tun.resolver))
+        .ipv6(IPV6_ADDRESS, IPV6_PREFIX_LEN)
+        .mtu(tun.mtu)
+        .associate_route(false)
+        .build_sync()?;
+    device.set_nonblocking(true)?;
+    let name = device.name()?;
+    Ok(TunDevice {
+        device,
+        event: Arc::new(InterruptEvent::new()?),
+        name,
+    })
+}
+
+impl Platform for TunPlatform {
+    type Device = TunDevice;
+
+    async fn open(&self, tun: &TunConfig) -> io::Result<TunDevice> {
+        let tun = *tun;
+        let device = spawn_blocking(move || open_tun(&tun))
+            .await
+            .map_err(io::Error::other)??;
+        tracing::info!(utun = %device.name, "the router's utun is open");
+        self.shared.network.lock().await.tun = Some(device.name.clone());
+        Ok(device)
+    }
+
+    async fn configure(&self, wanted: &NetworkConfig) -> io::Result<()> {
+        self.shared.configure(wanted).await
+    }
+
+    async fn clear(&self) -> io::Result<()> {
+        self.shared.clear().await
+    }
+
+    async fn sweep(&self) -> io::Result<()> {
+        self.shared.sweep().await
+    }
+
+    fn bind(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
+        let physical = lock(&self.shared.physical);
+        let v6 = domain == Domain::IPV6;
+        let path = if v6 {
+            physical.v6.as_ref().or(physical.v4.as_ref())
+        } else {
+            physical.v4.as_ref()
+        };
+        let index = path
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NetworkUnreachable))?
+            .index;
+        drop(physical);
+        let index = NonZeroU32::new(index);
+        if v6 {
+            socket.bind_device_by_index_v6(index)
+        } else {
+            socket.bind_device_by_index_v4(index)
+        }
+    }
+
+    fn resolvers(&self) -> Vec<SocketAddr> {
+        lock(&self.shared.physical).resolvers.clone()
+    }
+}
+
+/// The open utun. Closing it removes it and the routes into it.
+pub struct TunDevice {
+    device: SyncDevice,
+    event: Arc<InterruptEvent>,
+    name: String,
+}
+
+// No Debug: tun-rs' types have none.
+impl fmt::Debug for TunDevice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TunDevice")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PacketIo for TunDevice {
+    fn try_recv(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        match self.device.recv(buf) {
+            Ok(len) => Ok(Some(len)),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn send(&mut self, packet: &[u8]) -> io::Result<()> {
+        match self.device.send(packet) {
+            Ok(_) => Ok(()),
+            // A full queue drops the packet, as a link would.
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock
+                    || error.raw_os_error() == Some(NO_BUFFER_SPACE) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn wait(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        match self.device.wait_readable_intr_timeout(&self.event, timeout) {
+            Ok(()) => Ok(()),
+            // The event stays set until reset. Resetting before the stack checks its channels
+            // keeps any wake that lands after this point.
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => self.event.reset(),
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl Device for TunDevice {
+    fn waker(&self) -> Arc<dyn Wake> {
+        Arc::new(Waker(Arc::clone(&self.event)))
+    }
+}
+
+struct Waker(Arc<InterruptEvent>);
+
+impl Wake for Waker {
+    fn wake(&self) {
+        if let Err(error) = self.0.trigger() {
+            tracing::warn!(%error, "waking the stack failed");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_host_networks_cover_one_address() {
+        assert_eq!(
+            host("10.150.0.11".parse().unwrap()).to_string(),
+            "10.150.0.11/32"
+        );
+        assert_eq!(
+            host("fd7a::53".parse().unwrap()).to_string(),
+            "fd7a::53/128"
+        );
+    }
+
+    #[test]
+    fn test_route_errors_are_told_apart() {
+        assert!(exists(&io::Error::other(
+            "route -n add: add net default: gateway 10.0.0.1: File exists"
+        )));
+        assert!(!exists(&io::Error::other("route: bad address")));
+    }
+}
