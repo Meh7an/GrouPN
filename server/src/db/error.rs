@@ -13,6 +13,10 @@ pub enum DbError {
     Query(#[from] diesel::result::Error),
     #[error("a migration failed: {0}")]
     Migration(Box<dyn Error + Send + Sync>),
+    #[error("no database connection: {0}")]
+    Pool(#[from] diesel::r2d2::PoolError),
+    #[error("a reader kept the write-ahead log from being checkpointed")]
+    CheckpointBusy,
     #[error("the {table} table holds a {column} the server cannot use")]
     Corrupt {
         table: &'static str,

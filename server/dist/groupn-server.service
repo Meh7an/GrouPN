@@ -1,0 +1,42 @@
+[Unit]
+Description=GrouPN server companion
+# It listens on the hub's overlay address, which wg-quick puts on wg0. If the address is not
+# there yet, the bind fails and the restart below tries again.
+After=wg-quick@wg0.service
+Wants=wg-quick@wg0.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/groupn-server serve
+Restart=on-failure
+RestartSec=5
+# The database (keys included), root's alone.
+StateDirectory=groupn
+StateDirectoryMode=0700
+UMask=0077
+# Root, but only for what it changes: the two config folders gen.py's README installs into,
+# WireGuard and routes over netlink (CAP_NET_ADMIN), and sing-box's reload through systemd.
+ProtectSystem=strict
+ReadWritePaths=/etc/wireguard /etc/stealth-lan
+CapabilityBoundingSet=CAP_NET_ADMIN
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# A pending address change is applied before it exits (2 s after its answer).
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

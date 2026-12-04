@@ -5,7 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
-diesel = { version = "2.4.0", features = ["sqlite", "returning_clauses_for_sqlite_3_35"] }
+anyhow = "1.0.105"
+axum = "0.8.9"
+clap = { version = "4.6.10", features = ["derive"] }
+diesel = { version = "2.4.0", features = ["sqlite", "returning_clauses_for_sqlite_3_35", "r2d2"] }
 diesel_migrations = { version = "2.4.0", features = ["sqlite"] }
 libsqlite3-sys = { version = "0.40.0", features = ["bundled"] }
 overlay-core = { version = "0.1.0", path = "../core" }
@@ -14,6 +17,10 @@ serde_json = "1.0.154"
 shared = { version = "0.1.0", path = "../shared", features = ["diesel"] }
 ssh-key = { version = "0.6.7", default-features = false, features = ["std", "ed25519", "getrandom"] }
 thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+tower = { version = "0.5.3", features = ["util"] }

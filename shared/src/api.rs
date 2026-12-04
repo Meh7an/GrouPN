@@ -3,7 +3,7 @@
 //! The server knows the caller by its own overlay source address (decision 5), so no request
 //! names the caller. Readers ignore unknown fields, so either side can gain fields first.
 
-use std::{fmt, str::FromStr};
+use std::{fmt, net::SocketAddrV4, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,11 +11,37 @@ use crate::{
     admin::{AdminAction, AuditEntry},
     encoding::{self, serde_via_text},
     error::{EncodedKind, ValidationError},
+    method::SERVER_OVERLAY_ADDRESS,
     net::HostNumber,
     peer::{PeerName, PeerStatus},
+    profile::{CdnEndpoint, ServerEndpoint},
     service::{ServiceEntry, ServiceSpec},
     time::Timestamp,
 };
+
+/// The companion's TCP port. It listens on [`SERVER_OVERLAY_ADDRESS`] only, in plain HTTP:
+/// WireGuard already encrypts the traffic and proves the caller (Mehran, 2026-12-04).
+pub const SERVER_PORT: u16 = 8066;
+
+/// The companion's address on the overlay.
+pub const SERVER_SOCKET: SocketAddrV4 = SocketAddrV4::new(SERVER_OVERLAY_ADDRESS, SERVER_PORT);
+
+/// The companion's routes. Every one answers only a peer calling from its own overlay
+/// address.
+pub mod paths {
+    /// `GET`: [`PeerList`](super::PeerList).
+    pub const PEERS: &str = "/v1/peers";
+    /// `GET`: [`ServiceList`](super::ServiceList); `PUT`: [`SetServices`](super::SetServices),
+    /// answered with the caller's services as a [`ServiceList`](super::ServiceList).
+    pub const SERVICES: &str = "/v1/services";
+    /// `GET`: [`FreeAddresses`](super::FreeAddresses).
+    pub const FREE_ADDRESSES: &str = "/v1/addresses";
+    /// `POST`: [`AddressChangeRequest`](super::AddressChangeRequest), answered with an
+    /// [`AddressLease`](crate::AddressLease).
+    pub const ADDRESS: &str = "/v1/address";
+    /// `GET`: [`Exits`](super::Exits).
+    pub const EXITS: &str = "/v1/exits";
+}
 
 /// Every peer, with presence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +65,14 @@ pub struct SetServices {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FreeAddresses {
     pub hosts: Vec<HostNumber>,
+}
+
+/// The exit routes as the server has them set up now, so an agent picks up a change (the CDN
+/// set up later) without a new bundle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Exits {
+    pub reality: ServerEndpoint,
+    pub cdn: Option<CdnEndpoint>,
 }
 
 /// Asks to move the caller to a free address. The server answers with an

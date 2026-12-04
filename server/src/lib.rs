@@ -8,11 +8,12 @@
 //! - [`peers`]: add, revoke and re-address, applied to the hub by [`apply`].
 //! - [`presence`] and [`probe`]: who is online, and which services answer.
 //! - [`bundle`]: what an admin hands a new device; [`admin`]: the signed challenge.
+//! - [`api`]: the HTTP API on `10.66.0.1`, which runs the rest on blocking threads.
 //!
-//! Everything here is synchronous and reaches the hub through [`host::Host`]; there is no
-//! HTTP yet (M3.2).
+//! The logic is synchronous and reaches the hub through [`host::Host`].
 
 pub mod admin;
+pub mod api;
 pub mod apply;
 pub mod bundle;
 pub mod db;

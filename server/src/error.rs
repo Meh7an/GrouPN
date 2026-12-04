@@ -1,6 +1,6 @@
 use shared::api::ApiError;
 
-use crate::{db::DbError, host::HostError};
+use crate::{db::DbError, host::HostError, render::Mismatch};
 
 /// Why a companion operation did not complete. No variant carries a key or a stored value.
 #[derive(Debug, thiserror::Error)]
@@ -20,6 +20,11 @@ pub enum Error {
     NotRendered(&'static str),
     #[error("{0} has no installed path on the hub")]
     NotInstallable(String),
+    /// The installed server files are not what the database renders: something other than
+    /// the companion changed them, or its last apply failed. No change is made until they
+    /// match again (Mehran, 2026-12-04).
+    #[error("the installed server files differ from the database's rendering: {0:?}")]
+    Drift(Vec<Mismatch>),
     #[error("the system random source failed")]
     Random,
 }

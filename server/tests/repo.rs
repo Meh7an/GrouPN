@@ -470,3 +470,23 @@ fn test_peer_kind_column_reads_back_as_written() {
         .unwrap();
     assert_eq!(kind, "app");
 }
+
+#[test]
+fn test_checkpoint_reader_on_old_snapshot_is_busy_until_it_ends() {
+    let (dir, mut writer) = open_temp();
+    let mut reader = open(&dir.path().join("groupn.db")).unwrap();
+    sql_query("PRAGMA busy_timeout = 0")
+        .execute(&mut writer)
+        .unwrap();
+    sql_query("BEGIN").execute(&mut reader).unwrap();
+    peers::table.count().get_result::<i64>(&mut reader).unwrap();
+    let phone = peer("phone-03", DeviceKind::App, 3, &[]);
+    repo::insert_peer(&mut writer, &phone, &keys(0x22), at(0)).unwrap();
+
+    assert!(matches!(
+        server::db::checkpoint(&mut writer),
+        Err(DbError::CheckpointBusy)
+    ));
+    sql_query("COMMIT").execute(&mut reader).unwrap();
+    server::db::checkpoint(&mut writer).unwrap();
+}

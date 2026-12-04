@@ -18,14 +18,22 @@ pub(crate) const CASES: [&str; 3] = ["base", "cdn-edge-subnets", "cdn-no-edge-no
 pub(crate) const NOW: Timestamp = Timestamp::from_unix_seconds(1_764_800_000);
 
 pub(crate) struct TestDb {
-    _dir: TempDir,
+    dir: TempDir,
     pub(crate) conn: SqliteConnection,
 }
 
+impl TestDb {
+    pub(crate) fn path(&self) -> PathBuf {
+        self.dir.path().join(DB_FILE)
+    }
+}
+
+const DB_FILE: &str = "groupn.db";
+
 pub(crate) fn test_db() -> TestDb {
     let dir = tempfile::tempdir().unwrap();
-    let conn = db::open(&dir.path().join("groupn.db")).unwrap();
-    TestDb { _dir: dir, conn }
+    let conn = db::open(&dir.path().join(DB_FILE)).unwrap();
+    TestDb { dir, conn }
 }
 
 fn case_dir(case: &str) -> PathBuf {

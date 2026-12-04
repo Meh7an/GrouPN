@@ -140,6 +140,20 @@ pub fn compare_installed(
     Ok(mismatches)
 }
 
+/// Renders the database and compares it with the installed files.
+///
+/// # Errors
+/// [`Error::Drift`] naming each file that differs; otherwise as [`deployment`],
+/// [`server_files`] and [`compare_installed`].
+pub fn check_installed(conn: &mut SqliteConnection, host: &impl Host) -> Result<(), Error> {
+    let mismatches = compare_installed(host, &server_files(&deployment(conn)?)?)?;
+    if mismatches.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Drift(mismatches))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

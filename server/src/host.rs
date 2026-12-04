@@ -2,14 +2,17 @@
 //! the phones' MTU routes, sing-box and the service probes.
 //!
 //! The logic only talks to the hub through [`Host`], so every test runs on a recording fake.
-//! [`SystemHost`] is the real one, on std.
+//! [`SystemHost`] is the real one, on std; [`RootedHost`] reads a local copy of the hub's
+//! files and changes nothing.
 
 #[cfg(test)]
 pub(crate) mod fake;
+mod rooted;
 
 use std::{net::SocketAddrV4, path::Path, time::Duration};
 
 use overlay_core::FileMode;
+pub use rooted::RootedHost;
 use shared::HostNumber;
 
 /// The hub's WireGuard interface.
@@ -41,6 +44,8 @@ pub enum HostError {
     },
     #[error("{command} printed line {line} in a form the server cannot read")]
     Output { command: &'static str, line: usize },
+    #[error("cannot {action}: the hub is a read-only copy")]
+    ReadOnly { action: &'static str },
 }
 
 /// The hub, as the companion changes and observes it.

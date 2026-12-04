@@ -1,0 +1,199 @@
+//! `groupn-server`: the companion on the hub, its one-time import of gen.py's state, and the
+//! check that the installed server files are what the database renders.
+
+use std::{
+    fs,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use server::{
+    db,
+    host::{Host, RootedHost},
+    import, render,
+};
+use shared::{Timestamp, api::SERVER_SOCKET};
+
+const DEFAULT_DB: &str = "/var/lib/groupn/server.db";
+
+#[derive(Debug, Parser)]
+#[command(name = "groupn-server", about = "GrouPN's server companion")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Serves the API to the overlay's peers (on the hub, Linux only).
+    Serve {
+        #[arg(long, default_value = DEFAULT_DB)]
+        db: PathBuf,
+        #[arg(long, default_value_t = SocketAddr::V4(SERVER_SOCKET))]
+        listen: SocketAddr,
+    },
+    /// Imports gen.py's state.json and edit block into an empty database, once. Nothing is
+    /// kept unless the rendering equals the installed server files.
+    Import {
+        /// The edit block: the settings and CLIENTS, in the golden cases' input.json shape.
+        #[arg(long)]
+        input: PathBuf,
+        /// gen.py's out/state.json.
+        #[arg(long)]
+        state: PathBuf,
+        #[arg(long, default_value = DEFAULT_DB)]
+        db: PathBuf,
+        /// Reads the installed files from a local copy of the hub (`<root>/etc/...`).
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
+    /// Compares the installed server files with the database's rendering; exits 1 when any
+    /// differs. Prints file names only.
+    Check {
+        #[arg(long, default_value = DEFAULT_DB)]
+        db: PathBuf,
+        /// Reads the installed files from a local copy of the hub (`<root>/etc/...`).
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
+}
+
+fn main() -> Result<ExitCode> {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .without_time()
+        .with_target(false)
+        .init();
+    match Cli::parse().command {
+        Command::Serve { db, listen } => {
+            serve(&existing(&db)?, listen)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Import {
+            input,
+            state,
+            db,
+            root,
+        } => match root {
+            Some(root) => import_on(&RootedHost::new(root), &input, &state, &db),
+            None => import_on(&hub()?, &input, &state, &db),
+        },
+        Command::Check { db, root } => {
+            let db = existing(&db)?;
+            match root {
+                Some(root) => check_on(&RootedHost::new(root), &db),
+                None => check_on(&hub()?, &db),
+            }
+        }
+    }
+}
+
+fn import_on(host: &impl Host, input: &Path, state: &Path, db: &Path) -> Result<ExitCode> {
+    let input =
+        fs::read_to_string(input).with_context(|| format!("cannot read {}", input.display()))?;
+    let state =
+        fs::read_to_string(state).with_context(|| format!("cannot read {}", state.display()))?;
+    let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
+    let report = import::import(&mut conn, host, &input, &state, Timestamp::now())?;
+    let names = |names: &[shared::PeerName]| {
+        names
+            .iter()
+            .map(|name| name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    println!(
+        "imported {} peers: {}",
+        report.peers.len(),
+        names(&report.peers)
+    );
+    if !report.orphans.is_empty() {
+        println!(
+            "not imported (gone from CLIENTS): {}",
+            names(&report.orphans)
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn check_on(host: &impl Host, db: &Path) -> Result<ExitCode> {
+    let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
+    let files = render::server_files(&render::deployment(&mut conn)?)?;
+    let mismatches = render::compare_installed(host, &files)?;
+    for mismatch in &mismatches {
+        println!("{:?}\t{}", mismatch.drift, mismatch.path);
+    }
+    if mismatches.is_empty() {
+        println!(
+            "the {} installed server files equal the rendering",
+            files.len()
+        );
+        Ok(ExitCode::SUCCESS)
+    } else {
+        Ok(ExitCode::FAILURE)
+    }
+}
+
+/// Refuses a database path that does not exist, instead of creating an empty database there.
+fn existing(db: &Path) -> Result<PathBuf> {
+    if !db.is_file() {
+        bail!("{} does not exist; run the import first", db.display());
+    }
+    Ok(db.to_owned())
+}
+
+#[cfg(unix)]
+fn hub() -> Result<server::host::SystemHost> {
+    Ok(server::host::SystemHost)
+}
+
+#[cfg(not(unix))]
+fn hub() -> Result<RootedHost> {
+    bail!("only the hub has the installed files; pass --root with a copy of them")
+}
+
+#[cfg(target_os = "linux")]
+fn serve(db: &Path, listen: SocketAddr) -> Result<()> {
+    use server::{api, host::SystemHost};
+    use tokio::{
+        net::TcpListener,
+        signal::unix::{SignalKind, signal},
+    };
+
+    const POOL_SIZE: u32 = 4;
+
+    let runtime = tokio::runtime::Runtime::new().context("cannot start the runtime")?;
+    runtime.block_on(async {
+        let pool = db::open_pool(db, POOL_SIZE)
+            .with_context(|| format!("cannot open {}", db.display()))?;
+        let state = api::AppState::new(pool, SystemHost, api::APPLY_DELAY);
+        match state.check_installed().await {
+            Ok(()) => tracing::info!("the installed server files equal the database"),
+            Err(error) => tracing::error!("changes are refused until this is fixed: {error:#}"),
+        }
+        tokio::spawn(state.clone().run_probes(api::PROBE_INTERVAL));
+        let listener = TcpListener::bind(listen)
+            .await
+            .with_context(|| format!("cannot listen on {listen}"))?;
+        let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
+        let shutdown = async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            tracing::info!("stopping");
+        };
+        tracing::info!("serving on {listen}");
+        api::serve(listener, state, shutdown).await?;
+        Ok(())
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn serve(_db: &Path, _listen: SocketAddr) -> Result<()> {
+    bail!("the companion serves on the hub only (Linux)")
+}

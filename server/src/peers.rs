@@ -4,12 +4,15 @@
 //! The server makes every key (Mehran, 2026-12-04), so adding a peer makes its WireGuard
 //! keypair and VLESS UUID here.
 
-use diesel::{Connection, SqliteConnection, connection::SimpleConnection};
+use diesel::{Connection, SqliteConnection};
 use shared::{AddressLease, DeviceKind, HostNumber, Peer, PeerName, Timestamp, api::ApiError};
 
 use crate::{
     apply::{RouteChange, apply},
-    db::repo::{self, PeerKeys, StoredPeer},
+    db::{
+        self,
+        repo::{self, PeerKeys, StoredPeer},
+    },
     error::Error,
     host::Host,
     pool,
@@ -57,11 +60,12 @@ pub fn add_peer(
 
 /// Revokes the peer for good: its private key is wiped, its name, address and subnets are
 /// freed, and it leaves WireGuard and sing-box. The database is then checkpointed, so the
-/// wiped key does not stay in the write-ahead log.
+/// wiped key does not stay in the write-ahead log; a failed apply still checkpoints.
 ///
 /// # Errors
-/// [`ApiError::PeerNotFound`] as [`Error::Refused`]; otherwise [`Error::Db`] or as
-/// [`apply`].
+/// [`ApiError::PeerNotFound`] as [`Error::Refused`]; otherwise as [`apply`], then
+/// [`Error::Db`], with [`DbError::CheckpointBusy`](crate::db::DbError::CheckpointBusy) when
+/// a reader kept the checkpoint from finishing.
 pub fn revoke_peer(
     conn: &mut SqliteConnection,
     host: &impl Host,
@@ -72,13 +76,14 @@ pub fn revoke_peer(
     if !repo::revoke_peer(conn, name, now)? {
         return Err(not_found(name));
     }
-    conn.batch_execute("PRAGMA wal_checkpoint(TRUNCATE);")?;
-    apply(
+    let applied = apply(
         conn,
         host,
         phone_routes(&peer, &[RouteChange::Remove(peer.host())]),
-    )?;
-    Ok(())
+    );
+    let checkpointed = db::checkpoint(conn);
+    applied?;
+    Ok(checkpointed?)
 }
 
 /// Moves a peer to another free address, as an admin (`ReaddressPeer`). Moving a peer to
@@ -94,15 +99,67 @@ pub fn readdress_peer(
     new_host: HostNumber,
     now: Timestamp,
 ) -> Result<AddressLease, Error> {
-    let lease = AddressLease {
-        peer: name.clone(),
-        host: new_host,
-        since: now,
-    };
-    let old = conn.transaction(|conn| {
+    let change = commit_readdress(conn, name, new_host, now)?;
+    change.apply(conn, host)?;
+    Ok(change.lease)
+}
+
+/// An address change the database holds and the hub does not have yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "the hub keeps the old address until the change is applied"]
+pub struct Readdress {
+    pub lease: AddressLease,
+    /// The peer's old address, `None` when it asked for the address it has.
+    from: Option<HostNumber>,
+    kind: DeviceKind,
+}
+
+impl Readdress {
+    /// Whether the peer moved; a move to the address it had changes nothing.
+    pub fn moved(&self) -> bool {
+        self.from.is_some()
+    }
+
+    /// Brings the hub in line with the database, as [`apply`] does.
+    ///
+    /// # Errors
+    /// As [`apply`].
+    pub fn apply(&self, conn: &mut SqliteConnection, host: &impl Host) -> Result<(), Error> {
+        let Some(from) = self.from else {
+            return Ok(());
+        };
+        let routes = match self.kind {
+            DeviceKind::App => vec![RouteChange::Remove(from), RouteChange::Set(self.lease.host)],
+            DeviceKind::Node => Vec::new(),
+        };
+        apply(conn, host, &routes).map(drop)
+    }
+}
+
+/// Moves a peer to another free address in the database only; the caller applies the result.
+///
+/// # Errors
+/// [`ApiError::PeerNotFound`] or [`ApiError::AddressTaken`] as [`Error::Refused`]; otherwise
+/// [`Error::Db`].
+pub fn commit_readdress(
+    conn: &mut SqliteConnection,
+    name: &PeerName,
+    new_host: HostNumber,
+    now: Timestamp,
+) -> Result<Readdress, Error> {
+    conn.transaction(|conn| {
         let peer = find(conn, name)?.peer;
+        let lease = AddressLease {
+            peer: name.clone(),
+            host: new_host,
+            since: now,
+        };
         if peer.host() == new_host {
-            return Ok(None);
+            return Ok(Readdress {
+                lease,
+                from: None,
+                kind: peer.kind(),
+            });
         }
         let active = repo::active_peers(conn)?;
         pool::check_host_free(
@@ -111,32 +168,34 @@ pub fn readdress_peer(
             Some(name),
         )?;
         repo::readdress_peer(conn, name, new_host)?;
-        Ok::<_, Error>(Some(peer))
-    })?;
-    if let Some(peer) = old {
-        let routes = [RouteChange::Remove(peer.host()), RouteChange::Set(new_host)];
-        apply(conn, host, phone_routes(&peer, &routes))?;
-    }
-    Ok(lease)
+        Ok(Readdress {
+            lease,
+            from: Some(peer.host()),
+            kind: peer.kind(),
+        })
+    })
 }
 
 /// A peer's own request to move to a free address (`AddressChangeRequest`). Nodes may, since
 /// their agent rewrites their `wg0.conf`; a phone cannot rewrite its sing-box profile, so
 /// only an admin moves it (Mehran, 2026-12-04).
 ///
+/// Only the database changes here. The hub drops replies to the old address once it applies
+/// the move, so the caller answers the request first and applies afterwards (Mehran,
+/// 2026-12-04).
+///
 /// # Errors
-/// [`ApiError::AdminOnly`] for a phone; otherwise as [`readdress_peer`].
+/// [`ApiError::AdminOnly`] for a phone; otherwise as [`commit_readdress`].
 pub fn request_address(
     conn: &mut SqliteConnection,
-    host: &impl Host,
     caller: &StoredPeer,
     new_host: HostNumber,
     now: Timestamp,
-) -> Result<AddressLease, Error> {
+) -> Result<Readdress, Error> {
     if caller.peer.kind() == DeviceKind::App {
         return Err(Error::Refused(ApiError::AdminOnly));
     }
-    readdress_peer(conn, host, caller.peer.name(), new_host, now)
+    commit_readdress(conn, caller.peer.name(), new_host, now)
 }
 
 fn find(conn: &mut SqliteConnection, name: &PeerName) -> Result<StoredPeer, Error> {
@@ -382,13 +441,20 @@ mod tests {
         let phone = repo::find_active_peer(&mut db.conn, &name("phone-03"))
             .unwrap()
             .unwrap();
-        let result = request_address(&mut db.conn, &hub, &phone, host(30), NOW);
+        let result = request_address(&mut db.conn, &phone, host(30), NOW);
         assert_eq!(refusal(result), ApiError::AdminOnly);
         let node = repo::find_active_peer(&mut db.conn, &name("laptop-02"))
             .unwrap()
             .unwrap();
-        let lease = request_address(&mut db.conn, &hub, &node, host(30), NOW).unwrap();
-        assert_eq!(lease.host, host(30));
+        let change = request_address(&mut db.conn, &node, host(30), NOW).unwrap();
+        assert_eq!(change.lease.host, host(30));
+        assert!(change.moved());
+        assert_eq!(hub.take_calls(), []);
+        change.apply(&mut db.conn, &hub).unwrap();
+        assert_eq!(
+            hub.take_calls(),
+            [Call::Write(PathBuf::from(WG_CONF)), written_syncconf(&hub)]
+        );
     }
 
     #[test]

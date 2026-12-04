@@ -10,7 +10,7 @@ pub const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
 /// Set on every connection: SQLite leaves foreign keys off unless asked, per connection, and
 /// `secure_delete` zeroes freed pages, so a wiped key does not linger in the file.
-const CONNECTION_PRAGMAS: &str = "
+pub(super) const CONNECTION_PRAGMAS: &str = "
     PRAGMA foreign_keys = ON;
     PRAGMA secure_delete = ON;
     PRAGMA journal_mode = WAL;
