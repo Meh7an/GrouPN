@@ -495,6 +495,12 @@ fn pump_down(socket: &mut tcp::Socket, bridge: &mut Bridge) -> bool {
                 Ok(chunk) => bridge.pending = Some((chunk, 0)),
                 Err(TryRecvError::Empty) => return moved,
                 Err(TryRecvError::Disconnected) => {
+                    // The task sets the reset before it lets the channel go, so a reset set
+                    // after this turn's first look is seen here, before a FIN goes out.
+                    if bridge.reset.swap(false, Ordering::SeqCst) {
+                        socket.abort();
+                        return true;
+                    }
                     if !bridge.down_closed {
                         // The target's side ended: FIN the client after what is queued.
                         bridge.down_closed = true;

@@ -10,8 +10,9 @@ use std::{
 };
 
 use smoltcp::socket::tcp;
+use tokio::sync::mpsc;
 
-use super::{Config, Dispatch, Stats, flow::Ends, parse_syn, run};
+use super::{Config, Dispatch, Engine, Stats, flow::Ends, parse_syn, pump_down, run};
 use crate::{
     fake::{Host, MemoryTun, STALL_LIMIT, TCP_BUFFER, Wire, WireWaker, receive_all},
     packet,
@@ -73,13 +74,7 @@ impl Rig {
         let to_stack = Arc::new(Wire::default());
         let to_host = Arc::new(Wire::default());
         let stop = Arc::new(AtomicBool::new(false));
-        let config = Config {
-            mtu: MTU,
-            address: TUN.resolver,
-            prefix_len: TUN.prefix_len,
-            tcp_buffer: TCP_BUFFER,
-            max_flows,
-        };
+        let config = config(max_flows);
         let dispatch = Arc::new(ToTarget {
             target,
             runtime: runtime.handle().clone(),
@@ -118,6 +113,16 @@ impl Rig {
         self.stop.store(true, Ordering::Release);
         self.to_stack.wake();
         self.stack.join().unwrap().unwrap()
+    }
+}
+
+fn config(max_flows: usize) -> Config {
+    Config {
+        mtu: MTU,
+        address: TUN.resolver,
+        prefix_len: TUN.prefix_len,
+        tcp_buffer: TCP_BUFFER,
+        max_flows,
     }
 }
 
@@ -233,6 +238,52 @@ fn test_stack_refused_flow_is_reset_after_dispatch_sees_destination() {
 
     assert_eq!(seen, [SocketAddr::V4(service(9))]);
     assert_eq!(stats.flows_opened, 1);
+}
+
+/// Holds the last flow's ends for the test to end itself.
+#[derive(Debug, Default)]
+struct Keep(Mutex<Option<Ends>>);
+
+impl Dispatch for Keep {
+    fn tcp(&self, _target: SocketAddr, ends: Ends) {
+        *self.0.lock().unwrap() = Some(ends);
+    }
+
+    fn packet(&self, _packet: &[u8]) -> bool {
+        false
+    }
+}
+
+#[test]
+fn test_stack_flow_refused_after_the_reset_check_is_reset_not_closed() {
+    let to_stack = Arc::new(Wire::default());
+    let to_host = Arc::new(Wire::default());
+    let mut tun = MemoryTun {
+        to_stack: Arc::clone(&to_stack),
+        to_host: Arc::clone(&to_host),
+    };
+    let waker: Arc<dyn Wake> = Arc::new(WireWaker(Arc::clone(&to_stack)));
+    let mut engine = Engine::new(&config(16), waker);
+    let dispatch = Keep::default();
+    let (_tx, mut injected) = mpsc::channel(1);
+    let mut host = Host::new(to_stack, to_host, MTU);
+    host.connect(service(PORT));
+    let ends = host.until(|_| {
+        engine.turn(&mut tun, &dispatch, &mut injected).unwrap();
+        dispatch.0.lock().unwrap().take()
+    });
+
+    // The task refuses between the stack's reset check and its look at the download channel.
+    ends.refuse();
+    let (&handle, flow) = engine.flows.iter_mut().next().unwrap();
+    let socket = engine.sockets.get_mut::<tcp::Socket>(handle);
+    pump_down(socket, flow.bridge.as_mut().unwrap());
+
+    assert_eq!(
+        socket.state(),
+        tcp::State::Closed,
+        "a FIN would end it cleanly"
+    );
 }
 
 #[test]
