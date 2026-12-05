@@ -42,18 +42,28 @@ internal sealed class TrayIcon : IDisposable
         _dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
 
         _heroItem = new MenuFlyoutItem { Command = status.HeroCommand };
-        // Profile and exit route selection arrive in M5.1; until then both show, disabled.
-        _profileMenu = new MenuFlyoutSubItem { Text = Strings.MenuProfile, IsEnabled = false };
+        _profileMenu = new MenuFlyoutSubItem { Text = Strings.MenuProfile };
         foreach (var profile in Names.Profiles)
         {
-            var item = new RadioMenuFlyoutItem { Text = Names.For(profile), GroupName = "profile" };
+            var item = new RadioMenuFlyoutItem
+            {
+                Text = Names.For(profile),
+                GroupName = "profile",
+                Command = status.SelectProfileCommand,
+                CommandParameter = profile,
+            };
             _profiles.Add((item, profile));
             _profileMenu.Items.Add(item);
         }
-        _exitMenu = new MenuFlyoutSubItem { Text = Strings.MenuExitRoute, IsEnabled = false };
-        foreach (var exit in new[] { Exit.Reality, Exit.Cdn })
+        _exitMenu = new MenuFlyoutSubItem { Text = Strings.MenuExitRoute };
+        foreach (var exit in Names.Exits)
         {
-            var item = new RadioMenuFlyoutItem { Text = Names.For(exit), GroupName = "exit" };
+            var item = new RadioMenuFlyoutItem
+            {
+                GroupName = "exit",
+                Command = status.SelectExitCommand,
+                CommandParameter = exit,
+            };
             _exits.Add((item, exit));
             _exitMenu.Items.Add(item);
         }
@@ -106,12 +116,15 @@ internal sealed class TrayIcon : IDisposable
         _stateLine.Text = _status.TrayLine;
         _heroItem.Text = _status.ActionLabel;
         _heroItem.IsEnabled = _status.HasProfile && _status.IsReachable;
+        _profileMenu.IsEnabled = _status.CanSwitch;
+        _exitMenu.IsEnabled = _status.CanSwitch;
         foreach (var (item, profile) in _profiles)
         {
             item.IsChecked = _status.HasProfile && Names.IndexOf(profile) == _status.ProfileIndex;
         }
         foreach (var (item, exit) in _exits)
         {
+            item.Text = _status.ExitMenuLabel(exit);
             item.IsChecked = _status.HasProfile && exit == _status.Exit;
             item.IsEnabled = _status.Exits.Contains(exit);
         }

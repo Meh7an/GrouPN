@@ -70,6 +70,20 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
             options => _client.DisconnectAsync(new DisconnectRequest(), options),
             cancellationToken);
 
+    public Task<SetProfileResponse> SetProfileAsync(
+        Profile profile,
+        CancellationToken cancellationToken)
+    {
+        var request = new SetProfileRequest { Profile = profile };
+        return Invoke(options => _client.SetProfileAsync(request, options), cancellationToken);
+    }
+
+    public Task<SetExitResponse> SetExitAsync(Exit exit, CancellationToken cancellationToken)
+    {
+        var request = new SetExitRequest { Exit = exit };
+        return Invoke(options => _client.SetExitAsync(request, options), cancellationToken);
+    }
+
     public Task<PreviewBundleResponse> PreviewBundleAsync(
         ReadOnlyMemory<byte> bundle,
         CancellationToken cancellationToken)

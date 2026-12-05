@@ -10,6 +10,9 @@ public static class Names
     public static readonly IReadOnlyList<Profile> Profiles =
         [Profile.Lan, Profile.Internet, Profile.Full];
 
+    /// <summary>The exit routes in the order every picker shows them.</summary>
+    public static readonly IReadOnlyList<Exit> Exits = [Exit.Reality, Exit.Cdn];
+
     public static string For(Profile profile) =>
         profile switch
         {

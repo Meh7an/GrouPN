@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using CommunityToolkit.WinUI.Controls;
 using GrouPN.Tray;
 using GrouPN.ViewModels;
 using GrouPN.ViewModels.Flyout;
@@ -8,6 +9,7 @@ using Microsoft.UI;
 using Microsoft.UI.System;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
@@ -367,6 +369,14 @@ public sealed partial class TrayPopupWindow : Window
     {
         Dismiss();
         _openMain();
+    }
+
+    private void OnProfilePicked(object sender, SelectionChangedEventArgs args)
+    {
+        if (sender is Segmented picker)
+        {
+            ViewModel.PickProfileAt(picker.SelectedIndex);
+        }
     }
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs args)

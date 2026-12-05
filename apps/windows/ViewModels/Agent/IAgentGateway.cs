@@ -20,6 +20,15 @@ public interface IAgentGateway
     /// <summary>Disconnects, or cancels a connect in progress.</summary>
     Task<DisconnectResponse> DisconnectAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Changes the profile: while up or down the tunnel restarts with it; while off it is the
+    /// profile the next connect uses.
+    /// </summary>
+    Task<SetProfileResponse> SetProfileAsync(Profile profile, CancellationToken cancellationToken);
+
+    /// <summary>Changes the exit route, the same way as <see cref="SetProfileAsync"/>.</summary>
+    Task<SetExitResponse> SetExitAsync(Exit exit, CancellationToken cancellationToken);
+
     /// <summary>Describes a bundle file without importing it.</summary>
     Task<PreviewBundleResponse> PreviewBundleAsync(
         ReadOnlyMemory<byte> bundle,

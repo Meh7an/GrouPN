@@ -90,6 +90,14 @@
   <data name="AddressCopied" xml:space="preserve"><value>Address copied</value></data>
   <data name="ExitRoute" xml:space="preserve"><value>Exit route</value></data>
   <data name="ChangeExitRoute" xml:space="preserve"><value>Change exit route</value></data>
+  <data name="ExitPickerTitle" xml:space="preserve"><value>Choose exit route</value></data>
+  <data name="ExitPickerIntro" xml:space="preserve"><value>How this device reaches the server</value></data>
+  <data name="ExitRealityDescription" xml:space="preserve"><value>Straight to the server over port 443. Fastest.</value></data>
+  <data name="ExitCdnDescription" xml:space="preserve"><value>Through Cloudflare when the server is blocked. Slower.</value></data>
+  <data name="ExitNotSetUp" xml:space="preserve"><value>Not set up on the server yet.</value></data>
+  <data name="ExitPickerNote" xml:space="preserve"><value>Changing the exit reconnects the tunnel for a few seconds.</value></data>
+  <data name="UseExit" xml:space="preserve"><value>Use {0}</value><comment>{0}: REALITY or CDN fallback</comment></data>
+  <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="AlwaysViaVpn" xml:space="preserve"><value>{0} always via VPN</value></data>
   <data name="NeverViaVpn" xml:space="preserve"><value>{0} never via VPN</value></data>
   <data name="RulesSummary" xml:space="preserve"><value>{0}, {1}</value></data>
@@ -109,6 +117,7 @@
   <data name="TrayUnreachable" xml:space="preserve"><value>Can't reach the service</value></data>
   <data name="MenuProfile" xml:space="preserve"><value>Profile</value></data>
   <data name="MenuExitRoute" xml:space="preserve"><value>Exit route</value></data>
+  <data name="MenuExitNotSetUp" xml:space="preserve"><value>{0} (not set up yet)</value><comment>{0}: the exit route's name</comment></data>
   <data name="MenuCopyAddress" xml:space="preserve"><value>Copy my address ({0})</value></data>
   <data name="MenuCopyAddressNone" xml:space="preserve"><value>Copy my address</value></data>
   <data name="PopupExitLine" xml:space="preserve"><value>{0} {1}</value><comment>"Exit route" and its name</comment></data>

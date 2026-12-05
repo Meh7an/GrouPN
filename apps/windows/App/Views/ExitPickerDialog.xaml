@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The exit route picker (design/screens/ScreenRouting.dc.html), opened from Status. -->
+<ContentDialog
+    x:Class="GrouPN.Views.ExitPickerDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:GrouPN.ViewModels"
+    Title="{x:Bind vm:Strings.ExitPickerTitle}"
+    CloseButtonText="{x:Bind vm:Strings.Cancel}"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="{x:Bind Picker.CanUse, Mode=OneWay}"
+    PrimaryButtonStyle="{StaticResource AccentButtonStyle}"
+    PrimaryButtonText="{x:Bind Picker.UseLabel, Mode=OneWay}"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <StackPanel Spacing="12">
+        <TextBlock
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource BodyTextBlockStyle}"
+            Text="{x:Bind vm:Strings.ExitPickerIntro}"
+            TextWrapping="WrapWholeWords" />
+
+        <RadioButton
+            x:Name="RealityChoice"
+            AutomationProperties.HelpText="{x:Bind vm:Strings.ExitRealityDescription}"
+            AutomationProperties.Name="{x:Bind vm:Strings.ExitReality}"
+            Checked="OnRealityChecked"
+            GroupName="exit"
+            IsEnabled="{x:Bind Picker.IsRealityOffered}">
+            <StackPanel>
+                <TextBlock
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.ExitReality}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.ExitRealityDescription}"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
+        </RadioButton>
+
+        <RadioButton
+            x:Name="CdnChoice"
+            AutomationProperties.HelpText="{x:Bind vm:Strings.ExitCdnDescription}"
+            AutomationProperties.Name="{x:Bind vm:Strings.ExitCdn}"
+            Checked="OnCdnChecked"
+            GroupName="exit"
+            IsEnabled="{x:Bind Picker.IsCdnOffered}">
+            <StackPanel>
+                <TextBlock
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.ExitCdn}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.ExitCdnDescription}"
+                    TextWrapping="WrapWholeWords" />
+                <TextBlock
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.ExitNotSetUp}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Picker.IsCdnNoteVisible}" />
+            </StackPanel>
+        </RadioButton>
+
+        <TextBlock
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{x:Bind vm:Strings.ExitPickerNote}"
+            TextWrapping="WrapWholeWords" />
+    </StackPanel>
+</ContentDialog>

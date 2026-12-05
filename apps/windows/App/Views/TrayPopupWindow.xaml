@@ -29,11 +29,17 @@
             KeyDown="OnKeyDown"
             Spacing="12">
             <local:StatusHero IsCompact="True" ViewModel="{x:Bind ViewModel}" />
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.HasActionError, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ActionError, Mode=OneWay}"
+                Severity="Error" />
             <controls:Segmented
                 HorizontalAlignment="Stretch"
                 AutomationProperties.Name="{x:Bind ViewModel.ProfilePickerName, Mode=OneWay}"
-                IsEnabled="False"
-                SelectedIndex="{x:Bind ViewModel.ProfileIndex, Mode=OneWay}">
+                IsEnabled="{x:Bind ViewModel.CanSwitch, Mode=OneWay}"
+                SelectedIndex="{x:Bind ViewModel.ProfileIndex, Mode=OneWay}"
+                SelectionChanged="OnProfilePicked">
                 <!--
                   Explicit text blocks: with plain string content, this picker drew its middle
                   label ("Internet") tiny in the popup.
@@ -48,6 +54,13 @@
                     <TextBlock FontSize="14" Text="{x:Bind vm:Strings.ProfileFull}" />
                 </controls:SegmentedItem>
             </controls:Segmented>
+            <TextBlock
+                HorizontalAlignment="Center"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind vm:Strings.ProfileHint}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind ViewModel.IsProfileHintVisible, Mode=OneWay}" />
             <TextBlock
                 HorizontalAlignment="Center"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"

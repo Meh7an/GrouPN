@@ -36,12 +36,12 @@
                     Style="{StaticResource BodyStrongTextBlockStyle}"
                     Text="{x:Bind vm:Strings.ConnectWith}"
                     Visibility="{x:Bind ViewModel.IsConnectWithVisible, Mode=OneWay}" />
-                <!-- Changing the profile arrives in M5.1; until then it shows the profile only. -->
                 <controls:Segmented
                     HorizontalAlignment="Stretch"
                     AutomationProperties.Name="{x:Bind ViewModel.ProfilePickerName, Mode=OneWay}"
-                    IsEnabled="False"
-                    SelectedIndex="{x:Bind ViewModel.ProfileIndex, Mode=OneWay}">
+                    IsEnabled="{x:Bind ViewModel.CanSwitch, Mode=OneWay}"
+                    SelectedIndex="{x:Bind ViewModel.ProfileIndex, Mode=OneWay}"
+                    SelectionChanged="OnProfilePicked">
                     <controls:SegmentedItem>
                         <TextBlock FontSize="14" Text="{x:Bind vm:Strings.ProfileLan}" />
                     </controls:SegmentedItem>
@@ -112,11 +112,11 @@
                             VerticalAlignment="Center"
                             Style="{StaticResource BodyTextBlockStyle}"
                             Text="{x:Bind ViewModel.ExitName, Mode=OneWay}" />
-                        <!-- The exit route picker arrives in M5.1. -->
                         <HyperlinkButton
                             Grid.Column="2"
+                            Click="OnChangeExitClick"
                             Content="{x:Bind vm:Strings.ChangeExitRoute}"
-                            IsEnabled="False" />
+                            IsEnabled="{x:Bind ViewModel.CanSwitch, Mode=OneWay}" />
                     </Grid>
 
                     <Grid

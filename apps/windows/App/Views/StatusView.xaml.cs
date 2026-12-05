@@ -1,3 +1,4 @@
+using CommunityToolkit.WinUI.Controls;
 using GrouPN.ViewModels.Status;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -21,5 +22,27 @@ public sealed partial class StatusView : UserControl
     {
         get => (StatusViewModel?)GetValue(ViewModelProperty);
         set => SetValue(ViewModelProperty, value);
+    }
+
+    private void OnProfilePicked(object sender, SelectionChangedEventArgs args)
+    {
+        if (sender is Segmented picker)
+        {
+            ViewModel?.PickProfileAt(picker.SelectedIndex);
+        }
+    }
+
+    private async void OnChangeExitClick(object sender, RoutedEventArgs args)
+    {
+        if (ViewModel is not { } model)
+        {
+            return;
+        }
+        var picker = model.CreateExitPicker();
+        var dialog = new ExitPickerDialog(picker) { XamlRoot = XamlRoot };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await model.SelectExitCommand.ExecuteAsync(picker.Chosen);
+        }
     }
 }

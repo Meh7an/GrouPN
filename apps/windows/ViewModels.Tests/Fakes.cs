@@ -26,6 +26,17 @@ internal sealed class FakeGateway : IAgentGateway
     public Func<DisconnectResponse> DisconnectReply { get; set; } =
         () => new DisconnectResponse { Done = new Done() };
 
+    /// <summary>Answers SetProfile; a task the test holds keeps the switch in flight.</summary>
+    public Func<Task<SetProfileResponse>> SetProfileReply { get; set; } =
+        () => Task.FromResult(new SetProfileResponse { Done = new Done() });
+
+    public Func<Task<SetExitResponse>> SetExitReply { get; set; } =
+        () => Task.FromResult(new SetExitResponse { Done = new Done() });
+
+    public List<Profile> ProfilesSet { get; } = [];
+
+    public List<Exit> ExitsSet { get; } = [];
+
     public Func<byte[], PreviewBundleResponse> PreviewReply { get; set; } =
         _ => new PreviewBundleResponse { Summary = Bundles.Node() };
 
@@ -70,6 +81,20 @@ internal sealed class FakeGateway : IAgentGateway
     {
         Disconnects++;
         return Task.FromResult(DisconnectReply());
+    }
+
+    public Task<SetProfileResponse> SetProfileAsync(
+        Profile profile,
+        CancellationToken cancellationToken)
+    {
+        ProfilesSet.Add(profile);
+        return SetProfileReply();
+    }
+
+    public Task<SetExitResponse> SetExitAsync(Exit exit, CancellationToken cancellationToken)
+    {
+        ExitsSet.Add(exit);
+        return SetExitReply();
     }
 
     public Task<PreviewBundleResponse> PreviewBundleAsync(
@@ -210,6 +235,51 @@ internal static class Statuses
             routes,
             always,
             never);
+    }
+
+    public static AgentStatus Reconnecting() =>
+        WithProfile(
+            new ConnectionState
+            {
+                Reconnecting = new ConnectionState.Types.Reconnecting
+                {
+                    Selection = Full,
+                    Since = At0914,
+                },
+            },
+            new Routes { Lan = RouteState.Waiting, Internet = RouteState.Waiting },
+            0,
+            0);
+
+    /// <summary>The status with the CDN exit route offered as well as REALITY.</summary>
+    public static AgentStatus WithCdn(AgentStatus status)
+    {
+        status.Exits.Add(Exit.Cdn);
+        return status;
+    }
+
+    /// <summary>The status with another profile and exit route, wherever it names them.</summary>
+    public static AgentStatus Selecting(AgentStatus status, Profile profile, Exit exit)
+    {
+        var selection = new Selection { Profile = profile, Exit = exit };
+        status.Selection = selection;
+        var connection = status.Connection;
+        switch (connection.StateCase)
+        {
+            case ConnectionState.StateOneofCase.Connecting:
+                connection.Connecting.Selection = selection;
+                break;
+            case ConnectionState.StateOneofCase.Connected:
+                connection.Connected.Selection = selection;
+                break;
+            case ConnectionState.StateOneofCase.Reconnecting:
+                connection.Reconnecting.Selection = selection;
+                break;
+            case ConnectionState.StateOneofCase.Down:
+                connection.Down.Selection = selection;
+                break;
+        }
+        return status;
     }
 
     public static AgentStatus Down(uint always = 3, uint never = 2)

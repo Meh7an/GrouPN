@@ -26,6 +26,7 @@ public sealed partial class StatusViewModel : ObservableObject
     private readonly Delay _delay;
     private AgentStatus? _status;
     private bool _reachable;
+    private bool _switching;
     private int _copies;
 
     public StatusViewModel(
@@ -78,6 +79,15 @@ public sealed partial class StatusViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsProfileHintVisible { get; private set; }
 
+    /// <summary>
+    /// Whether the profile and exit route pickers take a change now: a profile is imported, the
+    /// agent answers, the tunnel is not starting or coming back, and no switch is in flight.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SelectProfileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SelectExitCommand))]
+    public partial bool CanSwitch { get; private set; }
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CopyAddressCommand))]
     public partial string? Address { get; private set; }
@@ -108,6 +118,7 @@ public sealed partial class StatusViewModel : ObservableObject
 
     /// <summary>The exit routes the device can use, for the tray's Exit route submenu.</summary>
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SelectExitCommand))]
     public partial IReadOnlyList<Exit> Exits { get; private set; } = [];
 
     [ObservableProperty]
@@ -126,7 +137,7 @@ public sealed partial class StatusViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsDownBannerVisible { get; private set; }
 
-    /// <summary>Why the last connect or disconnect was refused; null when it was not.</summary>
+    /// <summary>Why the last action or switch was refused; null when it was not.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActionError))]
     public partial string? ActionError { get; private set; }
@@ -192,6 +203,85 @@ public sealed partial class StatusViewModel : ObservableObject
         }
     }
 
+    /// <summary>The tray's Exit route item: the name, and why a route not offered is off.</summary>
+    public string ExitMenuLabel(Exit exit) =>
+        Exits.Contains(exit)
+            ? Names.For(exit)
+            : Names.Format(Strings.MenuExitNotSetUp, Names.For(exit));
+
+    /// <summary>
+    /// A profile picker moved to <paramref name="index"/>. A move its binding made, back to the
+    /// profile in use, sends nothing.
+    /// </summary>
+    public void PickProfileAt(int index)
+    {
+        if (index >= 0 && index < Names.Profiles.Count && index != ProfileIndex)
+        {
+            SelectProfileCommand.Execute(Names.Profiles[index]);
+        }
+    }
+
+    /// <summary>The exit route dialog's choices, starting at the route in use.</summary>
+    public ExitPicker CreateExitPicker() => new(Exits, Exit);
+
+    // The tray's items take their enabled state from these, so they match what Render sets.
+    private bool CanSelectProfile() => CanSwitch;
+
+    private bool CanSelectExit(Exit exit) => CanSwitch && Exits.Contains(exit);
+
+    [RelayCommand(CanExecute = nameof(CanSelectProfile))]
+    private Task SelectProfileAsync(Profile profile) =>
+        SwitchAsync(
+            Names.IndexOf(profile) == ProfileIndex,
+            async () => (await _gateway.SetProfileAsync(profile, CancellationToken.None)).Error);
+
+    [RelayCommand(CanExecute = nameof(CanSelectExit))]
+    private Task SelectExitAsync(Exit exit) =>
+        SwitchAsync(
+            exit == Exit,
+            async () => (await _gateway.SetExitAsync(exit, CancellationToken.None)).Error);
+
+    /// <summary>
+    /// Sends one switch and shows the agent's answer. Whatever the answer, every picker then
+    /// shows the selection the agent reports, so one the user moved goes back after a refusal.
+    /// </summary>
+    private async Task SwitchAsync(bool unchanged, Func<Task<Error?>> call)
+    {
+        if (unchanged || !CanSwitch)
+        {
+            ShowSelectionAgain();
+            return;
+        }
+        _switching = true;
+        ActionError = null;
+        Refresh();
+        try
+        {
+            var error = await call();
+            ActionError = error is null ? null : Names.For(error);
+        }
+        catch (AgentException)
+        {
+            ActionError = ProductInfo.Fill(Strings.ErrorUnavailable);
+        }
+        finally
+        {
+            _switching = false;
+            Refresh();
+            ShowSelectionAgain();
+        }
+    }
+
+    /// <summary>
+    /// Raises the selection's change even when its value is the same: a picker the user moved
+    /// holds its own index until its binding is told again.
+    /// </summary>
+    private void ShowSelectionAgain()
+    {
+        OnPropertyChanged(nameof(ProfileIndex));
+        OnPropertyChanged(nameof(Exit));
+    }
+
     private bool CanCopyAddress() => Address is not null;
 
     [RelayCommand(CanExecute = nameof(CanCopyAddress), AllowConcurrentExecutions = true)]
@@ -252,6 +342,7 @@ public sealed partial class StatusViewModel : ObservableObject
         ProfilePickerName = off ? Strings.ProfilePickerOff : Strings.ProfilePicker;
         IsConnectWithVisible = off;
         IsProfileHintVisible = hero is HeroState.Connecting or HeroState.Reconnecting;
+        CanSwitch = _reachable && HasProfile && !_switching && !IsProfileHintVisible;
 
         Address = status.HasAddress ? status.Address : null;
         IsAddressRowVisible = Address is not null && hero != HeroState.Down;
