@@ -82,7 +82,7 @@ public sealed partial class FirstRunView : UserControl
         }
         if (path is not null)
         {
-            await model.LoadAsync(await BundleFiles.ReadAsync(path));
+            await model.LoadAsync(await PickedFiles.ReadAsync(path));
         }
     }
 }

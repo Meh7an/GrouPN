@@ -57,6 +57,46 @@ public interface IAgentGateway
         IEnumerable<LocalService> services,
         CancellationToken cancellationToken);
 
+    /// <summary>Returns both rule lists, each in the order its rules were added.</summary>
+    Task<ListRulesResponse> ListRulesAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Adds an address, a range or a domain to the end of a list; the agent checks the value.
+    /// </summary>
+    Task<AddRuleResponse> AddRuleAsync(
+        RuleList list,
+        string value,
+        DomainMatch match,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Replaces <paramref name="rule"/> in one step: in place in the same list, or at the end of
+    /// the other one.
+    /// </summary>
+    Task<UpdateRuleResponse> UpdateRuleAsync(
+        RoutingRule rule,
+        RuleList list,
+        string value,
+        DomainMatch match,
+        CancellationToken cancellationToken);
+
+    /// <summary>Removes a rule from whichever list holds it.</summary>
+    Task<RemoveRuleResponse> RemoveRuleAsync(
+        RoutingRule rule,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Adds a rules file's rules to their lists; with <paramref name="dryRun"/> it changes
+    /// nothing and answers what it would do.
+    /// </summary>
+    Task<ImportRulesResponse> ImportRulesAsync(
+        ReadOnlyMemory<byte> content,
+        bool dryRun,
+        CancellationToken cancellationToken);
+
+    /// <summary>Returns both lists as a rules file.</summary>
+    Task<ExportRulesResponse> ExportRulesAsync(CancellationToken cancellationToken);
+
     /// <summary>Describes a bundle file without importing it.</summary>
     Task<PreviewBundleResponse> PreviewBundleAsync(
         ReadOnlyMemory<byte> bundle,

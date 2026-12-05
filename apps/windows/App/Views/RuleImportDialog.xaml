@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  The import preview (design/screens/ScreenRules.dc.html): what the file adds, how many lines
+  are skipped with each one behind Show skipped lines, then Import N rules or Cancel.
+-->
+<ContentDialog
+    x:Class="GrouPN.Views.RuleImportDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:GrouPN.ViewModels"
+    Title="{x:Bind Preview.Title}"
+    CloseButtonText="{x:Bind vm:Strings.Cancel}"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="{x:Bind Preview.CanImport}"
+    PrimaryButtonStyle="{StaticResource AccentButtonStyle}"
+    PrimaryButtonText="{x:Bind Preview.ImportLabel}"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <StackPanel Spacing="12">
+        <TextBlock
+            Style="{StaticResource BodyTextBlockStyle}"
+            Text="{x:Bind Preview.Summary}"
+            TextWrapping="WrapWholeWords" />
+        <TextBlock
+            Style="{StaticResource BodyTextBlockStyle}"
+            Text="{x:Bind Preview.SkippedSummary}"
+            TextWrapping="WrapWholeWords"
+            Visibility="{x:Bind Preview.HasSkipped}" />
+        <Expander
+            HorizontalAlignment="Stretch"
+            HorizontalContentAlignment="Stretch"
+            Header="{x:Bind vm:Strings.ImportShowSkipped}"
+            Visibility="{x:Bind Preview.HasSkipped}">
+            <ItemsControl IsTabStop="False" ItemsSource="{x:Bind Preview.SkippedLines}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                        <TextBlock
+                            Margin="0,2"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind}"
+                            TextWrapping="Wrap" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Expander>
+    </StackPanel>
+</ContentDialog>

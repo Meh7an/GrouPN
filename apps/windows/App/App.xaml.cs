@@ -5,6 +5,7 @@ using GrouPN.ViewModels;
 using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Agent;
 using GrouPN.ViewModels.Lan;
+using GrouPN.ViewModels.Rules;
 using GrouPN.ViewModels.Status;
 using GrouPN.Views;
 using Microsoft.UI.Dispatching;
@@ -52,7 +53,8 @@ public partial class App : Application
             TimeProvider.System,
             CultureInfo.CurrentCulture,
             delay);
-        var picker = new BundlePicker(() => _main!.AppWindow.Id);
+        var picker = new FilePicker(() => _main!.AppWindow.Id, FilePicker.BundleExtension);
+        var saver = new FileSaver(() => _main!.AppWindow.Id);
         var lan = new LanViewModel(
             _gateway,
             new WindowsClipboard(),
@@ -63,14 +65,19 @@ public partial class App : Application
         var admin = new AdminViewModel(
             _gateway,
             SshAgentClient.ForWindowsPipe(),
-            new BundleSaver(() => _main!.AppWindow.Id),
+            saver,
             new WindowsClipboard(),
             TimeProvider.System);
+        var rules = new RulesViewModel(
+            _gateway,
+            new FilePicker(() => _main!.AppWindow.Id, FilePicker.RulesExtension),
+            saver);
         var shell = new ShellViewModel(
             _gateway,
             status,
             new FirstRunViewModel(_gateway, picker),
             lan,
+            rules,
             admin,
             delay);
 

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Add rule and Edit (design/screens/ScreenRules.dc.html): the value with its inline error, how a
+  domain matches, which list, and the hint about addresses and ranges.
+-->
+<ContentDialog
+    x:Class="GrouPN.Views.RuleDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:GrouPN.ViewModels"
+    Title="{x:Bind Editor.Title}"
+    CloseButtonText="{x:Bind vm:Strings.Cancel}"
+    Closing="OnClosing"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="{x:Bind Editor.CanSave, Mode=OneWay}"
+    PrimaryButtonClick="OnSaveClick"
+    PrimaryButtonStyle="{StaticResource AccentButtonStyle}"
+    PrimaryButtonText="{x:Bind Editor.SaveLabel}"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <StackPanel Spacing="12">
+        <InfoBar
+            IsClosable="False"
+            IsOpen="{x:Bind Editor.HasSaveError, Mode=OneWay}"
+            Message="{x:Bind Editor.SaveError, Mode=OneWay}"
+            Severity="Error" />
+
+        <StackPanel Spacing="4">
+            <TextBox
+                FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                Header="{x:Bind vm:Strings.RuleValueLabel}"
+                IsSpellCheckEnabled="False"
+                MaxLength="300"
+                PlaceholderText="{x:Bind vm:Strings.RuleValuePlaceholder}"
+                Text="{x:Bind Editor.Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            <TextBlock
+                AutomationProperties.LiveSetting="Assertive"
+                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Editor.ValueError, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Editor.HasValueError, Mode=OneWay}" />
+        </StackPanel>
+
+        <RadioButtons
+            Header="{x:Bind vm:Strings.RuleMatchLabel}"
+            ItemsSource="{x:Bind Editor.MatchNames}"
+            SelectedIndex="{x:Bind Editor.MatchIndex, Mode=TwoWay}"
+            Visibility="{x:Bind Editor.IsMatchShown, Mode=OneWay}" />
+
+        <RadioButtons
+            Header="{x:Bind vm:Strings.RuleListLabel}"
+            ItemsSource="{x:Bind Editor.ListNames}"
+            SelectedIndex="{x:Bind Editor.ListIndex, Mode=TwoWay}" />
+
+        <TextBlock
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{x:Bind vm:Strings.RulesHint}"
+            TextWrapping="WrapWholeWords" />
+    </StackPanel>
+</ContentDialog>

@@ -16,7 +16,7 @@ commands:
   off | connecting | up | reconnecting | down   move the tunnel to that state now
   busy | fail        the next call answers \"busy\" or \"the agent failed\"
   reset              forget the profile, as before first run
-  rules <always> <never>                         set the rule counts
+  rules <always> <never>                         replace the lists with that many rules
   cdn on | cdn off   offer the CDN exit route, or take it away
   peer <name> online | offline                   change a peer's presence
   service <peer> <port> reachable | unreachable | checking | unchecked
@@ -36,7 +36,7 @@ pub enum Command {
     Fail(Fault),
     /// Forgets the profile.
     Reset,
-    /// Sets how many rules each list holds.
+    /// Replaces the lists with this many rules each.
     Rules(RuleCounts),
     /// Offers the CDN exit route (`true`), or takes it away.
     Cdn(bool),

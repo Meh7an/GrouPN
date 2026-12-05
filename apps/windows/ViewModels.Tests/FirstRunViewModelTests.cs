@@ -147,7 +147,7 @@ public sealed class FirstRunViewModelTests
         Assert.IsFalse(model.ImportOnlyCommand.CanExecute(null));
     }
 
-    private sealed class Picker(PickedFile? picked) : IBundlePicker
+    private sealed class Picker(PickedFile? picked) : IFilePicker
     {
         public Task<PickedFile?> PickAsync() => Task.FromResult(picked);
     }

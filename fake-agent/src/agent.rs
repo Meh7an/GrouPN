@@ -6,7 +6,7 @@
 //! GetServerSettings reads (M5.4b). ListPeers and
 //! ListServices answer from that LAN (the `lan` module, M5.2), which also holds the free
 //! addresses, this device's address changes and its announced services (M5.3). The rule calls
-//! answer UNIMPLEMENTED until M5.5.
+//! keep real lists, with the rules file of the real agent (M5.5).
 
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -15,8 +15,9 @@ use std::{
 
 use contract::{AgentError, BundleSummary, CONTRACT_REVISION, v1};
 use shared::{
-    AddressLease, AdminAction, AgentStatus, ConnectionState, Exit, HostNumber, LocalService, Peer,
-    PeerName, Profile, RouteState, Routes, RuleCounts, Selection, ServiceSpec, Timestamp,
+    AddressLease, AdminAction, AgentStatus, ConnectionState, DomainMatch, Exit, HostNumber,
+    LocalService, Peer, PeerName, Profile, RULES_FILE_NAME, RouteState, Routes, RoutingRule,
+    RuleCounts, RuleListKind, RuleLists, Selection, ServiceSpec, Timestamp,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
         ServiceList, SignedAdminAction, check_services,
@@ -127,7 +128,7 @@ struct Script {
 struct World {
     device: Option<BundleSummary>,
     selection: Option<Selection>,
-    rules: RuleCounts,
+    rules: RuleLists,
     connection: ConnectionState,
     fault: Option<Fault>,
     script: Option<JoinHandle<()>>,
@@ -189,8 +190,8 @@ impl World {
                 .as_ref()
                 .map(|device| device.exits.clone())
                 .unwrap_or_default(),
-            routes: routes(self.connection, self.selection, self.rules),
-            rules: self.rules,
+            routes: routes(self.connection, self.selection, self.rules.counts()),
+            rules: self.rules.counts(),
             address: self.device.as_ref().map(|device| device.peer.address()),
             health: None,
         }
@@ -335,10 +336,20 @@ impl FakeAgent {
         self.publish(&world);
     }
 
-    /// Sets how many rules each list holds.
-    pub fn set_rules(&self, rules: RuleCounts) {
+    /// Replaces the lists with `always-N.example` and `never-N.example` rules, as many as
+    /// `counts` asks for.
+    pub fn set_rules(&self, counts: RuleCounts) {
+        let mut file = String::from("[always]\n");
+        for number in 1..=counts.always {
+            file.push_str(&format!("always-{number}.example\n"));
+        }
+        file.push_str("[never]\n");
+        for number in 1..=counts.never {
+            file.push_str(&format!("never-{number}.example\n"));
+        }
         let mut world = self.world();
-        world.rules = rules;
+        world.rules = RuleLists::new();
+        world.rules.import(file.as_bytes());
         self.publish(&world);
     }
 
@@ -663,6 +674,20 @@ impl FakeAgent {
         Ok(services)
     }
 
+    /// Runs a change on a copy of the lists and keeps it only when it succeeds, as the real
+    /// agent keeps its lists only once the router has them.
+    fn change_rules<T>(
+        &self,
+        change: impl FnOnce(&mut RuleLists) -> Result<T, contract::Error>,
+    ) -> Result<T, contract::Error> {
+        let mut world = self.begin()?;
+        let mut rules = world.rules.clone();
+        let changed = change(&mut rules)?;
+        world.rules = rules;
+        self.publish(&world);
+        Ok(changed)
+    }
+
     fn log<T, E: std::fmt::Display>(&self, call: &str, result: &Result<T, E>) {
         if !self.inner.options.log {
             return;
@@ -708,12 +733,6 @@ fn routes(connection: ConnectionState, selection: Option<Selection>, rules: Rule
         always: (rules.always > 0).then_some(always),
         never: (rules.never > 0 && connected).then_some(Direct),
     }
-}
-
-fn not_served(call: &str, milestone: &str) -> Status {
-    Status::unimplemented(format!(
-        "the fake agent does not serve {call} yet ({milestone})"
-    ))
 }
 
 #[tonic::async_trait]
@@ -925,42 +944,126 @@ impl v1::agent_server::Agent for FakeAgent {
         &self,
         _request: Request<v1::ListRulesRequest>,
     ) -> Result<Response<v1::ListRulesResponse>, Status> {
-        Err(not_served("ListRules", "M5.5"))
+        let result = self
+            .begin()
+            .map(|world| v1::RuleLists::from(world.rules.clone()));
+        self.log("ListRules", &result);
+        Ok(Response::new(reply!(
+            ListRulesResponse,
+            list_rules_response,
+            Rules,
+            result
+        )))
     }
 
     async fn add_rule(
         &self,
-        _request: Request<v1::AddRuleRequest>,
+        request: Request<v1::AddRuleRequest>,
     ) -> Result<Response<v1::AddRuleResponse>, Status> {
-        Err(not_served("AddRule", "M5.5"))
+        let request = request.into_inner();
+        let list = RuleListKind::try_from(request.list())?;
+        let domain_match = DomainMatch::try_from(request.domain_match()).unwrap_or_default();
+        let result = self.change_rules(|rules| {
+            let rule = RoutingRule::parse(&request.value, domain_match)?;
+            rules.add(list, rule.clone())?;
+            Ok(v1::RoutingRule::from(rule))
+        });
+        self.log("AddRule", &result);
+        Ok(Response::new(reply!(
+            AddRuleResponse,
+            add_rule_response,
+            Rule,
+            result
+        )))
     }
 
     async fn update_rule(
         &self,
-        _request: Request<v1::UpdateRuleRequest>,
+        request: Request<v1::UpdateRuleRequest>,
     ) -> Result<Response<v1::UpdateRuleResponse>, Status> {
-        Err(not_served("UpdateRule", "M5.5"))
+        let request = request.into_inner();
+        let list = RuleListKind::try_from(request.list())?;
+        let domain_match = DomainMatch::try_from(request.domain_match()).unwrap_or_default();
+        let old = RoutingRule::try_from(request.rule.ok_or(contract::MappingError::Missing {
+            field: "UpdateRuleRequest.rule",
+        })?)?;
+        let result = self.change_rules(|rules| {
+            let new = RoutingRule::parse(&request.value, domain_match)?;
+            rules
+                .replace(&old, list, new.clone())
+                .ok_or_else(|| AgentError::RuleNotFound { rule: old.clone() })??;
+            Ok(v1::RoutingRule::from(new))
+        });
+        self.log("UpdateRule", &result);
+        Ok(Response::new(reply!(
+            UpdateRuleResponse,
+            update_rule_response,
+            Rule,
+            result
+        )))
     }
 
     async fn remove_rule(
         &self,
-        _request: Request<v1::RemoveRuleRequest>,
+        request: Request<v1::RemoveRuleRequest>,
     ) -> Result<Response<v1::RemoveRuleResponse>, Status> {
-        Err(not_served("RemoveRule", "M5.5"))
+        let old = RoutingRule::try_from(request.into_inner().rule.ok_or(
+            contract::MappingError::Missing {
+                field: "RemoveRuleRequest.rule",
+            },
+        )?)?;
+        let result = self.change_rules(|rules| {
+            let list = rules
+                .remove(&old)
+                .ok_or_else(|| AgentError::RuleNotFound { rule: old.clone() })?;
+            Ok(i32::from(v1::RuleList::from(list)))
+        });
+        self.log("RemoveRule", &result);
+        Ok(Response::new(reply!(
+            RemoveRuleResponse,
+            remove_rule_response,
+            RemovedFrom,
+            result
+        )))
     }
 
     async fn import_rules(
         &self,
-        _request: Request<v1::ImportRulesRequest>,
+        request: Request<v1::ImportRulesRequest>,
     ) -> Result<Response<v1::ImportRulesResponse>, Status> {
-        Err(not_served("ImportRules", "M5.5"))
+        let request = request.into_inner();
+        let result = if request.dry_run {
+            self.begin()
+                .map(|world| world.rules.clone().import(&request.content))
+                .map_err(contract::Error::from)
+        } else {
+            self.change_rules(|rules| Ok(rules.import(&request.content)))
+        };
+        self.log("ImportRules", &result);
+        let result = result.map(v1::RuleImport::from);
+        Ok(Response::new(reply!(
+            ImportRulesResponse,
+            import_rules_response,
+            Report,
+            result
+        )))
     }
 
     async fn export_rules(
         &self,
         _request: Request<v1::ExportRulesRequest>,
     ) -> Result<Response<v1::ExportRulesResponse>, Status> {
-        Err(not_served("ExportRules", "M5.5"))
+        let result = self.begin().map(|world| v1::ExportedFile {
+            name: RULES_FILE_NAME.to_owned(),
+            content: world.rules.to_rules_file().into_bytes(),
+        });
+        self.log("ExportRules", &result);
+        Ok(Response::new(reply!(
+            ExportRulesResponse,
+            export_rules_response,
+            File,
+            result
+        )))
     }
 
     async fn preview_bundle(
@@ -1505,6 +1608,90 @@ mod tests {
         });
         let status = agent.set_local_services(request).await.unwrap_err();
         assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    }
+
+    async fn add_rule(agent: &FakeAgent, list: v1::RuleList, value: &str) -> v1::AddRuleResponse {
+        let request = Request::new(v1::AddRuleRequest {
+            list: list.into(),
+            value: value.to_owned(),
+            domain_match: v1::DomainMatch::WithSubdomains.into(),
+        });
+        agent.add_rule(request).await.unwrap().into_inner()
+    }
+
+    #[tokio::test]
+    async fn test_rules_change_the_lists_and_the_status_counts() {
+        let agent = agent(Scenario::Rules, false);
+        assert_eq!(agent.subscribe().borrow().rules.total(), 5);
+        let added = add_rule(&agent, v1::RuleList::Never, "cdn.example.net").await;
+        assert!(matches!(
+            added.result,
+            Some(v1::add_rule_response::Result::Rule(_))
+        ));
+        let twice = add_rule(&agent, v1::RuleList::Always, "example.com").await;
+        assert!(matches!(
+            twice.result,
+            Some(v1::add_rule_response::Result::Error(_))
+        ));
+        let moved = agent
+            .update_rule(Request::new(v1::UpdateRuleRequest {
+                rule: Some(
+                    RoutingRule::parse("example.com", DomainMatch::WithSubdomains)
+                        .unwrap()
+                        .into(),
+                ),
+                list: v1::RuleList::Never.into(),
+                value: "example.com".to_owned(),
+                domain_match: v1::DomainMatch::WithSubdomains.into(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(matches!(
+            moved.result,
+            Some(v1::update_rule_response::Result::Rule(_))
+        ));
+        let status = agent.subscribe().borrow().clone();
+        assert_eq!(
+            status.rules,
+            RuleCounts {
+                always: 2,
+                never: 4
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn test_rules_import_dry_run_changes_nothing_and_export_lists_them() {
+        let agent = agent(Scenario::Ready, false);
+        let import = |dry_run| {
+            Request::new(v1::ImportRulesRequest {
+                content: b"[always]\nexample.com\n[never]\nexample.com\n".to_vec(),
+                dry_run,
+            })
+        };
+        let preview = agent.import_rules(import(true)).await.unwrap().into_inner();
+        let Some(v1::import_rules_response::Result::Report(preview)) = preview.result else {
+            panic!("a dry run answers its report");
+        };
+        assert_eq!(preview.skipped.len(), 1);
+        assert_eq!(agent.subscribe().borrow().rules.total(), 0);
+
+        agent.import_rules(import(false)).await.unwrap();
+        assert_eq!(agent.subscribe().borrow().rules.total(), 1);
+        let exported = agent
+            .export_rules(Request::new(v1::ExportRulesRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        let Some(v1::export_rules_response::Result::File(file)) = exported.result else {
+            panic!("rules exported");
+        };
+        assert!(
+            String::from_utf8(file.content)
+                .unwrap()
+                .ends_with("[always]\nexample.com\n\n[never]\n")
+        );
     }
 
     #[test]

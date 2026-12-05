@@ -373,6 +373,18 @@ fn test_rule_import_round_trips() {
                     input: "300.1.1.1".to_owned(),
                 }),
             },
+            SkippedLine {
+                line: 9,
+                text: "[sometimes]".to_owned(),
+                reason: SkipReason::Invalid(ValidationError::RuleListHeader {
+                    input: "[sometimes]".to_owned(),
+                }),
+            },
+            SkippedLine {
+                line: 10,
+                text: "lost.example".to_owned(),
+                reason: SkipReason::Invalid(ValidationError::RuleOutsideList),
+            },
         ],
     });
 }

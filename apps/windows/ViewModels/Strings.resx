@@ -469,4 +469,85 @@
   <data name="AuditReasonInvalid" xml:space="preserve"><value>not valid</value></data>
   <data name="AuditReasonServerFailure" xml:space="preserve"><value>server failure</value></data>
   <data name="AuditReasonOther" xml:space="preserve"><value>refused by the server</value></data>
+
+  <!-- Rules (design/screens/ScreenRules.dc.html) -->
+  <data name="ListAlways" xml:space="preserve"><value>Always via VPN</value></data>
+  <data name="ListNever" xml:space="preserve"><value>Never via VPN</value></data>
+  <data name="RulesLineConnected" xml:space="preserve"><value>Connected in {0}. Always rules use the VPN; never rules go direct.</value><comment>{0}: profile</comment></data>
+  <data name="RulesLineConnecting" xml:space="preserve"><value>Connecting. Always rules keep using the VPN; never rules take effect once connected.</value></data>
+  <data name="RulesLineOff" xml:space="preserve"><value>Off. Always rules still use the VPN. Never rules take effect when you connect.</value></data>
+  <data name="RulesLineDown" xml:space="preserve"><value>VPN down. Always rules go direct until the tunnel is back.</value></data>
+  <data name="RulesFilterName" xml:space="preserve"><value>Show rules</value></data>
+  <data name="RulesFilterAll" xml:space="preserve"><value>All · {0}</value></data>
+  <data name="RulesFilterAlways" xml:space="preserve"><value>Always · {0}</value></data>
+  <data name="RulesFilterNever" xml:space="preserve"><value>Never · {0}</value></data>
+  <data name="RulesMore" xml:space="preserve"><value>More rule options</value></data>
+  <data name="ImportRulesMenu" xml:space="preserve"><value>Import rules&#x2026;</value></data>
+  <data name="ExportRulesMenu" xml:space="preserve"><value>Export rules&#x2026;</value></data>
+  <data name="AddRule" xml:space="preserve"><value>Add rule</value></data>
+  <data name="RulesEmptyTitle" xml:space="preserve"><value>No rules yet</value></data>
+  <data name="RulesEmptyBody" xml:space="preserve"><value>Add a domain or address that should always use the VPN, even while {0} is off. Or add one that should never use it.</value><comment>product</comment></data>
+  <data name="RulesFilteredEmpty" xml:space="preserve"><value>No rules in this list.</value></data>
+  <data name="RulesFailedTitle" xml:space="preserve"><value>Rules can't be read</value></data>
+  <data name="RuleTagAlways" xml:space="preserve"><value>Always</value></data>
+  <data name="RuleTagNever" xml:space="preserve"><value>Never</value></data>
+  <data name="RuleKindSuffix" xml:space="preserve"><value>And subdomains</value></data>
+  <data name="RuleKindDomain" xml:space="preserve"><value>This domain only</value></data>
+  <data name="RuleKindAddress" xml:space="preserve"><value>One address</value></data>
+  <data name="RuleKindRange" xml:space="preserve"><value>Address range</value></data>
+  <data name="RuleOverrides" xml:space="preserve"><value>overrides {0}</value></data>
+  <data name="RuleOptions" xml:space="preserve"><value>More options for {0}</value></data>
+  <data name="RuleEdit" xml:space="preserve"><value>Edit</value></data>
+  <data name="RuleMoveTo" xml:space="preserve"><value>Move to {0}</value><comment>{0}: "Never via VPN"</comment></data>
+  <data name="RuleRemove" xml:space="preserve"><value>Remove {0}</value></data>
+  <data name="EditRuleTitle" xml:space="preserve"><value>Edit {0}</value></data>
+  <data name="RuleValueLabel" xml:space="preserve"><value>Domain, address or range</value></data>
+  <data name="RuleValuePlaceholder" xml:space="preserve"><value>example.com</value></data>
+  <data name="RuleMatchLabel" xml:space="preserve"><value>Match</value></data>
+  <data name="RuleMatchSubdomains" xml:space="preserve"><value>This domain and its subdomains</value></data>
+  <data name="RuleMatchExact" xml:space="preserve"><value>This domain only</value></data>
+  <data name="RuleListLabel" xml:space="preserve"><value>Add to</value></data>
+  <data name="RuleAddToAlways" xml:space="preserve"><value>Always via VPN, even while {0} is off</value><comment>product</comment></data>
+  <data name="RuleAddToNever" xml:space="preserve"><value>Never via VPN, even while connected</value></data>
+  <data name="RulesHint" xml:space="preserve"><value>IPs and ranges: 203.0.113.7 or 203.0.113.0/24. Domains match their subdomains unless you pick this domain only.</value></data>
+  <data name="RuleValueEmpty" xml:space="preserve"><value>Enter a domain, an address or a range.</value></data>
+  <data name="RuleAddressInvalid" xml:space="preserve"><value>{0} isn't a valid address. Use four numbers from 0 to 255, such as 203.0.113.7.</value></data>
+  <data name="RuleRangeInvalid" xml:space="preserve"><value>{0} isn't a valid range. Use an address and a prefix length, such as 203.0.113.0/24.</value></data>
+  <data name="RuleHostBits" xml:space="preserve"><value>{0} doesn't start its range. Use {1}.</value><comment>{1}: the range it means, such as 203.0.113.0/24</comment></data>
+  <data name="RuleZeroPrefix" xml:space="preserve"><value>A range of every address (/0) can't be a rule.</value></data>
+  <data name="RuleDomainNotAscii" xml:space="preserve"><value>{0} has letters outside ASCII. Use the name's xn-- form.</value></data>
+  <data name="RuleDomainTooLong" xml:space="preserve"><value>{0} is longer than {1} characters.</value></data>
+  <data name="RuleDomainInvalid" xml:space="preserve"><value>{0} isn't a valid domain. Each part between dots needs 1 to 63 letters, digits or hyphens, with no hyphen at either end.</value></data>
+  <data name="RuleDomainNumeric" xml:space="preserve"><value>{0} isn't a valid domain: its last part is all digits.</value></data>
+  <data name="RuleAlreadyInOther" xml:space="preserve"><value>{0} is already in {1}. A rule can be in one list only: edit it there, or remove it first.</value><comment>{1}: "Always via VPN"</comment></data>
+  <data name="RuleAlreadyInSame" xml:space="preserve"><value>{0} is already in {1}.</value><comment>{1}: "Always via VPN"</comment></data>
+  <data name="ErrorRuleInvalid" xml:space="preserve"><value>This rule isn't valid: {0}.</value><comment>{0}: a short reason, such as "not a valid address"</comment></data>
+  <data name="ErrorRuleNotFound" xml:space="preserve"><value>That rule is no longer in either list.</value></data>
+  <data name="ImportRulesTitle" xml:space="preserve"><value>Import rules from {0}?</value><comment>{0}: file name</comment></data>
+  <data name="ImportNothingNew" xml:space="preserve"><value>There are no new rules in this file.</value></data>
+  <data name="ImportNewOne" xml:space="preserve"><value>1 new rule</value></data>
+  <data name="ImportNewMany" xml:space="preserve"><value>{0} new rules</value></data>
+  <data name="ImportAddedBoth" xml:space="preserve"><value>{0} will be added: {1} to Always via VPN, {2} to Never via VPN.</value><comment>{0}: "9 new rules"</comment></data>
+  <data name="ImportAddedOne" xml:space="preserve"><value>{0} will be added to {1}.</value><comment>{0}: "9 new rules"; {1}: "Always via VPN"</comment></data>
+  <data name="ImportSkippedOne" xml:space="preserve"><value>1 line is skipped.</value></data>
+  <data name="ImportSkippedMany" xml:space="preserve"><value>{0} lines are skipped.</value></data>
+  <data name="ImportShowSkipped" xml:space="preserve"><value>Show skipped lines</value></data>
+  <data name="ImportSkippedLine" xml:space="preserve"><value>Line {0}: {1}, {2}</value><comment>{2}: a short reason</comment></data>
+  <data name="ImportRulesOne" xml:space="preserve"><value>Import 1 rule</value></data>
+  <data name="ImportRulesMany" xml:space="preserve"><value>Import {0} rules</value></data>
+  <data name="SkipAlreadyIn" xml:space="preserve"><value>already in {0}</value></data>
+  <data name="SkipAddress" xml:space="preserve"><value>not a valid address</value></data>
+  <data name="SkipHostBits" xml:space="preserve"><value>doesn't start its range ({0})</value></data>
+  <data name="SkipZeroPrefix" xml:space="preserve"><value>a range of every address</value></data>
+  <data name="SkipDomain" xml:space="preserve"><value>not a valid domain</value></data>
+  <data name="SkipHeader" xml:space="preserve"><value>not [always] or [never]</value></data>
+  <data name="SkipOutsideList" xml:space="preserve"><value>not under [always] or [never]</value></data>
+  <data name="SkipInvalid" xml:space="preserve"><value>not a valid rule</value></data>
+  <data name="ErrorRulesFileUnreadable" xml:space="preserve"><value>This file can't be read. Choose another copy of the rules file.</value></data>
+  <data name="ErrorRulesFileEmpty" xml:space="preserve"><value>This file is empty.</value></data>
+  <data name="ErrorRulesFileTooLarge" xml:space="preserve"><value>This file is too large to be a rules file.</value></data>
+  <data name="ErrorRulesNotSaved" xml:space="preserve"><value>The rules file couldn't be saved. Pick another place.</value></data>
+  <data name="RulesImportedOne" xml:space="preserve"><value>Added 1 rule.</value></data>
+  <data name="RulesImportedMany" xml:space="preserve"><value>Added {0} rules.</value></data>
+  <data name="RulesExported" xml:space="preserve"><value>Rules exported.</value></data>
 </root>

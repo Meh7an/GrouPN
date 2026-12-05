@@ -3,18 +3,16 @@
 use std::{fmt, str::FromStr};
 
 use contract::BundleSummary;
-use shared::RuleCounts;
+use shared::RuleLists;
 
 use crate::{ParseError, bundle};
 
 /// The bundle the scenarios with a profile start from: the laptop-07 fixture.
 const SAMPLE_BUNDLE: &[u8] = include_bytes!("../fixtures/laptop-07.groupn");
 
-/// The rule counts the design's mockups show: "3 always via VPN, 2 never via VPN".
-const SAMPLE_RULES: RuleCounts = RuleCounts {
-    always: 3,
-    never: 2,
-};
+/// The rules the design's mockups show, as a rules file: "3 always via VPN, 2 never via VPN".
+const SAMPLE_RULES: &str = "[always]\nexample.com\n=intranet.example.org\n203.0.113.0/24\n\
+                            [never]\nmedia.example.com\n198.51.100.7\n";
 
 /// Which state the fake agent starts in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,15 +58,13 @@ impl Scenario {
         }
     }
 
-    /// The rule counts at the start.
-    pub const fn rules(self) -> RuleCounts {
-        match self {
-            Self::FirstRun | Self::Ready => RuleCounts {
-                always: 0,
-                never: 0,
-            },
-            Self::Rules | Self::Connected | Self::Flaky => SAMPLE_RULES,
+    /// The rules at the start.
+    pub fn rules(self) -> RuleLists {
+        let mut rules = RuleLists::new();
+        if matches!(self, Self::Rules | Self::Connected | Self::Flaky) {
+            rules.import(SAMPLE_RULES.as_bytes());
         }
+        rules
     }
 
     /// Whether the tunnel is up at the start.

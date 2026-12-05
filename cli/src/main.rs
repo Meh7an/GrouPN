@@ -5,7 +5,7 @@ mod admin;
 mod overlay;
 mod show;
 
-use std::{path::PathBuf, process::ExitCode};
+use std::{io::Write as _, path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -114,6 +114,15 @@ enum RulesCommand {
     },
     /// Removes a rule from whichever list holds it.
     Remove { rule: String },
+    /// Adds the rules of a rules file (groupn-rules/1) to the end of their lists.
+    Import {
+        file: PathBuf,
+        /// Shows what the import would do and changes nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Writes both lists as a rules file, to FILE (never over one that exists) or to stdout.
+    Export { file: Option<PathBuf> },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -414,6 +423,45 @@ async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
                 Some(v1::remove_rule_response::Result::Error(error)) => Err(refused(error)),
                 None => bail!("the agent sent an empty answer"),
             }
+        }
+        RulesCommand::Import { file, dry_run } => {
+            let request = v1::ImportRulesRequest {
+                content: read_file(&file)?,
+                dry_run,
+            };
+            let answer = client.import_rules(request).await?;
+            match answer.into_inner().result {
+                Some(v1::import_rules_response::Result::Report(report)) => {
+                    let report = contract::RuleImport::try_from(report)
+                        .context("the agent sent a report this build cannot read")?;
+                    print!("{}", show::rule_import(&report, dry_run));
+                    Ok(())
+                }
+                Some(v1::import_rules_response::Result::Error(error)) => Err(refused(error)),
+                None => bail!("the agent sent an empty answer"),
+            }
+        }
+        RulesCommand::Export { file } => {
+            let answer = client.export_rules(v1::ExportRulesRequest {}).await?;
+            let exported = match answer.into_inner().result {
+                Some(v1::export_rules_response::Result::File(exported)) => exported,
+                Some(v1::export_rules_response::Result::Error(error)) => {
+                    return Err(refused(error));
+                }
+                None => bail!("the agent sent an empty answer"),
+            };
+            let Some(path) = file else {
+                std::io::stdout().write_all(&exported.content)?;
+                return Ok(());
+            };
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .and_then(|mut handle| handle.write_all(&exported.content))
+                .with_context(|| format!("cannot create {}", path.display()))?;
+            println!("exported to {}", path.display());
+            Ok(())
         }
     }
 }

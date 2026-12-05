@@ -152,11 +152,10 @@
                             Style="{StaticResource BodyTextBlockStyle}"
                             Text="{x:Bind ViewModel.RulesSummary, Mode=OneWay}"
                             TextWrapping="WrapWholeWords" />
-                        <!-- The Rules view arrives in M5.5. -->
                         <HyperlinkButton
                             Grid.Column="1"
-                            Content="{x:Bind vm:Strings.EditRules}"
-                            IsEnabled="False" />
+                            Command="{x:Bind ShowRules, Mode=OneWay}"
+                            Content="{x:Bind vm:Strings.EditRules}" />
                     </Grid>
                 </StackPanel>
             </Border>

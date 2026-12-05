@@ -4,6 +4,7 @@ using Google.Protobuf.WellKnownTypes;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Agent;
+using RuleText = GrouPN.ViewModels.Rules.RuleText;
 
 namespace GrouPN.ViewModels.Tests;
 
@@ -84,6 +85,31 @@ internal sealed class FakeGateway : IAgentGateway
     public List<IReadOnlyList<LocalService>> LocalSaves { get; } = [];
 
     public int LocalReads { get; private set; }
+
+    /// <summary>The lists ListRules answers; the rule calls change them as the agent would.</summary>
+    public RuleLists Rules { get; set; } = SampleRules.Lists();
+
+    /// <summary>Answers a rule change instead of making it, such as a refusal.</summary>
+    public Error? RuleRefusal { get; set; }
+
+    public int RuleReads { get; private set; }
+
+    /// <summary>While set, ListRules fails as with no agent on the pipe.</summary>
+    public bool RulesUnavailable { get; set; }
+
+    /// <summary>Each rule change as "add always example.com", "remove 198.51.100.7".</summary>
+    public List<string> RuleChanges { get; } = [];
+
+    /// <summary>Answers ImportRules; the flag is the dry run.</summary>
+    public Func<byte[], bool, ImportRulesResponse> ImportRulesReply { get; set; } =
+        (_, _) => new ImportRulesResponse { Report = new RuleImport { Added = new RuleCounts() } };
+
+    public List<(byte[] Content, bool DryRun)> RuleImports { get; } = [];
+
+    public ExportRulesResponse ExportRulesReply { get; set; } = new()
+    {
+        File = new ExportedFile { Name = "groupn-rules.txt" },
+    };
 
     /// <summary>Answers CreateAdminChallenge; by default a challenge numbered in order.</summary>
     public Func<AdminAction, CreateAdminChallengeResponse> ChallengeReply { get; set; } =
@@ -200,6 +226,87 @@ internal sealed class FakeGateway : IAgentGateway
         return SetLocalReply(sent);
     }
 
+    public Task<ListRulesResponse> ListRulesAsync(CancellationToken cancellationToken)
+    {
+        RuleReads++;
+        return RulesUnavailable
+            ? Task.FromException<ListRulesResponse>(new AgentUnavailableException("no agent", null))
+            : Task.FromResult(new ListRulesResponse { Rules = Rules.Clone() });
+    }
+
+    public Task<AddRuleResponse> AddRuleAsync(
+        RuleList list,
+        string value,
+        DomainMatch match,
+        CancellationToken cancellationToken)
+    {
+        RuleChanges.Add($"add {Word(list)} {value}");
+        if (RuleRefusal is { } refusal)
+        {
+            return Task.FromResult(new AddRuleResponse { Error = refusal });
+        }
+        var rule = SampleRules.Parse(value, match);
+        Of(list).Add(rule);
+        return Task.FromResult(new AddRuleResponse { Rule = rule });
+    }
+
+    public Task<UpdateRuleResponse> UpdateRuleAsync(
+        RoutingRule rule,
+        RuleList list,
+        string value,
+        DomainMatch match,
+        CancellationToken cancellationToken)
+    {
+        RuleChanges.Add($"update {RuleText.Value(rule)} to {Word(list)} {value}");
+        if (RuleRefusal is { } refusal)
+        {
+            return Task.FromResult(new UpdateRuleResponse { Error = refusal });
+        }
+        var updated = SampleRules.Parse(value, match);
+        var from = Rules.Always.Contains(rule) ? RuleList.Always : RuleList.Never;
+        if (from == list)
+        {
+            Of(list)[Of(list).IndexOf(rule)] = updated;
+        }
+        else
+        {
+            Of(from).Remove(rule);
+            Of(list).Add(updated);
+        }
+        return Task.FromResult(new UpdateRuleResponse { Rule = updated });
+    }
+
+    public Task<RemoveRuleResponse> RemoveRuleAsync(
+        RoutingRule rule,
+        CancellationToken cancellationToken)
+    {
+        RuleChanges.Add($"remove {RuleText.Value(rule)}");
+        if (RuleRefusal is { } refusal)
+        {
+            return Task.FromResult(new RemoveRuleResponse { Error = refusal });
+        }
+        var from = Rules.Always.Remove(rule) ? RuleList.Always : RuleList.Never;
+        Rules.Never.Remove(rule);
+        return Task.FromResult(new RemoveRuleResponse { RemovedFrom = from });
+    }
+
+    public Task<ImportRulesResponse> ImportRulesAsync(
+        ReadOnlyMemory<byte> content,
+        bool dryRun,
+        CancellationToken cancellationToken)
+    {
+        RuleImports.Add((content.ToArray(), dryRun));
+        return Task.FromResult(ImportRulesReply(content.ToArray(), dryRun));
+    }
+
+    public Task<ExportRulesResponse> ExportRulesAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(ExportRulesReply);
+
+    private Google.Protobuf.Collections.RepeatedField<RoutingRule> Of(RuleList list) =>
+        list == RuleList.Never ? Rules.Never : Rules.Always;
+
+    private static string Word(RuleList list) => list == RuleList.Never ? "never" : "always";
+
     public Task<PreviewBundleResponse> PreviewBundleAsync(
         ReadOnlyMemory<byte> bundle,
         CancellationToken cancellationToken)
@@ -310,7 +417,7 @@ internal sealed class FakeSshAgent : ISshAgent
 }
 
 /// <summary>Records what would be saved, and answers as the test sets.</summary>
-internal sealed class FakeSaver : IBundleSaver
+internal sealed class FakeSaver : IFileSaver
 {
     public SaveResult Result { get; set; } = SaveResult.Saved;
 
@@ -744,6 +851,27 @@ internal static class SampleLan
                 Service("laptop-07", "Game server", Transport.Udp, 27015, NotChecked()),
             },
         };
+}
+
+/// <summary>The design's rules: "3 always via VPN, 2 never via VPN".</summary>
+internal static class SampleRules
+{
+    public static RuleLists Lists() =>
+        new()
+        {
+            Always =
+            {
+                Parse("example.com"),
+                Parse("intranet.example.org", DomainMatch.Exact),
+                Parse("203.0.113.0/24"),
+            },
+            Never = { Parse("media.example.com"), Parse("198.51.100.7") },
+        };
+
+    /// <summary>A rule as the agent would store it; the test's value must be valid.</summary>
+    public static RoutingRule Parse(string value, DomainMatch match = DomainMatch.WithSubdomains) =>
+        RuleText.Parse(value, match).Rule
+            ?? throw new ArgumentException($"not a rule: {value}", nameof(value));
 }
 
 /// <summary>This device's address and services as the agent answers for them.</summary>

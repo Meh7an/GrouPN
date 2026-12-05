@@ -191,6 +191,12 @@ impl From<ValidationError> for v1::ValidationError {
             ValidationError::ServiceName(problem) => Problem::ServiceName(invalid::ServiceName {
                 problem: problem.encode(),
             }),
+            ValidationError::RuleListHeader { input } => {
+                Problem::RuleListHeader(invalid::RuleListHeader { input })
+            }
+            ValidationError::RuleOutsideList => {
+                Problem::RuleOutsideList(invalid::RuleOutsideList {})
+            }
         };
         Self {
             problem: Some(problem),
@@ -246,6 +252,8 @@ impl TryFrom<v1::ValidationError> for ValidationError {
                 error.problem,
                 "ValidationError.ServiceName.problem",
             )?),
+            Problem::RuleListHeader(error) => Self::RuleListHeader { input: error.input },
+            Problem::RuleOutsideList(_) => Self::RuleOutsideList,
         })
     }
 }

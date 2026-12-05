@@ -14,8 +14,8 @@ use contract::{
 };
 use shared::{
     AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
-    LocalService, Peer, PeerStatus, Profile, RoutingRule, RuleError, RuleListKind, RuleLists,
-    Selection, ServiceSpec, ValidationError,
+    LocalService, Peer, PeerStatus, Profile, RULES_FILE_NAME, RoutingRule, RuleError, RuleListKind,
+    RuleLists, Selection, ServiceSpec, ValidationError,
     api::{
         AddressChangeRequest, AdminChallengeRequest, Exits, ServiceList, SetServices,
         SignedAdminAction, check_services,
@@ -562,6 +562,19 @@ impl AgentService {
         self.apply_rules(&mut saved, rules).await?;
         Ok(v1::RuleList::from(list).into())
     }
+
+    async fn import_rules_now(
+        &self,
+        request: v1::ImportRulesRequest,
+    ) -> Result<v1::RuleImport, Fault> {
+        let mut saved = self.saved().await;
+        let mut rules = saved.rules.clone();
+        let import = rules.import(&request.content);
+        if !request.dry_run && import.added.total() > 0 {
+            self.apply_rules(&mut saved, rules).await?;
+        }
+        Ok(import.into())
+    }
 }
 
 /// Reads a node bundle; a phone's profile belongs in the sing-box app.
@@ -627,10 +640,6 @@ fn exported_files(profile: &ClientProfile) -> Result<Vec<v1::ExportedFile>, Faul
             })
             .collect()),
     }
-}
-
-fn later(call: &str, milestone: &str) -> Status {
-    Status::unimplemented(format!("the agent serves {call} from {milestone}"))
 }
 
 #[tonic::async_trait]
@@ -850,16 +859,26 @@ impl v1::agent_server::Agent for AgentService {
 
     async fn import_rules(
         &self,
-        _request: Request<v1::ImportRulesRequest>,
+        request: Request<v1::ImportRulesRequest>,
     ) -> Result<Response<v1::ImportRulesResponse>, Status> {
-        Err(later("ImportRules", "M5.5, with the rules file format"))
+        let result = self.import_rules_now(request.into_inner()).await;
+        reply!(ImportRulesResponse, import_rules_response, Report, result)
     }
 
     async fn export_rules(
         &self,
         _request: Request<v1::ExportRulesRequest>,
     ) -> Result<Response<v1::ExportRulesResponse>, Status> {
-        Err(later("ExportRules", "M5.5, with the rules file format"))
+        let file = v1::ExportedFile {
+            name: RULES_FILE_NAME.to_owned(),
+            content: self.saved().await.rules.to_rules_file().into_bytes(),
+        };
+        reply!(
+            ExportRulesResponse,
+            export_rules_response,
+            File,
+            Ok::<_, Fault>(file)
+        )
     }
 
     async fn preview_bundle(

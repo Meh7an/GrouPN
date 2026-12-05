@@ -42,6 +42,14 @@ public sealed partial class MainPage : Page
         var context = (MainPageContext)args.Parameter;
         Shell = context.Shell;
         Quit = context.Quit;
+        // Status's Edit rules changes the view from the shell, so the switcher follows it.
+        Shell.PropertyChanged += (_, changed) =>
+        {
+            if (changed.PropertyName == nameof(ShellViewModel.View))
+            {
+                ItemFor(Shell.View).IsSelected = true;
+            }
+        };
         base.OnNavigatedTo(args);
     }
 
@@ -60,6 +68,20 @@ public sealed partial class MainPage : Page
         KeyboardAcceleratorInvokedEventArgs args) =>
         Select(ServicesItem, args);
 
+    private void OnShowRules(
+        KeyboardAccelerator sender,
+        KeyboardAcceleratorInvokedEventArgs args) =>
+        Select(RulesItem, args);
+
+    private SelectorBarItem ItemFor(ShellView view) =>
+        view switch
+        {
+            ShellView.Peers => PeersItem,
+            ShellView.Services => ServicesItem,
+            ShellView.Rules => RulesItem,
+            _ => StatusItem,
+        };
+
     private void Select(SelectorBarItem item, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (Shell.IsSwitcherVisible)
@@ -73,6 +95,7 @@ public sealed partial class MainPage : Page
     {
         var view = sender.SelectedItem == PeersItem ? ShellView.Peers
             : sender.SelectedItem == ServicesItem ? ShellView.Services
+            : sender.SelectedItem == RulesItem ? ShellView.Rules
             : ShellView.Status;
         Shell.ShowView(view);
     }
@@ -91,8 +114,15 @@ public sealed partial class MainPage : Page
             args.Handled = true;
             return;
         }
+        if (Shell.Page == ShellPage.Main && Shell.View == ShellView.Rules)
+        {
+            Shell.Rules.LoadCommand.Execute(null);
+            args.Handled = true;
+            return;
+        }
         var lanShown = Shell.Page == ShellPage.PeerDetail
-            || (Shell.Page == ShellPage.Main && Shell.View != ShellView.Status);
+            || (Shell.Page == ShellPage.Main
+                && Shell.View is ShellView.Peers or ShellView.Services);
         if (lanShown)
         {
             Shell.Lan.RefreshCommand.Execute(null);

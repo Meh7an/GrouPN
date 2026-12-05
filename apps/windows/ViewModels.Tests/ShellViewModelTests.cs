@@ -1,6 +1,7 @@
 using System.Globalization;
 using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Lan;
+using GrouPN.ViewModels.Rules;
 using GrouPN.ViewModels.Status;
 
 namespace GrouPN.ViewModels.Tests;
@@ -34,7 +35,15 @@ public sealed class ShellViewModelTests
             new FakeSaver(),
             new FakeClipboard(),
             new FixedTime());
-        var shell = new ShellViewModel(_gateway, status, firstRun, lan, admin, _delay.Wait);
+        var rules = new RulesViewModel(_gateway, new NoPicker(), new FakeSaver());
+        var shell = new ShellViewModel(
+            _gateway,
+            status,
+            firstRun,
+            lan,
+            rules,
+            admin,
+            _delay.Wait);
         return (shell, shell.RunAsync(_stop.Token));
     }
 
@@ -183,6 +192,24 @@ public sealed class ShellViewModelTests
     }
 
     [TestMethod]
+    public async Task Edit_rules_opens_the_rules_view_which_reads_the_lists_and_follows_status()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Down());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        Assert.AreEqual(0, _gateway.RuleReads);
+
+        shell.ShowRulesCommand.Execute(null);
+
+        Assert.AreEqual(ShellView.Rules, shell.View);
+        await Wait.Until(() => shell.Rules.IsLoaded);
+        Assert.AreEqual(1, _gateway.RuleReads);
+        Assert.AreEqual(5, shell.Rules.Rows.Count);
+        Assert.IsTrue(shell.Rules.IsBypassed);
+        Assert.AreEqual(0, _gateway.PeerReads);
+    }
+
+    [TestMethod]
     public async Task A_peer_opens_as_a_secondary_page_with_back()
     {
         var (shell, _) = Start();
@@ -245,7 +272,7 @@ public sealed class ShellViewModelTests
         await running.WaitAsync(TimeSpan.FromSeconds(2));
     }
 
-    private sealed class NoPicker : IBundlePicker
+    private sealed class NoPicker : IFilePicker
     {
         public Task<PickedFile?> PickAsync() => Task.FromResult<PickedFile?>(null);
     }

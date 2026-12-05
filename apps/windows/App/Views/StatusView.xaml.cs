@@ -1,3 +1,4 @@
+using System.Windows.Input;
 using CommunityToolkit.WinUI.Controls;
 using GrouPN.ViewModels.Status;
 using Microsoft.UI.Xaml;
@@ -13,6 +14,12 @@ public sealed partial class StatusView : UserControl
         typeof(StatusView),
         new PropertyMetadata(null));
 
+    public static readonly DependencyProperty ShowRulesProperty = DependencyProperty.Register(
+        nameof(ShowRules),
+        typeof(ICommand),
+        typeof(StatusView),
+        new PropertyMetadata(null));
+
     public StatusView()
     {
         InitializeComponent();
@@ -22,6 +29,13 @@ public sealed partial class StatusView : UserControl
     {
         get => (StatusViewModel?)GetValue(ViewModelProperty);
         set => SetValue(ViewModelProperty, value);
+    }
+
+    /// <summary>The rules row's Edit rules, which opens the Rules view.</summary>
+    public ICommand? ShowRules
+    {
+        get => (ICommand?)GetValue(ShowRulesProperty);
+        set => SetValue(ShowRulesProperty, value);
     }
 
     private void OnProfilePicked(object sender, SelectionChangedEventArgs args)

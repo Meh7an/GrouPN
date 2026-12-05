@@ -6,7 +6,8 @@
 //!   which checks every field and returns a [`MappingError`].
 //! - [`Error`] and [`AgentError`]: why a call was refused, the `Error` message of every unary
 //!   response.
-//! - [`RuleImport`] and [`BundleSummary`]: results with no `shared` counterpart.
+//! - [`BundleSummary`]: a result with no `shared` counterpart. [`RuleImport`] and its skipped
+//!   lines are `shared`'s, re-exported here.
 //!
 //! Admin outcomes go one way only. [`admin_outcome_to_proto`] turns an exported bundle into
 //! files, which the apps save as they are.
@@ -17,7 +18,8 @@ mod types;
 
 pub use error::{AgentError, Error, MappingError};
 pub use mapping::admin_outcome_to_proto;
-pub use types::{BundleSummary, RuleImport, SkipReason, SkippedLine};
+pub use shared::{RuleImport, SkipReason, SkippedLine};
+pub use types::BundleSummary;
 
 /// The contract revision this crate serves, which `GetAgentInfo` reports.
 ///
@@ -29,7 +31,9 @@ pub use types::{BundleSummary, RuleImport, SkipReason, SkippedLine};
 /// Revision 5 adds `BundleExported.files`, for a phone's several profiles, and
 /// `GetAuditLogRequest.limit` (M3.3).
 /// Revision 6 adds `GetServerSettings` and `SettingsChanged.root_step` (M5.4b).
-pub const CONTRACT_REVISION: u32 = 6;
+/// Revision 7 adds `ValidationError.RuleListHeader` and `RuleOutsideList`, for rules-file
+/// lines an import skips (M5.5).
+pub const CONTRACT_REVISION: u32 = 7;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

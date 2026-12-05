@@ -40,10 +40,15 @@ internal sealed class WindowsLauncher : ILauncher
     }
 }
 
-/// <summary>The Windows App SDK file picker, which needs no package identity.</summary>
-internal sealed class BundlePicker(Func<WindowId> owner) : IBundlePicker
+/// <summary>
+/// The Windows App SDK file picker, which needs no package identity, offering files with
+/// <paramref name="extension"/> first: ".groupn" for bundles, ".txt" for rules files.
+/// </summary>
+internal sealed class FilePicker(Func<WindowId> owner, string extension) : IFilePicker
 {
-    private const string BundleExtension = ".groupn";
+    public const string BundleExtension = ".groupn";
+
+    public const string RulesExtension = ".txt";
 
     public async Task<PickedFile?> PickAsync()
     {
@@ -51,19 +56,19 @@ internal sealed class BundlePicker(Func<WindowId> owner) : IBundlePicker
         {
             SuggestedStartLocation = PickerLocationId.Downloads,
         };
-        picker.FileTypeFilter.Add(BundleExtension);
+        picker.FileTypeFilter.Add(extension);
         // Any file can be chosen, so a wrong one gets a reason instead of being hidden.
         picker.FileTypeFilter.Add("*");
         var result = await picker.PickSingleFileAsync();
-        return result is null ? null : await BundleFiles.ReadAsync(result.Path);
+        return result is null ? null : await PickedFiles.ReadAsync(result.Path);
     }
 }
 
 /// <summary>
-/// Saves an exported bundle with the Windows App SDK pickers. The bytes hold a device's keys, so
-/// they go straight to the chosen files and nowhere else.
+/// Saves exported files with the Windows App SDK pickers. A bundle's bytes hold a device's keys,
+/// so they go straight to the chosen files and nowhere else.
 /// </summary>
-internal sealed class BundleSaver(Func<WindowId> owner) : IBundleSaver
+internal sealed class FileSaver(Func<WindowId> owner) : IFileSaver
 {
     public async Task<SaveResult> SaveAsync(IReadOnlyList<ExportedFile> files)
     {
@@ -128,12 +133,12 @@ internal sealed class BundleSaver(Func<WindowId> owner) : IBundleSaver
     }
 }
 
-/// <summary>Reads a bundle file the user picked or dropped.</summary>
-internal static class BundleFiles
+/// <summary>Reads a file the user picked or dropped.</summary>
+internal static class PickedFiles
 {
     /// <summary>
-    /// Reads at most one byte past <see cref="FirstRunViewModel.MaxBundleBytes"/>, so a large
-    /// file is refused without being read whole. An unreadable file has no content.
+    /// Reads at most one byte past <see cref="PickedFile.MaxBytes"/>, so a large file is refused
+    /// without being read whole. An unreadable file has no content.
     /// </summary>
     public static async Task<PickedFile> ReadAsync(string path)
     {
@@ -141,7 +146,7 @@ internal static class BundleFiles
         try
         {
             await using var stream = File.OpenRead(path);
-            var buffer = new byte[FirstRunViewModel.MaxBundleBytes + 1];
+            var buffer = new byte[PickedFile.MaxBytes + 1];
             var read = await stream.ReadAtLeastAsync(
                 buffer,
                 buffer.Length,

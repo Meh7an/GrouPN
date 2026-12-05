@@ -35,7 +35,30 @@ public static class Names
         {
             Error.KindOneofCase.Agent => For(error.Agent),
             Error.KindOneofCase.Server => For(error.Server),
+            Error.KindOneofCase.Invalid =>
+                Format(Strings.ErrorRuleInvalid, ProblemWith(error.Invalid)),
+            Error.KindOneofCase.Rule when error.Rule.AlreadyInList is { } taken => Format(
+                Strings.RuleAlreadyInOther,
+                Rules.RuleText.Value(taken.Rule ?? new RoutingRule()),
+                Rules.RuleText.ListName(taken.List)),
             _ => ProductInfo.Fill(Strings.ErrorRefused),
+        };
+
+    /// <summary>
+    /// What is wrong with a rule's value, short, as the import preview lists it: "not a valid
+    /// address".
+    /// </summary>
+    public static string ProblemWith(ValidationError error) =>
+        error.ProblemCase switch
+        {
+            ValidationError.ProblemOneofCase.Address => Strings.SkipAddress,
+            ValidationError.ProblemOneofCase.HostBitsSet =>
+                Format(Strings.SkipHostBits, error.HostBitsSet.Network),
+            ValidationError.ProblemOneofCase.ZeroPrefix => Strings.SkipZeroPrefix,
+            ValidationError.ProblemOneofCase.Domain => Strings.SkipDomain,
+            ValidationError.ProblemOneofCase.RuleListHeader => Strings.SkipHeader,
+            ValidationError.ProblemOneofCase.RuleOutsideList => Strings.SkipOutsideList,
+            _ => Strings.SkipInvalid,
         };
 
     /// <summary>"10.66.0.22", or the host number when the agent left the address out.</summary>
@@ -86,6 +109,7 @@ public static class Names
             AgentError.KindOneofCase.PortInUse => string.IsNullOrEmpty(error.PortInUse.By)
                 ? Format(Strings.ErrorPortInUseUnknown, error.PortInUse.Port)
                 : Format(Strings.ErrorPortInUse, error.PortInUse.Port, error.PortInUse.By),
+            AgentError.KindOneofCase.RuleNotFound => Strings.ErrorRuleNotFound,
             _ =>ProductInfo.Fill(Strings.ErrorRefused),
         };
 

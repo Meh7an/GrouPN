@@ -2,7 +2,7 @@
 //!
 //! - [`method`]: the method's fixed overlay network and ports.
 //! - Peers, profiles and exit routes, and [`ClientProfile`], everything one device needs.
-//! - Routing rules (decision 9): [`RoutingRule`] and [`RuleLists`].
+//! - Routing rules (decision 9): [`RoutingRule`] and [`RuleLists`], and their rules file.
 //! - The agent's status ([`AgentStatus`]), services, and admin actions with their audit log.
 //! - [`ServerState`], the exact contents of gen.py's `out/state.json`.
 //! - [`api`]: the messages between the agent and the server companion.
@@ -25,6 +25,7 @@ mod net;
 mod peer;
 mod profile;
 mod rules;
+mod rules_file;
 mod secret;
 mod service;
 #[cfg(feature = "diesel")]
@@ -51,6 +52,7 @@ pub use profile::{
     ServerSettings,
 };
 pub use rules::{DomainMatch, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists};
+pub use rules_file::{RULES_FILE_FORMAT, RULES_FILE_NAME, RuleImport, SkipReason, SkippedLine};
 pub use secret::REDACTED;
 pub use service::{LocalService, Protocol, Reachability, ServiceEntry, ServiceName, ServiceSpec};
 pub use state_json::{CdnKeys, ClientKeys, ServerKeys, ServerState, StateError};

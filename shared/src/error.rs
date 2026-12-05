@@ -136,4 +136,8 @@ pub enum ValidationError {
     CdnPort(u16),
     #[error("service name is not valid: {0}")]
     ServiceName(TextProblem),
+    #[error("{input:?} is not [always] or [never]")]
+    RuleListHeader { input: String },
+    #[error("the rule is not under [always] or [never]")]
+    RuleOutsideList,
 }

@@ -16,6 +16,7 @@
         <KeyboardAccelerator Invoked="OnShowStatus" Key="Number1" Modifiers="Control" />
         <KeyboardAccelerator Invoked="OnShowPeers" Key="Number2" Modifiers="Control" />
         <KeyboardAccelerator Invoked="OnShowServices" Key="Number3" Modifiers="Control" />
+        <KeyboardAccelerator Invoked="OnShowRules" Key="Number4" Modifiers="Control" />
         <KeyboardAccelerator Invoked="OnRefresh" Key="F5" />
         <KeyboardAccelerator Invoked="OnCopyAddress" Key="C" Modifiers="Control,Shift" />
         <!-- Back on a secondary page: the title bar's back button, Alt+Left or Esc. -->
@@ -34,7 +35,6 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <!-- Rules arrives in M5.5. -->
             <SelectorBar x:Name="Views" SelectionChanged="OnViewPicked">
                 <SelectorBarItem
                     x:Name="StatusItem"
@@ -42,7 +42,7 @@
                     Text="{x:Bind vm:Strings.ViewStatus}" />
                 <SelectorBarItem x:Name="PeersItem" Text="{x:Bind vm:Strings.ViewPeers}" />
                 <SelectorBarItem x:Name="ServicesItem" Text="{x:Bind vm:Strings.ViewServices}" />
-                <SelectorBarItem IsEnabled="False" Text="{x:Bind vm:Strings.ViewRules}" />
+                <SelectorBarItem x:Name="RulesItem" Text="{x:Bind vm:Strings.ViewRules}" />
             </SelectorBar>
             <Button
                 Grid.Column="1"
@@ -96,6 +96,7 @@
                 ViewModel="{x:Bind Shell.FirstRun}"
                 Visibility="{x:Bind local:MainPage.IsBundlePage(Shell.Page), Mode=OneWay}" />
             <views:StatusView
+                ShowRules="{x:Bind Shell.ShowRulesCommand}"
                 ViewModel="{x:Bind Shell.Status}"
                 Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 0), Mode=OneWay}" />
             <views:PeersView
@@ -104,6 +105,9 @@
             <views:ServicesView
                 Shell="{x:Bind Shell}"
                 Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 2), Mode=OneWay}" />
+            <views:RulesView
+                Rules="{x:Bind Shell.Rules}"
+                Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 3), Mode=OneWay}" />
             <views:PeerDetailView
                 Shell="{x:Bind Shell}"
                 Visibility="{x:Bind local:MainPage.Is(Shell.Page, 5), Mode=OneWay}" />

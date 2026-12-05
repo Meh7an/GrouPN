@@ -1,0 +1,262 @@
+using System.Globalization;
+using GrouPN.Agent.V1;
+using GrouPN.ViewModels.Admin;
+
+namespace GrouPN.ViewModels.Rules;
+
+/// <summary>A rule read from the add form, or why the text is not one.</summary>
+/// <param name="Rule">The rule as the agent stores it; null when the text is not valid.</param>
+/// <param name="Error">Why the text is not valid; null when it is.</param>
+public readonly record struct ParsedRule(RoutingRule? Rule, string? Error);
+
+/// <summary>
+/// Reads rules the way the agent does (shared's <c>RoutingRule::parse</c>), so a form can say
+/// what is wrong before anything is sent, and orders them the way the router decides
+/// (overlay-core's <c>most_specific_first</c>): domains before addresses, a longer domain before
+/// its parents, an exact domain before a suffix of the same name, a longer prefix first.
+/// </summary>
+public static class RuleText
+{
+    private const int MaxDomainLength = 253;
+    private const int AddressBits = 32;
+
+    /// <summary>
+    /// Parses a domain, an IPv4 address or an IPv4 range. <paramref name="match"/> applies to
+    /// domains only. A /32 range is the address itself, as the agent stores it.
+    /// </summary>
+    public static ParsedRule Parse(string text, DomainMatch match)
+    {
+        var input = text.Trim();
+        if (input.Length == 0)
+        {
+            return Invalid(Strings.RuleValueEmpty);
+        }
+        if (input.Contains('/'))
+        {
+            return ParseRange(input);
+        }
+        if (LooksLikeAddress(input))
+        {
+            return TryAddress(input, out var address)
+                ? new ParsedRule(new RoutingRule { Ip = FormatAddress(address) }, null)
+                : Invalid(Names.Format(Strings.RuleAddressInvalid, input));
+        }
+        return ParseDomain(input, match);
+    }
+
+    /// <summary>Whether the text is an address or range rather than a domain.</summary>
+    public static bool LooksLikeAddress(string text)
+    {
+        var input = text.Trim();
+        return input.Length > 0 && input.All(c => char.IsAsciiDigit(c) || c is '.' or '/');
+    }
+
+    /// <summary>The rule's value as the lists show it: a name, an address or a range.</summary>
+    public static string Value(RoutingRule rule) =>
+        rule.RuleCase switch
+        {
+            RoutingRule.RuleOneofCase.Domain => rule.Domain,
+            RoutingRule.RuleOneofCase.DomainSuffix => rule.DomainSuffix,
+            RoutingRule.RuleOneofCase.Ip => rule.Ip,
+            RoutingRule.RuleOneofCase.Cidr => rule.Cidr,
+            _ => "",
+        };
+
+    /// <summary>How the rule matches, as a row's line says it: "And subdomains".</summary>
+    public static string Kind(RoutingRule rule) =>
+        rule.RuleCase switch
+        {
+            RoutingRule.RuleOneofCase.Domain => Strings.RuleKindDomain,
+            RoutingRule.RuleOneofCase.DomainSuffix => Strings.RuleKindSuffix,
+            RoutingRule.RuleOneofCase.Ip => Strings.RuleKindAddress,
+            _ => Strings.RuleKindRange,
+        };
+
+    /// <summary>The form's Match choice for a rule: exact for a domain-only rule.</summary>
+    public static DomainMatch Match(RoutingRule rule) =>
+        rule.RuleCase == RoutingRule.RuleOneofCase.Domain
+            ? DomainMatch.Exact
+            : DomainMatch.WithSubdomains;
+
+    public static bool IsDomain(RoutingRule rule) =>
+        rule.RuleCase is RoutingRule.RuleOneofCase.Domain
+            or RoutingRule.RuleOneofCase.DomainSuffix;
+
+    /// <summary>The list's name: "Always via VPN".</summary>
+    public static string ListName(RuleList list) =>
+        list == RuleList.Never ? Strings.ListNever : Strings.ListAlways;
+
+    public static RuleList Other(RuleList list) =>
+        list == RuleList.Never ? RuleList.Always : RuleList.Never;
+
+    /// <summary>
+    /// Both lists, most specific first; rules of equal rank keep the lists' order, always
+    /// first, as the router walks them.
+    /// </summary>
+    public static IReadOnlyList<(RoutingRule Rule, RuleList List)> MostSpecificFirst(
+        RuleLists lists) =>
+        [
+            .. lists.Always.Select(rule => (rule, RuleList.Always))
+                .Concat(lists.Never.Select(rule => (rule, RuleList.Never)))
+                .OrderBy(entry => IsDomain(entry.rule) ? 0 : 1)
+                .ThenByDescending(entry => Specificity(entry.rule)),
+        ];
+
+    /// <summary>
+    /// Whether <paramref name="rule"/> wins over <paramref name="broader"/> where they overlap:
+    /// it matches only inside what <paramref name="broader"/> matches, and is more specific.
+    /// </summary>
+    public static bool Overrides(RoutingRule rule, RoutingRule broader)
+    {
+        if (IsDomain(rule) != IsDomain(broader)
+            || Specificity(rule) <= Specificity(broader))
+        {
+            return false;
+        }
+        if (IsDomain(rule))
+        {
+            // An exact rule matches one name, so nothing narrower sits inside it.
+            if (broader.RuleCase != RoutingRule.RuleOneofCase.DomainSuffix)
+            {
+                return false;
+            }
+            var name = Value(rule);
+            var parent = broader.DomainSuffix;
+            return name == parent || name.EndsWith("." + parent, StringComparison.Ordinal);
+        }
+        return TryNetwork(rule, out var address, out _)
+            && TryNetwork(broader, out var network, out var prefix)
+            && (address & Mask(prefix)) == network;
+    }
+
+    private static int Specificity(RoutingRule rule) =>
+        rule.RuleCase switch
+        {
+            RoutingRule.RuleOneofCase.Domain => (Labels(rule.Domain) * 2) + 1,
+            RoutingRule.RuleOneofCase.DomainSuffix => Labels(rule.DomainSuffix) * 2,
+            RoutingRule.RuleOneofCase.Cidr =>
+                TryNetwork(rule, out _, out var prefix) ? prefix : 0,
+            _ => AddressBits,
+        };
+
+    private static int Labels(string name) => name.Split('.').Length;
+
+    private static bool TryNetwork(RoutingRule rule, out uint network, out int prefix)
+    {
+        prefix = AddressBits;
+        if (rule.RuleCase == RoutingRule.RuleOneofCase.Ip)
+        {
+            return TryAddress(rule.Ip, out network);
+        }
+        network = 0;
+        var parts = rule.Cidr.Split('/');
+        return parts.Length == 2
+            && TryAddress(parts[0], out network)
+            && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out prefix);
+    }
+
+    private static ParsedRule ParseRange(string input)
+    {
+        var slash = input.IndexOf('/');
+        var prefixText = input[(slash + 1)..];
+        var plainDecimal = prefixText.Length is 1 or 2
+            && prefixText.All(char.IsAsciiDigit)
+            && (prefixText == "0" || prefixText[0] != '0');
+        if (!TryAddress(input[..slash], out var address) || !plainDecimal)
+        {
+            return Invalid(Names.Format(Strings.RuleRangeInvalid, input));
+        }
+        var prefix = int.Parse(prefixText, CultureInfo.InvariantCulture);
+        if (prefix > AddressBits)
+        {
+            return Invalid(Names.Format(Strings.RuleRangeInvalid, input));
+        }
+        if (prefix == 0)
+        {
+            return Invalid(Strings.RuleZeroPrefix);
+        }
+        var network = address & Mask(prefix);
+        if (network != address)
+        {
+            return Invalid(Names.Format(
+                Strings.RuleHostBits,
+                input,
+                FormatRange(network, prefix)));
+        }
+        return prefix == AddressBits
+            ? new ParsedRule(new RoutingRule { Ip = FormatAddress(address) }, null)
+            : new ParsedRule(new RoutingRule { Cidr = FormatRange(network, prefix) }, null);
+    }
+
+    private static ParsedRule ParseDomain(string input, DomainMatch match)
+    {
+        if (DomainNames.Normalize(input) is not { } name)
+        {
+            return Invalid(DomainProblem(input));
+        }
+        var rule = match == DomainMatch.Exact
+            ? new RoutingRule { Domain = name }
+            : new RoutingRule { DomainSuffix = name };
+        return new ParsedRule(rule, null);
+    }
+
+    /// <summary>Why <see cref="DomainNames.Normalize"/> refused a name, in the form's words.</summary>
+    private static string DomainProblem(string input)
+    {
+        var name = input.TrimEnd('.');
+        if (!name.All(char.IsAscii))
+        {
+            return Names.Format(Strings.RuleDomainNotAscii, input);
+        }
+        if (name.Length > MaxDomainLength)
+        {
+            return Names.Format(Strings.RuleDomainTooLong, input, MaxDomainLength);
+        }
+        return name.Length > 0 && name.Split('.')[^1].All(char.IsAsciiDigit)
+            ? Names.Format(Strings.RuleDomainNumeric, input)
+            : Names.Format(Strings.RuleDomainInvalid, input);
+    }
+
+    /// <summary>
+    /// Reads four decimal numbers from 0 to 255 with no leading zeros, as Rust's
+    /// <c>Ipv4Addr</c> does; .NET's own parser takes forms the agent refuses, such as "1".
+    /// </summary>
+    private static bool TryAddress(string text, out uint address)
+    {
+        address = 0;
+        var parts = text.Split('.');
+        if (parts.Length != 4)
+        {
+            return false;
+        }
+        foreach (var part in parts)
+        {
+            var valid = part.Length is >= 1 and <= 3
+                && part.All(char.IsAsciiDigit)
+                && (part == "0" || part[0] != '0');
+            if (!valid || !TryDecimal(part, out var octet) || octet > byte.MaxValue)
+            {
+                return false;
+            }
+            address = (address << 8) | octet;
+        }
+        return true;
+    }
+
+    private static bool TryDecimal(string text, out uint value) =>
+        uint.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+
+    private static uint Mask(int prefix) =>
+        prefix == 0 ? 0 : uint.MaxValue << (AddressBits - prefix);
+
+    private static string FormatAddress(uint address) =>
+        string.Join(
+            '.',
+            new[] { 24, 16, 8, 0 }.Select(shift =>
+                ((address >> shift) & 0xFF).ToString(CultureInfo.InvariantCulture)));
+
+    private static string FormatRange(uint network, int prefix) =>
+        string.Create(CultureInfo.InvariantCulture, $"{FormatAddress(network)}/{prefix}");
+
+    private static ParsedRule Invalid(string error) => new(null, error);
+}

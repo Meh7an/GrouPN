@@ -7,7 +7,8 @@ use contract::{BundleSummary, v1};
 use shared::{
     AgentStatus, AuditOutcome, ConnectionState, DeviceKind, ExitHealth, HealthCheck, LocalService,
     PortHealth, Presence, ProcessHealth, Protocol, Reachability, RouteState, RoutingRule,
-    RuleListKind, RuleLists, Selection, StreamHealth, Timestamp, TunnelHealth,
+    RuleImport, RuleListKind, RuleLists, Selection, SkipReason, StreamHealth, Timestamp,
+    TunnelHealth,
     api::{AuditLog, PeerList, ServiceList},
 };
 
@@ -229,6 +230,27 @@ pub fn rules(rules: &RuleLists) -> String {
     text
 }
 
+/// What a rules-file import added, or would add, and each line it skipped with the reason.
+pub fn rule_import(report: &RuleImport, dry_run: bool) -> String {
+    let verb = if dry_run { "would add" } else { "added" };
+    let mut text = format!(
+        "{verb} {} always and {} never\n",
+        report.added.always, report.added.never
+    );
+    for skipped in &report.skipped {
+        let reason = match &skipped.reason {
+            SkipReason::AlreadyIn(list) => format!("already in {list}"),
+            SkipReason::Invalid(error) => error.to_string(),
+        };
+        let _ = writeln!(
+            text,
+            "skipped line {}: {}, {reason}",
+            skipped.line, skipped.text
+        );
+    }
+    text
+}
+
 /// The audit log, newest first: when, the action, who signed it, and how it ended.
 pub fn audit(log: &AuditLog, now: Timestamp) -> Result<String> {
     let mut text = String::new();
@@ -434,5 +456,18 @@ mod tests {
         assert_eq!(bytes(512), "512 B");
         assert_eq!(bytes(20 * 1024), "20 KiB");
         assert_eq!(bytes(3 * 1024 * 1024 * 1024), "3072 MiB");
+    }
+
+    #[test]
+    fn test_rule_import_lists_each_skipped_line_with_its_reason() {
+        let mut lists = RuleLists::new();
+        let report = lists.import(b"[always]\nexample.com\nexample.com\n[never]\n300.1.1.1\n");
+        assert_eq!(
+            rule_import(&report, true),
+            "would add 1 always and 0 never\n\
+             skipped line 3: example.com, already in always via VPN\n\
+             skipped line 5: 300.1.1.1, \"300.1.1.1\" is not a valid address\n"
+        );
+        assert!(rule_import(&report, false).starts_with("added 1 always"));
     }
 }

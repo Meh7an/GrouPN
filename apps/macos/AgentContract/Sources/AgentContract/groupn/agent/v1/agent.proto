@@ -66,9 +66,12 @@ service Agent {
   rpc UpdateRule(UpdateRuleRequest) returns (UpdateRuleResponse);
   // Removes a rule from whichever list holds it.
   rpc RemoveRule(RemoveRuleRequest) returns (RemoveRuleResponse);
-  // Adds the rules of a rules file. With dry_run set it changes nothing and returns the preview.
+  // Adds the rules of a rules file (groupn-rules/1: UTF-8 text with [always] and [never]
+  // headers, one value per line, "=" before a domain for that domain only, "#" comments) to
+  // the end of their lists; it never removes or moves a rule. With dry_run set it changes
+  // nothing and returns the preview.
   rpc ImportRules(ImportRulesRequest) returns (ImportRulesResponse);
-  // Returns both lists as a rules file.
+  // Returns both lists as a rules file (groupn-rules/1).
   rpc ExportRules(ExportRulesRequest) returns (ExportRulesResponse);
 
   // Reads a bundle file and describes it, without importing it.
@@ -869,6 +872,13 @@ message ValidationError {
   message ServiceName {
     TextProblem problem = 1;
   }
+  // A rules-file header other than [always] or [never] (revision 7).
+  message RuleListHeader {
+    string input = 1;
+  }
+  // A rules-file line before any [always] or [never] header, or under an unknown one
+  // (revision 7).
+  message RuleOutsideList {}
 
   oneof problem {
     Encoding encoding = 1;
@@ -884,6 +894,8 @@ message ValidationError {
     SubnetsOnApp subnets_on_app = 11;
     CdnPort cdn_port = 12;
     ServiceName service_name = 13;
+    RuleListHeader rule_list_header = 14;
+    RuleOutsideList rule_outside_list = 15;
   }
 }
 

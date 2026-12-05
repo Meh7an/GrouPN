@@ -46,9 +46,9 @@ public sealed partial class AdminPeersViewModel : ObservableObject
 
     private readonly IAgentGateway _gateway;
     private readonly AdminSession _session;
-    private readonly IBundleSaver _saver;
+    private readonly IFileSaver _saver;
 
-    public AdminPeersViewModel(IAgentGateway gateway, AdminSession session, IBundleSaver saver)
+    public AdminPeersViewModel(IAgentGateway gateway, AdminSession session, IFileSaver saver)
     {
         _gateway = gateway;
         _session = session;

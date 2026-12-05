@@ -426,6 +426,65 @@ async fn test_rules_added_updated_removed_and_saved() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_rules_import_previews_then_adds_and_export_writes_the_file() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    served.add_rule(v1::RuleList::Never, "198.51.100.7").await;
+    let file = b"[always]\nexample.com\n198.51.100.7\n[never]\n=media.example.com\n300.1.1.1\n";
+    let import = |dry_run| v1::ImportRulesRequest {
+        content: file.to_vec(),
+        dry_run,
+    };
+
+    let preview = served.client.import_rules(import(true)).await.unwrap();
+    let Some(v1::import_rules_response::Result::Report(preview)) = preview.into_inner().result
+    else {
+        panic!("a dry run answers its report");
+    };
+    let preview = contract::RuleImport::try_from(preview).unwrap();
+    assert_eq!(
+        preview.added,
+        shared::RuleCounts {
+            always: 1,
+            never: 1
+        }
+    );
+    assert_eq!(
+        preview
+            .skipped
+            .iter()
+            .map(|skipped| skipped.line)
+            .collect::<Vec<_>>(),
+        [3, 6]
+    );
+    assert_eq!(place.saved().rules.counts().total(), 1);
+
+    let done = served.client.import_rules(import(false)).await.unwrap();
+    let Some(v1::import_rules_response::Result::Report(done)) = done.into_inner().result else {
+        panic!("an import answers its report");
+    };
+    assert_eq!(contract::RuleImport::try_from(done).unwrap(), preview);
+    let status = served
+        .until(|status| status.rules.always == 1 && status.rules.never == 2)
+        .await;
+    assert_eq!(status.rules.total(), 3);
+
+    let exported = served
+        .client
+        .export_rules(v1::ExportRulesRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::export_rules_response::Result::File(exported)) = exported.result else {
+        panic!("rules exported");
+    };
+    assert_eq!(exported.name, shared::RULES_FILE_NAME);
+    let text = String::from_utf8(exported.content).unwrap();
+    assert!(text.ends_with("[always]\nexample.com\n\n[never]\n198.51.100.7\n=media.example.com\n"));
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_restart_restores_profile_rules_and_connection() {
     let place = Place::new();
     let mut first = place.serve().await;

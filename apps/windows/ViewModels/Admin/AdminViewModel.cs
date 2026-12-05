@@ -57,7 +57,7 @@ public sealed partial class AdminViewModel : ObservableObject
     public AdminViewModel(
         IAgentGateway gateway,
         ISshAgent agent,
-        IBundleSaver saver,
+        IFileSaver saver,
         IClipboard clipboard,
         TimeProvider clock)
     {

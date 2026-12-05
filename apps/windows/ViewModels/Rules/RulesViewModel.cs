@@ -1,0 +1,431 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using GrouPN.Agent.V1;
+using GrouPN.ViewModels.Agent;
+
+namespace GrouPN.ViewModels.Rules;
+
+/// <summary>Which rules the Rules view lists.</summary>
+public enum RuleFilter
+{
+    All,
+    Always,
+    Never,
+}
+
+/// <summary>
+/// The Rules view (design/screens/ScreenRules.dc.html): both lists as one, most specific first,
+/// with Always and Never tags, a filter, add, edit, move, remove, and import and export of a
+/// rules file. The agent applies the rules in every state, so the view works while off and
+/// down too; a line on top says what the rules do now. After each change the view reads the
+/// lists again, so it always shows them as the agent keeps them.
+/// </summary>
+public sealed partial class RulesViewModel : ObservableObject
+{
+    private readonly IAgentGateway _gateway;
+    private readonly IFilePicker _picker;
+    private readonly IFileSaver _saver;
+    private RuleLists _saved = new();
+
+    public RulesViewModel(IAgentGateway gateway, IFilePicker picker, IFileSaver saver)
+    {
+        _gateway = gateway;
+        _picker = picker;
+        _saver = saver;
+        Render();
+    }
+
+    [ObservableProperty]
+    public partial IReadOnlyList<RuleRow> Rows { get; private set; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FilterIndex))]
+    public partial RuleFilter Filter { get; set; } = RuleFilter.All;
+
+    /// <summary>The filter picker's index, in <see cref="RuleFilter"/> order.</summary>
+    public int FilterIndex
+    {
+        get => (int)Filter;
+        set => Filter = Enum.IsDefined((RuleFilter)value) ? (RuleFilter)value : RuleFilter.All;
+    }
+
+    /// <summary>The filter's labels: "All · 5", "Always · 3", "Never · 2".</summary>
+    [ObservableProperty]
+    public partial string AllLabel { get; private set; } = "";
+
+    [ObservableProperty]
+    public partial string AlwaysLabel { get; private set; } = "";
+
+    [ObservableProperty]
+    public partial string NeverLabel { get; private set; } = "";
+
+    /// <summary>What the rules do in the current state, as the line on top says it.</summary>
+    [ObservableProperty]
+    public partial string StateLine { get; private set; } = "";
+
+    /// <summary>The VPN is down, so always rules go direct: the line shows as a warning.</summary>
+    [ObservableProperty]
+    public partial bool IsBypassed { get; private set; }
+
+    /// <summary>Whether lists were read since the app started.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEdit), nameof(IsFirstLoad))]
+    [NotifyCanExecuteChangedFor(nameof(RemoveCommand), nameof(MoveCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportCommand))]
+    public partial bool IsLoaded { get; private set; }
+
+    /// <summary>A read or a change is in flight.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEdit), nameof(IsFirstLoad))]
+    [NotifyCanExecuteChangedFor(nameof(RemoveCommand), nameof(MoveCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportCommand))]
+    public partial bool IsBusy { get; private set; }
+
+    public bool IsFirstLoad => IsBusy && !IsLoaded;
+
+    public bool CanEdit => IsLoaded && !IsBusy;
+
+    /// <summary>Why the last read or change failed; null after one that worked.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    public partial string? Error { get; private set; }
+
+    public bool HasError => Error is not null;
+
+    /// <summary>What the last import or export did, until the next change.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNotice))]
+    public partial string? Notice { get; private set; }
+
+    public bool HasNotice => Notice is not null;
+
+    /// <summary>Both lists are empty: the view shows its empty page.</summary>
+    [ObservableProperty]
+    public partial bool IsEmpty { get; private set; }
+
+    [ObservableProperty]
+    public partial bool HasRows { get; private set; }
+
+    /// <summary>The filter shows once lists were read and hold a rule.</summary>
+    [ObservableProperty]
+    public partial bool IsFilterShown { get; private set; }
+
+    /// <summary>Rules exist, but none in the chosen list.</summary>
+    [ObservableProperty]
+    public partial bool IsFilteredEmpty { get; private set; }
+
+    /// <summary>No read worked yet: the view shows the error with Try again.</summary>
+    [ObservableProperty]
+    public partial bool IsLoadFailed { get; private set; }
+
+    partial void OnFilterChanged(RuleFilter value) => Render();
+
+    /// <summary>
+    /// Follows the agent's status: the line on top, and a read when the agent's rule counts
+    /// differ from the lists shown, such as after a change from the command line.
+    /// </summary>
+    public void Apply(AgentStatus status)
+    {
+        var connection = status.Connection ?? new ConnectionState();
+        IsBypassed = (status.Routes?.HasAlways == true
+                && status.Routes.Always == RouteState.Bypassed)
+            || connection.StateCase == ConnectionState.StateOneofCase.Down;
+        StateLine = connection.StateCase switch
+        {
+            _ when IsBypassed => Strings.RulesLineDown,
+            ConnectionState.StateOneofCase.Connected => Names.Format(
+                Strings.RulesLineConnected,
+                Names.For(connection.Connected.Selection?.Profile ?? Profile.Full)),
+            ConnectionState.StateOneofCase.Connecting
+                or ConnectionState.StateOneofCase.Reconnecting => Strings.RulesLineConnecting,
+            _ => Strings.RulesLineOff,
+        };
+        if (IsLoaded && !IsBusy && status.Rules is { } counts && !Matches(counts))
+        {
+            LoadCommand.Execute(null);
+        }
+    }
+
+    /// <summary>Reads the lists again; nothing happens while a change is in flight.</summary>
+    [RelayCommand]
+    private async Task LoadAsync()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+        IsBusy = true;
+        Error = null;
+        try
+        {
+            await ReadAsync();
+        }
+        finally
+        {
+            IsBusy = false;
+            Render();
+        }
+    }
+
+    /// <summary>The add dialog, or the edit dialog for <paramref name="row"/>.</summary>
+    public RuleEditor CreateEditor(RuleRow? row)
+    {
+        var startList = Filter == RuleFilter.Never ? RuleList.Never : RuleList.Always;
+        var others = RuleText.MostSpecificFirst(_saved)
+            .Where(entry => row is null || !entry.Rule.Equals(row.Rule))
+            .ToList();
+        return new RuleEditor(row, startList, others);
+    }
+
+    /// <summary>
+    /// Adds the dialog's rule, or puts it in place of the one it edits. Returns true once the
+    /// agent kept it; otherwise the dialog shows why and stays open.
+    /// </summary>
+    public async Task<bool> SaveEditorAsync(RuleEditor editor)
+    {
+        if (editor.Build() is not { } value)
+        {
+            return false;
+        }
+        editor.IsSaving = true;
+        editor.SaveError = null;
+        var refusal = await ChangeAsync(async () =>
+            editor.Editing is { } row
+                ? (await _gateway.UpdateRuleAsync(
+                    row.Rule,
+                    editor.List,
+                    value,
+                    editor.Match,
+                    CancellationToken.None)).Error
+                : (await _gateway.AddRuleAsync(
+                    editor.List,
+                    value,
+                    editor.Match,
+                    CancellationToken.None)).Error);
+        editor.IsSaving = false;
+        editor.SaveError = refusal;
+        return refusal is null;
+    }
+
+    private bool CanChangeRow(RuleRow? row) => CanEdit && row is not null;
+
+    /// <summary>Moves a rule to the other list, at its end.</summary>
+    [RelayCommand(CanExecute = nameof(CanChangeRow))]
+    private Task MoveAsync(RuleRow? row) =>
+        row is null
+            ? Task.CompletedTask
+            : ChangeAsync(async () => (await _gateway.UpdateRuleAsync(
+                row.Rule,
+                RuleText.Other(row.List),
+                row.Value,
+                RuleText.Match(row.Rule),
+                CancellationToken.None)).Error);
+
+    /// <summary>Removes a rule at once; it asks nothing, as the design draws it.</summary>
+    [RelayCommand(CanExecute = nameof(CanChangeRow))]
+    private Task RemoveAsync(RuleRow? row) =>
+        row is null
+            ? Task.CompletedTask
+            : ChangeAsync(async () =>
+                (await _gateway.RemoveRuleAsync(row.Rule, CancellationToken.None)).Error);
+
+    /// <summary>
+    /// Asks for a rules file and the agent's dry run of it. Returns the preview to confirm, or
+    /// null when the user cancelled or the file can't be imported, which sets the error.
+    /// </summary>
+    public async Task<RuleImportPreview?> PreviewImportAsync()
+    {
+        if (!CanEdit || await _picker.PickAsync() is not { } file)
+        {
+            return null;
+        }
+        Notice = null;
+        var problem = file.Content switch
+        {
+            null => Strings.ErrorRulesFileUnreadable,
+            { Length: 0 } => Strings.ErrorRulesFileEmpty,
+            { Length: > PickedFile.MaxBytes } => Strings.ErrorRulesFileTooLarge,
+            _ => null,
+        };
+        if (problem is not null || file.Content is not { } content)
+        {
+            Error = problem;
+            return null;
+        }
+        IsBusy = true;
+        Error = null;
+        try
+        {
+            var response = await _gateway.ImportRulesAsync(
+                content,
+                dryRun: true,
+                CancellationToken.None);
+            if (response.Error is { } error)
+            {
+                Error = Names.For(error);
+                return null;
+            }
+            return new RuleImportPreview(file.Name, content, response.Report);
+        }
+        catch (AgentException)
+        {
+            Error = ProductInfo.Fill(Strings.ErrorUnavailable);
+            return null;
+        }
+        finally
+        {
+            IsBusy = false;
+            Render();
+        }
+    }
+
+    /// <summary>Imports the previewed file; returns true once the agent added its rules.</summary>
+    public async Task<bool> ImportAsync(RuleImportPreview preview)
+    {
+        RuleImport? report = null;
+        var refusal = await ChangeAsync(async () =>
+        {
+            var response = await _gateway.ImportRulesAsync(
+                preview.Content,
+                dryRun: false,
+                CancellationToken.None);
+            report = response.Report;
+            return response.Error;
+        });
+        if (refusal is not null || report is null)
+        {
+            return false;
+        }
+        var added = (report.Added?.Always ?? 0) + (report.Added?.Never ?? 0);
+        Notice = added == 1
+            ? Strings.RulesImportedOne
+            : Names.Format(Strings.RulesImportedMany, added);
+        return true;
+    }
+
+    private bool CanExport() => CanEdit;
+
+    /// <summary>Saves both lists as a rules file where the user picks.</summary>
+    [RelayCommand(CanExecute = nameof(CanExport))]
+    private async Task ExportAsync()
+    {
+        IsBusy = true;
+        Error = null;
+        Notice = null;
+        try
+        {
+            var response = await _gateway.ExportRulesAsync(CancellationToken.None);
+            if (response.Error is { } error)
+            {
+                Error = Names.For(error);
+                return;
+            }
+            var saved = await _saver.SaveAsync([response.File]);
+            if (saved == SaveResult.Saved)
+            {
+                Notice = Strings.RulesExported;
+            }
+            else if (saved != SaveResult.Cancelled)
+            {
+                Error = Strings.ErrorRulesNotSaved;
+            }
+        }
+        catch (AgentException)
+        {
+            Error = ProductInfo.Fill(Strings.ErrorUnavailable);
+        }
+        finally
+        {
+            IsBusy = false;
+            Render();
+        }
+    }
+
+    /// <summary>
+    /// Runs one change, then reads the lists again. Returns the agent's refusal worded, or null
+    /// once it kept the change.
+    /// </summary>
+    private async Task<string?> ChangeAsync(Func<Task<Error?>> change)
+    {
+        if (!CanEdit)
+        {
+            return ProductInfo.Fill(Strings.ErrorBusy);
+        }
+        IsBusy = true;
+        Error = null;
+        Notice = null;
+        try
+        {
+            if (await change() is { } error)
+            {
+                Error = Names.For(error);
+                return Error;
+            }
+            await ReadAsync();
+            return null;
+        }
+        catch (AgentException)
+        {
+            Error = ProductInfo.Fill(Strings.ErrorUnavailable);
+            return Error;
+        }
+        finally
+        {
+            IsBusy = false;
+            Render();
+        }
+    }
+
+    private async Task ReadAsync()
+    {
+        try
+        {
+            var response = await _gateway.ListRulesAsync(CancellationToken.None);
+            if (response.Error is { } error)
+            {
+                Error = Names.For(error);
+                return;
+            }
+            _saved = response.Rules ?? new RuleLists();
+            IsLoaded = true;
+        }
+        catch (AgentException)
+        {
+            Error = ProductInfo.Fill(Strings.ErrorUnavailable);
+        }
+    }
+
+    private bool Matches(RuleCounts counts) =>
+        counts.Always == _saved.Always.Count && counts.Never == _saved.Never.Count;
+
+    private void Render()
+    {
+        var ordered = RuleText.MostSpecificFirst(_saved);
+        Rows =
+        [
+            .. ordered
+                .Where(entry => Filter switch
+                {
+                    RuleFilter.Always => entry.List == RuleList.Always,
+                    RuleFilter.Never => entry.List == RuleList.Never,
+                    _ => true,
+                })
+                .Select(entry => RuleRow.From(
+                    entry.Rule,
+                    entry.List,
+                    ordered.FirstOrDefault(other =>
+                        other.List != entry.List
+                        && RuleText.Overrides(entry.Rule, other.Rule)).Rule)),
+        ];
+        var always = _saved.Always.Count;
+        var never = _saved.Never.Count;
+        AllLabel = Names.Format(Strings.RulesFilterAll, always + never);
+        AlwaysLabel = Names.Format(Strings.RulesFilterAlways, always);
+        NeverLabel = Names.Format(Strings.RulesFilterNever, never);
+        IsEmpty = IsLoaded && always + never == 0;
+        IsFilterShown = IsLoaded && !IsEmpty;
+        HasRows = Rows.Count > 0;
+        IsFilteredEmpty = IsLoaded && !IsEmpty && !HasRows;
+        IsLoadFailed = !IsLoaded && Error is not null;
+    }
+}

@@ -5,16 +5,18 @@ using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Agent;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Local;
+using GrouPN.ViewModels.Rules;
 using GrouPN.ViewModels.Status;
 
 namespace GrouPN.ViewModels;
 
-/// <summary>The view the switcher shows on the main page; Rules arrives in M5.5.</summary>
+/// <summary>The view the switcher shows on the main page.</summary>
 public enum ShellView
 {
     Status,
     Peers,
     Services,
+    Rules,
 }
 
 /// <summary>What the main window shows.</summary>
@@ -56,6 +58,7 @@ public sealed partial class ShellViewModel : ObservableObject
         StatusViewModel status,
         FirstRunViewModel firstRun,
         LanViewModel lan,
+        RulesViewModel rules,
         AdminViewModel admin,
         Delay delay)
     {
@@ -64,6 +67,7 @@ public sealed partial class ShellViewModel : ObservableObject
         Status = status;
         FirstRun = firstRun;
         Lan = lan;
+        Rules = rules;
         Admin = admin;
         Local = new LocalServicesViewModel(gateway);
         FirstRun.Imported += (_, _) =>
@@ -82,6 +86,8 @@ public sealed partial class ShellViewModel : ObservableObject
     public LanViewModel Lan { get; }
 
     public LocalServicesViewModel Local { get; }
+
+    public RulesViewModel Rules { get; }
 
     public AdminViewModel Admin { get; }
 
@@ -137,10 +143,24 @@ public sealed partial class ShellViewModel : ObservableObject
         {
             Local.LoadCommand.Execute(null);
         }
+        if (value == ShellView.Rules)
+        {
+            Rules.LoadCommand.Execute(null);
+        }
     }
 
     /// <summary>The switcher picked a view.</summary>
     public void ShowView(ShellView view) => View = view;
+
+    /// <summary>Status's Edit rules: the Rules view.</summary>
+    [RelayCommand]
+    private void ShowRules()
+    {
+        if (Page == ShellPage.Main)
+        {
+            View = ShellView.Rules;
+        }
+    }
 
     /// <summary>Opens a peer's page from the Peers view.</summary>
     public void OpenPeer(string name)
@@ -236,6 +256,7 @@ public sealed partial class ShellViewModel : ObservableObject
     {
         Status.Apply(status);
         Lan.Apply(status);
+        Rules.Apply(status);
         Admin.Apply(status);
         if (status.Selection is null)
         {

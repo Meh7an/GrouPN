@@ -20,11 +20,11 @@ public enum FirstRunStep
 /// First run's single page (design S5): choose or drop the bundle, review what the agent read
 /// from it, then import. The same page serves More, then Import bundle.
 /// </summary>
-public sealed partial class FirstRunViewModel(IAgentGateway gateway, IBundlePicker picker)
+public sealed partial class FirstRunViewModel(IAgentGateway gateway, IFilePicker picker)
     : ObservableObject
 {
     /// <summary>The largest file taken as a bundle; real bundles are a few kilobytes.</summary>
-    public const int MaxBundleBytes = 1024 * 1024;
+    public const int MaxBundleBytes = PickedFile.MaxBytes;
 
     private byte[]? _bundle;
 

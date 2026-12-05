@@ -131,6 +131,64 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
             cancellationToken);
     }
 
+    public Task<ListRulesResponse> ListRulesAsync(CancellationToken cancellationToken) =>
+        Invoke(
+            options => _client.ListRulesAsync(new ListRulesRequest(), options),
+            cancellationToken);
+
+    public Task<AddRuleResponse> AddRuleAsync(
+        RuleList list,
+        string value,
+        DomainMatch match,
+        CancellationToken cancellationToken)
+    {
+        var request = new AddRuleRequest { List = list, Value = value, DomainMatch = match };
+        return Invoke(options => _client.AddRuleAsync(request, options), cancellationToken);
+    }
+
+    public Task<UpdateRuleResponse> UpdateRuleAsync(
+        RoutingRule rule,
+        RuleList list,
+        string value,
+        DomainMatch match,
+        CancellationToken cancellationToken)
+    {
+        var request = new UpdateRuleRequest
+        {
+            Rule = rule,
+            List = list,
+            Value = value,
+            DomainMatch = match,
+        };
+        return Invoke(options => _client.UpdateRuleAsync(request, options), cancellationToken);
+    }
+
+    public Task<RemoveRuleResponse> RemoveRuleAsync(
+        RoutingRule rule,
+        CancellationToken cancellationToken)
+    {
+        var request = new RemoveRuleRequest { Rule = rule };
+        return Invoke(options => _client.RemoveRuleAsync(request, options), cancellationToken);
+    }
+
+    public Task<ImportRulesResponse> ImportRulesAsync(
+        ReadOnlyMemory<byte> content,
+        bool dryRun,
+        CancellationToken cancellationToken)
+    {
+        var request = new ImportRulesRequest
+        {
+            Content = ByteString.CopyFrom(content.Span),
+            DryRun = dryRun,
+        };
+        return Invoke(options => _client.ImportRulesAsync(request, options), cancellationToken);
+    }
+
+    public Task<ExportRulesResponse> ExportRulesAsync(CancellationToken cancellationToken) =>
+        Invoke(
+            options => _client.ExportRulesAsync(new ExportRulesRequest(), options),
+            cancellationToken);
+
     public Task<PreviewBundleResponse> PreviewBundleAsync(
         ReadOnlyMemory<byte> bundle,
         CancellationToken cancellationToken)
