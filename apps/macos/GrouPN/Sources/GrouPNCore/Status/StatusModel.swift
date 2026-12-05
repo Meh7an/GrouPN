@@ -1,0 +1,419 @@
+import AgentContract
+import Foundation
+import Observation
+import SwiftProtobuf
+
+/// The Status view, the menu-bar mark and the popover, all read from one agent status. Every
+/// value is derived from the latest status; nothing is changed ahead of the agent.
+@MainActor
+@Observable
+public final class StatusModel {
+    static let copiedNoticeTime = Duration.seconds(2)
+
+    @ObservationIgnored private let gateway: any AgentGateway
+    @ObservationIgnored private let clipboard: any Clipboard
+    @ObservationIgnored private let delay: Delay
+    @ObservationIgnored private let clock: StatusClock
+    @ObservationIgnored private var copies = 0
+
+    /// The latest status from the agent's stream.
+    public private(set) var status = AgentStatus()
+    /// Whether the agent answers; false keeps the last status on screen.
+    public private(set) var isReachable = false
+    /// Why the last connect or disconnect was refused; nil when it was not.
+    public private(set) var actionError: String?
+    /// True for a moment after a copy, while the notice shows.
+    public private(set) var isAddressCopied = false
+    /// True while a connect or disconnect call is on its way.
+    public private(set) var isActing = false
+
+    public init(
+        gateway: any AgentGateway,
+        clipboard: any Clipboard,
+        delay: @escaping Delay = realDelay,
+        clock: StatusClock = .system
+    ) {
+        self.gateway = gateway
+        self.clipboard = clipboard
+        self.delay = delay
+        self.clock = clock
+    }
+
+    /// Takes a status from the agent's stream.
+    public func apply(_ status: AgentStatus) {
+        self.status = status
+        isReachable = true
+    }
+
+    /// Notes that the agent stopped answering; the last status stays on screen.
+    public func setUnreachable() {
+        isReachable = false
+    }
+
+    // MARK: The hero
+
+    public var heroState: HeroState {
+        switch status.connection.state {
+        case .connecting: .connecting
+        case .connected: .connected
+        case .reconnecting: .reconnecting
+        case .down: .down
+        case .off, nil: status.rules.always > 0 ? .offRules : .off
+        }
+    }
+
+    public var heroAction: HeroAction {
+        switch heroState {
+        case .off, .offRules: .connect
+        case .connecting: .cancel
+        case .connected, .reconnecting, .down: .disconnect
+        }
+    }
+
+    public var actionLabel: String {
+        switch heroAction {
+        case .connect: Strings.actionConnect
+        case .cancel: Strings.actionCancel
+        case .disconnect: Strings.actionDisconnect
+        }
+    }
+
+    public var isOff: Bool {
+        heroState == .off || heroState == .offRules
+    }
+
+    public var title: String {
+        let rules = status.rules
+        switch heroState {
+        case .offRules:
+            return plural(rules.always, Strings.titleOffRulesOne, Strings.titleOffRulesMany)
+        case .connecting: return Strings.titleConnecting
+        case .connected: return Strings.titleConnected
+        case .reconnecting: return Strings.titleReconnecting
+        case .down: return rules.always > 0 ? Strings.titleDownBypassed : Strings.titleDown
+        case .off: return Strings.titleOff
+        }
+    }
+
+    public var subtitle: String {
+        let name = profile.map(Names.name(of:)) ?? ""
+        switch status.connection.state {
+        case .connecting: return Strings.subtitleProfile(name)
+        case .connected(let up): return Strings.subtitleConnected(name, when(up.since, up.hasSince))
+        case .reconnecting(let back):
+            return Strings.subtitleReconnecting(name, when(back.since, back.hasSince))
+        case .down(let down):
+            return Strings.subtitleDown(name, when(down.since, down.hasSince))
+        case .off, nil:
+            return heroState == .offRules ? Strings.subtitleOffRules : Strings.subtitleOff
+        }
+    }
+
+    /// Connects while off, otherwise disconnects (which also cancels a connect).
+    public func performHeroAction() async {
+        actionError = nil
+        isActing = true
+        defer { isActing = false }
+        do {
+            let error: ResponseError? =
+                if heroAction == .connect {
+                    try await gateway.connect().responseError
+                } else {
+                    try await gateway.disconnect().responseError
+                }
+            actionError = error.map(Names.describe)
+        } catch {
+            actionError = Names.describe(error)
+        }
+    }
+
+    // MARK: Profile and exit route
+
+    /// Whether a profile is imported; false means first run.
+    public var hasProfile: Bool {
+        status.hasSelection
+    }
+
+    /// The profile in use, or the one to connect with while off.
+    public var profile: Profile? {
+        activeSelection?.profile ?? (status.hasSelection ? status.selection.profile : nil)
+    }
+
+    public var profilePickerName: String {
+        isOff ? Strings.profilePickerOff : Strings.profilePicker
+    }
+
+    public var isConnectWithVisible: Bool {
+        isOff
+    }
+
+    public var isProfileHintVisible: Bool {
+        heroState == .connecting || heroState == .reconnecting
+    }
+
+    public var exit: Exit {
+        activeSelection?.exit ?? (status.hasSelection ? status.selection.exit : .reality)
+    }
+
+    public var exitName: String {
+        Names.name(of: exit)
+    }
+
+    public var isExitRowVisible: Bool {
+        [.connected, .connecting, .reconnecting].contains(heroState)
+    }
+
+    // MARK: Address
+
+    public var address: String? {
+        status.hasAddress ? status.address : nil
+    }
+
+    public var isAddressRowVisible: Bool {
+        address != nil && heroState != .down
+    }
+
+    public var addressNote: String? {
+        isOff ? Strings.addressNoteOff : nil
+    }
+
+    /// Copies the address and shows the notice for a moment.
+    public func copyAddress() async {
+        guard let address else { return }
+        clipboard.setText(address)
+        isAddressCopied = true
+        copies += 1
+        let copy = copies
+        try? await delay(Self.copiedNoticeTime)
+        // A newer copy keeps the notice up for its own full time.
+        if copy == copies {
+            isAddressCopied = false
+        }
+    }
+
+    // MARK: Rules and banners
+
+    public var rulesSummary: String {
+        let rules = status.rules
+        let always = rules.always > 0 ? Strings.alwaysViaVpn(rules.always) : nil
+        let never = rules.never > 0 ? Strings.neverViaVpn(rules.never) : nil
+        switch (always, never) {
+        case let (always?, never?): return Strings.rulesSummary(always, never)
+        case let (always?, nil): return always
+        case let (nil, never?): return never
+        case (nil, nil): return Strings.noRules
+        }
+    }
+
+    public var isRulesRowVisible: Bool {
+        isOff || heroState == .connected
+    }
+
+    /// Whether any of the address, exit route and rules rows shows.
+    public var isInfoCardVisible: Bool {
+        isAddressRowVisible || isExitRowVisible || isRulesRowVisible
+    }
+
+    public var isDownBannerVisible: Bool {
+        heroState == .down
+    }
+
+    // MARK: The route figure
+
+    public var routes: [RouteLine] {
+        let hero = heroState
+        if hero == .connecting {
+            return [RouteLine(.waiting, Strings.routeStarting)]
+        }
+        let routes = status.routes
+        let rules = status.rules
+        let internet = routes.hasInternet ? routes.internet : nil
+        let always = routes.hasAlways && rules.always > 0 ? routes.always : nil
+        let never = routes.hasNever && rules.never > 0 ? routes.never : nil
+        // Always rules that go through the tunnel with everything else need no line of their
+        // own, and never rules matter only while the internet goes through it.
+        let showAlways = always != nil && !(always == .through && internet == .through)
+        let showNever = never != nil && internet == .through
+
+        var lines: [RouteLine] = []
+        if routes.hasLan {
+            lines.append(line(Strings.subjectLan, routes.lan, lan: true))
+        }
+        if showAlways, let always {
+            let subject = plural(rules.always, Strings.alwaysRulesOne, Strings.alwaysRulesMany)
+            lines.append(line(subject, always, lan: false))
+        }
+        if let internet {
+            let subject =
+                if isOff {
+                    showAlways ? Strings.subjectEverythingElse : Strings.subjectEverything
+                } else {
+                    Strings.subjectInternet
+                }
+            lines.append(line(subject, internet, lan: false))
+        }
+        if showNever, let never {
+            let subject = plural(rules.never, Strings.neverRulesOne, Strings.neverRulesMany)
+            lines.append(line(subject, never, lan: false))
+        }
+        return lines
+    }
+
+    /// The route figure's one accessible name, listing every route.
+    public var routesName: String {
+        Strings.routesName(routes.map(\.label))
+    }
+
+    // MARK: The menu bar
+
+    public var trayMark: TrayMark {
+        guard isReachable, hasProfile else { return .off }
+        switch heroState {
+        case .connected: return .connected
+        case .connecting, .reconnecting: return .connecting
+        case .down: return .down
+        case .offRules: return .offRules
+        case .off: return .off
+        }
+    }
+
+    /// The menu-bar item's spoken name and help: the design's tray tooltip.
+    public var summary: String {
+        guard isReachable else { return Strings.summaryUnreachable }
+        guard hasProfile else { return Strings.summaryNotSetUp }
+        let name = profile.map(Names.name(of:)) ?? ""
+        let rules = status.rules
+        let state: String
+        let rulesText: String?
+        switch status.connection.state {
+        case .connected(let up):
+            state = Strings.summaryConnected(name, when(up.since, up.hasSince))
+            rulesText = bothLists(rules)
+        case .connecting:
+            state = Strings.summaryConnecting(name)
+            rulesText = bothLists(rules)
+        case .reconnecting:
+            state = Strings.summaryReconnecting(name)
+            rulesText = bothLists(rules)
+        case .down:
+            state = Strings.summaryDown
+            rulesText = alwaysOnly(rules, Strings.summaryDownRulesOne, Strings.summaryDownRulesMany)
+        case .off, nil:
+            state = Strings.summaryOff
+            rulesText = alwaysOnly(rules, Strings.summaryOffRulesOne, Strings.summaryOffRulesMany)
+        }
+        return rulesText.map { "\(state) \($0)" } ?? state
+    }
+
+    /// Quit's label: the VPN keeps its state when the app quits, and says so while it is on.
+    public var quitLabel: String {
+        isReachable && !isOff ? Strings.quitVpnStaysOn : Strings.quit
+    }
+
+    // MARK: Helpers
+
+    private var activeSelection: Groupn_Agent_V1_Selection? {
+        switch status.connection.state {
+        case .connecting(let state): state.selection
+        case .connected(let state): state.selection
+        case .reconnecting(let state): state.selection
+        case .down(let state): state.selection
+        case .off, nil: nil
+        }
+    }
+
+    private func line(_ subject: String, _ route: Groupn_Agent_V1_RouteState, lan: Bool)
+        -> RouteLine
+    {
+        let through =
+            lan
+            ? Strings.routeThroughVpn
+            : Strings.routeThroughExit(exit == .cdn ? Strings.routeThroughCdn : Strings.exitReality)
+        let (pattern, phrase): (RoutePattern, String) =
+            switch route {
+            case .through: (.through, through)
+            case .waiting: (.waiting, Strings.routeWaiting)
+            case .unreachable: (.unreachable, Strings.routeUnreachable)
+            case .bypassed: (.bypassed, Strings.routeBypassed)
+            default: (.direct, Strings.routeDirect)
+            }
+        return RouteLine(pattern, Strings.routeLine(subject, phrase))
+    }
+
+    /// A clock time for today, otherwise the day, in this device's time zone.
+    private func when(_ at: Google_Protobuf_Timestamp, _ isSet: Bool) -> String {
+        guard isSet else { return "" }
+        return clock.describe(at.date)
+    }
+
+    private func bothLists(_ rules: Groupn_Agent_V1_RuleCounts) -> String? {
+        let always =
+            rules.always > 0
+            ? plural(rules.always, Strings.alwaysRulesOne, Strings.alwaysRulesMany) : nil
+        let never =
+            rules.never > 0
+            ? plural(rules.never, Strings.neverRulesOne, Strings.neverRulesMany) : nil
+        let lists: String? =
+            switch (always, never) {
+            case let (always?, never?): Strings.summaryRulesPair(always, never)
+            case (nil, nil): nil
+            default: always ?? never
+            }
+        return lists.map(Strings.summaryRules)
+    }
+
+    /// The always rules' sentence while off or down; nil without always rules.
+    private func alwaysOnly(
+        _ rules: Groupn_Agent_V1_RuleCounts,
+        _ one: String,
+        _ many: (UInt32) -> String
+    ) -> String? {
+        rules.always > 0 ? plural(rules.always, one, many) : nil
+    }
+
+    private func plural(_ count: UInt32, _ one: String, _ many: (UInt32) -> String) -> String {
+        count == 1 ? one : many(count)
+    }
+}
+
+/// Formats the times the status shows: a clock time for today, otherwise the month and day.
+public struct StatusClock: Sendable {
+    public var now: @Sendable () -> Date
+    public var timeZone: TimeZone
+    public var locale: Locale
+
+    public init(now: @escaping @Sendable () -> Date, timeZone: TimeZone, locale: Locale) {
+        self.now = now
+        self.timeZone = timeZone
+        self.locale = locale
+    }
+
+    public static var system: StatusClock {
+        StatusClock(now: { Date() }, timeZone: .autoupdatingCurrent, locale: .autoupdatingCurrent)
+    }
+
+    public func describe(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        if calendar.isDate(date, inSameDayAs: now()) {
+            var style = Date.FormatStyle(date: .omitted, time: .shortened)
+            style.timeZone = timeZone
+            return date.formatted(style.locale(locale))
+        }
+        var style = Date.FormatStyle().month(.wide).day()
+        style.timeZone = timeZone
+        return date.formatted(style.locale(locale))
+    }
+}
+
+extension Groupn_Agent_V1_ConnectResponse {
+    var responseError: ResponseError? {
+        if case .error(let error)? = result { error } else { nil }
+    }
+}
+
+extension Groupn_Agent_V1_DisconnectResponse {
+    var responseError: ResponseError? {
+        if case .error(let error)? = result { error } else { nil }
+    }
+}

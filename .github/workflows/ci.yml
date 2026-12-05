@@ -112,8 +112,9 @@ jobs:
         working-directory: apps/windows
         run: dotnet test GrouPN.slnx --configuration Release --no-build
 
-  # The Swift package for the macOS app. Its build plugin compiles the contract, building protoc
-  # from source, so nothing is installed.
+  # The Swift packages of the macOS app: the contract, and the app with its view models. The
+  # contract's build plugin compiles the proto, building protoc from source, so nothing is
+  # installed.
   swift:
     name: Swift (macos-latest)
     runs-on: macos-latest
@@ -132,4 +133,12 @@ jobs:
 
       - name: Test
         working-directory: apps/macos/AgentContract
+        run: swift test
+
+      - name: Build the app
+        working-directory: apps/macos/GrouPN
+        run: swift build
+
+      - name: Test the view models
+        working-directory: apps/macos/GrouPN
         run: swift test

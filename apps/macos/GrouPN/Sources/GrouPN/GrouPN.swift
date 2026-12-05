@@ -1,0 +1,134 @@
+import AppKit
+import GrouPNCore
+import MenuBarExtraAccess
+import SwiftUI
+
+/// The menu-bar app: a MenuBarExtra holding the Status content, and a main window opened from
+/// it. The agent's status stream runs for as long as the app does.
+@main
+struct GrouPNApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var isPopoverPresented = false
+
+    var body: some Scene {
+        MenuBarExtra {
+            PopoverView(shell: AppState.shared.shell, isPresented: $isPopoverPresented)
+        } label: {
+            MenuBarLabel(status: AppState.shared.shell.status)
+        }
+        // MenuBarExtraAccess extends MenuBarExtra itself, so it must be the first modifier.
+        .menuBarExtraAccess(isPresented: $isPopoverPresented)
+        .menuBarExtraStyle(.window)
+
+        Window(ProductInfo.name, id: WindowFronting.windowID) {
+            MainWindowView(shell: AppState.shared.shell)
+        }
+        .defaultLaunchBehavior(.suppressed)
+        .defaultSize(width: Layout.windowWidth, height: Layout.windowDefaultHeight)
+        .windowResizability(.contentSize)
+        .commands {
+            AppCommands(shell: AppState.shared.shell)
+        }
+    }
+}
+
+/// The models and the status stream, shared by the popover and the window.
+@MainActor
+final class AppState {
+    static let shared = AppState()
+
+    let shell: ShellModel
+    private var running: Task<Void, Never>?
+
+    private init() {
+        let gateway = SocketAgentGateway(socketPath: AgentSocket.forThisProcess())
+        shell = ShellModel(
+            gateway: gateway,
+            status: StatusModel(gateway: gateway, clipboard: Pasteboard()),
+            firstRun: FirstRunModel(gateway: gateway)
+        )
+    }
+
+    func start() {
+        guard running == nil else { return }
+        running = Task { await shell.run() }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // SwiftUI opts apps into automatic termination, so once the window closes macOS may
+        // quit this windowless app while idle and take the menu-bar item with it (M0.4).
+        ProcessInfo.processInfo.disableAutomaticTermination("lives in the menu bar")
+        AppState.shared.start()
+    }
+
+    // The app lives in the menu bar, so closing its only window must not quit it.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+}
+
+/// The general pasteboard, as the models' clipboard.
+struct Pasteboard: Clipboard {
+    func setText(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+/// The menu-bar item: the mark for the current state, named by the design's tray summary.
+struct MenuBarLabel: View {
+    let status: StatusModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(nsImage: TrayMarkImage.image(for: status.trayMark))
+            .accessibilityLabel(status.summary)
+            .help(status.summary)
+            .onAppear {
+                // openWindow only exists inside views; the label is the one view that is
+                // always alive, so it hands the action to code outside SwiftUI.
+                WindowFronting.shared.openWindow = { openWindow(id: WindowFronting.windowID) }
+            }
+    }
+}
+
+/// The app's menu commands, live while the window is open (the app is a regular app then).
+struct AppCommands: Commands {
+    let shell: ShellModel
+
+    var body: some Commands {
+        CommandGroup(after: .pasteboard) {
+            Button(Strings.copyMyAddress) {
+                Task { await shell.status.copyAddress() }
+            }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+            .disabled(shell.status.address == nil)
+        }
+        // In the View menu: Command-1 to 4 switch views (design, Patterns).
+        CommandGroup(before: .toolbar) {
+            ForEach(MainView.allCases) { view in
+                Button(view.title) {}
+                    .keyboardShortcut(view.shortcut, modifiers: .command)
+                    .disabled(view != .status || !shell.isSwitcherVisible)
+            }
+            Divider()
+        }
+        CommandGroup(replacing: .newItem) {
+            Button(Strings.moreImportBundle) {
+                shell.showImport()
+            }
+            .disabled(!shell.canShowImport)
+        }
+    }
+}
+
+/// Sizes the design gives in points.
+enum Layout {
+    static let windowWidth: CGFloat = 400
+    static let windowDefaultHeight: CGFloat = 760
+    static let windowMinHeight: CGFloat = 560
+    static let margin: CGFloat = 16
+    static let popoverWidth: CGFloat = 320
+}
