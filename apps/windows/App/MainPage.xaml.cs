@@ -32,6 +32,10 @@ public sealed partial class MainPage : Page
     public static Visibility IsBundlePage(ShellPage page) =>
         page is ShellPage.FirstRun or ShellPage.Import ? Visibility.Visible : Visibility.Collapsed;
 
+    /// <summary>Whether the main page shows the view numbered <paramref name="index"/>.</summary>
+    public static Visibility IsView(ShellPage page, ShellView view, int index) =>
+        page == ShellPage.Main && (int)view == index ? Visibility.Visible : Visibility.Collapsed;
+
     protected override void OnNavigatedTo(NavigationEventArgs args)
     {
         // The context arrives before the page loads, which is when x:Bind first reads it.
@@ -41,11 +45,45 @@ public sealed partial class MainPage : Page
         base.OnNavigatedTo(args);
     }
 
-    private void OnShowStatus(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    private void OnShowStatus(
+        KeyboardAccelerator sender,
+        KeyboardAcceleratorInvokedEventArgs args) =>
+        Select(StatusItem, args);
+
+    private void OnShowPeers(
+        KeyboardAccelerator sender,
+        KeyboardAcceleratorInvokedEventArgs args) =>
+        Select(PeersItem, args);
+
+    private void OnShowServices(
+        KeyboardAccelerator sender,
+        KeyboardAcceleratorInvokedEventArgs args) =>
+        Select(ServicesItem, args);
+
+    private void Select(SelectorBarItem item, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (Shell.IsSwitcherVisible)
         {
-            StatusItem.IsSelected = true;
+            item.IsSelected = true;
+            args.Handled = true;
+        }
+    }
+
+    private void OnViewPicked(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        var view = sender.SelectedItem == PeersItem ? ShellView.Peers
+            : sender.SelectedItem == ServicesItem ? ShellView.Services
+            : ShellView.Status;
+        Shell.ShowView(view);
+    }
+
+    private void OnRefresh(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        var lanShown = Shell.Page == ShellPage.PeerDetail
+            || (Shell.Page == ShellPage.Main && Shell.View != ShellView.Status);
+        if (lanShown)
+        {
+            Shell.Lan.RefreshCommand.Execute(null);
             args.Handled = true;
         }
     }

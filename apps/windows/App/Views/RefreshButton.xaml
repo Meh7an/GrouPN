@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Reads the peers and services lists now (F5 does the same); a ring turns while it reads. -->
+<UserControl
+    x:Class="GrouPN.Views.RefreshButton"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:GrouPN.ViewModels">
+
+    <Grid ColumnSpacing="4">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <ProgressRing
+            Width="16"
+            Height="16"
+            IsActive="{x:Bind Shell.Lan.IsRefreshing, Mode=OneWay}"
+            Visibility="{x:Bind Shell.Lan.IsRefreshing, Mode=OneWay}" />
+        <Button
+            Grid.Column="1"
+            Width="32"
+            Height="32"
+            Padding="0"
+            AutomationProperties.Name="{x:Bind vm:Strings.Refresh}"
+            Background="Transparent"
+            BorderThickness="0"
+            Command="{x:Bind Shell.Lan.RefreshCommand, Mode=OneWay}"
+            ToolTipService.ToolTip="{x:Bind vm:Strings.Refresh}">
+            <FontIcon FontSize="16" Glyph="&#xE72C;" />
+        </Button>
+    </Grid>
+</UserControl>

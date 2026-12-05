@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using GrouPN.ViewModels;
 using Microsoft.UI;
 using Microsoft.Windows.Storage.Pickers;
@@ -13,6 +15,27 @@ internal sealed class WindowsClipboard : IClipboard
         var package = new DataPackage();
         package.SetText(text);
         Clipboard.SetContent(package);
+    }
+}
+
+/// <summary>
+/// Opens a link with the user's default app. The shell runs it, which needs no package identity;
+/// the app passes only the http and https links it builds itself.
+/// </summary>
+internal sealed class WindowsLauncher : ILauncher
+{
+    public Task<bool> OpenAsync(Uri uri)
+    {
+        try
+        {
+            using var process = Process.Start(
+                new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            return Task.FromResult(true);
+        }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException)
+        {
+            return Task.FromResult(false);
+        }
     }
 }
 

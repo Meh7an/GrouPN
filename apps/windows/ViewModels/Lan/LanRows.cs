@@ -1,0 +1,74 @@
+namespace GrouPN.ViewModels.Lan;
+
+/// <summary>What the Peers and Services views show instead of, or with, their lists.</summary>
+public enum LanState
+{
+    /// <summary>Off, connecting, reconnecting or down: the lists need the tunnel up.</summary>
+    NotConnected,
+    /// <summary>The Internet profile has no LAN: "LAN features are off".</summary>
+    InternetProfile,
+    /// <summary>The first read since connecting is in flight.</summary>
+    Loading,
+    /// <summary>The lists from the last read that worked.</summary>
+    Ready,
+    /// <summary>No read worked since connecting; the error says why.</summary>
+    Failed,
+}
+
+/// <summary>What the server's last check of a service found.</summary>
+public enum ReachabilityKind
+{
+    NotChecked,
+    Checking,
+    Reachable,
+    Unreachable,
+}
+
+/// <summary>A service row's one button.</summary>
+public enum ServiceAction
+{
+    /// <summary>Copies "address:port".</summary>
+    Copy,
+    /// <summary>Opens a web service in the browser.</summary>
+    Open,
+    /// <summary>Reads the lists again for a service the last check did not reach.</summary>
+    CheckAgain,
+}
+
+/// <summary>One row of the peers list.</summary>
+/// <param name="Line">"Node · Online · 1 subnet · 2 services".</param>
+/// <param name="AccessibleName">The row as a screen reader says it.</param>
+public sealed record PeerRow(
+    string Name,
+    string Address,
+    bool IsOnline,
+    string Line,
+    string AccessibleName);
+
+/// <summary>One announced service, in the Services view or on a peer's page.</summary>
+/// <param name="Detail">"TCP 445 · Reachable".</param>
+/// <param name="Note">"No answer at 09:02" for a service the last check did not reach.</param>
+/// <param name="Endpoint">"10.66.0.24:445", what Copy puts on the clipboard.</param>
+/// <param name="Link">The browser link for a web service; null otherwise.</param>
+public sealed record ServiceRow(
+    string Peer,
+    string Name,
+    string Detail,
+    string? Note,
+    ReachabilityKind Reach,
+    ServiceAction Action,
+    string ActionLabel,
+    string ActionName,
+    string Endpoint,
+    Uri? Link,
+    string AccessibleName)
+{
+    public bool HasNote => Note is not null;
+
+    public bool CanOpen => Link is not null;
+
+    public string CopyLabel => Names.Format(Strings.CopyEndpoint, Endpoint);
+}
+
+/// <summary>A peer's services under its heading, "nas-04 · 10.66.0.24".</summary>
+public sealed record ServiceGroup(string Heading, IReadOnlyList<ServiceRow> Rows);

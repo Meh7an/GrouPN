@@ -1,4 +1,5 @@
 using System.Globalization;
+using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Status;
 
 namespace GrouPN.ViewModels.Tests;
@@ -19,7 +20,14 @@ public sealed class ShellViewModelTests
             CultureInfo.InvariantCulture,
             _delay.Wait);
         var firstRun = new FirstRunViewModel(_gateway, new NoPicker());
-        var shell = new ShellViewModel(_gateway, status, firstRun, _delay.Wait);
+        var lan = new LanViewModel(
+            _gateway,
+            new FakeClipboard(),
+            new FakeLauncher(),
+            new FixedTime(),
+            CultureInfo.InvariantCulture,
+            _delay.Wait);
+        var shell = new ShellViewModel(_gateway, status, firstRun, lan, _delay.Wait);
         return (shell, shell.RunAsync(_stop.Token));
     }
 
@@ -127,6 +135,47 @@ public sealed class ShellViewModelTests
         await shell.FirstRun.ImportOnlyCommand.ExecuteAsync(null);
 
         Assert.AreEqual(ShellPage.Main, shell.Page);
+    }
+
+    [TestMethod]
+    public async Task The_lan_is_read_only_while_peers_or_services_shows()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Connected());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        Assert.AreEqual(0, _gateway.PeerReads);
+
+        shell.ShowView(ShellView.Services);
+        await Wait.Until(() => shell.Lan.State == LanState.Ready);
+        Assert.AreEqual(1, _gateway.PeerReads);
+
+        shell.ShowView(ShellView.Status);
+        await Wait.Until(() => _delay.Pending == 0);
+    }
+
+    [TestMethod]
+    public async Task A_peer_opens_as_a_secondary_page_with_back()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Connected());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        shell.ShowView(ShellView.Peers);
+        await Wait.Until(() => shell.Lan.State == LanState.Ready);
+
+        shell.OpenPeer("nas-04");
+        Assert.AreEqual(ShellPage.PeerDetail, shell.Page);
+        Assert.AreEqual("nas-04", shell.Lan.Detail?.Name);
+        Assert.IsTrue(shell.IsBackVisible);
+        Assert.IsFalse(shell.IsSwitcherVisible);
+
+        // A status while on the peer's page keeps it.
+        _gateway.Push(Statuses.Connected(always: 1));
+        await Wait.Until(() => shell.Status.RulesSummary == "1 always via VPN, 2 never via VPN");
+        Assert.AreEqual(ShellPage.PeerDetail, shell.Page);
+
+        shell.BackCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+        Assert.AreEqual(ShellView.Peers, shell.View);
     }
 
     [TestMethod]

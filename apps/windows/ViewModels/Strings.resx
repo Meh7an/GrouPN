@@ -180,4 +180,76 @@
   <data name="ErrorNotABundle" xml:space="preserve"><value>This file isn't a {0} bundle. Choose the .groupn file your admin sent.</value><comment>product</comment></data>
   <data name="ErrorServiceNotRunning" xml:space="preserve"><value>The {0} service isn't running on this device, so the bundle can't be imported. Start the service, then try again.</value><comment>product</comment></data>
   <data name="ErrorFileUnreadable" xml:space="preserve"><value>This file can't be read. Choose another copy of the bundle.</value></data>
+
+  <!-- Peers and services: shared wording -->
+  <data name="LineSeparator" xml:space="preserve"><value> · </value><comment>joins the parts of a row's line</comment></data>
+  <data name="NameSeparator" xml:space="preserve"><value>, </value><comment>joins the parts of a row's spoken name</comment></data>
+  <data name="KindNode" xml:space="preserve"><value>Node</value></data>
+  <data name="KindPhone" xml:space="preserve"><value>Phone</value></data>
+  <data name="PresenceOnline" xml:space="preserve"><value>Online</value></data>
+  <data name="PresenceOnlineSeen" xml:space="preserve"><value>Online · seen {0}</value><comment>{0}: how long ago, such as "48 s ago"</comment></data>
+  <data name="PresenceLastSeen" xml:space="preserve"><value>Last seen {0}</value><comment>{0}: how long ago, or a date</comment></data>
+  <data name="PresenceNeverSeen" xml:space="preserve"><value>Never seen</value></data>
+  <data name="AgoSeconds" xml:space="preserve"><value>{0} s ago</value></data>
+  <data name="AgoMinutes" xml:space="preserve"><value>{0} min ago</value></data>
+  <data name="AgoHours" xml:space="preserve"><value>{0} h ago</value></data>
+  <data name="SubnetsOne" xml:space="preserve"><value>1 subnet</value></data>
+  <data name="SubnetsMany" xml:space="preserve"><value>{0} subnets</value></data>
+  <data name="ServicesOne" xml:space="preserve"><value>1 service</value></data>
+  <data name="ServicesMany" xml:space="preserve"><value>{0} services</value></data>
+  <data name="TransportTcp" xml:space="preserve"><value>TCP</value></data>
+  <data name="TransportUdp" xml:space="preserve"><value>UDP</value></data>
+  <data name="ServicePort" xml:space="preserve"><value>{0} {1}</value><comment>{0}: TCP or UDP; {1}: the port</comment></data>
+  <data name="ReachReachable" xml:space="preserve"><value>Reachable</value></data>
+  <data name="ReachUnreachable" xml:space="preserve"><value>Not reachable</value></data>
+  <data name="ReachChecking" xml:space="preserve"><value>Checking…</value></data>
+  <data name="ReachNotChecked" xml:space="preserve"><value>Not checked</value></data>
+  <data name="NoAnswerAt" xml:space="preserve"><value>No answer at {0}</value><comment>{0}: time or date of the last check</comment></data>
+  <data name="ActionCopy" xml:space="preserve"><value>Copy</value></data>
+  <data name="ActionOpen" xml:space="preserve"><value>Open in browser</value></data>
+  <data name="ActionCheckAgain" xml:space="preserve"><value>Check again</value></data>
+  <data name="CopyEndpoint" xml:space="preserve"><value>Copy {0}</value><comment>{0}: address and port, such as 10.66.0.24:445</comment></data>
+  <data name="OpenServiceName" xml:space="preserve"><value>Open {0} in browser</value><comment>{0}: the service's name</comment></data>
+  <data name="CheckAgainName" xml:space="preserve"><value>Check {0} again</value><comment>{0}: the service's name</comment></data>
+  <data name="CopiedEndpoint" xml:space="preserve"><value>Copied {0}</value><comment>{0}: address and port</comment></data>
+  <data name="OpenFailed" xml:space="preserve"><value>Couldn't open {0}.</value><comment>{0}: the link</comment></data>
+  <data name="Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="LanOffTitle" xml:space="preserve"><value>Not connected</value></data>
+  <data name="LanOffBody" xml:space="preserve"><value>Peers and their services show while {0} is connected.</value><comment>product</comment></data>
+  <data name="LanWaitingBody" xml:space="preserve"><value>Peers and their services show once the tunnel is up.</value></data>
+  <data name="LanDownBody" xml:space="preserve"><value>The VPN is down. Peers and their services show once it is back.</value></data>
+  <data name="LanInternetTitle" xml:space="preserve"><value>LAN features are off in the Internet profile</value></data>
+  <data name="LanInternetBody" xml:space="preserve"><value>This profile sends only internet traffic through {0}, so peers and their services can't be reached. Full gives you both; LAN gives you peers only.</value><comment>product</comment></data>
+  <data name="SwitchToLan" xml:space="preserve"><value>Switch to LAN</value></data>
+  <data name="LanFailedTitle" xml:space="preserve"><value>Couldn't load peers</value></data>
+  <data name="LanLoading" xml:space="preserve"><value>Loading peers…</value></data>
+
+  <!-- The Peers view and a peer's page -->
+  <data name="SearchPeers" xml:space="preserve"><value>Search peers</value></data>
+  <data name="PeersListName" xml:space="preserve"><value>Peers list</value></data>
+  <data name="PeersCount" xml:space="preserve"><value>{0} · {1}</value><comment>{0}: "5 peers"; {1}: "4 online"</comment></data>
+  <data name="PeersOne" xml:space="preserve"><value>1 peer</value></data>
+  <data name="PeersMany" xml:space="preserve"><value>{0} peers</value></data>
+  <data name="OnlineCount" xml:space="preserve"><value>{0} online</value></data>
+  <data name="PeersEmptyTitle" xml:space="preserve"><value>No other peers yet</value></data>
+  <data name="PeersEmptyBody" xml:space="preserve"><value>When your admin adds a device, it shows up here.</value></data>
+  <data name="PeersNoMatch" xml:space="preserve"><value>No peers match {0}.</value><comment>{0}: the search text</comment></data>
+  <data name="PeerAddress" xml:space="preserve"><value>Address</value></data>
+  <data name="PublishedSubnetOne" xml:space="preserve"><value>Published subnet</value></data>
+  <data name="PublishedSubnetMany" xml:space="preserve"><value>Published subnets</value></data>
+  <data name="SubnetHint" xml:space="preserve"><value>Devices on {0}'s network, reached through {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="PeerServices" xml:space="preserve"><value>Services</value></data>
+  <data name="NoServicesAnnounced" xml:space="preserve"><value>{0} announces no services.</value><comment>{0}: the peer's name</comment></data>
+  <data name="PhoneNote" xml:space="preserve"><value>Phones run the sing-box app. They reach every device, and peers reach them while they are online. Phones don't announce services.</value></data>
+  <data name="PeerGone" xml:space="preserve"><value>{0} is no longer on the peers list. An admin may have changed its address or removed it.</value><comment>{0}: the peer's name</comment></data>
+
+  <!-- The Services view -->
+  <data name="ServicesListName" xml:space="preserve"><value>Services list</value></data>
+  <data name="ServicesFilterName" xml:space="preserve"><value>Show</value></data>
+  <data name="FilterAll" xml:space="preserve"><value>All · {0}</value></data>
+  <data name="FilterReachable" xml:space="preserve"><value>Reachable · {0}</value></data>
+  <data name="ServiceGroupHeading" xml:space="preserve"><value>{0} · {1}</value><comment>{0}: the peer; {1}: its address</comment></data>
+  <data name="ServicesEmptyTitle" xml:space="preserve"><value>No services yet</value></data>
+  <data name="ServicesEmptyBody" xml:space="preserve"><value>When a peer announces a service, like a file share or remote desktop, it shows up here with its port.</value></data>
+  <data name="NoneReachable" xml:space="preserve"><value>No service answered the last check.</value></data>
 </root>

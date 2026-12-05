@@ -1,0 +1,358 @@
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using GrouPN.Agent.V1;
+using GrouPN.ViewModels.Agent;
+using Phase = GrouPN.Agent.V1.ConnectionState.StateOneofCase;
+
+namespace GrouPN.ViewModels.Lan;
+
+/// <summary>
+/// The peers and services lists the Peers view, the Services view and a peer's page share. It
+/// reads them only while connected in LAN or Full, and again every
+/// <see cref="RefreshInterval"/> while one of those pages shows.
+/// </summary>
+public sealed partial class LanViewModel : ObservableObject
+{
+    /// <summary>
+    /// How often a shown list is read again: the server's presence window is 3 minutes and its
+    /// service checks run every minute (Mehran, M5.2).
+    /// </summary>
+    public static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(30);
+
+    private static readonly TimeSpan NoticeTime = TimeSpan.FromSeconds(2);
+
+    private readonly IAgentGateway _gateway;
+    private readonly IClipboard _clipboard;
+    private readonly ILauncher _launcher;
+    private readonly Delay _delay;
+    private string? _ownAddress;
+    private Phase _phase = Phase.None;
+    private bool _internet;
+    private bool _connected;
+    private bool _active;
+    private int _generation;
+    private int _fetching = -1;
+    private int _notices;
+    private CancellationTokenSource? _loop;
+
+    public LanViewModel(
+        IAgentGateway gateway,
+        IClipboard clipboard,
+        ILauncher launcher,
+        TimeProvider time,
+        CultureInfo culture,
+        Delay delay)
+    {
+        _gateway = gateway;
+        _clipboard = clipboard;
+        _launcher = launcher;
+        _delay = delay;
+        Text = new LanText(time, culture);
+        Peers = new PeersViewModel(this);
+        Services = new ServicesViewModel(this);
+    }
+
+    public LanText Text { get; }
+
+    public PeersViewModel Peers { get; }
+
+    public ServicesViewModel Services { get; }
+
+    /// <summary>The last read that worked since connecting; null before one.</summary>
+    public LanSnapshot? Snapshot { get; private set; }
+
+    /// <summary>Raised when <see cref="Snapshot"/> changes, including to null.</summary>
+    public event EventHandler? SnapshotChanged;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsReady), nameof(IsMessageVisible))]
+    public partial LanState State { get; private set; } = LanState.NotConnected;
+
+    public bool IsReady => State == LanState.Ready;
+
+    /// <summary>Whether a page shows a message instead of the lists.</summary>
+    public bool IsMessageVisible => State != LanState.Ready;
+
+    /// <summary>Why the last read failed; null after one that worked.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasStaleError))]
+    public partial string? Error { get; private set; }
+
+    /// <summary>A failed read while the lists from an earlier one still show.</summary>
+    public bool HasStaleError => State == LanState.Ready && Error is not null;
+
+    [ObservableProperty]
+    public partial bool IsRefreshing { get; private set; }
+
+    /// <summary>The message page's title and text for the current state.</summary>
+    [ObservableProperty]
+    public partial string MessageTitle { get; private set; } = "";
+
+    [ObservableProperty]
+    public partial string MessageBody { get; private set; } = "";
+
+    /// <summary>The message page offers Connect: GrouPN is off.</summary>
+    [ObservableProperty]
+    public partial bool IsConnectVisible { get; private set; }
+
+    /// <summary>The message page offers Switch to LAN: the Internet profile is in use.</summary>
+    [ObservableProperty]
+    public partial bool IsSwitchToLanVisible { get; private set; }
+
+    /// <summary>The message page offers Try again: the first read failed.</summary>
+    [ObservableProperty]
+    public partial bool IsTryAgainVisible { get; private set; }
+
+    [ObservableProperty]
+    public partial bool IsLoading { get; private set; }
+
+    /// <summary>"Address copied", "Copied 10.66.0.24:445" for a moment after an action.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNotice))]
+    public partial string? Notice { get; private set; }
+
+    public bool HasNotice => Notice is not null;
+
+    /// <summary>The page of the peer the user picked; null before one is picked.</summary>
+    [ObservableProperty]
+    public partial PeerDetailViewModel? Detail { get; private set; }
+
+    /// <summary>Takes a status from the agent's stream.</summary>
+    public void Apply(AgentStatus status)
+    {
+        var connection = status.Connection ?? new ConnectionState();
+        var profile = ActiveProfile(connection) ?? status.Selection?.Profile;
+        _ownAddress = status.HasAddress ? status.Address : null;
+        _phase = connection.StateCase;
+        _internet = profile == Profile.Internet;
+        SetConnected(_phase == Phase.Connected && !_internet);
+        Render();
+    }
+
+    /// <summary>The agent stopped answering: the shell shows its own page; stop reading.</summary>
+    public void SetUnreachable()
+    {
+        _phase = Phase.None;
+        _internet = false;
+        SetConnected(false);
+        Render();
+    }
+
+    /// <summary>
+    /// Tells whether the Peers view, the Services view or a peer's page shows. While one does
+    /// and the LAN can be read, the lists are read now and every <see cref="RefreshInterval"/>.
+    /// </summary>
+    public void SetActive(bool active)
+    {
+        _active = active;
+        UpdateLoop();
+    }
+
+    /// <summary>Opens the page of the peer named <paramref name="name"/>.</summary>
+    public PeerDetailViewModel OpenDetail(string name)
+    {
+        Detail?.Close();
+        Detail = new PeerDetailViewModel(this, name);
+        return Detail;
+    }
+
+    [RelayCommand]
+    private Task RefreshAsync() => FetchAsync();
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task CopyAddressAsync(string address)
+    {
+        _clipboard.SetText(address);
+        return ShowNoticeAsync(Strings.AddressCopied);
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task CopyServiceAsync(ServiceRow row)
+    {
+        _clipboard.SetText(row.Endpoint);
+        return ShowNoticeAsync(Names.Format(Strings.CopiedEndpoint, row.Endpoint));
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task OpenServiceAsync(ServiceRow row)
+    {
+        if (row.Link is { } link && !await _launcher.OpenAsync(link))
+        {
+            await ShowNoticeAsync(Names.Format(Strings.OpenFailed, link));
+        }
+    }
+
+    /// <summary>A service row's button: copy, open, or check again.</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task ServiceActionAsync(ServiceRow row) =>
+        row.Action switch
+        {
+            ServiceAction.Open => OpenServiceAsync(row),
+            ServiceAction.CheckAgain => FetchAsync(),
+            _ => CopyServiceAsync(row),
+        };
+
+    private static Profile? ActiveProfile(ConnectionState connection) =>
+        connection.StateCase switch
+        {
+            Phase.Connecting => connection.Connecting.Selection?.Profile,
+            Phase.Connected => connection.Connected.Selection?.Profile,
+            Phase.Reconnecting => connection.Reconnecting.Selection?.Profile,
+            Phase.Down => connection.Down.Selection?.Profile,
+            _ => null,
+        };
+
+    /// <summary>
+    /// Leaving or reaching a readable LAN starts a new generation: older lists are dropped, so
+    /// presence is never shown from before a disconnect, and late answers are ignored.
+    /// </summary>
+    private void SetConnected(bool connected)
+    {
+        if (connected == _connected)
+        {
+            return;
+        }
+        _connected = connected;
+        _generation++;
+        Error = null;
+        SetSnapshot(null);
+        UpdateLoop();
+    }
+
+    private void Render()
+    {
+        State = _internet ? LanState.InternetProfile
+            : !_connected ? LanState.NotConnected
+            : Snapshot is not null ? LanState.Ready
+            : Error is not null ? LanState.Failed
+            : LanState.Loading;
+        OnPropertyChanged(nameof(HasStaleError));
+        IsConnectVisible = State == LanState.NotConnected && _phase == Phase.Off;
+        IsSwitchToLanVisible = State == LanState.InternetProfile;
+        IsTryAgainVisible = State == LanState.Failed;
+        IsLoading = State == LanState.Loading;
+        (MessageTitle, MessageBody) = State switch
+        {
+            LanState.InternetProfile => (
+                Strings.LanInternetTitle,
+                ProductInfo.Fill(Strings.LanInternetBody)),
+            LanState.NotConnected => (
+                Strings.LanOffTitle,
+                _phase switch
+                {
+                    Phase.Connecting or Phase.Reconnecting => Strings.LanWaitingBody,
+                    Phase.Down => Strings.LanDownBody,
+                    _ => ProductInfo.Fill(Strings.LanOffBody),
+                }),
+            LanState.Failed => (Strings.LanFailedTitle, Error ?? ""),
+            LanState.Loading => ("", Strings.LanLoading),
+            _ => ("", ""),
+        };
+    }
+
+    private void UpdateLoop()
+    {
+        var run = _active && _connected;
+        if (run == (_loop is not null))
+        {
+            return;
+        }
+        if (run)
+        {
+            _loop = new CancellationTokenSource();
+            _ = LoopAsync(_loop.Token);
+        }
+        else
+        {
+            _loop!.Cancel();
+            _loop = null;
+        }
+    }
+
+    private async Task LoopAsync(CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            await FetchAsync();
+            try
+            {
+                await _delay(RefreshInterval, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Reads both lists; one read at a time per generation.</summary>
+    private async Task FetchAsync()
+    {
+        var generation = _generation;
+        if (!_connected || _fetching == generation)
+        {
+            return;
+        }
+        _fetching = generation;
+        IsRefreshing = true;
+        try
+        {
+            var peers = await _gateway.ListPeersAsync(CancellationToken.None);
+            var services = peers.Error is null
+                ? await _gateway.ListServicesAsync(CancellationToken.None)
+                : null;
+            if (generation != _generation)
+            {
+                return;
+            }
+            var error = peers.Error ?? services?.Error;
+            if (error is not null)
+            {
+                Error = Names.For(error);
+            }
+            else
+            {
+                Error = null;
+                SetSnapshot(LanSnapshot.From(peers.Peers, services!.Services, _ownAddress));
+            }
+        }
+        catch (AgentException)
+        {
+            if (generation == _generation)
+            {
+                Error = ProductInfo.Fill(Strings.ErrorUnavailable);
+            }
+        }
+        finally
+        {
+            if (_fetching == generation)
+            {
+                _fetching = -1;
+            }
+            IsRefreshing = _fetching != -1;
+            if (generation == _generation)
+            {
+                Render();
+            }
+        }
+    }
+
+    private void SetSnapshot(LanSnapshot? snapshot)
+    {
+        Snapshot = snapshot;
+        SnapshotChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task ShowNoticeAsync(string notice)
+    {
+        Notice = notice;
+        var shown = ++_notices;
+        await _delay(NoticeTime, CancellationToken.None);
+        // A newer notice keeps its own full time.
+        if (shown == _notices)
+        {
+            Notice = null;
+        }
+    }
+}

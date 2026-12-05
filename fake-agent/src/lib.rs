@@ -11,6 +11,7 @@ mod admin;
 pub mod agent;
 pub mod bundle;
 pub mod console;
+pub mod lan;
 pub mod scenario;
 pub mod transport;
 

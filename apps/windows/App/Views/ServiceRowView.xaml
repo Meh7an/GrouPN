@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  One announced service (design/screens/ScreenServices.dc.html and ScreenPeers.dc.html): its
+  name, "TCP 445 · Reachable", the last check's note, and one action. The context menu offers
+  Copy for every service and Open in browser for a web one.
+-->
+<UserControl
+    x:Class="GrouPN.Views.ServiceRowView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:GrouPN.ViewModels">
+
+    <Grid
+        Padding="0,6"
+        AutomationProperties.Name="{x:Bind Row.AccessibleName, Mode=OneWay}"
+        Style="{StaticResource GrouPNRowStyle}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Grid.ContextFlyout>
+            <MenuFlyout>
+                <MenuFlyoutItem Click="OnCopy" Text="{x:Bind Row.CopyLabel, Mode=OneWay}" />
+                <MenuFlyoutItem
+                    Click="OnOpen"
+                    Text="{x:Bind vm:Strings.ActionOpen}"
+                    Visibility="{x:Bind Row.CanOpen, Mode=OneWay}" />
+            </MenuFlyout>
+        </Grid.ContextFlyout>
+
+        <StackPanel VerticalAlignment="Center">
+            <TextBlock
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind Row.Name, Mode=OneWay}"
+                TextWrapping="WrapWholeWords" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Row.Detail, Mode=OneWay}" />
+            <TextBlock
+                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Row.Note, Mode=OneWay}"
+                Visibility="{x:Bind Row.HasNote, Mode=OneWay}" />
+        </StackPanel>
+        <Button
+            Grid.Column="1"
+            VerticalAlignment="Center"
+            AutomationProperties.Name="{x:Bind Row.ActionName, Mode=OneWay}"
+            Click="OnAction"
+            Content="{x:Bind Row.ActionLabel, Mode=OneWay}"
+            ToolTipService.ToolTip="{x:Bind Row.ActionName, Mode=OneWay}" />
+    </Grid>
+</UserControl>

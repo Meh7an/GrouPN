@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using GrouPN.Tray;
 using GrouPN.ViewModels;
 using GrouPN.ViewModels.Agent;
+using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Status;
 using GrouPN.Views;
 using Microsoft.UI.Dispatching;
@@ -51,10 +52,18 @@ public partial class App : Application
             CultureInfo.CurrentCulture,
             delay);
         var picker = new BundlePicker(() => _main!.AppWindow.Id);
+        var lan = new LanViewModel(
+            _gateway,
+            new WindowsClipboard(),
+            new WindowsLauncher(),
+            TimeProvider.System,
+            CultureInfo.CurrentCulture,
+            delay);
         var shell = new ShellViewModel(
             _gateway,
             status,
             new FirstRunViewModel(_gateway, picker),
+            lan,
             delay);
 
         var quit = new RelayCommand(Quit);

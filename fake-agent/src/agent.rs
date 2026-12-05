@@ -2,8 +2,9 @@
 //!
 //! Connect, Disconnect, SetProfile, SetExit, PreviewBundle and ImportBundle work as the M1.2
 //! contract describes them; the shell milestones need those. The admin calls play the server's
-//! part (the `admin` module, M3.3). The other calls answer UNIMPLEMENTED, naming the milestone
-//! that adds them here.
+//! part (the `admin` module, M3.3), and ListPeers and ListServices answer from a sample LAN
+//! (the `lan` module, M5.2). The other calls answer UNIMPLEMENTED, naming the milestone that
+//! adds them here.
 
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -14,7 +15,7 @@ use contract::{AgentError, BundleSummary, CONTRACT_REVISION, v1};
 use shared::{
     AgentStatus, ConnectionState, Exit, Profile, RouteState, Routes, RuleCounts, Selection,
     Timestamp,
-    api::{AdminChallengeRequest, ApiError, SignedAdminAction},
+    api::{AdminChallengeRequest, ApiError, PeerList, ServiceList, SignedAdminAction},
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -24,7 +25,12 @@ use tokio::{
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
-use crate::{Scenario, admin::Admin, console};
+use crate::{
+    Scenario,
+    admin::Admin,
+    console,
+    lan::{Lan, NotOnLan, Probe},
+};
 
 /// How many status messages wait for a slow watcher before the agent waits for it.
 const STATUS_BUFFER: usize = 16;
@@ -120,9 +126,24 @@ struct World {
     connection: ConnectionState,
     fault: Option<Fault>,
     script: Option<JoinHandle<()>>,
+    lan: Lan,
 }
 
 impl World {
+    /// Refuses a LAN call as the real agent's relay would: `internet` has no path to the
+    /// server, and the fake stands for a relay that times out whenever the tunnel is not up.
+    fn check_lan(&self) -> Result<(), AgentError> {
+        match (self.connection, self.connection.selection()) {
+            (_, Some(selection)) if selection.profile == Profile::Internet => {
+                Err(AgentError::LanUnavailable {
+                    profile: Profile::Internet,
+                })
+            }
+            (ConnectionState::Connected { .. }, _) => Ok(()),
+            _ => Err(AgentError::ServerUnreachable),
+        }
+    }
+
     fn status(&self) -> AgentStatus {
         AgentStatus {
             connection: self.connection,
@@ -193,6 +214,7 @@ impl FakeAgent {
             connection,
             fault: None,
             script: None,
+            lan: Lan::sample(Timestamp::now()),
         };
         let (status, _) = watch::channel(world.status());
         let agent = Self {
@@ -293,6 +315,35 @@ impl FakeAgent {
         }
         self.publish(&world);
         Ok(())
+    }
+
+    /// Brings a peer on the fake LAN online, or takes it offline.
+    ///
+    /// # Errors
+    /// [`NotOnLan`] for a peer the LAN does not hold.
+    pub fn set_online(&self, peer: &str, online: bool) -> Result<(), NotOnLan> {
+        self.world().lan.set_online(peer, online, Timestamp::now())
+    }
+
+    /// Sets what the hub's last probe of a service found.
+    ///
+    /// # Errors
+    /// [`NotOnLan`] when `peer` announces nothing on `port`.
+    pub fn set_reachability(&self, peer: &str, port: u16, probe: Probe) -> Result<(), NotOnLan> {
+        self.world()
+            .lan
+            .set_reachability(peer, port, probe, Timestamp::now())
+    }
+
+    /// Fills the fake LAN with the sample peers and services, or empties it (`false`) down to
+    /// this device alone.
+    pub fn set_sample_lan(&self, sample: bool) {
+        let now = Timestamp::now();
+        self.world().lan = if sample {
+            Lan::sample(now)
+        } else {
+            Lan::empty(now)
+        };
     }
 
     fn world(&self) -> MutexGuard<'_, World> {
@@ -475,6 +526,18 @@ impl FakeAgent {
         Ok(summary.into())
     }
 
+    fn peers(&self) -> Result<PeerList, AgentError> {
+        let world = self.begin()?;
+        world.check_lan()?;
+        Ok(world.lan.peers(Timestamp::now()))
+    }
+
+    fn services(&self) -> Result<ServiceList, AgentError> {
+        let world = self.begin()?;
+        world.check_lan()?;
+        Ok(world.lan.services())
+    }
+
     fn log<T, E: std::fmt::Display>(&self, call: &str, result: &Result<T, E>) {
         if !self.inner.options.log {
             return;
@@ -640,14 +703,30 @@ impl v1::agent_server::Agent for FakeAgent {
         &self,
         _request: Request<v1::ListPeersRequest>,
     ) -> Result<Response<v1::ListPeersResponse>, Status> {
-        Err(not_served("ListPeers", "M5.2"))
+        let result = self.peers();
+        self.log("ListPeers", &result);
+        let result = result.map(v1::PeerList::from);
+        Ok(Response::new(reply!(
+            ListPeersResponse,
+            list_peers_response,
+            Peers,
+            result
+        )))
     }
 
     async fn list_services(
         &self,
         _request: Request<v1::ListServicesRequest>,
     ) -> Result<Response<v1::ListServicesResponse>, Status> {
-        Err(not_served("ListServices", "M5.2"))
+        let result = self.services();
+        self.log("ListServices", &result);
+        let result = result.map(v1::ServiceList::from);
+        Ok(Response::new(reply!(
+            ListServicesResponse,
+            list_services_response,
+            Services,
+            result
+        )))
     }
 
     async fn list_free_addresses(
@@ -970,6 +1049,89 @@ mod tests {
         assert_eq!(agent.status().exits, vec![Exit::Reality, Exit::Cdn]);
         agent.set_cdn(false).unwrap();
         assert_eq!(agent.status().exits, vec![Exit::Reality]);
+    }
+
+    async fn list_peers(agent: &FakeAgent) -> Result<v1::PeerList, contract::Error> {
+        let request = Request::new(v1::ListPeersRequest {});
+        match agent
+            .list_peers(request)
+            .await
+            .unwrap()
+            .into_inner()
+            .result
+            .unwrap()
+        {
+            v1::list_peers_response::Result::Peers(peers) => Ok(peers),
+            v1::list_peers_response::Result::Error(error) => Err(error.try_into().unwrap()),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_list_peers_while_connected_answers_the_sample_lan() {
+        let agent = agent(Scenario::Connected, false);
+        let peers = list_peers(&agent).await.unwrap();
+        assert_eq!(peers.peers.len(), 6);
+        agent.set_online("phone-05", false).unwrap();
+        let peers = list_peers(&agent).await.unwrap();
+        let phone = peers
+            .peers
+            .iter()
+            .find(|status| status.peer.as_ref().unwrap().name == "phone-05")
+            .unwrap();
+        assert!(matches!(
+            phone.presence.as_ref().unwrap().state,
+            Some(v1::presence::State::Offline(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_list_peers_refuses_without_the_overlay() {
+        let agent = agent(Scenario::Ready, false);
+        assert_eq!(
+            list_peers(&agent).await,
+            Err(AgentError::ServerUnreachable.into())
+        );
+        agent.enter(Phase::Connected).unwrap();
+        let request = Request::new(v1::SetProfileRequest {
+            profile: v1::Profile::Internet.into(),
+        });
+        agent.set_profile(request).await.unwrap();
+        assert_eq!(
+            list_peers(&agent).await,
+            Err(AgentError::LanUnavailable {
+                profile: Profile::Internet
+            }
+            .into())
+        );
+    }
+
+    #[tokio::test]
+    async fn test_list_services_follows_the_console() {
+        let agent = agent(Scenario::Connected, false);
+        agent
+            .set_reachability("nas-04", 8080, Probe::Reachable)
+            .unwrap();
+        let request = Request::new(v1::ListServicesRequest {});
+        let response = agent.list_services(request).await.unwrap().into_inner();
+        let Some(v1::list_services_response::Result::Services(list)) = response.result else {
+            panic!("expected the services");
+        };
+        let photos = list
+            .services
+            .iter()
+            .find(|entry| entry.service.as_ref().unwrap().port == 8080)
+            .unwrap();
+        assert!(matches!(
+            photos.reachability.as_ref().unwrap().state,
+            Some(v1::reachability::State::Reachable(_))
+        ));
+        agent.set_sample_lan(false);
+        let request = Request::new(v1::ListServicesRequest {});
+        let response = agent.list_services(request).await.unwrap().into_inner();
+        let Some(v1::list_services_response::Result::Services(list)) = response.result else {
+            panic!("expected the services");
+        };
+        assert!(list.services.is_empty());
     }
 
     #[test]

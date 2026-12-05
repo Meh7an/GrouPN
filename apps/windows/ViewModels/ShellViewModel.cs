@@ -2,9 +2,18 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Agent;
+using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Status;
 
 namespace GrouPN.ViewModels;
+
+/// <summary>The view the switcher shows on the main page; Rules arrives in M5.5.</summary>
+public enum ShellView
+{
+    Status,
+    Peers,
+    Services,
+}
 
 /// <summary>What the main window shows.</summary>
 public enum ShellPage
@@ -15,10 +24,12 @@ public enum ShellPage
     Unreachable,
     /// <summary>No profile imported yet.</summary>
     FirstRun,
-    /// <summary>The views: Status now, Peers, Services and Rules in M5.x.</summary>
+    /// <summary>The views the switcher picks (<see cref="ShellView"/>).</summary>
     Main,
     /// <summary>More, then Import bundle: first run's page as a secondary page with Back.</summary>
     Import,
+    /// <summary>A peer picked on the Peers view, as a secondary page with Back.</summary>
+    PeerDetail,
 }
 
 /// <summary>
@@ -38,12 +49,14 @@ public sealed partial class ShellViewModel : ObservableObject
         IAgentGateway gateway,
         StatusViewModel status,
         FirstRunViewModel firstRun,
+        LanViewModel lan,
         Delay delay)
     {
         _gateway = gateway;
         _delay = delay;
         Status = status;
         FirstRun = firstRun;
+        Lan = lan;
         FirstRun.Imported += (_, _) =>
         {
             if (Page == ShellPage.Import)
@@ -57,17 +70,40 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public FirstRunViewModel FirstRun { get; }
 
+    public LanViewModel Lan { get; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSwitcherVisible), nameof(IsBackVisible), nameof(Heading))]
     [NotifyCanExecuteChangedFor(nameof(ShowImportCommand))]
     public partial ShellPage Page { get; private set; }
+
+    /// <summary>The view the switcher shows while <see cref="Page"/> is the main page.</summary>
+    [ObservableProperty]
+    public partial ShellView View { get; private set; }
 
     /// <summary>
     /// The view switcher and More show on the views only, never on a secondary page.
     /// </summary>
     public bool IsSwitcherVisible => Page == ShellPage.Main;
 
-    public bool IsBackVisible => Page == ShellPage.Import;
+    public bool IsBackVisible => Page is ShellPage.Import or ShellPage.PeerDetail;
+
+    partial void OnPageChanged(ShellPage value) => UpdateLanActive();
+
+    partial void OnViewChanged(ShellView value) => UpdateLanActive();
+
+    /// <summary>The switcher picked a view.</summary>
+    public void ShowView(ShellView view) => View = view;
+
+    /// <summary>Opens a peer's page from the Peers view.</summary>
+    public void OpenPeer(string name)
+    {
+        if (Page == ShellPage.Main)
+        {
+            Lan.OpenDetail(name);
+            Page = ShellPage.PeerDetail;
+        }
+    }
 
     /// <summary>The bundle page's heading: first run or Import bundle.</summary>
     public string Heading =>
@@ -103,6 +139,7 @@ public sealed partial class ShellViewModel : ObservableObject
             }
             Page = ShellPage.Unreachable;
             Status.SetUnreachable();
+            Lan.SetUnreachable();
             await WaitToRetryAsync(cancellationToken);
         }
     }
@@ -122,7 +159,7 @@ public sealed partial class ShellViewModel : ObservableObject
     [RelayCommand]
     private void Back()
     {
-        if (Page == ShellPage.Import)
+        if (IsBackVisible)
         {
             Page = ShellPage.Main;
         }
@@ -131,6 +168,7 @@ public sealed partial class ShellViewModel : ObservableObject
     private void OnStatus(AgentStatus status)
     {
         Status.Apply(status);
+        Lan.Apply(status);
         if (status.Selection is null)
         {
             if (Page != ShellPage.FirstRun)
@@ -139,11 +177,17 @@ public sealed partial class ShellViewModel : ObservableObject
                 Page = ShellPage.FirstRun;
             }
         }
-        else if (Page != ShellPage.Import)
+        else if (!IsBackVisible)
         {
             Page = ShellPage.Main;
         }
     }
+
+    /// <summary>The LAN lists are read only while a page that shows them is on screen.</summary>
+    private void UpdateLanActive() =>
+        Lan.SetActive(
+            Page == ShellPage.PeerDetail
+            || (Page == ShellPage.Main && View is ShellView.Peers or ShellView.Services));
 
     private async Task WaitToRetryAsync(CancellationToken cancellationToken)
     {

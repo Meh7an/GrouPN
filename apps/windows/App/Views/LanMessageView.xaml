@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  What Peers, Services and a peer's page show instead of the lists: not connected, the Internet
+  profile (design/screens/ScreenRouting.dc.html), loading, or a first read that failed.
+-->
+<UserControl
+    x:Class="GrouPN.Views.LanMessageView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:vm="using:GrouPN.ViewModels">
+
+    <ScrollViewer>
+        <StackPanel Padding="24" VerticalAlignment="Center" Spacing="12">
+            <ProgressRing
+                HorizontalAlignment="Left"
+                IsActive="{x:Bind Shell.Lan.IsLoading, Mode=OneWay}"
+                Visibility="{x:Bind Shell.Lan.IsLoading, Mode=OneWay}" />
+            <TextBlock
+                AutomationProperties.HeadingLevel="Level1"
+                Style="{StaticResource SubtitleTextBlockStyle}"
+                Text="{x:Bind Shell.Lan.MessageTitle, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind local:LanFormat.IfText(Shell.Lan.MessageTitle), Mode=OneWay}" />
+            <TextBlock
+                AutomationProperties.LiveSetting="Polite"
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind Shell.Lan.MessageBody, Mode=OneWay}"
+                TextWrapping="WrapWholeWords" />
+            <Button
+                Command="{x:Bind Shell.Status.HeroCommand, Mode=OneWay}"
+                Content="{x:Bind vm:Strings.ActionConnect}"
+                Style="{StaticResource AccentButtonStyle}"
+                Visibility="{x:Bind Shell.Lan.IsConnectVisible, Mode=OneWay}" />
+            <Button
+                Click="OnSwitchToLan"
+                Content="{x:Bind vm:Strings.SwitchToLan}"
+                IsEnabled="{x:Bind Shell.Status.CanSwitch, Mode=OneWay}"
+                Style="{StaticResource AccentButtonStyle}"
+                Visibility="{x:Bind Shell.Lan.IsSwitchToLanVisible, Mode=OneWay}" />
+            <Button
+                Command="{x:Bind Shell.Lan.RefreshCommand, Mode=OneWay}"
+                Content="{x:Bind vm:Strings.TryAgain}"
+                Style="{StaticResource AccentButtonStyle}"
+                Visibility="{x:Bind Shell.Lan.IsTryAgainVisible, Mode=OneWay}" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

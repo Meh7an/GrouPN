@@ -10,6 +10,13 @@ public interface IClipboard
     void SetText(string text);
 }
 
+/// <summary>Opens a link in the user's default app, such as a browser.</summary>
+public interface ILauncher
+{
+    /// <summary>Returns false when nothing could open it.</summary>
+    Task<bool> OpenAsync(Uri uri);
+}
+
 /// <summary>A file the user picked or dropped.</summary>
 /// <param name="Name">The file name, without its folder.</param>
 /// <param name="Content">

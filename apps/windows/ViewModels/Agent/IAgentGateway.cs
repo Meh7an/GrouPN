@@ -29,6 +29,12 @@ public interface IAgentGateway
     /// <summary>Changes the exit route, the same way as <see cref="SetProfileAsync"/>.</summary>
     Task<SetExitResponse> SetExitAsync(Exit exit, CancellationToken cancellationToken);
 
+    /// <summary>Lists every peer with its presence, read from the server now.</summary>
+    Task<ListPeersResponse> ListPeersAsync(CancellationToken cancellationToken);
+
+    /// <summary>Lists every announced service with the server's last reachability check.</summary>
+    Task<ListServicesResponse> ListServicesAsync(CancellationToken cancellationToken);
+
     /// <summary>Describes a bundle file without importing it.</summary>
     Task<PreviewBundleResponse> PreviewBundleAsync(
         ReadOnlyMemory<byte> bundle,

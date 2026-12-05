@@ -47,6 +47,17 @@ internal sealed class FakeGateway : IAgentGateway
 
     public (Profile Profile, bool Connect)? LastImport { get; private set; }
 
+    /// <summary>Answers ListPeers; a task the test holds keeps the read in flight.</summary>
+    public Func<Task<ListPeersResponse>> PeersReply { get; set; } =
+        () => Task.FromResult(new ListPeersResponse { Peers = SampleLan.Peers() });
+
+    public Func<Task<ListServicesResponse>> ServicesReply { get; set; } =
+        () => Task.FromResult(new ListServicesResponse { Services = SampleLan.Services() });
+
+    public int PeerReads { get; private set; }
+
+    public int ServiceReads { get; private set; }
+
     public void Push(AgentStatus status) => _stream.Writer.TryWrite(status);
 
     /// <summary>Ends the current stream, with an error or as the agent closing it.</summary>
@@ -95,6 +106,18 @@ internal sealed class FakeGateway : IAgentGateway
     {
         ExitsSet.Add(exit);
         return SetExitReply();
+    }
+
+    public Task<ListPeersResponse> ListPeersAsync(CancellationToken cancellationToken)
+    {
+        PeerReads++;
+        return PeersReply();
+    }
+
+    public Task<ListServicesResponse> ListServicesAsync(CancellationToken cancellationToken)
+    {
+        ServiceReads++;
+        return ServicesReply();
     }
 
     public Task<PreviewBundleResponse> PreviewBundleAsync(
@@ -334,6 +357,107 @@ internal static class Bundles
         };
 
     public static Error AgentError(AgentError error) => new() { Agent = error };
+}
+
+/// <summary>
+/// The design's sample LAN as the server lists it, at <see cref="FixedTime"/>: this device
+/// (laptop-07) and five peers, with one service in each state and one of this device's own.
+/// </summary>
+internal static class SampleLan
+{
+    public static Timestamp At(int hour, int minute, int second = 0) =>
+        Timestamp.FromDateTimeOffset(
+            new DateTimeOffset(2026, 11, 28, hour, minute, second, TimeSpan.Zero));
+
+    public static Presence Online(Timestamp handshake) =>
+        new() { Online = new Presence.Types.Online { LastHandshake = handshake } };
+
+    public static Presence Offline(Timestamp? lastSeen) =>
+        new() { Offline = new Presence.Types.Offline { LastSeen = lastSeen } };
+
+    public static PeerStatus Peer(
+        string name,
+        DeviceKind kind,
+        uint host,
+        Presence presence,
+        params string[] subnets) =>
+        new()
+        {
+            Peer = new GrouPN.Agent.V1.Peer
+            {
+                Name = name,
+                Kind = kind,
+                Host = new OverlayHost { Number = host, Address = $"10.66.0.{host}" },
+                Subnets = { subnets },
+            },
+            Presence = presence,
+        };
+
+    public static PeerList Peers() =>
+        new()
+        {
+            Peers =
+            {
+                Peer("laptop-07", DeviceKind.Node, 21, Online(At(9, 29, 55))),
+                Peer("phone-03", DeviceKind.App, 25, Offline(At(7, 30))),
+                Peer("desk-01", DeviceKind.Node, 22, Online(At(9, 29, 48))),
+                Peer("laptop-02", DeviceKind.Node, 23, Online(At(9, 28, 50))),
+                Peer("nas-04", DeviceKind.Node, 24, Online(At(9, 29, 12)), "192.168.50.0/24"),
+                Peer("phone-05", DeviceKind.App, 26, Online(At(9, 29, 30))),
+            },
+        };
+
+    public static Reachability Reachable() =>
+        new() { Reachable = new Reachability.Types.Reachable { CheckedAt = At(9, 29) } };
+
+    public static Reachability Unreachable() =>
+        new() { Unreachable = new Reachability.Types.Unreachable { CheckedAt = At(9, 2) } };
+
+    public static Reachability Checking() =>
+        new() { Checking = new Reachability.Types.Checking() };
+
+    public static Reachability NotChecked() =>
+        new() { NotChecked = new Reachability.Types.NotChecked() };
+
+    public static ServiceEntry Service(
+        string peer,
+        string name,
+        Transport transport,
+        uint port,
+        Reachability reachability) =>
+        new()
+        {
+            Peer = peer,
+            Service = new ServiceSpec { Name = name, Transport = transport, Port = port },
+            Reachability = reachability,
+        };
+
+    public static ServiceList Services() =>
+        new()
+        {
+            Services =
+            {
+                Service("nas-04", "File share", Transport.Tcp, 445, Reachable()),
+                Service("nas-04", "Photos web app", Transport.Tcp, 8080, Unreachable()),
+                Service("nas-04", "Media server", Transport.Tcp, 8096, Checking()),
+                Service("desk-01", "Remote desktop", Transport.Tcp, 3389, Reachable()),
+                Service("desk-01", "SSH", Transport.Tcp, 22, Reachable()),
+                Service("laptop-07", "Game server", Transport.Udp, 27015, NotChecked()),
+            },
+        };
+}
+
+internal sealed class FakeLauncher : ILauncher
+{
+    public List<Uri> Opened { get; } = [];
+
+    public bool Succeeds { get; set; } = true;
+
+    public Task<bool> OpenAsync(Uri uri)
+    {
+        Opened.Add(uri);
+        return Task.FromResult(Succeeds);
+    }
 }
 
 internal static class Wait
