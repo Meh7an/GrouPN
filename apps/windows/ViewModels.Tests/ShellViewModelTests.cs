@@ -179,6 +179,36 @@ public sealed class ShellViewModelTests
     }
 
     [TestMethod]
+    public async Task This_devices_services_open_from_services_in_any_state_with_back()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Off());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        Assert.IsFalse(shell.IsServicesViewShown);
+
+        shell.ShowView(ShellView.Services);
+        Assert.IsTrue(shell.IsServicesViewShown);
+        await Wait.Until(() => shell.Local.IsLoaded);
+        Assert.AreEqual("This device's services · 1 announced", shell.Local.LinkLabel);
+
+        shell.ShowLocalServicesCommand.Execute(null);
+        Assert.AreEqual(ShellPage.LocalServices, shell.Page);
+        Assert.IsTrue(shell.IsBackVisible);
+        Assert.IsFalse(shell.IsServicesViewShown);
+        Assert.IsFalse(shell.ShowLocalServicesCommand.CanExecute(null));
+        await Wait.Until(() => _gateway.LocalReads == 2);
+
+        // A status while on the page keeps it.
+        _gateway.Push(Statuses.Connected());
+        await Wait.Until(() => shell.Status.HeroState == HeroState.Connected);
+        Assert.AreEqual(ShellPage.LocalServices, shell.Page);
+
+        shell.BackCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+        Assert.AreEqual(ShellView.Services, shell.View);
+    }
+
+    [TestMethod]
     public async Task Stopping_ends_the_loop()
     {
         var (_, running) = Start();

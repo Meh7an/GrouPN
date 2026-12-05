@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Add service and Edit, opened from this device's services page. -->
+<ContentDialog
+    x:Class="GrouPN.Views.LocalServiceDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:GrouPN.ViewModels"
+    Title="{x:Bind Editor.Title}"
+    CloseButtonText="{x:Bind vm:Strings.Cancel}"
+    Closing="OnClosing"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="{x:Bind Editor.CanSave, Mode=OneWay}"
+    PrimaryButtonClick="OnSaveClick"
+    PrimaryButtonStyle="{StaticResource AccentButtonStyle}"
+    PrimaryButtonText="{x:Bind Editor.SaveLabel}"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <StackPanel Spacing="12">
+        <InfoBar
+            IsClosable="False"
+            IsOpen="{x:Bind Editor.HasSaveError, Mode=OneWay}"
+            Message="{x:Bind Editor.SaveError, Mode=OneWay}"
+            Severity="Error" />
+
+        <StackPanel Spacing="4">
+            <TextBox
+                Header="{x:Bind vm:Strings.ServiceNameLabel}"
+                MaxLength="128"
+                PlaceholderText="{x:Bind vm:Strings.ServiceNamePlaceholder}"
+                Text="{x:Bind Editor.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            <TextBlock
+                AutomationProperties.LiveSetting="Assertive"
+                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Editor.NameError, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Editor.HasNameError, Mode=OneWay}" />
+        </StackPanel>
+
+        <RadioButtons
+            Header="{x:Bind vm:Strings.ServiceProtocolLabel}"
+            ItemsSource="{x:Bind Editor.TransportNames}"
+            MaxColumns="2"
+            SelectedIndex="{x:Bind Editor.TransportIndex, Mode=TwoWay}" />
+
+        <StackPanel Spacing="4">
+            <TextBox
+                Width="120"
+                HorizontalAlignment="Left"
+                FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                Header="{x:Bind vm:Strings.ServicePortLabel}"
+                InputScope="Number"
+                MaxLength="5"
+                Text="{x:Bind Editor.Port, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            <TextBlock
+                AutomationProperties.LiveSetting="Assertive"
+                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Editor.PortError, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Editor.HasPortError, Mode=OneWay}" />
+        </StackPanel>
+    </StackPanel>
+</ContentDialog>

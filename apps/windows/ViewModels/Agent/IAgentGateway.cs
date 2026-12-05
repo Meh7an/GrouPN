@@ -35,6 +35,28 @@ public interface IAgentGateway
     /// <summary>Lists every announced service with the server's last reachability check.</summary>
     Task<ListServicesResponse> ListServicesAsync(CancellationToken cancellationToken);
 
+    /// <summary>Lists the host numbers still free in the server's pool.</summary>
+    Task<ListFreeAddressesResponse> ListFreeAddressesAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves this device to another host number. The agent answers once the tunnel is back on
+    /// the new address and the server answers there, or the confirmation gave up.
+    /// </summary>
+    Task<RequestAddressResponse> RequestAddressAsync(
+        uint host,
+        CancellationToken cancellationToken);
+
+    /// <summary>Lists the services on this device, announced or not.</summary>
+    Task<ListLocalServicesResponse> ListLocalServicesAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Replaces the services on this device. The agent saves them in any state and announces the
+    /// announced ones once it reaches the server.
+    /// </summary>
+    Task<SetLocalServicesResponse> SetLocalServicesAsync(
+        IEnumerable<LocalService> services,
+        CancellationToken cancellationToken);
+
     /// <summary>Describes a bundle file without importing it.</summary>
     Task<PreviewBundleResponse> PreviewBundleAsync(
         ReadOnlyMemory<byte> bundle,

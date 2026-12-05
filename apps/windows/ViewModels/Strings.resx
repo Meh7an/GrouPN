@@ -252,4 +252,55 @@
   <data name="ServicesEmptyTitle" xml:space="preserve"><value>No services yet</value></data>
   <data name="ServicesEmptyBody" xml:space="preserve"><value>When a peer announces a service, like a file share or remote desktop, it shows up here with its port.</value></data>
   <data name="NoneReachable" xml:space="preserve"><value>No service answered the last check.</value></data>
+
+  <!-- My address (design/screens/ScreenRouting.dc.html) -->
+  <data name="AddressOptions" xml:space="preserve"><value>More options for my address</value></data>
+  <data name="ChangeMyAddress" xml:space="preserve"><value>Change my address…</value></data>
+  <data name="ChangeMyAddressNotUp" xml:space="preserve"><value>Change my address (once the tunnel is up)</value></data>
+  <data name="ChangeMyAddressInternet" xml:space="preserve"><value>Change my address (not in the Internet profile)</value></data>
+  <data name="AddressChangeTitle" xml:space="preserve"><value>Change my address</value></data>
+  <data name="AddressChangeNow" xml:space="preserve"><value>Now {0}. Peers reach this device at the new address within a minute.</value><comment>{0}: the current address</comment></data>
+  <data name="NewAddress" xml:space="preserve"><value>New address</value></data>
+  <data name="NewAddressHint" xml:space="preserve"><value>Free addresses come from the server's pool.</value></data>
+  <data name="AddressChangeRestarts" xml:space="preserve"><value>The tunnel restarts with the new address.</value></data>
+  <data name="ChangeAddress" xml:space="preserve"><value>Change address</value></data>
+  <data name="AddressChanging" xml:space="preserve"><value>Changing the address…</value></data>
+  <data name="AddressNotANumber" xml:space="preserve"><value>Enter a number from 2 to 254.</value></data>
+  <data name="AddressIsCurrent" xml:space="preserve"><value>This device has {0} now. Pick another address.</value><comment>{0}: the current address</comment></data>
+  <data name="AddressChangeUnknown" xml:space="preserve"><value>{0} can't tell whether the address changed. Check My address on Status.</value><comment>product</comment></data>
+  <data name="ErrorAddressTaken" xml:space="preserve"><value>{0} is used by {1}. Pick a free address.</value><comment>{0}: the address; {1}: the peer using it</comment></data>
+  <data name="ErrorPoolFull" xml:space="preserve"><value>No free address is left. Ask an admin to free one.</value></data>
+  <data name="ErrorAdminOnly" xml:space="preserve"><value>Only an admin can make this change.</value></data>
+  <data name="ErrorNotAPeer" xml:space="preserve"><value>The server doesn't know this device at its address. Import a new bundle.</value></data>
+  <data name="ErrorServerInvalid" xml:space="preserve"><value>The server refused this: {0}</value><comment>{0}: the server's reason, in English</comment></data>
+
+  <!-- This device's services (design/screens/ScreenServices.dc.html) -->
+  <data name="LocalServicesTitle" xml:space="preserve"><value>This device's services</value></data>
+  <data name="LocalServicesLink" xml:space="preserve"><value>This device's services · {0} announced</value></data>
+  <data name="LocalServicesIntro" xml:space="preserve"><value>Peers see the services you announce, with their ports. {0} checks that each one answers.</value><comment>product</comment></data>
+  <data name="LocalServicesHint" xml:space="preserve"><value>Switch on: peers can see and use the service. Switch off: it stays on this device but is hidden from peers.</value></data>
+  <data name="LocalServicesEmpty" xml:space="preserve"><value>No services on this device yet. Add one, like a file share or a game server, so peers can find it.</value></data>
+  <data name="LocalServicesFailedTitle" xml:space="preserve"><value>Couldn't load this device's services</value></data>
+  <data name="AnnounceFromDevice" xml:space="preserve"><value>Announce a service from this device</value></data>
+  <data name="AnnouncedToPeers" xml:space="preserve"><value>Announced to peers</value></data>
+  <data name="NotAnnounced" xml:space="preserve"><value>Not announced</value></data>
+  <data name="AnnounceSwitchName" xml:space="preserve"><value>Announce {0} to peers</value><comment>{0}: the service's name</comment></data>
+  <data name="ServiceOptions" xml:space="preserve"><value>More options for {0}</value><comment>{0}: the service's name</comment></data>
+  <data name="AddService" xml:space="preserve"><value>Add service…</value></data>
+  <data name="EditService" xml:space="preserve"><value>Edit…</value></data>
+  <data name="RemoveService" xml:space="preserve"><value>Remove</value></data>
+  <data name="AddServiceTitle" xml:space="preserve"><value>Add a service</value></data>
+  <data name="EditServiceTitle" xml:space="preserve"><value>Edit {0}</value><comment>{0}: the service's name</comment></data>
+  <data name="ServiceNameLabel" xml:space="preserve"><value>Name</value></data>
+  <data name="ServiceNamePlaceholder" xml:space="preserve"><value>File share</value></data>
+  <data name="ServiceProtocolLabel" xml:space="preserve"><value>Protocol</value></data>
+  <data name="ServicePortLabel" xml:space="preserve"><value>Port</value></data>
+  <data name="Add" xml:space="preserve"><value>Add</value></data>
+  <data name="Save" xml:space="preserve"><value>Save</value></data>
+  <data name="ServiceNameEmpty" xml:space="preserve"><value>Enter a name.</value></data>
+  <data name="ServiceNameTooLong" xml:space="preserve"><value>Use at most {0} characters.</value><comment>{0}: the limit</comment></data>
+  <data name="ServiceNameControl" xml:space="preserve"><value>The name can't hold tabs or line breaks.</value></data>
+  <data name="ServicePortInvalid" xml:space="preserve"><value>Enter a port from 1 to 65535.</value></data>
+  <data name="ServiceDuplicate" xml:space="preserve"><value>{0} is already on this list.</value><comment>{0}: protocol and port, such as TCP 445</comment></data>
+  <data name="ServicesFull" xml:space="preserve"><value>A device can announce at most {0} services.</value><comment>{0}: the limit</comment></data>
 </root>

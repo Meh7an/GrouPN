@@ -2,9 +2,9 @@
 //!
 //! Connect, Disconnect, SetProfile, SetExit, PreviewBundle and ImportBundle work as the M1.2
 //! contract describes them; the shell milestones need those. The admin calls play the server's
-//! part (the `admin` module, M3.3), and ListPeers and ListServices answer from a sample LAN
-//! (the `lan` module, M5.2). The other calls answer UNIMPLEMENTED, naming the milestone that
-//! adds them here.
+//! part (the `admin` module, M3.3). ListPeers and ListServices answer from a sample LAN (the
+//! `lan` module, M5.2), which also holds the free addresses, this device's address changes
+//! and its announced services (M5.3). The rule calls answer UNIMPLEMENTED until M5.5.
 
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -13,9 +13,12 @@ use std::{
 
 use contract::{AgentError, BundleSummary, CONTRACT_REVISION, v1};
 use shared::{
-    AgentStatus, ConnectionState, Exit, Profile, RouteState, Routes, RuleCounts, Selection,
-    Timestamp,
-    api::{AdminChallengeRequest, ApiError, PeerList, ServiceList, SignedAdminAction},
+    AddressLease, AgentStatus, ConnectionState, Exit, HostNumber, LocalService, Peer, PeerName,
+    Profile, RouteState, Routes, RuleCounts, Selection, ServiceSpec, Timestamp,
+    api::{
+        AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
+        ServiceList, SignedAdminAction, check_services,
+    },
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -28,7 +31,7 @@ use tonic::{Request, Response, Status};
 use crate::{
     Scenario,
     admin::Admin,
-    console,
+    console, lan,
     lan::{Lan, NotOnLan, Probe},
 };
 
@@ -127,9 +130,40 @@ struct World {
     fault: Option<Fault>,
     script: Option<JoinHandle<()>>,
     lan: Lan,
+    local: Vec<LocalService>,
 }
 
 impl World {
+    /// Refuses an address change as the real agent does: it needs this device's own tunnel up in
+    /// a profile that reaches the overlay.
+    fn check_own_tunnel(&self) -> Result<(), AgentError> {
+        match self.connection {
+            state if state.selection().map(|s| s.profile) == Some(Profile::Internet) => {
+                Err(AgentError::LanUnavailable {
+                    profile: Profile::Internet,
+                })
+            }
+            ConnectionState::Connected { .. } => Ok(()),
+            ConnectionState::Connecting { .. } | ConnectionState::Reconnecting { .. } => {
+                Err(AgentError::Busy)
+            }
+            ConnectionState::Off | ConnectionState::Down { .. } => Err(AgentError::NotConnected),
+        }
+    }
+
+    /// Shows this device on the fake LAN at its address with its announced services.
+    fn place_device(&mut self) {
+        let announced: Vec<ServiceSpec> = self
+            .local
+            .iter()
+            .filter(|local| local.announced)
+            .map(|local| local.service.clone())
+            .collect();
+        if let Some(device) = self.device.as_ref() {
+            self.lan.place(&device.peer, &announced);
+        }
+    }
+
     /// Refuses a LAN call as the real agent's relay would: `internet` has no path to the
     /// server, and the fake stands for a relay that times out whenever the tunnel is not up.
     fn check_lan(&self) -> Result<(), AgentError> {
@@ -207,7 +241,12 @@ impl FakeAgent {
             },
             Some(_) | None => ConnectionState::Off,
         };
-        let world = World {
+        let local = if device.is_some() {
+            lan::sample_local()
+        } else {
+            Vec::new()
+        };
+        let mut world = World {
             device,
             selection,
             rules: scenario.rules(),
@@ -215,7 +254,9 @@ impl FakeAgent {
             fault: None,
             script: None,
             lan: Lan::sample(Timestamp::now()),
+            local,
         };
+        world.place_device();
         let (status, _) = watch::channel(world.status());
         let agent = Self {
             inner: Arc::new(Inner {
@@ -339,11 +380,24 @@ impl FakeAgent {
     /// this device alone.
     pub fn set_sample_lan(&self, sample: bool) {
         let now = Timestamp::now();
-        self.world().lan = if sample {
+        let mut world = self.world();
+        world.lan = if sample {
             Lan::sample(now)
         } else {
             Lan::empty(now)
         };
+        world.place_device();
+    }
+
+    /// Fills this device's services with the design's sample, or empties them (`false`).
+    pub fn set_sample_local(&self, sample: bool) {
+        let mut world = self.world();
+        world.local = if sample {
+            lan::sample_local()
+        } else {
+            Vec::new()
+        };
+        world.place_device();
     }
 
     fn world(&self) -> MutexGuard<'_, World> {
@@ -514,6 +568,7 @@ impl FakeAgent {
         let summary = crate::bundle::read(bundle)?;
         world.stop_script();
         world.device = Some(summary.clone());
+        world.place_device();
         world.selection = Some(Selection {
             profile: start_profile,
             exit: Exit::Reality,
@@ -536,6 +591,74 @@ impl FakeAgent {
         let world = self.begin()?;
         world.check_lan()?;
         Ok(world.lan.services())
+    }
+
+    fn free_addresses(&self) -> Result<FreeAddresses, AgentError> {
+        let world = self.begin()?;
+        world.check_lan()?;
+        Ok(FreeAddresses {
+            hosts: world.lan.free_hosts(),
+        })
+    }
+
+    /// Moves this device to `host` as the real agent does: the hub's refusal first, then the
+    /// tunnel brought up on the new address while the status stays connected, then the answer.
+    async fn move_to(&self, host: HostNumber) -> Result<AddressLease, contract::Error> {
+        let (name, moves) = self.check_move(host)?;
+        if moves {
+            time::sleep(self.inner.options.timings.reconnect).await;
+        }
+        let mut world = self.world();
+        let device = world.device.as_mut().ok_or(AgentError::NoProfile)?;
+        let peer = &device.peer;
+        device.peer = Peer::new(
+            peer.name().clone(),
+            peer.kind(),
+            host,
+            peer.subnets().to_vec(),
+        )?;
+        world.place_device();
+        self.publish(&world);
+        Ok(AddressLease {
+            peer: name,
+            host,
+            since: Timestamp::now(),
+        })
+    }
+
+    /// Answers what the agent and the hub would refuse; otherwise this device's name and whether
+    /// `host` differs from its address.
+    fn check_move(&self, host: HostNumber) -> Result<(PeerName, bool), contract::Error> {
+        let world = self.begin()?;
+        world.check_own_tunnel()?;
+        let device = world.device.as_ref().ok_or(AgentError::NoProfile)?;
+        let name = device.peer.name();
+        if let Some(by) = world.lan.used_by(host, name) {
+            return Err(ApiError::AddressTaken {
+                host,
+                by: by.clone(),
+            }
+            .into());
+        }
+        Ok((name.clone(), device.peer.host() != host))
+    }
+
+    fn local_services(&self) -> Result<Vec<LocalService>, AgentError> {
+        Ok(self.begin()?.local.clone())
+    }
+
+    /// Checks and keeps this device's services in any state, as the real agent saves them; the
+    /// fake LAN shows the announced ones at once.
+    fn save_local(
+        &self,
+        services: Vec<LocalService>,
+    ) -> Result<Vec<LocalService>, contract::Error> {
+        let mut world = self.begin()?;
+        let specs: Vec<ServiceSpec> = services.iter().map(|local| local.service.clone()).collect();
+        check_services(&specs)?;
+        world.local.clone_from(&services);
+        world.place_device();
+        Ok(services)
     }
 
     fn log<T, E: std::fmt::Display>(&self, call: &str, result: &Result<T, E>) {
@@ -733,28 +856,67 @@ impl v1::agent_server::Agent for FakeAgent {
         &self,
         _request: Request<v1::ListFreeAddressesRequest>,
     ) -> Result<Response<v1::ListFreeAddressesResponse>, Status> {
-        Err(not_served("ListFreeAddresses", "M5.3"))
+        let result = self.free_addresses();
+        self.log("ListFreeAddresses", &result);
+        let result = result.map(v1::FreeAddresses::from);
+        Ok(Response::new(reply!(
+            ListFreeAddressesResponse,
+            list_free_addresses_response,
+            Free,
+            result
+        )))
     }
 
     async fn request_address(
         &self,
-        _request: Request<v1::RequestAddressRequest>,
+        request: Request<v1::RequestAddressRequest>,
     ) -> Result<Response<v1::RequestAddressResponse>, Status> {
-        Err(not_served("RequestAddress", "M5.3"))
+        let request = AddressChangeRequest::try_from(request.into_inner())?;
+        let result = self.move_to(request.host).await;
+        self.log("RequestAddress", &result);
+        let result = result.map(v1::AddressLease::from);
+        Ok(Response::new(reply!(
+            RequestAddressResponse,
+            request_address_response,
+            Lease,
+            result
+        )))
     }
 
     async fn list_local_services(
         &self,
         _request: Request<v1::ListLocalServicesRequest>,
     ) -> Result<Response<v1::ListLocalServicesResponse>, Status> {
-        Err(not_served("ListLocalServices", "M5.3"))
+        let result = self.local_services();
+        self.log("ListLocalServices", &result);
+        let result = result.map(v1::LocalServiceList::from);
+        Ok(Response::new(reply!(
+            ListLocalServicesResponse,
+            list_local_services_response,
+            Services,
+            result
+        )))
     }
 
     async fn set_local_services(
         &self,
-        _request: Request<v1::SetLocalServicesRequest>,
+        request: Request<v1::SetLocalServicesRequest>,
     ) -> Result<Response<v1::SetLocalServicesResponse>, Status> {
-        Err(not_served("SetLocalServices", "M5.3"))
+        let services = request
+            .into_inner()
+            .services
+            .into_iter()
+            .map(LocalService::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+        let result = self.save_local(services);
+        self.log("SetLocalServices", &result);
+        let result = result.map(v1::LocalServiceList::from);
+        Ok(Response::new(reply!(
+            SetLocalServicesResponse,
+            set_local_services_response,
+            Services,
+            result
+        )))
     }
 
     async fn list_rules(
@@ -1131,7 +1293,190 @@ mod tests {
         let Some(v1::list_services_response::Result::Services(list)) = response.result else {
             panic!("expected the services");
         };
-        assert!(list.services.is_empty());
+        assert!(list.services.iter().all(|entry| entry.peer == "laptop-07"));
+    }
+
+    async fn free_hosts(agent: &FakeAgent) -> Vec<u32> {
+        let request = Request::new(v1::ListFreeAddressesRequest {});
+        let response = agent.list_free_addresses(request).await.unwrap();
+        match response.into_inner().result.unwrap() {
+            v1::list_free_addresses_response::Result::Free(free) => {
+                free.hosts.iter().map(|host| host.number).collect()
+            }
+            v1::list_free_addresses_response::Result::Error(error) => {
+                panic!("expected the free addresses, got {error:?}")
+            }
+        }
+    }
+
+    async fn request_address(agent: &FakeAgent, host: u32) -> Result<u32, contract::Error> {
+        let request = Request::new(v1::RequestAddressRequest { host });
+        let response = agent.request_address(request).await.unwrap();
+        match response.into_inner().result.unwrap() {
+            v1::request_address_response::Result::Lease(lease) => Ok(lease.host.unwrap().number),
+            v1::request_address_response::Result::Error(error) => Err(error.try_into().unwrap()),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_free_addresses_leave_out_every_peer() {
+        let agent = agent(Scenario::Connected, false);
+        let free = free_hosts(&agent).await;
+        assert_eq!(free.first(), Some(&2));
+        assert!(!free.contains(&21));
+        assert!(!free.contains(&22));
+        assert_eq!(free.len(), 253 - 6);
+    }
+
+    #[tokio::test]
+    async fn test_request_address_moves_the_device_and_its_services() {
+        let agent = agent(Scenario::Connected, false);
+        assert_eq!(request_address(&agent, 30).await, Ok(30));
+        assert_eq!(agent.status().address.unwrap().to_string(), "10.66.0.30");
+        assert!(matches!(
+            agent.status().connection,
+            ConnectionState::Connected { .. }
+        ));
+        let peers = list_peers(&agent).await.unwrap().peers;
+        let me = peers
+            .iter()
+            .map(|status| status.peer.as_ref().unwrap())
+            .find(|peer| peer.name == "laptop-07")
+            .unwrap();
+        assert_eq!(me.host.as_ref().unwrap().number, 30);
+        let free = free_hosts(&agent).await;
+        assert!(free.contains(&21));
+        assert!(!free.contains(&30));
+    }
+
+    #[tokio::test]
+    async fn test_request_address_taken_names_the_peer_using_it() {
+        let agent = agent(Scenario::Connected, false);
+        assert_eq!(
+            request_address(&agent, 22).await,
+            Err(ApiError::AddressTaken {
+                host: HostNumber::new(22).unwrap(),
+                by: "desk-01".parse().unwrap(),
+            }
+            .into())
+        );
+        assert_eq!(agent.status().address.unwrap().to_string(), "10.66.0.21");
+    }
+
+    #[tokio::test]
+    async fn test_request_address_needs_the_tunnel_up_in_lan_or_full() {
+        let agent = agent(Scenario::Ready, false);
+        assert_eq!(
+            request_address(&agent, 30).await,
+            Err(AgentError::NotConnected.into())
+        );
+        connect(&agent).await.unwrap();
+        assert_eq!(
+            request_address(&agent, 30).await,
+            Err(AgentError::Busy.into())
+        );
+        agent.enter(Phase::Connected).unwrap();
+        let request = Request::new(v1::SetProfileRequest {
+            profile: v1::Profile::Internet.into(),
+        });
+        agent.set_profile(request).await.unwrap();
+        agent.enter(Phase::Connected).unwrap();
+        assert_eq!(
+            request_address(&agent, 30).await,
+            Err(AgentError::LanUnavailable {
+                profile: Profile::Internet
+            }
+            .into())
+        );
+    }
+
+    #[tokio::test]
+    async fn test_request_address_outside_the_pool_is_malformed() {
+        let agent = agent(Scenario::Connected, false);
+        let request = Request::new(v1::RequestAddressRequest { host: 255 });
+        let status = agent.request_address(request).await.unwrap_err();
+        assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    }
+
+    fn local(name: &str, transport: v1::Transport, port: u32, announced: bool) -> v1::LocalService {
+        v1::LocalService {
+            service: Some(v1::ServiceSpec {
+                name: name.to_owned(),
+                transport: transport.into(),
+                port,
+            }),
+            announced,
+        }
+    }
+
+    async fn set_local(
+        agent: &FakeAgent,
+        services: Vec<v1::LocalService>,
+    ) -> Result<Vec<v1::LocalService>, contract::Error> {
+        let request = Request::new(v1::SetLocalServicesRequest { services });
+        let response = agent.set_local_services(request).await.unwrap();
+        match response.into_inner().result.unwrap() {
+            v1::set_local_services_response::Result::Services(list) => Ok(list.services),
+            v1::set_local_services_response::Result::Error(error) => Err(error.try_into().unwrap()),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_local_services_are_kept_while_off_and_announced_on_the_lan() {
+        let agent = agent(Scenario::Ready, false);
+        let request = Request::new(v1::ListLocalServicesRequest {});
+        let response = agent.list_local_services(request).await.unwrap();
+        let Some(v1::list_local_services_response::Result::Services(list)) =
+            response.into_inner().result
+        else {
+            panic!("expected the local services");
+        };
+        assert_eq!(list.services.len(), 2);
+        let saved = set_local(
+            &agent,
+            vec![
+                local("File share", v1::Transport::Tcp, 445, true),
+                local("Notes", v1::Transport::Tcp, 8080, false),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved.len(), 2);
+        agent.enter(Phase::Connected).unwrap();
+        let request = Request::new(v1::ListServicesRequest {});
+        let response = agent.list_services(request).await.unwrap().into_inner();
+        let Some(v1::list_services_response::Result::Services(list)) = response.result else {
+            panic!("expected the services");
+        };
+        let mine: Vec<u32> = list
+            .services
+            .iter()
+            .filter(|entry| entry.peer == "laptop-07")
+            .map(|entry| entry.service.as_ref().unwrap().port)
+            .collect();
+        assert_eq!(mine, vec![445]);
+    }
+
+    #[tokio::test]
+    async fn test_set_local_services_refuses_a_port_listed_twice() {
+        let agent = agent(Scenario::Ready, false);
+        let refused = set_local(
+            &agent,
+            vec![
+                local("File share", v1::Transport::Tcp, 445, true),
+                local("Other share", v1::Transport::Tcp, 445, false),
+            ],
+        )
+        .await;
+        assert!(matches!(
+            refused,
+            Err(contract::Error::Server(ApiError::Invalid { .. }))
+        ));
+        let request = Request::new(v1::SetLocalServicesRequest {
+            services: vec![local(" Padded", v1::Transport::Tcp, 80, true)],
+        });
+        let status = agent.set_local_services(request).await.unwrap_err();
+        assert_eq!(status.code(), tonic::Code::InvalidArgument);
     }
 
     #[test]

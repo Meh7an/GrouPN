@@ -105,6 +105,9 @@
             <views:PeerDetailView
                 Shell="{x:Bind Shell}"
                 Visibility="{x:Bind local:MainPage.Is(Shell.Page, 5), Mode=OneWay}" />
+            <views:LocalServicesView
+                Local="{x:Bind Shell.Local}"
+                Visibility="{x:Bind local:MainPage.Is(Shell.Page, 6), Mode=OneWay}" />
         </Grid>
     </Grid>
 </Page>

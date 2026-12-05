@@ -22,7 +22,8 @@ commands:
   service <peer> <port> reachable | unreachable | checking | unchecked
                                                  change what the last probe found
   lan sample | lan empty                         the sample peers and services, or none
-  status             print the status
+  local sample | local empty                     this device's sample services, or none
+  status            print the status
   help               print this text
   quit               stop the fake agent";
 
@@ -52,6 +53,8 @@ pub enum Command {
     },
     /// Fills the LAN with the sample (`true`), or empties it.
     Lan(bool),
+    /// Fills this device's services with the sample (`true`), or empties them.
+    Local(bool),
     Status,
     Help,
     Quit,
@@ -90,6 +93,8 @@ impl FromStr for Command {
             },
             ["lan", "sample"] => Self::Lan(true),
             ["lan", "empty"] => Self::Lan(false),
+            ["local", "sample"] => Self::Local(true),
+            ["local", "empty"] => Self::Local(false),
             ["status"] => Self::Status,
             ["help"] => Self::Help,
             ["quit" | "exit"] => Self::Quit,
@@ -171,6 +176,10 @@ pub fn apply(agent: &FakeAgent, command: Command) -> Result<String, Refusal> {
             agent.set_sample_lan(sample);
             return Ok(format!("lan {}", if sample { "sample" } else { "empty" }));
         }
+        Command::Local(sample) => {
+            agent.set_sample_local(sample);
+            return Ok(format!("local {}", if sample { "sample" } else { "empty" }));
+        }
         Command::Help => return Ok(HELP.to_owned()),
         Command::Status | Command::Quit => {}
     }
@@ -237,6 +246,7 @@ mod tests {
             })
         );
         assert_eq!("lan empty".parse(), Ok(Command::Lan(false)));
+        assert_eq!("local sample".parse(), Ok(Command::Local(true)));
         assert_eq!("exit".parse(), Ok(Command::Quit));
     }
 

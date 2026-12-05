@@ -18,6 +18,9 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
     // A missing pipe is waited for this long before the call fails as unavailable.
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
+    // The agent answers an address change after the server (10 s), the tunnel restart and up to
+    // 30 s of confirmation from the new address, so the usual limit would cut a slow one short.
+    private static readonly TimeSpan AddressChangeTimeout = TimeSpan.FromSeconds(60);
 
     private readonly GrpcChannel _channel;
     private readonly AgentClient _client;
@@ -94,6 +97,40 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
             options => _client.ListServicesAsync(new ListServicesRequest(), options),
             cancellationToken);
 
+    public Task<ListFreeAddressesResponse> ListFreeAddressesAsync(
+        CancellationToken cancellationToken) =>
+        Invoke(
+            options => _client.ListFreeAddressesAsync(new ListFreeAddressesRequest(), options),
+            cancellationToken);
+
+    public Task<RequestAddressResponse> RequestAddressAsync(
+        uint host,
+        CancellationToken cancellationToken)
+    {
+        var request = new RequestAddressRequest { Host = host };
+        return Invoke(
+            options => _client.RequestAddressAsync(request, options),
+            cancellationToken,
+            AddressChangeTimeout);
+    }
+
+    public Task<ListLocalServicesResponse> ListLocalServicesAsync(
+        CancellationToken cancellationToken) =>
+        Invoke(
+            options => _client.ListLocalServicesAsync(new ListLocalServicesRequest(), options),
+            cancellationToken);
+
+    public Task<SetLocalServicesResponse> SetLocalServicesAsync(
+        IEnumerable<LocalService> services,
+        CancellationToken cancellationToken)
+    {
+        var request = new SetLocalServicesRequest();
+        request.Services.Add(services);
+        return Invoke(
+            options => _client.SetLocalServicesAsync(request, options),
+            cancellationToken);
+    }
+
     public Task<PreviewBundleResponse> PreviewBundleAsync(
         ReadOnlyMemory<byte> bundle,
         CancellationToken cancellationToken)
@@ -142,10 +179,11 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
 
     private static async Task<T> Invoke<T>(
         Func<CallOptions, AsyncUnaryCall<T>> call,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? timeout = null)
     {
         var options = new CallOptions(
-            deadline: DateTime.UtcNow + CallTimeout,
+            deadline: DateTime.UtcNow + (timeout ?? CallTimeout),
             cancellationToken: cancellationToken);
         try
         {

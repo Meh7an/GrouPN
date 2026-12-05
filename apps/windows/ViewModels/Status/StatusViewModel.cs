@@ -103,6 +103,17 @@ public sealed partial class StatusViewModel : ObservableObject
     // again once its argument turns null, which left an empty error banner on screen.
     public bool HasAddressNote => AddressNote is not null;
 
+    /// <summary>
+    /// Whether this device may ask for another address now: connected in LAN or Full, with the
+    /// agent answering and no switch in flight, as the agent requires.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool CanChangeAddress { get; private set; }
+
+    /// <summary>The address row's menu item, saying why it is off when it is.</summary>
+    [ObservableProperty]
+    public partial string ChangeAddressLabel { get; private set; } = "";
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CopyButtonLabel))]
     public partial bool IsAddressCopied { get; private set; }
@@ -223,6 +234,10 @@ public sealed partial class StatusViewModel : ObservableObject
 
     /// <summary>The exit route dialog's choices, starting at the route in use.</summary>
     public ExitPicker CreateExitPicker() => new(Exits, Exit);
+
+    /// <summary>The Change my address dialog; null when there is no address to change.</summary>
+    public AddressChange? CreateAddressChange() =>
+        CanChangeAddress && Address is { } address ? new AddressChange(_gateway, address) : null;
 
     // The tray's items take their enabled state from these, so they match what Render sets.
     private bool CanSelectProfile() => CanSwitch;
@@ -347,6 +362,15 @@ public sealed partial class StatusViewModel : ObservableObject
         Address = status.HasAddress ? status.Address : null;
         IsAddressRowVisible = Address is not null && hero != HeroState.Down;
         AddressNote = off ? Strings.AddressNoteOff : null;
+        var internet = profile == Profile.Internet;
+        CanChangeAddress = _reachable
+            && !_switching
+            && Address is not null
+            && hero == HeroState.Connected
+            && !internet;
+        ChangeAddressLabel = CanChangeAddress ? Strings.ChangeMyAddress
+            : internet ? Strings.ChangeMyAddressInternet
+            : Strings.ChangeMyAddressNotUp;
         IsExitRowVisible =
             hero is HeroState.Connected or HeroState.Connecting or HeroState.Reconnecting;
         RulesSummary = Summary(rules);

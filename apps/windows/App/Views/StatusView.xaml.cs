@@ -45,4 +45,14 @@ public sealed partial class StatusView : UserControl
             await model.SelectExitCommand.ExecuteAsync(picker.Chosen);
         }
     }
+
+    private async void OnChangeAddressClick(object sender, RoutedEventArgs args)
+    {
+        if (ViewModel?.CreateAddressChange() is not { } change)
+        {
+            return;
+        }
+        var dialog = new AddressChangeDialog(change) { XamlRoot = XamlRoot };
+        await dialog.ShowAsync();
+    }
 }

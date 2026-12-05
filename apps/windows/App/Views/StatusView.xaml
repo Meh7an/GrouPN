@@ -70,6 +70,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock
                             Style="{StaticResource GrouPNRowLabelStyle}"
@@ -93,6 +94,26 @@
                             Command="{x:Bind ViewModel.CopyAddressCommand, Mode=OneWay}"
                             ToolTipService.ToolTip="{x:Bind vm:Strings.CopyAddress}">
                             <FontIcon FontSize="16" Glyph="&#xE8C8;" />
+                        </Button>
+                        <Button
+                            Grid.Column="3"
+                            Width="32"
+                            Height="32"
+                            Margin="4,0,0,0"
+                            Padding="0"
+                            AutomationProperties.Name="{x:Bind vm:Strings.AddressOptions}"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            ToolTipService.ToolTip="{x:Bind vm:Strings.AddressOptions}">
+                            <FontIcon FontSize="16" Glyph="&#xE712;" />
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyoutItem
+                                        Click="OnChangeAddressClick"
+                                        IsEnabled="{x:Bind ViewModel.CanChangeAddress, Mode=OneWay}"
+                                        Text="{x:Bind ViewModel.ChangeAddressLabel, Mode=OneWay}" />
+                                </MenuFlyout>
+                            </Button.Flyout>
                         </Button>
                     </Grid>
 

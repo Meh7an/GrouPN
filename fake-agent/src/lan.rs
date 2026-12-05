@@ -4,8 +4,8 @@
 use std::{fmt, num::NonZeroU16};
 
 use shared::{
-    DeviceKind, HostNumber, Peer, PeerStatus, Presence, Protocol, Reachability, ServiceEntry,
-    ServiceSpec, Timestamp,
+    DeviceKind, HostNumber, LocalService, Peer, PeerName, PeerStatus, Presence, Protocol,
+    Reachability, ServiceEntry, ServiceSpec, Timestamp,
     api::{PeerList, ServiceList},
 };
 
@@ -179,6 +179,49 @@ impl Lan {
         Ok(())
     }
 
+    /// Returns the peer other than `except` that uses `host`.
+    pub fn used_by(&self, host: HostNumber, except: &PeerName) -> Option<&PeerName> {
+        self.peers
+            .iter()
+            .map(|fake| &fake.peer)
+            .find(|peer| peer.host() == host && peer.name() != except)
+            .map(Peer::name)
+    }
+
+    /// The host numbers no peer uses, lowest first.
+    pub fn free_hosts(&self) -> Vec<HostNumber> {
+        (HostNumber::MIN..=HostNumber::MAX)
+            .filter_map(|value| HostNumber::new(value).ok())
+            .filter(|host| self.peers.iter().all(|fake| fake.peer.host() != *host))
+            .collect()
+    }
+
+    /// Shows this device as the hub would after an address change or an announce: `device` at
+    /// its address, announcing `announced`.
+    pub fn place(&mut self, device: &Peer, announced: &[ServiceSpec]) {
+        let found = self
+            .peers
+            .iter_mut()
+            .find(|fake| fake.peer.name() == device.name());
+        match found {
+            Some(fake) => fake.peer = device.clone(),
+            None => self.peers.insert(
+                0,
+                FakePeer {
+                    peer: device.clone(),
+                    seen: Seen::Online { seconds_ago: 0 },
+                },
+            ),
+        }
+        self.services.retain(|entry| &entry.peer != device.name());
+        self.services
+            .extend(announced.iter().map(|service| ServiceEntry {
+                peer: device.name().clone(),
+                service: service.clone(),
+                reachability: Reachability::NotChecked,
+            }));
+    }
+
     /// Sets what the hub's last probe found for the service `peer` announces on `port`.
     ///
     /// # Errors
@@ -203,6 +246,20 @@ impl Lan {
         };
         Ok(())
     }
+}
+
+/// The design's services on this device: one announced, one kept from peers.
+pub fn sample_local() -> Vec<LocalService> {
+    vec![
+        LocalService {
+            service: spec("Game server", Protocol::Udp, 27015),
+            announced: true,
+        },
+        LocalService {
+            service: spec("Printer settings page", Protocol::Tcp, 631),
+            announced: false,
+        },
+    ]
 }
 
 fn fake_peer(name: &str, kind: DeviceKind, host: u8, subnets: &[&str], seen: Seen) -> FakePeer {
@@ -230,12 +287,17 @@ fn entry(
     // As in `fake_peer`: fixed samples, checked by the tests.
     ServiceEntry {
         peer: peer.parse().expect("a sample peer name is a DNS label"),
-        service: ServiceSpec {
-            name: name.parse().expect("a sample service name is valid"),
-            protocol,
-            port: NonZeroU16::new(port).expect("a sample port is not 0"),
-        },
+        service: spec(name, protocol, port),
         reachability,
+    }
+}
+
+fn spec(name: &str, protocol: Protocol, port: u16) -> ServiceSpec {
+    // As in `fake_peer`: fixed samples, checked by the tests.
+    ServiceSpec {
+        name: name.parse().expect("a sample service name is valid"),
+        protocol,
+        port: NonZeroU16::new(port).expect("a sample port is not 0"),
     }
 }
 

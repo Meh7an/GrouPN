@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Change my address (design/screens/ScreenRouting.dc.html), opened from Status. -->
+<ContentDialog
+    x:Class="GrouPN.Views.AddressChangeDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:GrouPN.ViewModels"
+    Title="{x:Bind vm:Strings.AddressChangeTitle}"
+    CloseButtonText="{x:Bind vm:Strings.Cancel}"
+    Closing="OnClosing"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="{x:Bind Change.CanChange, Mode=OneWay}"
+    Loaded="OnLoaded"
+    PrimaryButtonClick="OnChangeClick"
+    PrimaryButtonStyle="{StaticResource AccentButtonStyle}"
+    PrimaryButtonText="{x:Bind vm:Strings.ChangeAddress}"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <StackPanel Spacing="12">
+        <TextBlock
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource BodyTextBlockStyle}"
+            Text="{x:Bind Change.Intro}"
+            TextWrapping="WrapWholeWords" />
+
+        <InfoBar
+            IsClosable="False"
+            IsOpen="{x:Bind Change.HasError, Mode=OneWay}"
+            Message="{x:Bind Change.Error, Mode=OneWay}"
+            Severity="Error" />
+
+        <StackPanel Spacing="6">
+            <TextBlock
+                x:Name="NewAddressLabel"
+                Style="{StaticResource BodyStrongTextBlockStyle}"
+                Text="{x:Bind vm:Strings.NewAddress}" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind vm:Strings.NewAddressHint}"
+                TextWrapping="WrapWholeWords" />
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock
+                    VerticalAlignment="Center"
+                    AutomationProperties.AccessibilityView="Raw"
+                    Style="{StaticResource GrouPNAddressTextStyle}"
+                    Text="{x:Bind Change.Prefix}" />
+                <AutoSuggestBox
+                    x:Name="HostBox"
+                    Width="96"
+                    AutomationProperties.HelpText="{x:Bind vm:Strings.NewAddressHint}"
+                    AutomationProperties.LabeledBy="{x:Bind NewAddressLabel}"
+                    GotFocus="OnHostFocus"
+                    IsEnabled="{x:Bind Change.CanEdit, Mode=OneWay}"
+                    ItemsSource="{x:Bind Change.Suggestions, Mode=OneWay}"
+                    SuggestionChosen="OnSuggestionChosen"
+                    Text="{x:Bind Change.Input, Mode=TwoWay}" />
+            </StackPanel>
+            <TextBlock
+                AutomationProperties.LiveSetting="Assertive"
+                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind Change.FieldError, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Change.HasFieldError, Mode=OneWay}" />
+        </StackPanel>
+
+        <TextBlock
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{x:Bind vm:Strings.AddressChangeRestarts}"
+            TextWrapping="WrapWholeWords" />
+
+        <StackPanel
+            Orientation="Horizontal"
+            Spacing="8"
+            Visibility="{x:Bind Change.IsChanging, Mode=OneWay}">
+            <ProgressRing
+                Width="16"
+                Height="16"
+                IsActive="{x:Bind Change.IsChanging, Mode=OneWay}" />
+            <TextBlock
+                AutomationProperties.LiveSetting="Polite"
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind vm:Strings.AddressChanging}" />
+        </StackPanel>
+    </StackPanel>
+</ContentDialog>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
   The Services view (design/screens/ScreenServices.dc.html): All or Reachable, then the peers'
-  services grouped under "nas-04 · 10.66.0.24". This device's own services arrive in M5.3.
+  services grouped under "nas-04 · 10.66.0.24", then the link to this device's own services.
 -->
 <UserControl
     x:Class="GrouPN.Views.ServicesView"
@@ -102,6 +102,9 @@
                             Style="{StaticResource BodyTextBlockStyle}"
                             Text="{x:Bind vm:Strings.ServicesEmptyBody}"
                             TextWrapping="WrapWholeWords" />
+                        <Button
+                            Command="{x:Bind Shell.ShowLocalServicesCommand, Mode=OneWay}"
+                            Content="{x:Bind vm:Strings.AnnounceFromDevice}" />
                     </StackPanel>
                     <TextBlock
                         Padding="8,8"
@@ -109,6 +112,9 @@
                         Text="{x:Bind vm:Strings.NoneReachable}"
                         TextWrapping="WrapWholeWords"
                         Visibility="{x:Bind Shell.Lan.Services.IsNoneReachable, Mode=OneWay}" />
+                    <local:LocalServicesLink
+                        Shell="{x:Bind Shell, Mode=OneWay}"
+                        Visibility="{x:Bind local:LanFormat.Unless(Shell.Lan.Services.IsEmpty), Mode=OneWay}" />
                 </StackPanel>
             </ScrollViewer>
         </Grid>

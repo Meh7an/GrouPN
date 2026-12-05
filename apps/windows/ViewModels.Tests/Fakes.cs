@@ -58,6 +58,32 @@ internal sealed class FakeGateway : IAgentGateway
 
     public int ServiceReads { get; private set; }
 
+    public Func<Task<ListFreeAddressesResponse>> FreeReply { get; set; } =
+        () => Task.FromResult(new ListFreeAddressesResponse { Free = Device.Free(2, 3, 30, 31) });
+
+    /// <summary>Answers RequestAddress; a task the test holds keeps the change in flight.</summary>
+    public Func<uint, Task<RequestAddressResponse>> AddressReply { get; set; } =
+        host => Task.FromResult(new RequestAddressResponse { Lease = Device.Lease(host) });
+
+    public List<uint> AddressesRequested { get; } = [];
+
+    public Func<Task<ListLocalServicesResponse>> LocalReply { get; set; } =
+        () => Task.FromResult(new ListLocalServicesResponse { Services = Device.Sample() });
+
+    /// <summary>Answers SetLocalServices; by default it saves the list as sent.</summary>
+    public Func<IReadOnlyList<LocalService>, Task<SetLocalServicesResponse>> SetLocalReply
+    {
+        get;
+        set;
+    } = services => Task.FromResult(new SetLocalServicesResponse
+    {
+        Services = new LocalServiceList { Services = { services } },
+    });
+
+    public List<IReadOnlyList<LocalService>> LocalSaves { get; } = [];
+
+    public int LocalReads { get; private set; }
+
     public void Push(AgentStatus status) => _stream.Writer.TryWrite(status);
 
     /// <summary>Ends the current stream, with an error or as the agent closing it.</summary>
@@ -118,6 +144,34 @@ internal sealed class FakeGateway : IAgentGateway
     {
         ServiceReads++;
         return ServicesReply();
+    }
+
+    public Task<ListFreeAddressesResponse> ListFreeAddressesAsync(
+        CancellationToken cancellationToken) =>
+        FreeReply();
+
+    public Task<RequestAddressResponse> RequestAddressAsync(
+        uint host,
+        CancellationToken cancellationToken)
+    {
+        AddressesRequested.Add(host);
+        return AddressReply(host);
+    }
+
+    public Task<ListLocalServicesResponse> ListLocalServicesAsync(
+        CancellationToken cancellationToken)
+    {
+        LocalReads++;
+        return LocalReply();
+    }
+
+    public Task<SetLocalServicesResponse> SetLocalServicesAsync(
+        IEnumerable<LocalService> services,
+        CancellationToken cancellationToken)
+    {
+        var sent = services.Select(service => service.Clone()).ToList();
+        LocalSaves.Add(sent);
+        return SetLocalReply(sent);
     }
 
     public Task<PreviewBundleResponse> PreviewBundleAsync(
@@ -443,6 +497,46 @@ internal static class SampleLan
                 Service("desk-01", "Remote desktop", Transport.Tcp, 3389, Reachable()),
                 Service("desk-01", "SSH", Transport.Tcp, 22, Reachable()),
                 Service("laptop-07", "Game server", Transport.Udp, 27015, NotChecked()),
+            },
+        };
+}
+
+/// <summary>This device's address and services as the agent answers for them.</summary>
+internal static class Device
+{
+    public static OverlayHost Host(uint host) =>
+        new() { Number = host, Address = $"10.66.0.{host}" };
+
+    public static FreeAddresses Free(params uint[] hosts) =>
+        new() { Hosts = { hosts.Select(Host) } };
+
+    public static AddressLease Lease(uint host) =>
+        new() { Peer = "laptop-07", Host = Host(host), Since = SampleLan.At(9, 30) };
+
+    public static Error Taken(uint host, string by) =>
+        new()
+        {
+            Server = new ApiError
+            {
+                AddressTaken = new ApiError.Types.AddressTaken { Host = Host(host), By = by },
+            },
+        };
+
+    public static LocalService Service(string name, Transport transport, uint port, bool on) =>
+        new()
+        {
+            Service = new ServiceSpec { Name = name, Transport = transport, Port = port },
+            Announced = on,
+        };
+
+    /// <summary>The design's two: Game server announced, Printer settings page not.</summary>
+    public static LocalServiceList Sample() =>
+        new()
+        {
+            Services =
+            {
+                Service("Game server", Transport.Udp, 27015, on: true),
+                Service("Printer settings page", Transport.Tcp, 631, on: false),
             },
         };
 }

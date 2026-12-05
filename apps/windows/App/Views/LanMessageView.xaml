@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
   What Peers, Services and a peer's page show instead of the lists: not connected, the Internet
-  profile (design/screens/ScreenRouting.dc.html), loading, or a first read that failed.
+  profile (design/screens/ScreenRouting.dc.html), loading, or a first read that failed. On
+  Services it keeps the link to this device's services, which work in every state.
 -->
 <UserControl
     x:Class="GrouPN.Views.LanMessageView"
@@ -43,6 +44,10 @@
                 Content="{x:Bind vm:Strings.TryAgain}"
                 Style="{StaticResource AccentButtonStyle}"
                 Visibility="{x:Bind Shell.Lan.IsTryAgainVisible, Mode=OneWay}" />
+            <local:LocalServicesLink
+                Margin="0,12,0,0"
+                Shell="{x:Bind Shell, Mode=OneWay}"
+                Visibility="{x:Bind Shell.IsServicesViewShown, Mode=OneWay}" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

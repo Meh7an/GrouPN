@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  The row that opens this device's services (design/screens/ScreenServices.dc.html):
+  "This device's services · 1 announced" with a chevron.
+-->
+<UserControl
+    x:Class="GrouPN.Views.LocalServicesLink"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Button
+        MinHeight="44"
+        Padding="14,0,12,0"
+        HorizontalAlignment="Stretch"
+        HorizontalContentAlignment="Stretch"
+        AutomationProperties.Name="{x:Bind Shell.Local.LinkLabel, Mode=OneWay}"
+        Command="{x:Bind Shell.ShowLocalServicesCommand, Mode=OneWay}">
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                VerticalAlignment="Center"
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind Shell.Local.LinkLabel, Mode=OneWay}"
+                TextWrapping="WrapWholeWords" />
+            <FontIcon
+                Grid.Column="1"
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Glyph="&#xE76C;" />
+        </Grid>
+    </Button>
+</UserControl>

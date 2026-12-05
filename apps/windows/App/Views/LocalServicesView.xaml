@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  This device's services (design/screens/ScreenServices.dc.html), a secondary page with Back:
+  the services with their announce switches, Add service, and the switch's meaning.
+-->
+<UserControl
+    x:Class="GrouPN.Views.LocalServicesView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:own="using:GrouPN.ViewModels.Local"
+    xmlns:vm="using:GrouPN.ViewModels">
+
+    <ScrollViewer>
+        <StackPanel Padding="16,12,16,16" Spacing="12">
+            <StackPanel Spacing="4">
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level1"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.LocalServicesTitle}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind own:LocalServicesViewModel.Intro}"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
+
+            <InfoBar
+                AutomationProperties.LiveSetting="Assertive"
+                IsClosable="False"
+                IsOpen="{x:Bind Local.HasError, Mode=OneWay}"
+                Message="{x:Bind Local.Error, Mode=OneWay}"
+                Severity="Error"
+                Title="{x:Bind local:LocalServicesView.FailedTitle(Local.IsLoadFailed), Mode=OneWay}">
+                <InfoBar.ActionButton>
+                    <Button
+                        Command="{x:Bind Local.LoadCommand, Mode=OneWay}"
+                        Content="{x:Bind vm:Strings.TryAgain}"
+                        Visibility="{x:Bind Local.IsLoadFailed, Mode=OneWay}" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <ProgressRing
+                HorizontalAlignment="Left"
+                IsActive="{x:Bind Local.IsFirstLoad, Mode=OneWay}"
+                Visibility="{x:Bind Local.IsFirstLoad, Mode=OneWay}" />
+
+            <TextBlock
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind vm:Strings.LocalServicesEmpty}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Local.IsEmpty, Mode=OneWay}" />
+
+            <Border
+                Style="{StaticResource GrouPNCardStyle}"
+                Visibility="{x:Bind Local.HasRows, Mode=OneWay}">
+                <ItemsControl
+                    AutomationProperties.Name="{x:Bind vm:Strings.LocalServicesTitle}"
+                    IsEnabled="{x:Bind Local.CanEdit, Mode=OneWay}"
+                    IsTabStop="False"
+                    ItemsSource="{x:Bind Local.Rows, Mode=OneWay}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="own:LocalServiceRow">
+                            <local:LocalServiceRowView Row="{x:Bind}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+
+            <StackPanel Spacing="8" Visibility="{x:Bind Local.IsLoaded, Mode=OneWay}">
+                <Button Click="OnAdd" IsEnabled="{x:Bind Local.CanAdd, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon FontSize="14" Glyph="&#xE710;" />
+                        <TextBlock Text="{x:Bind vm:Strings.AddService}" />
+                    </StackPanel>
+                </Button>
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind own:LocalServicesViewModel.FullNote}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Local.IsFull, Mode=OneWay}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.LocalServicesHint}"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

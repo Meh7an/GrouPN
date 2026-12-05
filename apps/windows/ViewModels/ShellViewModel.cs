@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Agent;
 using GrouPN.ViewModels.Lan;
+using GrouPN.ViewModels.Local;
 using GrouPN.ViewModels.Status;
 
 namespace GrouPN.ViewModels;
@@ -30,6 +31,8 @@ public enum ShellPage
     Import,
     /// <summary>A peer picked on the Peers view, as a secondary page with Back.</summary>
     PeerDetail,
+    /// <summary>This device's services, opened from the Services view, with Back.</summary>
+    LocalServices,
 }
 
 /// <summary>
@@ -57,6 +60,7 @@ public sealed partial class ShellViewModel : ObservableObject
         Status = status;
         FirstRun = firstRun;
         Lan = lan;
+        Local = new LocalServicesViewModel(gateway);
         FirstRun.Imported += (_, _) =>
         {
             if (Page == ShellPage.Import)
@@ -72,25 +76,51 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public LanViewModel Lan { get; }
 
+    public LocalServicesViewModel Local { get; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSwitcherVisible), nameof(IsBackVisible), nameof(Heading))]
-    [NotifyCanExecuteChangedFor(nameof(ShowImportCommand))]
+    [NotifyPropertyChangedFor(nameof(IsServicesViewShown))]
+    [NotifyCanExecuteChangedFor(nameof(ShowImportCommand), nameof(ShowLocalServicesCommand))]
     public partial ShellPage Page { get; private set; }
 
     /// <summary>The view the switcher shows while <see cref="Page"/> is the main page.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsServicesViewShown))]
     public partial ShellView View { get; private set; }
+
+    /// <summary>
+    /// The Services view shows, so its message page keeps the way to this device's services,
+    /// which the agent keeps in any state.
+    /// </summary>
+    public bool IsServicesViewShown => Page == ShellPage.Main && View == ShellView.Services;
 
     /// <summary>
     /// The view switcher and More show on the views only, never on a secondary page.
     /// </summary>
     public bool IsSwitcherVisible => Page == ShellPage.Main;
 
-    public bool IsBackVisible => Page is ShellPage.Import or ShellPage.PeerDetail;
+    public bool IsBackVisible =>
+        Page is ShellPage.Import or ShellPage.PeerDetail or ShellPage.LocalServices;
 
-    partial void OnPageChanged(ShellPage value) => UpdateLanActive();
+    partial void OnPageChanged(ShellPage value)
+    {
+        UpdateLanActive();
+        if (value == ShellPage.LocalServices)
+        {
+            Local.LoadCommand.Execute(null);
+        }
+    }
 
-    partial void OnViewChanged(ShellView value) => UpdateLanActive();
+    partial void OnViewChanged(ShellView value)
+    {
+        UpdateLanActive();
+        // The Services view's link counts this device's announced services.
+        if (value == ShellView.Services)
+        {
+            Local.LoadCommand.Execute(null);
+        }
+    }
 
     /// <summary>The switcher picked a view.</summary>
     public void ShowView(ShellView view) => View = view;
@@ -155,6 +185,12 @@ public sealed partial class ShellViewModel : ObservableObject
         FirstRun.Reset();
         Page = ShellPage.Import;
     }
+
+    private bool CanShowLocalServices() => Page == ShellPage.Main;
+
+    /// <summary>Opens this device's services from the Services view.</summary>
+    [RelayCommand(CanExecute = nameof(CanShowLocalServices))]
+    private void ShowLocalServices() => Page = ShellPage.LocalServices;
 
     [RelayCommand]
     private void Back()

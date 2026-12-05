@@ -79,6 +79,12 @@ public sealed partial class MainPage : Page
 
     private void OnRefresh(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
+        if (Shell.Page == ShellPage.LocalServices)
+        {
+            Shell.Local.LoadCommand.Execute(null);
+            args.Handled = true;
+            return;
+        }
         var lanShown = Shell.Page == ShellPage.PeerDetail
             || (Shell.Page == ShellPage.Main && Shell.View != ShellView.Status);
         if (lanShown)

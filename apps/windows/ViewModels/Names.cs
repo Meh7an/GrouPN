@@ -31,9 +31,33 @@ public static class Names
 
     /// <summary>Words an error the agent answered with, as the design's errors read.</summary>
     public static string For(Error error) =>
-        error.KindCase == Error.KindOneofCase.Agent
-            ? For(error.Agent)
-            : ProductInfo.Fill(Strings.ErrorRefused);
+        error.KindCase switch
+        {
+            Error.KindOneofCase.Agent => For(error.Agent),
+            Error.KindOneofCase.Server => For(error.Server),
+            _ => ProductInfo.Fill(Strings.ErrorRefused),
+        };
+
+    /// <summary>"10.66.0.22", or the host number when the agent left the address out.</summary>
+    public static string For(OverlayHost host) =>
+        string.IsNullOrEmpty(host.Address)
+            ? host.Number.ToString(CultureInfo.CurrentCulture)
+            : host.Address;
+
+    private static string For(ApiError error) =>
+        error.CodeCase switch
+        {
+            ApiError.CodeOneofCase.AddressTaken => Format(
+                Strings.ErrorAddressTaken,
+                For(error.AddressTaken.Host ?? new OverlayHost()),
+                error.AddressTaken.By),
+            ApiError.CodeOneofCase.PoolFull => Strings.ErrorPoolFull,
+            ApiError.CodeOneofCase.AdminOnly => Strings.ErrorAdminOnly,
+            ApiError.CodeOneofCase.NotAPeer => Strings.ErrorNotAPeer,
+            ApiError.CodeOneofCase.Invalid =>
+                Format(Strings.ErrorServerInvalid, error.Invalid.Message),
+            _ => ProductInfo.Fill(Strings.ErrorRefused),
+        };
 
     private static string For(AgentError error) =>
         error.KindCase switch
