@@ -11,7 +11,9 @@ public sealed class AdminTests
     private readonly FakeSaver _saver = new();
     private readonly MovableTime _clock = new();
 
-    private AdminViewModel NewAdmin() => new(_gateway, _agent, _saver, _clock);
+    private AdminFixture Fixture => new(_gateway, _agent, _saver, new FakeClipboard(), _clock);
+
+    private AdminViewModel NewAdmin() => Fixture.NewAdmin();
 
     private static AgentStatus ConnectedIn(Profile profile)
     {
@@ -25,16 +27,7 @@ public sealed class AdminTests
         return status;
     }
 
-    private async Task<AdminViewModel> UnlockedAdmin()
-    {
-        var admin = NewAdmin();
-        admin.Apply(Statuses.Connected());
-        admin.Open();
-        await Wait.Until(() => admin.SelectedKey is not null);
-        await admin.UnlockCommand.ExecuteAsync(null);
-        await Wait.Until(() => admin.Section == AdminSection.Hub);
-        return admin;
-    }
+    private Task<AdminViewModel> UnlockedAdmin() => Fixture.UnlockedAdmin();
 
     [TestMethod]
     public void Admin_needs_the_vpn_up_in_lan_or_full()

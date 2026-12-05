@@ -3,7 +3,7 @@
 
 use diesel::SqliteConnection;
 pub use shared::api::check_services;
-use shared::{AdminAction, AdminOutcome, PeerName, ServiceSpec, Timestamp};
+use shared::{AdminAction, AdminOutcome, PeerName, ServiceSpec, Timestamp, api::check_cdn};
 
 use crate::{
     bundle,
@@ -49,7 +49,7 @@ pub fn check(
             check_services(services)?;
         }
         AdminAction::SetCdn { cdn } => {
-            settings::check_cdn(&settings::current(conn)?, cdn.as_ref())?;
+            check_cdn(settings::current(conn)?.cdn.as_ref(), cdn.as_ref())?;
         }
     }
     Ok(())
@@ -102,11 +102,13 @@ pub fn run(
         }
         AdminAction::SetRealitySni { sni } => {
             settings::set_reality_sni(conn, host, sni)?;
-            done(AdminOutcome::SettingsChanged)
+            done(AdminOutcome::SettingsChanged { root_step: None })
         }
         AdminAction::SetCdn { cdn } => {
-            settings::set_cdn(conn, host, cdn)?;
-            done(AdminOutcome::SettingsChanged)
+            let root_step = settings::set_cdn(conn, host, cdn)?;
+            done(AdminOutcome::SettingsChanged {
+                root_step: root_step.map(str::to_owned),
+            })
         }
     })
 }

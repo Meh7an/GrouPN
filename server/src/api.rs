@@ -41,6 +41,7 @@ pub fn router<H: Host + Send + 'static>(state: AppState<H>) -> Router {
         .route(paths::ADMIN_CHALLENGE, post(admin::challenge::<H>))
         .route(paths::ADMIN_ACTION, post(admin::action::<H>))
         .route(paths::AUDIT_LOG, get(admin::audit::<H>))
+        .route(paths::ADMIN_SETTINGS, get(admin::settings::<H>))
         .with_state(state)
 }
 

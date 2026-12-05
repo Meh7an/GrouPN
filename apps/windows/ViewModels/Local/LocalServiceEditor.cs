@@ -8,7 +8,7 @@ namespace GrouPN.ViewModels.Local;
 /// <summary>
 /// The Add a service and Edit dialogs: a name, TCP or UDP, and a port, checked as the agent
 /// checks them, plus one protocol and port per device. A field says what is wrong only once
-/// it was typed in.
+/// it was typed in. Admin uses it for any peer's services too.
 /// </summary>
 public sealed partial class LocalServiceEditor : ObservableObject
 {
@@ -20,16 +20,35 @@ public sealed partial class LocalServiceEditor : ObservableObject
 
     public const int UdpIndex = 1;
 
-    private readonly LocalService? _editing;
-    private readonly IReadOnlyList<LocalService> _others;
+    private readonly ServiceSpec? _editing;
+    private readonly bool _announced;
+    private readonly IReadOnlyList<ServiceSpec> _others;
     private bool _nameTyped;
     private bool _portTyped;
 
     internal LocalServiceEditor(LocalService? editing, IReadOnlyList<LocalService> others)
+        : this(
+            editing?.Service,
+            editing?.Announced ?? true,
+            [.. others.Select(other => other.Service).OfType<ServiceSpec>()])
+    {
+    }
+
+    /// <summary>An editor for another peer's service, as admin edits it.</summary>
+    public LocalServiceEditor(ServiceSpec? editing, IReadOnlyList<ServiceSpec> others)
+        : this(editing, announced: true, others)
+    {
+    }
+
+    private LocalServiceEditor(
+        ServiceSpec? editing,
+        bool announced,
+        IReadOnlyList<ServiceSpec> others)
     {
         _editing = editing;
+        _announced = announced;
         _others = others;
-        if (editing?.Service is { } service)
+        if (editing is { } service)
         {
             Name = service.Name;
             TransportIndex = service.Transport == Transport.Udp ? UdpIndex : TcpIndex;
@@ -43,7 +62,7 @@ public sealed partial class LocalServiceEditor : ObservableObject
     public bool IsNew => _editing is null;
 
     public string Title =>
-        _editing?.Service is { } service
+        _editing is { } service
             ? Names.Format(Strings.EditServiceTitle, service.Name)
             : Strings.AddServiceTitle;
 
@@ -106,23 +125,16 @@ public sealed partial class LocalServiceEditor : ObservableObject
     }
 
     /// <summary>The service as it would be saved; null while a field is not valid.</summary>
-    internal LocalService? Build()
-    {
-        if (!IsValid || PortNumber() is not { } port)
-        {
-            return null;
-        }
-        return new LocalService
-        {
-            Service = new ServiceSpec
-            {
-                Name = Name.Trim(),
-                Transport = ChosenTransport(),
-                Port = port,
-            },
-            Announced = _editing?.Announced ?? true,
-        };
-    }
+    internal LocalService? Build() =>
+        BuildSpec() is { } spec
+            ? new LocalService { Service = spec, Announced = _announced }
+            : null;
+
+    /// <summary>The service's name, protocol and port; null while a field is not valid.</summary>
+    internal ServiceSpec? BuildSpec() =>
+        IsValid && PortNumber() is { } port
+            ? new ServiceSpec { Name = Name.Trim(), Transport = ChosenTransport(), Port = port }
+            : null;
 
     private void Check()
     {
@@ -164,8 +176,7 @@ public sealed partial class LocalServiceEditor : ObservableObject
     }
 
     private bool Taken(uint port) =>
-        _others.Any(other =>
-            other.Service?.Transport == ChosenTransport() && other.Service.Port == port);
+        _others.Any(other => other.Transport == ChosenTransport() && other.Port == port);
 
     private Transport ChosenTransport() =>
         TransportIndex == UdpIndex ? Transport.Udp : Transport.Tcp;

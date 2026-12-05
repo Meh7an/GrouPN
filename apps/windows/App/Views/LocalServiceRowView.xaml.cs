@@ -1,7 +1,6 @@
 using GrouPN.ViewModels.Local;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 
 namespace GrouPN.Views;
 
@@ -58,17 +57,5 @@ public sealed partial class LocalServiceRowView : UserControl
         }
     }
 
-    /// <summary>
-    /// The row sits in a data template, which cannot bind to its page, so the page is found up
-    /// the tree, as service rows find theirs.
-    /// </summary>
-    private ILocalServicesHost? Host()
-    {
-        DependencyObject? node = this;
-        while (node is not null and not ILocalServicesHost)
-        {
-            node = VisualTreeHelper.GetParent(node);
-        }
-        return node as ILocalServicesHost;
-    }
+    private ILocalServicesHost? Host() => Ancestors.Find<ILocalServicesHost>(this);
 }

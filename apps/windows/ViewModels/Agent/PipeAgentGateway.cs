@@ -181,6 +181,12 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
         return Invoke(options => _client.GetAuditLogAsync(request, options), cancellationToken);
     }
 
+    public Task<GetServerSettingsResponse> GetServerSettingsAsync(
+        CancellationToken cancellationToken) =>
+        Invoke(
+            options => _client.GetServerSettingsAsync(new GetServerSettingsRequest(), options),
+            cancellationToken);
+
     private static async ValueTask<Stream> OpenPipeAsync(
         string pipeName,
         CancellationToken cancellationToken)

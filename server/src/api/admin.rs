@@ -1,5 +1,5 @@
 //! The admin routes (decision 6): a challenge for one action, the signed answer that runs it,
-//! and the audit log for a caller that unlocked admin.
+//! and the audit log and settings for a caller that unlocked admin.
 //!
 //! Every attempt on a challenge the caller holds is audited, whatever its result (Mehran,
 //! 2026-12-04); a nonce the caller does not hold names no action, so only the journal has it.
@@ -11,15 +11,17 @@ use axum::{
         rejection::{JsonRejection, QueryRejection},
     },
 };
+use diesel::SqliteConnection;
 use shared::{
-    AdminOutcome, AuditEntry, AuditOutcome, Timestamp,
+    AdminOutcome, AuditEntry, AuditOutcome, HostNumber, Timestamp,
     api::{
-        AdminChallenge, AdminChallengeRequest, ApiError, AuditLog, AuditQuery, SignedAdminAction,
+        AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError, AuditLog, AuditQuery,
+        SignedAdminAction,
     },
 };
 
 use super::{AppError, AppState, routes::Source};
-use crate::{actions, admin, db::repo, error::Error, host::Host};
+use crate::{actions, admin, db::repo, error::Error, host::Host, settings};
 
 /// How many audit entries a read returns when it names no limit.
 pub const DEFAULT_AUDIT_LIMIT: u32 = 200;
@@ -119,9 +121,7 @@ pub(super) async fn audit<H: Host + Send + 'static>(
     };
     let entries = state
         .as_caller(source, move |conn, _, caller| {
-            if !admin::unlocked(conn, caller.peer.host(), Timestamp::now())? {
-                return Err(ApiError::AdminOnly.into());
-            }
+            require_unlocked(conn, caller.peer.host())?;
             Ok(repo::audit_log(conn, i64::from(limit))?
                 .into_iter()
                 .map(|stored| stored.entry)
@@ -129,4 +129,31 @@ pub(super) async fn audit<H: Host + Send + 'static>(
         })
         .await?;
     Ok(Json(AuditLog { entries }))
+}
+
+/// Answers the current REALITY SNI and CDN fallback to a caller that unlocked admin in the
+/// last 15 minutes.
+pub(super) async fn settings<H: Host + Send + 'static>(
+    State(state): State<AppState<H>>,
+    ConnectInfo(source): Source,
+) -> Result<Json<AdminSettings>, AppError> {
+    let current = state
+        .as_caller(source, |conn, _, caller| {
+            require_unlocked(conn, caller.peer.host())?;
+            settings::current(conn)
+        })
+        .await?;
+    Ok(Json(AdminSettings {
+        reality_sni: current.reality_sni,
+        cdn: current.cdn,
+    }))
+}
+
+/// Refuses a caller that has not unlocked admin recently, as [`ApiError::AdminOnly`].
+fn require_unlocked(conn: &mut SqliteConnection, caller: HostNumber) -> Result<(), Error> {
+    if admin::unlocked(conn, caller, Timestamp::now())? {
+        Ok(())
+    } else {
+        Err(ApiError::AdminOnly.into())
+    }
 }

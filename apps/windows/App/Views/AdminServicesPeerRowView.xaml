@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A peer on Admin, Services: its name, kind, address and service count; opens its list. -->
+<UserControl
+    x:Class="GrouPN.Views.AdminServicesPeerRowView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Button
+        Padding="0,6"
+        HorizontalAlignment="Stretch"
+        HorizontalContentAlignment="Stretch"
+        AutomationProperties.Name="{x:Bind Row.AccessibleName, Mode=OneWay}"
+        Background="Transparent"
+        BorderThickness="0"
+        Click="OnOpen">
+        <Grid MinHeight="44" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}">
+                    <Run Text="{x:Bind Row.Name, Mode=OneWay}" />
+                    <Run
+                        FontWeight="Normal"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind Row.KindSuffix, Mode=OneWay}" />
+                </TextBlock>
+                <TextBlock
+                    FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind Row.Detail, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
+            <FontIcon
+                Grid.Column="1"
+                VerticalAlignment="Center"
+                AutomationProperties.AccessibilityView="Raw"
+                FontSize="12"
+                Glyph="&#xE76C;" />
+        </Grid>
+    </Button>
+</UserControl>

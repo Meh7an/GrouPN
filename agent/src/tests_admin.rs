@@ -1,5 +1,6 @@
 //! Admin calls relayed to a stub companion (M3.3): the requests the agent sends, the answers
-//! it maps, refusals and an unreachable server, and exported bundles rendered as files.
+//! it maps, refusals and an unreachable server, exported bundles rendered as files, and the
+//! server settings read.
 
 use std::{
     net::{Ipv4Addr, SocketAddr},
@@ -9,7 +10,9 @@ use std::{
 use contract::{AgentError, v1};
 use serde_json::json;
 use shared::{
-    AdminOutcome, DeviceKind, Exit, Peer, Profile, Selection, api::ApiError, bundle::BundleFile,
+    AdminOutcome, DeviceKind, Exit, Peer, Profile, Selection,
+    api::{ApiError, CDN_OFF_STEP},
+    bundle::BundleFile,
 };
 use tempfile::TempDir;
 use tokio::sync::watch;
@@ -239,4 +242,66 @@ async fn test_exported_phone_bundle_is_its_sing_box_profiles() {
     assert_eq!(names.len(), 6, "{names:?}");
     assert!(names.contains(&"sing-box-full.json"));
     assert!(names.contains(&"sing-box-lan-cdn.json"));
+}
+
+#[tokio::test]
+async fn test_server_settings_are_relayed_and_mapped() {
+    let answer = json!({"reality_sni": "www.example.com",
+        "cdn": {"domain": "cdn.example.com", "origin_port": 2053, "edge": null}});
+    let stub = stub::serve(vec![("200 OK", answer.to_string())]).await;
+    let (service, _state) = service(Companion::new(stub.address)).await;
+    let response = service
+        .get_server_settings(Request::new(v1::GetServerSettingsRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::get_server_settings_response::Result::Settings(settings)) = response.result else {
+        panic!("expected the settings: {response:?}");
+    };
+    assert_eq!(settings.reality_sni, "www.example.com");
+    let cdn = settings.cdn.unwrap();
+    assert_eq!(
+        (cdn.domain.as_str(), cdn.origin_port),
+        ("cdn.example.com", 2053)
+    );
+    assert_eq!(cdn.edge, None);
+    assert_eq!(
+        stub.seen.lock().unwrap()[0].line,
+        "GET /v1/admin/settings HTTP/1.1"
+    );
+}
+
+#[tokio::test]
+async fn test_server_settings_refusal_comes_back_typed() {
+    let body = json!({"error": {"code": "admin_only"}}).to_string();
+    let stub = stub::serve(vec![("403 Forbidden", body)]).await;
+    let (service, _state) = service(Companion::new(stub.address)).await;
+    let response = service
+        .get_server_settings(Request::new(v1::GetServerSettingsRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::get_server_settings_response::Result::Error(error)) = response.result else {
+        panic!("expected a refusal: {response:?}");
+    };
+    assert_eq!(
+        contract::Error::try_from(error).unwrap(),
+        contract::Error::Server(ApiError::AdminOnly)
+    );
+}
+
+#[tokio::test]
+async fn test_cdn_root_step_reaches_the_app() {
+    let answer = json!({"outcome": "settings_changed", "root_step": CDN_OFF_STEP});
+    let stub = stub::serve(vec![("200 OK", answer.to_string())]).await;
+    let (service, _state) = service(Companion::new(stub.address)).await;
+    let response = service
+        .run_admin_action(Request::new(signed()))
+        .await
+        .unwrap()
+        .into_inner();
+    let v1::admin_outcome::Outcome::SettingsChanged(changed) = outcome(response) else {
+        panic!("expected SettingsChanged");
+    };
+    assert_eq!(changed.root_step.as_deref(), Some(CDN_OFF_STEP));
 }

@@ -2,7 +2,6 @@ using CommunityToolkit.Mvvm.Input;
 using GrouPN.ViewModels.Lan;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 
 namespace GrouPN.Views;
 
@@ -46,20 +45,10 @@ public sealed partial class ServiceRowView : UserControl
     /// </summary>
     private void Run(Func<LanViewModel, IAsyncRelayCommand<ServiceRow>> command)
     {
-        if (Row is not { } row || Host()?.Lan is not { } lan)
+        if (Row is not { } row || Ancestors.Find<ILanHost>(this)?.Lan is not { } lan)
         {
             return;
         }
         command(lan).Execute(row);
-    }
-
-    private ILanHost? Host()
-    {
-        DependencyObject? node = this;
-        while (node is not null and not ILanHost)
-        {
-            node = VisualTreeHelper.GetParent(node);
-        }
-        return node as ILanHost;
     }
 }

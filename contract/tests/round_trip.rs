@@ -17,8 +17,9 @@ use shared::{
     ServiceEntry, ServiceSpec, ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth,
     ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
     api::{
-        AddressChangeRequest, AdminChallenge, AdminChallengeRequest, ApiError, AuditLog,
-        FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction, SshSignature,
+        AddressChangeRequest, AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError,
+        AuditLog, CDN_ON_STEP, FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction,
+        SshSignature,
     },
 };
 
@@ -512,6 +513,26 @@ fn test_audit_log_round_trips_with_every_refusal() {
     round_trip::<_, v1::AuditLog>(AuditLog { entries });
 }
 
+#[test]
+fn test_server_settings_round_trip_with_and_without_the_cdn() {
+    let cdn = CdnSettings {
+        domain: "cdn.example.com".parse().unwrap(),
+        origin_port: CdnPort::new(2053).unwrap(),
+        edge: Some("198.51.100.7".parse().unwrap()),
+    };
+    for cdn in [Some(cdn), None] {
+        round_trip::<_, v1::ServerSettings>(AdminSettings {
+            reality_sni: "www.example.com".parse().unwrap(),
+            cdn,
+        });
+    }
+    let bad = v1::ServerSettings {
+        reality_sni: "not a domain".to_owned(),
+        cdn: None,
+    };
+    assert!(AdminSettings::try_from(bad).is_err());
+}
+
 fn every_validation_error() -> Vec<ValidationError> {
     let encoded = [
         EncodedKind::WgPrivateKey,
@@ -670,7 +691,10 @@ fn test_admin_outcome_maps_every_variant_and_exports_bundles_as_files() {
         AdminOutcome::PeerServicesSet {
             name: name("desk-01"),
         },
-        AdminOutcome::SettingsChanged,
+        AdminOutcome::SettingsChanged { root_step: None },
+        AdminOutcome::SettingsChanged {
+            root_step: Some(CDN_ON_STEP.to_owned()),
+        },
     ];
     let outcomes: Vec<Outcome> = cases
         .into_iter()
@@ -690,7 +714,10 @@ fn test_admin_outcome_maps_every_variant_and_exports_bundles_as_files() {
     assert_eq!(file.content, b"opaque bundle bytes");
     assert_eq!(exported.files, std::slice::from_ref(file));
     assert!(matches!(&outcomes[5], Outcome::PeerServicesSet(set) if set.name == "desk-01"));
-    assert!(matches!(outcomes[6], Outcome::SettingsChanged(_)));
+    assert!(matches!(&outcomes[6], Outcome::SettingsChanged(changed)
+        if changed.root_step.is_none()));
+    assert!(matches!(&outcomes[7], Outcome::SettingsChanged(changed)
+        if changed.root_step.as_deref() == Some(CDN_ON_STEP)));
 }
 
 #[test]

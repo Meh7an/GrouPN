@@ -1,9 +1,11 @@
-//! Admin actions, challenges, outcomes and the audit log.
+//! Admin actions, challenges, outcomes, the audit log and the server settings.
 
 use shared::{
     AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry, AuditOutcome,
     CdnSettings, ClientProfile,
-    api::{AdminChallenge, AdminChallengeRequest, ApiError, AuditLog, SignedAdminAction},
+    api::{
+        AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError, AuditLog, SignedAdminAction,
+    },
 };
 
 use super::{
@@ -236,7 +238,9 @@ pub fn admin_outcome_to_proto(
         AdminOutcome::PeerServicesSet { name } => Outcome::PeerServicesSet(PeerServicesSet {
             name: name.to_string(),
         }),
-        AdminOutcome::SettingsChanged => Outcome::SettingsChanged(SettingsChanged {}),
+        AdminOutcome::SettingsChanged { root_step } => {
+            Outcome::SettingsChanged(SettingsChanged { root_step })
+        }
     };
     v1::AdminOutcome {
         outcome: Some(outcome),
@@ -334,6 +338,26 @@ impl TryFrom<v1::AuditLog> for AuditLog {
     fn try_from(log: v1::AuditLog) -> Result<Self, Self::Error> {
         Ok(Self {
             entries: convert_all(log.entries)?,
+        })
+    }
+}
+
+impl From<AdminSettings> for v1::ServerSettings {
+    fn from(settings: AdminSettings) -> Self {
+        Self {
+            reality_sni: settings.reality_sni.to_string(),
+            cdn: settings.cdn.map(Into::into),
+        }
+    }
+}
+
+impl TryFrom<v1::ServerSettings> for AdminSettings {
+    type Error = MappingError;
+
+    fn try_from(settings: v1::ServerSettings) -> Result<Self, Self::Error> {
+        Ok(Self {
+            reality_sni: parse(&settings.reality_sni, "ServerSettings.reality_sni")?,
+            cdn: convert_optional(settings.cdn)?,
         })
     }
 }

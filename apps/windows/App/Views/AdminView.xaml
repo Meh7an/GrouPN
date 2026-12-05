@@ -139,6 +139,16 @@
                             Glyph="&#xE896;"
                             Title="{x:Bind vm:Strings.AdminHubBundles}" />
                         <local:AdminHubRow
+                            Click="OnOpenServices"
+                            Detail="{x:Bind vm:Strings.AdminHubServicesDetail}"
+                            Glyph="&#xE968;"
+                            Title="{x:Bind vm:Strings.AdminHubServices}" />
+                        <local:AdminHubRow
+                            Click="OnOpenSettings"
+                            Detail="{x:Bind vm:Strings.AdminHubSettingsDetail}"
+                            Glyph="&#xE713;"
+                            Title="{x:Bind vm:Strings.AdminHubSettings}" />
+                        <local:AdminHubRow
                             Click="OnOpenAudit"
                             Detail="{x:Bind vm:Strings.AdminHubAuditDetail}"
                             Glyph="&#xE81C;"
@@ -285,6 +295,223 @@
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Style="{StaticResource CaptionTextBlockStyle}"
                     Text="{x:Bind vm:Strings.AuditNote}" />
+            </StackPanel>
+
+            <!-- Services: every peer, then one peer's list. -->
+            <InfoBar
+                AutomationProperties.LiveSetting="Assertive"
+                IsClosable="False"
+                IsOpen="{x:Bind Admin.Services.HasError, Mode=OneWay}"
+                Message="{x:Bind Admin.Services.Error, Mode=OneWay}"
+                Severity="Error"
+                Visibility="{x:Bind local:AdminView.ShowsServices(Admin.Section), Mode=OneWay}" />
+            <InfoBar
+                AutomationProperties.LiveSetting="Polite"
+                IsClosable="False"
+                IsOpen="{x:Bind Admin.Services.HasNotice, Mode=OneWay}"
+                Message="{x:Bind Admin.Services.Notice, Mode=OneWay}"
+                Severity="Informational"
+                Visibility="{x:Bind local:AdminView.ShowsServices(Admin.Section), Mode=OneWay}" />
+            <StackPanel
+                Spacing="12"
+                Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 6), Mode=OneWay}">
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AdminServicesIntro}"
+                    TextWrapping="WrapWholeWords" />
+                <Border Style="{StaticResource GrouPNCardStyle}">
+                    <ItemsControl
+                        AutomationProperties.Name="{x:Bind vm:Strings.AdminHubServices}"
+                        IsTabStop="False"
+                        ItemsSource="{x:Bind Admin.Services.Rows, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="admin:AdminServicesPeerRow">
+                                <local:AdminServicesPeerRowView Row="{x:Bind}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+            </StackPanel>
+            <StackPanel
+                Spacing="12"
+                Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 7), Mode=OneWay}">
+                <InfoBar
+                    IsClosable="False"
+                    IsOpen="{x:Bind Admin.Services.HasNodeNote, Mode=OneWay}"
+                    Message="{x:Bind Admin.Services.NodeNote, Mode=OneWay}"
+                    Severity="Warning" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button
+                        Click="OnAddService"
+                        IsEnabled="{x:Bind Admin.Services.CanAdd, Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon FontSize="14" Glyph="&#xE710;" />
+                            <TextBlock Text="{x:Bind vm:Strings.AddService}" />
+                        </StackPanel>
+                    </Button>
+                    <ProgressRing
+                        Width="16"
+                        Height="16"
+                        IsActive="{x:Bind Admin.Services.IsBusy, Mode=OneWay}"
+                        Visibility="{x:Bind Admin.Services.IsBusy, Mode=OneWay}" />
+                </StackPanel>
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind local:AdminView.FullNote}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Admin.Services.IsFull, Mode=OneWay}" />
+                <TextBlock
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind Admin.Services.EmptyText, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Admin.Services.IsEmpty, Mode=OneWay}" />
+                <Border Style="{StaticResource GrouPNCardStyle}">
+                    <ItemsControl
+                        AutomationProperties.Name="{x:Bind Admin.Services.Title, Mode=OneWay}"
+                        IsEnabled="{x:Bind Admin.Services.CanChange, Mode=OneWay}"
+                        IsTabStop="False"
+                        ItemsSource="{x:Bind Admin.Services.ServiceRows, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="admin:AdminServiceRow">
+                                <local:AdminServiceRowView Row="{x:Bind}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AdminSignsNote}"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
+
+            <!-- Server settings. -->
+            <StackPanel
+                Spacing="12"
+                Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 8), Mode=OneWay}">
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AdminSettingsIntro}"
+                    TextWrapping="WrapWholeWords" />
+                <InfoBar
+                    AutomationProperties.LiveSetting="Assertive"
+                    IsClosable="False"
+                    IsOpen="{x:Bind Admin.Settings.HasError, Mode=OneWay}"
+                    Message="{x:Bind Admin.Settings.Error, Mode=OneWay}"
+                    Severity="Error">
+                    <InfoBar.ActionButton>
+                        <Button
+                            Command="{x:Bind Admin.Settings.LoadCommand, Mode=OneWay}"
+                            Content="{x:Bind vm:Strings.TryAgain}" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+                <InfoBar
+                    AutomationProperties.LiveSetting="Polite"
+                    IsClosable="False"
+                    IsOpen="{x:Bind Admin.Settings.HasNotice, Mode=OneWay}"
+                    Message="{x:Bind Admin.Settings.Notice, Mode=OneWay}"
+                    Severity="Success" />
+                <InfoBar
+                    AutomationProperties.LiveSetting="Assertive"
+                    CloseButtonCommand="{x:Bind Admin.Settings.DismissRootStepCommand, Mode=OneWay}"
+                    IsOpen="{x:Bind Admin.Settings.HasRootStep, Mode=OneWay}"
+                    Message="{x:Bind vm:Strings.AdminRootStepBody}"
+                    Severity="Warning"
+                    Title="{x:Bind vm:Strings.AdminRootStepTitle}">
+                    <InfoBar.Content>
+                        <TextBlock
+                            Margin="0,0,0,12"
+                            FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                            IsTextSelectionEnabled="True"
+                            Text="{x:Bind Admin.Settings.RootStep, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                    </InfoBar.Content>
+                    <InfoBar.ActionButton>
+                        <Button
+                            Command="{x:Bind Admin.Settings.CopyRootStepCommand, Mode=OneWay}"
+                            Content="{x:Bind vm:Strings.AdminCopyCommand}" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+                <ProgressRing
+                    HorizontalAlignment="Left"
+                    IsActive="{x:Bind Admin.Settings.IsLoading, Mode=OneWay}"
+                    Visibility="{x:Bind Admin.Settings.IsLoading, Mode=OneWay}" />
+                <Border
+                    Style="{StaticResource GrouPNCardStyle}"
+                    Visibility="{x:Bind Admin.Settings.IsLoaded, Mode=OneWay}">
+                    <StackPanel Spacing="16">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock
+                                    AutomationProperties.HeadingLevel="Level2"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    Text="{x:Bind vm:Strings.AdminSniLabel}" />
+                                <TextBlock
+                                    FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                                    IsTextSelectionEnabled="True"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Text="{x:Bind Admin.Settings.Sni, Mode=OneWay}" />
+                                <TextBlock
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind vm:Strings.AdminSniHint}"
+                                    TextWrapping="WrapWholeWords" />
+                            </StackPanel>
+                            <Button
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Click="OnChangeSni"
+                                Content="{x:Bind vm:Strings.AdminChangeSni}"
+                                IsEnabled="{x:Bind Admin.Settings.CanChange, Mode=OneWay}" />
+                        </Grid>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock
+                                    AutomationProperties.HeadingLevel="Level2"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    Text="{x:Bind vm:Strings.AdminCdnLabel}" />
+                                <TextBlock
+                                    FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                                    IsTextSelectionEnabled="True"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Text="{x:Bind Admin.Settings.CdnSummary, Mode=OneWay}" />
+                                <TextBlock
+                                    FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind Admin.Settings.CdnDetail, Mode=OneWay}"
+                                    TextWrapping="WrapWholeWords"
+                                    Visibility="{x:Bind Admin.Settings.IsCdnOn, Mode=OneWay}" />
+                            </StackPanel>
+                            <StackPanel
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Orientation="Horizontal"
+                                Spacing="8">
+                                <Button
+                                    Click="OnSetCdn"
+                                    Content="{x:Bind Admin.Settings.CdnSetLabel, Mode=OneWay}"
+                                    IsEnabled="{x:Bind Admin.Settings.CanChange, Mode=OneWay}" />
+                                <Button
+                                    Click="OnTurnOffCdn"
+                                    Content="{x:Bind vm:Strings.AdminCdnTurnOff}"
+                                    IsEnabled="{x:Bind Admin.Settings.CanChange, Mode=OneWay}"
+                                    Visibility="{x:Bind Admin.Settings.IsCdnOn, Mode=OneWay}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </StackPanel>
     </ScrollViewer>

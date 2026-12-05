@@ -107,11 +107,29 @@ public sealed partial class AdminSession : ObservableObject
         return result;
     }
 
+    /// <summary>Reads the audit log, as <see cref="ReadAsync"/> reads.</summary>
+    public Task<(AuditLog? Log, string? Error)> ReadAuditLogAsync(uint limit) =>
+        ReadAsync(async () =>
+        {
+            var response = await _gateway.GetAuditLogAsync(limit, CancellationToken.None);
+            return (response.Log, response.Error);
+        });
+
+    /// <summary>Reads the server's SNI and CDN fallback, as <see cref="ReadAsync"/> does.</summary>
+    public Task<(ServerSettings? Settings, string? Error)> ReadServerSettingsAsync() =>
+        ReadAsync(async () =>
+        {
+            var response = await _gateway.GetServerSettingsAsync(CancellationToken.None);
+            return (response.Settings, response.Error);
+        });
+
     /// <summary>
-    /// Reads the audit log. An answer that admin is needed means the server's Unlock window
-    /// passed, so the session locks.
+    /// Reads what the server answers only after a recent Unlock. An answer that admin is needed
+    /// means the server's Unlock window passed, so the session locks.
     /// </summary>
-    public async Task<(AuditLog? Log, string? Error)> ReadAuditLogAsync(uint limit)
+    private async Task<(T? Value, string? Error)> ReadAsync<T>(
+        Func<Task<(T? Value, Error? Error)>> read)
+        where T : class
     {
         if (!CheckExpiry())
         {
@@ -119,8 +137,8 @@ public sealed partial class AdminSession : ObservableObject
         }
         try
         {
-            var response = await _gateway.GetAuditLogAsync(limit, CancellationToken.None);
-            if (response.Error is { } error)
+            var (value, error) = await read();
+            if (error is not null)
             {
                 if (error.Server?.CodeCase == ApiError.CodeOneofCase.AdminOnly)
                 {
@@ -129,7 +147,7 @@ public sealed partial class AdminSession : ObservableObject
                 }
                 return (null, Names.For(error));
             }
-            return (response.Log, null);
+            return (value, null);
         }
         catch (AgentException)
         {

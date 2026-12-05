@@ -1,5 +1,6 @@
 //! The admin routes: the ROADMAP's cases (no signature, a stale one, a replay, a wrong key, a
-//! valid one that is audited), every action, refusals before a signature, and the audit read.
+//! valid one that is audited), every action, refusals before a signature, and the audit and
+//! settings reads.
 
 use shared::{AdminAction, AuditOutcome, HostNumber, Timestamp, api::ADMIN_SIGNATURE_NAMESPACE};
 
@@ -226,6 +227,8 @@ async fn test_admin_routes_refuse_a_source_that_is_not_a_peer() {
     let from = [10, 66, 0, 99];
     assert_eq!(admin.challenge(unlock(), from).await.code(), "not_a_peer");
     assert_eq!(admin.audit_log(from).await.code(), "not_a_peer");
+    let settings = admin.api.get(paths::ADMIN_SETTINGS, from).await;
+    assert_eq!(settings.code(), "not_a_peer");
 }
 
 #[tokio::test]
@@ -396,6 +399,43 @@ async fn test_audit_log_needs_a_recent_unlock_by_a_listed_key() {
     let fingerprint = admin.key.fingerprint().parse().unwrap();
     assert!(repo::remove_admin_key(&mut admin.api.conn(), fingerprint).unwrap());
     assert_eq!(admin.audit_log(DESK).await.code(), "admin_only");
+}
+
+#[tokio::test]
+async fn test_settings_need_a_recent_unlock_and_show_the_cdn() {
+    let admin = admin_api("cdn-edge-subnets");
+    let before = admin.api.get(paths::ADMIN_SETTINGS, DESK).await;
+    assert_eq!(before.status, StatusCode::FORBIDDEN);
+    assert_eq!(before.code(), "admin_only");
+
+    admin.signed(unlock()).await;
+    let after = admin.api.get(paths::ADMIN_SETTINGS, DESK).await;
+    assert_eq!(after.status, StatusCode::OK, "{:?}", after.body);
+    assert_eq!(
+        after.body,
+        json!({
+            "reality_sni": "www.example.com",
+            "cdn": {"domain": "cdn.example.com", "origin_port": 2053, "edge": "198.51.100.7"},
+        })
+    );
+}
+
+#[tokio::test]
+async fn test_settings_follow_a_change() {
+    let admin = admin_api("base");
+    admin.signed(unlock()).await;
+    let before = admin.api.get(paths::ADMIN_SETTINGS, DESK).await;
+    assert_eq!(
+        before.body,
+        json!({"reality_sni": "www.example.com", "cdn": null})
+    );
+    admin
+        .signed(json!({"action": "set_reality_sni", "sni": "www.example.org"}))
+        .await;
+    let after = admin.api.get(paths::ADMIN_SETTINGS, DESK).await;
+    assert_eq!(after.body["reality_sni"], "www.example.org");
+    let other = admin.api.get(paths::ADMIN_SETTINGS, [10, 66, 0, 12]).await;
+    assert_eq!(other.code(), "admin_only");
 }
 
 #[tokio::test]

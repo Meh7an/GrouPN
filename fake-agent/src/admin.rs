@@ -1,15 +1,16 @@
 //! The fake agent's admin calls (M3.3): it plays the server's part in memory. A challenge's
 //! text is signed as the server's is, and a signature counts only when it is valid SSHSIG from
 //! the one admin key given with [`FakeAgent::with_admin_key`](crate::FakeAgent::with_admin_key).
-//! A signed action plays on the fake LAN, so ListPeers shows it. Bundles it exports are fake,
-//! as its imports are.
+//! A signed action plays on the fake LAN, so ListPeers shows it; a settings action changes the
+//! settings GetServerSettings reads. Bundles it exports are fake, as its imports are.
 
 use contract::v1;
 use shared::{
     AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry,
     AuditOutcome, DeviceKind, KeyFingerprint, PeerName, Timestamp,
     api::{
-        ADMIN_SIGNATURE_NAMESPACE, AdminChallenge, ApiError, AuditLog, Nonce, SignedAdminAction,
+        ADMIN_SIGNATURE_NAMESPACE, AdminChallenge, AdminSettings, ApiError, AuditLog, Nonce,
+        SignedAdminAction, cdn_root_step, check_cdn,
     },
 };
 use ssh_key::{Algorithm, HashAlg, PublicKey, SshSig};
@@ -20,14 +21,34 @@ const CHALLENGE_LIFETIME_SECONDS: i64 = 60;
 /// The profiles a phone's fake bundle holds one sing-box file for.
 const PHONE_PROFILES: [&str; 3] = ["lan", "internet", "full"];
 
-/// The admin side of the fake: its key, open challenges and audit log.
-#[derive(Debug, Default)]
+/// The site REALITY borrows before an admin changes it.
+const SAMPLE_SNI: &str = "www.example.com";
+
+/// The admin side of the fake: its key, open challenges, audit log and the server settings.
+#[derive(Debug)]
 pub(crate) struct Admin {
     key: Option<PublicKey>,
     signer: Option<AdminKeyRef>,
     open: Vec<AdminChallenge>,
     log: Vec<AuditEntry>,
     issued: u64,
+    settings: AdminSettings,
+}
+
+impl Default for Admin {
+    fn default() -> Self {
+        Self {
+            key: None,
+            signer: None,
+            open: Vec::new(),
+            log: Vec::new(),
+            issued: 0,
+            settings: AdminSettings {
+                reality_sni: SAMPLE_SNI.parse().expect("the sample SNI is a domain name"),
+                cdn: None,
+            },
+        }
+    }
 }
 
 impl Admin {
@@ -63,8 +84,25 @@ impl Admin {
         challenge
     }
 
-    /// Spends the challenge and checks the signature, then plays the action with `play` and
-    /// audits the result.
+    /// Checks a settings action against the settings, as the server does before it issues a
+    /// challenge and again before it runs one.
+    ///
+    /// # Errors
+    /// As [`check_cdn`].
+    pub(crate) fn check(&self, action: &AdminAction) -> Result<(), ApiError> {
+        match action {
+            AdminAction::SetCdn { cdn } => check_cdn(self.settings.cdn.as_ref(), cdn.as_ref()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The server settings as they are now.
+    pub(crate) fn settings(&self) -> AdminSettings {
+        self.settings.clone()
+    }
+
+    /// Spends the challenge and checks the signature, then runs a settings action itself or
+    /// plays any other with `play`, and audits the result.
     pub(crate) fn run(
         &mut self,
         signed: &SignedAdminAction,
@@ -78,7 +116,12 @@ impl Admin {
         let challenge = self.open.remove(index);
         let proof = self.verify(&challenge.message, signed);
         let signer = proof.as_ref().ok().and_then(|()| self.signer.clone());
-        let result = proof.and_then(|()| play(&challenge.action));
+        let result = proof
+            .and_then(|()| self.check(&challenge.action))
+            .and_then(|()| match self.change_settings(&challenge.action) {
+                Some(outcome) => Ok(contract::admin_outcome_to_proto(outcome, |_| Vec::new())),
+                None => play(&challenge.action),
+            });
         let outcome = match &result {
             Ok(_) => AuditOutcome::Done,
             Err(reason) => AuditOutcome::Refused {
@@ -99,6 +142,26 @@ impl Admin {
         AuditLog {
             entries: self.log.iter().rev().cloned().collect(),
         }
+    }
+
+    /// Changes the settings for a settings action and answers it with the root step the hub
+    /// would need; `None` for any other action.
+    fn change_settings(&mut self, action: &AdminAction) -> Option<AdminOutcome> {
+        let root_step = match action {
+            AdminAction::SetRealitySni { sni } => {
+                self.settings.reality_sni = sni.clone();
+                None
+            }
+            AdminAction::SetCdn { cdn } => {
+                let step = cdn_root_step(self.settings.cdn.is_some(), cdn.is_some());
+                self.settings.cdn = cdn.clone();
+                step
+            }
+            _ => return None,
+        };
+        Some(AdminOutcome::SettingsChanged {
+            root_step: root_step.map(str::to_owned),
+        })
     }
 
     fn verify(&self, message: &str, signed: &SignedAdminAction) -> Result<(), ApiError> {
@@ -131,7 +194,7 @@ pub(crate) fn outcome_of(action: &AdminAction, kind: Option<DeviceKind>) -> v1::
         AdminAction::ExportBundle { name } => return bundle_of(&name, kind),
         AdminAction::SetPeerServices { name, .. } => AdminOutcome::PeerServicesSet { name },
         AdminAction::SetRealitySni { .. } | AdminAction::SetCdn { .. } => {
-            AdminOutcome::SettingsChanged
+            AdminOutcome::SettingsChanged { root_step: None }
         }
     };
     contract::admin_outcome_to_proto(outcome, |_| Vec::new())

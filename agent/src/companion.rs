@@ -18,9 +18,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use shared::{
     AddressLease, AdminOutcome,
     api::{
-        AddressChangeRequest, AdminChallenge, AdminChallengeRequest, ApiError, AuditLog, ErrorBody,
-        Exits, FreeAddresses, PeerList, SERVER_SOCKET, ServiceList, SetServices, SignedAdminAction,
-        paths,
+        AddressChangeRequest, AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError,
+        AuditLog, ErrorBody, Exits, FreeAddresses, PeerList, SERVER_SOCKET, ServiceList,
+        SetServices, SignedAdminAction, paths,
     },
 };
 
@@ -106,6 +106,14 @@ impl Companion {
             None => paths::AUDIT_LOG.to_owned(),
         };
         self.get(&path).await
+    }
+
+    /// Reads the REALITY SNI and CDN fallback as the server has them now.
+    ///
+    /// # Errors
+    /// [`CompanionError`].
+    pub async fn admin_settings(&self) -> Result<AdminSettings, CompanionError> {
+        self.get(paths::ADMIN_SETTINGS).await
     }
 
     /// Lists every peer with its presence.

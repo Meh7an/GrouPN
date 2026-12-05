@@ -16,7 +16,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use contract::v1;
 use shared::{
     AddressLease, AdminAction, CdnPort, CdnSettings, DeviceKind, HostNumber, Peer, Timestamp,
-    api::{ADMIN_SIGNATURE_NAMESPACE, AdminChallenge, AuditLog, CDN_OFF_STEP, CDN_ON_STEP},
+    api::{ADMIN_SIGNATURE_NAMESPACE, AdminChallenge, AuditLog},
 };
 
 use crate::{
@@ -156,8 +156,8 @@ pub async fn run(client: &mut Client, args: AdminArgs) -> Result<()> {
     if needs_confirmation(&action) && !yes && !confirm(&action)? {
         bail!("not signed");
     }
-    let outcome = signed(client, &key, action.clone()).await?;
-    report(&action, outcome, out.as_deref())
+    let outcome = signed(client, &key, action).await?;
+    report(outcome, out.as_deref())
 }
 
 async fn peer_action(client: &mut Client, command: PeerCommand) -> Result<AdminAction> {
@@ -300,7 +300,7 @@ fn sign(key: &Path, message: &str) -> Result<String> {
     Ok(signature.as_str().to_owned())
 }
 
-fn report(action: &AdminAction, outcome: v1::AdminOutcome, out: Option<&Path>) -> Result<()> {
+fn report(outcome: v1::AdminOutcome, out: Option<&Path>) -> Result<()> {
     use v1::admin_outcome::Outcome;
 
     match outcome.outcome.context("the agent sent an empty outcome")? {
@@ -330,16 +330,10 @@ fn report(action: &AdminAction, outcome: v1::AdminOutcome, out: Option<&Path>) -
             }
         }
         Outcome::PeerServicesSet(set) => println!("set the services of {}", set.name),
-        Outcome::SettingsChanged(_) => {
+        Outcome::SettingsChanged(changed) => {
             println!("changed; every device needs its new profile");
-            match action {
-                AdminAction::SetCdn { cdn: Some(_) } => {
-                    println!("on the hub, as root: {CDN_ON_STEP}");
-                }
-                AdminAction::SetCdn { cdn: None } => {
-                    println!("on the hub, as root: {CDN_OFF_STEP}");
-                }
-                _ => {}
+            if let Some(step) = changed.root_step {
+                println!("on the hub, as root: {step}");
             }
         }
     }

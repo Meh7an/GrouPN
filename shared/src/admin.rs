@@ -51,12 +51,26 @@ pub enum AdminAction {
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum AdminOutcome {
     Unlocked,
-    PeerAdded { peer: Peer },
-    PeerRevoked { name: PeerName },
-    PeerReaddressed { lease: AddressLease },
-    BundleExported { profile: Box<ClientProfile> },
-    PeerServicesSet { name: PeerName },
-    SettingsChanged,
+    PeerAdded {
+        peer: Peer,
+    },
+    PeerRevoked {
+        name: PeerName,
+    },
+    PeerReaddressed {
+        lease: AddressLease,
+    },
+    BundleExported {
+        profile: Box<ClientProfile>,
+    },
+    PeerServicesSet {
+        name: PeerName,
+    },
+    SettingsChanged {
+        /// The root step the hub needs next, from [`cdn_root_step`](crate::api::cdn_root_step).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        root_step: Option<String>,
+    },
 }
 
 /// The kind of SSH key that signs admin actions, by its SSH algorithm name.

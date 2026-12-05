@@ -378,6 +378,57 @@
   <data name="AdminBundleSaved" xml:space="preserve"><value>Saved the bundle for {0}</value><comment>{0}: the peer's name</comment></data>
   <data name="AdminBundleExists" xml:space="preserve"><value>A file with that name is there already. Pick another folder; bundles never replace a file.</value></data>
   <data name="AdminBundleFailed" xml:space="preserve"><value>Couldn't save the bundle. Check the folder, then try again.</value></data>
+  <data name="AdminHubServices" xml:space="preserve"><value>Services</value></data>
+  <data name="AdminHubServicesDetail" xml:space="preserve"><value>Edit any peer's services</value></data>
+  <data name="AdminHubSettings" xml:space="preserve"><value>Server settings</value></data>
+  <data name="AdminHubSettingsDetail" xml:space="preserve"><value>REALITY SNI, CDN fallback</value></data>
+  <data name="AdminServicesTitle" xml:space="preserve"><value>Admin · Services</value></data>
+  <data name="AdminPeerServicesTitle" xml:space="preserve"><value>Admin · Services of {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminServicesIntro" xml:space="preserve"><value>Pick a peer to change the services it announces. Your key signs each change, and it is written to the audit log.</value></data>
+  <data name="AdminServicesNodeNote" xml:space="preserve"><value>If {1} runs {0}, its app announces its own services again and replaces changes made here within a minute. Change them on {1} instead.</value><comment>{0}: product; {1}: the peer's name</comment></data>
+  <data name="AdminSettingsTitle" xml:space="preserve"><value>Admin · Server settings</value></data>
+  <data name="AdminSettingsIntro" xml:space="preserve"><value>These settings change how every device reaches the server. Your key signs each change, and it is written to the audit log.</value></data>
+  <data name="AdminSniLabel" xml:space="preserve"><value>REALITY SNI</value></data>
+  <data name="AdminSniHint" xml:space="preserve"><value>The real website that REALITY connections look like.</value></data>
+  <data name="AdminChangeSni" xml:space="preserve"><value>Change SNI…</value></data>
+  <data name="AdminSniTitle" xml:space="preserve"><value>Change the REALITY SNI</value></data>
+  <data name="AdminSniNow" xml:space="preserve"><value>Now {0}.</value><comment>{0}: the current SNI</comment></data>
+  <data name="AdminSniPlaceholder" xml:space="preserve"><value>www.example.org</value></data>
+  <data name="AdminSniImpactCdn" xml:space="preserve"><value>Every node and phone gets the new site. Nodes connected over REALITY lose the server until they read it over the CDN fallback or import a new bundle; phones need new profiles.</value></data>
+  <data name="AdminSniImpactNoCdn" xml:space="preserve"><value>Every node and phone gets the new site. The CDN fallback is off, so every node connected over REALITY loses the server until it imports a new bundle, and phones need new profiles.</value></data>
+  <data name="AdminSniButton" xml:space="preserve"><value>Change SNI</value></data>
+  <data name="AdminSniSame" xml:space="preserve"><value>The server uses this SNI already.</value></data>
+  <data name="AdminDomainInvalid" xml:space="preserve"><value>Enter a domain name such as www.example.org.</value></data>
+  <data name="AdminSniChanged" xml:space="preserve"><value>Changed the SNI to {0}</value><comment>{0}: the new SNI</comment></data>
+  <data name="AdminCdnLabel" xml:space="preserve"><value>CDN fallback</value></data>
+  <data name="AdminCdnOff" xml:space="preserve"><value>Off</value></data>
+  <data name="AdminCdnPort" xml:space="preserve"><value>Port {0}</value><comment>{0}: the origin port</comment></data>
+  <data name="AdminCdnEdge" xml:space="preserve"><value>edge {0}</value><comment>{0}: an address or name</comment></data>
+  <data name="AdminCdnTurnOn" xml:space="preserve"><value>Turn on…</value></data>
+  <data name="AdminCdnChange" xml:space="preserve"><value>Change…</value></data>
+  <data name="AdminCdnTurnOff" xml:space="preserve"><value>Turn off…</value></data>
+  <data name="AdminCdnOnTitle" xml:space="preserve"><value>Turn on the CDN fallback</value></data>
+  <data name="AdminCdnChangeTitle" xml:space="preserve"><value>Change the CDN fallback</value></data>
+  <data name="AdminCdnOnButton" xml:space="preserve"><value>Turn on</value></data>
+  <data name="AdminCdnDomainLabel" xml:space="preserve"><value>Domain</value></data>
+  <data name="AdminCdnDomainPlaceholder" xml:space="preserve"><value>cdn.example.com</value></data>
+  <data name="AdminCdnDomainHint" xml:space="preserve"><value>The server's name, proxied by Cloudflare.</value></data>
+  <data name="AdminCdnPortLabel" xml:space="preserve"><value>Origin port</value></data>
+  <data name="AdminCdnPortLocked" xml:space="preserve"><value>To move it to another port, turn it off first.</value></data>
+  <data name="AdminCdnEdgeLabel" xml:space="preserve"><value>Edge (optional)</value></data>
+  <data name="AdminCdnEdgeHint" xml:space="preserve"><value>A Cloudflare address or name for devices to dial instead of the domain.</value></data>
+  <data name="AdminEdgeInvalid" xml:space="preserve"><value>Enter an IPv4 address or a domain name.</value></data>
+  <data name="AdminCdnImpact" xml:space="preserve"><value>Devices use the new settings once they read them from the server. Turning it on leaves a root step on the server, which refuses other changes until it runs.</value></data>
+  <data name="AdminCdnOffTitle" xml:space="preserve"><value>Turn off the CDN fallback?</value></data>
+  <data name="AdminCdnOffBody" xml:space="preserve"><value>Devices on the CDN fallback move to REALITY. If REALITY is blocked where they are, they lose the server.</value></data>
+  <data name="AdminCdnOffButton" xml:space="preserve"><value>Turn off CDN fallback</value></data>
+  <data name="AdminCdnTurnedOn" xml:space="preserve"><value>Turned on the CDN fallback at {0}</value><comment>{0}: the domain</comment></data>
+  <data name="AdminCdnChanged" xml:space="preserve"><value>Changed the CDN fallback to {0}</value><comment>{0}: the domain</comment></data>
+  <data name="AdminCdnTurnedOff" xml:space="preserve"><value>Turned off the CDN fallback</value></data>
+  <data name="AdminRootStepTitle" xml:space="preserve"><value>One step left on the server</value></data>
+  <data name="AdminRootStepBody" xml:space="preserve"><value>Run this on the server as root to finish the change.</value></data>
+  <data name="AdminCopyCommand" xml:space="preserve"><value>Copy command</value></data>
+  <data name="AdminSettingsFailedTitle" xml:space="preserve"><value>Couldn't read the server settings</value></data>
   <data name="AuditEmpty" xml:space="preserve"><value>No admin changes yet.</value></data>
   <data name="AuditNote" xml:space="preserve"><value>Times use this device's time zone.</value></data>
   <data name="AuditToday" xml:space="preserve"><value>Today {0}</value><comment>{0}: a time</comment></data>

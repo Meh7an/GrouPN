@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Change the REALITY SNI, from Admin, Server settings: what it does first, then the name. -->
+<ContentDialog
+    x:Class="GrouPN.Views.SniDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:GrouPN.ViewModels"
+    Title="{x:Bind vm:Strings.AdminSniTitle}"
+    CloseButtonText="{x:Bind vm:Strings.Cancel}"
+    Closing="OnClosing"
+    DefaultButton="Close"
+    IsPrimaryButtonEnabled="{x:Bind Form.CanSave, Mode=OneWay}"
+    PrimaryButtonClick="OnSaveClick"
+    PrimaryButtonText="{x:Bind vm:Strings.AdminSniButton}"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <StackPanel Spacing="12">
+        <TextBlock
+            Style="{StaticResource BodyTextBlockStyle}"
+            Text="{x:Bind Impact}"
+            TextWrapping="WrapWholeWords" />
+        <InfoBar
+            AutomationProperties.LiveSetting="Assertive"
+            IsClosable="False"
+            IsOpen="{x:Bind Form.HasError, Mode=OneWay}"
+            Message="{x:Bind Form.Error, Mode=OneWay}"
+            Severity="Error" />
+        <StackPanel Spacing="4">
+            <TextBox
+                AutomationProperties.HelpText="{x:Bind Form.Now}"
+                FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                Header="{x:Bind vm:Strings.AdminSniLabel}"
+                IsEnabled="{x:Bind Form.CanEdit, Mode=OneWay}"
+                IsSpellCheckEnabled="False"
+                MaxLength="253"
+                PlaceholderText="{x:Bind vm:Strings.AdminSniPlaceholder}"
+                Text="{x:Bind Form.Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Form.Now}" />
+            <TextBlock
+                AutomationProperties.LiveSetting="Assertive"
+                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Form.InputError, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Form.HasInputError, Mode=OneWay}" />
+        </StackPanel>
+        <TextBlock
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{x:Bind vm:Strings.AdminSignsNote}"
+            TextWrapping="WrapWholeWords" />
+        <ProgressRing
+            Width="16"
+            Height="16"
+            HorizontalAlignment="Left"
+            IsActive="{x:Bind Form.IsBusy, Mode=OneWay}"
+            Visibility="{x:Bind Form.IsBusy, Mode=OneWay}" />
+    </StackPanel>
+</ContentDialog>

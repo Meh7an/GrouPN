@@ -1,7 +1,6 @@
 using GrouPN.ViewModels.Admin;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 
 namespace GrouPN.Views;
 
@@ -64,17 +63,5 @@ public sealed partial class AdminPeerRowView : UserControl
         }
     }
 
-    /// <summary>
-    /// The row sits in a data template, which cannot bind to its page, so the page is found up
-    /// the tree, as service rows find theirs.
-    /// </summary>
-    private IAdminPeersHost? Host()
-    {
-        DependencyObject? node = this;
-        while (node is not null and not IAdminPeersHost)
-        {
-            node = VisualTreeHelper.GetParent(node);
-        }
-        return node as IAdminPeersHost;
-    }
+    private IAdminPeersHost? Host() => Ancestors.Find<IAdminPeersHost>(this);
 }

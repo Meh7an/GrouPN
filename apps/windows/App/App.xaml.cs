@@ -64,6 +64,7 @@ public partial class App : Application
             _gateway,
             SshAgentClient.ForWindowsPipe(),
             new BundleSaver(() => _main!.AppWindow.Id),
+            new WindowsClipboard(),
             TimeProvider.System);
         var shell = new ShellViewModel(
             _gateway,

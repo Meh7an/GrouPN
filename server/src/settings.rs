@@ -6,7 +6,10 @@
 //! [`CDN_ON_STEP`](shared::api::CDN_ON_STEP).
 
 use diesel::{Connection, SqliteConnection};
-use shared::{CdnSettings, DomainName, ServerSettings, ServerState, api::ApiError};
+use shared::{
+    CdnSettings, DomainName, ServerSettings, ServerState,
+    api::{cdn_root_step, check_cdn},
+};
 
 use crate::{
     apply::{apply, write_if_changed},
@@ -30,24 +33,6 @@ pub fn current(conn: &mut SqliteConnection) -> Result<ServerSettings, Error> {
     repo::load_settings(conn)?.ok_or(Error::NotImported)
 }
 
-/// Refuses moving a running CDN fallback to another port: the firewall script would lose the
-/// old port's rules, so it is turned off and on again instead.
-///
-/// # Errors
-/// [`ApiError::Invalid`].
-pub fn check_cdn(current: &ServerSettings, cdn: Option<&CdnSettings>) -> Result<(), ApiError> {
-    match (&current.cdn, cdn) {
-        (Some(old), Some(new)) if old.origin_port != new.origin_port => Err(ApiError::Invalid {
-            message: format!(
-                "turn the CDN fallback off before moving it from port {} to {}",
-                old.origin_port.get(),
-                new.origin_port.get()
-            ),
-        }),
-        _ => Ok(()),
-    }
-}
-
 /// Changes the site REALITY borrows and applies it. Every client's profile changes with it.
 ///
 /// # Errors
@@ -66,7 +51,8 @@ pub fn set_reality_sni(
 
 /// Sets up, changes or removes the CDN fallback, with a new key and certificate when its
 /// domain changes (the path is kept, as gen.py does), and applies it. Turning it off leaves
-/// the CDN files and keys on the hub, as gen.py does.
+/// the CDN files and keys on the hub, as gen.py does. Returns the root step the hub needs
+/// next, from [`cdn_root_step`].
 ///
 /// # Errors
 /// As [`check_cdn`] (as [`Error::Refused`]) and [`current`]; [`Error::Render`] if a
@@ -75,9 +61,10 @@ pub fn set_cdn(
     conn: &mut SqliteConnection,
     host: &impl Host,
     cdn: Option<CdnSettings>,
-) -> Result<(), Error> {
+) -> Result<Option<&'static str>, Error> {
     let mut settings = current(conn)?;
-    check_cdn(&settings, cdn.as_ref())?;
+    check_cdn(settings.cdn.as_ref(), cdn.as_ref())?;
+    let root_step = cdn_root_step(settings.cdn.is_some(), cdn.is_some());
     settings.cdn = cdn;
     conn.transaction(|conn| {
         let keys = repo::load_server_keys(conn)?.ok_or(Error::NotImported)?;
@@ -88,7 +75,7 @@ pub fn set_cdn(
     })?;
     write_cdn_files(conn, host)?;
     apply(conn, host, &[])?;
-    Ok(())
+    Ok(root_step)
 }
 
 /// Writes the rendered CDN files under `/etc/stealth-lan` that differ, before sing-box
@@ -106,7 +93,10 @@ fn write_cdn_files(conn: &mut SqliteConnection, host: &impl Host) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
-    use shared::CdnPort;
+    use shared::{
+        CdnPort,
+        api::{ApiError, CDN_OFF_STEP, CDN_ON_STEP},
+    };
 
     use super::*;
     use crate::{
@@ -143,7 +133,8 @@ mod tests {
     #[test]
     fn test_set_cdn_on_writes_its_files_but_not_the_unit() {
         let (mut db, host) = imported("base");
-        set_cdn(&mut db.conn, &host, Some(cdn("cdn.example.net", 8443))).unwrap();
+        let step = set_cdn(&mut db.conn, &host, Some(cdn("cdn.example.net", 8443))).unwrap();
+        assert_eq!(step, Some(CDN_ON_STEP));
         for path in [
             "/etc/stealth-lan/cdn.key",
             "/etc/stealth-lan/cdn.crt",
@@ -179,7 +170,8 @@ mod tests {
             .unwrap()
             .origin_port
             .get();
-        set_cdn(&mut db.conn, &host, Some(cdn("cdn2.example.net", port))).unwrap();
+        let step = set_cdn(&mut db.conn, &host, Some(cdn("cdn2.example.net", port))).unwrap();
+        assert_eq!(step, None);
         let after = repo::load_server_keys(&mut db.conn)
             .unwrap()
             .unwrap()
@@ -205,7 +197,8 @@ mod tests {
     #[test]
     fn test_set_cdn_off_keeps_the_files_and_the_keys() {
         let (mut db, host) = imported("cdn-no-edge-no-apps");
-        set_cdn(&mut db.conn, &host, None).unwrap();
+        let step = set_cdn(&mut db.conn, &host, None).unwrap();
+        assert_eq!(step, Some(CDN_OFF_STEP));
         assert!(current(&mut db.conn).unwrap().cdn.is_none());
         assert!(
             repo::load_server_keys(&mut db.conn)

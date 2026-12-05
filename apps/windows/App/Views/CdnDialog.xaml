@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Turn on or change the CDN fallback, from Admin, Server settings: what it does first, then the
+  domain, the origin port (fixed while it runs) and an optional edge.
+-->
+<ContentDialog
+    x:Class="GrouPN.Views.CdnDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:GrouPN.ViewModels"
+    Title="{x:Bind Form.Title}"
+    CloseButtonText="{x:Bind vm:Strings.Cancel}"
+    Closing="OnClosing"
+    DefaultButton="Close"
+    IsPrimaryButtonEnabled="{x:Bind Form.CanSave, Mode=OneWay}"
+    PrimaryButtonClick="OnSaveClick"
+    PrimaryButtonText="{x:Bind Form.SaveLabel}"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <StackPanel Spacing="12">
+        <TextBlock
+            Style="{StaticResource BodyTextBlockStyle}"
+            Text="{x:Bind vm:Strings.AdminCdnImpact}"
+            TextWrapping="WrapWholeWords" />
+        <InfoBar
+            AutomationProperties.LiveSetting="Assertive"
+            IsClosable="False"
+            IsOpen="{x:Bind Form.HasError, Mode=OneWay}"
+            Message="{x:Bind Form.Error, Mode=OneWay}"
+            Severity="Error" />
+
+        <StackPanel Spacing="4">
+            <TextBox
+                AutomationProperties.HelpText="{x:Bind vm:Strings.AdminCdnDomainHint}"
+                FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                Header="{x:Bind vm:Strings.AdminCdnDomainLabel}"
+                IsEnabled="{x:Bind Form.CanEdit, Mode=OneWay}"
+                IsSpellCheckEnabled="False"
+                MaxLength="253"
+                PlaceholderText="{x:Bind vm:Strings.AdminCdnDomainPlaceholder}"
+                Text="{x:Bind Form.Domain, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind vm:Strings.AdminCdnDomainHint}"
+                TextWrapping="WrapWholeWords" />
+            <TextBlock
+                AutomationProperties.LiveSetting="Assertive"
+                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Form.DomainError, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Form.HasDomainError, Mode=OneWay}" />
+        </StackPanel>
+
+        <StackPanel Spacing="4">
+            <ComboBox
+                Header="{x:Bind vm:Strings.AdminCdnPortLabel}"
+                IsEnabled="{x:Bind Form.CanPickPort, Mode=OneWay}"
+                ItemsSource="{x:Bind Form.PortNames}"
+                SelectedIndex="{x:Bind Form.PortIndex, Mode=TwoWay}" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind vm:Strings.AdminCdnPortLocked}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Form.IsPortLocked}" />
+        </StackPanel>
+
+        <StackPanel Spacing="4">
+            <TextBox
+                AutomationProperties.HelpText="{x:Bind vm:Strings.AdminCdnEdgeHint}"
+                FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                Header="{x:Bind vm:Strings.AdminCdnEdgeLabel}"
+                IsEnabled="{x:Bind Form.CanEdit, Mode=OneWay}"
+                IsSpellCheckEnabled="False"
+                MaxLength="253"
+                Text="{x:Bind Form.Edge, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind vm:Strings.AdminCdnEdgeHint}"
+                TextWrapping="WrapWholeWords" />
+            <TextBlock
+                AutomationProperties.LiveSetting="Assertive"
+                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Form.EdgeError, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Form.HasEdgeError, Mode=OneWay}" />
+        </StackPanel>
+
+        <TextBlock
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{x:Bind vm:Strings.AdminSignsNote}"
+            TextWrapping="WrapWholeWords" />
+        <ProgressRing
+            Width="16"
+            Height="16"
+            HorizontalAlignment="Left"
+            IsActive="{x:Bind Form.IsBusy, Mode=OneWay}"
+            Visibility="{x:Bind Form.IsBusy, Mode=OneWay}" />
+    </StackPanel>
+</ContentDialog>

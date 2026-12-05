@@ -341,6 +341,11 @@ impl AgentService {
         Ok(self.companion.audit_log(limit).await?.into())
     }
 
+    async fn server_settings_now(&self) -> Result<v1::ServerSettings, Fault> {
+        self.check_overlay()?;
+        Ok(self.companion.admin_settings().await?.into())
+    }
+
     async fn list_peers_now(&self) -> Result<v1::PeerList, Fault> {
         self.check_overlay()?;
         let peers = self.companion.peers().await?;
@@ -917,5 +922,18 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::GetAuditLogResponse>, Status> {
         let result = self.audit_log_now(request.into_inner()).await;
         reply!(GetAuditLogResponse, get_audit_log_response, Log, result)
+    }
+
+    async fn get_server_settings(
+        &self,
+        _request: Request<v1::GetServerSettingsRequest>,
+    ) -> Result<Response<v1::GetServerSettingsResponse>, Status> {
+        let result = self.server_settings_now().await;
+        reply!(
+            GetServerSettingsResponse,
+            get_server_settings_response,
+            Settings,
+            result
+        )
     }
 }

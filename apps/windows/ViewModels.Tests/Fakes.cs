@@ -96,6 +96,12 @@ internal sealed class FakeGateway : IAgentGateway
     public Func<GetAuditLogResponse> AuditReply { get; set; } =
         () => new GetAuditLogResponse { Log = new AuditLog() };
 
+    /// <summary>Answers GetServerSettings; by default the SNI with the CDN fallback off.</summary>
+    public Func<GetServerSettingsResponse> SettingsReply { get; set; } =
+        () => new GetServerSettingsResponse { Settings = Admins.Settings(cdn: null) };
+
+    public int SettingsReads { get; private set; }
+
     /// <summary>Every challenge asked for, in order.</summary>
     public List<AdminAction> Challenges { get; } = [];
 
@@ -246,6 +252,13 @@ internal sealed class FakeGateway : IAgentGateway
         uint limit,
         CancellationToken cancellationToken) =>
         Task.FromResult(AuditReply());
+
+    public Task<GetServerSettingsResponse> GetServerSettingsAsync(
+        CancellationToken cancellationToken)
+    {
+        SettingsReads++;
+        return Task.FromResult(SettingsReply());
+    }
 }
 
 /// <summary>An SSH agent in memory with fixed keys and a signature of zeros.</summary>
@@ -320,6 +333,29 @@ internal sealed class MovableTime : TimeProvider
     public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
 }
 
+/// <summary>Builds the Admin page on fakes, and unlocks it as a user would.</summary>
+internal sealed class AdminFixture(
+    FakeGateway gateway,
+    FakeSshAgent agent,
+    FakeSaver saver,
+    FakeClipboard clipboard,
+    TimeProvider clock)
+{
+    public AdminViewModel NewAdmin() => new(gateway, agent, saver, clipboard, clock);
+
+    /// <summary>Connected in Full, the page open, unlocked with the first key: the hub.</summary>
+    public async Task<AdminViewModel> UnlockedAdmin()
+    {
+        var admin = NewAdmin();
+        admin.Apply(Statuses.Connected());
+        admin.Open();
+        await Wait.Until(() => admin.SelectedKey is not null);
+        await admin.UnlockCommand.ExecuteAsync(null);
+        await Wait.Until(() => admin.Section == AdminSection.Hub);
+        return admin;
+    }
+}
+
 /// <summary>Admin challenges and outcomes as the agent relays them.</summary>
 internal static class Admins
 {
@@ -375,8 +411,26 @@ internal static class Admins
                     },
                 },
             },
+            AdminAction.ActionOneofCase.SetPeerServices => new AdminOutcome
+            {
+                PeerServicesSet = new AdminOutcome.Types.PeerServicesSet
+                {
+                    Name = action.SetPeerServices.Name,
+                },
+            },
+            AdminAction.ActionOneofCase.SetRealitySni or AdminAction.ActionOneofCase.SetCdn =>
+                new AdminOutcome { SettingsChanged = new AdminOutcome.Types.SettingsChanged() },
             _ => new AdminOutcome { Unlocked = new AdminOutcome.Types.Unlocked() },
         };
+
+    public const string OnStep = "sudo groupn-server install-cdn-unit";
+
+    /// <summary>The design's SNI, with the CDN fallback as given.</summary>
+    public static ServerSettings Settings(CdnSettings? cdn) =>
+        new() { RealitySni = "www.example.com", Cdn = cdn };
+
+    public static CdnSettings Cdn(string domain = "cdn.example.com", uint port = 2053) =>
+        new() { Domain = domain, OriginPort = port, Edge = "198.51.100.7" };
 
     public static Error Refused(ApiError reason) => new() { Server = reason };
 

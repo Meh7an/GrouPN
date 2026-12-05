@@ -88,6 +88,12 @@ public interface IAgentGateway
     /// device's own Unlock.
     /// </summary>
     Task<GetAuditLogResponse> GetAuditLogAsync(uint limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads the server's REALITY SNI and CDN fallback. The server answers only within 15
+    /// minutes of this device's own Unlock.
+    /// </summary>
+    Task<GetServerSettingsResponse> GetServerSettingsAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>A call that failed below the contract.</summary>

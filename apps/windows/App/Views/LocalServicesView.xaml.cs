@@ -34,7 +34,10 @@ public sealed partial class LocalServicesView : UserControl, ILocalServicesHost
             return;
         }
         var editor = local.CreateEditor(row);
-        var dialog = new LocalServiceDialog(local, editor, row) { XamlRoot = XamlRoot };
+        var dialog = new LocalServiceDialog(editor, edited => local.SaveEditorAsync(edited, row))
+        {
+            XamlRoot = XamlRoot,
+        };
         await dialog.ShowAsync();
     }
 

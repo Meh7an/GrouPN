@@ -3,19 +3,17 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace GrouPN.Views;
 
-/// <summary>Stays open after a refused save, so nothing typed is lost.</summary>
+/// <summary>
+/// Stays open after a refused save, so nothing typed is lost. This device's services page and
+/// admin's peer services each pass their own save.
+/// </summary>
 public sealed partial class LocalServiceDialog : ContentDialog
 {
-    private readonly LocalServicesViewModel _local;
-    private readonly LocalServiceRow? _row;
+    private readonly Func<LocalServiceEditor, Task<bool>> _save;
 
-    public LocalServiceDialog(
-        LocalServicesViewModel local,
-        LocalServiceEditor editor,
-        LocalServiceRow? row)
+    public LocalServiceDialog(LocalServiceEditor editor, Func<LocalServiceEditor, Task<bool>> save)
     {
-        _local = local;
-        _row = row;
+        _save = save;
         Editor = editor;
         InitializeComponent();
     }
@@ -25,7 +23,7 @@ public sealed partial class LocalServiceDialog : ContentDialog
     private async void OnSaveClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
         var deferral = args.GetDeferral();
-        args.Cancel = !await _local.SaveEditorAsync(Editor, _row);
+        args.Cancel = !await _save(Editor);
         deferral.Complete();
     }
 

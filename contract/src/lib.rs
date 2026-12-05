@@ -28,7 +28,8 @@ pub use types::{BundleSummary, RuleImport, SkipReason, SkippedLine};
 /// Revision 4 adds `AgentError.PortInUse` (M3.1).
 /// Revision 5 adds `BundleExported.files`, for a phone's several profiles, and
 /// `GetAuditLogRequest.limit` (M3.3).
-pub const CONTRACT_REVISION: u32 = 5;
+/// Revision 6 adds `GetServerSettings` and `SettingsChanged.root_step` (M5.4b).
+pub const CONTRACT_REVISION: u32 = 6;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

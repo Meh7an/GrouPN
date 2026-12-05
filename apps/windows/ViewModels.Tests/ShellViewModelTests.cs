@@ -32,6 +32,7 @@ public sealed class ShellViewModelTests
             _gateway,
             new FakeSshAgent(),
             new FakeSaver(),
+            new FakeClipboard(),
             new FixedTime());
         var shell = new ShellViewModel(_gateway, status, firstRun, lan, admin, _delay.Wait);
         return (shell, shell.RunAsync(_stop.Token));

@@ -1,11 +1,12 @@
 using GrouPN.ViewModels;
 using GrouPN.ViewModels.Admin;
+using GrouPN.ViewModels.Local;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace GrouPN.Views;
 
-/// <summary>The page that shows admin peer rows and opens their dialogs.</summary>
+/// <summary>The page that shows admin's peer and service rows and opens their dialogs.</summary>
 public interface IAdminPeersHost
 {
     AdminViewModel? Admin { get; }
@@ -13,6 +14,9 @@ public interface IAdminPeersHost
     Task MoveAsync(AdminPeerRow row);
 
     Task RevokeAsync(AdminPeerRow row);
+
+    /// <summary>Opens the edit dialog for an open peer's service; null opens Add.</summary>
+    Task EditServiceAsync(AdminServiceRow? row);
 }
 
 public sealed partial class AdminView : UserControl, IAdminPeersHost
@@ -47,6 +51,13 @@ public sealed partial class AdminView : UserControl, IAdminPeersHost
         section is AdminSection.Peers or AdminSection.Bundles
             ? Visibility.Visible
             : Visibility.Collapsed;
+
+    public static Visibility ShowsServices(AdminSection section) =>
+        section is AdminSection.Services or AdminSection.PeerServices
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public static string FullNote => LocalServicesViewModel.FullNote;
 
     public async Task MoveAsync(AdminPeerRow row)
     {
@@ -85,6 +96,22 @@ public sealed partial class AdminView : UserControl, IAdminPeersHost
         }
     }
 
+    public async Task EditServiceAsync(AdminServiceRow? row)
+    {
+        if (Admin?.Services is not { CanChange: true } services)
+        {
+            return;
+        }
+        var editor = services.CreateEditor(row);
+        var dialog = new LocalServiceDialog(
+            editor,
+            edited => services.SaveEditorAsync(edited, row))
+        {
+            XamlRoot = XamlRoot,
+        };
+        await dialog.ShowAsync();
+    }
+
     private static TextBlock Paragraph(string text) =>
         new()
         {
@@ -109,6 +136,60 @@ public sealed partial class AdminView : UserControl, IAdminPeersHost
 
     private void OnOpenAudit(object sender, RoutedEventArgs args) =>
         Admin?.OpenSectionCommand.Execute(AdminSection.AuditLog);
+
+    private void OnOpenServices(object sender, RoutedEventArgs args) =>
+        Admin?.OpenSectionCommand.Execute(AdminSection.Services);
+
+    private void OnOpenSettings(object sender, RoutedEventArgs args) =>
+        Admin?.OpenSectionCommand.Execute(AdminSection.Settings);
+
+    private async void OnAddService(object sender, RoutedEventArgs args) =>
+        await EditServiceAsync(null);
+
+    private async void OnChangeSni(object sender, RoutedEventArgs args)
+    {
+        if (Admin?.Settings is not { CanChange: true } settings)
+        {
+            return;
+        }
+        var dialog = new SniDialog(settings, settings.NewSniForm()) { XamlRoot = XamlRoot };
+        await dialog.ShowAsync();
+    }
+
+    private async void OnSetCdn(object sender, RoutedEventArgs args)
+    {
+        if (Admin?.Settings is not { CanChange: true } settings)
+        {
+            return;
+        }
+        var dialog = new CdnDialog(settings, settings.NewCdnForm()) { XamlRoot = XamlRoot };
+        await dialog.ShowAsync();
+    }
+
+    private async void OnTurnOffCdn(object sender, RoutedEventArgs args)
+    {
+        if (Admin?.Settings is not { CanChange: true } settings)
+        {
+            return;
+        }
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(Paragraph(Strings.AdminCdnOffBody));
+        body.Children.Add(Paragraph(Strings.AdminSignsNote));
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+            Title = Strings.AdminCdnOffTitle,
+            Content = body,
+            PrimaryButtonText = Strings.AdminCdnOffButton,
+            CloseButtonText = Strings.Cancel,
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await settings.TurnOffCdnAsync();
+        }
+    }
 
     private async void OnAdd(object sender, RoutedEventArgs args)
     {

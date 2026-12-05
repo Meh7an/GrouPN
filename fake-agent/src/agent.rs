@@ -2,7 +2,8 @@
 //!
 //! Connect, Disconnect, SetProfile, SetExit, PreviewBundle and ImportBundle work as the M1.2
 //! contract describes them; the shell milestones need those. The admin calls play the server's
-//! part (the `admin` module, M3.3) and change the sample LAN (M5.4). ListPeers and
+//! part (the `admin` module, M3.3) and change the sample LAN (M5.4) or the server settings
+//! GetServerSettings reads (M5.4b). ListPeers and
 //! ListServices answer from that LAN (the `lan` module, M5.2), which also holds the free
 //! addresses, this device's address changes and its announced services (M5.3). The rule calls
 //! answer UNIMPLEMENTED until M5.5.
@@ -997,7 +998,11 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::CreateAdminChallengeRequest>,
     ) -> Result<Response<v1::CreateAdminChallengeResponse>, Status> {
         let request = AdminChallengeRequest::try_from(request.into_inner())?;
-        let checked = self.world().lan.check_admin(&request.action);
+        let checked = self
+            .world()
+            .lan
+            .check_admin(&request.action)
+            .and_then(|()| self.admin().check(&request.action));
         let result = checked.map(|()| self.admin().challenge(request.action).into());
         self.log("CreateAdminChallenge", &result);
         Ok(Response::new(reply!(
@@ -1041,6 +1046,20 @@ impl v1::agent_server::Agent for FakeAgent {
             GetAuditLogResponse,
             get_audit_log_response,
             Log,
+            result
+        )))
+    }
+
+    async fn get_server_settings(
+        &self,
+        _request: Request<v1::GetServerSettingsRequest>,
+    ) -> Result<Response<v1::GetServerSettingsResponse>, Status> {
+        let result: Result<_, ApiError> = Ok(self.admin().settings().into());
+        self.log("GetServerSettings", &result);
+        Ok(Response::new(reply!(
+            GetServerSettingsResponse,
+            get_server_settings_response,
+            Settings,
             result
         )))
     }

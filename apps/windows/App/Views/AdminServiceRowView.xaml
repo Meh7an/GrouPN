@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  One service of the peer open on Admin, Services: its name and "TCP 445", and a menu with Edit
+  and Remove, also on right-click. Each signs the peer's whole list.
+-->
+<UserControl
+    x:Class="GrouPN.Views.AdminServiceRowView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:GrouPN.ViewModels">
+
+    <Grid
+        MinHeight="56"
+        Padding="0,6"
+        AutomationProperties.Name="{x:Bind Row.AccessibleName, Mode=OneWay}"
+        Style="{StaticResource GrouPNRowStyle}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Grid.ContextFlyout>
+            <MenuFlyout>
+                <MenuFlyoutItem Click="OnEdit" Text="{x:Bind vm:Strings.EditService}" />
+                <MenuFlyoutItem Click="OnRemove" Text="{x:Bind vm:Strings.RemoveService}" />
+            </MenuFlyout>
+        </Grid.ContextFlyout>
+
+        <StackPanel VerticalAlignment="Center">
+            <TextBlock
+                Style="{StaticResource BodyStrongTextBlockStyle}"
+                Text="{x:Bind Row.Name, Mode=OneWay}"
+                TextWrapping="WrapWholeWords" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Row.Endpoint, Mode=OneWay}" />
+        </StackPanel>
+        <Button
+            Grid.Column="1"
+            Width="32"
+            Height="32"
+            Padding="0"
+            VerticalAlignment="Center"
+            AutomationProperties.Name="{x:Bind Row.OptionsName, Mode=OneWay}"
+            Background="Transparent"
+            BorderThickness="0"
+            ToolTipService.ToolTip="{x:Bind Row.OptionsName, Mode=OneWay}">
+            <FontIcon FontSize="16" Glyph="&#xE712;" />
+            <Button.Flyout>
+                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                    <MenuFlyoutItem Click="OnEdit" Text="{x:Bind vm:Strings.EditService}" />
+                    <MenuFlyoutItem Click="OnRemove" Text="{x:Bind vm:Strings.RemoveService}" />
+                </MenuFlyout>
+            </Button.Flyout>
+        </Button>
+    </Grid>
+</UserControl>

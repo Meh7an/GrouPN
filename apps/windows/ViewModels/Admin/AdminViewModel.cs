@@ -19,6 +19,12 @@ public enum AdminSection
     Peers,
     Bundles,
     AuditLog,
+    /// <summary>Every peer with its services.</summary>
+    Services,
+    /// <summary>One peer's services, to edit.</summary>
+    PeerServices,
+    /// <summary>The REALITY SNI and the CDN fallback.</summary>
+    Settings,
 }
 
 /// <summary>A key on the unlock page.</summary>
@@ -39,9 +45,9 @@ public sealed record AdminKeyRow(SshKey Key)
 
 /// <summary>
 /// The Admin page (More, then Admin; design/screens/ScreenAdmin.dc.html): unlock with a key
-/// from the SSH agent, then Peers, Bundles and the audit log. Admin works only while the VPN
-/// is up in LAN or Full, since the server answers only over the overlay; leaving that state
-/// locks it.
+/// from the SSH agent, then Peers, Bundles, Services, Server settings and the audit log. Admin
+/// works only while the VPN is up in LAN or Full, since the server answers only over the
+/// overlay; leaving that state locks it.
 /// </summary>
 public sealed partial class AdminViewModel : ObservableObject
 {
@@ -52,10 +58,13 @@ public sealed partial class AdminViewModel : ObservableObject
         IAgentGateway gateway,
         ISshAgent agent,
         IBundleSaver saver,
+        IClipboard clipboard,
         TimeProvider clock)
     {
         Session = new AdminSession(gateway, agent, clock);
         Peers = new AdminPeersViewModel(gateway, Session, saver);
+        Services = new AdminServicesViewModel(gateway, Session);
+        Settings = new AdminSettingsViewModel(Session, clipboard);
         Audit = new AuditLogViewModel(Session, clock);
         Session.PropertyChanged += (_, args) =>
         {
@@ -70,6 +79,10 @@ public sealed partial class AdminViewModel : ObservableObject
 
     public AdminPeersViewModel Peers { get; }
 
+    public AdminServicesViewModel Services { get; }
+
+    public AdminSettingsViewModel Settings { get; }
+
     public AuditLogViewModel Audit { get; }
 
     [ObservableProperty]
@@ -82,13 +95,18 @@ public sealed partial class AdminViewModel : ObservableObject
         AdminSection.Peers => Strings.AdminPeersTitle,
         AdminSection.Bundles => Strings.AdminBundlesTitle,
         AdminSection.AuditLog => Strings.AdminAuditTitle,
+        AdminSection.Services or AdminSection.PeerServices => Services.Title,
+        AdminSection.Settings => Strings.AdminSettingsTitle,
         AdminSection.Hub => Strings.AdminTitle,
         _ => Strings.AdminUnlockTitle,
     };
 
-    /// <summary>Back leads from an admin area to the hub; from the hub, off the page.</summary>
-    public bool CanGoBack => Section is AdminSection.Peers or AdminSection.Bundles
-        or AdminSection.AuditLog;
+    /// <summary>
+    /// Back leads from a peer's services to the list, from an admin area to the hub, and from
+    /// the hub off the page.
+    /// </summary>
+    public bool CanGoBack => Section is not (AdminSection.Unavailable or AdminSection.Unlock
+        or AdminSection.Hub);
 
     [ObservableProperty]
     public partial string UnavailableBody { get; private set; } = "";
@@ -187,6 +205,12 @@ public sealed partial class AdminViewModel : ObservableObject
             case AdminSection.AuditLog:
                 Audit.LoadCommand.Execute(null);
                 break;
+            case AdminSection.Services or AdminSection.PeerServices:
+                Services.LoadCommand.Execute(null);
+                break;
+            case AdminSection.Settings:
+                Settings.LoadCommand.Execute(null);
+                break;
         }
     }
 
@@ -200,7 +224,18 @@ public sealed partial class AdminViewModel : ObservableObject
         {
             return false;
         }
-        Section = Session.CheckExpiry() ? AdminSection.Hub : AdminSection.Unlock;
+        if (!Session.CheckExpiry())
+        {
+            Section = AdminSection.Unlock;
+        }
+        else if (Section == AdminSection.PeerServices && Services.Close())
+        {
+            Section = AdminSection.Services;
+        }
+        else
+        {
+            Section = AdminSection.Hub;
+        }
         return true;
     }
 
@@ -211,15 +246,37 @@ public sealed partial class AdminViewModel : ObservableObject
         {
             return;
         }
+        if (section == AdminSection.Services)
+        {
+            Services.Close();
+        }
         Section = section;
-        if (section is AdminSection.Peers or AdminSection.Bundles)
+        switch (section)
         {
-            Peers.LoadCommand.Execute(null);
+            case AdminSection.Peers or AdminSection.Bundles:
+                Peers.LoadCommand.Execute(null);
+                break;
+            case AdminSection.AuditLog:
+                Audit.LoadCommand.Execute(null);
+                break;
+            case AdminSection.Services:
+                Services.LoadCommand.Execute(null);
+                break;
+            case AdminSection.Settings:
+                Settings.LoadCommand.Execute(null);
+                break;
         }
-        else if (section == AdminSection.AuditLog)
+    }
+
+    /// <summary>Opens one peer's services from the Services list.</summary>
+    public void OpenPeerServices(AdminServicesPeerRow row)
+    {
+        if (!Session.CheckExpiry())
         {
-            Audit.LoadCommand.Execute(null);
+            return;
         }
+        Services.Open(row);
+        Section = AdminSection.PeerServices;
     }
 
     [RelayCommand]

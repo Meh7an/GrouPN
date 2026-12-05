@@ -278,3 +278,39 @@ async fn test_admin_revoke_asks_first_and_needs_a_key() {
         .unwrap();
     assert!(stderr(&keyless).contains("--key"), "{}", stderr(&keyless));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_admin_cdn_prints_the_root_step_only_when_it_turns_on_or_off() {
+    let Some((fake, keys)) = admin_fake() else {
+        return;
+    };
+    let key = key_arg(&keys, "admin");
+    let cdn = |args: &[&str]| {
+        let mut all = vec!["admin", "--key", &key, "--yes", "cdn"];
+        all.extend_from_slice(args);
+        fake.groupn(&all)
+    };
+    let on = cdn(&["set", "cdn.example.com", "--port", "2053"]);
+    assert!(on.status.success(), "{}", stderr(&on));
+    assert!(stdout(&on).contains("enable --now"), "{}", stdout(&on));
+
+    let changed = cdn(&["set", "cdn2.example.com", "--port", "2053"]);
+    assert!(changed.status.success(), "{}", stderr(&changed));
+    assert!(
+        !stdout(&changed).contains("as root"),
+        "{}",
+        stdout(&changed)
+    );
+
+    let moved = cdn(&["set", "cdn2.example.com", "--port", "8443"]);
+    assert!(!moved.status.success());
+    assert!(
+        stderr(&moved).contains("turn the CDN fallback off"),
+        "{}",
+        stderr(&moved)
+    );
+
+    let off = cdn(&["off"]);
+    assert!(off.status.success(), "{}", stderr(&off));
+    assert!(stdout(&off).contains("disable --now"), "{}", stdout(&off));
+}

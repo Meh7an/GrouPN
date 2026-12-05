@@ -12,9 +12,9 @@ use crate::{
     encoding::{self, serde_via_text},
     error::{EncodedKind, ValidationError},
     method::SERVER_OVERLAY_ADDRESS,
-    net::HostNumber,
+    net::{DomainName, HostNumber},
     peer::{PeerName, PeerStatus},
-    profile::{CdnEndpoint, ServerEndpoint},
+    profile::{CdnEndpoint, CdnSettings, ServerEndpoint},
     service::{ServiceEntry, ServiceSpec},
     time::Timestamp,
 };
@@ -50,6 +50,9 @@ pub mod paths {
     /// `GET`, with an optional `limit` query: [`AuditLog`](super::AuditLog), for a caller that
     /// unlocked admin recently.
     pub const AUDIT_LOG: &str = "/v1/admin/audit";
+    /// `GET`: [`AdminSettings`](super::AdminSettings), for a caller that unlocked admin
+    /// recently.
+    pub const ADMIN_SETTINGS: &str = "/v1/admin/settings";
 }
 
 /// Every peer, with presence.
@@ -151,6 +154,13 @@ pub struct AuditLog {
     pub entries: Vec<AuditEntry>,
 }
 
+/// The server settings an admin changes, as they are now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminSettings {
+    pub reality_sni: DomainName,
+    pub cdn: Option<CdnSettings>,
+}
+
 /// The root step on the hub once the CDN fallback is on: the companion's hardened unit cannot
 /// write `/etc/systemd/system`, and it never touches the firewall (Mehran, 2026-12-04). Until
 /// it runs, the unit is missing, so the companion refuses further changes to the hub.
@@ -160,6 +170,35 @@ pub const CDN_ON_STEP: &str = "sudo groupn-server install-cdn-unit && sudo syste
 /// The root step on the hub once the CDN fallback is off. The firewall script keeps the old
 /// port, so its `down` removes the right rules.
 pub const CDN_OFF_STEP: &str = "sudo systemctl disable --now cdn-firewall.service";
+
+/// Refuses moving a running CDN fallback to another port: the firewall script would lose the
+/// old port's rules, so it is turned off and on again instead.
+///
+/// # Errors
+/// [`ApiError::Invalid`], as the companion answers it.
+pub fn check_cdn(current: Option<&CdnSettings>, cdn: Option<&CdnSettings>) -> Result<(), ApiError> {
+    match (current, cdn) {
+        (Some(old), Some(new)) if old.origin_port != new.origin_port => Err(ApiError::Invalid {
+            message: format!(
+                "turn the CDN fallback off before moving it from port {} to {}",
+                old.origin_port.get(),
+                new.origin_port.get()
+            ),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// The root step a CDN change leaves for the hub: [`CDN_ON_STEP`] when it turns the fallback
+/// on, [`CDN_OFF_STEP`] when it turns it off. A change while it stays on needs none, since the
+/// unit never changes and its port cannot move while on.
+pub fn cdn_root_step(was_on: bool, is_on: bool) -> Option<&'static str> {
+    match (was_on, is_on) {
+        (false, true) => Some(CDN_ON_STEP),
+        (true, false) => Some(CDN_OFF_STEP),
+        _ => None,
+    }
+}
 
 /// The query of [`paths::AUDIT_LOG`]: at most `limit` entries, or the server's default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,6 +342,40 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<ErrorBody>(&json).unwrap(), body);
         assert_eq!(error.to_string(), "host 22 is used by desk-01");
+    }
+
+    #[test]
+    fn test_check_cdn_refuses_only_a_port_move_while_on() {
+        let cdn = |port| CdnSettings {
+            domain: "cdn.example.com".parse().unwrap(),
+            origin_port: crate::CdnPort::new(port).unwrap(),
+            edge: None,
+        };
+        assert!(matches!(
+            check_cdn(Some(&cdn(2053)), Some(&cdn(8443))),
+            Err(ApiError::Invalid { .. })
+        ));
+        assert!(check_cdn(Some(&cdn(2053)), Some(&cdn(2053))).is_ok());
+        assert!(check_cdn(None, Some(&cdn(8443))).is_ok());
+        assert!(check_cdn(Some(&cdn(2053)), None).is_ok());
+    }
+
+    #[test]
+    fn test_cdn_root_step_only_when_the_fallback_turns_on_or_off() {
+        assert_eq!(cdn_root_step(false, true), Some(CDN_ON_STEP));
+        assert_eq!(cdn_root_step(true, false), Some(CDN_OFF_STEP));
+        assert_eq!(cdn_root_step(true, true), None);
+        assert_eq!(cdn_root_step(false, false), None);
+    }
+
+    #[test]
+    fn test_settings_changed_reads_an_answer_without_a_root_step() {
+        let outcome: crate::AdminOutcome =
+            serde_json::from_str(r#"{"outcome":"settings_changed"}"#).unwrap();
+        assert_eq!(
+            outcome,
+            crate::AdminOutcome::SettingsChanged { root_step: None }
+        );
     }
 
     #[test]
