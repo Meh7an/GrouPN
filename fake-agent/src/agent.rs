@@ -2,9 +2,10 @@
 //!
 //! Connect, Disconnect, SetProfile, SetExit, PreviewBundle and ImportBundle work as the M1.2
 //! contract describes them; the shell milestones need those. The admin calls play the server's
-//! part (the `admin` module, M3.3). ListPeers and ListServices answer from a sample LAN (the
-//! `lan` module, M5.2), which also holds the free addresses, this device's address changes
-//! and its announced services (M5.3). The rule calls answer UNIMPLEMENTED until M5.5.
+//! part (the `admin` module, M3.3) and change the sample LAN (M5.4). ListPeers and
+//! ListServices answer from that LAN (the `lan` module, M5.2), which also holds the free
+//! addresses, this device's address changes and its announced services (M5.3). The rule calls
+//! answer UNIMPLEMENTED until M5.5.
 
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -13,8 +14,8 @@ use std::{
 
 use contract::{AgentError, BundleSummary, CONTRACT_REVISION, v1};
 use shared::{
-    AddressLease, AgentStatus, ConnectionState, Exit, HostNumber, LocalService, Peer, PeerName,
-    Profile, RouteState, Routes, RuleCounts, Selection, ServiceSpec, Timestamp,
+    AddressLease, AdminAction, AgentStatus, ConnectionState, Exit, HostNumber, LocalService, Peer,
+    PeerName, Profile, RouteState, Routes, RuleCounts, Selection, ServiceSpec, Timestamp,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
         ServiceList, SignedAdminAction, check_services,
@@ -30,7 +31,7 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     Scenario,
-    admin::Admin,
+    admin::{self, Admin},
     console, lan,
     lan::{Lan, NotOnLan, Probe},
 };
@@ -996,8 +997,8 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::CreateAdminChallengeRequest>,
     ) -> Result<Response<v1::CreateAdminChallengeResponse>, Status> {
         let request = AdminChallengeRequest::try_from(request.into_inner())?;
-        let challenge = self.admin().challenge(request.action);
-        let result: Result<_, ApiError> = Ok(challenge.into());
+        let checked = self.world().lan.check_admin(&request.action);
+        let result = checked.map(|()| self.admin().challenge(request.action).into());
         self.log("CreateAdminChallenge", &result);
         Ok(Response::new(reply!(
             CreateAdminChallengeResponse,
@@ -1012,7 +1013,15 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::RunAdminActionRequest>,
     ) -> Result<Response<v1::RunAdminActionResponse>, Status> {
         let signed = SignedAdminAction::try_from(request.into_inner())?;
-        let result = self.admin().run(&signed);
+        let result = self.admin().run(&signed, |action| {
+            let mut world = self.world();
+            let kind = match action {
+                AdminAction::ExportBundle { name } => Some(world.lan.peer(name)?.kind()),
+                _ => None,
+            };
+            world.lan.apply_admin(action)?;
+            Ok(admin::outcome_of(action, kind))
+        });
         self.log("RunAdminAction", &result);
         Ok(Response::new(reply!(
             RunAdminActionResponse,

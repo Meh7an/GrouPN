@@ -154,6 +154,33 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
         return Invoke(options => _client.ImportBundleAsync(request, options), cancellationToken);
     }
 
+    public Task<CreateAdminChallengeResponse> CreateAdminChallengeAsync(
+        AdminAction action,
+        CancellationToken cancellationToken)
+    {
+        var request = new CreateAdminChallengeRequest { Action = action };
+        return Invoke(
+            options => _client.CreateAdminChallengeAsync(request, options),
+            cancellationToken);
+    }
+
+    public Task<RunAdminActionResponse> RunAdminActionAsync(
+        string nonce,
+        string signature,
+        CancellationToken cancellationToken)
+    {
+        var request = new RunAdminActionRequest { Nonce = nonce, Signature = signature };
+        return Invoke(options => _client.RunAdminActionAsync(request, options), cancellationToken);
+    }
+
+    public Task<GetAuditLogResponse> GetAuditLogAsync(
+        uint limit,
+        CancellationToken cancellationToken)
+    {
+        var request = new GetAuditLogRequest { Limit = limit };
+        return Invoke(options => _client.GetAuditLogAsync(request, options), cancellationToken);
+    }
+
     private static async ValueTask<Stream> OpenPipeAsync(
         string pipeName,
         CancellationToken cancellationToken)

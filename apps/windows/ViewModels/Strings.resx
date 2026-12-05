@@ -303,4 +303,119 @@
   <data name="ServicePortInvalid" xml:space="preserve"><value>Enter a port from 1 to 65535.</value></data>
   <data name="ServiceDuplicate" xml:space="preserve"><value>{0} is already on this list.</value><comment>{0}: protocol and port, such as TCP 445</comment></data>
   <data name="ServicesFull" xml:space="preserve"><value>A device can announce at most {0} services.</value><comment>{0}: the limit</comment></data>
+  <data name="ErrorNameTaken" xml:space="preserve"><value>{0} is already a peer. Pick another name.</value><comment>{0}: the peer's name</comment></data>
+  <data name="ErrorPeerNotFound" xml:space="preserve"><value>{0} is no longer on the server's peers list.</value><comment>{0}: the peer's name</comment></data>
+  <data name="ErrorKeyNotAdmin" xml:space="preserve"><value>The server didn't accept this key. Choose a key on the admin list, or ask an admin to add yours.</value></data>
+  <data name="ErrorSignatureInvalid" xml:space="preserve"><value>The server couldn't verify the signature. Try again, or choose another key.</value></data>
+  <data name="ErrorChallengeSpent" xml:space="preserve"><value>The signing request ran out before the server got the signature. Try again.</value></data>
+  <data name="AdminTitle" xml:space="preserve"><value>Admin</value></data>
+  <data name="AdminUnlockTitle" xml:space="preserve"><value>Unlock admin</value></data>
+  <data name="AdminPeersTitle" xml:space="preserve"><value>Admin · Peers</value></data>
+  <data name="AdminBundlesTitle" xml:space="preserve"><value>Admin · Bundles</value></data>
+  <data name="AdminAuditTitle" xml:space="preserve"><value>Admin · Audit log</value></data>
+  <data name="AdminUnlockIntro" xml:space="preserve"><value>Admin changes need a signature from an SSH key on the server's admin list. {0} asks your SSH agent to sign; the key never leaves this device.</value><comment>product</comment></data>
+  <data name="AdminKeyLabel" xml:space="preserve"><value>Key</value></data>
+  <data name="AdminKeyTitle" xml:space="preserve"><value>{0} · {1}</value><comment>{0}: the key's comment or kind; {1}: ed25519 or sk-ed25519</comment></data>
+  <data name="AdminSecurityKey" xml:space="preserve"><value>Security key</value></data>
+  <data name="AdminSshKey" xml:space="preserve"><value>SSH key</value></data>
+  <data name="AdminKindEd25519" xml:space="preserve"><value>ed25519</value></data>
+  <data name="AdminKindSk" xml:space="preserve"><value>sk-ed25519</value></data>
+  <data name="AdminKeyTouch" xml:space="preserve"><value>{0} · Touch the key when it blinks</value><comment>{0}: the key's fingerprint</comment></data>
+  <data name="AdminTouchKey" xml:space="preserve"><value>Touch the key when it blinks.</value></data>
+  <data name="AdminUnlockButton" xml:space="preserve"><value>Unlock with this key</value></data>
+  <data name="AdminNoKeys" xml:space="preserve"><value>No keys found? Start your SSH agent, or add a key to it, then come back.</value></data>
+  <data name="AdminNoAgent" xml:space="preserve"><value>No SSH agent answered. Start the OpenSSH Authentication Agent service, add your key with ssh-add, then come back.</value></data>
+  <data name="AdminLookAgain" xml:space="preserve"><value>Look again</value></data>
+  <data name="AdminNeedsConnection" xml:space="preserve"><value>Admin needs the VPN connected in LAN or Full, since the server answers only through the VPN.</value></data>
+  <data name="AdminNeedsLan" xml:space="preserve"><value>Admin needs the LAN, which the Internet profile turns off. Switch to LAN or Full.</value></data>
+  <data name="AdminUnavailableTitle" xml:space="preserve"><value>Admin isn't available now</value></data>
+  <data name="AdminUnlockedAs" xml:space="preserve"><value>Unlocked as {0}. Each change asks your key to sign.</value><comment>{0}: the key's comment or fingerprint</comment></data>
+  <data name="AdminLock" xml:space="preserve"><value>Lock</value></data>
+  <data name="AdminLocked" xml:space="preserve"><value>Admin is locked. Unlock it again to make changes.</value></data>
+  <data name="AdminLockedExpired" xml:space="preserve"><value>Admin locked after 15 minutes. Unlock it again to go on.</value></data>
+  <data name="AdminLockedDisconnected" xml:space="preserve"><value>Admin locked when the VPN left LAN or Full. Unlock it again to go on.</value></data>
+  <data name="AdminNotSigned" xml:space="preserve"><value>Your SSH agent didn't sign the change, so nothing changed. Check that the key is still in the agent, then try again.</value></data>
+  <data name="AdminHubPeers" xml:space="preserve"><value>Peers</value></data>
+  <data name="AdminHubPeersDetail" xml:space="preserve"><value>Add, re-address or revoke · {0}</value><comment>{0}: the peer count, such as 6 peers</comment></data>
+  <data name="AdminHubBundles" xml:space="preserve"><value>Bundles</value></data>
+  <data name="AdminHubBundlesDetail" xml:space="preserve"><value>Download a node bundle or a phone profile</value></data>
+  <data name="AdminHubAudit" xml:space="preserve"><value>Audit log</value></data>
+  <data name="AdminHubAuditDetail" xml:space="preserve"><value>Every admin change, who signed it, and the result</value></data>
+  <data name="AdminPeerCount" xml:space="preserve"><value>{0} peers</value><comment>{0}: a number</comment></data>
+  <data name="AdminPeerRowName" xml:space="preserve"><value>{0}, {1}, {2}</value><comment>name, kind, address and subnets</comment></data>
+  <data name="AdminAddPeer" xml:space="preserve"><value>Add peer…</value></data>
+  <data name="AdminAddPeerTitle" xml:space="preserve"><value>Add a peer</value></data>
+  <data name="AdminPeerNameLabel" xml:space="preserve"><value>Name</value></data>
+  <data name="AdminPeerNamePlaceholder" xml:space="preserve"><value>desk-02</value></data>
+  <data name="AdminPeerNameHint" xml:space="preserve"><value>Lowercase letters, digits and hyphens.</value></data>
+  <data name="AdminPeerKindLabel" xml:space="preserve"><value>Kind</value></data>
+  <data name="AdminPeerKindNodeHint" xml:space="preserve"><value>Node: a computer running {0}</value><comment>product</comment></data>
+  <data name="AdminPeerKindPhoneHint" xml:space="preserve"><value>Phone: the sing-box app</value></data>
+  <data name="AdminAddressLabel" xml:space="preserve"><value>Address</value></data>
+  <data name="AdminSubnetsLabel" xml:space="preserve"><value>Subnets it routes (optional)</value></data>
+  <data name="AdminSubnetsPlaceholder" xml:space="preserve"><value>192.168.50.0/24</value></data>
+  <data name="AdminAddPeerNote" xml:space="preserve"><value>Your key signs this change, and it is written to the audit log. Save the new peer's bundle next and send it to the device.</value></data>
+  <data name="AdminNameInvalid" xml:space="preserve"><value>Use lowercase letters, digits and inner hyphens, at most 63.</value></data>
+  <data name="AdminSubnetInvalid" xml:space="preserve"><value>{0} isn't a network such as 192.168.50.0/24.</value><comment>{0}: what was typed</comment></data>
+  <data name="AdminSubnetInOverlay" xml:space="preserve"><value>{0} overlaps the VPN's own addresses.</value><comment>{0}: the subnet</comment></data>
+  <data name="AdminSubnetTwice" xml:space="preserve"><value>{0} is listed twice.</value><comment>{0}: the subnet</comment></data>
+  <data name="AdminAddedSaveBundle" xml:space="preserve"><value>Added {0}. Save its bundle and send it to the device.</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminSaveBundle" xml:space="preserve"><value>Save bundle…</value></data>
+  <data name="AdminMove" xml:space="preserve"><value>Move to another address…</value></data>
+  <data name="AdminMoveTitle" xml:space="preserve"><value>Move {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminMoveIntro" xml:space="preserve"><value>{0} is at {1} now. It needs a new bundle after the move.</value><comment>{0}: the peer's name; {1}: its address</comment></data>
+  <data name="AdminMoveButton" xml:space="preserve"><value>Move</value></data>
+  <data name="AdminMoveSameAddress" xml:space="preserve"><value>The peer is at this address already.</value></data>
+  <data name="AdminMoved" xml:space="preserve"><value>Moved {0} to {1}</value><comment>{0}: the peer's name; {1}: the new address</comment></data>
+  <data name="AdminRevoke" xml:space="preserve"><value>Revoke…</value></data>
+  <data name="AdminRevokeTitle" xml:space="preserve"><value>Revoke {0}?</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminRevokeBody" xml:space="preserve"><value>{0} loses access now. Its keys can't be restored; it would need a new bundle.</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminSignsNote" xml:space="preserve"><value>Your key signs this change when you confirm, and it is written to the audit log.</value></data>
+  <data name="AdminRevokeButton" xml:space="preserve"><value>Revoke {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminRevoked" xml:space="preserve"><value>Revoked {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminPeerOptions" xml:space="preserve"><value>More options for {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminBundlesIntro" xml:space="preserve"><value>A node gets one .groupn bundle; a phone gets a sing-box profile for each profile and exit route. They hold the device's keys, so send them only to that device.</value></data>
+  <data name="AdminBundleSaved" xml:space="preserve"><value>Saved the bundle for {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminBundleExists" xml:space="preserve"><value>A file with that name is there already. Pick another folder; bundles never replace a file.</value></data>
+  <data name="AdminBundleFailed" xml:space="preserve"><value>Couldn't save the bundle. Check the folder, then try again.</value></data>
+  <data name="AuditEmpty" xml:space="preserve"><value>No admin changes yet.</value></data>
+  <data name="AuditNote" xml:space="preserve"><value>Times use this device's time zone.</value></data>
+  <data name="AuditToday" xml:space="preserve"><value>Today {0}</value><comment>{0}: a time</comment></data>
+  <data name="AuditYesterday" xml:space="preserve"><value>Yesterday {0}</value><comment>{0}: a time</comment></data>
+  <data name="AuditTimeUnknown" xml:space="preserve"><value>Time unknown</value></data>
+  <data name="AuditSignedBy" xml:space="preserve"><value>signed by {0}</value><comment>{0}: the key's comment or fingerprint</comment></data>
+  <data name="AuditOutcomeDone" xml:space="preserve"><value>done</value></data>
+  <data name="AuditOutcomeRefused" xml:space="preserve"><value>refused</value></data>
+  <data name="AuditRefused" xml:space="preserve"><value>{0} refused</value><comment>{0}: the action, such as Revoke laptop-02</comment></data>
+  <data name="AuditUnlocked" xml:space="preserve"><value>Unlocked admin</value></data>
+  <data name="AuditUnlock" xml:space="preserve"><value>Unlock</value></data>
+  <data name="AuditAdded" xml:space="preserve"><value>Added {0} at {1}</value><comment>{0}: the peer's name; {1}: its address</comment></data>
+  <data name="AuditAdd" xml:space="preserve"><value>Add {0} at {1}</value><comment>{0}: the peer's name; {1}: its address</comment></data>
+  <data name="AuditRevoked" xml:space="preserve"><value>Revoked {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AuditRevoke" xml:space="preserve"><value>Revoke {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AuditMoved" xml:space="preserve"><value>Moved {0} to {1}</value><comment>{0}: the peer's name; {1}: the new address</comment></data>
+  <data name="AuditMove" xml:space="preserve"><value>Move {0} to {1}</value><comment>{0}: the peer's name; {1}: the new address</comment></data>
+  <data name="AuditExported" xml:space="preserve"><value>Exported the bundle for {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AuditExport" xml:space="preserve"><value>Export the bundle for {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AuditServicesChanged" xml:space="preserve"><value>Changed the services of {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AuditServicesChange" xml:space="preserve"><value>Change the services of {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AuditSniChanged" xml:space="preserve"><value>Changed the REALITY SNI to {0}</value><comment>{0}: a domain</comment></data>
+  <data name="AuditSniChange" xml:space="preserve"><value>Change the REALITY SNI to {0}</value><comment>{0}: a domain</comment></data>
+  <data name="AuditCdnChanged" xml:space="preserve"><value>Set up the CDN fallback</value></data>
+  <data name="AuditCdnChange" xml:space="preserve"><value>Set up the CDN fallback</value></data>
+  <data name="AuditCdnRemoved" xml:space="preserve"><value>Removed the CDN fallback</value></data>
+  <data name="AuditCdnRemove" xml:space="preserve"><value>Remove the CDN fallback</value></data>
+  <data name="AuditUnknownAction" xml:space="preserve"><value>An admin change this app doesn't know</value></data>
+  <data name="AuditReasonKeyNotAdmin" xml:space="preserve"><value>key not on the admin list</value></data>
+  <data name="AuditReasonSignature" xml:space="preserve"><value>signature not valid</value></data>
+  <data name="AuditReasonExpired" xml:space="preserve"><value>signed too late</value></data>
+  <data name="AuditReasonUsed" xml:space="preserve"><value>request already used</value></data>
+  <data name="AuditReasonUnknownChallenge" xml:space="preserve"><value>request unknown</value></data>
+  <data name="AuditReasonNameTaken" xml:space="preserve"><value>name taken</value></data>
+  <data name="AuditReasonAddressTaken" xml:space="preserve"><value>address taken</value></data>
+  <data name="AuditReasonPeerNotFound" xml:space="preserve"><value>peer not found</value></data>
+  <data name="AuditReasonPoolFull" xml:space="preserve"><value>no free address</value></data>
+  <data name="AuditReasonInvalid" xml:space="preserve"><value>not valid</value></data>
+  <data name="AuditReasonServerFailure" xml:space="preserve"><value>server failure</value></data>
+  <data name="AuditReasonOther" xml:space="preserve"><value>refused by the server</value></data>
 </root>

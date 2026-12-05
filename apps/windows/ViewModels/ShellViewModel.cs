@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GrouPN.Agent.V1;
+using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Agent;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Local;
@@ -33,6 +34,8 @@ public enum ShellPage
     PeerDetail,
     /// <summary>This device's services, opened from the Services view, with Back.</summary>
     LocalServices,
+    /// <summary>More, then Admin: unlock and the admin areas, with Back.</summary>
+    Admin,
 }
 
 /// <summary>
@@ -53,6 +56,7 @@ public sealed partial class ShellViewModel : ObservableObject
         StatusViewModel status,
         FirstRunViewModel firstRun,
         LanViewModel lan,
+        AdminViewModel admin,
         Delay delay)
     {
         _gateway = gateway;
@@ -60,6 +64,7 @@ public sealed partial class ShellViewModel : ObservableObject
         Status = status;
         FirstRun = firstRun;
         Lan = lan;
+        Admin = admin;
         Local = new LocalServicesViewModel(gateway);
         FirstRun.Imported += (_, _) =>
         {
@@ -78,10 +83,13 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public LocalServicesViewModel Local { get; }
 
+    public AdminViewModel Admin { get; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSwitcherVisible), nameof(IsBackVisible), nameof(Heading))]
     [NotifyPropertyChangedFor(nameof(IsServicesViewShown))]
     [NotifyCanExecuteChangedFor(nameof(ShowImportCommand), nameof(ShowLocalServicesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ShowAdminCommand))]
     public partial ShellPage Page { get; private set; }
 
     /// <summary>The view the switcher shows while <see cref="Page"/> is the main page.</summary>
@@ -101,14 +109,23 @@ public sealed partial class ShellViewModel : ObservableObject
     public bool IsSwitcherVisible => Page == ShellPage.Main;
 
     public bool IsBackVisible =>
-        Page is ShellPage.Import or ShellPage.PeerDetail or ShellPage.LocalServices;
+        Page is ShellPage.Import or ShellPage.PeerDetail or ShellPage.LocalServices
+            or ShellPage.Admin;
 
-    partial void OnPageChanged(ShellPage value)
+    partial void OnPageChanged(ShellPage oldValue, ShellPage newValue)
     {
         UpdateLanActive();
-        if (value == ShellPage.LocalServices)
+        if (newValue == ShellPage.LocalServices)
         {
             Local.LoadCommand.Execute(null);
+        }
+        if (newValue == ShellPage.Admin)
+        {
+            Admin.Open();
+        }
+        else if (oldValue == ShellPage.Admin)
+        {
+            Admin.Close();
         }
     }
 
@@ -170,6 +187,7 @@ public sealed partial class ShellViewModel : ObservableObject
             Page = ShellPage.Unreachable;
             Status.SetUnreachable();
             Lan.SetUnreachable();
+            Admin.SetUnreachable();
             await WaitToRetryAsync(cancellationToken);
         }
     }
@@ -192,9 +210,22 @@ public sealed partial class ShellViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanShowLocalServices))]
     private void ShowLocalServices() => Page = ShellPage.LocalServices;
 
+    private bool CanShowAdmin() => Page == ShellPage.Main;
+
+    /// <summary>Opens admin mode from More.</summary>
+    [RelayCommand(CanExecute = nameof(CanShowAdmin))]
+    private void ShowAdmin() => Page = ShellPage.Admin;
+
+    /// <summary>
+    /// Back: an admin area goes to the admin hub first, any other page to the views.
+    /// </summary>
     [RelayCommand]
     private void Back()
     {
+        if (Page == ShellPage.Admin && Admin.Back())
+        {
+            return;
+        }
         if (IsBackVisible)
         {
             Page = ShellPage.Main;
@@ -205,6 +236,7 @@ public sealed partial class ShellViewModel : ObservableObject
     {
         Status.Apply(status);
         Lan.Apply(status);
+        Admin.Apply(status);
         if (status.Selection is null)
         {
             if (Page != ShellPage.FirstRun)

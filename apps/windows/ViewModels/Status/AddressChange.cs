@@ -14,10 +14,7 @@ namespace GrouPN.ViewModels.Status;
 public sealed partial class AddressChange : ObservableObject
 {
     /// <summary>How many free numbers the field suggests at once.</summary>
-    public const int MaxSuggestions = 8;
-
-    private const uint MinHost = 2;
-    private const uint MaxHost = 254;
+    public const int MaxSuggestions = HostNumbers.MaxSuggestions;
 
     private readonly IAgentGateway _gateway;
     private readonly uint _current;
@@ -164,16 +161,13 @@ public sealed partial class AddressChange : ObservableObject
 
     private void Validate(string text)
     {
-        var trimmed = text.Trim();
-        if (trimmed.Length == 0)
+        if (text.Trim().Length == 0)
         {
             Host = null;
             FieldError = null;
             return;
         }
-        if (!trimmed.All(char.IsAsciiDigit)
-            || !uint.TryParse(trimmed, CultureInfo.InvariantCulture, out var host)
-            || host is < MinHost or > MaxHost)
+        if (!HostNumbers.TryParse(text, out var host))
         {
             Host = null;
             FieldError = Strings.AddressNotANumber;
@@ -183,12 +177,5 @@ public sealed partial class AddressChange : ObservableObject
         FieldError = host == _current ? Names.Format(Strings.AddressIsCurrent, Current) : null;
     }
 
-    private List<string> Suggest(string text)
-    {
-        var typed = text.Trim();
-        return [.. _free
-            .Select(host => host.ToString(CultureInfo.InvariantCulture))
-            .Where(host => host.StartsWith(typed, StringComparison.Ordinal) && host != typed)
-            .Take(MaxSuggestions)];
-    }
+    private List<string> Suggest(string text) => HostNumbers.Suggest(_free, text);
 }

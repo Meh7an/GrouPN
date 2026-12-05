@@ -31,3 +31,26 @@ public interface IBundlePicker
     /// <summary>Returns the file, or null when the user cancelled.</summary>
     Task<PickedFile?> PickAsync();
 }
+
+/// <summary>How saving an exported bundle ended.</summary>
+public enum SaveResult
+{
+    Saved,
+    Cancelled,
+    /// <summary>A profile file is in the folder already; nothing was written.</summary>
+    Exists,
+    Failed,
+}
+
+/// <summary>
+/// Saves a peer's exported bundle where the user picks: one file through a save dialog, which
+/// asks before replacing a file, or a phone's several profiles into a folder.
+/// </summary>
+public interface IBundleSaver
+{
+    /// <summary>
+    /// Writes each file under its own name with any folder part dropped. In a folder, nothing is
+    /// written when any file would replace one.
+    /// </summary>
+    Task<SaveResult> SaveAsync(IReadOnlyList<GrouPN.Agent.V1.ExportedFile> files);
+}

@@ -68,6 +68,26 @@ public interface IAgentGateway
         Profile startProfile,
         bool connect,
         CancellationToken cancellationToken);
+
+    /// <summary>Asks the server for a single-use challenge bound to one admin action.</summary>
+    Task<CreateAdminChallengeResponse> CreateAdminChallengeAsync(
+        AdminAction action,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sends the armored SSH signature over a challenge's message; the server then runs the
+    /// challenge's action.
+    /// </summary>
+    Task<RunAdminActionResponse> RunAdminActionAsync(
+        string nonce,
+        string signature,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads the audit log, newest first. The server answers only within 15 minutes of this
+    /// device's own Unlock.
+    /// </summary>
+    Task<GetAuditLogResponse> GetAuditLogAsync(uint limit, CancellationToken cancellationToken);
 }
 
 /// <summary>A call that failed below the contract.</summary>

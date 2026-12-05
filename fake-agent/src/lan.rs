@@ -4,9 +4,9 @@
 use std::{fmt, num::NonZeroU16};
 
 use shared::{
-    DeviceKind, HostNumber, LocalService, Peer, PeerName, PeerStatus, Presence, Protocol,
-    Reachability, ServiceEntry, ServiceSpec, Timestamp,
-    api::{PeerList, ServiceList},
+    AdminAction, DeviceKind, HostNumber, LocalService, Peer, PeerName, PeerStatus, Presence,
+    Protocol, Reachability, ServiceEntry, ServiceSpec, Timestamp,
+    api::{ApiError, PeerList, ServiceList},
 };
 
 /// How long ago the hub last checked a service, for the states that carry a time.
@@ -222,6 +222,99 @@ impl Lan {
             }));
     }
 
+    /// Returns the peer named `name`.
+    ///
+    /// # Errors
+    /// [`ApiError::PeerNotFound`] for a name the LAN does not hold.
+    pub fn peer(&self, name: &PeerName) -> Result<&Peer, ApiError> {
+        self.peers
+            .iter()
+            .map(|fake| &fake.peer)
+            .find(|peer| peer.name() == name)
+            .ok_or_else(|| ApiError::PeerNotFound { name: name.clone() })
+    }
+
+    /// Checks an admin action against the LAN, as the server does before it issues a
+    /// challenge and again before it runs one.
+    ///
+    /// # Errors
+    /// [`ApiError::NameTaken`], [`ApiError::AddressTaken`] or [`ApiError::PeerNotFound`].
+    pub fn check_admin(&self, action: &AdminAction) -> Result<(), ApiError> {
+        match action {
+            AdminAction::AddPeer { peer } => {
+                if self.peer(peer.name()).is_ok() {
+                    return Err(ApiError::NameTaken {
+                        name: peer.name().clone(),
+                    });
+                }
+                self.check_free(peer.host(), peer.name())
+            }
+            AdminAction::ReaddressPeer { name, host } => {
+                self.peer(name)?;
+                self.check_free(*host, name)
+            }
+            AdminAction::RevokePeer { name }
+            | AdminAction::ExportBundle { name }
+            | AdminAction::SetPeerServices { name, .. } => self.peer(name).map(|_| ()),
+            AdminAction::Unlock
+            | AdminAction::SetRealitySni { .. }
+            | AdminAction::SetCdn { .. } => Ok(()),
+        }
+    }
+
+    /// Checks an admin action, then changes the LAN as the hub would after it. A new peer is
+    /// offline until its device connects; a revoked peer leaves with its services.
+    ///
+    /// # Errors
+    /// As [`Lan::check_admin`].
+    pub fn apply_admin(&mut self, action: &AdminAction) -> Result<(), ApiError> {
+        self.check_admin(action)?;
+        match action {
+            AdminAction::AddPeer { peer } => self.peers.push(FakePeer {
+                peer: peer.clone(),
+                seen: Seen::Offline { last_seen: None },
+            }),
+            AdminAction::RevokePeer { name } => {
+                self.peers.retain(|fake| fake.peer.name() != name);
+                self.services.retain(|entry| &entry.peer != name);
+            }
+            AdminAction::ReaddressPeer { name, host } => {
+                if let Some(fake) = self.peers.iter_mut().find(|fake| fake.peer.name() == name) {
+                    let peer = &fake.peer;
+                    fake.peer =
+                        Peer::new(name.clone(), peer.kind(), *host, peer.subnets().to_vec())
+                            .map_err(|error| ApiError::Invalid {
+                                message: error.to_string(),
+                            })?;
+                }
+            }
+            AdminAction::SetPeerServices { name, services } => {
+                self.services.retain(|entry| &entry.peer != name);
+                self.services
+                    .extend(services.iter().map(|service| ServiceEntry {
+                        peer: name.clone(),
+                        service: service.clone(),
+                        reachability: Reachability::NotChecked,
+                    }));
+            }
+            AdminAction::Unlock
+            | AdminAction::ExportBundle { .. }
+            | AdminAction::SetRealitySni { .. }
+            | AdminAction::SetCdn { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn check_free(&self, host: HostNumber, name: &PeerName) -> Result<(), ApiError> {
+        match self.used_by(host, name) {
+            Some(by) => Err(ApiError::AddressTaken {
+                host,
+                by: by.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+
     /// Sets what the hub's last probe found for the service `peer` announces on `port`.
     ///
     /// # Errors
@@ -367,6 +460,132 @@ mod tests {
             lan.set_reachability("nas-04", 1, Probe::Checking, NOW)
                 .is_err()
         );
+    }
+
+    fn name(text: &str) -> PeerName {
+        text.parse().unwrap()
+    }
+
+    fn host(number: u8) -> HostNumber {
+        HostNumber::new(number).unwrap()
+    }
+
+    fn new_node(text: &str, number: u8) -> Peer {
+        Peer::new(name(text), DeviceKind::Node, host(number), Vec::new()).unwrap()
+    }
+
+    fn listed(lan: &Lan) -> Vec<(String, u8)> {
+        lan.peers(NOW)
+            .peers
+            .iter()
+            .map(|status| (status.peer.name().to_string(), status.peer.host().get()))
+            .collect()
+    }
+
+    #[test]
+    fn test_admin_add_peer_lists_it_offline() {
+        let mut lan = Lan::sample(NOW);
+        let added = AdminAction::AddPeer {
+            peer: new_node("test-01", 40),
+        };
+        lan.apply_admin(&added).unwrap();
+        let status = lan
+            .peers(NOW)
+            .peers
+            .into_iter()
+            .find(|status| status.peer.name().as_str() == "test-01")
+            .unwrap();
+        assert_eq!(status.peer.host(), host(40));
+        assert_eq!(status.presence, Presence::Offline { last_seen: None });
+    }
+
+    #[test]
+    fn test_admin_add_peer_refuses_a_taken_name_or_address() {
+        let lan = Lan::sample(NOW);
+        let same_name = AdminAction::AddPeer {
+            peer: new_node("desk-01", 40),
+        };
+        assert_eq!(
+            lan.check_admin(&same_name),
+            Err(ApiError::NameTaken {
+                name: name("desk-01")
+            })
+        );
+        let same_host = AdminAction::AddPeer {
+            peer: new_node("test-01", 22),
+        };
+        assert_eq!(
+            lan.check_admin(&same_host),
+            Err(ApiError::AddressTaken {
+                host: host(22),
+                by: name("desk-01"),
+            })
+        );
+    }
+
+    #[test]
+    fn test_admin_revoke_removes_the_peer_and_its_services() {
+        let mut lan = Lan::sample(NOW);
+        let revoked = AdminAction::RevokePeer {
+            name: name("nas-04"),
+        };
+        lan.apply_admin(&revoked).unwrap();
+        assert!(listed(&lan).iter().all(|(peer, _)| peer != "nas-04"));
+        assert!(
+            lan.services()
+                .services
+                .iter()
+                .all(|entry| entry.peer.as_str() != "nas-04")
+        );
+        assert_eq!(
+            lan.apply_admin(&revoked),
+            Err(ApiError::PeerNotFound {
+                name: name("nas-04")
+            })
+        );
+    }
+
+    #[test]
+    fn test_admin_readdress_moves_the_peer_and_keeps_its_subnets() {
+        let mut lan = Lan::sample(NOW);
+        let moved = AdminAction::ReaddressPeer {
+            name: name("nas-04"),
+            host: host(30),
+        };
+        lan.apply_admin(&moved).unwrap();
+        let nas = lan.peer(&name("nas-04")).unwrap();
+        assert_eq!(nas.host(), host(30));
+        assert_eq!(nas.subnets().len(), 1);
+
+        let taken = AdminAction::ReaddressPeer {
+            name: name("nas-04"),
+            host: host(22),
+        };
+        assert_eq!(
+            lan.apply_admin(&taken),
+            Err(ApiError::AddressTaken {
+                host: host(22),
+                by: name("desk-01"),
+            })
+        );
+    }
+
+    #[test]
+    fn test_admin_set_peer_services_replaces_them_unchecked() {
+        let mut lan = Lan::sample(NOW);
+        let set = AdminAction::SetPeerServices {
+            name: name("desk-01"),
+            services: vec![spec("Web", Protocol::Tcp, 80)],
+        };
+        lan.apply_admin(&set).unwrap();
+        let desk: Vec<_> = lan
+            .services()
+            .services
+            .into_iter()
+            .filter(|entry| entry.peer.as_str() == "desk-01")
+            .collect();
+        assert_eq!(desk.len(), 1);
+        assert_eq!(desk[0].reachability, Reachability::NotChecked);
     }
 
     #[test]

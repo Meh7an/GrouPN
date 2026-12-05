@@ -1,0 +1,130 @@
+using GrouPN.ViewModels;
+using GrouPN.ViewModels.Admin;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace GrouPN.Views;
+
+/// <summary>The page that shows admin peer rows and opens their dialogs.</summary>
+public interface IAdminPeersHost
+{
+    AdminViewModel? Admin { get; }
+
+    Task MoveAsync(AdminPeerRow row);
+
+    Task RevokeAsync(AdminPeerRow row);
+}
+
+public sealed partial class AdminView : UserControl, IAdminPeersHost
+{
+    public static readonly DependencyProperty AdminProperty = DependencyProperty.Register(
+        nameof(Admin),
+        typeof(AdminViewModel),
+        typeof(AdminView),
+        new PropertyMetadata(null));
+
+    public AdminView()
+    {
+        InitializeComponent();
+    }
+
+    public AdminViewModel? Admin
+    {
+        get => (AdminViewModel?)GetValue(AdminProperty);
+        set => SetValue(AdminProperty, value);
+    }
+
+    public static string UnlockIntro => ProductInfo.Fill(Strings.AdminUnlockIntro);
+
+    /// <summary>
+    /// Whether the section numbered <paramref name="index"/> shows; x:Bind takes numbers as
+    /// arguments, not enum values.
+    /// </summary>
+    public static Visibility Shows(AdminSection section, int index) =>
+        (int)section == index ? Visibility.Visible : Visibility.Collapsed;
+
+    public static Visibility ShowsPeerList(AdminSection section) =>
+        section is AdminSection.Peers or AdminSection.Bundles
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public async Task MoveAsync(AdminPeerRow row)
+    {
+        if (Admin?.Peers is not { CanChange: true } peers)
+        {
+            return;
+        }
+        var field = peers.NewMoveField(row);
+        var dialog = new MovePeerDialog(peers, row, field) { XamlRoot = XamlRoot };
+        await dialog.ShowAsync();
+    }
+
+    public async Task RevokeAsync(AdminPeerRow row)
+    {
+        if (Admin?.Peers is not { CanChange: true } peers)
+        {
+            return;
+        }
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(Paragraph(row.RevokeBody));
+        body.Children.Add(Paragraph(Strings.AdminSignsNote));
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+            Title = row.RevokeTitle,
+            Content = body,
+            PrimaryButtonText = row.RevokeButton,
+            CloseButtonText = Strings.Cancel,
+            // A destructive change is never the default; Enter cancels.
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await peers.RevokeAsync(row);
+        }
+    }
+
+    private static TextBlock Paragraph(string text) =>
+        new()
+        {
+            Text = text,
+            TextWrapping = TextWrapping.WrapWholeWords,
+            Style = (Style)Application.Current.Resources["BodyTextBlockStyle"],
+        };
+
+    private void OnKeyPicked(object sender, SelectionChangedEventArgs args)
+    {
+        if (Admin is { } admin && sender is ListView list)
+        {
+            admin.SelectedKey = list.SelectedItem as AdminKeyRow;
+        }
+    }
+
+    private void OnOpenPeers(object sender, RoutedEventArgs args) =>
+        Admin?.OpenSectionCommand.Execute(AdminSection.Peers);
+
+    private void OnOpenBundles(object sender, RoutedEventArgs args) =>
+        Admin?.OpenSectionCommand.Execute(AdminSection.Bundles);
+
+    private void OnOpenAudit(object sender, RoutedEventArgs args) =>
+        Admin?.OpenSectionCommand.Execute(AdminSection.AuditLog);
+
+    private async void OnAdd(object sender, RoutedEventArgs args)
+    {
+        if (Admin?.Peers is not { CanChange: true } peers)
+        {
+            return;
+        }
+        var dialog = new AddPeerDialog(peers, peers.NewAddForm()) { XamlRoot = XamlRoot };
+        await dialog.ShowAsync();
+    }
+
+    private void OnSaveAddedBundle(object sender, RoutedEventArgs args)
+    {
+        if (Admin?.Peers is { Added: { } name } peers)
+        {
+            peers.SaveBundleCommand.Execute(name);
+        }
+    }
+}

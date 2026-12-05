@@ -1,4 +1,5 @@
 using System.Globalization;
+using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Status;
 
@@ -27,12 +28,39 @@ public sealed class ShellViewModelTests
             new FixedTime(),
             CultureInfo.InvariantCulture,
             _delay.Wait);
-        var shell = new ShellViewModel(_gateway, status, firstRun, lan, _delay.Wait);
+        var admin = new AdminViewModel(
+            _gateway,
+            new FakeSshAgent(),
+            new FakeSaver(),
+            new FixedTime());
+        var shell = new ShellViewModel(_gateway, status, firstRun, lan, admin, _delay.Wait);
         return (shell, shell.RunAsync(_stop.Token));
     }
 
     [TestCleanup]
     public void Stop() => _stop.Cancel();
+
+    [TestMethod]
+    public async Task Admin_opens_from_more_and_back_leads_through_its_hub()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Connected());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+
+        shell.ShowAdminCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Admin, shell.Page);
+        Assert.IsTrue(shell.IsBackVisible);
+        await Wait.Until(() => shell.Admin.SelectedKey is not null);
+        await shell.Admin.UnlockCommand.ExecuteAsync(null);
+        await Wait.Until(() => shell.Admin.Section == AdminSection.Hub);
+        shell.Admin.OpenSectionCommand.Execute(AdminSection.AuditLog);
+
+        shell.BackCommand.Execute(null);
+        Assert.AreEqual(AdminSection.Hub, shell.Admin.Section);
+        Assert.AreEqual(ShellPage.Admin, shell.Page);
+        shell.BackCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+    }
 
     [TestMethod]
     public async Task Starts_on_the_starting_page_until_the_first_status()

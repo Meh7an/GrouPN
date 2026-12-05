@@ -1,0 +1,305 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using GrouPN.Agent.V1;
+using GrouPN.ViewModels.Agent;
+
+namespace GrouPN.ViewModels.Admin;
+
+/// <summary>A peer on the admin lists, this device included.</summary>
+public sealed record AdminPeerRow(string Name, DeviceKind Kind, string Address, string Subnets)
+{
+    public string KindLabel => Kind == DeviceKind.App ? Strings.KindPhone : Strings.KindNode;
+
+    /// <summary>" · Node", after the name on the row's first line.</summary>
+    public string KindSuffix => $" · {KindLabel}";
+
+    public string OptionsName => Names.Format(Strings.AdminPeerOptions, Name);
+
+    /// <summary>"10.66.0.24 · 192.168.50.0/24", the row's second line.</summary>
+    public string Detail => Subnets.Length == 0 ? Address : $"{Address} · {Subnets}";
+
+    public string RevokeTitle => Names.Format(Strings.AdminRevokeTitle, Name);
+
+    public string RevokeBody => Names.Format(Strings.AdminRevokeBody, Name);
+
+    public string RevokeButton => Names.Format(Strings.AdminRevokeButton, Name);
+
+    public string MoveTitle => Names.Format(Strings.AdminMoveTitle, Name);
+
+    public string MoveIntro => Names.Format(Strings.AdminMoveIntro, Name, Address);
+
+    public string AccessibleName => Names.Format(
+        Strings.AdminPeerRowName,
+        Name,
+        KindLabel,
+        Detail);
+}
+
+/// <summary>
+/// Admin's Peers and Bundles pages (design/screens/ScreenAdmin.dc.html): every peer with add,
+/// move to another address, revoke and save its bundle. Each change is signed and audited, one
+/// at a time, and the list is read again after it.
+/// </summary>
+public sealed partial class AdminPeersViewModel : ObservableObject
+{
+    private const string OverlayPrefix = "10.66.0.";
+
+    private readonly IAgentGateway _gateway;
+    private readonly AdminSession _session;
+    private readonly IBundleSaver _saver;
+
+    public AdminPeersViewModel(IAgentGateway gateway, AdminSession session, IBundleSaver saver)
+    {
+        _gateway = gateway;
+        _session = session;
+        _saver = saver;
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HubDetail))]
+    public partial IReadOnlyList<AdminPeerRow> Rows { get; private set; } = [];
+
+    /// <summary>"Add, re-address or revoke · 6 peers", the admin hub's Peers row.</summary>
+    public string HubDetail => Names.Format(
+        Strings.AdminHubPeersDetail,
+        Names.Format(Strings.AdminPeerCount, Rows.Count));
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChange))]
+    [NotifyCanExecuteChangedFor(nameof(SaveBundleCommand))]
+    public partial bool IsBusy { get; private set; }
+
+    public bool CanChange => !IsBusy;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    public partial string? Error { get; private set; }
+
+    public bool HasError => Error is not null;
+
+    /// <summary>What the last change did, such as "Revoked laptop-02".</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNotice))]
+    public partial string? Notice { get; private set; }
+
+    public bool HasNotice => Notice is not null;
+
+    /// <summary>The peer just added, whose bundle the page offers; null otherwise.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAdded), nameof(AddedNotice))]
+    public partial string? Added { get; private set; }
+
+    public bool HasAdded => Added is not null;
+
+    public string AddedNotice =>
+        Added is null ? "" : Names.Format(Strings.AdminAddedSaveBundle, Added);
+
+    /// <summary>Reads the peers from the server.</summary>
+    [RelayCommand]
+    public async Task LoadAsync()
+    {
+        try
+        {
+            var response = await _gateway.ListPeersAsync(CancellationToken.None);
+            if (response.Error is { } error)
+            {
+                Error = Names.For(error);
+                return;
+            }
+            Rows = [.. response.Peers.Peers
+                .Select(status => status.Peer)
+                .OrderBy(peer => peer.Host?.Number ?? 0)
+                .Select(ToRow)];
+            Error = null;
+        }
+        catch (AgentException)
+        {
+            Error = ProductInfo.Fill(Strings.ErrorUnavailable);
+        }
+    }
+
+    public AddPeerForm NewAddForm() => new(OverlayPrefix);
+
+    public HostField NewMoveField(AdminPeerRow row)
+    {
+        var number = row.Address.StartsWith(OverlayPrefix, StringComparison.Ordinal)
+            ? row.Address[OverlayPrefix.Length..]
+            : row.Address;
+        return new(OverlayPrefix, HostNumbers.TryParse(number, out var host) ? host : null);
+    }
+
+    /// <summary>Fills a host field's suggestions from the server's free numbers.</summary>
+    public async Task<string?> LoadFreeAsync(HostField field, bool fillLowest)
+    {
+        try
+        {
+            var response = await _gateway.ListFreeAddressesAsync(CancellationToken.None);
+            if (response.Error is { } error)
+            {
+                return Names.For(error);
+            }
+            var free = response.Free.Hosts.Select(host => host.Number).ToList();
+            field.SetFree(free, fillLowest);
+            return free.Count == 0 ? Strings.ErrorPoolFull : null;
+        }
+        catch (AgentException)
+        {
+            return ProductInfo.Fill(Strings.ErrorUnavailable);
+        }
+    }
+
+    /// <summary>
+    /// Adds the form's peer. Returns true once added; otherwise the reason shows on the form's
+    /// field or above it.
+    /// </summary>
+    public async Task<bool> AddAsync(AddPeerForm form)
+    {
+        if (form.ToPeer() is not { } peer || IsBusy)
+        {
+            return false;
+        }
+        form.IsBusy = true;
+        form.Error = null;
+        var result = await RunAsync(new AdminAction
+        {
+            AddPeer = new AdminAction.Types.AddPeer { Peer = peer },
+        });
+        form.IsBusy = false;
+        if (!result.Succeeded)
+        {
+            ShowOn(form, result);
+            return false;
+        }
+        var added = result.Outcome!.PeerAdded.Peer ?? peer;
+        Added = added.Name;
+        Notice = null;
+        return true;
+    }
+
+    /// <summary>Moves a peer to the field's number; false with the reason on the field.</summary>
+    public async Task<bool> MoveAsync(AdminPeerRow row, HostField field)
+    {
+        if (!field.IsValid || field.Host is not { } host || IsBusy)
+        {
+            return false;
+        }
+        var result = await RunAsync(new AdminAction
+        {
+            ReaddressPeer = new AdminAction.Types.ReaddressPeer
+            {
+                Name = row.Name,
+                Host = new OverlayHost { Number = host },
+            },
+        });
+        if (!result.Succeeded)
+        {
+            field.Error = result.Error;
+            return false;
+        }
+        Notice = Names.Format(Strings.AdminMoved, row.Name, OverlayPrefix + host);
+        return true;
+    }
+
+    /// <summary>Revokes a peer, once the user confirmed it.</summary>
+    public async Task RevokeAsync(AdminPeerRow row)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+        var result = await RunAsync(new AdminAction
+        {
+            RevokePeer = new AdminAction.Types.RevokePeer { Name = row.Name },
+        });
+        if (result.Succeeded)
+        {
+            Notice = Names.Format(Strings.AdminRevoked, row.Name);
+            if (Added == row.Name)
+            {
+                Added = null;
+            }
+        }
+        else
+        {
+            Error = result.Error;
+        }
+    }
+
+    private bool CanSaveBundle() => !IsBusy;
+
+    /// <summary>Exports a peer's bundle and saves it where the user picks.</summary>
+    [RelayCommand(CanExecute = nameof(CanSaveBundle))]
+    public async Task SaveBundleAsync(string name)
+    {
+        var result = await RunAsync(
+            new AdminAction
+            {
+                ExportBundle = new AdminAction.Types.ExportBundle { Name = name },
+            },
+            reload: false);
+        if (!result.Succeeded)
+        {
+            Error = result.Error;
+            return;
+        }
+        var bundle = result.Outcome!.BundleExported;
+        List<ExportedFile> files = bundle.Files.Count > 0 ? [.. bundle.Files] : [bundle.File];
+        var saved = await _saver.SaveAsync(files);
+        Notice = saved switch
+        {
+            SaveResult.Saved => Names.Format(Strings.AdminBundleSaved, name),
+            SaveResult.Exists => Strings.AdminBundleExists,
+            SaveResult.Failed => Strings.AdminBundleFailed,
+            _ => null,
+        };
+        if (saved == SaveResult.Saved && Added == name)
+        {
+            Added = null;
+        }
+    }
+
+    [RelayCommand]
+    private void DismissAdded() => Added = null;
+
+    private async Task<AdminResult> RunAsync(AdminAction action, bool reload = true)
+    {
+        IsBusy = true;
+        Error = null;
+        try
+        {
+            var result = await _session.RunAsync(action);
+            if (result.Succeeded && reload)
+            {
+                await LoadAsync();
+            }
+            return result;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private static void ShowOn(AddPeerForm form, AdminResult result)
+    {
+        switch (result.Refusal?.CodeCase)
+        {
+            case ApiError.CodeOneofCase.AddressTaken:
+                form.Host.Error = result.Error;
+                break;
+            case ApiError.CodeOneofCase.NameTaken:
+                form.ShowNameError(result.Error);
+                break;
+            default:
+                form.Error = result.Error;
+                break;
+        }
+    }
+
+    private static AdminPeerRow ToRow(Peer peer) =>
+        new(
+            peer.Name,
+            peer.Kind,
+            peer.Host is { } host ? Names.For(host) : "",
+            string.Join(", ", peer.Subnets));
+}

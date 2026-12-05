@@ -85,6 +85,12 @@ public sealed partial class MainPage : Page
             args.Handled = true;
             return;
         }
+        if (Shell.Page == ShellPage.Admin)
+        {
+            Shell.Admin.Refresh();
+            args.Handled = true;
+            return;
+        }
         var lanShown = Shell.Page == ShellPage.PeerDetail
             || (Shell.Page == ShellPage.Main && Shell.View != ShellView.Status);
         if (lanShown)

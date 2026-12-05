@@ -60,11 +60,13 @@
                         <MenuFlyoutItem
                             Command="{x:Bind Shell.ShowImportCommand}"
                             Text="{x:Bind vm:Strings.MoreImportBundle}" />
-                        <!-- Diagnostics (M6.1), Admin (M5.4) and Settings are later milestones. -->
+                        <!-- Diagnostics (M6.1) and Settings are later milestones. -->
                         <MenuFlyoutItem
                             IsEnabled="False"
                             Text="{x:Bind vm:Strings.MoreDiagnostics}" />
-                        <MenuFlyoutItem IsEnabled="False" Text="{x:Bind vm:Strings.MoreAdmin}" />
+                        <MenuFlyoutItem
+                            Command="{x:Bind Shell.ShowAdminCommand}"
+                            Text="{x:Bind vm:Strings.MoreAdmin}" />
                         <MenuFlyoutItem IsEnabled="False" Text="{x:Bind vm:Strings.MoreSettings}" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem
@@ -108,6 +110,9 @@
             <views:LocalServicesView
                 Local="{x:Bind Shell.Local}"
                 Visibility="{x:Bind local:MainPage.Is(Shell.Page, 6), Mode=OneWay}" />
+            <views:AdminView
+                Admin="{x:Bind Shell.Admin}"
+                Visibility="{x:Bind local:MainPage.Is(Shell.Page, 7), Mode=OneWay}" />
         </Grid>
     </Grid>
 </Page>

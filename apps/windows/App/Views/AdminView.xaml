@@ -1,0 +1,291 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Admin (design/screens/ScreenAdmin.dc.html), a secondary page with Back: unlock with a key
+  from the SSH agent, then the admin areas. Each section shows on its own; Back leads from an
+  area to the hub, and from the hub out of the page.
+-->
+<UserControl
+    x:Class="GrouPN.Views.AdminView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:admin="using:GrouPN.ViewModels.Admin"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:vm="using:GrouPN.ViewModels">
+
+    <ScrollViewer>
+        <StackPanel Padding="16,12,16,16" Spacing="12">
+            <TextBlock
+                AutomationProperties.HeadingLevel="Level1"
+                Style="{StaticResource SubtitleTextBlockStyle}"
+                Text="{x:Bind Admin.Title, Mode=OneWay}" />
+
+            <!-- Unavailable: the server answers admin only over the VPN in LAN or Full. -->
+            <StackPanel
+                Spacing="4"
+                Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 0), Mode=OneWay}">
+                <TextBlock
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AdminUnavailableTitle}" />
+                <TextBlock
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind Admin.UnavailableBody, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
+
+            <!-- Unlock. -->
+            <StackPanel
+                Spacing="12"
+                Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 1), Mode=OneWay}">
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind local:AdminView.UnlockIntro}"
+                    TextWrapping="WrapWholeWords" />
+                <InfoBar
+                    AutomationProperties.LiveSetting="Assertive"
+                    IsClosable="False"
+                    IsOpen="{x:Bind Admin.HasUnlockError, Mode=OneWay}"
+                    Message="{x:Bind Admin.UnlockError, Mode=OneWay}"
+                    Severity="Error" />
+                <TextBlock
+                    x:Name="KeyLabel"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AdminKeyLabel}" />
+                <ProgressRing
+                    HorizontalAlignment="Left"
+                    IsActive="{x:Bind Admin.IsLoadingKeys, Mode=OneWay}"
+                    Visibility="{x:Bind Admin.IsLoadingKeys, Mode=OneWay}" />
+                <ListView
+                    AutomationProperties.LabeledBy="{x:Bind KeyLabel}"
+                    IsEnabled="{x:Bind Admin.CanPickKey, Mode=OneWay}"
+                    ItemsSource="{x:Bind Admin.Keys, Mode=OneWay}"
+                    SelectedItem="{x:Bind Admin.SelectedKey, Mode=OneWay}"
+                    SelectionChanged="OnKeyPicked"
+                    SelectionMode="Single">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="admin:AdminKeyRow">
+                            <StackPanel
+                                Padding="0,6"
+                                AutomationProperties.Name="{x:Bind Title}">
+                                <TextBlock
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    Text="{x:Bind Title}" />
+                                <TextBlock
+                                    FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind Detail}"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <StackPanel Spacing="8" Visibility="{x:Bind Admin.HasNoKeys, Mode=OneWay}">
+                    <TextBlock
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind Admin.NoKeysText, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords" />
+                    <Button
+                        Command="{x:Bind Admin.LoadKeysCommand, Mode=OneWay}"
+                        Content="{x:Bind vm:Strings.AdminLookAgain}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button
+                        Command="{x:Bind Admin.UnlockCommand, Mode=OneWay}"
+                        Content="{x:Bind vm:Strings.AdminUnlockButton}"
+                        Style="{StaticResource AccentButtonStyle}" />
+                    <ProgressRing
+                        Width="16"
+                        Height="16"
+                        IsActive="{x:Bind Admin.IsUnlocking, Mode=OneWay}"
+                        Visibility="{x:Bind Admin.IsUnlocking, Mode=OneWay}" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        AutomationProperties.LiveSetting="Assertive"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind Admin.SigningHint, Mode=OneWay}" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Hub. -->
+            <StackPanel
+                Spacing="12"
+                Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 2), Mode=OneWay}">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind Admin.UnlockedAs, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords" />
+                    <Button
+                        Grid.Column="1"
+                        Command="{x:Bind Admin.LockCommand, Mode=OneWay}"
+                        Content="{x:Bind vm:Strings.AdminLock}" />
+                </Grid>
+                <Border Style="{StaticResource GrouPNCardStyle}">
+                    <StackPanel>
+                        <local:AdminHubRow
+                            Click="OnOpenPeers"
+                            Detail="{x:Bind Admin.Peers.HubDetail, Mode=OneWay}"
+                            Glyph="&#xE716;"
+                            Title="{x:Bind vm:Strings.AdminHubPeers}" />
+                        <local:AdminHubRow
+                            Click="OnOpenBundles"
+                            Detail="{x:Bind vm:Strings.AdminHubBundlesDetail}"
+                            Glyph="&#xE896;"
+                            Title="{x:Bind vm:Strings.AdminHubBundles}" />
+                        <local:AdminHubRow
+                            Click="OnOpenAudit"
+                            Detail="{x:Bind vm:Strings.AdminHubAuditDetail}"
+                            Glyph="&#xE81C;"
+                            Title="{x:Bind vm:Strings.AdminHubAudit}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Peers and Bundles share the list and its messages. -->
+            <StackPanel
+                Spacing="12"
+                Visibility="{x:Bind local:AdminView.ShowsPeerList(Admin.Section), Mode=OneWay}">
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AdminBundlesIntro}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 4), Mode=OneWay}" />
+                <InfoBar
+                    AutomationProperties.LiveSetting="Assertive"
+                    IsClosable="False"
+                    IsOpen="{x:Bind Admin.Peers.HasError, Mode=OneWay}"
+                    Message="{x:Bind Admin.Peers.Error, Mode=OneWay}"
+                    Severity="Error" />
+                <InfoBar
+                    AutomationProperties.LiveSetting="Polite"
+                    IsClosable="False"
+                    IsOpen="{x:Bind Admin.Peers.HasNotice, Mode=OneWay}"
+                    Message="{x:Bind Admin.Peers.Notice, Mode=OneWay}"
+                    Severity="Informational" />
+                <InfoBar
+                    AutomationProperties.LiveSetting="Polite"
+                    CloseButtonCommand="{x:Bind Admin.Peers.DismissAddedCommand, Mode=OneWay}"
+                    IsOpen="{x:Bind Admin.Peers.HasAdded, Mode=OneWay}"
+                    Message="{x:Bind Admin.Peers.AddedNotice, Mode=OneWay}"
+                    Severity="Success">
+                    <InfoBar.ActionButton>
+                        <Button
+                            Click="OnSaveAddedBundle"
+                            Content="{x:Bind vm:Strings.AdminSaveBundle}"
+                            IsEnabled="{x:Bind Admin.Peers.CanChange, Mode=OneWay}" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+                <Button
+                    Click="OnAdd"
+                    IsEnabled="{x:Bind Admin.Peers.CanChange, Mode=OneWay}"
+                    Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 3), Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon FontSize="14" Glyph="&#xE710;" />
+                        <TextBlock Text="{x:Bind vm:Strings.AdminAddPeer}" />
+                    </StackPanel>
+                </Button>
+                <Border
+                    Style="{StaticResource GrouPNCardStyle}"
+                    Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 3), Mode=OneWay}">
+                    <ItemsControl
+                        AutomationProperties.Name="{x:Bind vm:Strings.AdminHubPeers}"
+                        IsEnabled="{x:Bind Admin.Peers.CanChange, Mode=OneWay}"
+                        IsTabStop="False"
+                        ItemsSource="{x:Bind Admin.Peers.Rows, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="admin:AdminPeerRow">
+                                <local:AdminPeerRowView Row="{x:Bind}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+                <Border
+                    Style="{StaticResource GrouPNCardStyle}"
+                    Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 4), Mode=OneWay}">
+                    <ItemsControl
+                        AutomationProperties.Name="{x:Bind vm:Strings.AdminHubBundles}"
+                        IsEnabled="{x:Bind Admin.Peers.CanChange, Mode=OneWay}"
+                        IsTabStop="False"
+                        ItemsSource="{x:Bind Admin.Peers.Rows, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="admin:AdminPeerRow">
+                                <local:AdminPeerRowView IsBundleRow="True" Row="{x:Bind}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+            </StackPanel>
+
+            <!-- Audit log. -->
+            <StackPanel
+                Spacing="12"
+                Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 5), Mode=OneWay}">
+                <InfoBar
+                    AutomationProperties.LiveSetting="Assertive"
+                    IsClosable="False"
+                    IsOpen="{x:Bind Admin.Audit.HasError, Mode=OneWay}"
+                    Message="{x:Bind Admin.Audit.Error, Mode=OneWay}"
+                    Severity="Error" />
+                <ProgressRing
+                    HorizontalAlignment="Left"
+                    IsActive="{x:Bind Admin.Audit.IsLoading, Mode=OneWay}"
+                    Visibility="{x:Bind Admin.Audit.IsLoading, Mode=OneWay}" />
+                <TextBlock
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AuditEmpty}"
+                    Visibility="{x:Bind Admin.Audit.IsEmpty, Mode=OneWay}" />
+                <Border Style="{StaticResource GrouPNCardStyle}">
+                    <ItemsControl
+                        AutomationProperties.Name="{x:Bind vm:Strings.AdminHubAudit}"
+                        IsTabStop="False"
+                        ItemsSource="{x:Bind Admin.Audit.Rows, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="admin:AuditRow">
+                                <Grid
+                                    MinHeight="56"
+                                    Padding="0,6"
+                                    AutomationProperties.Name="{x:Bind AccessibleName}"
+                                    ColumnSpacing="8"
+                                    Style="{StaticResource GrouPNRowStyle}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon
+                                        VerticalAlignment="Top"
+                                        AutomationProperties.AccessibilityView="Raw"
+                                        FontSize="14"
+                                        Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                                        Glyph="&#xE711;"
+                                        Visibility="{x:Bind IsRefused}" />
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            Text="{x:Bind Title}"
+                                            TextWrapping="WrapWholeWords" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind Detail}"
+                                            TextWrapping="WrapWholeWords" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AuditNote}" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

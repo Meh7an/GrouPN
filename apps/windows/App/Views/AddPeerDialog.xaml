@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Add peer, from Admin, Peers: a name, a kind, an address and a node's subnets. -->
+<ContentDialog
+    x:Class="GrouPN.Views.AddPeerDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:vm="using:GrouPN.ViewModels"
+    Title="{x:Bind vm:Strings.AdminAddPeerTitle}"
+    CloseButtonText="{x:Bind vm:Strings.Cancel}"
+    Closing="OnClosing"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="{x:Bind Form.CanAdd, Mode=OneWay}"
+    Loaded="OnLoaded"
+    PrimaryButtonClick="OnAddClick"
+    PrimaryButtonStyle="{StaticResource AccentButtonStyle}"
+    PrimaryButtonText="{x:Bind vm:Strings.Add}"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <StackPanel Spacing="12">
+        <InfoBar
+            IsClosable="False"
+            IsOpen="{x:Bind Form.HasError, Mode=OneWay}"
+            Message="{x:Bind Form.Error, Mode=OneWay}"
+            Severity="Error" />
+
+        <StackPanel Spacing="4">
+            <TextBox
+                AutomationProperties.HelpText="{x:Bind vm:Strings.AdminPeerNameHint}"
+                Header="{x:Bind vm:Strings.AdminPeerNameLabel}"
+                IsEnabled="{x:Bind Form.CanEdit, Mode=OneWay}"
+                IsSpellCheckEnabled="False"
+                MaxLength="63"
+                PlaceholderText="{x:Bind vm:Strings.AdminPeerNamePlaceholder}"
+                Text="{x:Bind Form.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind vm:Strings.AdminPeerNameHint}"
+                Visibility="{x:Bind Form.ShowsNameHint, Mode=OneWay}" />
+            <TextBlock
+                AutomationProperties.LiveSetting="Assertive"
+                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Form.NameError, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Form.HasNameError, Mode=OneWay}" />
+        </StackPanel>
+
+        <RadioButtons
+            Header="{x:Bind vm:Strings.AdminPeerKindLabel}"
+            IsEnabled="{x:Bind Form.CanEdit, Mode=OneWay}"
+            SelectedIndex="{x:Bind Form.KindIndex, Mode=TwoWay}">
+            <TextBlock Text="{x:Bind local:AddPeerDialog.NodeHint}" />
+            <TextBlock Text="{x:Bind vm:Strings.AdminPeerKindPhoneHint}" />
+        </RadioButtons>
+
+        <local:HostFieldView
+            x:Name="HostView"
+            Field="{x:Bind Form.Host}"
+            IsEnabled="{x:Bind Form.CanEdit, Mode=OneWay}"
+            Label="{x:Bind vm:Strings.AdminAddressLabel}" />
+
+        <StackPanel Spacing="4" Visibility="{x:Bind Form.IsNode, Mode=OneWay}">
+            <TextBox
+                FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                Header="{x:Bind vm:Strings.AdminSubnetsLabel}"
+                IsEnabled="{x:Bind Form.CanEdit, Mode=OneWay}"
+                IsSpellCheckEnabled="False"
+                PlaceholderText="{x:Bind vm:Strings.AdminSubnetsPlaceholder}"
+                Text="{x:Bind Form.Subnets, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            <TextBlock
+                AutomationProperties.LiveSetting="Assertive"
+                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Form.SubnetsError, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Form.HasSubnetsError, Mode=OneWay}" />
+        </StackPanel>
+
+        <TextBlock
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{x:Bind vm:Strings.AdminAddPeerNote}"
+            TextWrapping="WrapWholeWords" />
+        <ProgressRing
+            Width="16"
+            Height="16"
+            HorizontalAlignment="Left"
+            IsActive="{x:Bind Form.IsBusy, Mode=OneWay}"
+            Visibility="{x:Bind Form.IsBusy, Mode=OneWay}" />
+    </StackPanel>
+</ContentDialog>

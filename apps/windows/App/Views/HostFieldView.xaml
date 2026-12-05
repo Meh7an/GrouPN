@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- An overlay address field: "10.66.0." and a host number with the free ones suggested. -->
+<UserControl
+    x:Class="GrouPN.Views.HostFieldView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <StackPanel Spacing="6">
+        <TextBlock
+            x:Name="FieldLabel"
+            Style="{StaticResource BodyStrongTextBlockStyle}"
+            Text="{x:Bind Label, Mode=OneWay}" />
+        <StackPanel Orientation="Horizontal" Spacing="4">
+            <TextBlock
+                VerticalAlignment="Center"
+                AutomationProperties.AccessibilityView="Raw"
+                Style="{StaticResource GrouPNAddressTextStyle}"
+                Text="{x:Bind Field.Prefix, Mode=OneWay}" />
+            <AutoSuggestBox
+                x:Name="HostBox"
+                Width="96"
+                AutomationProperties.LabeledBy="{x:Bind FieldLabel}"
+                GotFocus="OnHostFocus"
+                ItemsSource="{x:Bind Field.Suggestions, Mode=OneWay}"
+                SuggestionChosen="OnSuggestionChosen"
+                Text="{x:Bind Field.Input, Mode=TwoWay}" />
+        </StackPanel>
+        <TextBlock
+            AutomationProperties.LiveSetting="Assertive"
+            Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+            Style="{StaticResource BodyTextBlockStyle}"
+            Text="{x:Bind Field.Error, Mode=OneWay}"
+            TextWrapping="WrapWholeWords"
+            Visibility="{x:Bind Field.HasError, Mode=OneWay}" />
+    </StackPanel>
+</UserControl>

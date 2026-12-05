@@ -193,7 +193,7 @@ public sealed partial class LanViewModel : ObservableObject
             _ => CopyServiceAsync(row),
         };
 
-    private static Profile? ActiveProfile(ConnectionState connection) =>
+    internal static Profile? ActiveProfile(ConnectionState connection) =>
         connection.StateCase switch
         {
             Phase.Connecting => connection.Connecting.Selection?.Profile,

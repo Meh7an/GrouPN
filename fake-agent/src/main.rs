@@ -9,12 +9,13 @@ use fake_agent::{
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 const USAGE: &str = "\
-usage: fake-agent [--scenario NAME] [--connect-fails] [--endpoint NAME]
+usage: fake-agent [--scenario NAME] [--connect-fails] [--endpoint NAME] [--admin-key FILE]
 
   --scenario NAME   first-run (default), ready, rules, connected or flaky
   --connect-fails   every connect ends down instead of connected
   --endpoint NAME   a pipe name on Windows (default groupn-fake-agent); a socket path, or a
                     name for <name>.sock in the temp folder, elsewhere
+  --admin-key FILE  an OpenSSH public key (.pub) whose signatures the admin calls accept
 
 Type help once it runs for the console commands.";
 
@@ -22,12 +23,14 @@ Type help once it runs for the console commands.";
 struct Args {
     options: Options,
     endpoint: Endpoint,
+    admin_key: Option<String>,
 }
 
 fn parse_args() -> anyhow::Result<Option<Args>> {
     let mut scenario = Scenario::FirstRun;
     let mut connect_fails = false;
     let mut endpoint = Endpoint::default_for_os();
+    let mut admin_key = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -40,6 +43,12 @@ fn parse_args() -> anyhow::Result<Option<Args>> {
                 let name = args.next().context("--endpoint needs a name")?;
                 endpoint = Endpoint::named(&name);
             }
+            "--admin-key" => {
+                let path = args.next().context("--admin-key needs a file")?;
+                let line = std::fs::read_to_string(&path)
+                    .with_context(|| format!("cannot read the admin key {path}"))?;
+                admin_key = Some(line);
+            }
             "--help" | "-h" => return Ok(None),
             other => bail!("unknown argument {other:?}\n\n{USAGE}"),
         }
@@ -50,7 +59,11 @@ fn parse_args() -> anyhow::Result<Option<Args>> {
         timings: Timings::default(),
         log: true,
     };
-    Ok(Some(Args { options, endpoint }))
+    Ok(Some(Args {
+        options,
+        endpoint,
+        admin_key,
+    }))
 }
 
 /// Reads console commands until quit. Without a console (stdin closed) it waits forever, so
@@ -79,7 +92,12 @@ async fn main() -> anyhow::Result<()> {
         println!("{USAGE}");
         return Ok(());
     };
-    let agent = FakeAgent::new(args.options);
+    let mut agent = FakeAgent::new(args.options);
+    if let Some(line) = &args.admin_key {
+        agent = agent
+            .with_admin_key(line)
+            .context("the admin key is not an OpenSSH public key")?;
+    }
     let incoming = transport::listen(&args.endpoint)
         .with_context(|| format!("cannot listen on {}", args.endpoint))?;
     println!(

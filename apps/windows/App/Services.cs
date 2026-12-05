@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using GrouPN.Agent.V1;
 using GrouPN.ViewModels;
 using Microsoft.UI;
 using Microsoft.Windows.Storage.Pickers;
@@ -55,6 +56,75 @@ internal sealed class BundlePicker(Func<WindowId> owner) : IBundlePicker
         picker.FileTypeFilter.Add("*");
         var result = await picker.PickSingleFileAsync();
         return result is null ? null : await BundleFiles.ReadAsync(result.Path);
+    }
+}
+
+/// <summary>
+/// Saves an exported bundle with the Windows App SDK pickers. The bytes hold a device's keys, so
+/// they go straight to the chosen files and nowhere else.
+/// </summary>
+internal sealed class BundleSaver(Func<WindowId> owner) : IBundleSaver
+{
+    public async Task<SaveResult> SaveAsync(IReadOnlyList<ExportedFile> files)
+    {
+        try
+        {
+            return files.Count == 1
+                ? await SaveOneAsync(files[0])
+                : await SaveIntoFolderAsync(files);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return SaveResult.Failed;
+        }
+    }
+
+    private async Task<SaveResult> SaveOneAsync(ExportedFile file)
+    {
+        var name = Path.GetFileName(file.Name);
+        var picker = new FileSavePicker(owner())
+        {
+            SuggestedStartLocation = PickerLocationId.Downloads,
+            SuggestedFileName = Path.GetFileNameWithoutExtension(name),
+        };
+        var extension = Path.GetExtension(name);
+        if (extension.Length > 0)
+        {
+            picker.FileTypeChoices.Add(extension, [extension]);
+        }
+        var result = await picker.PickSaveFileAsync();
+        if (result is null)
+        {
+            return SaveResult.Cancelled;
+        }
+        await File.WriteAllBytesAsync(result.Path, file.Content.Memory);
+        return SaveResult.Saved;
+    }
+
+    private async Task<SaveResult> SaveIntoFolderAsync(IReadOnlyList<ExportedFile> files)
+    {
+        var picker = new FolderPicker(owner())
+        {
+            SuggestedStartLocation = PickerLocationId.Downloads,
+        };
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is null)
+        {
+            return SaveResult.Cancelled;
+        }
+        var paths = files
+            .Select(file => Path.Combine(folder.Path, Path.GetFileName(file.Name)))
+            .ToList();
+        if (paths.Any(File.Exists))
+        {
+            return SaveResult.Exists;
+        }
+        foreach (var (file, path) in files.Zip(paths))
+        {
+            await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            await stream.WriteAsync(file.Content.Memory);
+        }
+        return SaveResult.Saved;
     }
 }
 

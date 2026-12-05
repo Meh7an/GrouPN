@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Move a peer to another address, from a row's menu on Admin, Peers. -->
+<ContentDialog
+    x:Class="GrouPN.Views.MovePeerDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:vm="using:GrouPN.ViewModels"
+    Title="{x:Bind Row.MoveTitle}"
+    CloseButtonText="{x:Bind vm:Strings.Cancel}"
+    Closing="OnClosing"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="{x:Bind Field.IsValid, Mode=OneWay}"
+    Loaded="OnLoaded"
+    PrimaryButtonClick="OnMoveClick"
+    PrimaryButtonStyle="{StaticResource AccentButtonStyle}"
+    PrimaryButtonText="{x:Bind vm:Strings.AdminMoveButton}"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <StackPanel Spacing="12">
+        <TextBlock
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource BodyTextBlockStyle}"
+            Text="{x:Bind Row.MoveIntro}"
+            TextWrapping="WrapWholeWords" />
+        <InfoBar x:Name="ErrorBar" IsClosable="False" Severity="Error" />
+        <local:HostFieldView
+            x:Name="HostView"
+            Field="{x:Bind Field}"
+            Label="{x:Bind vm:Strings.AdminAddressLabel}" />
+        <TextBlock
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{x:Bind vm:Strings.AdminSignsNote}"
+            TextWrapping="WrapWholeWords" />
+        <ProgressRing
+            Width="16"
+            Height="16"
+            HorizontalAlignment="Left"
+            IsActive="{x:Bind Peers.IsBusy, Mode=OneWay}"
+            Visibility="{x:Bind Peers.IsBusy, Mode=OneWay}" />
+    </StackPanel>
+</ContentDialog>

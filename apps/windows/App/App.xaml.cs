@@ -2,6 +2,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.Input;
 using GrouPN.Tray;
 using GrouPN.ViewModels;
+using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Agent;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Status;
@@ -59,11 +60,17 @@ public partial class App : Application
             TimeProvider.System,
             CultureInfo.CurrentCulture,
             delay);
+        var admin = new AdminViewModel(
+            _gateway,
+            SshAgentClient.ForWindowsPipe(),
+            new BundleSaver(() => _main!.AppWindow.Id),
+            TimeProvider.System);
         var shell = new ShellViewModel(
             _gateway,
             status,
             new FirstRunViewModel(_gateway, picker),
             lan,
+            admin,
             delay);
 
         var quit = new RelayCommand(Quit);

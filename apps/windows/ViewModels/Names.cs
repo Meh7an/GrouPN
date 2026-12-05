@@ -56,6 +56,14 @@ public static class Names
             ApiError.CodeOneofCase.NotAPeer => Strings.ErrorNotAPeer,
             ApiError.CodeOneofCase.Invalid =>
                 Format(Strings.ErrorServerInvalid, error.Invalid.Message),
+            ApiError.CodeOneofCase.NameTaken => Format(Strings.ErrorNameTaken, error.NameTaken.Name),
+            ApiError.CodeOneofCase.PeerNotFound =>
+                Format(Strings.ErrorPeerNotFound, error.PeerNotFound.Name),
+            ApiError.CodeOneofCase.KeyNotAdmin => Strings.ErrorKeyNotAdmin,
+            ApiError.CodeOneofCase.SignatureInvalid => Strings.ErrorSignatureInvalid,
+            ApiError.CodeOneofCase.ChallengeExpired
+                or ApiError.CodeOneofCase.ChallengeUsed
+                or ApiError.CodeOneofCase.ChallengeUnknown => Strings.ErrorChallengeSpent,
             _ => ProductInfo.Fill(Strings.ErrorRefused),
         };
 

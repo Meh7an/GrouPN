@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Google.Protobuf.WellKnownTypes;
 using GrouPN.Agent.V1;
+using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Agent;
 
 namespace GrouPN.ViewModels.Tests;
@@ -83,6 +84,25 @@ internal sealed class FakeGateway : IAgentGateway
     public List<IReadOnlyList<LocalService>> LocalSaves { get; } = [];
 
     public int LocalReads { get; private set; }
+
+    /// <summary>Answers CreateAdminChallenge; by default a challenge numbered in order.</summary>
+    public Func<AdminAction, CreateAdminChallengeResponse> ChallengeReply { get; set; } =
+        Admins.Challenge;
+
+    /// <summary>Answers RunAdminAction for the challenge's action; by default it ran.</summary>
+    public Func<AdminAction, Task<RunAdminActionResponse>> RunReply { get; set; } =
+        action => Task.FromResult(new RunAdminActionResponse { Outcome = Admins.Outcome(action) });
+
+    public Func<GetAuditLogResponse> AuditReply { get; set; } =
+        () => new GetAuditLogResponse { Log = new AuditLog() };
+
+    /// <summary>Every challenge asked for, in order.</summary>
+    public List<AdminAction> Challenges { get; } = [];
+
+    /// <summary>Each run's nonce and signature, in order.</summary>
+    public List<(string Nonce, string Signature)> Runs { get; } = [];
+
+    private readonly Dictionary<string, AdminAction> _open = [];
 
     public void Push(AgentStatus status) => _stream.Writer.TryWrite(status);
 
@@ -191,6 +211,177 @@ internal sealed class FakeGateway : IAgentGateway
         LastImport = (startProfile, connect);
         return Task.FromResult(ImportReply());
     }
+
+    public Task<CreateAdminChallengeResponse> CreateAdminChallengeAsync(
+        AdminAction action,
+        CancellationToken cancellationToken)
+    {
+        Challenges.Add(action.Clone());
+        var reply = ChallengeReply(action);
+        if (reply.Challenge is { } challenge)
+        {
+            _open[challenge.Nonce] = action.Clone();
+        }
+        return Task.FromResult(reply);
+    }
+
+    public Task<RunAdminActionResponse> RunAdminActionAsync(
+        string nonce,
+        string signature,
+        CancellationToken cancellationToken)
+    {
+        Runs.Add((nonce, signature));
+        return _open.Remove(nonce, out var action)
+            ? RunReply(action)
+            : Task.FromResult(new RunAdminActionResponse
+            {
+                Error = Admins.Refused(new ApiError
+                {
+                    ChallengeUnknown = new ApiError.Types.ChallengeUnknown(),
+                }),
+            });
+    }
+
+    public Task<GetAuditLogResponse> GetAuditLogAsync(
+        uint limit,
+        CancellationToken cancellationToken) =>
+        Task.FromResult(AuditReply());
+}
+
+/// <summary>An SSH agent in memory with fixed keys and a signature of zeros.</summary>
+internal sealed class FakeSshAgent : ISshAgent
+{
+    public static readonly SshKey Ed25519 = Key(SshKey.Ed25519Name, 1, "you@laptop-07");
+
+    public static readonly SshKey Hardware = Key(SshKey.SkEd25519Name, 2, "");
+
+    public List<SshKey> Keys { get; } = [Ed25519, Hardware];
+
+    /// <summary>While set, every request fails as with no agent on the pipe.</summary>
+    public bool Unavailable { get; set; }
+
+    /// <summary>While set, every signature is refused, as when a touch never came.</summary>
+    public bool Refuses { get; set; }
+
+    /// <summary>The data each signature was asked over, in order.</summary>
+    public List<byte[]> Signed { get; } = [];
+
+    public static byte[] Signature { get; } =
+        new SshWriter().String(SshKey.Ed25519Name).String(new byte[64]).ToArray();
+
+    public Task<IReadOnlyList<SshKey>> ListKeysAsync(CancellationToken cancellationToken) =>
+        Unavailable
+            ? throw new SshAgentException("no agent", unavailable: true)
+            : Task.FromResult<IReadOnlyList<SshKey>>([.. Keys]);
+
+    public Task<byte[]> SignAsync(SshKey key, byte[] data, CancellationToken cancellationToken)
+    {
+        if (Unavailable || Refuses)
+        {
+            throw new SshAgentException("refused", Unavailable);
+        }
+        Signed.Add(data);
+        return Task.FromResult(Signature);
+    }
+
+    /// <summary>A key blob of the right shape: the algorithm name and a 32-byte key.</summary>
+    public static SshKey Key(string algorithm, byte fill, string comment)
+    {
+        var blob = new SshWriter().String(algorithm).String(Enumerable.Repeat(fill, 32).ToArray());
+        if (algorithm == SshKey.SkEd25519Name)
+        {
+            blob.String("ssh:");
+        }
+        return SshKey.FromBlob(blob.ToArray(), comment)!;
+    }
+}
+
+/// <summary>Records what would be saved, and answers as the test sets.</summary>
+internal sealed class FakeSaver : IBundleSaver
+{
+    public SaveResult Result { get; set; } = SaveResult.Saved;
+
+    public List<IReadOnlyList<ExportedFile>> Saves { get; } = [];
+
+    public Task<SaveResult> SaveAsync(IReadOnlyList<ExportedFile> files)
+    {
+        Saves.Add(files);
+        return Task.FromResult(Result);
+    }
+}
+
+/// <summary>A clock the test moves forward.</summary>
+internal sealed class MovableTime : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = FixedTime.Now;
+
+    public override DateTimeOffset GetUtcNow() => Now;
+
+    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+}
+
+/// <summary>Admin challenges and outcomes as the agent relays them.</summary>
+internal static class Admins
+{
+    private static int _issued;
+
+    public static CreateAdminChallengeResponse Challenge(AdminAction action)
+    {
+        var number = Interlocked.Increment(ref _issued);
+        return new CreateAdminChallengeResponse
+        {
+            Challenge = new AdminChallenge
+            {
+                Nonce = $"nonce-{number}",
+                Action = action,
+                Message = $"GrouPN admin challenge v1\nnonce: nonce-{number}\n",
+            },
+        };
+    }
+
+    public static AdminOutcome Outcome(AdminAction action) =>
+        action.ActionCase switch
+        {
+            AdminAction.ActionOneofCase.AddPeer => new AdminOutcome
+            {
+                PeerAdded = new AdminOutcome.Types.PeerAdded { Peer = action.AddPeer.Peer },
+            },
+            AdminAction.ActionOneofCase.RevokePeer => new AdminOutcome
+            {
+                PeerRevoked = new AdminOutcome.Types.PeerRevoked { Name = action.RevokePeer.Name },
+            },
+            AdminAction.ActionOneofCase.ReaddressPeer => new AdminOutcome
+            {
+                PeerReaddressed = new AdminOutcome.Types.PeerReaddressed
+                {
+                    Lease = new AddressLease
+                    {
+                        Peer = action.ReaddressPeer.Name,
+                        Host = action.ReaddressPeer.Host,
+                    },
+                },
+            },
+            AdminAction.ActionOneofCase.ExportBundle => new AdminOutcome
+            {
+                BundleExported = new AdminOutcome.Types.BundleExported
+                {
+                    Files =
+                    {
+                        new ExportedFile
+                        {
+                            Name = $"{action.ExportBundle.Name}.groupn",
+                            Content = Google.Protobuf.ByteString.CopyFromUtf8("fake"),
+                        },
+                    },
+                },
+            },
+            _ => new AdminOutcome { Unlocked = new AdminOutcome.Types.Unlocked() },
+        };
+
+    public static Error Refused(ApiError reason) => new() { Server = reason };
+
+    public static Error KeyNotAdmin() =>
+        Refused(new ApiError { KeyNotAdmin = new ApiError.Types.KeyNotAdmin() });
 }
 
 internal sealed class FakeClipboard : IClipboard
