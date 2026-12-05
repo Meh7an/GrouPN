@@ -1,0 +1,962 @@
+//! The Status view, the tray icon and the tray menu, all read from one agent status. Every value
+//! is derived from the latest status; nothing changes ahead of the agent.
+
+use std::net::Ipv4Addr;
+
+use shared::{
+    AgentStatus, ConnectionState, Exit, Profile, RouteState, RuleCounts, Selection, Timestamp,
+};
+
+use crate::{CallFailure, names, strings};
+
+/// The status hero's look, one per state the design draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeroState {
+    Off,
+    /// Off, with always rules still using the VPN.
+    OffRules,
+    Connecting,
+    Connected,
+    Reconnecting,
+    Down,
+}
+
+/// What the hero control does; its label and glyph follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeroAction {
+    Connect,
+    Disconnect,
+    /// Stops a connect in progress (the cancel glyph). The agent call is a disconnect.
+    Cancel,
+}
+
+/// A route line's pattern: what each kind of traffic does now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoutePattern {
+    /// Solid, in the tunnel color.
+    Through,
+    /// Dashed, grey.
+    Direct,
+    /// Dotted, grey.
+    Waiting,
+    /// Dotted, red.
+    Unreachable,
+    /// Dashed, amber, with a square end.
+    Bypassed,
+}
+
+/// One line of the route figure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteLine {
+    pub pattern: RoutePattern,
+    pub label: String,
+}
+
+/// The tray mark's five drawn states (design/screens/ScreenTray.dc.html).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrayMark {
+    Off,
+    OffRules,
+    Connecting,
+    Connected,
+    Down,
+}
+
+/// Everything the tray shows: the icon, the tooltip and the menu. The menu holds the same items
+/// as the Windows tray menu, and each also lives in the main window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayView {
+    pub mark: TrayMark,
+    /// The menu's first line, disabled: "GrouPN · Connected in Full".
+    pub state_line: String,
+    /// The tooltip (KDE shows it; GNOME's extension does not).
+    pub tooltip: String,
+    pub hero_label: &'static str,
+    pub hero_enabled: bool,
+    /// The profile in use or to connect with; `None` before first run. Picking one arrives in
+    /// M5.1, so the submenu shows disabled.
+    pub profile: Option<Profile>,
+    pub exit: Option<Exit>,
+    pub copy_label: String,
+    pub copy_enabled: bool,
+    pub quit_label: String,
+}
+
+/// Words a time the status shows: a clock time for today, otherwise the day, in this device's
+/// time zone and locale. The app formats with GLib; tests use a fixed text.
+pub trait TimeText {
+    fn describe(&self, at: Timestamp) -> String;
+}
+
+/// The Status view's state: the agent's latest status and the hero action in flight.
+pub struct StatusModel {
+    status: Option<AgentStatus>,
+    reachable: bool,
+    acting: bool,
+    action_error: Option<String>,
+    time: Box<dyn TimeText>,
+}
+
+impl std::fmt::Debug for StatusModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StatusModel")
+            .field("status", &self.status)
+            .field("reachable", &self.reachable)
+            .field("acting", &self.acting)
+            .field("action_error", &self.action_error)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StatusModel {
+    /// A model with no status yet, as the app starts.
+    pub fn new(time: Box<dyn TimeText>) -> Self {
+        Self {
+            status: None,
+            reachable: false,
+            acting: false,
+            action_error: None,
+            time,
+        }
+    }
+
+    /// Takes a status from the agent's stream. A refusal shown from an earlier action no longer
+    /// applies once the hero shows another state, so it is cleared then.
+    pub fn apply(&mut self, status: AgentStatus) {
+        let before = self.hero_state();
+        self.status = Some(status);
+        self.reachable = true;
+        if self.hero_state() != before {
+            self.action_error = None;
+        }
+    }
+
+    /// Notes that the agent stopped answering; the last status stays on screen, and an earlier
+    /// action's refusal is cleared.
+    pub fn set_unreachable(&mut self) {
+        self.reachable = false;
+        self.action_error = None;
+    }
+
+    /// Whether the agent answers.
+    pub fn is_reachable(&self) -> bool {
+        self.reachable
+    }
+
+    /// Why the last connect or disconnect was refused; `None` when it was not.
+    pub fn action_error(&self) -> Option<&str> {
+        self.action_error.as_deref()
+    }
+
+    /// Whether a connect or disconnect call is on its way.
+    pub fn is_acting(&self) -> bool {
+        self.acting
+    }
+
+    // The hero
+
+    pub fn hero_state(&self) -> HeroState {
+        match self.connection() {
+            ConnectionState::Off if self.rules().always > 0 => HeroState::OffRules,
+            ConnectionState::Off => HeroState::Off,
+            ConnectionState::Connecting { .. } => HeroState::Connecting,
+            ConnectionState::Connected { .. } => HeroState::Connected,
+            ConnectionState::Reconnecting { .. } => HeroState::Reconnecting,
+            ConnectionState::Down { .. } => HeroState::Down,
+        }
+    }
+
+    pub fn hero_action(&self) -> HeroAction {
+        match self.hero_state() {
+            HeroState::Off | HeroState::OffRules => HeroAction::Connect,
+            HeroState::Connecting => HeroAction::Cancel,
+            HeroState::Connected | HeroState::Reconnecting | HeroState::Down => {
+                HeroAction::Disconnect
+            }
+        }
+    }
+
+    /// The hero's label, which is also its accessible name.
+    pub fn action_label(&self) -> &'static str {
+        match self.hero_action() {
+            HeroAction::Connect => strings::ACTION_CONNECT,
+            HeroAction::Cancel => strings::ACTION_CANCEL,
+            HeroAction::Disconnect => strings::ACTION_DISCONNECT,
+        }
+    }
+
+    /// Whether the hero can act: a profile is imported, the agent answers, and no call is on
+    /// its way.
+    pub fn can_act(&self) -> bool {
+        self.has_profile() && self.reachable && !self.acting
+    }
+
+    pub fn is_off(&self) -> bool {
+        matches!(self.hero_state(), HeroState::Off | HeroState::OffRules)
+    }
+
+    pub fn title(&self) -> String {
+        let rules = self.rules();
+        match self.hero_state() {
+            HeroState::OffRules => plural(
+                rules.always,
+                strings::TITLE_OFF_RULES_ONE,
+                strings::title_off_rules_many,
+            ),
+            HeroState::Connecting => strings::TITLE_CONNECTING.to_owned(),
+            HeroState::Connected => strings::TITLE_CONNECTED.to_owned(),
+            HeroState::Reconnecting => strings::TITLE_RECONNECTING.to_owned(),
+            HeroState::Down if rules.always > 0 => strings::TITLE_DOWN_BYPASSED.to_owned(),
+            HeroState::Down => strings::TITLE_DOWN.to_owned(),
+            HeroState::Off => strings::TITLE_OFF.to_owned(),
+        }
+    }
+
+    pub fn subtitle(&self) -> String {
+        let name = self.profile().map(names::profile).unwrap_or_default();
+        match self.connection() {
+            ConnectionState::Connecting { .. } => strings::subtitle_profile(name),
+            ConnectionState::Connected { since, .. } => {
+                strings::subtitle_connected(name, &self.time.describe(since))
+            }
+            ConnectionState::Reconnecting { since, .. } => {
+                strings::subtitle_reconnecting(name, &self.time.describe(since))
+            }
+            ConnectionState::Down { since, .. } => {
+                strings::subtitle_down(name, &self.time.describe(since))
+            }
+            ConnectionState::Off if self.hero_state() == HeroState::OffRules => {
+                strings::SUBTITLE_OFF_RULES.to_owned()
+            }
+            ConnectionState::Off => strings::SUBTITLE_OFF.to_owned(),
+        }
+    }
+
+    /// Starts the hero's action: returns it for the app to call (connect, or disconnect for
+    /// both Disconnect and Cancel), or `None` while it cannot act.
+    pub fn begin_action(&mut self) -> Option<HeroAction> {
+        if !self.can_act() {
+            return None;
+        }
+        self.action_error = None;
+        self.acting = true;
+        Some(self.hero_action())
+    }
+
+    /// Takes the answer to the call `begin_action` started.
+    pub fn finish_action(&mut self, answer: Result<(), CallFailure>) {
+        self.acting = false;
+        self.action_error = answer.err().map(|failure| names::describe(&failure));
+    }
+
+    // Profile and exit route
+
+    /// Whether a profile is imported; false means first run.
+    pub fn has_profile(&self) -> bool {
+        self.selection().is_some()
+    }
+
+    /// The profile in use, or the one to connect with while off.
+    pub fn profile(&self) -> Option<Profile> {
+        self.active_selection()
+            .or(self.selection())
+            .map(|selection| selection.profile)
+    }
+
+    /// The profile picker's accessible name.
+    pub fn profile_picker_name(&self) -> &'static str {
+        if self.is_off() {
+            strings::PROFILE_PICKER_OFF
+        } else {
+            strings::PROFILE_PICKER
+        }
+    }
+
+    pub fn is_connect_with_visible(&self) -> bool {
+        self.is_off()
+    }
+
+    pub fn is_profile_hint_visible(&self) -> bool {
+        matches!(
+            self.hero_state(),
+            HeroState::Connecting | HeroState::Reconnecting
+        )
+    }
+
+    pub fn exit(&self) -> Exit {
+        self.active_selection()
+            .or(self.selection())
+            .map_or(Exit::Reality, |selection| selection.exit)
+    }
+
+    pub fn exit_name(&self) -> &'static str {
+        names::exit(self.exit())
+    }
+
+    pub fn is_exit_row_visible(&self) -> bool {
+        matches!(
+            self.hero_state(),
+            HeroState::Connected | HeroState::Connecting | HeroState::Reconnecting
+        )
+    }
+
+    // Address
+
+    pub fn address(&self) -> Option<Ipv4Addr> {
+        self.status.as_ref().and_then(|status| status.address)
+    }
+
+    pub fn is_address_row_visible(&self) -> bool {
+        self.address().is_some() && self.hero_state() != HeroState::Down
+    }
+
+    pub fn address_note(&self) -> Option<&'static str> {
+        self.is_off().then_some(strings::ADDRESS_NOTE_OFF)
+    }
+
+    // Rules and banners
+
+    pub fn rules_summary(&self) -> String {
+        let rules = self.rules();
+        let always = (rules.always > 0).then(|| strings::always_via_vpn(rules.always));
+        let never = (rules.never > 0).then(|| strings::never_via_vpn(rules.never));
+        match (always, never) {
+            (Some(always), Some(never)) => strings::rules_summary(&always, &never),
+            (Some(one), None) | (None, Some(one)) => one,
+            (None, None) => strings::NO_RULES.to_owned(),
+        }
+    }
+
+    pub fn is_rules_row_visible(&self) -> bool {
+        self.is_off() || self.hero_state() == HeroState::Connected
+    }
+
+    /// Whether any of the address, exit route and rules rows shows.
+    pub fn is_info_card_visible(&self) -> bool {
+        self.is_address_row_visible() || self.is_exit_row_visible() || self.is_rules_row_visible()
+    }
+
+    pub fn is_down_banner_visible(&self) -> bool {
+        self.hero_state() == HeroState::Down
+    }
+
+    // The route figure
+
+    pub fn routes(&self) -> Vec<RouteLine> {
+        if self.hero_state() == HeroState::Connecting {
+            return vec![RouteLine {
+                pattern: RoutePattern::Waiting,
+                label: strings::ROUTE_STARTING.to_owned(),
+            }];
+        }
+        let Some(status) = &self.status else {
+            return Vec::new();
+        };
+        let routes = status.routes;
+        let rules = status.rules;
+        let internet = routes.internet;
+        let always = routes.always.filter(|_| rules.always > 0);
+        let never = routes.never.filter(|_| rules.never > 0);
+        // Always rules that go through the tunnel with everything else need no line of their
+        // own, and never rules matter only while the internet goes through it.
+        let show_always = always.is_some()
+            && !(always == Some(RouteState::Through) && internet == Some(RouteState::Through));
+        let show_never = never.is_some() && internet == Some(RouteState::Through);
+
+        let mut lines = Vec::new();
+        if let Some(lan) = routes.lan {
+            lines.push(self.line(strings::SUBJECT_LAN, lan, true));
+        }
+        if let Some(always) = always.filter(|_| show_always) {
+            let subject = plural(
+                rules.always,
+                strings::ALWAYS_RULES_ONE,
+                strings::always_rules_many,
+            );
+            lines.push(self.line(&subject, always, false));
+        }
+        if let Some(internet) = internet {
+            let subject = match (self.is_off(), show_always) {
+                (true, true) => strings::SUBJECT_EVERYTHING_ELSE,
+                (true, false) => strings::SUBJECT_EVERYTHING,
+                (false, _) => strings::SUBJECT_INTERNET,
+            };
+            lines.push(self.line(subject, internet, false));
+        }
+        if let Some(never) = never.filter(|_| show_never) {
+            let subject = plural(
+                rules.never,
+                strings::NEVER_RULES_ONE,
+                strings::never_rules_many,
+            );
+            lines.push(self.line(&subject, never, false));
+        }
+        lines
+    }
+
+    /// The route figure's one accessible name, listing every route.
+    pub fn routes_name(&self) -> String {
+        let labels: Vec<String> = self.routes().into_iter().map(|line| line.label).collect();
+        strings::routes_name(&labels)
+    }
+
+    // The tray
+
+    pub fn tray_mark(&self) -> TrayMark {
+        if !self.reachable || !self.has_profile() {
+            return TrayMark::Off;
+        }
+        match self.hero_state() {
+            HeroState::Connected => TrayMark::Connected,
+            HeroState::Connecting | HeroState::Reconnecting => TrayMark::Connecting,
+            HeroState::Down => TrayMark::Down,
+            HeroState::OffRules => TrayMark::OffRules,
+            HeroState::Off => TrayMark::Off,
+        }
+    }
+
+    /// The tray menu's state line.
+    pub fn tray_line(&self) -> String {
+        strings::tray_line(&self.tray_state())
+    }
+
+    /// The design's tray tooltip, also the window's announcement text for the tray state.
+    pub fn summary(&self) -> String {
+        if !self.reachable {
+            return strings::summary_unreachable();
+        }
+        if !self.has_profile() {
+            return strings::summary_not_set_up();
+        }
+        let name = self.profile().map(names::profile).unwrap_or_default();
+        let rules = self.rules();
+        let (state, rules_text) = match self.connection() {
+            ConnectionState::Connected { since, .. } => (
+                strings::summary_connected(name, &self.time.describe(since)),
+                both_lists(rules),
+            ),
+            ConnectionState::Connecting { .. } => {
+                (strings::summary_connecting(name), both_lists(rules))
+            }
+            ConnectionState::Reconnecting { .. } => {
+                (strings::summary_reconnecting(name), both_lists(rules))
+            }
+            ConnectionState::Down { .. } => (
+                strings::summary_down(),
+                always_only(
+                    rules,
+                    strings::SUMMARY_DOWN_RULES_ONE,
+                    strings::summary_down_rules_many,
+                ),
+            ),
+            ConnectionState::Off => (
+                strings::summary_off(),
+                always_only(
+                    rules,
+                    strings::SUMMARY_OFF_RULES_ONE,
+                    strings::summary_off_rules_many,
+                ),
+            ),
+        };
+        match rules_text {
+            Some(rules_text) => format!("{state} {rules_text}"),
+            None => state,
+        }
+    }
+
+    /// Quit's label: the VPN keeps its state when the app quits, and says so while it is on.
+    pub fn quit_label(&self) -> String {
+        if self.reachable && !self.is_off() {
+            strings::quit_vpn_stays_on()
+        } else {
+            strings::quit()
+        }
+    }
+
+    /// The tray menu's copy item: it shows the address it copies.
+    pub fn copy_menu_label(&self) -> String {
+        match self.address() {
+            Some(address) => strings::menu_copy_address(&address.to_string()),
+            None => strings::MENU_COPY_ADDRESS_NONE.to_owned(),
+        }
+    }
+
+    /// Everything the tray shows, in one value the tray thread can own.
+    pub fn tray(&self) -> TrayView {
+        let has_profile = self.has_profile();
+        TrayView {
+            mark: self.tray_mark(),
+            state_line: self.tray_line(),
+            tooltip: self.summary(),
+            hero_label: self.action_label(),
+            hero_enabled: self.can_act(),
+            profile: self.profile().filter(|_| has_profile),
+            exit: has_profile.then(|| self.exit()),
+            copy_label: self.copy_menu_label(),
+            copy_enabled: self.address().is_some(),
+            quit_label: self.quit_label(),
+        }
+    }
+
+    // Helpers
+
+    fn connection(&self) -> ConnectionState {
+        self.status
+            .as_ref()
+            .map_or(ConnectionState::Off, |status| status.connection)
+    }
+
+    fn selection(&self) -> Option<Selection> {
+        self.status.as_ref().and_then(|status| status.selection)
+    }
+
+    fn active_selection(&self) -> Option<Selection> {
+        self.connection().selection()
+    }
+
+    fn rules(&self) -> RuleCounts {
+        self.status
+            .as_ref()
+            .map_or(RuleCounts::default(), |status| status.rules)
+    }
+
+    fn tray_state(&self) -> String {
+        if !self.reachable {
+            return strings::TRAY_UNREACHABLE.to_owned();
+        }
+        if !self.has_profile() {
+            return strings::TRAY_NOT_SET_UP.to_owned();
+        }
+        let name = self.profile().map(names::profile).unwrap_or_default();
+        match self.hero_state() {
+            HeroState::Connected => strings::tray_connected(name),
+            HeroState::Connecting => strings::tray_connecting(name),
+            HeroState::Reconnecting => strings::tray_reconnecting(name),
+            HeroState::Down => strings::TRAY_DOWN.to_owned(),
+            HeroState::Off | HeroState::OffRules => strings::TRAY_OFF.to_owned(),
+        }
+    }
+
+    fn line(&self, subject: &str, route: RouteState, lan: bool) -> RouteLine {
+        let (pattern, phrase) = match route {
+            RouteState::Through if lan => {
+                (RoutePattern::Through, strings::ROUTE_THROUGH_VPN.into())
+            }
+            RouteState::Through => {
+                let exit = match self.exit() {
+                    Exit::Cdn => strings::ROUTE_THROUGH_CDN,
+                    Exit::Reality => strings::EXIT_REALITY,
+                };
+                (RoutePattern::Through, strings::route_through_exit(exit))
+            }
+            RouteState::Waiting => (RoutePattern::Waiting, strings::ROUTE_WAITING.into()),
+            RouteState::Unreachable => {
+                (RoutePattern::Unreachable, strings::ROUTE_UNREACHABLE.into())
+            }
+            RouteState::Bypassed => (RoutePattern::Bypassed, strings::ROUTE_BYPASSED.into()),
+            RouteState::Direct => (RoutePattern::Direct, strings::ROUTE_DIRECT.into()),
+        };
+        RouteLine {
+            pattern,
+            label: strings::route_line(subject, &phrase),
+        }
+    }
+}
+
+fn plural(count: u32, one: &str, many: fn(u32) -> String) -> String {
+    if count == 1 {
+        one.to_owned()
+    } else {
+        many(count)
+    }
+}
+
+fn both_lists(rules: RuleCounts) -> Option<String> {
+    let always = (rules.always > 0).then(|| {
+        plural(
+            rules.always,
+            strings::ALWAYS_RULES_ONE,
+            strings::always_rules_many,
+        )
+    });
+    let never = (rules.never > 0).then(|| {
+        plural(
+            rules.never,
+            strings::NEVER_RULES_ONE,
+            strings::never_rules_many,
+        )
+    });
+    let lists = match (always, never) {
+        (Some(always), Some(never)) => Some(strings::rules_summary(&always, &never)),
+        (one, other) => one.or(other),
+    };
+    lists.map(|lists| strings::summary_rules(&lists))
+}
+
+/// The always rules' sentence while off or down; `None` without always rules.
+fn always_only(rules: RuleCounts, one: &str, many: fn(u32) -> String) -> Option<String> {
+    (rules.always > 0).then(|| plural(rules.always, one, many))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use shared::Routes;
+
+    use super::*;
+
+    /// Every time reads "09:14", so texts compare exactly.
+    pub(crate) struct FixedTime;
+
+    impl TimeText for FixedTime {
+        fn describe(&self, _at: Timestamp) -> String {
+            "09:14".to_owned()
+        }
+    }
+
+    pub(crate) const SINCE: Timestamp = Timestamp::from_unix_seconds(1_764_926_040);
+    pub(crate) const FULL: Selection = Selection {
+        profile: Profile::Full,
+        exit: Exit::Reality,
+    };
+
+    pub(crate) fn status(connection: ConnectionState, routes: Routes) -> AgentStatus {
+        AgentStatus {
+            connection,
+            selection: Some(FULL),
+            exits: vec![Exit::Reality],
+            routes,
+            rules: RuleCounts::default(),
+            address: Some(Ipv4Addr::new(10, 66, 0, 21)),
+            health: None,
+        }
+    }
+
+    pub(crate) fn first_run_status() -> AgentStatus {
+        AgentStatus {
+            connection: ConnectionState::Off,
+            selection: None,
+            exits: Vec::new(),
+            routes: Routes::default(),
+            rules: RuleCounts::default(),
+            address: None,
+            health: None,
+        }
+    }
+
+    fn connected() -> AgentStatus {
+        status(
+            ConnectionState::Connected {
+                selection: FULL,
+                since: SINCE,
+            },
+            Routes {
+                lan: Some(RouteState::Through),
+                internet: Some(RouteState::Through),
+                always: None,
+                never: None,
+            },
+        )
+    }
+
+    fn off_with_rules(always: u32) -> AgentStatus {
+        let mut off = status(
+            ConnectionState::Off,
+            Routes {
+                lan: None,
+                internet: Some(RouteState::Direct),
+                always: Some(RouteState::Through),
+                never: None,
+            },
+        );
+        off.rules = RuleCounts { always, never: 0 };
+        off
+    }
+
+    fn model(status: AgentStatus) -> StatusModel {
+        let mut model = StatusModel::new(Box::new(FixedTime));
+        model.apply(status);
+        model
+    }
+
+    #[test]
+    fn test_hero_connected_offers_disconnect_with_time() {
+        let model = model(connected());
+
+        assert_eq!(model.hero_state(), HeroState::Connected);
+        assert_eq!(model.action_label(), "Disconnect");
+        assert_eq!(model.title(), "Connected");
+        assert_eq!(model.subtitle(), "Full profile · since 09:14");
+    }
+
+    #[test]
+    fn test_hero_connecting_offers_cancel_and_one_waiting_line() {
+        let model = model(status(
+            ConnectionState::Connecting { selection: FULL },
+            Routes::default(),
+        ));
+
+        assert_eq!(model.hero_action(), HeroAction::Cancel);
+        assert_eq!(model.title(), "Connecting…");
+        assert!(model.is_profile_hint_visible());
+        assert_eq!(
+            model.routes(),
+            vec![RouteLine {
+                pattern: RoutePattern::Waiting,
+                label: "Starting the tunnel to the server".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn test_hero_off_with_rules_counts_always_rules() {
+        let one = model(off_with_rules(1));
+        let three = model(off_with_rules(3));
+
+        assert_eq!(one.hero_state(), HeroState::OffRules);
+        assert_eq!(one.title(), "Off · 1 rule active");
+        assert_eq!(three.title(), "Off · 3 rules active");
+        assert_eq!(three.subtitle(), "Always rules still use the VPN");
+        assert_eq!(three.hero_action(), HeroAction::Connect);
+    }
+
+    #[test]
+    fn test_off_routes_split_everything_else_from_always_rules() {
+        let model = model(off_with_rules(3));
+        let labels: Vec<String> = model.routes().into_iter().map(|line| line.label).collect();
+
+        assert_eq!(
+            labels,
+            vec![
+                "3 always rules · through REALITY",
+                "Everything else · direct",
+            ]
+        );
+        assert_eq!(
+            model.routes_name(),
+            "Routes now: 3 always rules · through REALITY; Everything else · direct"
+        );
+    }
+
+    #[test]
+    fn test_connected_routes_hide_always_rules_that_go_through_anyway() {
+        let mut connected = connected();
+        connected.rules = RuleCounts {
+            always: 2,
+            never: 1,
+        };
+        connected.routes.always = Some(RouteState::Through);
+        connected.routes.never = Some(RouteState::Direct);
+        let model = model(connected);
+        let patterns: Vec<RoutePattern> = model.routes().iter().map(|line| line.pattern).collect();
+        let labels: Vec<String> = model.routes().into_iter().map(|line| line.label).collect();
+
+        assert_eq!(
+            labels,
+            vec![
+                "LAN · through the VPN",
+                "Internet · through REALITY",
+                "1 never rule · direct",
+            ]
+        );
+        assert_eq!(
+            patterns,
+            vec![
+                RoutePattern::Through,
+                RoutePattern::Through,
+                RoutePattern::Direct
+            ]
+        );
+    }
+
+    #[test]
+    fn test_down_with_rules_reads_bypassed_and_hides_address() {
+        let mut down = status(
+            ConnectionState::Down {
+                selection: FULL,
+                since: SINCE,
+            },
+            Routes {
+                lan: Some(RouteState::Unreachable),
+                internet: Some(RouteState::Waiting),
+                always: Some(RouteState::Bypassed),
+                never: None,
+            },
+        );
+        down.rules = RuleCounts {
+            always: 2,
+            never: 0,
+        };
+        let model = model(down);
+
+        assert_eq!(model.title(), "VPN down, rules bypassed");
+        assert_eq!(model.subtitle(), "Full profile · down since 09:14");
+        assert!(model.is_down_banner_visible());
+        assert!(!model.is_address_row_visible());
+        assert_eq!(model.tray_mark(), TrayMark::Down);
+        assert_eq!(
+            model.summary(),
+            "GrouPN: VPN down, reconnecting. 2 always rules go direct until it is back."
+        );
+        assert_eq!(model.routes()[1].pattern, RoutePattern::Bypassed);
+    }
+
+    #[test]
+    fn test_summary_connected_matches_the_design_tooltip() {
+        let mut connected = connected();
+        connected.rules = RuleCounts {
+            always: 3,
+            never: 2,
+        };
+        let model = model(connected);
+
+        assert_eq!(
+            model.summary(),
+            "GrouPN: connected in Full since 09:14. 3 always rules, 2 never rules."
+        );
+        assert_eq!(model.tray_line(), "GrouPN · Connected in Full");
+    }
+
+    #[test]
+    fn test_rules_summary_names_each_list() {
+        let mut off = off_with_rules(3);
+        assert_eq!(model(off.clone()).rules_summary(), "3 always via VPN");
+        off.rules.never = 2;
+        assert_eq!(
+            model(off.clone()).rules_summary(),
+            "3 always via VPN, 2 never via VPN"
+        );
+        off.rules = RuleCounts::default();
+        assert_eq!(model(off).rules_summary(), "No rules");
+    }
+
+    #[test]
+    fn test_quit_label_says_vpn_stays_on_only_while_on() {
+        assert_eq!(
+            model(connected()).quit_label(),
+            "Quit GrouPN (VPN Stays On)"
+        );
+        assert_eq!(model(off_with_rules(0)).quit_label(), "Quit GrouPN");
+
+        let mut away = model(connected());
+        away.set_unreachable();
+        assert_eq!(away.quit_label(), "Quit GrouPN");
+    }
+
+    #[test]
+    fn test_unreachable_keeps_status_and_marks_tray_off() {
+        let mut model = model(connected());
+        model.set_unreachable();
+
+        assert_eq!(model.title(), "Connected");
+        assert_eq!(model.tray_mark(), TrayMark::Off);
+        assert_eq!(model.summary(), "GrouPN: can't reach the GrouPN service.");
+        assert!(!model.can_act());
+    }
+
+    #[test]
+    fn test_first_run_has_no_profile_and_cannot_act() {
+        let mut model = model(first_run_status());
+
+        assert!(!model.has_profile());
+        assert_eq!(model.summary(), "GrouPN: not set up yet.");
+        assert_eq!(model.begin_action(), None);
+        let tray = model.tray();
+        assert_eq!(tray.profile, None);
+        assert_eq!(tray.exit, None);
+        assert!(!tray.copy_enabled);
+        assert_eq!(tray.copy_label, "Copy My Address");
+    }
+
+    #[test]
+    fn test_begin_action_blocks_a_second_call_until_finished() {
+        let mut model = model(connected());
+
+        assert_eq!(model.begin_action(), Some(HeroAction::Disconnect));
+        assert!(model.is_acting());
+        assert_eq!(model.begin_action(), None);
+        assert!(!model.tray().hero_enabled);
+
+        model.finish_action(Err(CallFailure::Refused(contract::Error::Agent(
+            contract::AgentError::Busy,
+        ))));
+        assert!(!model.is_acting());
+        assert_eq!(
+            model.action_error(),
+            Some("GrouPN is busy with another change. Try again in a moment.")
+        );
+
+        assert_eq!(model.begin_action(), Some(HeroAction::Disconnect));
+        assert_eq!(model.action_error(), None);
+        model.finish_action(Ok(()));
+        assert_eq!(model.action_error(), None);
+    }
+
+    #[test]
+    fn test_action_error_clears_on_a_new_state_or_unreachable() {
+        let refused = || {
+            Err(CallFailure::Refused(contract::Error::Agent(
+                contract::AgentError::Busy,
+            )))
+        };
+        let mut model = model(off_with_rules(0));
+        model.begin_action();
+        model.finish_action(refused());
+
+        model.apply(off_with_rules(0));
+        assert!(model.action_error().is_some());
+
+        model.apply(connected());
+        assert_eq!(model.action_error(), None);
+
+        model.begin_action();
+        model.finish_action(refused());
+        model.set_unreachable();
+        assert_eq!(model.action_error(), None);
+    }
+
+    #[test]
+    fn test_tray_copy_item_shows_the_address() {
+        let tray = model(connected()).tray();
+
+        assert_eq!(tray.copy_label, "Copy My Address (10.66.0.21)");
+        assert!(tray.copy_enabled);
+        assert_eq!(tray.profile, Some(Profile::Full));
+        assert_eq!(tray.exit, Some(Exit::Reality));
+        assert_eq!(tray.mark, TrayMark::Connected);
+    }
+
+    #[test]
+    fn test_off_shows_connect_with_and_address_note() {
+        let model = model(off_with_rules(0));
+
+        assert!(model.is_connect_with_visible());
+        assert_eq!(model.profile_picker_name(), "Profile to connect with");
+        assert_eq!(
+            model.address_note(),
+            Some("Reachable by peers once you connect")
+        );
+        assert!(!model.is_exit_row_visible());
+        assert!(model.is_rules_row_visible());
+    }
+
+    #[test]
+    fn test_cdn_exit_names_the_fallback_in_route_lines() {
+        let mut connected = connected();
+        let cdn = Selection {
+            profile: Profile::Internet,
+            exit: Exit::Cdn,
+        };
+        connected.connection = ConnectionState::Connected {
+            selection: cdn,
+            since: SINCE,
+        };
+        connected.routes.lan = None;
+        let model = model(connected);
+
+        assert_eq!(model.exit_name(), "CDN fallback");
+        assert_eq!(
+            model.routes()[0].label,
+            "Internet · through the CDN fallback"
+        );
+    }
+}

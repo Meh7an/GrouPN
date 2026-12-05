@@ -1,0 +1,34 @@
+//! GrouPN for Linux: a GTK 4 and libadwaita window, and a StatusNotifierItem tray where the
+//! desktop has one (KDE, GNOME with the AppIndicator extension). Its state layer is
+//! `groupn-linux-core`.
+//!
+//! `--agent-socket PATH|fake`, then `GROUPN_AGENT_SOCKET`, name the agent's socket; the default
+//! is the agent service's, `/run/groupn/agent.sock`.
+
+#[cfg(target_os = "linux")]
+mod app;
+#[cfg(target_os = "linux")]
+mod first_run_view;
+#[cfg(target_os = "linux")]
+mod status_view;
+#[cfg(target_os = "linux")]
+mod style;
+#[cfg(target_os = "linux")]
+mod time;
+#[cfg(target_os = "linux")]
+mod tray;
+#[cfg(target_os = "linux")]
+mod window;
+
+#[cfg(target_os = "linux")]
+fn main() -> gtk::glib::ExitCode {
+    app::run()
+}
+
+/// The app only runs on Linux; elsewhere the crate builds to this stub, so the workspace stays
+/// green on every CI runner.
+#[cfg(not(target_os = "linux"))]
+fn main() -> std::process::ExitCode {
+    eprintln!("{} for Linux runs on Linux only", shared::PRODUCT_NAME);
+    std::process::ExitCode::FAILURE
+}

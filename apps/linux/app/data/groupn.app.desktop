@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GrouPN
+Comment=Connect to your GrouPN network
+Exec=groupn-linux
+Icon=network-vpn
+Categories=Network;
+StartupNotify=true

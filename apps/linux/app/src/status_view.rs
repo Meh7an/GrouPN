@@ -1,0 +1,460 @@
+//! The Status view (design/screens/ScreenStatus.dc.html): the banners, the hero with its route
+//! figure, the profile, and the address, exit route and rules rows.
+
+use std::{cell::RefCell, f64::consts::TAU};
+
+use adw::prelude::*;
+use groupn_linux_core::{
+    names,
+    status::{HeroAction, HeroState, RouteLine, RoutePattern, StatusModel},
+    strings,
+    tokens::{Palette, Rgb},
+};
+use gtk::cairo;
+
+use crate::style;
+
+const MARGIN: i32 = 16;
+const ROUTE_WIDTH: i32 = 56;
+const ROUTE_HEIGHT: i32 = 16;
+const ROUTE_STROKE: f64 = 3.0;
+const ROUTE_NODE: f64 = 5.0;
+
+/// The Status view's widgets. The app wires the hero, the copy button and the banners' buttons.
+pub struct StatusView {
+    pub root: gtk::Box,
+    pub hero: gtk::Button,
+    pub copy_button: gtk::Button,
+    down_banner: adw::Banner,
+    error_banner: adw::Banner,
+    hero_glyph: gtk::Image,
+    hero_label: gtk::Label,
+    title: gtk::Label,
+    subtitle: gtk::Label,
+    routes: gtk::Box,
+    connect_with: gtk::Label,
+    profiles: adw::ToggleGroup,
+    hint: gtk::Label,
+    info: gtk::ListBox,
+    address_row: gtk::ListBoxRow,
+    address_value: gtk::Label,
+    address_note: gtk::Label,
+    exit_row: gtk::ListBoxRow,
+    exit_value: gtk::Label,
+    rules_row: gtk::ListBoxRow,
+    rules_value: gtk::Label,
+    shown_routes: RefCell<Vec<RouteLine>>,
+}
+
+impl StatusView {
+    pub fn new() -> Self {
+        let down_banner = adw::Banner::new(&strings::keeps_trying());
+        let error_banner = adw::Banner::new("");
+
+        let hero_glyph = gtk::Image::builder()
+            .icon_name("system-shutdown-symbolic")
+            .css_classes(["groupn-hero-glyph"])
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build();
+        let hero_label = gtk::Label::builder()
+            .css_classes(["groupn-hero-label"])
+            .build();
+        let hero_face = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .valign(gtk::Align::Center)
+            .build();
+        hero_face.append(&hero_glyph);
+        hero_face.append(&hero_label);
+        let hero = gtk::Button::builder()
+            .child(&hero_face)
+            .halign(gtk::Align::Center)
+            .css_classes(["groupn-hero", "off"])
+            .build();
+
+        let title = gtk::Label::builder()
+            .css_classes(["title-1"])
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .build();
+        let subtitle = gtk::Label::builder()
+            .css_classes(["dim-label"])
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .build();
+        let routes = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .halign(gtk::Align::Center)
+            .accessible_role(gtk::AccessibleRole::Group)
+            .build();
+
+        let hero_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(8)
+            .margin_top(8)
+            .margin_bottom(8)
+            .build();
+        hero_box.append(&hero);
+        hero_box.append(&title);
+        hero_box.append(&subtitle);
+        hero_box.append(&routes);
+
+        let connect_with = gtk::Label::builder()
+            .label(strings::CONNECT_WITH)
+            .xalign(0.0)
+            .css_classes(["heading"])
+            .build();
+        let profiles = adw::ToggleGroup::builder()
+            .homogeneous(true)
+            .sensitive(false)
+            .build();
+        for profile in names::PROFILES {
+            profiles.add(
+                adw::Toggle::builder()
+                    .name(profile_key(profile))
+                    .label(names::profile(profile))
+                    .build(),
+            );
+        }
+        let hint = gtk::Label::builder()
+            .label(strings::PROFILE_HINT)
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["dim-label", "caption"])
+            .build();
+
+        let copy_button = gtk::Button::builder()
+            .icon_name("edit-copy-symbolic")
+            .tooltip_text(strings::COPY_ADDRESS)
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        copy_button.update_property(&[gtk::accessible::Property::Label(strings::COPY_ADDRESS)]);
+        let address_value = value_label(&["monospace", "numeric"]);
+        address_value.set_selectable(true);
+        let address_note = value_label(&["dim-label", "caption"]);
+        let address_row = info_row(
+            strings::MY_ADDRESS,
+            &[&address_value, &address_note],
+            &copy_button,
+        );
+        let exit_value = value_label(&[]);
+        let exit_row = info_row(
+            strings::EXIT_ROUTE,
+            &[&exit_value],
+            &later_button(strings::CHANGE_EXIT_ROUTE),
+        );
+        let rules_value = value_label(&[]);
+        let rules_row = info_row(
+            strings::RULES_TITLE,
+            &[&rules_value],
+            &later_button(strings::EDIT_RULES),
+        );
+        let info = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        info.append(&address_row);
+        info.append(&exit_row);
+        info.append(&rules_row);
+
+        let content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(MARGIN)
+            .margin_top(MARGIN)
+            .margin_bottom(MARGIN)
+            .margin_start(MARGIN)
+            .margin_end(MARGIN)
+            .build();
+        content.append(&hero_box);
+        content.append(&connect_with);
+        content.append(&profiles);
+        content.append(&hint);
+        content.append(&info);
+        let clamp = adw::Clamp::builder()
+            .maximum_size(560)
+            .child(&content)
+            .build();
+        let scrolled = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(&clamp)
+            .build();
+
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(&down_banner);
+        root.append(&error_banner);
+        root.append(&scrolled);
+
+        Self {
+            root,
+            hero,
+            copy_button,
+            down_banner,
+            error_banner,
+            hero_glyph,
+            hero_label,
+            title,
+            subtitle,
+            routes,
+            connect_with,
+            profiles,
+            hint,
+            info,
+            address_row,
+            address_value,
+            address_note,
+            exit_row,
+            exit_value,
+            rules_row,
+            rules_value,
+            shown_routes: RefCell::new(Vec::new()),
+        }
+    }
+
+    pub fn render(&self, status: &StatusModel) {
+        self.down_banner
+            .set_revealed(status.is_down_banner_visible());
+        match status.action_error() {
+            Some(error) => {
+                self.error_banner.set_title(error);
+                self.error_banner.set_revealed(true);
+            }
+            None => self.error_banner.set_revealed(false),
+        }
+
+        let (glyph, state_class) = hero_look(status.hero_state(), status.hero_action());
+        self.hero.set_css_classes(&["groupn-hero", state_class]);
+        self.hero_glyph.set_icon_name(Some(glyph));
+        self.hero_label.set_label(status.action_label());
+        self.hero.set_sensitive(status.can_act());
+        self.hero
+            .update_property(&[gtk::accessible::Property::Label(status.action_label())]);
+        self.title.set_label(&status.title());
+        self.subtitle.set_label(&status.subtitle());
+        self.render_routes(status);
+
+        self.connect_with
+            .set_visible(status.is_connect_with_visible());
+        self.profiles
+            .set_active_name(status.profile().map(profile_key));
+        self.profiles
+            .update_property(&[gtk::accessible::Property::Label(
+                status.profile_picker_name(),
+            )]);
+        self.hint.set_visible(status.is_profile_hint_visible());
+
+        self.info.set_visible(status.is_info_card_visible());
+        self.address_row
+            .set_visible(status.is_address_row_visible());
+        if let Some(address) = status.address() {
+            self.address_value.set_label(&address.to_string());
+        }
+        self.address_note
+            .set_label(status.address_note().unwrap_or_default());
+        self.address_note
+            .set_visible(status.address_note().is_some());
+        self.exit_row.set_visible(status.is_exit_row_visible());
+        self.exit_value.set_label(status.exit_name());
+        self.rules_row.set_visible(status.is_rules_row_visible());
+        self.rules_value.set_label(&status.rules_summary());
+    }
+
+    /// Draws the route lines again, as after a theme change.
+    pub fn redraw(&self) {
+        let mut child = self.routes.first_child();
+        while let Some(line) = child {
+            if let Some(area) = line.first_child() {
+                area.queue_draw();
+            }
+            child = line.next_sibling();
+        }
+    }
+
+    fn render_routes(&self, status: &StatusModel) {
+        let lines = status.routes();
+        self.routes
+            .update_property(&[gtk::accessible::Property::Label(&status.routes_name())]);
+        if *self.shown_routes.borrow() == lines {
+            return;
+        }
+        while let Some(child) = self.routes.first_child() {
+            self.routes.remove(&child);
+        }
+        for line in &lines {
+            self.routes.append(&route_row(line));
+        }
+        *self.shown_routes.borrow_mut() = lines;
+    }
+}
+
+/// The hero's glyph and style class for its state.
+fn hero_look(state: HeroState, action: HeroAction) -> (&'static str, &'static str) {
+    let glyph = match action {
+        HeroAction::Cancel => "process-stop-symbolic",
+        HeroAction::Connect | HeroAction::Disconnect => "system-shutdown-symbolic",
+    };
+    let class = match state {
+        HeroState::Connected | HeroState::Reconnecting => "connected",
+        HeroState::Connecting => "connecting",
+        HeroState::Down => "down",
+        HeroState::Off | HeroState::OffRules => "off",
+    };
+    (glyph, class)
+}
+
+/// The toggle name of a profile in the pickers.
+pub fn profile_key(profile: shared::Profile) -> &'static str {
+    match profile {
+        shared::Profile::Lan => "lan",
+        shared::Profile::Internet => "internet",
+        shared::Profile::Full => "full",
+    }
+}
+
+/// The profile a picker's toggle name stands for.
+pub fn profile_from_key(key: &str) -> Option<shared::Profile> {
+    names::PROFILES
+        .into_iter()
+        .find(|&profile| profile_key(profile) == key)
+}
+
+fn value_label(classes: &[&str]) -> gtk::Label {
+    gtk::Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(classes.to_vec())
+        .build()
+}
+
+/// A button for an action that arrives in a later milestone: shown, never sensitive.
+fn later_button(label: &str) -> gtk::Button {
+    gtk::Button::builder()
+        .label(label)
+        .valign(gtk::Align::Center)
+        .sensitive(false)
+        .css_classes(["flat"])
+        .build()
+}
+
+/// One row of the info list: a caption, its values, and an action at the end.
+fn info_row(
+    title: &str,
+    values: &[&gtk::Label],
+    action: &impl IsA<gtk::Widget>,
+) -> gtk::ListBoxRow {
+    let text = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(2)
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .build();
+    text.append(
+        &gtk::Label::builder()
+            .label(title)
+            .xalign(0.0)
+            .css_classes(["dim-label", "caption"])
+            .build(),
+    );
+    for value in values {
+        text.append(*value);
+    }
+    let line = gtk::Box::builder()
+        .spacing(8)
+        .margin_start(12)
+        .margin_end(12)
+        .margin_top(8)
+        .margin_bottom(8)
+        .height_request(40)
+        .build();
+    line.append(&text);
+    line.append(action);
+    gtk::ListBoxRow::builder()
+        .child(&line)
+        .activatable(false)
+        .build()
+}
+
+fn route_row(line: &RouteLine) -> gtk::Box {
+    let pattern = line.pattern;
+    let area = gtk::DrawingArea::builder()
+        .content_width(ROUTE_WIDTH)
+        .content_height(ROUTE_HEIGHT)
+        .valign(gtk::Align::Center)
+        .accessible_role(gtk::AccessibleRole::Presentation)
+        .build();
+    area.set_draw_func(move |_, context, width, height| {
+        let palette = Palette::for_theme(style::theme());
+        // A failed draw leaves the line blank; the label beside it still says the route.
+        let _ = draw_route(
+            context,
+            f64::from(width),
+            f64::from(height),
+            pattern,
+            &palette,
+        );
+    });
+    let label = gtk::Label::builder()
+        .label(&line.label)
+        .xalign(0.0)
+        .wrap(true)
+        .build();
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row.append(&area);
+    row.append(&label);
+    row
+}
+
+/// One route line: solid through the VPN, dashed direct, dotted waiting or unreachable, amber
+/// dashed with a square end for bypassed.
+fn draw_route(
+    context: &cairo::Context,
+    width: f64,
+    height: f64,
+    pattern: RoutePattern,
+    palette: &Palette,
+) -> Result<(), cairo::Error> {
+    const DASHED: &[f64] = &[6.0, 4.0];
+    const DOTTED: &[f64] = &[0.1, 6.0];
+    let (color, dash): (Rgb, &[f64]) = match pattern {
+        RoutePattern::Through => (palette.tunnel_fg, &[]),
+        RoutePattern::Direct => (palette.route_direct, DASHED),
+        RoutePattern::Waiting => (palette.route_direct, DOTTED),
+        RoutePattern::Unreachable => (palette.status_down_fg, DOTTED),
+        RoutePattern::Bypassed => (palette.status_bypassed_fg, DASHED),
+    };
+    let (red, green, blue) = color.fractions();
+    context.set_source_rgb(red, green, blue);
+    let middle = height / 2.0;
+    let start = ROUTE_NODE;
+    let end = width - ROUTE_NODE;
+
+    context.set_line_width(ROUTE_STROKE);
+    context.set_line_cap(cairo::LineCap::Round);
+    context.set_dash(dash, 0.0);
+    context.move_to(start, middle);
+    context.line_to(end, middle);
+    context.stroke()?;
+    context.set_dash(&[], 0.0);
+
+    context.arc(start, middle, ROUTE_NODE - 1.0, 0.0, TAU);
+    context.fill()?;
+    match pattern {
+        RoutePattern::Bypassed => {
+            let side = (ROUTE_NODE - 1.0) * 2.0;
+            context.rectangle(end - side / 2.0, middle - side / 2.0, side, side);
+            context.fill()
+        }
+        RoutePattern::Through => {
+            context.arc(end, middle, ROUTE_NODE - 1.0, 0.0, TAU);
+            context.fill()
+        }
+        RoutePattern::Direct | RoutePattern::Waiting | RoutePattern::Unreachable => {
+            context.set_line_width(2.0);
+            context.new_sub_path();
+            context.arc(end, middle, ROUTE_NODE - 2.0, 0.0, TAU);
+            context.stroke()
+        }
+    }
+}

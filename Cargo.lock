@@ -1593,6 +1593,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "groupn-linux"
+version = "0.1.0"
+dependencies = [
+ "groupn-linux-core",
+ "gtk4",
+ "ksni",
+ "libadwaita",
+ "shared",
+ "tokio",
+]
+
+[[package]]
+name = "groupn-linux-core"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "fake-agent",
+ "ipc",
+ "shared",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tonic",
+]
+
+[[package]]
 name = "gsk4"
 version = "0.11.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

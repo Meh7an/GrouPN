@@ -1,0 +1,20 @@
+[package]
+name = "groupn-linux-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+contract = { version = "0.1.0", path = "../../../contract" }
+shared = { version = "0.1.0", path = "../../../shared" }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["sync", "time", "rt", "macros"] }
+tonic = "0.14.9"
+
+[dev-dependencies]
+fake-agent = { path = "../../../fake-agent" }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+ipc = { version = "0.1.0", path = "../../../ipc" }
