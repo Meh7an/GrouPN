@@ -1,0 +1,262 @@
+import AgentContract
+import Observation
+
+/// A peer on the admin lists, this device included.
+public struct AdminPeerRow: Sendable, Hashable, Identifiable {
+    public var name: String
+    public var kind: DeviceKind
+    public var address: String
+    public var subnets: String
+
+    public var id: String {
+        name
+    }
+
+    public var kindLabel: String {
+        kind == .app ? Strings.kindPhone : Strings.kindNode
+    }
+
+    /// " · Node", after the name on the row's first line.
+    public var kindSuffix: String {
+        " · \(kindLabel)"
+    }
+
+    public var optionsName: String {
+        Strings.adminPeerOptions(name)
+    }
+
+    /// "10.66.0.24 · 192.168.50.0/24", the row's second line.
+    public var detail: String {
+        subnets.isEmpty ? address : "\(address) · \(subnets)"
+    }
+
+    public var revokeTitle: String {
+        Strings.adminRevokeTitle(name)
+    }
+
+    public var revokeBody: String {
+        Strings.adminRevokeBody(name)
+    }
+
+    public var revokeButton: String {
+        Strings.adminRevokeButton(name)
+    }
+
+    public var moveTitle: String {
+        Strings.adminMoveTitle(name)
+    }
+
+    public var moveIntro: String {
+        Strings.adminMoveIntro(name, address)
+    }
+
+    public var accessibleName: String {
+        Strings.adminPeerRowName(name, kindLabel, detail)
+    }
+}
+
+/// Admin's Peers and Bundles pages (design/screens/ScreenAdmin.dc.html): every peer with add,
+/// move to another address, revoke and save its bundle. Each change is signed and audited, one
+/// at a time, and the list is read again after it.
+@MainActor
+@Observable
+public final class AdminPeersModel {
+    public static let overlayPrefix = "10.66.0."
+
+    @ObservationIgnored private let gateway: any AgentGateway
+    @ObservationIgnored private let session: AdminSession
+    @ObservationIgnored private let saver: any FileSaver
+
+    public private(set) var rows: [AdminPeerRow] = []
+    public private(set) var isBusy = false
+    public private(set) var error: String?
+    /// What the last change did, such as "Revoked laptop-02".
+    public private(set) var notice: String?
+    /// The peer just added, whose bundle the page offers; nil otherwise.
+    public private(set) var added: String?
+
+    public init(gateway: any AgentGateway, session: AdminSession, saver: any FileSaver) {
+        self.gateway = gateway
+        self.session = session
+        self.saver = saver
+    }
+
+    /// "Add, re-address or revoke · 6 peers", the admin hub's Peers row.
+    public var hubDetail: String {
+        Strings.adminHubPeersDetail(Strings.adminPeerCount(rows.count))
+    }
+
+    public var canChange: Bool {
+        !isBusy
+    }
+
+    public var addedNotice: String {
+        added.map(Strings.adminAddedSaveBundle) ?? ""
+    }
+
+    /// Reads the peers from the server.
+    public func load() async {
+        do {
+            switch try await gateway.listPeers().result {
+            case .peers(let list):
+                rows = list.peers
+                    .map(\.peer)
+                    .sorted { $0.host.number < $1.host.number }
+                    .map(Self.row)
+                error = nil
+            case .error(let refusal):
+                error = Names.describe(refusal)
+            case nil:
+                error = Strings.errorRefused
+            }
+        } catch {
+            self.error = Strings.errorUnavailable
+        }
+    }
+
+    public func newAddForm() -> AddPeerForm {
+        AddPeerForm(prefix: Self.overlayPrefix)
+    }
+
+    /// Fills the Add a Peer form's address with the lowest free number; a failed read shows
+    /// above the form.
+    public func prepare(_ form: AddPeerForm) async {
+        form.error = await loadFree(into: form.host, fillLowest: true)
+    }
+
+    public func newMoveField(_ row: AdminPeerRow) -> HostField {
+        let number = row.address.hasPrefix(Self.overlayPrefix)
+            ? String(row.address.dropFirst(Self.overlayPrefix.count))
+            : row.address
+        return HostField(prefix: Self.overlayPrefix, current: HostNumbers.parse(number))
+    }
+
+    /// Fills a host field's suggestions from the server's free numbers; returns why it could
+    /// not, or nil.
+    public func loadFree(into field: HostField, fillLowest: Bool) async -> String? {
+        do {
+            switch try await gateway.listFreeAddresses().result {
+            case .free(let list):
+                let free = list.hosts.map(\.number)
+                field.setFree(free, fillLowest: fillLowest)
+                return free.isEmpty ? Strings.errorPoolFull : nil
+            case .error(let refusal):
+                return Names.describe(refusal)
+            case nil:
+                return Strings.errorRefused
+            }
+        } catch {
+            return Strings.errorUnavailable
+        }
+    }
+
+    /// Adds the form's peer. Returns true once added; otherwise the reason shows on the form's
+    /// field or above it.
+    public func add(_ form: AddPeerForm) async -> Bool {
+        guard let peer = form.toPeer(), !isBusy else { return false }
+        form.isBusy = true
+        form.error = nil
+        let result = await run(.with { $0.addPeer.peer = peer })
+        form.isBusy = false
+        guard let outcome = result.outcome else {
+            show(result, on: form)
+            return false
+        }
+        if case .peerAdded(let added)? = outcome.outcome, added.hasPeer {
+            self.added = added.peer.name
+        } else {
+            self.added = peer.name
+        }
+        notice = nil
+        return true
+    }
+
+    /// Moves a peer to the field's number; false with the reason on the field.
+    public func move(_ row: AdminPeerRow, to field: HostField) async -> Bool {
+        guard field.isValid, let host = field.host, !isBusy else { return false }
+        let result = await run(.with {
+            $0.readdressPeer.name = row.name
+            $0.readdressPeer.host.number = host
+        })
+        guard result.succeeded else {
+            field.error = result.error
+            return false
+        }
+        notice = Strings.adminMoved(row.name, Self.overlayPrefix + String(host))
+        return true
+    }
+
+    /// Revokes a peer, once the user confirmed it.
+    public func revoke(_ row: AdminPeerRow) async {
+        guard !isBusy else { return }
+        let result = await run(.with { $0.revokePeer.name = row.name })
+        if result.succeeded {
+            notice = Strings.adminRevoked(row.name)
+            if added == row.name {
+                added = nil
+            }
+        } else {
+            error = result.error
+        }
+    }
+
+    /// Exports a peer's bundle and saves it where the user picks: a node's one file through a
+    /// save panel, a phone's profiles into a folder.
+    public func saveBundle(_ name: String) async {
+        guard !isBusy else { return }
+        let result = await run(.with { $0.exportBundle.name = name }, reload: false)
+        guard let outcome = result.outcome else {
+            error = result.error
+            return
+        }
+        guard case .bundleExported(let bundle)? = outcome.outcome else {
+            error = Strings.errorRefused
+            return
+        }
+        let files = bundle.files.isEmpty ? [bundle.file] : bundle.files
+        let saved = files.count == 1
+            ? await saver.save(files[0])
+            : await saver.saveIntoFolder(files)
+        switch saved {
+        case .saved: notice = Strings.adminBundleSaved(name)
+        case .exists: notice = Strings.adminBundleExists
+        case .failed: notice = Strings.adminBundleFailed
+        case .cancelled: notice = nil
+        }
+        if saved == .saved && added == name {
+            added = nil
+        }
+    }
+
+    public func dismissAdded() {
+        added = nil
+    }
+
+    private func run(_ action: AdminAction, reload: Bool = true) async -> AdminResult {
+        isBusy = true
+        error = nil
+        defer { isBusy = false }
+        let result = await session.run(action)
+        if result.succeeded && reload {
+            await load()
+        }
+        return result
+    }
+
+    private func show(_ result: AdminResult, on form: AddPeerForm) {
+        switch result.refusal?.code {
+        case .addressTaken: form.host.error = result.error
+        case .nameTaken: form.nameError = result.error
+        default: form.error = result.error
+        }
+    }
+
+    private static func row(_ peer: Groupn_Agent_V1_Peer) -> AdminPeerRow {
+        AdminPeerRow(
+            name: peer.name,
+            kind: peer.kind,
+            address: peer.hasHost ? Names.name(of: peer.host) : "",
+            subnets: peer.subnets.joined(separator: ", ")
+        )
+    }
+}

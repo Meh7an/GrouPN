@@ -487,4 +487,183 @@ public enum Strings {
     static let errorServiceNotRunning =
         "The \(product) service isn't running on this device, so the bundle can't be imported. Start the service, then try again."
     static let errorFileUnreadable = "This file can't be read. Choose another copy of the bundle."
+
+    // Admin refusals
+    static func errorNameTaken(_ name: String) -> String {
+        "\(name) is already a peer. Pick another name."
+    }
+    static func errorPeerNotFound(_ name: String) -> String {
+        "\(name) is no longer on the server's peers list."
+    }
+    static let errorKeyNotAdmin =
+        "The server didn't accept this key. Choose a key on the admin list, or ask an admin to add yours."
+    static let errorSignatureInvalid =
+        "The server couldn't verify the signature. Try again, or choose another key."
+    static let errorChallengeSpent =
+        "The signing request ran out before the server got the signature. Try again."
+
+    // Admin: unlock and hub
+    public static let adminTitle = "Admin"
+    public static let adminUnlockTitle = "Unlock Admin"
+    public static let adminPeersTitle = "Admin · Peers"
+    public static let adminBundlesTitle = "Admin · Bundles"
+    public static let adminAuditTitle = "Admin · Audit Log"
+    public static let adminUnlockIntro =
+        "Admin changes need a signature from an SSH key on the server's admin list. \(product) asks your SSH agent to sign; the key never leaves this device."
+    public static let adminKeyLabel = "Key"
+    static func adminKeyTitle(_ name: String, _ kind: String) -> String { "\(name) · \(kind)" }
+    static let adminSecurityKey = "Security key"
+    static let adminSshKey = "SSH key"
+    static let adminKindEd25519 = "ed25519"
+    static let adminKindSk = "sk-ed25519"
+    static func adminKeyTouch(_ fingerprint: String) -> String {
+        "\(fingerprint) · Touch the key when it blinks"
+    }
+    static let adminTouchKey = "Touch the key when it blinks."
+    public static let adminUnlockButton = "Unlock With This Key"
+    static let adminNoKeys =
+        "No keys found? Start your SSH agent, or add a key to it, then come back."
+    static let adminNoAgent =
+        "No SSH agent answered. Check that SSH_AUTH_SOCK names a running agent, add your key with ssh-add, then come back."
+    static func adminNoUsableKeys(_ count: Int) -> String {
+        count == 1
+            ? "Your SSH agent has 1 key, but \(product) needs an ed25519 key or a security key."
+            : "Your SSH agent has \(count) keys, but \(product) needs an ed25519 key or a security key."
+    }
+    public static let adminLookAgain = "Look Again"
+    static let adminNeedsConnection =
+        "Admin needs the VPN connected in LAN or Full, since the server answers only through the VPN."
+    static let adminNeedsLan =
+        "Admin needs the LAN, which the Internet profile turns off. Switch to LAN or Full."
+    public static let adminUnavailableTitle = "Admin isn't available now"
+    static func adminUnlockedAs(_ name: String) -> String {
+        "Unlocked as \(name). Each change asks your key to sign."
+    }
+    public static let adminLock = "Lock"
+    static let adminLocked = "Admin is locked. Unlock it again to make changes."
+    static let adminLockedExpired = "Admin locked after 15 minutes. Unlock it again to go on."
+    static let adminLockedDisconnected =
+        "Admin locked when the VPN left LAN or Full. Unlock it again to go on."
+    static let adminNotSigned =
+        "Your SSH agent didn't sign the change, so nothing changed. Check that the key is still in the agent, then try again."
+    public static let adminHubPeers = "Peers"
+    static func adminHubPeersDetail(_ count: String) -> String {
+        "Add, re-address or revoke · \(count)"
+    }
+    public static let adminHubBundles = "Bundles"
+    public static let adminHubBundlesDetail = "Download a node bundle or a phone profile"
+    public static let adminHubAudit = "Audit log"
+    public static let adminHubAuditDetail = "Every admin change, who signed it, and the result"
+    static func adminPeerCount(_ count: Int) -> String { "\(count) peers" }
+
+    // Admin: peers and bundles
+    static func adminPeerRowName(_ name: String, _ kind: String, _ detail: String) -> String {
+        "\(name), \(kind), \(detail)"
+    }
+    public static let adminAddPeer = "Add Peer…"
+    public static let adminAddPeerTitle = "Add a Peer"
+    public static let adminPeerNameLabel = "Name"
+    public static let adminPeerNamePlaceholder = "desk-02"
+    public static let adminPeerNameHint = "Lowercase letters, digits and hyphens."
+    public static let adminPeerKindLabel = "Kind"
+    public static let adminPeerKindNodeHint = "Node: a computer running \(product)"
+    public static let adminPeerKindPhoneHint = "Phone: the sing-box app"
+    public static let adminAddressLabel = "Address"
+    public static let adminSubnetsLabel = "Subnets it routes (optional)"
+    public static let adminSubnetsPlaceholder = "192.168.50.0/24"
+    public static let adminAddPeerNote =
+        "Your key signs this change, and it is written to the audit log. Save the new peer's bundle next and send it to the device."
+    public static let adminAddButton = "Add"
+    static let adminNameInvalid = "Use lowercase letters, digits and inner hyphens, at most 63."
+    static func adminSubnetInvalid(_ subnet: String) -> String {
+        "\(subnet) isn't a network such as 192.168.50.0/24."
+    }
+    static func adminSubnetInOverlay(_ subnet: String) -> String {
+        "\(subnet) overlaps the VPN's own addresses."
+    }
+    static func adminSubnetTwice(_ subnet: String) -> String { "\(subnet) is listed twice." }
+    static func adminAddedSaveBundle(_ name: String) -> String {
+        "Added \(name). Save its bundle and send it to the device."
+    }
+    public static let adminSaveBundle = "Save Bundle…"
+    public static let adminMove = "Move to Another Address…"
+    static func adminMoveTitle(_ name: String) -> String { "Move \(name)" }
+    static func adminMoveIntro(_ name: String, _ address: String) -> String {
+        "\(name) is at \(address) now. It needs a new bundle after the move."
+    }
+    public static let adminMoveButton = "Move"
+    static let adminMoveSameAddress = "The peer is at this address already."
+    static func adminMoved(_ name: String, _ address: String) -> String {
+        "Moved \(name) to \(address)"
+    }
+    public static let adminRevoke = "Revoke…"
+    static func adminRevokeTitle(_ name: String) -> String { "Revoke \(name)?" }
+    static func adminRevokeBody(_ name: String) -> String {
+        "\(name) loses access now. Its keys can't be restored; it would need a new bundle."
+    }
+    public static let adminSignsNote =
+        "Your key signs this change when you confirm, and it is written to the audit log."
+    static func adminRevokeButton(_ name: String) -> String { "Revoke \(name)" }
+    static func adminRevoked(_ name: String) -> String { "Revoked \(name)" }
+    static func adminPeerOptions(_ name: String) -> String { "More options for \(name)" }
+    public static let adminBundlesIntro =
+        "A node gets one .groupn bundle; a phone gets a sing-box profile for each profile and exit route. They hold the device's keys, so send them only to that device."
+    static func adminBundleSaved(_ name: String) -> String { "Saved the bundle for \(name)" }
+    static let adminBundleExists =
+        "A file with that name is there already. Pick another folder; bundles never replace a file."
+    static let adminBundleFailed = "Couldn't save the bundle. Check the folder, then try again."
+    public static let adminChooseFolder = "Save Here"
+    public static let dismiss = "Dismiss"
+
+    // Admin: the audit log
+    public static let auditEmpty = "No admin changes yet."
+    public static let auditNote = "Times use this device's time zone."
+    static func auditToday(_ time: String) -> String { "Today \(time)" }
+    static func auditYesterday(_ time: String) -> String { "Yesterday \(time)" }
+    static let auditTimeUnknown = "Time unknown"
+    static func auditSignedBy(_ name: String) -> String { "signed by \(name)" }
+    static let auditOutcomeDone = "done"
+    static let auditOutcomeRefused = "refused"
+    static func auditRefused(_ action: String) -> String { "\(action) refused" }
+    static let auditUnlocked = "Unlocked admin"
+    static let auditUnlock = "Unlock"
+    static func auditAdded(_ name: String, _ address: String) -> String {
+        "Added \(name) at \(address)"
+    }
+    static func auditAdd(_ name: String, _ address: String) -> String {
+        "Add \(name) at \(address)"
+    }
+    static func auditRevoked(_ name: String) -> String { "Revoked \(name)" }
+    static func auditRevoke(_ name: String) -> String { "Revoke \(name)" }
+    static func auditMoved(_ name: String, _ address: String) -> String {
+        "Moved \(name) to \(address)"
+    }
+    static func auditMove(_ name: String, _ address: String) -> String {
+        "Move \(name) to \(address)"
+    }
+    static func auditExported(_ name: String) -> String { "Exported the bundle for \(name)" }
+    static func auditExport(_ name: String) -> String { "Export the bundle for \(name)" }
+    static func auditServicesChanged(_ name: String) -> String {
+        "Changed the services of \(name)"
+    }
+    static func auditServicesChange(_ name: String) -> String { "Change the services of \(name)" }
+    static func auditSniChanged(_ sni: String) -> String { "Changed the REALITY SNI to \(sni)" }
+    static func auditSniChange(_ sni: String) -> String { "Change the REALITY SNI to \(sni)" }
+    static let auditCdnChanged = "Set up the CDN fallback"
+    static let auditCdnChange = "Set up the CDN fallback"
+    static let auditCdnRemoved = "Removed the CDN fallback"
+    static let auditCdnRemove = "Remove the CDN fallback"
+    static let auditUnknownAction = "An admin change this app doesn't know"
+    static let auditReasonKeyNotAdmin = "key not on the admin list"
+    static let auditReasonSignature = "signature not valid"
+    static let auditReasonExpired = "signed too late"
+    static let auditReasonUsed = "request already used"
+    static let auditReasonUnknownChallenge = "request unknown"
+    static let auditReasonNameTaken = "name taken"
+    static let auditReasonAddressTaken = "address taken"
+    static let auditReasonPeerNotFound = "peer not found"
+    static let auditReasonPoolFull = "no free address"
+    static let auditReasonInvalid = "not valid"
+    static let auditReasonServerFailure = "server failure"
+    static let auditReasonOther = "refused by the server"
 }

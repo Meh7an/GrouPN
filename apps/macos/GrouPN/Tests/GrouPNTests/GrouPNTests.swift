@@ -82,6 +82,22 @@ final class FakeGateway: AgentGateway {
         var exportRulesReply = Groupn_Agent_V1_ExportRulesResponse.with {
             $0.file.name = "groupn-rules.txt"
         }
+        /// Answers CreateAdminChallenge for the action and how many were asked for; by default
+        /// a challenge numbered in order.
+        var challengeReply: @Sendable (AdminAction, Int)
+            -> Groupn_Agent_V1_CreateAdminChallengeResponse = Admins.challenge
+        /// Answers RunAdminAction for the challenge's action; by default it ran.
+        var runReply: @Sendable (AdminAction) -> Groupn_Agent_V1_RunAdminActionResponse = {
+            action in .with { $0.outcome = Admins.outcome(action) }
+        }
+        var auditReply: @Sendable () -> Groupn_Agent_V1_GetAuditLogResponse = {
+            .with { $0.log = AuditLog() }
+        }
+        /// Every challenge asked for, in order.
+        var challenges: [AdminAction] = []
+        /// Each run's nonce and signature, in order.
+        var runs: [(nonce: String, signature: String)] = []
+        var openChallenges: [String: AdminAction] = [:]
     }
 
     typealias Reply<Response> = @Sendable () async throws(AgentCallError) -> Response
@@ -153,6 +169,8 @@ final class FakeGateway: AgentGateway {
     var ruleReads: Int { state.withLock { $0.ruleReads } }
     var ruleChanges: [String] { state.withLock { $0.ruleChanges } }
     var ruleImports: [(content: [UInt8], dryRun: Bool)] { state.withLock { $0.ruleImports } }
+    var challenges: [AdminAction] { state.withLock { $0.challenges } }
+    var runs: [(nonce: String, signature: String)] { state.withLock { $0.runs } }
 
     /// Changes the fake's state, such as a reply, under its lock.
     func set(_ change: (inout State) -> Void) {
@@ -342,6 +360,41 @@ final class FakeGateway: AgentGateway {
             return $0.importReply
         }()
     }
+
+    func createAdminChallenge(_ action: AdminAction) async throws(AgentCallError)
+        -> Groupn_Agent_V1_CreateAdminChallengeResponse
+    {
+        state.withLock {
+            $0.challenges.append(action)
+            let reply = $0.challengeReply(action, $0.challenges.count)
+            if case .challenge(let challenge)? = reply.result {
+                $0.openChallenges[challenge.nonce] = action
+            }
+            return reply
+        }
+    }
+
+    func runAdminAction(nonce: String, signature: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RunAdminActionResponse
+    {
+        state.withLock {
+            $0.runs.append((nonce, signature))
+            guard let action = $0.openChallenges.removeValue(forKey: nonce) else {
+                return .with {
+                    $0.error = Admins.refused(.with {
+                        $0.challengeUnknown = Groupn_Agent_V1_ApiError.ChallengeUnknown()
+                    })
+                }
+            }
+            return $0.runReply(action)
+        }
+    }
+
+    func getAuditLog(limit: UInt32) async throws(AgentCallError)
+        -> Groupn_Agent_V1_GetAuditLogResponse
+    {
+        state.withLock { $0.auditReply }()
+    }
 }
 
 /// A file picker that hands over what the test set; nil is a cancelled pick.
@@ -359,9 +412,15 @@ final class FakePicker: FilePicker {
 final class FakeSaver: FileSaver {
     var result = SaveResult.saved
     private(set) var saves: [ExportedFile] = []
+    private(set) var folderSaves: [[ExportedFile]] = []
 
     func save(_ file: ExportedFile) async -> SaveResult {
         saves.append(file)
+        return result
+    }
+
+    func saveIntoFolder(_ files: [ExportedFile]) async -> SaveResult {
+        folderSaves.append(files)
         return result
     }
 }

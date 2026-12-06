@@ -262,7 +262,7 @@ public final class RulesModel {
         switch await saver.save(file) {
         case .saved: notice = Strings.rulesExported
         case .cancelled: break
-        case .failed: error = Strings.errorRulesNotSaved
+        case .failed, .exists: error = Strings.errorRulesNotSaved
         }
     }
 

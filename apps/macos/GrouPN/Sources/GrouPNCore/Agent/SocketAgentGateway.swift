@@ -205,6 +205,37 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
+    public func createAdminChallenge(_ action: AdminAction) async throws(AgentCallError)
+        -> Groupn_Agent_V1_CreateAdminChallengeResponse
+    {
+        var request = Groupn_Agent_V1_CreateAdminChallengeRequest()
+        request.action = action
+        return try await unary { [request] agent, options in
+            try await agent.createAdminChallenge(request, options: options)
+        }
+    }
+
+    public func runAdminAction(nonce: String, signature: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RunAdminActionResponse
+    {
+        var request = Groupn_Agent_V1_RunAdminActionRequest()
+        request.nonce = nonce
+        request.signature = signature
+        return try await unary { [request] agent, options in
+            try await agent.runAdminAction(request, options: options)
+        }
+    }
+
+    public func getAuditLog(limit: UInt32) async throws(AgentCallError)
+        -> Groupn_Agent_V1_GetAuditLogResponse
+    {
+        var request = Groupn_Agent_V1_GetAuditLogRequest()
+        request.limit = limit
+        return try await unary { [request] agent, options in
+            try await agent.getAuditLog(request, options: options)
+        }
+    }
+
     private typealias Agent = Groupn_Agent_V1_Agent.Client<HTTP2ClientTransport.Posix>
 
     private func unary<Response: Sendable>(

@@ -51,6 +51,11 @@ final class AppState {
                 gateway: gateway,
                 picker: RulesFilePicker(),
                 saver: ExportedFileSaver()
+            ),
+            admin: AdminModel(
+                gateway: gateway,
+                agent: SshAgentClient.socket(path: SshAgentSocket.forThisProcess()),
+                saver: ExportedFileSaver()
             )
         )
     }

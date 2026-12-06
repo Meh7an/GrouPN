@@ -11,6 +11,11 @@ public typealias RuleList = Groupn_Agent_V1_RuleList
 public typealias RuleLists = Groupn_Agent_V1_RuleLists
 public typealias DomainMatch = Groupn_Agent_V1_DomainMatch
 public typealias ExportedFile = Groupn_Agent_V1_ExportedFile
+public typealias AdminAction = Groupn_Agent_V1_AdminAction
+public typealias AdminOutcome = Groupn_Agent_V1_AdminOutcome
+public typealias ApiError = Groupn_Agent_V1_ApiError
+public typealias AuditEntry = Groupn_Agent_V1_AuditEntry
+public typealias AuditLog = Groupn_Agent_V1_AuditLog
 /// The typed error a unary response carries instead of its result.
 public typealias ResponseError = Groupn_Agent_V1_Error
 
@@ -87,6 +92,20 @@ public protocol AgentGateway: Sendable {
     /// Imports a bundle file as this device's profile.
     func importBundle(_ bundle: [UInt8], startProfile: Profile, connect: Bool)
         async throws(AgentCallError) -> Groupn_Agent_V1_ImportBundleResponse
+
+    /// Asks the server for a challenge bound to `action`: its text is what the admin key signs.
+    /// The server refuses here, before any signature, what it can tell is wrong.
+    func createAdminChallenge(_ action: AdminAction) async throws(AgentCallError)
+        -> Groupn_Agent_V1_CreateAdminChallengeResponse
+
+    /// Runs the challenge's action with the armored SSH signature over its text.
+    func runAdminAction(nonce: String, signature: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RunAdminActionResponse
+
+    /// Reads the admin audit log, newest first; the server answers only within 15 minutes of
+    /// this device's own Unlock.
+    func getAuditLog(limit: UInt32) async throws(AgentCallError)
+        -> Groupn_Agent_V1_GetAuditLogResponse
 }
 
 /// A call that failed below the contract.

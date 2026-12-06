@@ -55,6 +55,8 @@ struct MainWindowView: View {
             }
         case .localServices:
             LocalServicesView(local: shell.local)
+        case .admin:
+            AdminView(admin: shell.admin)
         }
     }
 
@@ -79,11 +81,12 @@ struct MainWindowView: View {
                     Button(Strings.moreImportBundle) {
                         shell.showImport()
                     }
-                    // Diagnostics arrives in M6.1 and Admin in M5.7.
+                    // Diagnostics arrives in M6.1.
                     Button(Strings.moreDiagnostics) {}
                         .disabled(true)
-                    Button(Strings.moreAdmin) {}
-                        .disabled(true)
+                    Button(Strings.moreAdmin) {
+                        Task { await shell.showAdmin() }
+                    }
                 } label: {
                     Label(Strings.more, systemImage: "ellipsis.circle")
                 }

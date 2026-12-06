@@ -28,6 +28,12 @@ struct ShellModelTests {
             firstRun: firstRun,
             lan: lan,
             rules: RulesModel(gateway: gateway, picker: FakePicker(), saver: FakeSaver()),
+            admin: AdminModel(
+                gateway: gateway,
+                agent: FakeSshAgent(),
+                saver: FakeSaver(),
+                clock: FixedTime.clock
+            ),
             delay: delay.delay
         )
         return (shell, Task { await shell.run() })
@@ -259,5 +265,29 @@ struct ShellModelTests {
         running.cancel()
         await running.value
         #expect(gateway.watches == 1)
+    }
+
+    @Test func adminIsASecondaryPageWhoseBackGoesToTheHubFirst() async {
+        let (shell, running) = start()
+        defer { running.cancel() }
+        gateway.push(Statuses.connected())
+        await waitUntil { shell.page == .main && shell.status.heroState == .connected }
+
+        await shell.showAdmin()
+        #expect(shell.page == .admin)
+        #expect(shell.isBackVisible)
+        #expect(!shell.isSwitcherVisible)
+        #expect(shell.admin.section == .unlock)
+        #expect(shell.canRefresh)
+
+        await shell.admin.unlock()
+        await shell.admin.openSection(.auditLog)
+        shell.back()
+        #expect(shell.page == .admin)
+        #expect(shell.admin.section == .hub)
+
+        shell.back()
+        #expect(shell.page == .main)
+        #expect(shell.admin.session.isUnlocked, "leaving the page keeps admin unlocked")
     }
 }

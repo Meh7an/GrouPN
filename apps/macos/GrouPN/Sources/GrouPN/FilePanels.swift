@@ -21,15 +21,44 @@ struct RulesFilePicker: FilePicker {
     }
 }
 
-/// Saves an exported file with a save panel, which asks before replacing a file.
+/// Saves exported files: one with a save panel, which asks before replacing a file, or several
+/// into a folder picked with an open panel.
 struct ExportedFileSaver: FileSaver {
     func save(_ file: ExportedFile) async -> SaveResult {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = (file.name as NSString).lastPathComponent
-        panel.allowedContentTypes = [.plainText]
+        let name = (file.name as NSString).lastPathComponent
+        panel.nameFieldStringValue = name
+        if let type = UTType(filenameExtension: (name as NSString).pathExtension) {
+            panel.allowedContentTypes = [type]
+        }
         guard await run(panel) == .OK, let url = panel.url else { return .cancelled }
         do {
             try file.content.write(to: url, options: .atomic)
+            return .saved
+        } catch {
+            return .failed
+        }
+    }
+
+    func saveIntoFolder(_ files: [ExportedFile]) async -> SaveResult {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = Strings.adminChooseFolder
+        guard await run(panel) == .OK, let folder = panel.url else { return .cancelled }
+        let targets = files.map { file in
+            folder.appending(path: (file.name as NSString).lastPathComponent)
+        }
+        let manager = FileManager.default
+        if targets.contains(where: { manager.fileExists(atPath: $0.path(percentEncoded: false)) }) {
+            return .exists
+        }
+        do {
+            for (file, url) in zip(files, targets) {
+                try file.content.write(to: url, options: .withoutOverwriting)
+            }
             return .saved
         } catch {
             return .failed

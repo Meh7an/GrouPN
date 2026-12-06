@@ -34,15 +34,22 @@ public protocol FilePicker {
 public enum SaveResult: Sendable {
     case saved
     case cancelled
+    /// A file of that name is in the folder already; nothing was written.
+    case exists
     case failed
 }
 
-/// Saves a file the agent exported where the user picks, through a save panel that asks before
-/// replacing a file.
+/// Saves files the agent exported where the user picks: one file (a node's bundle, the rules
+/// file) through a save panel that asks before replacing a file, or a phone's several profiles
+/// into a folder.
 @MainActor
 public protocol FileSaver {
     /// Writes the file; the panel suggests its name.
     func save(_ file: ExportedFile) async -> SaveResult
+
+    /// Writes each file under its own name, with any folder part dropped, into a folder the
+    /// user picks. Nothing is written when any file would replace one.
+    func saveIntoFolder(_ files: [ExportedFile]) async -> SaveResult
 }
 
 /// A file the user picked or dropped.

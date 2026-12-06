@@ -63,6 +63,11 @@ public enum Names {
         case .adminOnly: Strings.errorAdminOnly
         case .notAPeer: Strings.errorNotAPeer
         case .invalid(let invalid): Strings.errorServerInvalid(invalid.message)
+        case .nameTaken(let taken): Strings.errorNameTaken(taken.name)
+        case .peerNotFound(let missing): Strings.errorPeerNotFound(missing.name)
+        case .keyNotAdmin: Strings.errorKeyNotAdmin
+        case .signatureInvalid: Strings.errorSignatureInvalid
+        case .challengeExpired, .challengeUsed, .challengeUnknown: Strings.errorChallengeSpent
         default: Strings.errorRefused
         }
     }

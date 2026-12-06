@@ -219,7 +219,7 @@ public enum RuleText {
 
     /// Reads four decimal numbers from 0 to 255 with no leading zeros, as Rust's `Ipv4Addr`
     /// does; Foundation's parsers take forms the agent refuses, such as "1".
-    private static func address(_ text: String) -> UInt32? {
+    static func address(_ text: String) -> UInt32? {
         let parts = text.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4 else { return nil }
         var address: UInt32 = 0
@@ -238,7 +238,7 @@ public enum RuleText {
         text.allSatisfy(\.isASCIIDigit) ? UInt32(text) : nil
     }
 
-    private static func mask(_ prefix: Int) -> UInt32 {
+    static func mask(_ prefix: Int) -> UInt32 {
         prefix == 0 ? 0 : UInt32.max << (addressBits - prefix)
     }
 

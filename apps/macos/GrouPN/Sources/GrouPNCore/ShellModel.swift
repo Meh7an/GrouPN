@@ -16,6 +16,8 @@ public enum ShellPage: Sendable, Equatable {
     case peerDetail
     /// This device's services, opened from the Services view, with Back.
     case localServices
+    /// More, then Admin, with Back.
+    case admin
 }
 
 /// The view the switcher shows on the main page.
@@ -45,9 +47,10 @@ public final class ShellModel {
     public let lan: LanModel
     public let local: LocalServicesModel
     public let rules: RulesModel
+    public let admin: AdminModel
 
     public private(set) var page = ShellPage.starting {
-        didSet { pageChanged() }
+        didSet { pageChanged(from: oldValue) }
     }
 
     /// The view the switcher shows while `page` is the main page.
@@ -61,6 +64,7 @@ public final class ShellModel {
         firstRun: FirstRunModel,
         lan: LanModel,
         rules: RulesModel,
+        admin: AdminModel,
         delay: @escaping Delay = realDelay
     ) {
         self.gateway = gateway
@@ -69,6 +73,7 @@ public final class ShellModel {
         self.firstRun = firstRun
         self.lan = lan
         self.rules = rules
+        self.admin = admin
         local = LocalServicesModel(gateway: gateway)
         firstRun.onImported = { [weak self] in
             guard let self, page == .importBundle else { return }
@@ -82,7 +87,7 @@ public final class ShellModel {
     }
 
     public var isBackVisible: Bool {
-        [.importBundle, .peerDetail, .localServices].contains(page)
+        [.importBundle, .peerDetail, .localServices, .admin].contains(page)
     }
 
     /// The Services view shows, so its message page keeps the way to this device's services,
@@ -104,6 +109,10 @@ public final class ShellModel {
         page == .main
     }
 
+    public var canShowAdmin: Bool {
+        page == .main
+    }
+
     /// Follows the agent's status until the task is cancelled. While the agent is away it shows
     /// the unreachable page and asks again every `retryInterval`, or at once on Try Again.
     public func run() async {
@@ -121,6 +130,7 @@ public final class ShellModel {
             page = .unreachable
             status.setUnreachable()
             lan.setUnreachable()
+            admin.setUnreachable()
             await waitToRetry()
         }
     }
@@ -160,16 +170,25 @@ public final class ShellModel {
         page = .localServices
     }
 
+    /// More, then Admin: the hub when unlocked, else the unlock page.
+    public func showAdmin() async {
+        guard canShowAdmin else { return }
+        page = .admin
+        await admin.open()
+    }
+
     /// Whether the page on screen has lists to read again (Command-R).
     public var canRefresh: Bool {
-        page == .peerDetail || page == .localServices
+        page == .peerDetail || page == .localServices || page == .admin
             || (page == .main && view != .status)
     }
 
     /// Reads the lists on screen again.
     public func refresh() async {
         guard canRefresh else { return }
-        if page == .localServices {
+        if page == .admin {
+            await admin.refresh()
+        } else if page == .localServices {
             await local.load()
         } else if page == .main && view == .rules {
             await rules.load()
@@ -178,17 +197,20 @@ public final class ShellModel {
         }
     }
 
-    /// Back: any secondary page goes to the views.
+    /// Back: an admin area goes to the hub; any other secondary page goes to the views.
     public func back() {
-        if isBackVisible {
-            page = .main
+        guard isBackVisible else { return }
+        if page == .admin && admin.back() {
+            return
         }
+        page = .main
     }
 
     private func onStatus(_ status: AgentStatus) {
         self.status.apply(status)
         lan.apply(status)
         rules.apply(status)
+        admin.apply(status)
         if !status.hasSelection {
             if page != .firstRun {
                 firstRun.reset()
@@ -199,7 +221,10 @@ public final class ShellModel {
         }
     }
 
-    private func pageChanged() {
+    private func pageChanged(from old: ShellPage) {
+        if old == .admin && page != .admin {
+            admin.close()
+        }
         updateLanActive()
         if page == .localServices {
             Task { await local.load() }
