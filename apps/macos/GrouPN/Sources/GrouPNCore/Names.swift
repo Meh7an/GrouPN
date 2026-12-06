@@ -17,11 +17,33 @@ public enum Names {
         exit == .cdn ? Strings.exitCdn : Strings.exitReality
     }
 
+    /// "10.66.0.22", or the host number when the agent left the address out.
+    public static func name(of host: Groupn_Agent_V1_OverlayHost) -> String {
+        host.address.isEmpty ? String(host.number) : host.address
+    }
+
     /// Words an error the agent answered with, as the design's errors read.
     public static func describe(_ error: ResponseError) -> String {
-        guard case .agent(let agent)? = error.kind else {
-            return Strings.errorRefused
+        switch error.kind {
+        case .agent(let agent): describe(agent)
+        case .server(let server): describe(server)
+        default: Strings.errorRefused
         }
+    }
+
+    private static func describe(_ error: Groupn_Agent_V1_ApiError) -> String {
+        switch error.code {
+        case .addressTaken(let taken):
+            Strings.errorAddressTaken(name(of: taken.host), taken.by)
+        case .poolFull: Strings.errorPoolFull
+        case .adminOnly: Strings.errorAdminOnly
+        case .notAPeer: Strings.errorNotAPeer
+        case .invalid(let invalid): Strings.errorServerInvalid(invalid.message)
+        default: Strings.errorRefused
+        }
+    }
+
+    private static func describe(_ agent: Groupn_Agent_V1_AgentError) -> String {
         switch agent.kind {
         case .busy: return Strings.errorBusy
         case .agentFailure: return Strings.errorAgentFailure

@@ -2,16 +2,7 @@ import AppKit
 import GrouPNCore
 import SwiftUI
 
-/// The four views of the switcher. Peers, Services and Rules arrive in M5.2 to M5.5 and show
-/// disabled until then.
-enum MainView: Int, CaseIterable, Identifiable {
-    case status
-    case peers
-    case services
-    case rules
-
-    var id: Int { rawValue }
-
+extension ShellView {
     var title: String {
         switch self {
         case .status: Strings.viewStatus
@@ -53,7 +44,17 @@ struct MainWindowView: View {
         case .firstRun, .importBundle:
             FirstRunView(model: shell.firstRun, heading: shell.heading)
         case .main:
-            StatusView(status: shell.status)
+            switch shell.view {
+            case .status, .rules: StatusView(status: shell.status)
+            case .peers: PeersView(shell: shell)
+            case .services: ServicesView(shell: shell)
+            }
+        case .peerDetail:
+            if let detail = shell.lan.detail {
+                PeerDetailView(shell: shell, detail: detail)
+            }
+        case .localServices:
+            LocalServicesView(local: shell.local)
         }
     }
 
@@ -71,14 +72,14 @@ struct MainWindowView: View {
         }
         if shell.isSwitcherVisible {
             ToolbarItem(placement: .principal) {
-                ViewSwitcher(selected: .status)
+                ViewSwitcher(shell: shell)
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button(Strings.moreImportBundle) {
                         shell.showImport()
                     }
-                    // Diagnostics arrives in M6.1 and Admin in M5.4.
+                    // Diagnostics arrives in M6.1 and Admin in M5.7.
                     Button(Strings.moreDiagnostics) {}
                         .disabled(true)
                     Button(Strings.moreAdmin) {}
@@ -95,24 +96,42 @@ struct MainWindowView: View {
 /// The segmented view switcher. SwiftUI's segmented Picker cannot disable one segment, so
 /// this is AppKit's control, which can.
 private struct ViewSwitcher: NSViewRepresentable {
-    let selected: MainView
+    let shell: ShellModel
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(shell: shell)
+    }
 
     func makeNSView(context: Context) -> NSSegmentedControl {
         let control = NSSegmentedControl(
-            labels: MainView.allCases.map(\.title),
+            labels: ShellView.allCases.map(\.title),
             trackingMode: .selectOne,
-            target: nil,
-            action: nil
+            target: context.coordinator,
+            action: #selector(Coordinator.picked(_:))
         )
-        for view in MainView.allCases {
-            control.setEnabled(view == .status, forSegment: view.rawValue)
+        for view in ShellView.allCases {
+            control.setEnabled(shell.isViewAvailable(view), forSegment: view.rawValue)
         }
-        control.selectedSegment = selected.rawValue
-        control.setAccessibilityLabel(Strings.viewStatus)
         return control
     }
 
     func updateNSView(_ control: NSSegmentedControl, context: Context) {
-        control.selectedSegment = selected.rawValue
+        control.selectedSegment = shell.view.rawValue
+        control.setAccessibilityLabel(shell.view.title)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        let shell: ShellModel
+
+        init(shell: ShellModel) {
+            self.shell = shell
+        }
+
+        @objc func picked(_ control: NSSegmentedControl) {
+            guard let view = ShellView(rawValue: control.selectedSegment) else { return }
+            shell.showView(view)
+            control.selectedSegment = shell.view.rawValue
+        }
     }
 }

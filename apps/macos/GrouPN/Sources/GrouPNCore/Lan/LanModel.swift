@@ -1,0 +1,481 @@
+import AgentContract
+import Foundation
+import Observation
+
+/// What the Peers and Services views show instead of, or with, their lists.
+public enum LanState: Sendable, Equatable {
+    /// Off, connecting, reconnecting or down: the lists need the tunnel up.
+    case notConnected
+    /// The Internet profile has no LAN: "LAN features are off".
+    case internetProfile
+    /// The first read since connecting is in flight.
+    case loading
+    /// The lists from the last read that worked.
+    case ready
+    /// No read worked since connecting; the error says why.
+    case failed
+}
+
+/// Opens a link in the browser.
+@MainActor
+public protocol Launcher {
+    /// Returns false when nothing opened it.
+    func open(_ url: URL) -> Bool
+}
+
+/// The peers and services lists the Peers view, the Services view and a peer's page share. It
+/// reads them only while connected in LAN or Full, and again every `refreshInterval` while one
+/// of those pages shows.
+@MainActor
+@Observable
+public final class LanModel {
+    /// How often a shown list is read again: the server's presence window is 3 minutes and its
+    /// service checks run every minute (Mehran, M5.2).
+    public static let refreshInterval = Duration.seconds(30)
+    static let noticeTime = Duration.seconds(2)
+
+    private enum Phase {
+        case none, off, connecting, connected, reconnecting, down
+    }
+
+    @ObservationIgnored private let gateway: any AgentGateway
+    @ObservationIgnored private let clipboard: any Clipboard
+    @ObservationIgnored private let launcher: any Launcher
+    @ObservationIgnored private let delay: Delay
+    @ObservationIgnored private var ownAddress: String?
+    @ObservationIgnored private var active = false
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var fetching: Int?
+    @ObservationIgnored private var notices = 0
+    @ObservationIgnored private var loop: Task<Void, Never>?
+
+    private var phase = Phase.none
+    private var internet = false
+    private var connected = false
+
+    public let text: LanText
+    public let peers = PeersModel()
+    public let services = ServicesModel()
+
+    /// The last read that worked since connecting; nil before one.
+    public private(set) var snapshot: LanSnapshot?
+    /// Why the last read failed; nil after one that worked.
+    public private(set) var error: String?
+    public private(set) var isRefreshing = false
+    /// "Address copied", "Copied 10.66.0.24:445" for a moment after an action.
+    public private(set) var notice: String?
+    /// The page of the peer the user picked; nil before one is picked.
+    public private(set) var detail: PeerDetailModel?
+
+    public init(
+        gateway: any AgentGateway,
+        clipboard: any Clipboard,
+        launcher: any Launcher,
+        clock: StatusClock = .system,
+        delay: @escaping Delay = realDelay
+    ) {
+        self.gateway = gateway
+        self.clipboard = clipboard
+        self.launcher = launcher
+        self.delay = delay
+        text = LanText(clock: clock)
+        peers.lan = self
+        services.lan = self
+    }
+
+    public var state: LanState {
+        if internet {
+            .internetProfile
+        } else if !connected {
+            .notConnected
+        } else if snapshot != nil {
+            .ready
+        } else if error != nil {
+            .failed
+        } else {
+            .loading
+        }
+    }
+
+    /// Whether a page shows a message instead of the lists.
+    public var isMessageVisible: Bool {
+        state != .ready
+    }
+
+    /// A failed read while the lists from an earlier one still show.
+    public var hasStaleError: Bool {
+        state == .ready && error != nil
+    }
+
+    /// The message page offers Connect: GrouPN is off.
+    public var isConnectVisible: Bool {
+        state == .notConnected && phase == .off
+    }
+
+    /// The message page offers Switch to LAN: the Internet profile is in use.
+    public var isSwitchToLanVisible: Bool {
+        state == .internetProfile
+    }
+
+    /// The message page offers Try Again: the first read failed.
+    public var isTryAgainVisible: Bool {
+        state == .failed
+    }
+
+    public var isLoading: Bool {
+        state == .loading
+    }
+
+    /// The message page's title for the current state.
+    public var messageTitle: String {
+        switch state {
+        case .internetProfile: Strings.lanInternetTitle
+        case .notConnected: Strings.lanOffTitle
+        case .failed: Strings.lanFailedTitle
+        case .loading, .ready: ""
+        }
+    }
+
+    /// The message page's text for the current state.
+    public var messageBody: String {
+        switch state {
+        case .internetProfile: Strings.lanInternetBody
+        case .notConnected:
+            switch phase {
+            case .connecting, .reconnecting: Strings.lanWaitingBody
+            case .down: Strings.lanDownBody
+            default: Strings.lanOffBody
+            }
+        case .failed: error ?? ""
+        case .loading: Strings.lanLoading
+        case .ready: ""
+        }
+    }
+
+    /// Takes a status from the agent's stream.
+    public func apply(_ status: AgentStatus) {
+        let selection = status.activeSelection ?? (status.hasSelection ? status.selection : nil)
+        ownAddress = status.hasAddress ? status.address : nil
+        phase =
+            switch status.connection.state {
+            case .connecting: .connecting
+            case .connected: .connected
+            case .reconnecting: .reconnecting
+            case .down: .down
+            case .off, nil: .off
+            }
+        internet = selection?.profile == .internet
+        setConnected(phase == .connected && !internet)
+    }
+
+    /// The agent stopped answering: the shell shows its own page; stop reading.
+    public func setUnreachable() {
+        phase = .none
+        internet = false
+        setConnected(false)
+    }
+
+    /// Tells whether the Peers view, the Services view or a peer's page shows. While one does
+    /// and the LAN can be read, the lists are read now and every `refreshInterval`.
+    public func setActive(_ active: Bool) {
+        self.active = active
+        updateLoop()
+    }
+
+    /// Opens the page of the peer named `name`.
+    @discardableResult
+    public func openDetail(_ name: String) -> PeerDetailModel {
+        let page = PeerDetailModel(lan: self, name: name)
+        detail = page
+        return page
+    }
+
+    /// Reads both lists now; one read at a time per generation.
+    public func refresh() async {
+        let generation = self.generation
+        guard connected, fetching != generation else { return }
+        fetching = generation
+        isRefreshing = true
+        defer {
+            if fetching == generation {
+                fetching = nil
+            }
+            isRefreshing = fetching != nil
+        }
+        do {
+            let peers = try await gateway.listPeers()
+            let services: Groupn_Agent_V1_ListServicesResponse? =
+                if case .peers? = peers.result { try await gateway.listServices() } else { nil }
+            guard generation == self.generation else { return }
+            switch (peers.result, services?.result) {
+            case (.peers(let peers)?, .services(let services)?):
+                error = nil
+                snapshot = LanSnapshot(peers: peers, services: services, ownAddress: ownAddress)
+            case (.error(let refusal)?, _), (_, .error(let refusal)?):
+                error = Names.describe(refusal)
+            default:
+                error = Strings.errorRefused
+            }
+        } catch {
+            if generation == self.generation {
+                self.error = Strings.errorUnavailable
+            }
+        }
+    }
+
+    public func copyAddress(_ address: String) async {
+        clipboard.setText(address)
+        await showNotice(Strings.addressCopied)
+    }
+
+    public func copyService(_ row: ServiceRow) async {
+        clipboard.setText(row.endpoint)
+        await showNotice(Strings.copiedEndpoint(row.endpoint))
+    }
+
+    public func openService(_ row: ServiceRow) async {
+        guard let link = row.link, !launcher.open(link) else { return }
+        await showNotice(Strings.openFailed(link.absoluteString))
+    }
+
+    /// A service row's button: copy, open, or check again.
+    public func performAction(_ row: ServiceRow) async {
+        switch row.action {
+        case .open: await openService(row)
+        case .checkAgain: await refresh()
+        case .copy: await copyService(row)
+        }
+    }
+
+    /// Leaving or reaching a readable LAN starts a new generation: older lists are dropped, so
+    /// presence is never shown from before a disconnect, and late answers are ignored.
+    private func setConnected(_ connected: Bool) {
+        guard connected != self.connected else { return }
+        self.connected = connected
+        generation += 1
+        error = nil
+        snapshot = nil
+        updateLoop()
+    }
+
+    private func updateLoop() {
+        let run = active && connected
+        guard run != (loop != nil) else { return }
+        if run {
+            loop = Task { [weak self] in await self?.runLoop() }
+        } else {
+            loop?.cancel()
+            loop = nil
+        }
+    }
+
+    private func runLoop() async {
+        while !Task.isCancelled {
+            await refresh()
+            do {
+                try await delay(Self.refreshInterval)
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func showNotice(_ text: String) async {
+        notice = text
+        notices += 1
+        let shown = notices
+        try? await delay(Self.noticeTime)
+        // A newer notice keeps its own full time.
+        if shown == notices {
+            notice = nil
+        }
+    }
+}
+
+/// The Peers view: search, "5 peers · 4 online", and one row per peer.
+@MainActor
+@Observable
+public final class PeersModel {
+    @ObservationIgnored weak var lan: LanModel?
+
+    /// The search text: a peer matches by name, ignoring case, or by address.
+    public var query = ""
+
+    private var snapshot: LanSnapshot? {
+        lan?.snapshot
+    }
+
+    public var countLine: String {
+        let peers = snapshot?.peers ?? []
+        let online = peers.filter { LanText.isOnline($0.presence) }.count
+        return Strings.peersCount(
+            LanText.count(peers.count, Strings.peersOne, Strings.peersMany),
+            Strings.onlineCount(online)
+        )
+    }
+
+    public var rows: [PeerRow] {
+        guard let snapshot, let lan else { return [] }
+        let query = trimmedQuery
+        return snapshot.peers
+            .map { snapshot.row($0, lan.text) }
+            .filter { Self.matches($0, query) }
+    }
+
+    /// The LAN holds no other peer yet.
+    public var isEmpty: Bool {
+        snapshot?.peers.isEmpty == true
+    }
+
+    /// Peers exist, but none matches the search.
+    public var isNoMatch: Bool {
+        snapshot?.peers.isEmpty == false && rows.isEmpty
+    }
+
+    public var noMatchText: String {
+        Strings.peersNoMatch(trimmedQuery)
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func matches(_ row: PeerRow, _ query: String) -> Bool {
+        query.isEmpty
+            || row.name.range(of: query, options: .caseInsensitive) != nil
+            || row.address.contains(query)
+    }
+}
+
+/// The Services view: the peers' services grouped by peer, with an All or Reachable filter.
+@MainActor
+@Observable
+public final class ServicesModel {
+    public enum Filter: Sendable, Hashable {
+        case all
+        case reachable
+    }
+
+    @ObservationIgnored weak var lan: LanModel?
+
+    public var filter = Filter.all
+
+    private var allRows: [ServiceRow] {
+        guard let lan, let snapshot = lan.snapshot else { return [] }
+        return snapshot.services.map { snapshot.row($0, lan.text) }
+    }
+
+    /// "All · 5".
+    public var allLabel: String {
+        Strings.filterAll(allRows.count)
+    }
+
+    /// "Reachable · 3".
+    public var reachableLabel: String {
+        Strings.filterReachable(allRows.filter { $0.reach == .reachable }.count)
+    }
+
+    public var groups: [ServiceGroup] {
+        guard let snapshot = lan?.snapshot else { return [] }
+        let shown = filter == .reachable ? allRows.filter { $0.reach == .reachable } : allRows
+        let byPeer = Dictionary(grouping: shown, by: \.peer)
+        return byPeer.keys
+            .sorted { $0.unicodeScalars.lexicographicallyPrecedes($1.unicodeScalars) }
+            .map { peer in
+                let heading =
+                    snapshot.find(peer).map {
+                        Strings.serviceGroupHeading(peer, LanSnapshot.addressOf($0))
+                    } ?? peer
+                return ServiceGroup(peer: peer, heading: heading, rows: byPeer[peer] ?? [])
+            }
+    }
+
+    /// No peer announces a service: "No services yet".
+    public var isEmpty: Bool {
+        lan?.snapshot != nil && allRows.isEmpty
+    }
+
+    /// Services exist, but none answered the last check.
+    public var isNoneReachable: Bool {
+        !allRows.isEmpty && groups.isEmpty
+    }
+}
+
+/// A peer's page: its presence, address, published subnets and services, from the latest read
+/// of the lists.
+@MainActor
+@Observable
+public final class PeerDetailModel {
+    public unowned let lan: LanModel
+    public let name: String
+
+    init(lan: LanModel, name: String) {
+        self.lan = lan
+        self.name = name
+    }
+
+    private var status: PeerStatus? {
+        lan.snapshot?.find(name)
+    }
+
+    /// "Node · Online · seen 48 s ago".
+    public var subtitle: String {
+        guard let status else { return "" }
+        return [LanText.kindName(status.peer.kind), lan.text.detailPresenceLine(status.presence)]
+            .joined(separator: Strings.lineSeparator)
+    }
+
+    public var address: String {
+        status.map(LanSnapshot.addressOf) ?? ""
+    }
+
+    public var isPhone: Bool {
+        status?.peer.kind == .app
+    }
+
+    public var subnets: [String] {
+        status?.peer.subnets ?? []
+    }
+
+    public var hasSubnets: Bool {
+        !subnets.isEmpty
+    }
+
+    /// "Published subnet" or "Published subnets".
+    public var subnetsLabel: String {
+        subnets.count == 1 ? Strings.publishedSubnetOne : Strings.publishedSubnetMany
+    }
+
+    /// "Devices on nas-04's network, reached through nas-04".
+    public var subnetHint: String {
+        Strings.subnetHint(name)
+    }
+
+    public var services: [ServiceRow] {
+        guard let snapshot = lan.snapshot else { return [] }
+        return snapshot.servicesOf(name).map { snapshot.row($0, lan.text) }
+    }
+
+    /// A node's services section shows; a phone gets the phone note instead.
+    public var isServicesVisible: Bool {
+        status != nil && !isPhone
+    }
+
+    public var isNoServicesVisible: Bool {
+        isServicesVisible && services.isEmpty
+    }
+
+    public var noServicesText: String {
+        Strings.noServicesAnnounced(name)
+    }
+
+    /// The latest read no longer lists the peer: re-addressed or revoked. Without a read (not
+    /// connected), the page shows the LAN's own message instead.
+    public var isGone: Bool {
+        lan.snapshot != nil && status == nil
+    }
+
+    public var goneText: String {
+        Strings.peerGone(name)
+    }
+}

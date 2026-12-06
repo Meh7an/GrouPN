@@ -30,7 +30,7 @@ struct PopoverView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            case .main, .importBundle:
+            case .main, .importBundle, .peerDetail, .localServices:
                 StatusHero(status: status, compact: true)
                 ProfilePicker(status: status)
                 if let error = status.actionError {

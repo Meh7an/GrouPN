@@ -15,10 +15,18 @@ struct ShellModelTests {
             clock: FixedTime.clock
         )
         let firstRun = FirstRunModel(gateway: gateway)
+        let lan = LanModel(
+            gateway: gateway,
+            clipboard: FakeClipboard(),
+            launcher: FakeLauncher(),
+            clock: FixedTime.clock,
+            delay: delay.delay
+        )
         let shell = ShellModel(
             gateway: gateway,
             status: status,
             firstRun: firstRun,
+            lan: lan,
             delay: delay.delay
         )
         return (shell, Task { await shell.run() })
@@ -130,6 +138,90 @@ struct ShellModelTests {
         await shell.firstRun.importOnly()
 
         #expect(shell.page == .main)
+    }
+
+    @Test func theLanIsReadOnlyWhilePeersOrServicesShows() async {
+        let (shell, running) = start()
+        defer { running.cancel() }
+        gateway.push(Statuses.connected())
+        await waitUntil { shell.page == .main }
+        #expect(gateway.peerReads == 0)
+
+        shell.showView(.services)
+        await waitUntil { shell.lan.state == .ready }
+        #expect(gateway.peerReads == 1)
+        #expect(shell.canRefresh)
+
+        shell.showView(.status)
+        await waitUntil { delay.pending == 0 }
+        #expect(!shell.canRefresh)
+    }
+
+    @Test func rulesIsNotOfferedUntilItsMilestone() async {
+        let (shell, running) = start()
+        defer { running.cancel() }
+        gateway.push(Statuses.connected())
+        await waitUntil { shell.page == .main }
+
+        shell.showView(.rules)
+
+        #expect(shell.view == .status)
+        #expect(!shell.isViewAvailable(.rules))
+        #expect(shell.isViewAvailable(.peers))
+    }
+
+    @Test func aPeerOpensAsASecondaryPageWithBack() async {
+        let (shell, running) = start()
+        defer { running.cancel() }
+        gateway.push(Statuses.connected())
+        await waitUntil { shell.page == .main }
+        shell.showView(.peers)
+        await waitUntil { shell.lan.state == .ready }
+
+        shell.openPeer("nas-04")
+        #expect(shell.page == .peerDetail)
+        #expect(shell.lan.detail?.name == "nas-04")
+        #expect(shell.isBackVisible)
+        #expect(!shell.isSwitcherVisible)
+        #expect(shell.canRefresh)
+
+        // A status while on the peer's page keeps it.
+        gateway.push(Statuses.connected(always: 1))
+        await waitUntil { shell.status.rulesSummary == "1 always via VPN, 2 never via VPN" }
+        #expect(shell.page == .peerDetail)
+
+        shell.back()
+        #expect(shell.page == .main)
+        #expect(shell.view == .peers)
+    }
+
+    @Test func thisDevicesServicesOpenFromServicesInAnyStateWithBack() async {
+        let (shell, running) = start()
+        defer { running.cancel() }
+        gateway.push(Statuses.off())
+        await waitUntil { shell.page == .main }
+        #expect(!shell.isServicesViewShown)
+
+        shell.showView(.services)
+        #expect(shell.isServicesViewShown)
+        await waitUntil { shell.local.isLoaded }
+        #expect(shell.local.linkLabel == "This device's services · 1 announced")
+
+        shell.showLocalServices()
+        #expect(shell.page == .localServices)
+        #expect(shell.isBackVisible)
+        #expect(!shell.isServicesViewShown)
+        #expect(!shell.canShowLocalServices)
+        await waitUntil { gateway.localReads == 2 }
+
+        // A status while on the page keeps it.
+        gateway.push(Statuses.connected())
+        await waitUntil { shell.status.heroState == .connected }
+        #expect(shell.page == .localServices)
+
+        shell.back()
+        #expect(shell.page == .main)
+        #expect(shell.view == .services)
     }
 
     @Test func stoppingEndsTheLoop() async {

@@ -142,6 +142,181 @@ public enum Strings {
         "Another program is using UDP port \(port), which the tunnel needs. Stop it, then connect again."
     }
     static let errorRefused = "The \(product) service refused this."
+    static func errorAddressTaken(_ address: String, _ peer: String) -> String {
+        "\(address) is used by \(peer). Pick a free address."
+    }
+    static let errorPoolFull = "No free address is left. Ask an admin to free one."
+    static let errorAdminOnly = "Only an admin can make this change."
+    static let errorNotAPeer =
+        "The server doesn't know this device at its address. Import a new bundle."
+    static func errorServerInvalid(_ message: String) -> String {
+        "The server refused this: \(message)"
+    }
+
+    // The exit route sheet
+    public static let exitPickerTitle = "Choose Exit Route"
+    public static let exitPickerIntro = "How this device reaches the server"
+    public static let exitRealityDescription = "Straight to the server over port 443. Fastest."
+    public static let exitCdnDescription = "Through Cloudflare when the server is blocked. Slower."
+    public static let exitNotSetUp = "Not set up on the server yet."
+    public static let exitPickerNote = "Changing the exit reconnects the tunnel for a few seconds."
+    static func useExit(_ exit: String) -> String { "Use \(exit)" }
+    public static let cancel = "Cancel"
+
+    // Change my address
+    public static let addressOptions = "More options for my address"
+    static let changeMyAddress = "Change My Address…"
+    static let changeMyAddressNotUp = "Change My Address (Once the Tunnel Is Up)"
+    static let changeMyAddressInternet = "Change My Address (Not in the Internet Profile)"
+    public static let addressChangeTitle = "Change My Address"
+    static func addressChangeNow(_ address: String) -> String {
+        "Now \(address). Peers reach this device at the new address within a minute."
+    }
+    public static let newAddress = "New address"
+    public static let newAddressHint = "Free addresses come from the server's pool."
+    public static let addressChangeRestarts = "The tunnel restarts with the new address."
+    public static let changeAddress = "Change Address"
+    public static let addressChanging = "Changing the address…"
+    static let addressNotANumber = "Enter a number from 2 to 254."
+    static func addressIsCurrent(_ address: String) -> String {
+        "This device has \(address) now. Pick another address."
+    }
+    static let addressChangeUnknown =
+        "\(product) can't tell whether the address changed. Check My address on Status."
+
+    // Peers and services
+    static let lineSeparator = " · "
+    static let nameSeparator = ", "
+    static let kindNode = "Node"
+    static let kindPhone = "Phone"
+    static let presenceOnline = "Online"
+    static func presenceOnlineSeen(_ ago: String) -> String { "Online · seen \(ago)" }
+    static func presenceLastSeen(_ ago: String) -> String { "Last seen \(ago)" }
+    static let presenceNeverSeen = "Never seen"
+    static func agoSeconds(_ count: Int64) -> String { "\(count) s ago" }
+    static func agoMinutes(_ count: Int64) -> String { "\(count) min ago" }
+    static func agoHours(_ count: Int64) -> String { "\(count) h ago" }
+    static let subnetsOne = "1 subnet"
+    static func subnetsMany(_ count: Int) -> String { "\(count) subnets" }
+    static let servicesOne = "1 service"
+    static func servicesMany(_ count: Int) -> String { "\(count) services" }
+    static let transportTcp = "TCP"
+    static let transportUdp = "UDP"
+    static func servicePort(_ transport: String, _ port: UInt32) -> String {
+        "\(transport) \(port)"
+    }
+    static let reachReachable = "Reachable"
+    static let reachUnreachable = "Not reachable"
+    static let reachChecking = "Checking…"
+    static let reachNotChecked = "Not checked"
+    static func noAnswerAt(_ time: String) -> String { "No answer at \(time)" }
+    static let actionCopy = "Copy"
+    public static let actionOpen = "Open in Browser"
+    static let actionCheckAgain = "Check Again"
+    static func copyEndpoint(_ endpoint: String) -> String { "Copy \(endpoint)" }
+    static func openServiceName(_ name: String) -> String { "Open \(name) in browser" }
+    static func checkAgainName(_ name: String) -> String { "Check \(name) again" }
+    static func copiedEndpoint(_ endpoint: String) -> String { "Copied \(endpoint)" }
+    static func openFailed(_ link: String) -> String { "Couldn't open \(link)." }
+    public static let refresh = "Refresh"
+    static let lanOffTitle = "Not connected"
+    static let lanOffBody = "Peers and their services show while \(product) is connected."
+    static let lanWaitingBody = "Peers and their services show once the tunnel is up."
+    static let lanDownBody = "The VPN is down. Peers and their services show once it is back."
+    static let lanInternetTitle = "LAN features are off in the Internet profile"
+    static let lanInternetBody = """
+        This profile sends only internet traffic through \(product), so peers and their \
+        services can't be reached. Full gives you both; LAN gives you peers only.
+        """
+    public static let switchToLan = "Switch to LAN"
+    static let lanFailedTitle = "Couldn't load peers"
+    static let lanLoading = "Loading peers…"
+    public static let searchPeers = "Search peers"
+    public static let peersListName = "Peers list"
+    static func peersCount(_ peers: String, _ online: String) -> String { "\(peers) · \(online)" }
+    static let peersOne = "1 peer"
+    static func peersMany(_ count: Int) -> String { "\(count) peers" }
+    static func onlineCount(_ count: Int) -> String { "\(count) online" }
+    public static let peersEmptyTitle = "No other peers yet"
+    public static let peersEmptyBody = "When your admin adds a device, it shows up here."
+    static func peersNoMatch(_ query: String) -> String { "No peers match \(query)." }
+    public static let peerAddress = "Address"
+    static let publishedSubnetOne = "Published subnet"
+    static let publishedSubnetMany = "Published subnets"
+    static func subnetHint(_ peer: String) -> String {
+        "Devices on \(peer)'s network, reached through \(peer)"
+    }
+    public static let peerServices = "Services"
+    static func noServicesAnnounced(_ peer: String) -> String { "\(peer) announces no services." }
+    public static let phoneNote = """
+        Phones run the sing-box app. They reach every device, and peers reach them while they \
+        are online. Phones don't announce services.
+        """
+    static func peerGone(_ peer: String) -> String {
+        """
+        \(peer) is no longer on the peers list. An admin may have changed its address or \
+        removed it.
+        """
+    }
+    public static let servicesListName = "Services list"
+    public static let servicesFilterName = "Show"
+    static func filterAll(_ count: Int) -> String { "All · \(count)" }
+    static func filterReachable(_ count: Int) -> String { "Reachable · \(count)" }
+    static func serviceGroupHeading(_ peer: String, _ address: String) -> String {
+        "\(peer) · \(address)"
+    }
+    public static let servicesEmptyTitle = "No services yet"
+    public static let servicesEmptyBody = """
+        When a peer announces a service, like a file share or remote desktop, it shows up here \
+        with its port.
+        """
+    public static let noneReachable = "No service answered the last check."
+
+    // This device's services
+    public static let localServicesTitle = "This Device's Services"
+    static func localServicesLink(_ announced: Int) -> String {
+        "This device's services · \(announced) announced"
+    }
+    static let localServicesLinkLoading = "This device's services"
+    public static let localServicesIntro = """
+        Peers see the services you announce, with their ports. \(product) checks that each one \
+        answers.
+        """
+    public static let localServicesHint = """
+        Switch on: peers can see and use the service. Switch off: it stays on this device but is \
+        hidden from peers.
+        """
+    public static let localServicesEmpty = """
+        No services on this device yet. Add one, like a file share or a game server, so peers \
+        can find it.
+        """
+    public static let localServicesFailedTitle = "Couldn't load this device's services"
+    public static let announceFromDevice = "Announce a Service from This Device"
+    static let announcedToPeers = "Announced to peers"
+    static let notAnnounced = "Not announced"
+    static func announceSwitchName(_ name: String) -> String { "Announce \(name) to peers" }
+    static func serviceOptions(_ name: String) -> String { "More options for \(name)" }
+    public static let addService = "Add Service…"
+    public static let editService = "Edit…"
+    public static let removeService = "Remove"
+    static let addServiceTitle = "Add a Service"
+    static func editServiceTitle(_ name: String) -> String { "Edit \(name)" }
+    public static let serviceNameLabel = "Name"
+    public static let serviceNamePlaceholder = "File share"
+    public static let serviceProtocolLabel = "Protocol"
+    public static let servicePortLabel = "Port"
+    static let add = "Add"
+    static let save = "Save"
+    static let serviceNameEmpty = "Enter a name."
+    static func serviceNameTooLong(_ count: Int) -> String { "Use at most \(count) characters." }
+    static let serviceNameControl = "The name can't hold tabs or line breaks."
+    static let servicePortInvalid = "Enter a port from 1 to 65535."
+    static func serviceDuplicate(_ endpoint: String) -> String {
+        "\(endpoint) is already on this list."
+    }
+    static func servicesFull(_ count: Int) -> String {
+        "A device can announce at most \(count) services."
+    }
 
     // The unreachable page
     public static let unreachableTitle = "Can't reach the \(product) service"

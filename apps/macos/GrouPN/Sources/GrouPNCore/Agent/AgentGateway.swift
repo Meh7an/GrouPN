@@ -3,6 +3,9 @@ import AgentContract
 public typealias AgentStatus = Groupn_Agent_V1_AgentStatus
 public typealias Profile = Groupn_Agent_V1_Profile
 public typealias Exit = Groupn_Agent_V1_Exit
+public typealias LocalService = Groupn_Agent_V1_LocalService
+public typealias ServiceSpec = Groupn_Agent_V1_ServiceSpec
+public typealias Transport = Groupn_Agent_V1_Transport
 /// The typed error a unary response carries instead of its result.
 public typealias ResponseError = Groupn_Agent_V1_Error
 
@@ -18,6 +21,38 @@ public protocol AgentGateway: Sendable {
 
     /// Disconnects, or cancels a connect in progress.
     func disconnect() async throws(AgentCallError) -> Groupn_Agent_V1_DisconnectResponse
+
+    /// Changes the profile: while up or down the tunnel restarts with it; while off it is the
+    /// profile the next connect uses.
+    func setProfile(_ profile: Profile) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetProfileResponse
+
+    /// Changes the exit route, the same way as `setProfile`.
+    func setExit(_ exit: Exit) async throws(AgentCallError) -> Groupn_Agent_V1_SetExitResponse
+
+    /// Lists every peer with its presence, read from the server now.
+    func listPeers() async throws(AgentCallError) -> Groupn_Agent_V1_ListPeersResponse
+
+    /// Lists every announced service with the server's last reachability check.
+    func listServices() async throws(AgentCallError) -> Groupn_Agent_V1_ListServicesResponse
+
+    /// Lists the host numbers still free in the server's pool.
+    func listFreeAddresses() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListFreeAddressesResponse
+
+    /// Moves this device to another host number. The agent answers once the tunnel is back on
+    /// the new address and the server answers there, or the confirmation gave up.
+    func requestAddress(_ host: UInt32) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RequestAddressResponse
+
+    /// Lists the services on this device, announced or not.
+    func listLocalServices() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListLocalServicesResponse
+
+    /// Replaces the services on this device. The agent saves them in any state and announces
+    /// the announced ones once it reaches the server.
+    func setLocalServices(_ services: [LocalService]) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetLocalServicesResponse
 
     /// Describes a bundle file without importing it.
     func previewBundle(_ bundle: [UInt8]) async throws(AgentCallError)

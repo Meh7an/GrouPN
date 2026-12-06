@@ -26,6 +26,11 @@ public final class StatusModel {
     public private(set) var isAddressCopied = false
     /// True while a connect or disconnect call is on its way.
     public private(set) var isActing = false
+    /// True while a profile or exit route change is on its way.
+    public private(set) var isSwitching = false
+    /// Counts the switches answered or dropped. A picker the user moved keeps showing its own
+    /// choice until it is drawn again, so pickers redraw when this changes.
+    public private(set) var selectionShown = 0
 
     public init(
         gateway: any AgentGateway,
@@ -163,6 +168,55 @@ public final class StatusModel {
         [.connected, .connecting, .reconnecting].contains(heroState)
     }
 
+    /// The exit routes this device can use.
+    public var exits: [Exit] {
+        status.exits
+    }
+
+    /// Whether a picker takes a change: off, up or down, with no switch already on its way.
+    public var canSwitch: Bool {
+        isReachable && hasProfile && !isSwitching && !isProfileHintVisible
+    }
+
+    /// Asks the agent for another profile. While up or down the tunnel restarts with it; while
+    /// off it is the profile the next connect uses.
+    public func selectProfile(_ profile: Profile) async {
+        await switchTo(unchanged: profile == self.profile) { [gateway] () throws(AgentCallError) in
+            try await gateway.setProfile(profile).responseError
+        }
+    }
+
+    /// Asks the agent for another exit route, the same way as `selectProfile`.
+    public func selectExit(_ exit: Exit) async {
+        await switchTo(unchanged: exit == self.exit || !exits.contains(exit)) {
+            [gateway] () throws(AgentCallError) in
+            try await gateway.setExit(exit).responseError
+        }
+    }
+
+    /// The exit route sheet's choices, starting at the route in use.
+    public func makeExitPicker() -> ExitPicker {
+        ExitPicker(offered: exits, current: exit)
+    }
+
+    /// Sends one switch and shows the agent's answer. Whatever the answer, every picker is then
+    /// drawn again from the agent's selection, so one the user moved goes back after a refusal.
+    private func switchTo(
+        unchanged: Bool,
+        _ call: () async throws(AgentCallError) -> ResponseError?
+    ) async {
+        defer { selectionShown += 1 }
+        guard !unchanged, canSwitch else { return }
+        isSwitching = true
+        actionError = nil
+        defer { isSwitching = false }
+        do {
+            actionError = try await call().map(Names.describe)
+        } catch {
+            actionError = Names.describe(error)
+        }
+    }
+
     // MARK: Address
 
     public var address: String? {
@@ -175,6 +229,30 @@ public final class StatusModel {
 
     public var addressNote: String? {
         isOff ? Strings.addressNoteOff : nil
+    }
+
+    /// Whether this device can move to another address now: connected in LAN or Full, with no
+    /// switch on its way.
+    public var canChangeAddress: Bool {
+        isReachable && !isSwitching && address != nil && heroState == .connected
+            && profile != .internet
+    }
+
+    /// The menu item, saying why it is off when it is.
+    public var changeAddressLabel: String {
+        if canChangeAddress {
+            Strings.changeMyAddress
+        } else if profile == .internet {
+            Strings.changeMyAddressInternet
+        } else {
+            Strings.changeMyAddressNotUp
+        }
+    }
+
+    /// The Change My Address sheet; nil when there is no address to change.
+    public func makeAddressChange() -> AddressChange? {
+        guard canChangeAddress, let address else { return nil }
+        return AddressChange(gateway: gateway, current: address)
     }
 
     /// Copies the address and shows the notice for a moment.
@@ -313,13 +391,7 @@ public final class StatusModel {
     // MARK: Helpers
 
     private var activeSelection: Groupn_Agent_V1_Selection? {
-        switch status.connection.state {
-        case .connecting(let state): state.selection
-        case .connected(let state): state.selection
-        case .reconnecting(let state): state.selection
-        case .down(let state): state.selection
-        case .off, nil: nil
-        }
+        status.activeSelection
     }
 
     private func line(_ subject: String, _ route: Groupn_Agent_V1_RouteState, lan: Bool)
@@ -406,6 +478,19 @@ public struct StatusClock: Sendable {
     }
 }
 
+extension AgentStatus {
+    /// The selection the tunnel runs with while it is not off.
+    var activeSelection: Groupn_Agent_V1_Selection? {
+        switch connection.state {
+        case .connecting(let state): state.selection
+        case .connected(let state): state.selection
+        case .reconnecting(let state): state.selection
+        case .down(let state): state.selection
+        case .off, nil: nil
+        }
+    }
+}
+
 extension Groupn_Agent_V1_ConnectResponse {
     var responseError: ResponseError? {
         if case .error(let error)? = result { error } else { nil }
@@ -413,6 +498,18 @@ extension Groupn_Agent_V1_ConnectResponse {
 }
 
 extension Groupn_Agent_V1_DisconnectResponse {
+    var responseError: ResponseError? {
+        if case .error(let error)? = result { error } else { nil }
+    }
+}
+
+extension Groupn_Agent_V1_SetProfileResponse {
+    var responseError: ResponseError? {
+        if case .error(let error)? = result { error } else { nil }
+    }
+}
+
+extension Groupn_Agent_V1_SetExitResponse {
     var responseError: ResponseError? {
         if case .error(let error)? = result { error } else { nil }
     }

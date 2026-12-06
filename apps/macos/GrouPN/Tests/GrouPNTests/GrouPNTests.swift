@@ -28,7 +28,46 @@ final class FakeGateway: AgentGateway {
         var importReply: @Sendable () -> Groupn_Agent_V1_ImportBundleResponse = {
             .with { $0.summary = Bundles.node() }
         }
+        var profilesSet: [Profile] = []
+        var exitsSet: [Exit] = []
+        /// Answers SetProfile; a reply that waits keeps the switch in flight.
+        var setProfileReply: Reply<Groupn_Agent_V1_SetProfileResponse> = {
+            .with { $0.done = Groupn_Agent_V1_Done() }
+        }
+        var setExitReply: Reply<Groupn_Agent_V1_SetExitResponse> = {
+            .with { $0.done = Groupn_Agent_V1_Done() }
+        }
+        var peerReads = 0
+        var serviceReads = 0
+        /// Answers ListPeers; a reply that waits keeps the read in flight.
+        var peersReply: Reply<Groupn_Agent_V1_ListPeersResponse> = {
+            .with { $0.peers = SampleLan.peers() }
+        }
+        var servicesReply: Reply<Groupn_Agent_V1_ListServicesResponse> = {
+            .with { $0.services = SampleLan.services() }
+        }
+        var freeReply: Reply<Groupn_Agent_V1_ListFreeAddressesResponse> = {
+            .with { $0.free = Device.free(2, 3, 30, 31) }
+        }
+        var addressesRequested: [UInt32] = []
+        /// Answers RequestAddress for the host asked for.
+        var addressReply: @Sendable (UInt32) async throws(AgentCallError)
+            -> Groupn_Agent_V1_RequestAddressResponse = { host in
+                .with { $0.lease = Device.lease(host) }
+            }
+        var localReads = 0
+        var localReply: Reply<Groupn_Agent_V1_ListLocalServicesResponse> = {
+            .with { $0.services = Device.sample() }
+        }
+        var localSaves: [[LocalService]] = []
+        /// Answers SetLocalServices; by default it saves the list as sent.
+        var setLocalReply: @Sendable ([LocalService]) async throws(AgentCallError)
+            -> Groupn_Agent_V1_SetLocalServicesResponse = { services in
+                .with { $0.services.services = services }
+            }
     }
+
+    typealias Reply<Response> = @Sendable () async throws(AgentCallError) -> Response
 
     let state = Mutex(State())
 
@@ -85,6 +124,89 @@ final class FakeGateway: AgentGateway {
             $0.disconnects += 1
             return $0.disconnectReply
         }()
+    }
+
+    var profilesSet: [Profile] { state.withLock { $0.profilesSet } }
+    var exitsSet: [Exit] { state.withLock { $0.exitsSet } }
+    var peerReads: Int { state.withLock { $0.peerReads } }
+    var serviceReads: Int { state.withLock { $0.serviceReads } }
+    var addressesRequested: [UInt32] { state.withLock { $0.addressesRequested } }
+    var localReads: Int { state.withLock { $0.localReads } }
+    var localSaves: [[LocalService]] { state.withLock { $0.localSaves } }
+
+    /// Changes the fake's state, such as a reply, under its lock.
+    func set(_ change: (inout State) -> Void) {
+        state.withLock { change(&$0) }
+    }
+
+    func setProfile(_ profile: Profile) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetProfileResponse
+    {
+        let reply = state.withLock {
+            $0.profilesSet.append(profile)
+            return $0.setProfileReply
+        }
+        return try await reply()
+    }
+
+    func setExit(_ exit: Exit) async throws(AgentCallError) -> Groupn_Agent_V1_SetExitResponse {
+        let reply = state.withLock {
+            $0.exitsSet.append(exit)
+            return $0.setExitReply
+        }
+        return try await reply()
+    }
+
+    func listPeers() async throws(AgentCallError) -> Groupn_Agent_V1_ListPeersResponse {
+        let reply = state.withLock {
+            $0.peerReads += 1
+            return $0.peersReply
+        }
+        return try await reply()
+    }
+
+    func listServices() async throws(AgentCallError) -> Groupn_Agent_V1_ListServicesResponse {
+        let reply = state.withLock {
+            $0.serviceReads += 1
+            return $0.servicesReply
+        }
+        return try await reply()
+    }
+
+    func listFreeAddresses() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListFreeAddressesResponse
+    {
+        try await state.withLock { $0.freeReply }()
+    }
+
+    func requestAddress(_ host: UInt32) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RequestAddressResponse
+    {
+        let reply = state.withLock {
+            $0.addressesRequested.append(host)
+            return $0.addressReply
+        }
+        return try await reply(host)
+    }
+
+    func listLocalServices() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListLocalServicesResponse
+    {
+        let reply = state.withLock {
+            $0.localReads += 1
+            return $0.localReply
+        }
+        return try await reply()
+    }
+
+    func setLocalServices(_ services: [LocalService]) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetLocalServicesResponse
+    {
+        let reply = state.withLock {
+            $0.localSaves.append(services)
+            return $0.setLocalReply
+        }
+        return try await reply(services)
     }
 
     func previewBundle(_ bundle: [UInt8]) async throws(AgentCallError)
@@ -270,6 +392,41 @@ enum Statuses {
         return withProfile(connection, routes, always, never)
     }
 
+    static func reconnecting() -> AgentStatus {
+        var routes = Groupn_Agent_V1_Routes()
+        routes.lan = .waiting
+        routes.internet = .waiting
+        var connection = Groupn_Agent_V1_ConnectionState()
+        connection.reconnecting.selection = full
+        connection.reconnecting.since = at0914
+        return withProfile(connection, routes, 0, 0)
+    }
+
+    /// The status with the CDN exit route offered as well as REALITY.
+    static func withCdn(_ status: AgentStatus) -> AgentStatus {
+        var status = status
+        status.exits.append(.cdn)
+        return status
+    }
+
+    /// The status with another profile and exit route, wherever it names them.
+    static func selecting(_ status: AgentStatus, _ profile: Profile, _ exit: Exit) -> AgentStatus {
+        var status = status
+        let selection = Groupn_Agent_V1_Selection.with {
+            $0.profile = profile
+            $0.exit = exit
+        }
+        status.selection = selection
+        switch status.connection.state {
+        case .connecting: status.connection.connecting.selection = selection
+        case .connected: status.connection.connected.selection = selection
+        case .reconnecting: status.connection.reconnecting.selection = selection
+        case .down: status.connection.down.selection = selection
+        case .off, nil: break
+        }
+        return status
+    }
+
     private static func withProfile(
         _ connection: Groupn_Agent_V1_ConnectionState,
         _ routes: Groupn_Agent_V1_Routes,
@@ -301,6 +458,200 @@ enum Bundles {
 
     static func agentError(_ kind: Groupn_Agent_V1_AgentError.OneOf_Kind) -> ResponseError {
         .with { $0.agent.kind = kind }
+    }
+}
+
+/// The design's LAN: this device (laptop-07), four nodes and two phones.
+enum SampleLan {
+    static func at(_ hour: Int, _ minute: Int, _ second: Int = 0) -> Google_Protobuf_Timestamp {
+        Google_Protobuf_Timestamp(
+            date: FixedTime.utc(2026, 11, 28, hour, minute).addingTimeInterval(Double(second))
+        )
+    }
+
+    static func online(_ handshake: Google_Protobuf_Timestamp) -> Presence {
+        .with { $0.online.lastHandshake = handshake }
+    }
+
+    static func offline(_ lastSeen: Google_Protobuf_Timestamp?) -> Presence {
+        .with {
+            $0.offline = Groupn_Agent_V1_Presence.Offline()
+            if let lastSeen {
+                $0.offline.lastSeen = lastSeen
+            }
+        }
+    }
+
+    static func peer(
+        _ name: String,
+        _ kind: DeviceKind,
+        _ host: UInt32,
+        _ presence: Presence,
+        subnets: [String] = []
+    ) -> PeerStatus {
+        .with {
+            $0.peer.name = name
+            $0.peer.kind = kind
+            $0.peer.host.number = host
+            $0.peer.host.address = "10.66.0.\(host)"
+            $0.peer.subnets = subnets
+            $0.presence = presence
+        }
+    }
+
+    static func peers() -> Groupn_Agent_V1_PeerList {
+        .with {
+            $0.peers = [
+                peer("laptop-07", .node, 21, online(at(9, 29, 55))),
+                peer("phone-03", .app, 25, offline(at(7, 30))),
+                peer("desk-01", .node, 22, online(at(9, 29, 48))),
+                peer("laptop-02", .node, 23, online(at(9, 28, 50))),
+                peer("nas-04", .node, 24, online(at(9, 29, 12)), subnets: ["192.168.50.0/24"]),
+                peer("phone-05", .app, 26, online(at(9, 29, 30))),
+            ]
+        }
+    }
+
+    static func reachable() -> Reachability {
+        .with { $0.reachable.checkedAt = at(9, 29) }
+    }
+
+    static func unreachable() -> Reachability {
+        .with { $0.unreachable.checkedAt = at(9, 2) }
+    }
+
+    static func checking() -> Reachability {
+        .with { $0.checking = Groupn_Agent_V1_Reachability.Checking() }
+    }
+
+    static func notChecked() -> Reachability {
+        .with { $0.notChecked = Groupn_Agent_V1_Reachability.NotChecked() }
+    }
+
+    static func service(
+        _ peer: String,
+        _ name: String,
+        _ transport: Transport,
+        _ port: UInt32,
+        _ reachability: Reachability
+    ) -> ServiceEntry {
+        .with {
+            $0.peer = peer
+            $0.service.name = name
+            $0.service.transport = transport
+            $0.service.port = port
+            $0.reachability = reachability
+        }
+    }
+
+    static func services() -> Groupn_Agent_V1_ServiceList {
+        .with {
+            $0.services = [
+                service("nas-04", "File share", .tcp, 445, reachable()),
+                service("nas-04", "Photos web app", .tcp, 8080, unreachable()),
+                service("nas-04", "Media server", .tcp, 8096, checking()),
+                service("desk-01", "Remote desktop", .tcp, 3389, reachable()),
+                service("desk-01", "SSH", .tcp, 22, reachable()),
+                service("laptop-07", "Game server", .udp, 27015, notChecked()),
+            ]
+        }
+    }
+}
+
+/// This device's address moves and its own services.
+enum Device {
+    static func host(_ host: UInt32) -> Groupn_Agent_V1_OverlayHost {
+        .with {
+            $0.number = host
+            $0.address = "10.66.0.\(host)"
+        }
+    }
+
+    static func free(_ hosts: UInt32...) -> Groupn_Agent_V1_FreeAddresses {
+        .with { $0.hosts = hosts.map(host) }
+    }
+
+    static func lease(_ host: UInt32) -> Groupn_Agent_V1_AddressLease {
+        .with {
+            $0.peer = "laptop-07"
+            $0.host = self.host(host)
+            $0.since = SampleLan.at(9, 30)
+        }
+    }
+
+    static func taken(_ host: UInt32, by peer: String) -> ResponseError {
+        .with {
+            $0.server.addressTaken.host = self.host(host)
+            $0.server.addressTaken.by = peer
+        }
+    }
+
+    static func service(_ name: String, _ transport: Transport, _ port: UInt32, on: Bool)
+        -> LocalService
+    {
+        .with {
+            $0.service.name = name
+            $0.service.transport = transport
+            $0.service.port = port
+            $0.announced = on
+        }
+    }
+
+    /// The design's two: Game server announced, Printer settings page not.
+    static func sample() -> Groupn_Agent_V1_LocalServiceList {
+        .with {
+            $0.services = [
+                service("Game server", .udp, 27015, on: true),
+                service("Printer settings page", .tcp, 631, on: false),
+            ]
+        }
+    }
+}
+
+@MainActor
+final class FakeLauncher: Launcher {
+    var opened: [URL] = []
+    var succeeds = true
+
+    func open(_ url: URL) -> Bool {
+        opened.append(url)
+        return succeeds
+    }
+}
+
+/// An answer the test hands over later, so a call stays in flight until then.
+final class Gate<Value: Sendable>: Sendable {
+    private struct Waits {
+        var value: Value?
+        var waiters: [CheckedContinuation<Value, Never>] = []
+    }
+
+    private let waits = Mutex(Waits())
+
+    func wait() async -> Value {
+        await withCheckedContinuation { continuation in
+            let value = waits.withLock {
+                if $0.value == nil {
+                    $0.waiters.append(continuation)
+                }
+                return $0.value
+            }
+            if let value {
+                continuation.resume(returning: value)
+            }
+        }
+    }
+
+    func open(_ value: Value) {
+        let waiters = waits.withLock {
+            $0.value = value
+            let waiters = $0.waiters
+            $0.waiters = []
+            return waiters
+        }
+        for waiter in waiters {
+            waiter.resume(returning: value)
+        }
     }
 }
 

@@ -45,7 +45,8 @@ final class AppState {
         shell = ShellModel(
             gateway: gateway,
             status: StatusModel(gateway: gateway, clipboard: Pasteboard()),
-            firstRun: FirstRunModel(gateway: gateway)
+            firstRun: FirstRunModel(gateway: gateway),
+            lan: LanModel(gateway: gateway, clipboard: Pasteboard(), launcher: Browser())
         )
     }
 
@@ -74,6 +75,13 @@ struct Pasteboard: Clipboard {
     func setText(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+/// The default browser, as the models' launcher.
+struct Browser: Launcher {
+    func open(_ url: URL) -> Bool {
+        NSWorkspace.shared.open(url)
     }
 }
 
@@ -106,13 +114,21 @@ struct AppCommands: Commands {
             .keyboardShortcut("c", modifiers: [.command, .shift])
             .disabled(shell.status.address == nil)
         }
-        // In the View menu: Command-1 to 4 switch views (design, Patterns).
+        // In the View menu: Command-1 to 4 switch views (design, Patterns), and Command-R
+        // reads the lists on screen again, as F5 does on Windows.
         CommandGroup(before: .toolbar) {
-            ForEach(MainView.allCases) { view in
-                Button(view.title) {}
-                    .keyboardShortcut(view.shortcut, modifiers: .command)
-                    .disabled(view != .status || !shell.isSwitcherVisible)
+            ForEach(ShellView.allCases) { view in
+                Button(view.title) {
+                    shell.showView(view)
+                }
+                .keyboardShortcut(view.shortcut, modifiers: .command)
+                .disabled(!shell.isViewAvailable(view) || !shell.isSwitcherVisible)
             }
+            Button(Strings.refresh) {
+                Task { await shell.refresh() }
+            }
+            .keyboardShortcut("r", modifiers: .command)
+            .disabled(!shell.canRefresh)
             Divider()
         }
         CommandGroup(replacing: .newItem) {
@@ -131,4 +147,5 @@ enum Layout {
     static let windowMinHeight: CGFloat = 560
     static let margin: CGFloat = 16
     static let popoverWidth: CGFloat = 320
+    static let sheetWidth: CGFloat = 360
 }

@@ -8,6 +8,9 @@ import GRPCNIOTransportHTTP2Posix
 public struct SocketAgentGateway: AgentGateway {
     /// How long a unary call may take before it counts as the agent not answering.
     static let callTimeout = Duration.seconds(30)
+    /// An address change waits for the server, the tunnel's restart on the new address and up
+    /// to 30 s of confirmation, so it gets longer than other calls.
+    static let addressChangeTimeout = Duration.seconds(60)
 
     public let socketPath: String
 
@@ -43,6 +46,82 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
+    public func setProfile(_ profile: Profile) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetProfileResponse
+    {
+        var request = Groupn_Agent_V1_SetProfileRequest()
+        request.profile = profile
+        return try await unary { [request] agent, options in
+            try await agent.setProfile(request, options: options)
+        }
+    }
+
+    public func setExit(_ exit: Exit) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetExitResponse
+    {
+        var request = Groupn_Agent_V1_SetExitRequest()
+        request.exit = exit
+        return try await unary { [request] agent, options in
+            try await agent.setExit(request, options: options)
+        }
+    }
+
+    public func listPeers() async throws(AgentCallError) -> Groupn_Agent_V1_ListPeersResponse {
+        try await unary { agent, options in
+            try await agent.listPeers(Groupn_Agent_V1_ListPeersRequest(), options: options)
+        }
+    }
+
+    public func listServices() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListServicesResponse
+    {
+        try await unary { agent, options in
+            try await agent.listServices(Groupn_Agent_V1_ListServicesRequest(), options: options)
+        }
+    }
+
+    public func listFreeAddresses() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListFreeAddressesResponse
+    {
+        try await unary { agent, options in
+            try await agent.listFreeAddresses(
+                Groupn_Agent_V1_ListFreeAddressesRequest(),
+                options: options
+            )
+        }
+    }
+
+    public func requestAddress(_ host: UInt32) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RequestAddressResponse
+    {
+        var request = Groupn_Agent_V1_RequestAddressRequest()
+        request.host = host
+        return try await unary(timeout: Self.addressChangeTimeout) { [request] agent, options in
+            try await agent.requestAddress(request, options: options)
+        }
+    }
+
+    public func listLocalServices() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListLocalServicesResponse
+    {
+        try await unary { agent, options in
+            try await agent.listLocalServices(
+                Groupn_Agent_V1_ListLocalServicesRequest(),
+                options: options
+            )
+        }
+    }
+
+    public func setLocalServices(_ services: [LocalService]) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetLocalServicesResponse
+    {
+        var request = Groupn_Agent_V1_SetLocalServicesRequest()
+        request.services = services
+        return try await unary { [request] agent, options in
+            try await agent.setLocalServices(request, options: options)
+        }
+    }
+
     public func previewBundle(_ bundle: [UInt8]) async throws(AgentCallError)
         -> Groupn_Agent_V1_PreviewBundleResponse
     {
@@ -68,10 +147,11 @@ public struct SocketAgentGateway: AgentGateway {
     private typealias Agent = Groupn_Agent_V1_Agent.Client<HTTP2ClientTransport.Posix>
 
     private func unary<Response: Sendable>(
+        timeout: Duration = Self.callTimeout,
         _ call: @Sendable (Agent, CallOptions) async throws -> Response
     ) async throws(AgentCallError) -> Response {
         var options = CallOptions.defaults
-        options.timeout = Self.callTimeout
+        options.timeout = timeout
         do {
             return try await withAgent { agent in try await call(agent, options) }
         } catch let error as RPCError {

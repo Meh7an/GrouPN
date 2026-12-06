@@ -7,7 +7,22 @@ import SwiftUI
 struct StatusView: View {
     let status: StatusModel
 
+    @State private var exitPicker: ExitPicker?
+    @State private var addressChange: AddressChange?
+
     var body: some View {
+        content
+            .sheet(item: $exitPicker) { picker in
+                ExitPickerSheet(picker: picker) { exit in
+                    Task { await status.selectExit(exit) }
+                }
+            }
+            .sheet(item: $addressChange) { change in
+                AddressChangeSheet(change: change)
+            }
+    }
+
+    private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if status.isDownBannerVisible {
@@ -39,7 +54,11 @@ struct StatusView: View {
                 }
 
                 if status.isInfoCardVisible {
-                    InfoCard(status: status)
+                    InfoCard(
+                        status: status,
+                        changeExit: { exitPicker = status.makeExitPicker() },
+                        changeAddress: { addressChange = status.makeAddressChange() }
+                    )
                 }
 
                 if status.isAddressCopied {
@@ -51,13 +70,15 @@ struct StatusView: View {
     }
 }
 
-/// The profile picker. Changing the profile arrives in M5.1; until then it shows the profile
-/// in use or the one to connect with.
+/// The profile picker: it always shows the agent's profile, so a refused change goes back.
 struct ProfilePicker: View {
     let status: StatusModel
 
     var body: some View {
-        Picker(status.profilePickerName, selection: .constant(status.profile ?? .full)) {
+        // Read so the picker is drawn again after every answer, even a refusal that leaves
+        // the agent's profile as it was.
+        let _ = status.selectionShown
+        Picker(status.profilePickerName, selection: selection) {
             ForEach(Names.profiles, id: \.self) { profile in
                 Text(Names.name(of: profile)).tag(profile)
             }
@@ -65,13 +86,23 @@ struct ProfilePicker: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .accessibilityLabel(status.profilePickerName)
-        .disabled(true)
+        .disabled(!status.canSwitch)
+    }
+
+    private var selection: Binding<Profile> {
+        Binding {
+            status.profile ?? .full
+        } set: { profile in
+            Task { await status.selectProfile(profile) }
+        }
     }
 }
 
 /// The address, exit route and rules rows, in one card.
 private struct InfoCard: View {
     let status: StatusModel
+    let changeExit: () -> Void
+    let changeAddress: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -89,15 +120,29 @@ private struct InfoCard: View {
                         }
                     }
                 } action: {
-                    Button {
-                        Task { await status.copyAddress() }
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .frame(width: 24, height: 24)
+                    HStack(spacing: 4) {
+                        Button {
+                            Task { await status.copyAddress() }
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(Strings.copyAddress)
+                        .accessibilityLabel(Strings.copyAddress)
+                        Menu {
+                            Button(status.changeAddressLabel, action: changeAddress)
+                                .disabled(!status.canChangeAddress)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .frame(minWidth: 24, minHeight: 24)
+                        .help(Strings.addressOptions)
+                        .accessibilityLabel(Strings.addressOptions)
                     }
-                    .buttonStyle(.borderless)
-                    .help(Strings.copyAddress)
-                    .accessibilityLabel(Strings.copyAddress)
                 }
             }
             if status.isExitRowVisible {
@@ -105,10 +150,9 @@ private struct InfoCard: View {
                 Row(title: Strings.exitRoute) {
                     Text(status.exitName)
                 } action: {
-                    // Changing the exit route arrives in M5.1.
-                    Button(Strings.changeExitRoute) {}
+                    Button(Strings.changeExitRoute, action: changeExit)
                         .buttonStyle(.link)
-                        .disabled(true)
+                        .disabled(!status.canSwitch)
                 }
             }
             if status.isRulesRowVisible {
@@ -116,7 +160,7 @@ private struct InfoCard: View {
                 Row(title: Strings.rulesTitle) {
                     Text(status.rulesSummary)
                 } action: {
-                    // The Rules view arrives in M5.5.
+                    // The Rules view arrives in M5.6b.
                     Button(Strings.editRules) {}
                         .buttonStyle(.link)
                         .disabled(true)
@@ -167,6 +211,7 @@ private struct Row<Value: View, Action: View>: View {
 struct Banner<Action: View>: View {
     enum Kind {
         case error
+        case warning
         case success
     }
 
@@ -176,8 +221,8 @@ struct Banner<Action: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: kind == .error ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(kind == .error ? Tokens.statusDownForeground : Tokens.tunnelForeground)
+            Image(systemName: symbol)
+                .foregroundStyle(foreground)
                 .accessibilityHidden(true)
             Text(text)
                 .fixedSize(horizontal: false, vertical: true)
@@ -185,14 +230,38 @@ struct Banner<Action: View>: View {
             action
         }
         .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(kind == .error ? Tokens.statusDownBackground : Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(kind == .error ? Tokens.statusDownForeground : Tokens.tunnelForeground)
-        )
+        .background(RoundedRectangle(cornerRadius: 6).fill(background))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(foreground))
         .accessibilityElement(children: .combine)
+    }
+
+    private var symbol: String {
+        switch kind {
+        case .error: "exclamationmark.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .success: "checkmark.circle.fill"
+        }
+    }
+
+    private var foreground: Color {
+        switch kind {
+        case .error: Tokens.statusDownForeground
+        case .warning: Tokens.statusBypassedForeground
+        case .success: Tokens.tunnelForeground
+        }
+    }
+
+    private var background: Color {
+        switch kind {
+        case .error: Tokens.statusDownBackground
+        case .warning: Tokens.statusBypassedBackground
+        case .success: Color(nsColor: .controlBackgroundColor)
+        }
+    }
+}
+
+extension Banner where Action == EmptyView {
+    init(text: String, kind: Kind) {
+        self.init(text: text, kind: kind) { EmptyView() }
     }
 }

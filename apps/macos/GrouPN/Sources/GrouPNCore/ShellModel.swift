@@ -8,10 +8,24 @@ public enum ShellPage: Sendable, Equatable {
     case unreachable
     /// No profile imported yet.
     case firstRun
-    /// The views: Status now, Peers, Services and Rules in M5.x.
+    /// The views the switcher picks (`ShellView`).
     case main
     /// More, then Import Bundle: first run's page as a secondary page with Back.
     case importBundle
+    /// A peer picked on the Peers view, as a secondary page with Back.
+    case peerDetail
+    /// This device's services, opened from the Services view, with Back.
+    case localServices
+}
+
+/// The view the switcher shows on the main page.
+public enum ShellView: Int, Sendable, CaseIterable, Identifiable {
+    case status
+    case peers
+    case services
+    case rules
+
+    public var id: Int { rawValue }
 }
 
 /// The app's root: it holds the agent's status stream, retries while the agent is away, and
@@ -28,18 +42,31 @@ public final class ShellModel {
 
     public let status: StatusModel
     public let firstRun: FirstRunModel
-    public private(set) var page = ShellPage.starting
+    public let lan: LanModel
+    public let local: LocalServicesModel
+
+    public private(set) var page = ShellPage.starting {
+        didSet { pageChanged() }
+    }
+
+    /// The view the switcher shows while `page` is the main page.
+    public private(set) var view = ShellView.status {
+        didSet { viewChanged() }
+    }
 
     public init(
         gateway: any AgentGateway,
         status: StatusModel,
         firstRun: FirstRunModel,
+        lan: LanModel,
         delay: @escaping Delay = realDelay
     ) {
         self.gateway = gateway
         self.delay = delay
         self.status = status
         self.firstRun = firstRun
+        self.lan = lan
+        local = LocalServicesModel(gateway: gateway)
         firstRun.onImported = { [weak self] in
             guard let self, page == .importBundle else { return }
             page = .main
@@ -52,7 +79,18 @@ public final class ShellModel {
     }
 
     public var isBackVisible: Bool {
-        page == .importBundle
+        [.importBundle, .peerDetail, .localServices].contains(page)
+    }
+
+    /// The Services view shows, so its message page keeps the way to this device's services,
+    /// which the agent keeps in any state.
+    public var isServicesViewShown: Bool {
+        page == .main && view == .services
+    }
+
+    /// Whether the switcher offers a view. Rules arrives in M5.6b.
+    public func isViewAvailable(_ view: ShellView) -> Bool {
+        view != .rules
     }
 
     /// The bundle page's heading: first run or Import Bundle.
@@ -61,6 +99,10 @@ public final class ShellModel {
     }
 
     public var canShowImport: Bool {
+        page == .main
+    }
+
+    public var canShowLocalServices: Bool {
         page == .main
     }
 
@@ -80,6 +122,7 @@ public final class ShellModel {
             }
             page = .unreachable
             status.setUnreachable()
+            lan.setUnreachable()
             await waitToRetry()
         }
     }
@@ -89,28 +132,87 @@ public final class ShellModel {
         retryWait?.cancel()
     }
 
+    /// The switcher picked a view.
+    public func showView(_ view: ShellView) {
+        guard isViewAvailable(view) else { return }
+        self.view = view
+    }
+
     public func showImport() {
         guard canShowImport else { return }
         firstRun.reset()
         page = .importBundle
     }
 
+    /// Opens a peer's page from the Peers view.
+    public func openPeer(_ name: String) {
+        guard page == .main else { return }
+        lan.openDetail(name)
+        page = .peerDetail
+    }
+
+    /// Opens this device's services from the Services view.
+    public func showLocalServices() {
+        guard canShowLocalServices else { return }
+        page = .localServices
+    }
+
+    /// Whether the page on screen has lists to read again (Command-R).
+    public var canRefresh: Bool {
+        page == .peerDetail || page == .localServices
+            || (page == .main && (view == .peers || view == .services))
+    }
+
+    /// Reads the lists on screen again.
+    public func refresh() async {
+        guard canRefresh else { return }
+        if page == .localServices {
+            await local.load()
+        } else {
+            await lan.refresh()
+        }
+    }
+
+    /// Back: any secondary page goes to the views.
     public func back() {
-        if page == .importBundle {
+        if isBackVisible {
             page = .main
         }
     }
 
     private func onStatus(_ status: AgentStatus) {
         self.status.apply(status)
+        lan.apply(status)
         if !status.hasSelection {
             if page != .firstRun {
                 firstRun.reset()
                 page = .firstRun
             }
-        } else if page != .importBundle {
+        } else if !isBackVisible {
             page = .main
         }
+    }
+
+    private func pageChanged() {
+        updateLanActive()
+        if page == .localServices {
+            Task { await local.load() }
+        }
+    }
+
+    private func viewChanged() {
+        updateLanActive()
+        // The Services view's link counts this device's announced services.
+        if view == .services {
+            Task { await local.load() }
+        }
+    }
+
+    /// The LAN lists are read only while a page that shows them is on screen.
+    private func updateLanActive() {
+        lan.setActive(
+            page == .peerDetail || (page == .main && (view == .peers || view == .services))
+        )
     }
 
     private func waitToRetry() async {
