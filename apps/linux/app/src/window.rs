@@ -1,18 +1,24 @@
 //! The main window: an AdwNavigationView whose root page holds the header bar with the view
 //! switcher and the primary menu, and the pages (starting, unreachable, first run, the views).
-//! Import Bundle is pushed over it with Back.
+//! Import Bundle, a peer's page and this device's services are pushed over it with Back.
 
 use std::cell::{Cell, RefCell};
 
 use adw::prelude::*;
 use groupn_linux_core::{
-    shell::{Page, Shell},
+    shell::{Page, Shell, View},
     strings,
 };
 use gtk::gio;
 use shared::PRODUCT_NAME;
 
-use crate::{first_run_view::FirstRunView, status_view::StatusView};
+use crate::{
+    first_run_view::FirstRunView,
+    intent::Sink,
+    peers_view::{PeerPage, PeersView},
+    services_view::{LocalServicesPage, ServicesView},
+    status_view::StatusView,
+};
 
 const DEFAULT_WIDTH: i32 = 400;
 const DEFAULT_HEIGHT: i32 = 760;
@@ -22,18 +28,21 @@ const MIN_HEIGHT: i32 = 560;
 /// to a bar at the bottom.
 const NARROW_MAX_WIDTH_SP: f64 = 550.0;
 const IMPORT_TAG: &str = "import";
-
-/// The views' names in the view stack, in switcher order (Ctrl+1 to Ctrl+4).
-pub const VIEWS: [&str; 4] = ["status", "peers", "services", "rules"];
+const PEER_TAG: &str = "peer";
+const LOCAL_TAG: &str = "local-services";
 
 pub struct Window {
     pub window: adw::ApplicationWindow,
     pub toasts: adw::ToastOverlay,
     pub views: adw::ViewStack,
     pub status: StatusView,
+    pub peers: PeersView,
+    pub services: ServicesView,
     pub first_run: FirstRunView,
     pub import: FirstRunView,
     pub import_page: adw::NavigationPage,
+    pub peer: PeerPage,
+    pub local: LocalServicesPage,
     pub navigation: adw::NavigationView,
     pub try_again: gtk::Button,
     pub breakpoint: adw::Breakpoint,
@@ -49,24 +58,44 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn new(app: &adw::Application) -> Self {
-        let status = StatusView::new();
+    pub fn new(app: &adw::Application, sink: &Sink) -> Self {
+        let status = StatusView::new(sink);
+        let peers = PeersView::new(sink);
+        let services = ServicesView::new(sink);
         let first_run = FirstRunView::new();
         let import = FirstRunView::new();
+        let peer = PeerPage::new(sink, PEER_TAG);
+        let local = LocalServicesPage::new(sink, LOCAL_TAG);
 
         let views = adw::ViewStack::new();
-        views.add_titled_with_icon(
-            &status.root,
-            Some(VIEWS[0]),
-            strings::VIEW_STATUS,
-            "network-vpn-symbolic",
-        );
-        for (name, title, icon) in [
-            (VIEWS[1], strings::VIEW_PEERS, "system-users-symbolic"),
-            (VIEWS[2], strings::VIEW_SERVICES, "network-server-symbolic"),
-            (VIEWS[3], strings::VIEW_RULES, "view-list-symbolic"),
+        let rules_icon = "view-list-symbolic";
+        for (view, child, title, icon) in [
+            (
+                View::Status,
+                status.root.upcast_ref::<gtk::Widget>(),
+                strings::VIEW_STATUS,
+                "network-vpn-symbolic",
+            ),
+            (
+                View::Peers,
+                peers.root.upcast_ref(),
+                strings::VIEW_PEERS,
+                "system-users-symbolic",
+            ),
+            (
+                View::Services,
+                services.root.upcast_ref(),
+                strings::VIEW_SERVICES,
+                "network-server-symbolic",
+            ),
+            (
+                View::Rules,
+                not_yet_page(rules_icon).upcast_ref(),
+                strings::VIEW_RULES,
+                rules_icon,
+            ),
         ] {
-            views.add_titled_with_icon(&not_yet_page(icon), Some(name), title, icon);
+            views.add_titled_with_icon(child, Some(view.key()), title, icon);
         }
 
         let switcher = adw::ViewSwitcher::builder()
@@ -173,9 +202,13 @@ impl Window {
             toasts,
             views,
             status,
+            peers,
+            services,
             first_run,
             import,
             import_page,
+            peer,
+            local,
             navigation,
             try_again,
             breakpoint,
@@ -196,14 +229,25 @@ impl Window {
         self.narrow.set(narrow);
     }
 
+    /// The view the switcher shows now.
+    pub fn shown_view(&self) -> View {
+        self.views
+            .visible_child_name()
+            .and_then(|name| View::from_key(&name))
+            .unwrap_or_default()
+    }
+
     pub fn render(&self, shell: &Shell) {
         let page = shell.page();
-        let on_views = matches!(page, Page::Main | Page::ImportBundle);
+        let on_views = matches!(
+            page,
+            Page::Main | Page::ImportBundle | Page::PeerDetail | Page::LocalServices
+        );
         self.pages.set_visible_child_name(match page {
             Page::Starting => "starting",
             Page::Unreachable => "unreachable",
             Page::FirstRun => "first-run",
-            Page::Main | Page::ImportBundle => "main",
+            Page::Main | Page::ImportBundle | Page::PeerDetail | Page::LocalServices => "main",
         });
 
         let wide_switcher = on_views && !self.narrow.get();
@@ -220,17 +264,35 @@ impl Window {
         self.switcher_bar.set_reveal(on_views && self.narrow.get());
         self.menu_button.set_visible(on_views);
 
-        let import_shown = self
-            .navigation
-            .visible_page_tag()
-            .is_some_and(|tag| tag == IMPORT_TAG);
-        if page == Page::ImportBundle && !import_shown {
-            self.navigation.push(&self.import_page);
-        } else if page != Page::ImportBundle && import_shown {
-            self.navigation.pop();
+        let pushed = match page {
+            Page::ImportBundle => Some((IMPORT_TAG, &self.import_page)),
+            Page::PeerDetail => Some((PEER_TAG, &self.peer.page)),
+            Page::LocalServices => Some((LOCAL_TAG, &self.local.page)),
+            Page::Starting | Page::Unreachable | Page::FirstRun | Page::Main => None,
+        };
+        let shown = self.navigation.visible_page_tag();
+        match (pushed, shown.as_deref()) {
+            (Some((tag, _)), Some(visible)) if tag == visible => {}
+            (Some((_, secondary)), _) => {
+                if self.navigation.visible_page_tag().is_some() {
+                    self.navigation.pop();
+                }
+                self.navigation.push(secondary);
+            }
+            (None, Some(_)) => {
+                self.navigation.pop();
+            }
+            (None, None) => {}
+        }
+        if shell.view() != self.shown_view() {
+            self.views.set_visible_child_name(shell.view().key());
         }
 
         self.status.render(&shell.status);
+        self.peers.render(&shell.lan);
+        self.services.render(&shell.lan, &shell.local);
+        self.peer.render(&shell.lan);
+        self.local.render(&shell.local);
         self.first_run.render(&shell.first_run);
         self.import.render(&shell.first_run);
 

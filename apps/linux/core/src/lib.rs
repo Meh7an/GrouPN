@@ -1,9 +1,13 @@
 //! The Linux app's state layer: everything the GTK app shows, decided without GTK, so it is unit
 //! tested on every OS.
 //!
-//! - [`status::StatusModel`]: the Status view, the tray and its menu, read from one agent status.
-//! - [`shell::Shell`]: which page the window shows, holding the status and first-run models.
+//! - [`status::StatusModel`]: the Status view, the tray and its menu, read from one agent status,
+//!   with the profile and exit route pickers.
+//! - [`shell::Shell`]: which page and view the window shows, holding every page's model.
 //! - [`first_run::FirstRun`]: the single first-run page, also used by More, Import Bundle.
+//! - [`lan::LanModel`]: the Peers and Services views and a peer's page.
+//! - [`local::LocalServices`]: this device's services and the service dialog.
+//! - [`address::AddressChange`]: the Change My Address dialog.
 //! - [`agent`]: the agent's Unix socket, the calls the app makes, and the status stream with
 //!   its retry loop (Linux and macOS only, like `ipc::uds`).
 //! - [`tokens`]: the design tokens as colors and as a GTK CSS block.
@@ -14,10 +18,13 @@
 //! capitalization (header capitalization for headings, buttons and menu items, sentence
 //! capitalization for body text and field labels).
 
+pub mod address;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod agent;
 pub mod call;
 pub mod first_run;
+pub mod lan;
+pub mod local;
 pub mod names;
 pub mod shell;
 pub mod status;

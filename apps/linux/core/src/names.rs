@@ -1,7 +1,7 @@
 //! Display names for the contract's values, and the wording of its errors.
 
 use contract::{AgentError, Error};
-use shared::{Exit, Profile};
+use shared::{Exit, Profile, api::ApiError};
 
 use crate::{CallFailure, strings};
 
@@ -37,12 +37,37 @@ pub fn describe(failure: &CallFailure) -> String {
     }
 }
 
-/// Words a typed refusal. Only the agent's own refusals have words of their own; the others
-/// come from parts of the contract this shell does not call yet.
+/// Words a typed refusal. The rule and admin refusals come from parts of the contract this app
+/// does not call yet, so they read as a plain refusal.
 pub fn describe_refusal(error: &Error) -> String {
-    let Error::Agent(error) = error else {
-        return strings::error_refused();
-    };
+    match error {
+        Error::Agent(error) => describe_agent(error),
+        Error::Server(error) => describe_server(error),
+        Error::Invalid(_) | Error::Rule(_) => strings::error_refused(),
+    }
+}
+
+fn describe_server(error: &ApiError) -> String {
+    match error {
+        ApiError::AddressTaken { host, by } => {
+            strings::error_address_taken(&host.address().to_string(), by.as_str())
+        }
+        ApiError::PoolFull => strings::ERROR_POOL_FULL.to_owned(),
+        ApiError::AdminOnly => strings::ERROR_ADMIN_ONLY.to_owned(),
+        ApiError::NotAPeer => strings::ERROR_NOT_A_PEER.to_owned(),
+        ApiError::Invalid { message } => strings::error_server_invalid(message),
+        ApiError::PeerNotFound { .. }
+        | ApiError::NameTaken { .. }
+        | ApiError::ChallengeUnknown
+        | ApiError::ChallengeUsed
+        | ApiError::ChallengeExpired
+        | ApiError::SignatureInvalid
+        | ApiError::KeyNotAdmin
+        | ApiError::Internal => strings::error_refused(),
+    }
+}
+
+fn describe_agent(error: &AgentError) -> String {
     match error {
         AgentError::Busy => strings::error_busy(),
         AgentError::AgentFailure => strings::error_agent_failure(),
@@ -91,6 +116,30 @@ mod tests {
         assert_eq!(
             describe(&CallFailure::Fault),
             "The GrouPN service ran into a problem. Try again."
+        );
+    }
+
+    #[test]
+    fn test_describe_server_refusals_name_the_peer_and_the_message() {
+        let taken = Error::Server(ApiError::AddressTaken {
+            host: shared::HostNumber::new(22).unwrap(),
+            by: "desk-01".parse().unwrap(),
+        });
+        let invalid = Error::Server(ApiError::Invalid {
+            message: "port 445 is listed twice".to_owned(),
+        });
+
+        assert_eq!(
+            describe_refusal(&taken),
+            "10.66.0.22 is used by desk-01. Pick a free address."
+        );
+        assert_eq!(
+            describe_refusal(&invalid),
+            "The server refused this: port 445 is listed twice"
+        );
+        assert_eq!(
+            describe_refusal(&Error::Server(ApiError::PoolFull)),
+            "No free address is left. Ask an admin to free one."
         );
     }
 

@@ -8,7 +8,17 @@
 #[cfg(target_os = "linux")]
 mod app;
 #[cfg(target_os = "linux")]
+mod dialogs;
+#[cfg(target_os = "linux")]
 mod first_run_view;
+#[cfg(target_os = "linux")]
+mod intent;
+#[cfg(target_os = "linux")]
+mod lan_view;
+#[cfg(target_os = "linux")]
+mod peers_view;
+#[cfg(target_os = "linux")]
+mod services_view;
 #[cfg(target_os = "linux")]
 mod status_view;
 #[cfg(target_os = "linux")]

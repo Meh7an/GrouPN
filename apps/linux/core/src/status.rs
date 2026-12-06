@@ -7,7 +7,7 @@ use shared::{
     AgentStatus, ConnectionState, Exit, Profile, RouteState, RuleCounts, Selection, Timestamp,
 };
 
-use crate::{CallFailure, names, strings};
+use crate::{CallFailure, address::AddressChange, names, strings};
 
 /// The status hero's look, one per state the design draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,10 +73,13 @@ pub struct TrayView {
     pub tooltip: String,
     pub hero_label: &'static str,
     pub hero_enabled: bool,
-    /// The profile in use or to connect with; `None` before first run. Picking one arrives in
-    /// M5.1, so the submenu shows disabled.
+    /// The profile in use or to connect with; `None` before first run.
     pub profile: Option<Profile>,
     pub exit: Option<Exit>,
+    /// Whether the Profile and Exit Route submenus take a pick now.
+    pub can_switch: bool,
+    /// The exit routes this device can use; the others show disabled.
+    pub exits: Vec<Exit>,
     pub copy_label: String,
     pub copy_enabled: bool,
     pub quit_label: String,
@@ -86,6 +89,53 @@ pub struct TrayView {
 /// time zone and locale. The app formats with GLib; tests use a fixed text.
 pub trait TimeText {
     fn describe(&self, at: Timestamp) -> String;
+
+    /// The time now, which "seen 48 s ago" counts from.
+    fn now(&self) -> Timestamp;
+}
+
+/// A profile or exit route the user picked, for the app to send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    Profile(Profile),
+    Exit(Exit),
+}
+
+/// The exit route dialog (design/screens/ScreenRouting.dc.html): every route, the ones the
+/// device cannot use yet shown off with the reason, and a button that names the choice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitPicker {
+    offered: Vec<Exit>,
+    /// The route in use when the dialog opened.
+    pub current: Exit,
+    pub chosen: Exit,
+}
+
+impl ExitPicker {
+    pub fn new(offered: Vec<Exit>, current: Exit) -> Self {
+        Self {
+            offered,
+            current,
+            chosen: current,
+        }
+    }
+
+    pub fn is_offered(&self, exit: Exit) -> bool {
+        self.offered.contains(&exit)
+    }
+
+    pub fn is_cdn_note_visible(&self) -> bool {
+        !self.is_offered(Exit::Cdn)
+    }
+
+    pub fn use_label(&self) -> String {
+        strings::use_exit(names::exit(self.chosen))
+    }
+
+    /// Whether the button switches: a usable route other than the current one.
+    pub fn can_use(&self) -> bool {
+        self.chosen != self.current && self.is_offered(self.chosen)
+    }
 }
 
 /// The Status view's state: the agent's latest status and the hero action in flight.
@@ -93,6 +143,8 @@ pub struct StatusModel {
     status: Option<AgentStatus>,
     reachable: bool,
     acting: bool,
+    switching: bool,
+    selection_shown: u64,
     action_error: Option<String>,
     time: Box<dyn TimeText>,
 }
@@ -103,6 +155,7 @@ impl std::fmt::Debug for StatusModel {
             .field("status", &self.status)
             .field("reachable", &self.reachable)
             .field("acting", &self.acting)
+            .field("switching", &self.switching)
             .field("action_error", &self.action_error)
             .finish_non_exhaustive()
     }
@@ -115,6 +168,8 @@ impl StatusModel {
             status: None,
             reachable: false,
             acting: false,
+            switching: false,
+            selection_shown: 0,
             action_error: None,
             time,
         }
@@ -143,7 +198,7 @@ impl StatusModel {
         self.reachable
     }
 
-    /// Why the last connect or disconnect was refused; `None` when it was not.
+    /// Why the last connect, disconnect or switch was refused; `None` when it was not.
     pub fn action_error(&self) -> Option<&str> {
         self.action_error.as_deref()
     }
@@ -300,10 +355,90 @@ impl StatusModel {
         )
     }
 
+    /// The exit routes this device can use.
+    pub fn exits(&self) -> &[Exit] {
+        self.status
+            .as_ref()
+            .map_or(&[], |status| status.exits.as_slice())
+    }
+
+    /// Whether a switch is on its way.
+    pub fn is_switching(&self) -> bool {
+        self.switching
+    }
+
+    /// Whether a picker takes a change: off, up or down, with no switch already on its way.
+    pub fn can_switch(&self) -> bool {
+        self.reachable && self.has_profile() && !self.switching && !self.is_profile_hint_visible()
+    }
+
+    /// Counts the switches answered or dropped. A picker the user moved keeps showing its own
+    /// choice until it is drawn again, so the app redraws pickers when this changes.
+    pub fn selection_shown(&self) -> u64 {
+        self.selection_shown
+    }
+
+    /// Starts a switch: returns it for the app to send, or `None` when it would change nothing
+    /// or a picker cannot take it now. Either way the pickers are drawn again once it settles.
+    pub fn begin_switch(&mut self, switch: Switch) -> Option<Switch> {
+        let unchanged = match switch {
+            Switch::Profile(profile) => self.profile() == Some(profile),
+            Switch::Exit(exit) => exit == self.exit() || !self.exits().contains(&exit),
+        };
+        if unchanged || !self.can_switch() {
+            self.selection_shown += 1;
+            return None;
+        }
+        self.switching = true;
+        self.action_error = None;
+        Some(switch)
+    }
+
+    /// Takes the answer to the switch `begin_switch` started. Nothing moves ahead of the agent:
+    /// the status stream brings the new choice.
+    pub fn finish_switch(&mut self, answer: Result<(), CallFailure>) {
+        self.switching = false;
+        self.selection_shown += 1;
+        self.action_error = answer.err().map(|failure| names::describe(&failure));
+    }
+
+    /// The exit route dialog, starting at the route in use.
+    pub fn exit_picker(&self) -> ExitPicker {
+        ExitPicker::new(self.exits().to_vec(), self.exit())
+    }
+
     // Address
 
     pub fn address(&self) -> Option<Ipv4Addr> {
         self.status.as_ref().and_then(|status| status.address)
+    }
+
+    /// Whether this device can move to another address now: connected in LAN or Full, with no
+    /// switch on its way.
+    pub fn can_change_address(&self) -> bool {
+        self.reachable
+            && !self.switching
+            && self.address().is_some()
+            && self.hero_state() == HeroState::Connected
+            && self.profile() != Some(Profile::Internet)
+    }
+
+    /// The menu item, saying why it is off when it is.
+    pub fn change_address_label(&self) -> &'static str {
+        if self.can_change_address() {
+            strings::CHANGE_MY_ADDRESS
+        } else if self.profile() == Some(Profile::Internet) {
+            strings::CHANGE_MY_ADDRESS_INTERNET
+        } else {
+            strings::CHANGE_MY_ADDRESS_NOT_UP
+        }
+    }
+
+    /// The Change My Address dialog; `None` while the address cannot change.
+    pub fn address_change(&self) -> Option<AddressChange> {
+        self.address()
+            .filter(|_| self.can_change_address())
+            .map(AddressChange::new)
     }
 
     pub fn is_address_row_visible(&self) -> bool {
@@ -492,6 +627,8 @@ impl StatusModel {
             hero_enabled: self.can_act(),
             profile: self.profile().filter(|_| has_profile),
             exit: has_profile.then(|| self.exit()),
+            can_switch: self.can_switch(),
+            exits: self.exits().to_vec(),
             copy_label: self.copy_menu_label(),
             copy_enabled: self.address().is_some(),
             quit_label: self.quit_label(),
@@ -611,9 +748,15 @@ pub(crate) mod tests {
         fn describe(&self, _at: Timestamp) -> String {
             "09:14".to_owned()
         }
+
+        fn now(&self) -> Timestamp {
+            NOW
+        }
     }
 
     pub(crate) const SINCE: Timestamp = Timestamp::from_unix_seconds(1_764_926_040);
+    /// 16 minutes after `SINCE`.
+    pub(crate) const NOW: Timestamp = Timestamp::from_unix_seconds(1_764_927_000);
     pub(crate) const FULL: Selection = Selection {
         profile: Profile::Full,
         exit: Exit::Reality,
@@ -937,6 +1080,294 @@ pub(crate) mod tests {
         );
         assert!(!model.is_exit_row_visible());
         assert!(model.is_rules_row_visible());
+    }
+
+    fn connecting() -> AgentStatus {
+        status(
+            ConnectionState::Connecting { selection: FULL },
+            Routes::default(),
+        )
+    }
+
+    fn reconnecting() -> AgentStatus {
+        status(
+            ConnectionState::Reconnecting {
+                selection: FULL,
+                since: SINCE,
+            },
+            Routes::default(),
+        )
+    }
+
+    fn down() -> AgentStatus {
+        status(
+            ConnectionState::Down {
+                selection: FULL,
+                since: SINCE,
+            },
+            Routes::default(),
+        )
+    }
+
+    /// `status` picking `profile` and `exit`, in the selection and the connection alike.
+    fn selecting(mut status: AgentStatus, profile: Profile, exit: Exit) -> AgentStatus {
+        let selection = Selection { profile, exit };
+        status.selection = Some(selection);
+        status.connection = match status.connection {
+            ConnectionState::Off => ConnectionState::Off,
+            ConnectionState::Connecting { .. } => ConnectionState::Connecting { selection },
+            ConnectionState::Connected { since, .. } => {
+                ConnectionState::Connected { selection, since }
+            }
+            ConnectionState::Reconnecting { since, .. } => {
+                ConnectionState::Reconnecting { selection, since }
+            }
+            ConnectionState::Down { since, .. } => ConnectionState::Down { selection, since },
+        };
+        status
+    }
+
+    fn with_cdn(mut status: AgentStatus) -> AgentStatus {
+        status.exits = vec![Exit::Reality, Exit::Cdn];
+        status
+    }
+
+    fn busy() -> CallFailure {
+        CallFailure::Refused(contract::Error::Agent(contract::AgentError::Busy))
+    }
+
+    #[test]
+    fn test_pickers_take_a_change_only_while_off_up_or_down() {
+        assert!(model(off_with_rules(0)).can_switch());
+        assert!(model(connected()).can_switch());
+        assert!(model(down()).can_switch());
+        assert!(!model(connecting()).can_switch());
+        assert!(!model(reconnecting()).can_switch());
+        assert!(!model(first_run_status()).can_switch());
+
+        let mut away = model(connected());
+        away.set_unreachable();
+        assert!(!away.can_switch());
+        assert!(!away.tray().can_switch);
+    }
+
+    #[test]
+    fn test_picking_a_profile_while_connected_shows_what_the_agent_reports() {
+        let mut model = model(connected());
+
+        let sent = model.begin_switch(Switch::Profile(Profile::Lan));
+        assert_eq!(sent, Some(Switch::Profile(Profile::Lan)));
+        model.finish_switch(Ok(()));
+
+        // Nothing moves ahead of the agent: the status stream brings the new profile.
+        assert_eq!(model.profile(), Some(Profile::Full));
+        model.apply(selecting(connected(), Profile::Lan, Exit::Reality));
+        assert_eq!(model.profile(), Some(Profile::Lan));
+        assert_eq!(model.subtitle(), "LAN profile · since 09:14");
+        assert_eq!(model.action_error(), None);
+        assert!(model.can_switch());
+    }
+
+    #[test]
+    fn test_picking_a_profile_while_off_sends_only_the_profile() {
+        let mut model = model(off_with_rules(0));
+
+        let sent = model.begin_switch(Switch::Profile(Profile::Internet));
+        model.finish_switch(Ok(()));
+
+        assert_eq!(sent, Some(Switch::Profile(Profile::Internet)));
+        model.apply(selecting(
+            off_with_rules(0),
+            Profile::Internet,
+            Exit::Reality,
+        ));
+        assert_eq!(model.profile(), Some(Profile::Internet));
+        assert_eq!(model.hero_action(), HeroAction::Connect);
+    }
+
+    #[test]
+    fn test_picking_from_down_restarts_with_the_new_profile() {
+        let mut model = model(down());
+
+        assert!(model.begin_switch(Switch::Profile(Profile::Lan)).is_some());
+        model.finish_switch(Ok(()));
+        model.apply(selecting(connecting(), Profile::Lan, Exit::Reality));
+
+        assert_eq!(model.hero_state(), HeroState::Connecting);
+        assert_eq!(model.subtitle(), "LAN profile");
+        assert_eq!(model.profile(), Some(Profile::Lan));
+        assert!(!model.can_switch());
+        assert!(model.is_profile_hint_visible());
+    }
+
+    #[test]
+    fn test_picking_the_current_choice_sends_nothing_and_shows_it_again() {
+        let mut model = model(connected());
+        let shown = model.selection_shown();
+
+        assert_eq!(model.begin_switch(Switch::Profile(Profile::Full)), None);
+        assert_eq!(model.begin_switch(Switch::Exit(Exit::Reality)), None);
+
+        assert_eq!(model.selection_shown(), shown + 2);
+        assert!(!model.is_switching());
+    }
+
+    #[test]
+    fn test_picking_while_the_tunnel_starts_sends_nothing() {
+        let mut model = model(with_cdn(connecting()));
+
+        assert_eq!(model.begin_switch(Switch::Profile(Profile::Lan)), None);
+        assert_eq!(model.begin_switch(Switch::Exit(Exit::Cdn)), None);
+    }
+
+    #[test]
+    fn test_a_switch_in_flight_holds_every_picker() {
+        let mut model = model(with_cdn(connected()));
+
+        assert!(model.begin_switch(Switch::Profile(Profile::Lan)).is_some());
+        assert!(!model.can_switch());
+        assert!(!model.can_change_address());
+        // A second pick, from the tray say, is dropped while the first is in flight.
+        assert_eq!(model.begin_switch(Switch::Profile(Profile::Internet)), None);
+        assert_eq!(model.begin_switch(Switch::Exit(Exit::Cdn)), None);
+
+        model.finish_switch(Ok(()));
+        assert!(model.can_switch());
+    }
+
+    #[test]
+    fn test_a_refused_switch_says_why_and_the_picker_goes_back() {
+        let mut model = model(connected());
+
+        model.begin_switch(Switch::Profile(Profile::Internet));
+        let shown = model.selection_shown();
+        model.finish_switch(Err(busy()));
+
+        assert_eq!(
+            model.action_error(),
+            Some("GrouPN is busy with another change. Try again in a moment.")
+        );
+        assert_eq!(model.profile(), Some(Profile::Full));
+        assert_eq!(model.hero_state(), HeroState::Connected);
+        assert!(model.can_switch());
+        // The pickers are drawn again after the refusal, so a moved one goes back.
+        assert_eq!(model.selection_shown(), shown + 1);
+    }
+
+    #[test]
+    fn test_an_exit_route_the_device_lacks_is_refused_in_words() {
+        let mut model = model(with_cdn(connected()));
+
+        model.begin_switch(Switch::Exit(Exit::Cdn));
+        model.finish_switch(Err(CallFailure::Refused(contract::Error::Agent(
+            contract::AgentError::ExitUnavailable { exit: Exit::Cdn },
+        ))));
+
+        assert_eq!(
+            model.action_error(),
+            Some("This device can't use the CDN fallback exit route.")
+        );
+        assert_eq!(model.exit(), Exit::Reality);
+    }
+
+    #[test]
+    fn test_a_switch_to_an_agent_that_went_away_says_so() {
+        let mut model = model(connected());
+
+        model.begin_switch(Switch::Profile(Profile::Lan));
+        model.finish_switch(Err(CallFailure::Unavailable));
+
+        assert_eq!(
+            model.action_error(),
+            Some("Can't reach the GrouPN service.")
+        );
+        assert!(model.can_switch());
+    }
+
+    #[test]
+    fn test_a_switch_that_succeeds_clears_an_earlier_refusal() {
+        let mut model = model(connected());
+        model.begin_switch(Switch::Profile(Profile::Lan));
+        model.finish_switch(Err(busy()));
+        assert!(model.action_error().is_some());
+
+        model.begin_switch(Switch::Profile(Profile::Lan));
+        assert_eq!(model.action_error(), None);
+        model.finish_switch(Ok(()));
+
+        assert_eq!(model.action_error(), None);
+    }
+
+    #[test]
+    fn test_changing_the_exit_shows_the_reconnect_then_the_new_route() {
+        let mut model = model(with_cdn(connected()));
+
+        assert_eq!(
+            model.begin_switch(Switch::Exit(Exit::Cdn)),
+            Some(Switch::Exit(Exit::Cdn))
+        );
+        model.finish_switch(Ok(()));
+
+        model.apply(with_cdn(selecting(
+            reconnecting(),
+            Profile::Full,
+            Exit::Cdn,
+        )));
+        assert_eq!(model.hero_state(), HeroState::Reconnecting);
+        assert_eq!(model.exit_name(), "CDN fallback");
+        assert!(model.is_exit_row_visible());
+        assert!(!model.can_switch());
+
+        model.apply(with_cdn(selecting(connected(), Profile::Full, Exit::Cdn)));
+        assert_eq!(model.hero_state(), HeroState::Connected);
+        assert!(model.can_switch());
+        assert_eq!(
+            model.routes()[1].label,
+            "Internet · through the CDN fallback"
+        );
+    }
+
+    #[test]
+    fn test_an_exit_route_not_offered_sends_nothing() {
+        let mut model = model(connected());
+
+        assert_eq!(model.begin_switch(Switch::Exit(Exit::Cdn)), None);
+    }
+
+    #[test]
+    fn test_the_exit_dialog_offers_only_a_route_the_device_can_use() {
+        let mut picker = model(connected()).exit_picker();
+
+        assert_eq!(picker.chosen, Exit::Reality);
+        assert!(picker.is_offered(Exit::Reality));
+        assert!(!picker.is_offered(Exit::Cdn));
+        assert!(picker.is_cdn_note_visible());
+        assert_eq!(picker.use_label(), "Use REALITY");
+        assert!(!picker.can_use());
+
+        picker.chosen = Exit::Cdn;
+        assert_eq!(picker.use_label(), "Use CDN fallback");
+        assert!(!picker.can_use());
+    }
+
+    #[test]
+    fn test_the_exit_dialog_switches_only_to_another_route() {
+        let mut picker = model(with_cdn(connected())).exit_picker();
+        assert!(!picker.is_cdn_note_visible());
+
+        picker.chosen = Exit::Cdn;
+        assert!(picker.can_use());
+
+        picker.chosen = Exit::Reality;
+        assert!(!picker.can_use());
+    }
+
+    #[test]
+    fn test_the_tray_offers_the_exits_the_device_can_use() {
+        let tray = model(with_cdn(connected())).tray();
+
+        assert!(tray.can_switch);
+        assert_eq!(tray.exits, [Exit::Reality, Exit::Cdn]);
     }
 
     #[test]

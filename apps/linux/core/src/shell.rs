@@ -2,7 +2,13 @@
 
 use shared::AgentStatus;
 
-use crate::{first_run::FirstRun, status::StatusModel};
+use crate::{
+    address::AddressChange,
+    first_run::FirstRun,
+    lan::LanModel,
+    local::LocalServices,
+    status::{ExitPicker, StatusModel},
+};
 
 /// What the main window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,26 +19,79 @@ pub enum Page {
     Unreachable,
     /// No profile imported yet.
     FirstRun,
-    /// The views: Status now, Peers, Services and Rules in M5.x.
+    /// The views the switcher picks.
     Main,
     /// The primary menu's Import Bundle: first run's page as a secondary page with Back.
     ImportBundle,
+    /// A peer's page, opened from the Peers view, with Back.
+    PeerDetail,
+    /// This device's services, opened from the Services view, with Back.
+    LocalServices,
 }
 
-/// The app's state: the page, the Status view's model and the first-run page.
+/// The views the switcher picks, in its order (Ctrl+1 to Ctrl+4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum View {
+    #[default]
+    Status,
+    Peers,
+    Services,
+    Rules,
+}
+
+impl View {
+    pub const ALL: [Self; 4] = [Self::Status, Self::Peers, Self::Services, Self::Rules];
+
+    /// The view's name in the window's view stack.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Peers => "peers",
+            Self::Services => "services",
+            Self::Rules => "rules",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|view| view.key() == key)
+    }
+}
+
+/// A list the app should read from the agent now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Read {
+    /// The peers and services lists.
+    Lan,
+    /// This device's services.
+    LocalServices,
+}
+
+/// The app's state: the page, the view, and every page's model.
 #[derive(Debug)]
 pub struct Shell {
     pub status: StatusModel,
     pub first_run: FirstRun,
+    pub lan: LanModel,
+    pub local: LocalServices,
+    /// The exit route dialog while it is open.
+    pub exit_picker: Option<ExitPicker>,
+    /// The Change My Address dialog while it is open.
+    pub address_change: Option<AddressChange>,
     page: Page,
+    view: View,
 }
 
 impl Shell {
-    pub fn new(status: StatusModel) -> Self {
+    pub fn new(status: StatusModel, lan: LanModel) -> Self {
         Self {
             status,
             first_run: FirstRun::default(),
+            lan,
+            local: LocalServices::default(),
+            exit_picker: None,
+            address_change: None,
             page: Page::Starting,
+            view: View::Status,
         }
     }
 
@@ -40,9 +99,21 @@ impl Shell {
         self.page
     }
 
+    pub fn view(&self) -> View {
+        self.view
+    }
+
     /// The view switcher and the primary menu show on the views only.
     pub fn is_switcher_visible(&self) -> bool {
         self.page == Page::Main
+    }
+
+    /// A secondary page with Back is on screen.
+    pub fn is_back_visible(&self) -> bool {
+        matches!(
+            self.page,
+            Page::ImportBundle | Page::PeerDetail | Page::LocalServices
+        )
     }
 
     pub fn can_show_import(&self) -> bool {
@@ -52,21 +123,36 @@ impl Shell {
     /// Takes a status from the agent's stream.
     pub fn on_status(&mut self, status: AgentStatus) {
         let has_profile = status.selection.is_some();
+        self.lan.apply(&status);
         self.status.apply(status);
         if !has_profile {
             if self.page != Page::FirstRun {
                 self.first_run.reset();
                 self.page = Page::FirstRun;
             }
-        } else if self.page != Page::ImportBundle {
+        } else if !self.is_back_visible() {
             self.page = Page::Main;
         }
+        self.update_lan_active();
     }
 
     /// The stream ended or never started; the agent is asked again later.
     pub fn on_unreachable(&mut self) {
         self.status.set_unreachable();
+        self.lan.set_unreachable();
+        self.exit_picker = None;
+        self.address_change = None;
+        self.local.close_editor();
         self.page = Page::Unreachable;
+        self.update_lan_active();
+    }
+
+    /// The switcher picked a view. The Services view's link counts this device's announced
+    /// services, so showing it reads them.
+    pub fn show_view(&mut self, view: View) -> Option<Read> {
+        self.view = view;
+        self.update_lan_active();
+        (self.page == Page::Main && view == View::Services).then_some(Read::LocalServices)
     }
 
     /// Opens Import Bundle from the views.
@@ -77,11 +163,55 @@ impl Shell {
         }
     }
 
-    /// Leaves Import Bundle (Back, Escape, or an import that went through).
-    pub fn back(&mut self) {
-        if self.page == Page::ImportBundle {
-            self.page = Page::Main;
+    /// Opens a peer's page from the Peers view.
+    pub fn open_peer(&mut self, name: &str) {
+        if self.page == Page::Main {
+            self.lan.open_detail(name);
+            self.page = Page::PeerDetail;
+            self.update_lan_active();
         }
+    }
+
+    /// Opens this device's services from the Services view, in any state: the agent keeps them
+    /// while off too.
+    pub fn show_local_services(&mut self) -> Option<Read> {
+        if self.page != Page::Main {
+            return None;
+        }
+        self.page = Page::LocalServices;
+        self.update_lan_active();
+        Some(Read::LocalServices)
+    }
+
+    /// The list the page on screen reads again on Refresh (Ctrl+R, F5); `None` on a page
+    /// without one.
+    pub fn refresh(&self) -> Option<Read> {
+        match self.page {
+            Page::LocalServices => Some(Read::LocalServices),
+            Page::PeerDetail => Some(Read::Lan),
+            Page::Main if matches!(self.view, View::Peers | View::Services) => Some(Read::Lan),
+            Page::Main
+            | Page::Starting
+            | Page::Unreachable
+            | Page::FirstRun
+            | Page::ImportBundle => None,
+        }
+    }
+
+    /// Leaves a secondary page (Back, Escape, or an import that went through).
+    pub fn back(&mut self) {
+        if self.is_back_visible() {
+            self.local.close_editor();
+            self.page = Page::Main;
+            self.update_lan_active();
+        }
+    }
+
+    /// The LAN lists are read only while a page that shows them is on screen.
+    fn update_lan_active(&mut self) {
+        let shown = self.page == Page::PeerDetail
+            || (self.page == Page::Main && matches!(self.view, View::Peers | View::Services));
+        self.lan.set_active(shown);
     }
 }
 
@@ -90,14 +220,27 @@ mod tests {
     use shared::{ConnectionState, Routes};
 
     use super::*;
-    use crate::status::tests::{FixedTime, first_run_status, status};
+    use crate::status::tests::{FULL, FixedTime, SINCE, first_run_status, status};
 
     fn shell() -> Shell {
-        Shell::new(StatusModel::new(Box::new(FixedTime)))
+        Shell::new(
+            StatusModel::new(Box::new(FixedTime)),
+            LanModel::new(Box::new(FixedTime)),
+        )
     }
 
     fn ready() -> AgentStatus {
         status(ConnectionState::Off, Routes::default())
+    }
+
+    fn connected() -> AgentStatus {
+        status(
+            ConnectionState::Connected {
+                selection: FULL,
+                since: SINCE,
+            },
+            Routes::default(),
+        )
     }
 
     #[test]
@@ -133,6 +276,7 @@ mod tests {
         shell.on_status(ready());
         shell.show_import();
         assert_eq!(shell.page(), Page::ImportBundle);
+        assert!(shell.is_back_visible());
 
         shell.on_status(ready());
         assert_eq!(shell.page(), Page::ImportBundle);
@@ -161,5 +305,79 @@ mod tests {
         shell.on_status(ready());
         shell.on_status(first_run_status());
         assert_eq!(shell.first_run.file_error(), None);
+    }
+
+    #[test]
+    fn test_the_lan_is_read_only_while_peers_or_services_shows() {
+        let mut shell = shell();
+        shell.on_status(connected());
+        assert!(!shell.lan.wants_reads());
+        assert_eq!(shell.refresh(), None);
+
+        assert_eq!(shell.show_view(View::Peers), None);
+        assert!(shell.lan.wants_reads());
+        assert_eq!(shell.refresh(), Some(Read::Lan));
+
+        assert_eq!(shell.show_view(View::Services), Some(Read::LocalServices));
+        assert!(shell.lan.wants_reads());
+
+        shell.show_view(View::Rules);
+        assert!(!shell.lan.wants_reads());
+
+        shell.show_view(View::Peers);
+        shell.on_unreachable();
+        assert!(!shell.lan.wants_reads());
+    }
+
+    #[test]
+    fn test_a_peer_opens_as_a_secondary_page_with_back() {
+        let mut shell = shell();
+        shell.on_status(connected());
+        shell.show_view(View::Peers);
+
+        shell.open_peer("nas-04");
+
+        assert_eq!(shell.page(), Page::PeerDetail);
+        assert!(shell.is_back_visible());
+        assert!(!shell.is_switcher_visible());
+        assert!(shell.lan.wants_reads());
+        assert_eq!(shell.refresh(), Some(Read::Lan));
+        assert_eq!(shell.lan.detail().unwrap().name, "nas-04");
+
+        shell.on_status(connected());
+        assert_eq!(shell.page(), Page::PeerDetail);
+
+        shell.back();
+        assert_eq!(shell.page(), Page::Main);
+        assert_eq!(shell.view(), View::Peers);
+    }
+
+    #[test]
+    fn test_this_devices_services_open_from_services_in_any_state_with_back() {
+        let mut shell = shell();
+        shell.on_status(ready());
+        shell.show_view(View::Services);
+
+        assert_eq!(shell.show_local_services(), Some(Read::LocalServices));
+
+        assert_eq!(shell.page(), Page::LocalServices);
+        assert!(!shell.lan.wants_reads());
+        assert_eq!(shell.refresh(), Some(Read::LocalServices));
+        shell.local.open_editor(None);
+
+        shell.back();
+        assert_eq!(shell.page(), Page::Main);
+        assert_eq!(shell.local.editor(), None);
+        assert_eq!(shell.show_local_services(), Some(Read::LocalServices));
+        shell.on_unreachable();
+        assert_eq!(shell.show_local_services(), None);
+    }
+
+    #[test]
+    fn test_views_have_stable_keys() {
+        for view in View::ALL {
+            assert_eq!(View::from_key(view.key()), Some(view));
+        }
+        assert_eq!(View::from_key("admin"), None);
     }
 }

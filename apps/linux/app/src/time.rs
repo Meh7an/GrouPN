@@ -25,4 +25,8 @@ impl TimeText for LocalTime {
             .map(|text| text.to_string())
             .unwrap_or_default()
     }
+
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
+    }
 }

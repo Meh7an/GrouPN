@@ -14,7 +14,10 @@ use contract::{
     BundleSummary,
     v1::{self, agent_client::AgentClient},
 };
-use shared::{AgentStatus, Profile};
+use shared::{
+    AddressLease, AgentStatus, Exit, HostNumber, LocalService, Profile,
+    api::{FreeAddresses, PeerList, ServiceList},
+};
 use tokio::{sync::Notify, time};
 use tonic::{Code, Response, Status, transport::Channel};
 
@@ -24,6 +27,9 @@ use crate::CallFailure;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a call may take before the agent counts as not answering.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long an address change may take: the agent confirms the new address for up to 30 s
+/// before it answers (M3.4), so the call gets twice that.
+pub const ADDRESS_CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long the app waits before asking a missing agent again.
 pub const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -150,6 +156,142 @@ impl Gateway {
         }))
     }
 
+    /// Picks the profile. While up or down the tunnel restarts with it; while off it is the one
+    /// the next connect uses.
+    ///
+    /// # Errors
+    /// The agent's refusal (busy), or why it did not answer.
+    pub async fn set_profile(&self, profile: Profile) -> Result<(), CallFailure> {
+        let request = v1::SetProfileRequest {
+            profile: v1::Profile::from(profile).into(),
+        };
+        let response = self
+            .unary(|mut agent| async move { agent.set_profile(request).await })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::set_profile_response::Result::Done(_) => Ok(()),
+            v1::set_profile_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Picks the exit route.
+    ///
+    /// # Errors
+    /// The agent's refusal (busy, a route this device cannot use), or why it did not answer.
+    pub async fn set_exit(&self, exit: Exit) -> Result<(), CallFailure> {
+        let request = v1::SetExitRequest {
+            exit: v1::Exit::from(exit).into(),
+        };
+        let response = self
+            .unary(|mut agent| async move { agent.set_exit(request).await })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::set_exit_response::Result::Done(_) => Ok(()),
+            v1::set_exit_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Reads every peer with its presence, then every announced service; the services are not
+    /// asked for when the peers were refused.
+    ///
+    /// # Errors
+    /// The first refusal (no LAN in this profile, the server away), or why it did not answer.
+    pub async fn list_lan(&self) -> Result<(PeerList, ServiceList), CallFailure> {
+        let peers = self
+            .unary(|mut agent| async move { agent.list_peers(v1::ListPeersRequest {}).await })
+            .await?;
+        let peers = mapped(peers.result.map(|result| match result {
+            v1::list_peers_response::Result::Peers(peers) => Ok(peers),
+            v1::list_peers_response::Result::Error(error) => Err(error),
+        }))?;
+        let services = self
+            .unary(|mut agent| async move { agent.list_services(v1::ListServicesRequest {}).await })
+            .await?;
+        let services = mapped(services.result.map(|result| match result {
+            v1::list_services_response::Result::Services(services) => Ok(services),
+            v1::list_services_response::Result::Error(error) => Err(error),
+        }))?;
+        Ok((peers, services))
+    }
+
+    /// Reads the host numbers still free in the server's pool.
+    ///
+    /// # Errors
+    /// The agent's or the server's refusal, or why it did not answer.
+    pub async fn list_free_addresses(&self) -> Result<FreeAddresses, CallFailure> {
+        let response = self
+            .unary(|mut agent| async move {
+                agent
+                    .list_free_addresses(v1::ListFreeAddressesRequest {})
+                    .await
+            })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::list_free_addresses_response::Result::Free(free) => Ok(free),
+            v1::list_free_addresses_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Moves this device to another overlay address. The agent restarts the tunnel on it before
+    /// it answers, so this call may take up to [`ADDRESS_CALL_TIMEOUT`].
+    ///
+    /// # Errors
+    /// The server's refusal (the address is taken), the agent's (not connected), or why it did
+    /// not answer, which leaves open whether the address changed.
+    pub async fn request_address(&self, host: HostNumber) -> Result<AddressLease, CallFailure> {
+        let request = v1::RequestAddressRequest {
+            host: host.get().into(),
+        };
+        let response = self
+            .unary_within(ADDRESS_CALL_TIMEOUT, |mut agent| async move {
+                agent.request_address(request).await
+            })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::request_address_response::Result::Lease(lease) => Ok(lease),
+            v1::request_address_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Reads this device's services, announced or not.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn list_local_services(&self) -> Result<Vec<LocalService>, CallFailure> {
+        let response = self
+            .unary(|mut agent| async move {
+                agent
+                    .list_local_services(v1::ListLocalServicesRequest {})
+                    .await
+            })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::list_local_services_response::Result::Services(services) => Ok(services),
+            v1::list_local_services_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Replaces this device's services with `services`, and returns the list as the agent
+    /// saved it.
+    ///
+    /// # Errors
+    /// The agent's or the server's refusal, or why it did not answer.
+    pub async fn set_local_services(
+        &self,
+        services: Vec<LocalService>,
+    ) -> Result<Vec<LocalService>, CallFailure> {
+        let request = v1::SetLocalServicesRequest {
+            services: services.into_iter().map(Into::into).collect(),
+        };
+        let response = self
+            .unary(|mut agent| async move { agent.set_local_services(request).await })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::set_local_services_response::Result::Services(services) => Ok(services),
+            v1::set_local_services_response::Result::Error(error) => Err(error),
+        }))
+    }
+
     /// Hands every status of the agent's stream to `on_status` until the stream ends, and
     /// returns why it ended.
     pub async fn watch_status(&self, mut on_status: impl FnMut(AgentStatus)) -> CallFailure {
@@ -189,8 +331,16 @@ impl Gateway {
         F: FnOnce(AgentClient<Channel>) -> Fut,
         Fut: Future<Output = Result<Response<T>, Status>>,
     {
+        self.unary_within(CALL_TIMEOUT, call).await
+    }
+
+    async fn unary_within<T, F, Fut>(&self, limit: Duration, call: F) -> Result<T, CallFailure>
+    where
+        F: FnOnce(AgentClient<Channel>) -> Fut,
+        Fut: Future<Output = Result<Response<T>, Status>>,
+    {
         let agent = self.client().await?;
-        match time::timeout(CALL_TIMEOUT, call(agent)).await {
+        match time::timeout(limit, call(agent)).await {
             Ok(Ok(response)) => Ok(response.into_inner()),
             Ok(Err(status)) => Err(failure_of(&status)),
             Err(_) => Err(CallFailure::Unavailable),
@@ -237,20 +387,19 @@ fn answer<T>(result: Option<Result<T, v1::Error>>) -> Result<T, CallFailure> {
     }
 }
 
+/// Reads an answer into its `shared` type; a message this build cannot read is a fault.
+fn mapped<P, T: TryFrom<P>>(result: Option<Result<P, v1::Error>>) -> Result<T, CallFailure> {
+    answer(result).and_then(|value| T::try_from(value).map_err(|_| CallFailure::Fault))
+}
+
 fn summary(
     result: Option<Result<v1::BundleSummary, v1::Error>>,
 ) -> Result<BundleSummary, CallFailure> {
-    answer(result)
-        .and_then(|summary| BundleSummary::try_from(summary).map_err(|_| CallFailure::Fault))
+    mapped(result)
 }
 
 fn profile_value(profile: Profile) -> i32 {
-    let value = match profile {
-        Profile::Lan => v1::Profile::Lan,
-        Profile::Internet => v1::Profile::Internet,
-        Profile::Full => v1::Profile::Full,
-    };
-    value.into()
+    v1::Profile::from(profile).into()
 }
 
 #[cfg(test)]

@@ -21,25 +21,29 @@ use adw::prelude::*;
 use groupn_linux_core::{
     CallFailure,
     agent::{self, Gateway, StatusEvent},
-    shell::{Page, Shell},
-    status::{HeroAction, StatusModel, TrayMark, TrayView},
+    lan::{self, LanModel, ServiceAction, ServiceFilter},
+    local::LocalServiceEditor,
+    shell::{Page, Read, Shell, View},
+    status::{HeroAction, StatusModel, Switch, TrayMark, TrayView},
     strings,
 };
 use gtk::{gio, glib};
 use ksni::TrayMethods;
-use shared::PRODUCT_NAME;
+use shared::{LocalService, PRODUCT_NAME};
 use tokio::{
     runtime::Handle,
     sync::{Notify, mpsc, watch},
 };
 
 use crate::{
+    dialogs::{AddressDialog, ExitDialog, ServiceDialog},
     first_run_view::FirstRunView,
+    intent::{DialogKind, Intent},
     status_view::profile_from_key,
     style,
     time::LocalTime,
     tray::{self, Tray},
-    window::{VIEWS, Window},
+    window::Window,
 };
 
 /// The application id; GNOME finds the app's `.desktop` file by it.
@@ -48,7 +52,8 @@ pub const APP_ID: &str = "groupn.app";
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
 const RUNTIME_THREADS: usize = 2;
 
-/// Something that happened off the main loop. No `Debug`: ksni's `Handle` has none.
+/// Something that happened off the main loop, or that a widget asks for. No `Debug`: ksni's
+/// `Handle` has none.
 pub enum Event {
     Status(StatusEvent),
     Tray(TrayAction),
@@ -56,12 +61,14 @@ pub enum Event {
     TrayOnline(bool),
     /// The tray service started, or why it could not.
     TrayStarted(Result<ksni::Handle<Tray>, String>),
+    Ui(Box<Intent>),
 }
 
 /// What the user picked in the tray.
 #[derive(Debug)]
 pub enum TrayAction {
     Hero,
+    Switch(Switch),
     CopyAddress,
     /// Open the window, with the activation token the click carried.
     Open(Option<String>),
@@ -118,6 +125,14 @@ pub fn run() -> glib::ExitCode {
     code
 }
 
+/// The dialogs open over the window.
+#[derive(Default)]
+struct Dialogs {
+    exit: Option<ExitDialog>,
+    address: Option<AddressDialog>,
+    service: Option<ServiceDialog>,
+}
+
 /// The running app. No `Debug`: ksni's `Handle` has none.
 pub struct App {
     application: adw::Application,
@@ -127,6 +142,8 @@ pub struct App {
     events: mpsc::UnboundedSender<Event>,
     shell: RefCell<Shell>,
     window: Window,
+    dialogs: RefCell<Dialogs>,
+    lan_timer: RefCell<Option<glib::SourceId>>,
     marks: HashMap<TrayMark, Vec<ksni::Icon>>,
     tray: RefCell<Option<ksni::Handle<Tray>>>,
     tray_updates: watch::Sender<(TrayView, Vec<ksni::Icon>)>,
@@ -140,11 +157,15 @@ pub struct App {
 impl App {
     fn start(application: &adw::Application, runtime: Handle, gateway: Gateway) -> Rc<Self> {
         let (events, receiver) = mpsc::unbounded_channel();
-        let shell = Shell::new(StatusModel::new(Box::new(LocalTime)));
+        let shell = Shell::new(
+            StatusModel::new(Box::new(LocalTime)),
+            LanModel::new(Box::new(LocalTime)),
+        );
         let marks = tray::draw_marks();
         let view = shell.status.tray();
         let icons = marks.get(&view.mark).cloned().unwrap_or_default();
         let (tray_updates, tray_receiver) = watch::channel((view.clone(), icons.clone()));
+        let window = Window::new(application, &events);
         let app = Rc::new(Self {
             application: application.clone(),
             runtime,
@@ -152,7 +173,9 @@ impl App {
             retry: Arc::new(Notify::new()),
             events,
             shell: RefCell::new(shell),
-            window: Window::new(application),
+            window,
+            dialogs: RefCell::default(),
+            lan_timer: RefCell::new(None),
             marks,
             tray: RefCell::new(None),
             tray_updates,
@@ -197,6 +220,7 @@ impl App {
                 self.render();
             }
             Event::Tray(TrayAction::Hero) => self.hero(),
+            Event::Tray(TrayAction::Switch(switch)) => self.switch(switch),
             Event::Tray(TrayAction::CopyAddress) => self.copy_address(),
             Event::Tray(TrayAction::Open(token)) => self.present(token.as_deref()),
             Event::Tray(TrayAction::Quit) => self.quit(),
@@ -215,15 +239,18 @@ impl App {
                 log(format_args!("tray: {error}"));
                 self.set_tray_online(false);
             }
+            Event::Ui(intent) => self.act(*intent),
         }
     }
 
-    fn render(&self) {
+    fn render(self: &Rc<Self>) {
         self.rendering.set(true);
         let shell = self.shell.borrow();
         self.window.render(&shell);
+        self.render_dialogs(&shell);
         self.set_enabled("import-bundle", shell.can_show_import());
         self.set_enabled("copy-address", shell.status.address().is_some());
+        self.set_enabled("refresh", shell.refresh().is_some());
         let announcement = announcement(&shell);
         let view = shell.status.tray();
         drop(shell);
@@ -250,6 +277,37 @@ impl App {
             *shown = (view, icons);
             true
         });
+        self.sync_lan_timer();
+    }
+
+    /// Draws each open dialog from its model, and closes one whose model is gone (the agent
+    /// went away, or a save closed it).
+    fn render_dialogs(&self, shell: &Shell) {
+        let dialogs = self.dialogs.borrow();
+        if let Some(dialog) = &dialogs.exit {
+            match &shell.exit_picker {
+                Some(picker) => dialog.render(picker),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
+        if let Some(dialog) = &dialogs.address {
+            match &shell.address_change {
+                Some(change) => dialog.render(change),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
+        if let Some(dialog) = &dialogs.service {
+            match shell.local.editor() {
+                Some(editor) => dialog.render(editor),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
     }
 
     // The agent
@@ -314,17 +372,338 @@ impl App {
         );
     }
 
+    /// Sends a profile or exit route pick; the pickers show the agent's answer.
+    fn switch(self: &Rc<Self>, switch: Switch) {
+        let sent = self.shell.borrow_mut().status.begin_switch(switch);
+        self.render();
+        let Some(switch) = sent else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        self.call(
+            async move {
+                match switch {
+                    Switch::Profile(profile) => gateway.set_profile(profile).await,
+                    Switch::Exit(exit) => gateway.set_exit(exit).await,
+                }
+            },
+            |app, answer| {
+                app.shell.borrow_mut().status.finish_switch(answer);
+                app.render();
+            },
+        );
+    }
+
+    /// Reads a list the page on screen shows.
+    fn read(self: &Rc<Self>, read: Read) {
+        let gateway = self.gateway.clone();
+        match read {
+            Read::Lan => {
+                let Some(token) = self.shell.borrow_mut().lan.begin_refresh() else {
+                    return;
+                };
+                self.render();
+                self.call(
+                    async move { gateway.list_lan().await },
+                    move |app, answer| {
+                        app.shell.borrow_mut().lan.finish_refresh(token, answer);
+                        app.render();
+                    },
+                );
+            }
+            Read::LocalServices => {
+                if !self.shell.borrow_mut().local.begin_load() {
+                    return;
+                }
+                self.render();
+                self.call(
+                    async move { gateway.list_local_services().await },
+                    |app, answer| {
+                        app.shell.borrow_mut().local.finish_load(answer);
+                        app.render();
+                    },
+                );
+            }
+        }
+    }
+
+    /// Reads the LAN now and every 30 s while a LAN page shows and the LAN can be read.
+    fn sync_lan_timer(self: &Rc<Self>) {
+        let wants = self.shell.borrow().lan.wants_reads();
+        let running = self.lan_timer.borrow().is_some();
+        if wants && !running {
+            let app = Rc::downgrade(self);
+            let timer = glib::timeout_add_local(lan::REFRESH_INTERVAL, move || {
+                let Some(app) = app.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                app.read(Read::Lan);
+                glib::ControlFlow::Continue
+            });
+            *self.lan_timer.borrow_mut() = Some(timer);
+            self.read(Read::Lan);
+        } else if !wants && let Some(timer) = self.lan_timer.borrow_mut().take() {
+            timer.remove();
+        }
+    }
+
     fn copy_address(&self) {
         let Some(address) = self.shell.borrow().status.address() else {
             return;
         };
-        self.window
-            .window
-            .clipboard()
-            .set_text(&address.to_string());
-        self.window
-            .toasts
-            .add_toast(adw::Toast::new(strings::ADDRESS_COPIED));
+        self.copy(&address.to_string(), strings::ADDRESS_COPIED);
+    }
+
+    fn copy(&self, text: &str, toast: &str) {
+        self.window.window.clipboard().set_text(text);
+        self.window.toasts.add_toast(adw::Toast::new(toast));
+    }
+
+    /// Opens a web service in the browser; a link nothing opens says so.
+    fn open_link(&self, link: &str) {
+        let toasts = self.window.toasts.clone();
+        let failed = strings::open_failed(link);
+        gtk::UriLauncher::new(link).launch(
+            Some(&self.window.window),
+            gio::Cancellable::NONE,
+            move |result| {
+                if result.is_err() {
+                    toasts.add_toast(adw::Toast::new(&failed));
+                }
+            },
+        );
+    }
+
+    // What the views and dialogs ask for
+
+    fn act(self: &Rc<Self>, intent: Intent) {
+        match intent {
+            Intent::Connect => self.hero(),
+            Intent::Switch(switch) => self.switch(switch),
+            Intent::ShowExitDialog => self.show_exit_dialog(),
+            Intent::ChooseExit(exit) => {
+                if let Some(picker) = &mut self.shell.borrow_mut().exit_picker {
+                    picker.chosen = exit;
+                }
+                self.render();
+            }
+            Intent::UseExit => self.use_exit(),
+            Intent::ShowAddressDialog => self.show_address_dialog(),
+            Intent::AddressInput(text) => {
+                if let Some(change) = &mut self.shell.borrow_mut().address_change {
+                    change.set_input(&text);
+                }
+                self.render();
+            }
+            Intent::ChangeAddress => self.change_address(),
+            Intent::Read(read) => self.read(read),
+            Intent::PeerQuery(query) => {
+                self.shell.borrow_mut().lan.query = query;
+                self.render();
+            }
+            Intent::ShowAllServices(all) => {
+                self.shell.borrow_mut().lan.filter = if all {
+                    ServiceFilter::All
+                } else {
+                    ServiceFilter::Reachable
+                };
+                self.render();
+            }
+            Intent::OpenPeer(name) => {
+                self.shell.borrow_mut().open_peer(&name);
+                self.render();
+            }
+            Intent::CopyAddress(address) => self.copy(&address, strings::ADDRESS_COPIED),
+            Intent::ServiceAction(row) => match row.action {
+                ServiceAction::Copy => self.act(Intent::CopyService(row)),
+                ServiceAction::Open => self.act(Intent::OpenService(row)),
+                ServiceAction::CheckAgain => self.read(Read::Lan),
+            },
+            Intent::CopyService(row) => {
+                self.copy(&row.endpoint, &strings::copied_endpoint(&row.endpoint));
+            }
+            Intent::OpenService(row) => {
+                if let Some(link) = &row.link {
+                    self.open_link(link);
+                }
+            }
+            Intent::ShowLocalServices => {
+                let read = self.shell.borrow_mut().show_local_services();
+                self.render();
+                if let Some(read) = read {
+                    self.read(read);
+                }
+            }
+            Intent::SetAnnounced(index, announced) => {
+                let list = self
+                    .shell
+                    .borrow_mut()
+                    .local
+                    .begin_set_announced(index, announced);
+                self.save_local(list);
+            }
+            Intent::RemoveService(index) => {
+                let list = self.shell.borrow_mut().local.begin_remove(index);
+                self.save_local(list);
+            }
+            Intent::EditService(index) => self.show_service_dialog(index),
+            Intent::ServiceName(name) => self.edit_service(|editor| editor.set_name(&name)),
+            Intent::ServiceProtocol(protocol) => {
+                self.edit_service(|editor| editor.set_protocol(protocol));
+            }
+            Intent::ServicePort(port) => self.edit_service(|editor| editor.set_port(&port)),
+            Intent::SaveService => {
+                let list = self.shell.borrow_mut().local.begin_save_editor();
+                if list.is_some() {
+                    self.save_local(list);
+                }
+            }
+            Intent::DialogClosed(kind) => self.dialog_closed(kind),
+        }
+    }
+
+    fn show_exit_dialog(self: &Rc<Self>) {
+        let picker = {
+            let mut shell = self.shell.borrow_mut();
+            if !shell.status.can_switch() {
+                return;
+            }
+            let picker = shell.status.exit_picker();
+            shell.exit_picker = Some(picker.clone());
+            picker
+        };
+        let dialog = ExitDialog::new(&picker, &self.events);
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().exit = Some(dialog);
+    }
+
+    fn use_exit(self: &Rc<Self>) {
+        let chosen = self
+            .shell
+            .borrow_mut()
+            .exit_picker
+            .take()
+            .filter(|picker| picker.can_use())
+            .map(|picker| picker.chosen);
+        self.render();
+        if let Some(exit) = chosen {
+            self.switch(Switch::Exit(exit));
+        }
+    }
+
+    fn show_address_dialog(self: &Rc<Self>) {
+        let change = {
+            let mut shell = self.shell.borrow_mut();
+            let Some(change) = shell.status.address_change() else {
+                return;
+            };
+            shell.address_change = Some(change.clone());
+            change
+        };
+        let dialog = AddressDialog::new(&change, &self.events);
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().address = Some(dialog);
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.list_free_addresses().await },
+            |app, answer| {
+                if let Some(change) = &mut app.shell.borrow_mut().address_change {
+                    change.finish_load(answer);
+                }
+                app.render();
+            },
+        );
+    }
+
+    fn change_address(self: &Rc<Self>) {
+        let host = self
+            .shell
+            .borrow_mut()
+            .address_change
+            .as_mut()
+            .and_then(|change| change.begin_change());
+        self.render();
+        let Some(host) = host else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.request_address(host).await },
+            |app, answer| {
+                let mut shell = app.shell.borrow_mut();
+                let moved = shell
+                    .address_change
+                    .as_mut()
+                    .is_some_and(|change| change.finish_change(answer));
+                if moved {
+                    shell.address_change = None;
+                }
+                drop(shell);
+                app.render();
+            },
+        );
+    }
+
+    fn show_service_dialog(self: &Rc<Self>, index: Option<usize>) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            if !shell.local.can_edit() || (index.is_none() && !shell.local.can_add()) {
+                return;
+            }
+            shell.local.open_editor(index);
+            let Some(editor) = shell.local.editor() else {
+                return;
+            };
+            ServiceDialog::new(editor, &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().service = Some(dialog);
+    }
+
+    fn edit_service(self: &Rc<Self>, change: impl FnOnce(&mut LocalServiceEditor)) {
+        if let Some(editor) = self.shell.borrow_mut().local.editor_mut() {
+            change(editor);
+        }
+        self.render();
+    }
+
+    /// Saves this device's whole list; a dropped change still redraws, so a moved switch goes
+    /// back.
+    fn save_local(self: &Rc<Self>, list: Option<Vec<LocalService>>) {
+        self.render();
+        let Some(list) = list else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.set_local_services(list).await },
+            |app, answer| {
+                app.shell.borrow_mut().local.finish_save(answer);
+                app.render();
+            },
+        );
+    }
+
+    fn dialog_closed(self: &Rc<Self>, kind: DialogKind) {
+        let mut dialogs = self.dialogs.borrow_mut();
+        let mut shell = self.shell.borrow_mut();
+        match kind {
+            DialogKind::Exit => {
+                dialogs.exit = None;
+                shell.exit_picker = None;
+            }
+            DialogKind::Address => {
+                dialogs.address = None;
+                shell.address_change = None;
+            }
+            DialogKind::Service => {
+                dialogs.service = None;
+                shell.local.close_editor();
+            }
+        }
+        drop(shell);
+        drop(dialogs);
+        self.render();
     }
 
     // First run and Import Bundle
@@ -483,11 +862,35 @@ impl App {
             let Some(app) = app.upgrade() else {
                 return;
             };
-            if app.shell.borrow().page() == Page::ImportBundle {
-                app.shell.borrow_mut().back();
-                app.render();
+            // A pop the render made itself follows the shell already.
+            if app.rendering.get() || !app.shell.borrow().is_back_visible() {
+                return;
             }
+            app.shell.borrow_mut().back();
+            app.render();
         });
+        let app = Rc::downgrade(self);
+        window
+            .views
+            .connect_visible_child_name_notify(move |views| {
+                let Some(app) = app.upgrade() else {
+                    return;
+                };
+                if app.rendering.get() {
+                    return;
+                }
+                let Some(view) = views
+                    .visible_child_name()
+                    .and_then(|name| View::from_key(&name))
+                else {
+                    return;
+                };
+                let read = app.shell.borrow_mut().show_view(view);
+                app.render();
+                if let Some(read) = read {
+                    app.read(read);
+                }
+            });
         let app = Rc::downgrade(self);
         window.breakpoint.connect_apply(move |_| {
             if let Some(app) = app.upgrade() {
@@ -565,6 +968,12 @@ impl App {
         self.add_action("copy-address", &["<Control><Shift>c"], |app| {
             app.copy_address()
         });
+        self.add_action("refresh", &["<Control>r", "F5"], |app| {
+            let read = app.shell.borrow().refresh();
+            if let Some(read) = read {
+                app.read(read);
+            }
+        });
         self.add_action("quit", &["<Control>q"], |app| app.quit());
         self.add_action("close-window", &["<Control>w"], |app| {
             app.window.window.close()
@@ -577,13 +986,17 @@ impl App {
                 .build()
                 .present(Some(&app.window.window));
         });
-        for (index, name) in VIEWS.into_iter().enumerate() {
+        for (index, view) in View::ALL.into_iter().enumerate() {
             let accel = format!("<Control>{}", index + 1);
-            self.add_action(&format!("view-{name}"), &[accel.as_str()], move |app| {
-                if app.shell.borrow().is_switcher_visible() {
-                    app.window.views.set_visible_child_name(name);
-                }
-            });
+            self.add_action(
+                &format!("view-{}", view.key()),
+                &[accel.as_str()],
+                move |app| {
+                    if app.shell.borrow().is_switcher_visible() {
+                        app.window.views.set_visible_child_name(view.key());
+                    }
+                },
+            );
         }
         // Each arrives with its own milestone: shown in the menu, never enabled yet.
         for name in ["diagnostics", "admin", "preferences", "shortcuts"] {
@@ -645,6 +1058,6 @@ fn announcement(shell: &Shell) -> Option<String> {
             .or(shell.first_run.import_error())
             .map(str::to_owned),
         Page::Unreachable => Some(strings::unreachable_title()),
-        Page::Starting => None,
+        Page::Starting | Page::PeerDetail | Page::LocalServices => None,
     }
 }

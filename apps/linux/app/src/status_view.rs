@@ -1,18 +1,26 @@
 //! The Status view (design/screens/ScreenStatus.dc.html): the banners, the hero with its route
 //! figure, the profile, and the address, exit route and rules rows.
 
-use std::{cell::RefCell, f64::consts::TAU};
+use std::{
+    cell::{Cell, RefCell},
+    f64::consts::TAU,
+    rc::Rc,
+};
 
 use adw::prelude::*;
 use groupn_linux_core::{
     names,
-    status::{HeroAction, HeroState, RouteLine, RoutePattern, StatusModel},
+    status::{HeroAction, HeroState, RouteLine, RoutePattern, StatusModel, Switch},
     strings,
     tokens::{Palette, Rgb},
 };
 use gtk::cairo;
+use shared::Profile;
 
-use crate::style;
+use crate::{
+    intent::{self, Intent, Sink},
+    style,
+};
 
 const MARGIN: i32 = 16;
 const ROUTE_WIDTH: i32 = 56;
@@ -20,11 +28,16 @@ const ROUTE_HEIGHT: i32 = 16;
 const ROUTE_STROKE: f64 = 3.0;
 const ROUTE_NODE: f64 = 5.0;
 
-/// The Status view's widgets. The app wires the hero, the copy button and the banners' buttons.
+/// The Status view's widgets. The app wires the hero and the copy button; the pickers and the
+/// row buttons send their intents.
 pub struct StatusView {
     pub root: gtk::Box,
     pub hero: gtk::Button,
     pub copy_button: gtk::Button,
+    exit_button: gtk::Button,
+    change_address: gtk::Button,
+    updating: Rc<Cell<bool>>,
+    shown_selection: Cell<Option<(Option<Profile>, u64)>>,
     down_banner: adw::Banner,
     error_banner: adw::Banner,
     hero_glyph: gtk::Image,
@@ -47,7 +60,7 @@ pub struct StatusView {
 }
 
 impl StatusView {
-    pub fn new() -> Self {
+    pub fn new(sink: &Sink) -> Self {
         let down_banner = adw::Banner::new(&strings::keeps_trying());
         let error_banner = adw::Banner::new("");
 
@@ -117,6 +130,20 @@ impl StatusView {
                     .build(),
             );
         }
+        let updating = Rc::new(Cell::new(false));
+        let picked = sink.clone();
+        let guard = Rc::clone(&updating);
+        profiles.connect_active_name_notify(move |group| {
+            if guard.get() {
+                return;
+            }
+            if let Some(profile) = group
+                .active_name()
+                .and_then(|name| profile_from_key(name.as_str()))
+            {
+                intent::send(&picked, Intent::Switch(Switch::Profile(profile)));
+            }
+        });
         let hint = gtk::Label::builder()
             .label(strings::PROFILE_HINT)
             .xalign(0.0)
@@ -131,20 +158,55 @@ impl StatusView {
             .css_classes(["flat"])
             .build();
         copy_button.update_property(&[gtk::accessible::Property::Label(strings::COPY_ADDRESS)]);
+        let change_address = gtk::Button::builder()
+            .child(
+                &gtk::Label::builder()
+                    .label(strings::CHANGE_MY_ADDRESS)
+                    .xalign(0.0)
+                    .build(),
+            )
+            .css_classes(["flat"])
+            .build();
+        let address_popover = gtk::Popover::builder()
+            .child(&change_address)
+            .css_classes(["menu"])
+            .build();
+        let shown_popover = address_popover.clone();
+        let address_sink = sink.clone();
+        change_address.connect_clicked(move |_| {
+            shown_popover.popdown();
+            intent::send(&address_sink, Intent::ShowAddressDialog);
+        });
+        let address_menu = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .tooltip_text(strings::ADDRESS_OPTIONS)
+            .valign(gtk::Align::Center)
+            .popover(&address_popover)
+            .css_classes(["flat"])
+            .build();
+        address_menu.update_property(&[gtk::accessible::Property::Label(strings::ADDRESS_OPTIONS)]);
+        let address_actions = gtk::Box::builder()
+            .spacing(4)
+            .valign(gtk::Align::Center)
+            .build();
+        address_actions.append(&copy_button);
+        address_actions.append(&address_menu);
         let address_value = value_label(&["monospace", "numeric"]);
         address_value.set_selectable(true);
         let address_note = value_label(&["dim-label", "caption"]);
         let address_row = info_row(
             strings::MY_ADDRESS,
             &[&address_value, &address_note],
-            &copy_button,
+            &address_actions,
         );
         let exit_value = value_label(&[]);
-        let exit_row = info_row(
-            strings::EXIT_ROUTE,
-            &[&exit_value],
-            &later_button(strings::CHANGE_EXIT_ROUTE),
-        );
+        let exit_button = gtk::Button::builder()
+            .label(strings::CHANGE_EXIT_ROUTE)
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        exit_button.connect_clicked(intent::on(sink, Intent::ShowExitDialog));
+        let exit_row = info_row(strings::EXIT_ROUTE, &[&exit_value], &exit_button);
         let rules_value = value_label(&[]);
         let rules_row = info_row(
             strings::RULES_TITLE,
@@ -191,6 +253,10 @@ impl StatusView {
             root,
             hero,
             copy_button,
+            exit_button,
+            change_address,
+            updating,
+            shown_selection: Cell::new(None),
             down_banner,
             error_banner,
             hero_glyph,
@@ -237,12 +303,25 @@ impl StatusView {
 
         self.connect_with
             .set_visible(status.is_connect_with_visible());
-        self.profiles
-            .set_active_name(status.profile().map(profile_key));
+        // A picker the user moved keeps showing the pick until the agent answers it.
+        let selection = Some((status.profile(), status.selection_shown()));
+        if self.shown_selection.replace(selection) != selection {
+            self.updating.set(true);
+            self.profiles
+                .set_active_name(status.profile().map(profile_key));
+            self.updating.set(false);
+        }
+        self.profiles.set_sensitive(status.can_switch());
         self.profiles
             .update_property(&[gtk::accessible::Property::Label(
                 status.profile_picker_name(),
             )]);
+        self.exit_button.set_sensitive(status.can_switch());
+        if let Some(label) = self.change_address.child().and_downcast::<gtk::Label>() {
+            label.set_label(status.change_address_label());
+        }
+        self.change_address
+            .set_sensitive(status.can_change_address());
         self.hint.set_visible(status.is_profile_hint_visible());
 
         self.info.set_visible(status.is_info_card_visible());
@@ -328,7 +407,8 @@ fn value_label(classes: &[&str]) -> gtk::Label {
         .build()
 }
 
-/// A button for an action that arrives in a later milestone: shown, never sensitive.
+/// A button for an action that arrives in a later milestone (Edit Rules, M5.8b): shown, never
+/// sensitive.
 fn later_button(label: &str) -> gtk::Button {
     gtk::Button::builder()
         .label(label)

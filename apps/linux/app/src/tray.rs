@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use groupn_linux_core::{
     names,
-    status::{TrayMark, TrayView},
+    status::{Switch, TrayMark, TrayView},
 };
 use gtk::cairo;
 use ksni::{
@@ -109,6 +109,7 @@ impl ksni::Tray for Tray {
             .iter()
             .map(|&exit| RadioItem {
                 label: names::exit(exit).to_owned(),
+                enabled: view.exits.contains(&exit),
                 ..Default::default()
             })
             .collect();
@@ -136,15 +137,18 @@ impl ksni::Tray for Tray {
                 ..Default::default()
             }
             .into(),
-            // Choosing a profile or an exit route arrives in M5.1; both show the current one.
             SubMenu {
                 label: groupn_linux_core::strings::MENU_PROFILE.to_owned(),
-                enabled: false,
+                enabled: view.can_switch,
                 visible: view.profile.is_some(),
                 submenu: vec![
                     RadioGroup {
                         selected: selected_profile,
-                        select: Box::new(|_, _| {}),
+                        select: Box::new(|tray: &mut Self, index| {
+                            if let Some(&profile) = names::PROFILES.get(index) {
+                                tray.send(TrayAction::Switch(Switch::Profile(profile)));
+                            }
+                        }),
                         options: profile_options,
                     }
                     .into(),
@@ -154,12 +158,16 @@ impl ksni::Tray for Tray {
             .into(),
             SubMenu {
                 label: groupn_linux_core::strings::MENU_EXIT_ROUTE.to_owned(),
-                enabled: false,
+                enabled: view.can_switch,
                 visible: view.exit.is_some(),
                 submenu: vec![
                     RadioGroup {
                         selected: selected_exit,
-                        select: Box::new(|_, _| {}),
+                        select: Box::new(|tray: &mut Self, index| {
+                            if let Some(&exit) = names::EXITS.get(index) {
+                                tray.send(TrayAction::Switch(Switch::Exit(exit)));
+                            }
+                        }),
                         options: exit_options,
                     }
                     .into(),

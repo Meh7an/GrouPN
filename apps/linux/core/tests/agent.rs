@@ -17,7 +17,7 @@ use groupn_linux_core::{
     CallFailure,
     agent::{Gateway, StatusEvent, follow_status},
 };
-use shared::{ConnectionState, Profile};
+use shared::{ConnectionState, Exit, HostNumber, Profile, api::ApiError};
 use tokio::sync::{Notify, mpsc};
 
 const NODE: &[u8] = include_bytes!("../../../../fake-agent/fixtures/laptop-07.groupn");
@@ -47,6 +47,7 @@ fn start(scenario: Scenario, connect: Duration) -> (Gateway, SocketFile) {
         connect_fails: false,
         timings: Timings {
             connect,
+            reconnect: connect,
             ..Timings::default()
         },
         log: false,
@@ -135,6 +136,75 @@ async fn test_connect_twice_while_connecting_is_refused_busy() {
         second,
         Err(CallFailure::Refused(Error::Agent(AgentError::Busy)))
     ));
+}
+
+#[tokio::test]
+async fn test_profile_and_exit_switches_reach_the_stream() {
+    let (gateway, _socket) = start(Scenario::Ready, Duration::from_millis(50));
+    let mut events = follow(gateway.clone(), Default::default());
+
+    gateway.set_profile(Profile::Lan).await.unwrap();
+    let picked = status_where(&mut events, |status| {
+        status
+            .selection
+            .is_some_and(|selection| selection.profile == Profile::Lan)
+    })
+    .await;
+    assert_eq!(picked.connection, ConnectionState::Off);
+
+    let refused = gateway.set_exit(Exit::Cdn).await;
+    assert_eq!(
+        refused,
+        Err(CallFailure::Refused(Error::Agent(
+            AgentError::ExitUnavailable { exit: Exit::Cdn }
+        )))
+    );
+}
+
+#[tokio::test]
+async fn test_lan_lists_need_a_connected_lan() {
+    let (gateway, _socket) = start(Scenario::Ready, Duration::from_millis(50));
+
+    let refused = gateway.list_lan().await;
+    assert!(matches!(refused, Err(CallFailure::Refused(_))));
+
+    let (gateway, _socket) = start(Scenario::Connected, Duration::from_millis(50));
+    let (peers, services) = gateway.list_lan().await.unwrap();
+    assert_eq!(peers.peers.len(), 6);
+    // The sample's six, plus this device's announced Game server, which the app leaves out.
+    assert_eq!(services.services.len(), 7);
+}
+
+#[tokio::test]
+async fn test_address_change_moves_this_device_to_a_free_number() {
+    let (gateway, _socket) = start(Scenario::Connected, Duration::from_millis(50));
+
+    let free = gateway.list_free_addresses().await.unwrap();
+    let host = free.hosts[0];
+    let lease = gateway.request_address(host).await.unwrap();
+    assert_eq!(lease.host, host);
+
+    let taken = HostNumber::new(22).unwrap();
+    let refused = gateway.request_address(taken).await;
+    assert!(matches!(
+        refused,
+        Err(CallFailure::Refused(Error::Server(
+            ApiError::AddressTaken { .. }
+        )))
+    ));
+}
+
+#[tokio::test]
+async fn test_local_services_are_read_and_replaced_whole() {
+    let (gateway, _socket) = start(Scenario::Ready, Duration::from_millis(50));
+
+    let mut services = gateway.list_local_services().await.unwrap();
+    assert_eq!(services.len(), 2);
+
+    services.remove(0);
+    let saved = gateway.set_local_services(services.clone()).await.unwrap();
+    assert_eq!(saved, services);
+    assert_eq!(gateway.list_local_services().await.unwrap(), services);
 }
 
 #[tokio::test]

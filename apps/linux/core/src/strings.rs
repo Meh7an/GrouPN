@@ -288,6 +288,276 @@ pub fn error_service_not_running() -> String {
     )
 }
 
+pub const ERROR_POOL_FULL: &str = "No free address is left. Ask an admin to free one.";
+pub const ERROR_ADMIN_ONLY: &str = "Only an admin can make this change.";
+pub const ERROR_NOT_A_PEER: &str =
+    "The server doesn't know this device at its address. Import a new bundle.";
+
+pub fn error_address_taken(address: &str, peer: &str) -> String {
+    format!("{address} is used by {peer}. Pick a free address.")
+}
+
+pub fn error_server_invalid(message: &str) -> String {
+    format!("The server refused this: {message}")
+}
+
+// The exit route dialog
+pub const EXIT_PICKER_TITLE: &str = "Choose Exit Route";
+pub const EXIT_PICKER_INTRO: &str = "How this device reaches the server";
+pub const EXIT_REALITY_DESCRIPTION: &str = "Straight to the server over port 443. Fastest.";
+pub const EXIT_CDN_DESCRIPTION: &str = "Through Cloudflare when the server is blocked. Slower.";
+pub const EXIT_NOT_SET_UP: &str = "Not set up on the server yet.";
+pub const EXIT_PICKER_NOTE: &str = "Changing the exit reconnects the tunnel for a few seconds.";
+pub const CANCEL: &str = "Cancel";
+
+pub fn use_exit(exit: &str) -> String {
+    format!("Use {exit}")
+}
+
+// Change my address
+pub const ADDRESS_OPTIONS: &str = "More Options for My Address";
+pub const CHANGE_MY_ADDRESS: &str = "Change My Address…";
+pub const CHANGE_MY_ADDRESS_NOT_UP: &str = "Change My Address (Once the Tunnel Is Up)";
+pub const CHANGE_MY_ADDRESS_INTERNET: &str = "Change My Address (Not in the Internet Profile)";
+pub const ADDRESS_CHANGE_TITLE: &str = "Change My Address";
+pub const NEW_ADDRESS: &str = "New address";
+pub const NEW_ADDRESS_HINT: &str = "Free addresses come from the server's pool.";
+pub const FREE_ADDRESSES: &str = "Free";
+pub const ADDRESS_CHANGE_RESTARTS: &str = "The tunnel restarts with the new address.";
+pub const CHANGE_ADDRESS: &str = "Change Address";
+pub const ADDRESS_CHANGING: &str = "Changing the address…";
+pub const ADDRESS_NOT_A_NUMBER: &str = "Enter a number from 2 to 254.";
+
+pub fn address_change_now(address: &str) -> String {
+    format!("Now {address}. Peers reach this device at the new address within a minute.")
+}
+
+pub fn address_is_current(address: &str) -> String {
+    format!("This device has {address} now. Pick another address.")
+}
+
+pub fn address_change_unknown() -> String {
+    format!("{PRODUCT_NAME} can't tell whether the address changed. Check My Address on Status.")
+}
+
+pub fn use_free_address(address: &str) -> String {
+    format!("Use {address}")
+}
+
+// Peers and services
+pub const LINE_SEPARATOR: &str = " · ";
+pub const NAME_SEPARATOR: &str = ", ";
+pub const KIND_NODE: &str = "Node";
+pub const KIND_PHONE: &str = "Phone";
+pub const PRESENCE_ONLINE: &str = "Online";
+pub const PRESENCE_NEVER_SEEN: &str = "Never seen";
+pub const SUBNETS_ONE: &str = "1 subnet";
+pub const SERVICES_ONE: &str = "1 service";
+pub const TRANSPORT_TCP: &str = "TCP";
+pub const TRANSPORT_UDP: &str = "UDP";
+pub const REACH_REACHABLE: &str = "Reachable";
+pub const REACH_UNREACHABLE: &str = "Not reachable";
+pub const REACH_CHECKING: &str = "Checking…";
+pub const REACH_NOT_CHECKED: &str = "Not checked";
+pub const ACTION_COPY: &str = "Copy";
+pub const ACTION_OPEN: &str = "Open in Browser";
+pub const ACTION_CHECK_AGAIN: &str = "Check Again";
+pub const REFRESH: &str = "Refresh";
+pub const LAN_OFF_TITLE: &str = "Not Connected";
+pub const LAN_WAITING_BODY: &str = "Peers and their services show once the tunnel is up.";
+pub const LAN_DOWN_BODY: &str = "The VPN is down. Peers and their services show once it is back.";
+pub const LAN_INTERNET_TITLE: &str = "LAN Features Are Off in the Internet Profile";
+pub const SWITCH_TO_LAN: &str = "Switch to LAN";
+pub const LAN_FAILED_TITLE: &str = "Couldn't Load Peers";
+pub const LAN_LOADING: &str = "Loading peers…";
+pub const SEARCH_PEERS: &str = "Search peers";
+pub const PEERS_LIST_NAME: &str = "Peers list";
+pub const PEERS_ONE: &str = "1 peer";
+pub const PEERS_EMPTY_TITLE: &str = "No Other Peers Yet";
+pub const PEERS_EMPTY_BODY: &str = "When your admin adds a device, it shows up here.";
+pub const PEER_ADDRESS: &str = "Address";
+pub const PUBLISHED_SUBNET_ONE: &str = "Published Subnet";
+pub const PUBLISHED_SUBNET_MANY: &str = "Published Subnets";
+pub const PEER_SERVICES: &str = "Services";
+pub const PHONE_NOTE: &str = "Phones run the sing-box app. They reach every device, and peers \
+    reach them while they are online. Phones don't announce services.";
+pub const SERVICES_LIST_NAME: &str = "Services list";
+pub const SERVICES_FILTER_NAME: &str = "Show";
+pub const SERVICES_EMPTY_TITLE: &str = "No Services Yet";
+pub const SERVICES_EMPTY_BODY: &str = "When a peer announces a service, like a file share or \
+    remote desktop, it shows up here with its port.";
+pub const NONE_REACHABLE: &str = "No service answered the last check.";
+pub const SERVICE_OPTIONS_NAME: &str = "More Options";
+
+pub fn lan_off_body() -> String {
+    format!("Peers and their services show while {PRODUCT_NAME} is connected.")
+}
+
+pub fn lan_internet_body() -> String {
+    format!(
+        "This profile sends only internet traffic through {PRODUCT_NAME}, so peers and their \
+         services can't be reached. Full gives you both; LAN gives you peers only."
+    )
+}
+
+pub fn presence_online_seen(ago: &str) -> String {
+    format!("Online · seen {ago}")
+}
+
+pub fn presence_last_seen(ago: &str) -> String {
+    format!("Last seen {ago}")
+}
+
+pub fn ago_seconds(count: i64) -> String {
+    format!("{count} s ago")
+}
+
+pub fn ago_minutes(count: i64) -> String {
+    format!("{count} min ago")
+}
+
+pub fn ago_hours(count: i64) -> String {
+    format!("{count} h ago")
+}
+
+pub fn subnets_many(count: usize) -> String {
+    format!("{count} subnets")
+}
+
+pub fn services_many(count: usize) -> String {
+    format!("{count} services")
+}
+
+pub fn service_port(transport: &str, port: u16) -> String {
+    format!("{transport} {port}")
+}
+
+pub fn no_answer_at(time: &str) -> String {
+    format!("No answer at {time}")
+}
+
+pub fn copy_endpoint(endpoint: &str) -> String {
+    format!("Copy {endpoint}")
+}
+
+pub fn open_service_name(name: &str) -> String {
+    format!("Open {name} in browser")
+}
+
+pub fn check_again_name(name: &str) -> String {
+    format!("Check {name} again")
+}
+
+pub fn copied_endpoint(endpoint: &str) -> String {
+    format!("Copied {endpoint}")
+}
+
+pub fn open_failed(link: &str) -> String {
+    format!("Couldn't open {link}.")
+}
+
+pub fn peers_count(peers: &str, online: &str) -> String {
+    format!("{peers} · {online}")
+}
+
+pub fn peers_many(count: usize) -> String {
+    format!("{count} peers")
+}
+
+pub fn online_count(count: usize) -> String {
+    format!("{count} online")
+}
+
+pub fn peers_no_match(query: &str) -> String {
+    format!("No peers match {query}.")
+}
+
+pub fn subnet_hint(peer: &str) -> String {
+    format!("Devices on {peer}'s network, reached through {peer}")
+}
+
+pub fn no_services_announced(peer: &str) -> String {
+    format!("{peer} announces no services.")
+}
+
+pub fn peer_gone(peer: &str) -> String {
+    format!(
+        "{peer} is no longer on the peers list. An admin may have changed its address or removed \
+         it."
+    )
+}
+
+pub fn filter_all(count: usize) -> String {
+    format!("All · {count}")
+}
+
+pub fn filter_reachable(count: usize) -> String {
+    format!("Reachable · {count}")
+}
+
+pub fn service_group_heading(peer: &str, address: &str) -> String {
+    format!("{peer} · {address}")
+}
+
+// This device's services
+pub const LOCAL_SERVICES_TITLE: &str = "This Device's Services";
+pub const LOCAL_SERVICES_LOADING: &str = "Loading…";
+pub const LOCAL_SERVICES_HINT: &str = "Switch on: peers can see and use the service. Switch off: \
+    it stays on this device but is hidden from peers.";
+pub const LOCAL_SERVICES_EMPTY: &str = "No services on this device yet. Add one, like a file \
+    share or a game server, so peers can find it.";
+pub const LOCAL_SERVICES_FAILED_TITLE: &str = "Couldn't Load This Device's Services";
+pub const ANNOUNCE_FROM_DEVICE: &str = "Announce a Service from This Device";
+pub const ANNOUNCED_TO_PEERS: &str = "Announced to peers";
+pub const NOT_ANNOUNCED: &str = "Not announced";
+pub const ADD_SERVICE: &str = "Add Service…";
+pub const EDIT_SERVICE: &str = "Edit…";
+pub const REMOVE_SERVICE: &str = "Remove";
+pub const ADD_SERVICE_TITLE: &str = "Add a Service";
+pub const SERVICE_NAME_LABEL: &str = "Name";
+pub const SERVICE_PROTOCOL_LABEL: &str = "Protocol";
+pub const SERVICE_PORT_LABEL: &str = "Port";
+pub const ADD: &str = "Add";
+pub const SAVE: &str = "Save";
+pub const SERVICE_NAME_EMPTY: &str = "Enter a name.";
+pub const SERVICE_NAME_CONTROL: &str = "The name can't hold tabs or line breaks.";
+pub const SERVICE_PORT_INVALID: &str = "Enter a port from 1 to 65535.";
+
+pub fn local_services_intro() -> String {
+    format!(
+        "Peers see the services you announce, with their ports. {PRODUCT_NAME} checks that each \
+         one answers."
+    )
+}
+
+pub fn local_services_announced(count: usize) -> String {
+    format!("{count} announced")
+}
+
+pub fn announce_switch_name(name: &str) -> String {
+    format!("Announce {name} to peers")
+}
+
+pub fn service_options(name: &str) -> String {
+    format!("More options for {name}")
+}
+
+pub fn edit_service_title(name: &str) -> String {
+    format!("Edit {name}")
+}
+
+pub fn service_name_too_long(count: usize) -> String {
+    format!("Use at most {count} characters.")
+}
+
+pub fn service_duplicate(endpoint: &str) -> String {
+    format!("{endpoint} is already on this list.")
+}
+
+pub fn services_full(count: usize) -> String {
+    format!("A device can announce at most {count} services.")
+}
+
 // The unreachable page
 pub const TRY_AGAIN: &str = "Try Again";
 pub const RETRY_NOTE: &str = "Trying again on its own every 5 seconds.";
