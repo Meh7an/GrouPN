@@ -4,6 +4,7 @@ use shared::AgentStatus;
 
 use crate::{
     address::AddressChange,
+    admin::{AdminModel, AdminRead},
     first_run::FirstRun,
     lan::LanModel,
     local::LocalServices,
@@ -28,6 +29,8 @@ pub enum Page {
     PeerDetail,
     /// This device's services, opened from the Services view, with Back.
     LocalServices,
+    /// The primary menu's Admin, with Back; an admin area is pushed over its hub.
+    Admin,
 }
 
 /// The views the switcher picks, in its order (Ctrl+1 to Ctrl+4).
@@ -67,6 +70,8 @@ pub enum Read {
     LocalServices,
     /// Both rule lists.
     Rules,
+    /// A list the Admin page shows.
+    Admin(AdminRead),
 }
 
 /// The app's state: the page, the view, and every page's model.
@@ -77,6 +82,7 @@ pub struct Shell {
     pub lan: LanModel,
     pub local: LocalServices,
     pub rules: RulesModel,
+    pub admin: AdminModel,
     /// The exit route dialog while it is open.
     pub exit_picker: Option<ExitPicker>,
     /// The Change My Address dialog while it is open.
@@ -86,13 +92,14 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(status: StatusModel, lan: LanModel) -> Self {
+    pub fn new(status: StatusModel, lan: LanModel, admin: AdminModel) -> Self {
         Self {
             status,
             first_run: FirstRun::default(),
             lan,
             local: LocalServices::default(),
             rules: RulesModel::default(),
+            admin,
             exit_picker: None,
             address_change: None,
             page: Page::Starting,
@@ -117,11 +124,15 @@ impl Shell {
     pub fn is_back_visible(&self) -> bool {
         matches!(
             self.page,
-            Page::ImportBundle | Page::PeerDetail | Page::LocalServices
+            Page::ImportBundle | Page::PeerDetail | Page::LocalServices | Page::Admin
         )
     }
 
     pub fn can_show_import(&self) -> bool {
+        self.page == Page::Main
+    }
+
+    pub fn can_show_admin(&self) -> bool {
         self.page == Page::Main
     }
 
@@ -130,11 +141,13 @@ impl Shell {
     pub fn on_status(&mut self, status: AgentStatus) -> Option<Read> {
         let has_profile = status.selection.is_some();
         self.lan.apply(&status);
+        self.admin.apply(&status);
         let rules_drifted = self.rules.apply(&status);
         self.status.apply(status);
         if !has_profile {
             if self.page != Page::FirstRun {
                 self.first_run.reset();
+                self.admin.close();
                 self.page = Page::FirstRun;
             }
         } else if !self.is_back_visible() {
@@ -152,6 +165,7 @@ impl Shell {
         self.address_change = None;
         self.local.close_editor();
         self.rules.set_unreachable();
+        self.admin.set_unreachable();
         self.page = Page::Unreachable;
         self.update_lan_active();
     }
@@ -176,6 +190,16 @@ impl Shell {
         if self.can_show_import() {
             self.first_run.reset();
             self.page = Page::ImportBundle;
+        }
+    }
+
+    /// Opens Admin from the primary menu: the hub while unlocked, else the unlock page. The
+    /// lists it needs wait in the admin model's reads.
+    pub fn show_admin(&mut self) {
+        if self.can_show_admin() {
+            self.page = Page::Admin;
+            self.admin.open();
+            self.update_lan_active();
         }
     }
 
@@ -207,6 +231,7 @@ impl Shell {
             Page::PeerDetail => Some(Read::Lan),
             Page::Main if matches!(self.view, View::Peers | View::Services) => Some(Read::Lan),
             Page::Main if self.view == View::Rules => Some(Read::Rules),
+            Page::Admin => self.admin.refresh().map(Read::Admin),
             Page::Main
             | Page::Starting
             | Page::Unreachable
@@ -215,10 +240,15 @@ impl Shell {
         }
     }
 
-    /// Leaves a secondary page (Back, Escape, or an import that went through).
+    /// Leaves a secondary page (Back, Escape, or an import that went through). On Admin, Back
+    /// leaves an area for the hub first.
     pub fn back(&mut self) {
+        if self.page == Page::Admin && self.admin.back() {
+            return;
+        }
         if self.is_back_visible() {
             self.local.close_editor();
+            self.admin.close();
             self.page = Page::Main;
             self.update_lan_active();
         }
@@ -237,12 +267,16 @@ mod tests {
     use shared::{ConnectionState, Routes};
 
     use super::*;
-    use crate::status::tests::{FULL, FixedTime, SINCE, first_run_status, status};
+    use crate::{
+        admin::{Section, audit::tests::MovableClock},
+        status::tests::{FULL, FixedTime, SINCE, first_run_status, status},
+    };
 
     fn shell() -> Shell {
         Shell::new(
             StatusModel::new(Box::new(FixedTime)),
             LanModel::new(Box::new(FixedTime)),
+            AdminModel::new(Box::new(MovableClock::new())),
         )
     }
 
@@ -408,6 +442,36 @@ mod tests {
         shell.on_unreachable();
         assert_eq!(shell.rules.editor(), None);
         assert_eq!(shell.show_view(View::Rules), None);
+    }
+
+    #[test]
+    fn test_admin_is_a_secondary_page_whose_back_goes_to_the_hub_first() {
+        let mut shell = shell();
+        shell.on_status(connected());
+        assert!(shell.can_show_admin());
+
+        shell.show_admin();
+        assert_eq!(shell.page(), Page::Admin);
+        assert!(shell.is_back_visible());
+        assert!(!shell.is_switcher_visible());
+        assert_eq!(shell.admin.section(), Section::Unlock);
+        assert_eq!(shell.admin.take_reads(), vec![AdminRead::Keys]);
+        assert_eq!(shell.refresh(), Some(Read::Admin(AdminRead::Keys)));
+
+        shell.on_status(connected());
+        assert_eq!(shell.page(), Page::Admin);
+        shell.back();
+        assert_eq!(shell.page(), Page::Main);
+
+        shell.show_admin();
+        shell.on_unreachable();
+        assert_eq!(shell.page(), Page::Unreachable);
+        shell.on_status(connected());
+        assert_eq!(shell.page(), Page::Main);
+        assert!(
+            shell.admin.take_reads().is_empty(),
+            "a closed page reads nothing"
+        );
     }
 
     #[test]

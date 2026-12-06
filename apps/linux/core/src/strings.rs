@@ -809,3 +809,282 @@ pub const ALL_FILES: &str = "All Files";
 pub fn rules_file_type() -> String {
     format!("{PRODUCT_NAME} rules")
 }
+
+// Admin refusals
+pub const ERROR_KEY_NOT_ADMIN: &str = "The server didn't accept this key. Choose a key on the \
+                                       admin list, or ask an admin to add yours.";
+pub const ERROR_SIGNATURE_INVALID: &str =
+    "The server couldn't verify the signature. Try again, or choose another key.";
+pub const ERROR_CHALLENGE_SPENT: &str =
+    "The signing request ran out before the server got the signature. Try again.";
+
+pub fn error_name_taken(name: &str) -> String {
+    format!("{name} is already a peer. Pick another name.")
+}
+
+pub fn error_peer_not_found(name: &str) -> String {
+    format!("{name} is no longer on the server's peers list.")
+}
+
+// Admin: unlock and hub
+pub const ADMIN_TITLE: &str = "Admin";
+pub const ADMIN_UNLOCK_TITLE: &str = "Unlock Admin";
+pub const ADMIN_PEERS_TITLE: &str = "Admin · Peers";
+pub const ADMIN_BUNDLES_TITLE: &str = "Admin · Bundles";
+pub const ADMIN_AUDIT_TITLE: &str = "Admin · Audit Log";
+pub const ADMIN_KEY_LABEL: &str = "Key";
+pub const ADMIN_SECURITY_KEY: &str = "Security key";
+pub const ADMIN_SSH_KEY: &str = "SSH key";
+pub const ADMIN_KIND_ED25519: &str = "ed25519";
+pub const ADMIN_KIND_SK: &str = "sk-ed25519";
+pub const ADMIN_TOUCH_KEY: &str = "Touch the key when it blinks.";
+pub const ADMIN_UNLOCK_BUTTON: &str = "Unlock With This Key";
+pub const ADMIN_NO_KEYS: &str =
+    "No keys found? Start your SSH agent, or add a key to it, then come back.";
+pub const ADMIN_NO_AGENT: &str = "No SSH agent answered. Check that SSH_AUTH_SOCK names a running \
+                                  agent, add your key with ssh-add, then come back.";
+pub const ADMIN_LOOK_AGAIN: &str = "Look Again";
+pub const ADMIN_NEEDS_CONNECTION: &str = "Admin needs the VPN connected in LAN or Full, since the \
+                                          server answers only through the VPN.";
+pub const ADMIN_NEEDS_LAN: &str =
+    "Admin needs the LAN, which the Internet profile turns off. Switch to LAN or Full.";
+pub const ADMIN_UNAVAILABLE_TITLE: &str = "Admin Isn't Available Now";
+pub const ADMIN_LOCK: &str = "Lock";
+pub const ADMIN_LOCKED: &str = "Admin is locked. Unlock it again to make changes.";
+pub const ADMIN_LOCKED_EXPIRED: &str = "Admin locked after 15 minutes. Unlock it again to go on.";
+pub const ADMIN_LOCKED_DISCONNECTED: &str =
+    "Admin locked when the VPN left LAN or Full. Unlock it again to go on.";
+pub const ADMIN_NOT_SIGNED: &str = "Your SSH agent didn't sign the change, so nothing changed. \
+                                    Check that the key is still in the agent, then try again.";
+pub const ADMIN_HUB_PEERS: &str = "Peers";
+pub const ADMIN_HUB_BUNDLES: &str = "Bundles";
+pub const ADMIN_HUB_BUNDLES_DETAIL: &str = "Download a node bundle or a phone profile";
+pub const ADMIN_HUB_AUDIT: &str = "Audit Log";
+pub const ADMIN_HUB_AUDIT_DETAIL: &str = "Every admin change, who signed it, and the result";
+
+pub fn admin_unlock_intro() -> String {
+    format!(
+        "Admin changes need a signature from an SSH key on the server's admin list. \
+         {PRODUCT_NAME} asks your SSH agent to sign; the key never leaves this device."
+    )
+}
+
+/// "you@laptop-07 · ed25519".
+pub fn admin_key_title(name: &str, kind: &str) -> String {
+    format!("{name} · {kind}")
+}
+
+pub fn admin_key_touch(fingerprint: &str) -> String {
+    format!("{fingerprint} · Touch the key when it blinks")
+}
+
+pub fn admin_no_usable_keys(count: usize) -> String {
+    if count == 1 {
+        format!(
+            "Your SSH agent has 1 key, but {PRODUCT_NAME} needs an ed25519 key or a security key."
+        )
+    } else {
+        format!(
+            "Your SSH agent has {count} keys, but {PRODUCT_NAME} needs an ed25519 key or a \
+             security key."
+        )
+    }
+}
+
+pub fn admin_unlocked_as(name: &str) -> String {
+    format!("Unlocked as {name}. Each change asks your key to sign.")
+}
+
+pub fn admin_hub_peers_detail(count: usize) -> String {
+    if count == 1 {
+        "Add, re-address or revoke · 1 peer".to_owned()
+    } else {
+        format!("Add, re-address or revoke · {count} peers")
+    }
+}
+
+// Admin: peers and bundles
+pub const ADMIN_ADD_PEER: &str = "Add Peer…";
+pub const ADMIN_ADD_PEER_TITLE: &str = "Add a Peer";
+pub const ADMIN_PEER_NAME_LABEL: &str = "Name";
+pub const ADMIN_PEER_NAME_HINT: &str = "Lowercase letters, digits and hyphens.";
+pub const ADMIN_PEER_KIND_LABEL: &str = "Kind";
+pub const ADMIN_PEER_KIND_PHONE_HINT: &str = "Phone: the sing-box app";
+pub const ADMIN_ADDRESS_LABEL: &str = "Address";
+pub const ADMIN_SUBNETS_LABEL: &str = "Subnets it routes (optional)";
+pub const ADMIN_SUBNETS_HINT: &str = "Such as 192.168.50.0/24, separated by commas.";
+pub const ADMIN_ADD_PEER_NOTE: &str = "Your key signs this change, and it is written to the audit \
+                                       log. Save the new peer's bundle next and send it to the \
+                                       device.";
+pub const ADMIN_ADD_BUTTON: &str = "Add";
+pub const ADMIN_NAME_INVALID: &str = "Use lowercase letters, digits and inner hyphens, at most 63.";
+pub const ADMIN_SAVE_BUNDLE: &str = "Save Bundle…";
+pub const ADMIN_MOVE: &str = "Move to Another Address…";
+pub const ADMIN_MOVE_BUTTON: &str = "Move";
+pub const ADMIN_MOVE_SAME_ADDRESS: &str = "The peer is at this address already.";
+pub const ADMIN_REVOKE: &str = "Revoke…";
+pub const ADMIN_SIGNS_NOTE: &str =
+    "Your key signs this change when you confirm, and it is written to the audit log.";
+pub const ADMIN_BUNDLES_INTRO: &str = "A node gets one .groupn bundle; a phone gets a sing-box \
+                                       profile for each profile and exit route. They hold the \
+                                       device's keys, so send them only to that device.";
+pub const ADMIN_BUNDLE_EXISTS: &str =
+    "A file with that name is there already. Pick another folder; bundles never replace a file.";
+pub const ADMIN_BUNDLE_FAILED: &str = "Couldn't save the bundle. Check the folder, then try again.";
+pub const ADMIN_CHOOSE_FOLDER: &str = "Save Here";
+pub const ADMIN_PEERS_EMPTY: &str = "No peers yet.";
+pub const DISMISS: &str = "Dismiss";
+
+pub fn admin_peer_kind_node_hint() -> String {
+    format!("Node: a computer running {PRODUCT_NAME}")
+}
+
+pub fn admin_subnet_invalid(subnet: &str) -> String {
+    format!("{subnet} isn't a network such as 192.168.50.0/24.")
+}
+
+pub fn admin_subnet_in_overlay(subnet: &str) -> String {
+    format!("{subnet} overlaps the VPN's own addresses.")
+}
+
+pub fn admin_subnet_twice(subnet: &str) -> String {
+    format!("{subnet} is listed twice.")
+}
+
+pub fn admin_added_save_bundle(name: &str) -> String {
+    format!("Added {name}. Save its bundle and send it to the device.")
+}
+
+pub fn admin_move_title(name: &str) -> String {
+    format!("Move {name}")
+}
+
+pub fn admin_move_intro(name: &str, address: &str) -> String {
+    format!("{name} is at {address} now. It needs a new bundle after the move.")
+}
+
+pub fn admin_moved(name: &str, address: &str) -> String {
+    format!("Moved {name} to {address}")
+}
+
+pub fn admin_revoke_title(name: &str) -> String {
+    format!("Revoke {name}?")
+}
+
+pub fn admin_revoke_body(name: &str) -> String {
+    format!("{name} loses access now. Its keys can't be restored; it would need a new bundle.")
+}
+
+pub fn admin_revoke_button(name: &str) -> String {
+    format!("Revoke {name}")
+}
+
+pub fn admin_revoked(name: &str) -> String {
+    format!("Revoked {name}")
+}
+
+pub fn admin_peer_options(name: &str) -> String {
+    format!("More Options for {name}")
+}
+
+/// "desk-01, Node, 10.66.0.22", what a screen reader reads for a peer's row.
+pub fn admin_peer_row_name(name: &str, kind: &str, detail: &str) -> String {
+    format!("{name}, {kind}, {detail}")
+}
+
+pub fn admin_bundle_saved(name: &str) -> String {
+    format!("Saved the bundle for {name}")
+}
+
+/// The save dialog's filter name for a node bundle.
+pub fn bundle_file_type_for(name: &str) -> String {
+    format!("{PRODUCT_NAME} bundle for {name}")
+}
+
+// Admin: the audit log
+pub const AUDIT_EMPTY: &str = "No admin changes yet.";
+pub const AUDIT_NOTE: &str = "Times use this device's time zone.";
+pub const AUDIT_TIME_UNKNOWN: &str = "Time unknown";
+pub const AUDIT_OUTCOME_DONE: &str = "done";
+pub const AUDIT_OUTCOME_REFUSED: &str = "refused";
+pub const AUDIT_UNLOCKED: &str = "Unlocked admin";
+pub const AUDIT_UNLOCK: &str = "Unlock";
+pub const AUDIT_CDN_CHANGED: &str = "Set up the CDN fallback";
+pub const AUDIT_CDN_REMOVED: &str = "Removed the CDN fallback";
+pub const AUDIT_CDN_REMOVE: &str = "Remove the CDN fallback";
+pub const AUDIT_REASON_KEY_NOT_ADMIN: &str = "key not on the admin list";
+pub const AUDIT_REASON_SIGNATURE: &str = "signature not valid";
+pub const AUDIT_REASON_EXPIRED: &str = "signed too late";
+pub const AUDIT_REASON_USED: &str = "request already used";
+pub const AUDIT_REASON_UNKNOWN_CHALLENGE: &str = "request unknown";
+pub const AUDIT_REASON_NAME_TAKEN: &str = "name taken";
+pub const AUDIT_REASON_ADDRESS_TAKEN: &str = "address taken";
+pub const AUDIT_REASON_PEER_NOT_FOUND: &str = "peer not found";
+pub const AUDIT_REASON_POOL_FULL: &str = "no free address";
+pub const AUDIT_REASON_INVALID: &str = "not valid";
+pub const AUDIT_REASON_SERVER_FAILURE: &str = "server failure";
+pub const AUDIT_REASON_OTHER: &str = "refused by the server";
+
+pub fn audit_today(time: &str) -> String {
+    format!("Today {time}")
+}
+
+pub fn audit_yesterday(time: &str) -> String {
+    format!("Yesterday {time}")
+}
+
+pub fn audit_signed_by(name: &str) -> String {
+    format!("signed by {name}")
+}
+
+pub fn audit_refused(action: &str) -> String {
+    format!("{action} refused")
+}
+
+pub fn audit_added(name: &str, address: &str) -> String {
+    format!("Added {name} at {address}")
+}
+
+pub fn audit_add(name: &str, address: &str) -> String {
+    format!("Add {name} at {address}")
+}
+
+pub fn audit_revoked(name: &str) -> String {
+    format!("Revoked {name}")
+}
+
+pub fn audit_revoke(name: &str) -> String {
+    format!("Revoke {name}")
+}
+
+pub fn audit_moved(name: &str, address: &str) -> String {
+    format!("Moved {name} to {address}")
+}
+
+pub fn audit_move(name: &str, address: &str) -> String {
+    format!("Move {name} to {address}")
+}
+
+pub fn audit_exported(name: &str) -> String {
+    format!("Exported the bundle for {name}")
+}
+
+pub fn audit_export(name: &str) -> String {
+    format!("Export the bundle for {name}")
+}
+
+pub fn audit_services_changed(name: &str) -> String {
+    format!("Changed the services of {name}")
+}
+
+pub fn audit_services_change(name: &str) -> String {
+    format!("Change the services of {name}")
+}
+
+pub fn audit_sni_changed(sni: &str) -> String {
+    format!("Changed the REALITY SNI to {sni}")
+}
+
+pub fn audit_sni_change(sni: &str) -> String {
+    format!("Change the REALITY SNI to {sni}")
+}

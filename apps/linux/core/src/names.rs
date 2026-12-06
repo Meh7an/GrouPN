@@ -61,8 +61,7 @@ pub fn describe(failure: &CallFailure) -> String {
     }
 }
 
-/// Words a typed refusal. The admin refusals come from a part of the contract this app does not
-/// call yet, so they read as a plain refusal.
+/// Words a typed refusal.
 pub fn describe_refusal(error: &Error) -> String {
     match error {
         Error::Agent(error) => describe_agent(error),
@@ -83,14 +82,14 @@ fn describe_server(error: &ApiError) -> String {
         ApiError::AdminOnly => strings::ERROR_ADMIN_ONLY.to_owned(),
         ApiError::NotAPeer => strings::ERROR_NOT_A_PEER.to_owned(),
         ApiError::Invalid { message } => strings::error_server_invalid(message),
-        ApiError::PeerNotFound { .. }
-        | ApiError::NameTaken { .. }
-        | ApiError::ChallengeUnknown
-        | ApiError::ChallengeUsed
-        | ApiError::ChallengeExpired
-        | ApiError::SignatureInvalid
-        | ApiError::KeyNotAdmin
-        | ApiError::Internal => strings::error_refused(),
+        ApiError::NameTaken { name } => strings::error_name_taken(name.as_str()),
+        ApiError::PeerNotFound { name } => strings::error_peer_not_found(name.as_str()),
+        ApiError::KeyNotAdmin => strings::ERROR_KEY_NOT_ADMIN.to_owned(),
+        ApiError::SignatureInvalid => strings::ERROR_SIGNATURE_INVALID.to_owned(),
+        ApiError::ChallengeUnknown | ApiError::ChallengeUsed | ApiError::ChallengeExpired => {
+            strings::ERROR_CHALLENGE_SPENT.to_owned()
+        }
+        ApiError::Internal => strings::error_refused(),
     }
 }
 

@@ -1,6 +1,7 @@
 //! The main window: an AdwNavigationView whose root page holds the header bar with the view
 //! switcher and the primary menu, and the pages (starting, unreachable, first run, the views).
-//! Import Bundle, a peer's page and this device's services are pushed over it with Back.
+//! Import Bundle, a peer's page, this device's services and Admin are pushed over it with Back;
+//! an admin area is pushed over Admin's hub.
 
 use std::cell::{Cell, RefCell};
 
@@ -13,6 +14,7 @@ use gtk::gio;
 use shared::PRODUCT_NAME;
 
 use crate::{
+    admin_view::AdminPage,
     first_run_view::FirstRunView,
     intent::Sink,
     peers_view::{PeerPage, PeersView},
@@ -31,6 +33,8 @@ const NARROW_MAX_WIDTH_SP: f64 = 550.0;
 const IMPORT_TAG: &str = "import";
 const PEER_TAG: &str = "peer";
 const LOCAL_TAG: &str = "local-services";
+const ADMIN_TAG: &str = "admin";
+const ADMIN_AREA_TAG: &str = "admin-area";
 
 pub struct Window {
     pub window: adw::ApplicationWindow,
@@ -45,7 +49,9 @@ pub struct Window {
     pub import_page: adw::NavigationPage,
     pub peer: PeerPage,
     pub local: LocalServicesPage,
+    pub admin: AdminPage,
     pub navigation: adw::NavigationView,
+    root_page: adw::NavigationPage,
     pub try_again: gtk::Button,
     pub breakpoint: adw::Breakpoint,
     header: adw::HeaderBar,
@@ -69,6 +75,7 @@ impl Window {
         let import = FirstRunView::new();
         let peer = PeerPage::new(sink, PEER_TAG);
         let local = LocalServicesPage::new(sink, LOCAL_TAG);
+        let admin = AdminPage::new(sink, ADMIN_TAG, ADMIN_AREA_TAG);
 
         let views = adw::ViewStack::new();
         for (view, child, title, icon) in [
@@ -212,7 +219,9 @@ impl Window {
             import_page,
             peer,
             local,
+            admin,
             navigation,
+            root_page,
             try_again,
             breakpoint,
             header,
@@ -244,13 +253,17 @@ impl Window {
         let page = shell.page();
         let on_views = matches!(
             page,
-            Page::Main | Page::ImportBundle | Page::PeerDetail | Page::LocalServices
+            Page::Main | Page::ImportBundle | Page::PeerDetail | Page::LocalServices | Page::Admin
         );
         self.pages.set_visible_child_name(match page {
             Page::Starting => "starting",
             Page::Unreachable => "unreachable",
             Page::FirstRun => "first-run",
-            Page::Main | Page::ImportBundle | Page::PeerDetail | Page::LocalServices => "main",
+            Page::Main
+            | Page::ImportBundle
+            | Page::PeerDetail
+            | Page::LocalServices
+            | Page::Admin => "main",
         });
 
         let wide_switcher = on_views && !self.narrow.get();
@@ -267,26 +280,7 @@ impl Window {
         self.switcher_bar.set_reveal(on_views && self.narrow.get());
         self.menu_button.set_visible(on_views);
 
-        let pushed = match page {
-            Page::ImportBundle => Some((IMPORT_TAG, &self.import_page)),
-            Page::PeerDetail => Some((PEER_TAG, &self.peer.page)),
-            Page::LocalServices => Some((LOCAL_TAG, &self.local.page)),
-            Page::Starting | Page::Unreachable | Page::FirstRun | Page::Main => None,
-        };
-        let shown = self.navigation.visible_page_tag();
-        match (pushed, shown.as_deref()) {
-            (Some((tag, _)), Some(visible)) if tag == visible => {}
-            (Some((_, secondary)), _) => {
-                if self.navigation.visible_page_tag().is_some() {
-                    self.navigation.pop();
-                }
-                self.navigation.push(secondary);
-            }
-            (None, Some(_)) => {
-                self.navigation.pop();
-            }
-            (None, None) => {}
-        }
+        self.follow_pages(shell);
         if shell.view() != self.shown_view() {
             self.views.set_visible_child_name(shell.view().key());
         }
@@ -297,6 +291,7 @@ impl Window {
         self.rules.render(&shell.rules);
         self.peer.render(&shell.lan);
         self.local.render(&shell.local);
+        self.admin.render(&shell.admin);
         self.first_run.render(&shell.first_run);
         self.import.render(&shell.first_run);
 
@@ -306,6 +301,40 @@ impl Window {
             self.quit_section
                 .append(Some(&quit_label), Some("app.quit"));
             *self.quit_label.borrow_mut() = quit_label;
+        }
+    }
+
+    /// Makes the navigation stack match the shell's page: one step pushes or pops with its
+    /// animation, anything else replaces the stack.
+    fn follow_pages(&self, shell: &Shell) {
+        let mut wanted = vec![self.root_page.clone()];
+        match shell.page() {
+            Page::ImportBundle => wanted.push(self.import_page.clone()),
+            Page::PeerDetail => wanted.push(self.peer.page.clone()),
+            Page::LocalServices => wanted.push(self.local.page.clone()),
+            Page::Admin => {
+                wanted.push(self.admin.page.clone());
+                if shell.admin.section().is_area() {
+                    wanted.push(self.admin.area.clone());
+                }
+            }
+            Page::Starting | Page::Unreachable | Page::FirstRun | Page::Main => {}
+        }
+        let stack = self.navigation.navigation_stack();
+        let current: Vec<adw::NavigationPage> = (0..stack.n_items())
+            .filter_map(|index| stack.item(index).and_downcast())
+            .collect();
+        if current == wanted {
+            return;
+        }
+        if wanted.len() == current.len() + 1 && wanted.starts_with(&current) {
+            if let Some(page) = wanted.last() {
+                self.navigation.push(page);
+            }
+        } else if current.len() == wanted.len() + 1 && current.starts_with(&wanted) {
+            self.navigation.pop();
+        } else {
+            self.navigation.replace(&wanted);
         }
     }
 }

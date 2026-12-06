@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 contract = { version = "0.1.0", path = "../../../contract" }
 shared = { version = "0.1.0", path = "../../../shared" }
+ssh-key = { version = "0.6.7", default-features = false, features = ["std", "ed25519"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync", "time", "rt", "macros"] }
 tonic = "0.14.9"

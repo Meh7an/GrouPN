@@ -15,15 +15,22 @@ use contract::{
     v1::{self, agent_client::AgentClient},
 };
 use shared::{
-    AddressLease, AgentStatus, DomainMatch, Exit, HostNumber, LocalService, Profile, RoutingRule,
-    RuleListKind, RuleLists,
-    api::{FreeAddresses, PeerList, ServiceList},
+    AddressLease, AdminAction, AgentStatus, DomainMatch, Exit, HostNumber, LocalService, Profile,
+    RoutingRule, RuleListKind, RuleLists,
+    api::{
+        AdminChallenge, AdminChallengeRequest, AuditLog, FreeAddresses, Nonce, PeerList,
+        ServiceList, SignedAdminAction, SshSignature,
+    },
 };
 use tokio::{sync::Notify, time};
 use tonic::{Code, Response, Status, transport::Channel};
 
 use crate::{
     CallFailure,
+    admin::{
+        AdminAnswer, AdminDone, AdminFailure, AdminRequest,
+        ssh::{self, SshAgentClient},
+    },
     rules::{ChangeAnswer, RuleChange},
 };
 
@@ -448,6 +455,111 @@ impl Gateway {
             v1::export_rules_response::Result::File(file) => Ok(file),
             v1::export_rules_response::Result::Error(error) => Err(error),
         }))
+    }
+
+    /// Reads every peer with its presence, for admin's lists.
+    ///
+    /// # Errors
+    /// The agent's or the server's refusal, or why it did not answer.
+    pub async fn list_peers(&self) -> Result<PeerList, CallFailure> {
+        let response = self
+            .unary(|mut agent| async move { agent.list_peers(v1::ListPeersRequest {}).await })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::list_peers_response::Result::Peers(peers) => Ok(peers),
+            v1::list_peers_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Asks the server for a challenge to sign for `action`. The server checks the action's
+    /// preconditions (a free name and address) here, before anything is signed.
+    ///
+    /// # Errors
+    /// The agent's or the server's refusal, or why it did not answer.
+    pub async fn create_admin_challenge(
+        &self,
+        action: AdminAction,
+    ) -> Result<AdminChallenge, CallFailure> {
+        let request = v1::CreateAdminChallengeRequest::from(AdminChallengeRequest { action });
+        let response = self
+            .unary(|mut agent| async move { agent.create_admin_challenge(request).await })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::create_admin_challenge_response::Result::Challenge(challenge) => Ok(challenge),
+            v1::create_admin_challenge_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Sends the signature over a challenge; the server then runs the challenge's action.
+    ///
+    /// # Errors
+    /// The server's refusal (a key off the list, a spent challenge, the action's own), or why
+    /// the agent did not answer.
+    pub async fn run_admin_action(
+        &self,
+        nonce: Nonce,
+        signature: SshSignature,
+    ) -> Result<AdminDone, CallFailure> {
+        use v1::admin_outcome::Outcome;
+
+        let request = v1::RunAdminActionRequest::from(SignedAdminAction { nonce, signature });
+        let response = self
+            .unary(|mut agent| async move { agent.run_admin_action(request).await })
+            .await?;
+        let outcome = answer(response.result.map(|result| match result {
+            v1::run_admin_action_response::Result::Outcome(outcome) => Ok(outcome),
+            v1::run_admin_action_response::Result::Error(error) => Err(error),
+        }))?;
+        match outcome.outcome {
+            Some(Outcome::PeerAdded(added)) => {
+                Ok(AdminDone::PeerAdded(added.peer.map(|peer| peer.name)))
+            }
+            Some(Outcome::BundleExported(bundle)) => {
+                let files = if bundle.files.is_empty() {
+                    bundle.file.into_iter().collect()
+                } else {
+                    bundle.files
+                };
+                Ok(AdminDone::BundleExported(files))
+            }
+            Some(_) => Ok(AdminDone::Done),
+            None => Err(CallFailure::Fault),
+        }
+    }
+
+    /// Reads the server's audit log, newest first; the server answers it only within 15
+    /// minutes of this device's Unlock.
+    ///
+    /// # Errors
+    /// The server's refusal (AdminOnly once the Unlock is older), or why the agent did not
+    /// answer.
+    pub async fn get_audit_log(&self, limit: u32) -> Result<AuditLog, CallFailure> {
+        let request = v1::GetAuditLogRequest { limit };
+        let response = self
+            .unary(|mut agent| async move { agent.get_audit_log(request).await })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::get_audit_log_response::Result::Log(log) => Ok(log),
+            v1::get_audit_log_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Runs an admin action: a challenge from the server, the SSH agent's signature over its
+    /// text, and the signed action sent back. Nothing is sent when the agent does not sign.
+    pub async fn admin(&self, ssh: &SshAgentClient, request: AdminRequest) -> AdminAnswer {
+        let challenge = self
+            .create_admin_challenge(request.action)
+            .await
+            .map_err(AdminFailure::Call)?;
+        let data = ssh::signed_data(&challenge.message).map_err(|_| AdminFailure::NotSigned)?;
+        let blob = ssh
+            .sign(&request.key, &data)
+            .await
+            .map_err(|_| AdminFailure::NotSigned)?;
+        let signature = ssh::armor(&request.key, &blob).map_err(|_| AdminFailure::NotSigned)?;
+        self.run_admin_action(challenge.nonce, signature)
+            .await
+            .map_err(AdminFailure::Call)
     }
 
     /// Hands every status of the agent's stream to `on_status` until the stream ends, and

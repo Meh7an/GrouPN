@@ -1,6 +1,7 @@
 //! The dialogs over the views (design/screens/ScreenRouting.dc.html, ScreenServices.dc.html,
-//! ScreenRules.dc.html): the exit route, Change My Address, Add or Edit a service, Add or Edit
-//! a rule, and the rules-file import preview. Each is an AdwDialog with
+//! ScreenRules.dc.html, ScreenAdmin.dc.html): the exit route, Change My Address, Add or Edit a
+//! service, Add or Edit a rule, the rules-file import preview, and admin's Add a Peer, Move and
+//! Revoke. Each but Revoke's confirmation is an AdwDialog with
 //! Cancel and the primary button in its header bar; the app keeps its model in the shell and
 //! draws it again after every change.
 
@@ -12,13 +13,14 @@ use std::{
 use adw::prelude::*;
 use groupn_linux_core::{
     address::AddressChange,
+    admin::{AddPeerForm, AdminPeerRow, MoveForm},
     local::{LocalServiceEditor, PROTOCOLS},
     names,
     rules::{LISTS, MATCHES, RuleEditor, RuleImportPreview},
     status::ExitPicker,
     strings,
 };
-use shared::{DomainMatch, Exit, Protocol, RuleListKind};
+use shared::{DeviceKind, DomainMatch, Exit, Protocol, RuleListKind};
 
 use crate::{
     intent::{self, DialogKind, Intent, Sink},
@@ -261,34 +263,386 @@ impl AddressDialog {
         self.change.set_sensitive(change.can_change());
         self.changing.set_visible(change.is_changing());
 
-        let suggestions = change.suggestions();
-        if self.shown.borrow().as_ref() == Some(&suggestions) {
-            return;
+        render_suggestions(
+            &self.suggestions,
+            &self.shown,
+            &self.entry,
+            &change.prefix(),
+            change.suggestions(),
+        );
+    }
+}
+
+/// Draws the free numbers under an address field as buttons that fill it in, once they change.
+fn render_suggestions(
+    container: &gtk::Box,
+    shown: &RefCell<Option<Vec<String>>>,
+    entry: &adw::EntryRow,
+    prefix: &str,
+    suggestions: Vec<String>,
+) {
+    if shown.borrow().as_ref() == Some(&suggestions) {
+        return;
+    }
+    lan_view::clear(container);
+    container.set_visible(!suggestions.is_empty());
+    if !suggestions.is_empty() {
+        container.append(&text(strings::FREE_ADDRESSES, &["dim-label", "caption"]));
+    }
+    for number in &suggestions {
+        let button = gtk::Button::builder()
+            .label(number)
+            .css_classes(["flat", "numeric"])
+            .build();
+        let address = format!("{prefix}{number}");
+        button.update_property(&[gtk::accessible::Property::Label(
+            &strings::use_free_address(&address),
+        )]);
+        let entry = entry.clone();
+        let number = number.clone();
+        button.connect_clicked(move |_| {
+            entry.set_text(&number);
+            entry.grab_focus();
+        });
+        container.append(&button);
+    }
+    *shown.borrow_mut() = Some(suggestions);
+}
+
+/// "10.66.0.", shown before an admin address field.
+fn overlay_prefix() -> String {
+    let [a, b, c] = shared::method::OVERLAY_PREFIX;
+    format!("{a}.{b}.{c}.")
+}
+
+/// Marks a field's row as wrong while it has an error.
+fn mark_error(row: &impl IsA<gtk::Widget>, error: bool) {
+    if error {
+        row.add_css_class("error");
+    } else {
+        row.remove_css_class("error");
+    }
+}
+
+/// An address field with the overlay's prefix before it.
+fn host_entry(title: &str, input: &str, sink: &Sink, typed: fn(String) -> Intent) -> adw::EntryRow {
+    let entry = adw::EntryRow::builder()
+        .title(title)
+        .text(input)
+        .input_purpose(gtk::InputPurpose::Digits)
+        .build();
+    entry.add_prefix(&text(&overlay_prefix(), &["monospace", "numeric"]));
+    let sink = sink.clone();
+    entry.connect_changed(move |entry| {
+        intent::send(&sink, typed(entry.text().to_string()));
+    });
+    entry
+}
+
+fn boxed_list(rows: &[&gtk::Widget]) -> gtk::ListBox {
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
+    for row in rows {
+        list.append(*row);
+    }
+    list
+}
+
+/// Admin's Add a Peer dialog: name, kind, address from the free ones, and a node's subnets.
+pub struct AddPeerDialog {
+    pub dialog: adw::Dialog,
+    name: adw::EntryRow,
+    kind: adw::ToggleGroup,
+    kind_hint: gtk::Label,
+    host: adw::EntryRow,
+    subnets: adw::EntryRow,
+    subnets_hint: gtk::Label,
+    name_error: gtk::Label,
+    host_error: gtk::Label,
+    subnets_error: gtk::Label,
+    error: gtk::Label,
+    suggestions: gtk::Box,
+    add: gtk::Button,
+    shown: RefCell<Option<Vec<String>>>,
+    updating: Rc<Cell<bool>>,
+}
+
+impl AddPeerDialog {
+    pub fn new(form: &AddPeerForm, sink: &Sink) -> Self {
+        let add = primary(strings::ADMIN_ADD_BUTTON);
+        add.connect_clicked(intent::on(sink, Intent::AdminAdd));
+        let updating = Rc::new(Cell::new(true));
+
+        let name = adw::EntryRow::builder()
+            .title(strings::ADMIN_PEER_NAME_LABEL)
+            .text(form.name())
+            .build();
+        let typed = sink.clone();
+        name.connect_changed(move |entry| {
+            intent::send(&typed, Intent::AdminPeerName(entry.text().to_string()));
+        });
+        name.connect_entry_activated(intent::on(sink, Intent::AdminAdd));
+
+        let kind = adw::ToggleGroup::builder()
+            .valign(gtk::Align::Center)
+            .build();
+        for choice in PEER_KINDS {
+            kind.add(
+                adw::Toggle::builder()
+                    .name(kind_key(choice))
+                    .label(groupn_linux_core::lan::text::kind_name(choice))
+                    .build(),
+            );
         }
-        lan_view::clear(&self.suggestions);
-        self.suggestions.set_visible(!suggestions.is_empty());
-        if !suggestions.is_empty() {
-            self.suggestions
-                .append(&text(strings::FREE_ADDRESSES, &["dim-label", "caption"]));
+        kind.set_active_name(Some(kind_key(form.kind())));
+        kind.update_property(&[gtk::accessible::Property::Label(
+            strings::ADMIN_PEER_KIND_LABEL,
+        )]);
+        let picked = sink.clone();
+        let guard = Rc::clone(&updating);
+        kind.connect_active_name_notify(move |group| {
+            if guard.get() {
+                return;
+            }
+            let choice = PEER_KINDS
+                .into_iter()
+                .find(|&choice| group.active_name().as_deref() == Some(kind_key(choice)));
+            if let Some(choice) = choice {
+                intent::send(&picked, Intent::AdminPeerKind(choice));
+            }
+        });
+        let kind_row = adw::ActionRow::builder()
+            .title(strings::ADMIN_PEER_KIND_LABEL)
+            .build();
+        kind_row.add_suffix(&kind);
+
+        let host = host_entry(
+            strings::ADMIN_ADDRESS_LABEL,
+            form.host.input(),
+            sink,
+            Intent::AdminPeerHost,
+        );
+        host.connect_entry_activated(intent::on(sink, Intent::AdminAdd));
+        let subnets = adw::EntryRow::builder()
+            .title(strings::ADMIN_SUBNETS_LABEL)
+            .text(form.subnets())
+            .build();
+        let typed = sink.clone();
+        subnets.connect_changed(move |entry| {
+            intent::send(&typed, Intent::AdminPeerSubnets(entry.text().to_string()));
+        });
+        subnets.connect_entry_activated(intent::on(sink, Intent::AdminAdd));
+
+        let fields = boxed_list(&[
+            name.upcast_ref(),
+            kind_row.upcast_ref(),
+            host.upcast_ref(),
+            subnets.upcast_ref(),
+        ]);
+        let name_error = text("", &["groupn-error", "caption"]);
+        let host_error = text("", &["groupn-error", "caption"]);
+        let subnets_error = text("", &["groupn-error", "caption"]);
+        let error = text("", &["groupn-error"]);
+        let kind_hint = text("", &["dim-label", "caption"]);
+        let subnets_hint = text(strings::ADMIN_SUBNETS_HINT, &["dim-label", "caption"]);
+        let suggestions = gtk::Box::builder().spacing(6).build();
+        let content = content();
+        content.append(&error);
+        content.append(&fields);
+        content.append(&text(
+            strings::ADMIN_PEER_NAME_HINT,
+            &["dim-label", "caption"],
+        ));
+        content.append(&name_error);
+        content.append(&kind_hint);
+        content.append(&host_error);
+        content.append(&suggestions);
+        content.append(&subnets_hint);
+        content.append(&subnets_error);
+        content.append(&text(
+            strings::ADMIN_ADD_PEER_NOTE,
+            &["dim-label", "caption"],
+        ));
+
+        let dialog = frame(
+            strings::ADMIN_ADD_PEER_TITLE,
+            &add,
+            &content,
+            DialogKind::AddPeer,
+            sink,
+        );
+        dialog.set_focus(Some(&name));
+        let view = Self {
+            dialog,
+            name,
+            kind,
+            kind_hint,
+            host,
+            subnets,
+            subnets_hint,
+            name_error,
+            host_error,
+            subnets_error,
+            error,
+            suggestions,
+            add,
+            shown: RefCell::new(None),
+            updating,
+        };
+        view.updating.set(false);
+        view.render(form);
+        view
+    }
+
+    pub fn render(&self, form: &AddPeerForm) {
+        let name_error = form.name_error();
+        let host_error = form.host.error();
+        let subnets_error = form.subnets_error();
+        show_error(&self.name_error, name_error.as_deref());
+        show_error(&self.host_error, host_error.as_deref());
+        show_error(&self.subnets_error, subnets_error.as_deref());
+        show_error(&self.error, form.error());
+        mark_error(&self.name, name_error.is_some());
+        mark_error(&self.host, host_error.is_some());
+        mark_error(&self.subnets, subnets_error.is_some());
+        // A filled-in suggestion or the lowest free number arrives from the model.
+        if self.host.text() != form.host.input() {
+            self.host.set_text(form.host.input());
         }
-        for number in &suggestions {
-            let button = gtk::Button::builder()
-                .label(number)
-                .css_classes(["flat", "numeric"])
-                .build();
-            let address = format!("{}{number}", change.prefix());
-            button.update_property(&[gtk::accessible::Property::Label(
-                &strings::use_free_address(&address),
-            )]);
-            let entry = self.entry.clone();
-            let number = number.clone();
-            button.connect_clicked(move |_| {
-                entry.set_text(&number);
-                entry.grab_focus();
-            });
-            self.suggestions.append(&button);
+        self.updating.set(true);
+        self.kind.set_active_name(Some(kind_key(form.kind())));
+        self.updating.set(false);
+        self.kind_hint.set_label(&if form.is_node() {
+            strings::admin_peer_kind_node_hint()
+        } else {
+            strings::ADMIN_PEER_KIND_PHONE_HINT.to_owned()
+        });
+        self.subnets.set_visible(form.is_node());
+        self.subnets_hint.set_visible(form.is_node());
+        self.add.set_sensitive(form.can_add());
+        for field in [
+            self.name.upcast_ref::<gtk::Widget>(),
+            self.kind.upcast_ref(),
+            self.host.upcast_ref(),
+            self.subnets.upcast_ref(),
+        ] {
+            field.set_sensitive(!form.is_busy());
         }
-        *self.shown.borrow_mut() = Some(suggestions);
+        render_suggestions(
+            &self.suggestions,
+            &self.shown,
+            &self.host,
+            &overlay_prefix(),
+            form.host.suggestions(),
+        );
+    }
+}
+
+/// Admin's Move dialog: the peer's address now and the number to move it to.
+pub struct MoveDialog {
+    pub dialog: adw::Dialog,
+    host: adw::EntryRow,
+    host_error: gtk::Label,
+    error: gtk::Label,
+    suggestions: gtk::Box,
+    move_button: gtk::Button,
+    shown: RefCell<Option<Vec<String>>>,
+}
+
+impl MoveDialog {
+    pub fn new(form: &MoveForm, sink: &Sink) -> Self {
+        let move_button = primary(strings::ADMIN_MOVE_BUTTON);
+        move_button.connect_clicked(intent::on(sink, Intent::AdminMove));
+        let host = host_entry(
+            strings::ADMIN_ADDRESS_LABEL,
+            form.host.input(),
+            sink,
+            Intent::AdminMoveHost,
+        );
+        host.connect_entry_activated(intent::on(sink, Intent::AdminMove));
+        let host_error = text("", &["groupn-error", "caption"]);
+        let error = text("", &["groupn-error"]);
+        let suggestions = gtk::Box::builder().spacing(6).build();
+        let content = content();
+        content.append(&text(&form.intro(), &[]));
+        content.append(&error);
+        content.append(&boxed_list(&[host.upcast_ref()]));
+        content.append(&host_error);
+        content.append(&suggestions);
+        content.append(&text(strings::ADMIN_SIGNS_NOTE, &["dim-label", "caption"]));
+        let dialog = frame(
+            &form.title(),
+            &move_button,
+            &content,
+            DialogKind::MovePeer,
+            sink,
+        );
+        dialog.set_focus(Some(&host));
+        let view = Self {
+            dialog,
+            host,
+            host_error,
+            error,
+            suggestions,
+            move_button,
+            shown: RefCell::new(None),
+        };
+        view.render(form);
+        view
+    }
+
+    pub fn render(&self, form: &MoveForm) {
+        let host_error = form.host.error();
+        show_error(&self.host_error, host_error.as_deref());
+        show_error(&self.error, form.error());
+        mark_error(&self.host, host_error.is_some());
+        self.host.set_sensitive(!form.is_busy());
+        self.move_button.set_sensitive(form.can_move());
+        render_suggestions(
+            &self.suggestions,
+            &self.shown,
+            &self.host,
+            &overlay_prefix(),
+            form.host.suggestions(),
+        );
+    }
+}
+
+/// The Revoke confirmation: Cancel is the default, so Return never revokes by accident.
+pub fn revoke_dialog(row: &AdminPeerRow, sink: &Sink) -> adw::AlertDialog {
+    const CANCEL: &str = "cancel";
+    const REVOKE: &str = "revoke";
+    let dialog = adw::AlertDialog::builder()
+        .heading(strings::admin_revoke_title(&row.name))
+        .body(format!(
+            "{}\n\n{}",
+            strings::admin_revoke_body(&row.name),
+            strings::ADMIN_SIGNS_NOTE
+        ))
+        .default_response(CANCEL)
+        .close_response(CANCEL)
+        .build();
+    dialog.add_response(CANCEL, strings::CANCEL);
+    dialog.add_response(REVOKE, &strings::admin_revoke_button(&row.name));
+    dialog.set_response_appearance(REVOKE, adw::ResponseAppearance::Destructive);
+    let answered = sink.clone();
+    dialog.connect_response(None, move |_, response| {
+        if response == REVOKE {
+            intent::send(&answered, Intent::AdminRevoke);
+        }
+    });
+    dialog.connect_closed(intent::on(sink, Intent::DialogClosed(DialogKind::Revoke)));
+    dialog
+}
+
+const PEER_KINDS: [DeviceKind; 2] = [DeviceKind::Node, DeviceKind::App];
+
+fn kind_key(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Node => "node",
+        DeviceKind::App => "phone",
     }
 }
 

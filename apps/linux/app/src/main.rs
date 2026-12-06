@@ -3,8 +3,11 @@
 //! `groupn-linux-core`.
 //!
 //! `--agent-socket PATH|fake`, then `GROUPN_AGENT_SOCKET`, name the agent's socket; the default
-//! is the agent service's, `/run/groupn/agent.sock`.
+//! is the agent service's, `/run/groupn/agent.sock`. Admin signs through the SSH agent at
+//! `--ssh-agent-socket PATH`, else at `SSH_AUTH_SOCK`.
 
+#[cfg(target_os = "linux")]
+mod admin_view;
 #[cfg(target_os = "linux")]
 mod app;
 #[cfg(target_os = "linux")]

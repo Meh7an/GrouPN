@@ -2,8 +2,10 @@
 //! through the app's event channel, so no view holds the app; the app handles each one with
 //! the shell's models.
 
-use groupn_linux_core::{lan::ServiceRow, rules::RuleFilter, shell::Read, status::Switch};
-use shared::{DomainMatch, Exit, Protocol, RoutingRule, RuleListKind};
+use groupn_linux_core::{
+    admin::Section, lan::ServiceRow, rules::RuleFilter, shell::Read, status::Switch,
+};
+use shared::{DeviceKind, DomainMatch, Exit, Protocol, RoutingRule, RuleListKind};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::Event;
@@ -19,6 +21,9 @@ pub enum DialogKind {
     Service,
     Rule,
     RuleImport,
+    AddPeer,
+    MovePeer,
+    Revoke,
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +70,29 @@ pub enum Intent {
     RemoveRule(RoutingRule),
     /// The import preview's Import N Rules.
     ConfirmImport,
+    /// A hub row opens an admin area.
+    AdminSection(Section),
+    AdminSelectKey(usize),
+    AdminUnlock,
+    AdminLock,
+    /// Opens the Add a Peer dialog.
+    AdminAddPeer,
+    AdminPeerName(String),
+    AdminPeerKind(DeviceKind),
+    AdminPeerHost(String),
+    AdminPeerSubnets(String),
+    AdminAdd,
+    /// Opens the Move dialog for a peer.
+    AdminMovePeer(String),
+    AdminMoveHost(String),
+    AdminMove,
+    /// Asks to confirm revoking a peer.
+    AdminAskRevoke(String),
+    AdminRevoke,
+    AdminSaveBundle(String),
+    /// Saves the bundle of the peer just added.
+    AdminSaveAdded,
+    AdminDismissAdded,
     DialogClosed(DialogKind),
 }
 

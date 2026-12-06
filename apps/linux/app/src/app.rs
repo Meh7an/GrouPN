@@ -20,6 +20,11 @@ use std::{
 use adw::prelude::*;
 use groupn_linux_core::{
     CallFailure,
+    admin::{
+        self, AddPeerForm, AdminAnswer, AdminFailure, AdminModel, AdminRead, AdminRequest,
+        BundleFiles, BundleSave, Section, SshAgentError,
+        ssh::{self, SshAgentClient},
+    },
     agent::{self, Gateway, StatusEvent},
     lan::{self, LanModel, ServiceAction, ServiceFilter},
     local::LocalServiceEditor,
@@ -30,14 +35,17 @@ use groupn_linux_core::{
 };
 use gtk::{gio, glib};
 use ksni::TrayMethods;
-use shared::{LocalService, PRODUCT_NAME, RoutingRule};
+use shared::{AdminAction, LocalService, PRODUCT_NAME, RoutingRule};
 use tokio::{
     runtime::Handle,
     sync::{Notify, mpsc, watch},
 };
 
 use crate::{
-    dialogs::{AddressDialog, ExitDialog, RuleDialog, RuleImportDialog, ServiceDialog},
+    dialogs::{
+        self, AddPeerDialog, AddressDialog, ExitDialog, MoveDialog, RuleDialog, RuleImportDialog,
+        ServiceDialog,
+    },
     first_run_view::FirstRunView,
     intent::{DialogKind, Intent},
     status_view::profile_from_key,
@@ -87,6 +95,8 @@ pub fn run() -> glib::ExitCode {
     let arguments: Vec<String> = std::env::args().collect();
     let variable = std::env::var(agent::SOCKET_VARIABLE).ok();
     let socket = agent::resolve_socket(&arguments, variable.as_deref(), &std::env::temp_dir());
+    let ssh_variable = std::env::var(ssh::SOCKET_VARIABLE).ok();
+    let ssh = SshAgentClient::new(ssh::resolve_socket(&arguments, ssh_variable.as_deref()));
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(RUNTIME_THREADS)
         .enable_all()
@@ -104,7 +114,12 @@ pub fn run() -> glib::ExitCode {
     let handle = runtime.handle().clone();
     let on_startup = Rc::clone(&started);
     application.connect_startup(move |application| {
-        let app = App::start(application, handle.clone(), Gateway::new(socket.clone()));
+        let app = App::start(
+            application,
+            handle.clone(),
+            Gateway::new(socket.clone()),
+            ssh.clone(),
+        );
         let _ = on_startup.set(app);
     });
     let on_activate = Rc::clone(&started);
@@ -134,6 +149,9 @@ struct Dialogs {
     service: Option<ServiceDialog>,
     rule: Option<RuleDialog>,
     rule_import: Option<RuleImportDialog>,
+    add_peer: Option<AddPeerDialog>,
+    move_peer: Option<MoveDialog>,
+    revoke: Option<adw::AlertDialog>,
 }
 
 /// The running app. No `Debug`: ksni's `Handle` has none.
@@ -141,6 +159,7 @@ pub struct App {
     application: adw::Application,
     runtime: Handle,
     gateway: Gateway,
+    ssh: SshAgentClient,
     retry: Arc<Notify>,
     events: mpsc::UnboundedSender<Event>,
     shell: RefCell<Shell>,
@@ -155,15 +174,21 @@ pub struct App {
     hold: RefCell<Option<gio::ApplicationHoldGuard>>,
     rendering: Cell<bool>,
     announced: RefCell<Option<String>>,
-    rules_announced: RefCell<Option<String>>,
+    message_announced: RefCell<Option<String>>,
 }
 
 impl App {
-    fn start(application: &adw::Application, runtime: Handle, gateway: Gateway) -> Rc<Self> {
+    fn start(
+        application: &adw::Application,
+        runtime: Handle,
+        gateway: Gateway,
+        ssh: SshAgentClient,
+    ) -> Rc<Self> {
         let (events, receiver) = mpsc::unbounded_channel();
         let shell = Shell::new(
             StatusModel::new(Box::new(LocalTime)),
             LanModel::new(Box::new(LocalTime)),
+            AdminModel::new(Box::new(LocalTime)),
         );
         let marks = tray::draw_marks();
         let view = shell.status.tray();
@@ -174,6 +199,7 @@ impl App {
             application: application.clone(),
             runtime,
             gateway,
+            ssh,
             retry: Arc::new(Notify::new()),
             events,
             shell: RefCell::new(shell),
@@ -188,7 +214,7 @@ impl App {
             hold: RefCell::new(None),
             rendering: Cell::new(false),
             announced: RefCell::new(None),
-            rules_announced: RefCell::new(None),
+            message_announced: RefCell::new(None),
         });
         app.wire();
         app.add_actions();
@@ -259,11 +285,12 @@ impl App {
         self.set_enabled("import-bundle", shell.can_show_import());
         self.set_enabled("copy-address", shell.status.address().is_some());
         self.set_enabled("refresh", shell.refresh().is_some());
+        self.set_enabled("admin", shell.can_show_admin());
         for action in ["import-rules", "export-rules"] {
             self.set_enabled(action, shell.rules.can_edit());
         }
         let announcement = announcement(&shell);
-        let rules_message = rules_announcement(&shell);
+        let message = message_announcement(&shell);
         let view = shell.status.tray();
         drop(shell);
         self.rendering.set(false);
@@ -280,16 +307,16 @@ impl App {
             *announced = announcement;
         }
         drop(announced);
-        let mut rules_announced = self.rules_announced.borrow_mut();
-        if *rules_announced != rules_message {
-            if let Some(text) = &rules_message {
+        let mut message_announced = self.message_announced.borrow_mut();
+        if *message_announced != message {
+            if let Some(text) = &message {
                 self.window
                     .window
                     .announce(text, gtk::AccessibleAnnouncementPriority::Medium);
             }
-            *rules_announced = rules_message;
+            *message_announced = message;
         }
-        drop(rules_announced);
+        drop(message_announced);
 
         let icons = self.marks.get(&view.mark).cloned().unwrap_or_default();
         self.tray_updates.send_if_modified(|shown| {
@@ -300,6 +327,10 @@ impl App {
             true
         });
         self.sync_lan_timer();
+        let reads = self.shell.borrow_mut().admin.take_reads();
+        for read in reads {
+            self.read(Read::Admin(read));
+        }
     }
 
     /// Draws each open dialog from its model, and closes one whose model is gone (the agent
@@ -345,6 +376,27 @@ impl App {
                     dialog.dialog.close();
                 }
             }
+        }
+        if let Some(dialog) = &dialogs.add_peer {
+            match &shell.admin.add_form {
+                Some(form) => dialog.render(form),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
+        if let Some(dialog) = &dialogs.move_peer {
+            match &shell.admin.move_form {
+                Some(form) => dialog.render(form),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
+        if let Some(dialog) = &dialogs.revoke
+            && shell.admin.revoking().is_none()
+        {
+            dialog.close();
         }
     }
 
@@ -472,7 +524,118 @@ impl App {
                     app.render();
                 });
             }
+            Read::Admin(read) => self.read_admin(read),
         }
+    }
+
+    /// Reads a list the Admin page shows: the SSH agent's keys, or the server's peers, free
+    /// addresses or audit log.
+    fn read_admin(self: &Rc<Self>, read: AdminRead) {
+        let gateway = self.gateway.clone();
+        match read {
+            AdminRead::Keys => {
+                if !self.shell.borrow_mut().admin.begin_load_keys() {
+                    return;
+                }
+                self.render();
+                let ssh = self.ssh.clone();
+                self.call(async move { Ok(ssh.list_keys().await) }, |app, answer| {
+                    let keys = answer.unwrap_or(Err(SshAgentError::Broken));
+                    app.shell.borrow_mut().admin.finish_load_keys(keys);
+                    app.render();
+                });
+            }
+            AdminRead::Peers => {
+                if !self.shell.borrow_mut().admin.begin_load_peers() {
+                    return;
+                }
+                self.call(async move { gateway.list_peers().await }, |app, answer| {
+                    app.shell.borrow_mut().admin.finish_load_peers(answer);
+                    app.render();
+                });
+            }
+            AdminRead::Free => {
+                self.call(
+                    async move { gateway.list_free_addresses().await },
+                    |app, answer| {
+                        app.shell.borrow_mut().admin.finish_free(answer);
+                        app.render();
+                    },
+                );
+            }
+            AdminRead::Audit => {
+                let started = self.shell.borrow_mut().admin.begin_load_audit();
+                self.render();
+                if !started {
+                    return;
+                }
+                self.call(
+                    async move { gateway.get_audit_log(admin::AUDIT_LIMIT).await },
+                    |app, answer| {
+                        app.shell.borrow_mut().admin.finish_load_audit(answer);
+                        app.render();
+                    },
+                );
+            }
+        }
+    }
+
+    /// Has the SSH agent sign `request` and sends it. `done` takes the answer on the main loop
+    /// and returns an exported bundle to save, if there is one.
+    fn run_admin(
+        self: &Rc<Self>,
+        request: Option<AdminRequest>,
+        done: impl FnOnce(&mut AdminModel, AdminRequest, &AdminAnswer) -> Option<BundleFiles> + 'static,
+    ) {
+        self.render();
+        let Some(request) = request else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        let ssh = self.ssh.clone();
+        let sent = request.clone();
+        self.call(
+            async move { Ok(gateway.admin(&ssh, sent).await) },
+            move |app, answer| {
+                let answer = answer.unwrap_or_else(|failure| Err(AdminFailure::Call(failure)));
+                let bundle = done(&mut app.shell.borrow_mut().admin, request, &answer);
+                app.render();
+                if let Some(bundle) = bundle {
+                    app.save_bundle(bundle);
+                }
+            },
+        );
+    }
+
+    /// The name a revoke or an export is about.
+    fn peer_of(request: &AdminRequest) -> String {
+        match &request.action {
+            AdminAction::RevokePeer { name } | AdminAction::ExportBundle { name } => {
+                name.to_string()
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Saves an exported bundle: a node's one file where the user picks, a phone's profiles
+    /// into a folder, never over a file already there.
+    fn save_bundle(self: &Rc<Self>, bundle: BundleFiles) {
+        let window = self.window.window.clone();
+        let app = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let saved = if bundle.is_single() {
+                save_one_file(&window, &bundle).await
+            } else {
+                save_into_folder(&window, &bundle).await
+            };
+            if let Some(app) = app.upgrade() {
+                app.shell
+                    .borrow_mut()
+                    .admin
+                    .finish_save_bundle(&bundle.peer, saved);
+                app.render();
+            }
+        });
     }
 
     /// Reads the LAN now and every 30 s while a LAN page shows and the LAN can be read.
@@ -636,7 +799,135 @@ impl App {
                 self.change_rules(change);
             }
             Intent::DialogClosed(kind) => self.dialog_closed(kind),
+            other => self.act_admin(other),
         }
+    }
+
+    fn act_admin(self: &Rc<Self>, intent: Intent) {
+        match intent {
+            Intent::AdminSection(section) => {
+                self.shell.borrow_mut().admin.open_section(section);
+                self.render();
+            }
+            Intent::AdminSelectKey(index) => {
+                self.shell.borrow_mut().admin.select_key(index);
+                self.render();
+            }
+            Intent::AdminUnlock => {
+                let request = self.shell.borrow_mut().admin.begin_unlock();
+                self.run_admin(request, |admin, request, answer| {
+                    admin.finish_unlock(request.key, answer);
+                    None
+                });
+            }
+            Intent::AdminLock => {
+                self.shell.borrow_mut().admin.lock();
+                self.render();
+            }
+            Intent::AdminAddPeer => self.show_add_peer_dialog(),
+            Intent::AdminPeerName(name) => self.edit_add_form(|form| form.set_name(&name)),
+            Intent::AdminPeerKind(kind) => self.edit_add_form(|form| form.set_kind(kind)),
+            Intent::AdminPeerHost(host) => self.edit_add_form(|form| form.host.set_input(&host)),
+            Intent::AdminPeerSubnets(subnets) => {
+                self.edit_add_form(|form| form.set_subnets(&subnets));
+            }
+            Intent::AdminAdd => {
+                let request = self.shell.borrow_mut().admin.begin_add();
+                self.run_admin(request, |admin, _, answer| {
+                    admin.finish_add(answer);
+                    None
+                });
+            }
+            Intent::AdminMovePeer(name) => self.show_move_dialog(&name),
+            Intent::AdminMoveHost(host) => {
+                if let Some(form) = &mut self.shell.borrow_mut().admin.move_form {
+                    form.host.set_input(&host);
+                }
+                self.render();
+            }
+            Intent::AdminMove => {
+                let request = self.shell.borrow_mut().admin.begin_move();
+                self.run_admin(request, |admin, _, answer| {
+                    admin.finish_move(answer);
+                    None
+                });
+            }
+            Intent::AdminAskRevoke(name) => self.show_revoke_dialog(&name),
+            Intent::AdminRevoke => {
+                let request = self.shell.borrow_mut().admin.begin_revoke();
+                self.run_admin(request, |admin, request, answer| {
+                    admin.finish_revoke(&Self::peer_of(&request), answer);
+                    None
+                });
+            }
+            Intent::AdminSaveBundle(name) => self.export_bundle(&name),
+            Intent::AdminSaveAdded => {
+                let added = self.shell.borrow().admin.added().map(str::to_owned);
+                if let Some(name) = added {
+                    self.export_bundle(&name);
+                }
+            }
+            Intent::AdminDismissAdded => {
+                self.shell.borrow_mut().admin.dismiss_added();
+                self.render();
+            }
+            _ => {}
+        }
+    }
+
+    fn export_bundle(self: &Rc<Self>, name: &str) {
+        let request = self.shell.borrow_mut().admin.begin_export(name);
+        self.run_admin(request, |admin, request, answer| {
+            admin.finish_export(&Self::peer_of(&request), answer)
+        });
+    }
+
+    fn show_add_peer_dialog(self: &Rc<Self>) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            shell.admin.open_add();
+            let Some(form) = &shell.admin.add_form else {
+                return;
+            };
+            AddPeerDialog::new(form, &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().add_peer = Some(dialog);
+        self.render();
+    }
+
+    fn edit_add_form(self: &Rc<Self>, change: impl FnOnce(&mut AddPeerForm)) {
+        if let Some(form) = &mut self.shell.borrow_mut().admin.add_form {
+            change(form);
+        }
+        self.render();
+    }
+
+    fn show_move_dialog(self: &Rc<Self>, name: &str) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            shell.admin.open_move(name);
+            let Some(form) = &shell.admin.move_form else {
+                return;
+            };
+            MoveDialog::new(form, &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().move_peer = Some(dialog);
+        self.render();
+    }
+
+    fn show_revoke_dialog(self: &Rc<Self>, name: &str) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            shell.admin.ask_revoke(name);
+            let Some(row) = shell.admin.revoking() else {
+                return;
+            };
+            dialogs::revoke_dialog(row, &self.events)
+        };
+        dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().revoke = Some(dialog);
     }
 
     fn show_exit_dialog(self: &Rc<Self>) {
@@ -784,6 +1075,18 @@ impl App {
             DialogKind::RuleImport => {
                 dialogs.rule_import = None;
                 shell.rules.close_preview();
+            }
+            DialogKind::AddPeer => {
+                dialogs.add_peer = None;
+                shell.admin.add_form = None;
+            }
+            DialogKind::MovePeer => {
+                dialogs.move_peer = None;
+                shell.admin.move_form = None;
+            }
+            DialogKind::Revoke => {
+                dialogs.revoke = None;
+                shell.admin.close_revoke();
             }
         }
         drop(shell);
@@ -1250,6 +1553,10 @@ impl App {
                 app.read(read);
             }
         });
+        self.add_action("admin", &[], |app| {
+            app.shell.borrow_mut().show_admin();
+            app.render();
+        });
         self.add_action("import-rules", &[], Self::choose_rules_file);
         self.add_action("export-rules", &[], Self::export_rules);
         self.add_action("quit", &["<Control>q"], |app| app.quit());
@@ -1277,7 +1584,7 @@ impl App {
             );
         }
         // Each arrives with its own milestone: shown in the menu, never enabled yet.
-        for name in ["diagnostics", "admin", "preferences", "shortcuts"] {
+        for name in ["diagnostics", "preferences", "shortcuts"] {
             let action = gio::SimpleAction::new(name, None);
             action.set_enabled(false);
             self.application.add_action(&action);
@@ -1336,15 +1643,104 @@ fn announcement(shell: &Shell) -> Option<String> {
             .or(shell.first_run.import_error())
             .map(str::to_owned),
         Page::Unreachable => Some(strings::unreachable_title()),
-        Page::Starting | Page::PeerDetail | Page::LocalServices => None,
+        Page::Starting | Page::PeerDetail | Page::LocalServices | Page::Admin => None,
     }
 }
 
-/// What a screen reader hears on the Rules view when a change, an import or an export ends: the
-/// notice or the error.
-fn rules_announcement(shell: &Shell) -> Option<String> {
+/// What a screen reader hears when a change ends: on the Rules view the notice or the error of
+/// a change, an import or an export; on Admin why it locked or refused, or what a change did.
+fn message_announcement(shell: &Shell) -> Option<String> {
     let rules = &shell.rules;
-    (shell.page() == Page::Main && shell.view() == View::Rules)
-        .then(|| rules.notice().or(rules.error()).map(str::to_owned))
-        .flatten()
+    let admin = &shell.admin;
+    let message = match shell.page() {
+        Page::Main if shell.view() == View::Rules => rules.notice().or(rules.error()),
+        Page::Admin => match admin.section() {
+            Section::Unlock => admin.unlock_error(),
+            Section::Hub | Section::Peers | Section::Bundles => {
+                admin.peers_error().or(admin.notice())
+            }
+            Section::AuditLog => admin.audit_error(),
+            Section::Unavailable => Some(admin.unavailable_body()),
+        },
+        _ => None,
+    };
+    message.map(str::to_owned)
+}
+
+/// Saves a node's bundle where the user picks; the dialog asks before replacing a file.
+async fn save_one_file(window: &adw::ApplicationWindow, bundle: &BundleFiles) -> BundleSave {
+    let Some(file) = bundle.files.first() else {
+        return BundleSave::Failed;
+    };
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some(&strings::bundle_file_type_for(&bundle.peer)));
+    filter.add_suffix("groupn");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let dialog = gtk::FileDialog::builder()
+        .title(strings::ADMIN_SAVE_BUNDLE.trim_end_matches('…'))
+        .modal(true)
+        .initial_name(&file.name)
+        .filters(&filters)
+        .default_filter(&filter)
+        .build();
+    match dialog.save_future(Some(window)).await {
+        Ok(target) => {
+            let written = target
+                .replace_contents_future(
+                    file.content.clone(),
+                    None,
+                    false,
+                    gio::FileCreateFlags::REPLACE_DESTINATION,
+                )
+                .await;
+            if written.is_ok() {
+                BundleSave::Saved
+            } else {
+                BundleSave::Failed
+            }
+        }
+        Err(error) if error.matches(gtk::DialogError::Dismissed) => BundleSave::Cancelled,
+        Err(_) => BundleSave::Failed,
+    }
+}
+
+/// Saves a phone's profiles into a folder the user picks; a name already there stops the save
+/// before anything is written.
+async fn save_into_folder(window: &adw::ApplicationWindow, bundle: &BundleFiles) -> BundleSave {
+    let dialog = gtk::FileDialog::builder()
+        .title(strings::ADMIN_SAVE_BUNDLE.trim_end_matches('…'))
+        .accept_label(strings::ADMIN_CHOOSE_FOLDER)
+        .modal(true)
+        .build();
+    let folder = match dialog.select_folder_future(Some(window)).await {
+        Ok(folder) => folder,
+        Err(error) if error.matches(gtk::DialogError::Dismissed) => return BundleSave::Cancelled,
+        Err(_) => return BundleSave::Failed,
+    };
+    let targets: Vec<gio::File> = bundle
+        .files
+        .iter()
+        .map(|file| folder.child(&file.name))
+        .collect();
+    if targets
+        .iter()
+        .any(|target| target.query_exists(gio::Cancellable::NONE))
+    {
+        return BundleSave::Exists;
+    }
+    for (target, file) in targets.iter().zip(&bundle.files) {
+        let written = target
+            .replace_contents_future(
+                file.content.clone(),
+                None,
+                false,
+                gio::FileCreateFlags::NONE,
+            )
+            .await;
+        if written.is_err() {
+            return BundleSave::Failed;
+        }
+    }
+    BundleSave::Saved
 }

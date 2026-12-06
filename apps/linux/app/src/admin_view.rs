@@ -1,0 +1,480 @@
+//! The Admin page (design/screens/ScreenAdmin.dc.html), pushed from the primary menu: the
+//! unavailable and unlock states and the hub on one page, and the area opened from the hub
+//! (Peers, Bundles, Audit Log) pushed over it, so Back leads from an area to the hub.
+
+use std::cell::RefCell;
+
+use adw::prelude::*;
+use groupn_linux_core::{
+    admin::{AdminModel, AdminPeerRow, AdminRead, AuditRow, KeyRow, Section},
+    shell::Read,
+    strings,
+};
+
+use crate::{
+    intent::{self, Intent, Sink},
+    lan_view::{self, MenuItem},
+    peers_view::{column, scrolled},
+};
+
+/// What the key list was last drawn from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KeysShown {
+    keys: Vec<KeyRow>,
+    selected: Option<usize>,
+    unlocking: bool,
+}
+
+/// What the peers list was last drawn from, so a render that changes nothing keeps focus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PeersShown {
+    bundles: bool,
+    rows: Vec<AdminPeerRow>,
+    can_change: bool,
+}
+
+pub struct AdminPage {
+    pub page: adw::NavigationPage,
+    pub area: adw::NavigationPage,
+    sections: gtk::Stack,
+    unavailable: adw::StatusPage,
+    unlock_error: gtk::Label,
+    keys: adw::PreferencesGroup,
+    no_keys: gtk::Label,
+    look_again: gtk::Button,
+    signing_hint: gtk::Label,
+    unlock: gtk::Button,
+    unlocked_as: gtk::Label,
+    peers_row: adw::ActionRow,
+    hub_error: gtk::Label,
+    areas: gtk::Stack,
+    bundles_intro: gtk::Label,
+    peers_error: gtk::Label,
+    notice: gtk::Label,
+    added: gtk::Box,
+    added_text: gtk::Label,
+    add: gtk::Button,
+    peers: adw::PreferencesGroup,
+    peers_empty: gtk::Label,
+    signs_note: gtk::Label,
+    audit_error: gtk::Label,
+    audit: adw::PreferencesGroup,
+    audit_empty: gtk::Label,
+    sink: Sink,
+    shown_keys: RefCell<Option<KeysShown>>,
+    key_rows: RefCell<Vec<gtk::Widget>>,
+    shown_peers: RefCell<Option<PeersShown>>,
+    peer_rows: RefCell<Vec<gtk::Widget>>,
+    shown_audit: RefCell<Option<Vec<AuditRow>>>,
+    audit_rows: RefCell<Vec<gtk::Widget>>,
+}
+
+impl AdminPage {
+    pub fn new(sink: &Sink, tag: &str, area_tag: &str) -> Self {
+        let unavailable = adw::StatusPage::builder()
+            .icon_name("network-offline-symbolic")
+            .title(strings::ADMIN_UNAVAILABLE_TITLE)
+            .vexpand(true)
+            .build();
+
+        let unlock_error = label("", &["groupn-error"]);
+        let keys = adw::PreferencesGroup::builder()
+            .title(strings::ADMIN_KEY_LABEL)
+            .build();
+        let no_keys = label("", &["dim-label"]);
+        let look_again = gtk::Button::builder()
+            .label(strings::ADMIN_LOOK_AGAIN)
+            .halign(gtk::Align::Start)
+            .build();
+        look_again.connect_clicked(intent::on(sink, Intent::Read(Read::Admin(AdminRead::Keys))));
+        let signing_hint = label("", &["dim-label"]);
+        let unlock = lan_view::pill(strings::ADMIN_UNLOCK_BUTTON);
+        unlock.connect_clicked(intent::on(sink, Intent::AdminUnlock));
+        let unlock_page = column();
+        unlock_page.append(&label(&strings::admin_unlock_intro(), &[]));
+        unlock_page.append(&unlock_error);
+        unlock_page.append(&keys);
+        unlock_page.append(&no_keys);
+        unlock_page.append(&look_again);
+        unlock_page.append(&unlock);
+        unlock_page.append(&signing_hint);
+
+        let unlocked_as = label("", &[]);
+        unlocked_as.set_hexpand(true);
+        let lock = gtk::Button::builder()
+            .label(strings::ADMIN_LOCK)
+            .valign(gtk::Align::Center)
+            .build();
+        lock.connect_clicked(intent::on(sink, Intent::AdminLock));
+        let unlocked = gtk::Box::builder().spacing(12).build();
+        unlocked.append(&unlocked_as);
+        unlocked.append(&lock);
+        let hub_error = label("", &["groupn-error"]);
+        let peers_row = hub_row(strings::ADMIN_HUB_PEERS, "", Section::Peers, sink);
+        let areas_group = adw::PreferencesGroup::new();
+        areas_group.add(&peers_row);
+        areas_group.add(&hub_row(
+            strings::ADMIN_HUB_BUNDLES,
+            strings::ADMIN_HUB_BUNDLES_DETAIL,
+            Section::Bundles,
+            sink,
+        ));
+        areas_group.add(&hub_row(
+            strings::ADMIN_HUB_AUDIT,
+            strings::ADMIN_HUB_AUDIT_DETAIL,
+            Section::AuditLog,
+            sink,
+        ));
+        let hub_page = column();
+        hub_page.append(&unlocked);
+        hub_page.append(&hub_error);
+        hub_page.append(&areas_group);
+
+        let sections = gtk::Stack::new();
+        sections.add_named(&unavailable, Some("unavailable"));
+        sections.add_named(&scrolled(&unlock_page), Some("unlock"));
+        sections.add_named(&scrolled(&hub_page), Some("hub"));
+        let page = navigation_page(&sections, strings::ADMIN_UNLOCK_TITLE, tag);
+
+        let bundles_intro = label(strings::ADMIN_BUNDLES_INTRO, &[]);
+        let peers_error = label("", &["groupn-error"]);
+        let notice = label("", &["dim-label"]);
+        let added_text = label("", &[]);
+        added_text.set_hexpand(true);
+        let save_added = gtk::Button::builder()
+            .label(strings::ADMIN_SAVE_BUNDLE)
+            .valign(gtk::Align::Center)
+            .css_classes(["suggested-action"])
+            .build();
+        let dismiss = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text(strings::DISMISS)
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        dismiss.update_property(&[gtk::accessible::Property::Label(strings::DISMISS)]);
+        dismiss.connect_clicked(intent::on(sink, Intent::AdminDismissAdded));
+        let added = gtk::Box::builder().spacing(8).css_classes(["card"]).build();
+        added_text.set_margin_start(12);
+        added_text.set_margin_top(8);
+        added_text.set_margin_bottom(8);
+        added.append(&added_text);
+        added.append(&save_added);
+        added.append(&dismiss);
+        save_added.connect_clicked(intent::on(sink, Intent::AdminSaveAdded));
+        let add = gtk::Button::builder()
+            .label(strings::ADMIN_ADD_PEER)
+            .halign(gtk::Align::Start)
+            .css_classes(["suggested-action"])
+            .build();
+        add.connect_clicked(intent::on(sink, Intent::AdminAddPeer));
+        let peers = adw::PreferencesGroup::new();
+        let peers_empty = label(strings::ADMIN_PEERS_EMPTY, &["dim-label"]);
+        let signs_note = label(strings::ADMIN_SIGNS_NOTE, &["dim-label", "caption"]);
+        let peers_page = column();
+        for widget in [
+            bundles_intro.upcast_ref::<gtk::Widget>(),
+            peers_error.upcast_ref(),
+            notice.upcast_ref(),
+            added.upcast_ref(),
+            add.upcast_ref(),
+            peers.upcast_ref(),
+            peers_empty.upcast_ref(),
+            signs_note.upcast_ref(),
+        ] {
+            peers_page.append(widget);
+        }
+
+        let audit_error = label("", &["groupn-error"]);
+        let audit = adw::PreferencesGroup::new();
+        let audit_empty = label(strings::AUDIT_EMPTY, &["dim-label"]);
+        let audit_page = column();
+        audit_page.append(&audit_error);
+        audit_page.append(&audit);
+        audit_page.append(&audit_empty);
+        audit_page.append(&label(strings::AUDIT_NOTE, &["dim-label", "caption"]));
+
+        let areas = gtk::Stack::new();
+        areas.add_named(&scrolled(&peers_page), Some("peers"));
+        areas.add_named(&scrolled(&audit_page), Some("audit"));
+        let area = navigation_page(&areas, strings::ADMIN_PEERS_TITLE, area_tag);
+
+        Self {
+            page,
+            area,
+            sections,
+            unavailable,
+            unlock_error,
+            keys,
+            no_keys,
+            look_again,
+            signing_hint,
+            unlock,
+            unlocked_as,
+            peers_row,
+            hub_error,
+            areas,
+            bundles_intro,
+            peers_error,
+            notice,
+            added,
+            added_text,
+            add,
+            peers,
+            peers_empty,
+            signs_note,
+            audit_error,
+            audit,
+            audit_empty,
+            sink: sink.clone(),
+            shown_keys: RefCell::new(None),
+            key_rows: RefCell::new(Vec::new()),
+            shown_peers: RefCell::new(None),
+            peer_rows: RefCell::new(Vec::new()),
+            shown_audit: RefCell::new(None),
+            audit_rows: RefCell::new(Vec::new()),
+        }
+    }
+
+    pub fn render(&self, admin: &AdminModel) {
+        let section = admin.section();
+        self.sections.set_visible_child_name(match section {
+            Section::Unavailable => "unavailable",
+            Section::Unlock => "unlock",
+            Section::Hub | Section::Peers | Section::Bundles | Section::AuditLog => "hub",
+        });
+        self.page.set_title(
+            if section == Section::Unavailable || section == Section::Unlock {
+                strings::ADMIN_UNLOCK_TITLE
+            } else {
+                strings::ADMIN_TITLE
+            },
+        );
+        self.unavailable
+            .set_description(Some(admin.unavailable_body()));
+        self.render_unlock(admin);
+
+        self.unlocked_as.set_label(&admin.unlocked_as());
+        self.peers_row.set_subtitle(&admin.hub_peers_detail());
+        let hub_error = admin.peers_error().filter(|_| section == Section::Hub);
+        show(&self.hub_error, hub_error);
+
+        if section.is_area() {
+            self.area.set_title(admin.title());
+            self.areas
+                .set_visible_child_name(if section == Section::AuditLog {
+                    "audit"
+                } else {
+                    "peers"
+                });
+        }
+        self.render_peers(admin, section == Section::Bundles);
+        self.render_audit(admin);
+    }
+
+    fn render_unlock(&self, admin: &AdminModel) {
+        show(&self.unlock_error, admin.unlock_error());
+        show(&self.signing_hint, admin.signing_hint());
+        let no_keys = admin.has_no_keys();
+        self.keys.set_visible(!admin.keys().is_empty());
+        show(&self.no_keys, no_keys.then(|| admin.no_keys_text()));
+        self.look_again.set_visible(no_keys);
+        self.unlock.set_sensitive(admin.can_unlock());
+
+        let shown = KeysShown {
+            keys: admin.keys(),
+            selected: admin.selected_key(),
+            unlocking: admin.is_unlocking(),
+        };
+        if self.shown_keys.borrow().as_ref() == Some(&shown) {
+            return;
+        }
+        for row in self.key_rows.borrow_mut().drain(..) {
+            self.keys.remove(&row);
+        }
+        let mut group: Option<gtk::CheckButton> = None;
+        for (index, key) in shown.keys.iter().enumerate() {
+            let check = gtk::CheckButton::builder()
+                .active(shown.selected == Some(index))
+                .sensitive(!shown.unlocking)
+                .build();
+            if let Some(first) = &group {
+                check.set_group(Some(first));
+            } else {
+                group = Some(check.clone());
+            }
+            let row = adw::ActionRow::builder()
+                .title(&key.title)
+                .subtitle(&key.detail)
+                .activatable_widget(&check)
+                .build();
+            row.add_prefix(&check);
+            let sink = self.sink.clone();
+            check.connect_toggled(move |check| {
+                if check.is_active() {
+                    intent::send(&sink, Intent::AdminSelectKey(index));
+                }
+            });
+            self.keys.add(&row);
+            self.key_rows.borrow_mut().push(row.upcast());
+        }
+        *self.shown_keys.borrow_mut() = Some(shown);
+    }
+
+    fn render_peers(&self, admin: &AdminModel, bundles: bool) {
+        self.bundles_intro.set_visible(bundles);
+        show(&self.peers_error, admin.peers_error());
+        show(&self.notice, admin.notice());
+        let added = admin.added_notice();
+        self.added.set_visible(added.is_some());
+        self.added_text
+            .set_label(added.as_deref().unwrap_or_default());
+        self.added.set_sensitive(admin.can_change());
+        self.add.set_visible(!bundles);
+        self.add.set_sensitive(admin.can_change());
+        self.signs_note.set_visible(!bundles);
+        self.peers_empty
+            .set_visible(admin.peers().is_empty() && admin.peers_error().is_none());
+
+        let shown = PeersShown {
+            bundles,
+            rows: admin.peers().to_vec(),
+            can_change: admin.can_change(),
+        };
+        if self.shown_peers.borrow().as_ref() == Some(&shown) {
+            return;
+        }
+        for row in self.peer_rows.borrow_mut().drain(..) {
+            self.peers.remove(&row);
+        }
+        self.peers.set_visible(!shown.rows.is_empty());
+        for peer in &shown.rows {
+            let row = self.peer_row(peer, bundles, shown.can_change);
+            self.peers.add(&row);
+            self.peer_rows.borrow_mut().push(row.upcast());
+        }
+        *self.shown_peers.borrow_mut() = Some(shown);
+    }
+
+    fn peer_row(&self, peer: &AdminPeerRow, bundles: bool, can_change: bool) -> adw::ActionRow {
+        let row = adw::ActionRow::builder()
+            .title(format!("{} · {}", peer.name, peer.kind_label()))
+            .subtitle(peer.detail())
+            .subtitle_selectable(true)
+            .build();
+        row.update_property(&[gtk::accessible::Property::Label(&peer.accessible_name())]);
+        let suffix = gtk::Box::builder().spacing(6).build();
+        if bundles {
+            let save = gtk::Button::builder()
+                .label(strings::ADMIN_SAVE_BUNDLE)
+                .valign(gtk::Align::Center)
+                .sensitive(can_change)
+                .build();
+            save.connect_clicked(intent::on(
+                &self.sink,
+                Intent::AdminSaveBundle(peer.name.clone()),
+            ));
+            suffix.append(&save);
+        } else {
+            let options = strings::admin_peer_options(&peer.name);
+            lan_view::attach_menu(
+                &row,
+                &suffix,
+                &options,
+                vec![
+                    MenuItem {
+                        label: strings::ADMIN_MOVE.to_owned(),
+                        intent: Intent::AdminMovePeer(peer.name.clone()),
+                    },
+                    MenuItem {
+                        label: strings::ADMIN_REVOKE.to_owned(),
+                        intent: Intent::AdminAskRevoke(peer.name.clone()),
+                    },
+                ],
+                &self.sink,
+            );
+            suffix.set_sensitive(can_change);
+        }
+        row.add_suffix(&suffix);
+        row
+    }
+
+    fn render_audit(&self, admin: &AdminModel) {
+        show(&self.audit_error, admin.audit_error());
+        self.audit_empty.set_visible(admin.is_audit_empty());
+        let rows = admin.audit().to_vec();
+        if self.shown_audit.borrow().as_ref() == Some(&rows) {
+            return;
+        }
+        for row in self.audit_rows.borrow_mut().drain(..) {
+            self.audit.remove(&row);
+        }
+        self.audit.set_visible(!rows.is_empty());
+        for line in &rows {
+            let row = adw::ActionRow::builder()
+                .title(&line.title)
+                .subtitle(&line.detail)
+                .build();
+            if line.refused {
+                let icon = gtk::Image::builder()
+                    .icon_name("dialog-warning-symbolic")
+                    .accessible_role(gtk::AccessibleRole::Presentation)
+                    .css_classes(["groupn-error"])
+                    .build();
+                row.add_prefix(&icon);
+            }
+            row.update_property(&[gtk::accessible::Property::Label(&line.accessible_name())]);
+            self.audit.add(&row);
+            self.audit_rows.borrow_mut().push(row.upcast());
+        }
+        *self.shown_audit.borrow_mut() = Some(rows);
+    }
+}
+
+fn label(text: &str, classes: &[&str]) -> gtk::Label {
+    gtk::Label::builder()
+        .label(text)
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(classes.to_vec())
+        .build()
+}
+
+/// Shows `text` in `label`, hiding it when there is none.
+fn show(label: &gtk::Label, text: Option<&str>) {
+    label.set_visible(text.is_some());
+    label.set_label(text.unwrap_or_default());
+}
+
+fn hub_row(title: &str, subtitle: &str, section: Section, sink: &Sink) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title(title)
+        .subtitle(subtitle)
+        .activatable(true)
+        .build();
+    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    row.connect_activated(intent::on(sink, Intent::AdminSection(section)));
+    row
+}
+
+/// A pushed page with a header bar whose Refresh runs the app's refresh action.
+fn navigation_page(content: &gtk::Stack, title: &str, tag: &str) -> adw::NavigationPage {
+    let refresh = gtk::Button::builder()
+        .icon_name("view-refresh-symbolic")
+        .tooltip_text(strings::REFRESH)
+        .valign(gtk::Align::Center)
+        .action_name("app.refresh")
+        .css_classes(["flat"])
+        .build();
+    refresh.update_property(&[gtk::accessible::Property::Label(strings::REFRESH)]);
+    let header = adw::HeaderBar::new();
+    header.pack_end(&refresh);
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&header);
+    view.set_content(Some(content));
+    adw::NavigationPage::builder()
+        .child(&view)
+        .title(title)
+        .tag(tag)
+        .build()
+}

@@ -1,0 +1,1421 @@
+//! The Admin page (More, then Admin; design/screens/ScreenAdmin.dc.html).
+//!
+//! Every admin change asks the server for a challenge, has the SSH agent sign the challenge's
+//! text with the unlocked key, and sends the signature back. The server answers only over the
+//! overlay, so admin works only while the VPN is up in LAN or Full, and leaving that state
+//! locks it. The server forgets an Unlock after 15 minutes for the audit log, so admin locks
+//! then too.
+//!
+//! As the other models, this one never calls anything itself: the app asks what to send
+//! (`begin_*`), makes the call (signed ones through `agent::Gateway::admin`), and hands the
+//! answer back (`finish_*`). The lists to read next wait in [`AdminModel::take_reads`].
+
+pub mod audit;
+pub mod peers;
+pub mod ssh;
+
+use contract::{Error, v1::ExportedFile};
+use shared::{
+    AdminAction, AgentStatus, ConnectionState, PeerName, Profile, Timestamp,
+    api::{ApiError, AuditLog, FreeAddresses, PeerList},
+};
+
+pub use self::{
+    audit::{AdminClock, AuditRow},
+    peers::{AddPeerForm, AdminPeerRow, HostField, MoveForm},
+    ssh::{SshAgentError, SshAgentKeys, SshKey},
+};
+use crate::{CallFailure, names, strings};
+
+/// How long an Unlock lasts, as the server reads the audit log.
+pub const UNLOCK_LIFETIME_SECONDS: i64 = 15 * 60;
+/// The most audit lines the page asks for; the server's own default.
+pub const AUDIT_LIMIT: u32 = 200;
+
+/// What the Admin page shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    /// Admin needs the VPN up in LAN or Full.
+    Unavailable,
+    /// Pick a key from the SSH agent and unlock.
+    Unlock,
+    /// Unlocked: the list of admin areas.
+    Hub,
+    Peers,
+    Bundles,
+    AuditLog,
+}
+
+impl Section {
+    /// An area opened from the hub, whose Back leads to the hub.
+    pub fn is_area(self) -> bool {
+        matches!(self, Self::Peers | Self::Bundles | Self::AuditLog)
+    }
+}
+
+/// A list the app should read for the Admin page now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminRead {
+    /// The SSH agent's keys.
+    Keys,
+    /// Every peer, from the server.
+    Peers,
+    /// The free host numbers, for the open Add a Peer or Move dialog.
+    Free,
+    /// The audit log.
+    Audit,
+}
+
+/// An action to sign with a key and send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminRequest {
+    pub key: SshKey,
+    pub action: AdminAction,
+}
+
+/// What a signed action did, as far as the app needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdminDone {
+    /// A peer was added under this name.
+    PeerAdded(Option<String>),
+    /// The files to save: one bundle for a node, a phone's sing-box profiles.
+    BundleExported(Vec<ExportedFile>),
+    Done,
+}
+
+/// Why a signed action did not run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdminFailure {
+    /// The challenge or the signed action was refused, or the agent did not answer.
+    Call(CallFailure),
+    /// The SSH agent did not sign, so nothing was sent.
+    NotSigned,
+}
+
+pub type AdminAnswer = Result<AdminDone, AdminFailure>;
+
+/// How saving an exported bundle ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BundleSave {
+    Saved,
+    /// A file of that name is there already; bundles never replace one.
+    Exists,
+    Failed,
+    Cancelled,
+}
+
+/// An exported bundle for the app to save.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleFiles {
+    pub peer: String,
+    pub files: Vec<ExportedFile>,
+}
+
+impl BundleFiles {
+    /// A node's one file goes through a save dialog; a phone's profiles into a folder.
+    pub fn is_single(&self) -> bool {
+        self.files.len() == 1
+    }
+}
+
+/// A key on the unlock page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyRow {
+    /// "you@laptop-07 · ed25519", or "Security key · sk-ed25519".
+    pub title: String,
+    /// The fingerprint, with the touch hint for a security key.
+    pub detail: String,
+}
+
+impl KeyRow {
+    fn new(key: &SshKey) -> Self {
+        let name = match (key.comment(), key.is_security_key()) {
+            ("", true) => strings::ADMIN_SECURITY_KEY,
+            ("", false) => strings::ADMIN_SSH_KEY,
+            (comment, _) => comment,
+        };
+        let kind = if key.is_security_key() {
+            strings::ADMIN_KIND_SK
+        } else {
+            strings::ADMIN_KIND_ED25519
+        };
+        Self {
+            title: strings::admin_key_title(name, kind),
+            detail: if key.is_security_key() {
+                strings::admin_key_touch(key.fingerprint())
+            } else {
+                key.fingerprint().to_owned()
+            },
+        }
+    }
+}
+
+/// The Admin page's state: the lock, the section on screen, and each area's lists and dialogs.
+pub struct AdminModel {
+    clock: Box<dyn AdminClock>,
+    reachable: bool,
+    unavailable_body: &'static str,
+    open: bool,
+    section: Section,
+    reads: Vec<AdminRead>,
+
+    key: Option<SshKey>,
+    unlocked_at: Timestamp,
+    lock_reason: Option<String>,
+
+    keys: Vec<SshKey>,
+    selected: usize,
+    loading_keys: bool,
+    no_keys_text: String,
+    unlock_error: Option<String>,
+    unlocking: bool,
+
+    peers: Vec<AdminPeerRow>,
+    peers_error: Option<String>,
+    busy: bool,
+    notice: Option<String>,
+    added: Option<String>,
+    /// The Add a Peer dialog while it is open.
+    pub add_form: Option<AddPeerForm>,
+    /// The Move dialog while it is open.
+    pub move_form: Option<MoveForm>,
+    /// The peer the Revoke confirmation asks about while it is open.
+    revoking: Option<AdminPeerRow>,
+
+    audit: Vec<AuditRow>,
+    audit_loaded: bool,
+    audit_loading: bool,
+    audit_error: Option<String>,
+}
+
+impl std::fmt::Debug for AdminModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AdminModel")
+            .field("section", &self.section)
+            .field("unlocked", &self.key.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl AdminModel {
+    pub fn new(clock: Box<dyn AdminClock>) -> Self {
+        Self {
+            clock,
+            reachable: false,
+            unavailable_body: strings::ADMIN_NEEDS_CONNECTION,
+            open: false,
+            section: Section::Unavailable,
+            reads: Vec::new(),
+            key: None,
+            unlocked_at: Timestamp::from_unix_seconds(0),
+            lock_reason: None,
+            keys: Vec::new(),
+            selected: 0,
+            loading_keys: false,
+            no_keys_text: strings::ADMIN_NO_KEYS.to_owned(),
+            unlock_error: None,
+            unlocking: false,
+            peers: Vec::new(),
+            peers_error: None,
+            busy: false,
+            notice: None,
+            added: None,
+            add_form: None,
+            move_form: None,
+            revoking: None,
+            audit: Vec::new(),
+            audit_loaded: false,
+            audit_loading: false,
+            audit_error: None,
+        }
+    }
+
+    // What the page shows
+
+    pub fn section(&self) -> Section {
+        self.section
+    }
+
+    /// The page's heading for its section.
+    pub fn title(&self) -> &'static str {
+        match self.section {
+            Section::Unavailable | Section::Unlock => strings::ADMIN_UNLOCK_TITLE,
+            Section::Hub => strings::ADMIN_TITLE,
+            Section::Peers => strings::ADMIN_PEERS_TITLE,
+            Section::Bundles => strings::ADMIN_BUNDLES_TITLE,
+            Section::AuditLog => strings::ADMIN_AUDIT_TITLE,
+        }
+    }
+
+    pub fn unavailable_body(&self) -> &'static str {
+        self.unavailable_body
+    }
+
+    pub fn is_unlocked(&self) -> bool {
+        self.key.is_some()
+    }
+
+    /// The lists to read now, which the app reads after each change.
+    pub fn take_reads(&mut self) -> Vec<AdminRead> {
+        std::mem::take(&mut self.reads)
+    }
+
+    // The unlock page
+
+    pub fn keys(&self) -> Vec<KeyRow> {
+        self.keys.iter().map(KeyRow::new).collect()
+    }
+
+    pub fn selected_key(&self) -> Option<usize> {
+        (self.selected < self.keys.len()).then_some(self.selected)
+    }
+
+    pub fn select_key(&mut self, index: usize) {
+        if index < self.keys.len() && !self.unlocking {
+            self.selected = index;
+        }
+    }
+
+    pub fn is_loading_keys(&self) -> bool {
+        self.loading_keys
+    }
+
+    /// The agent answered with no usable key, or no agent answered.
+    pub fn has_no_keys(&self) -> bool {
+        !self.loading_keys && self.keys.is_empty()
+    }
+
+    /// Why no keys show: no agent, an empty agent, or one with no key the server accepts.
+    pub fn no_keys_text(&self) -> &str {
+        &self.no_keys_text
+    }
+
+    pub fn unlock_error(&self) -> Option<&str> {
+        self.unlock_error.as_deref()
+    }
+
+    pub fn is_unlocking(&self) -> bool {
+        self.unlocking
+    }
+
+    pub fn can_unlock(&self) -> bool {
+        self.section == Section::Unlock && self.selected_key().is_some() && !self.unlocking
+    }
+
+    /// "Touch the key when it blinks" while a security key signs.
+    pub fn signing_hint(&self) -> Option<&'static str> {
+        let security = self
+            .keys
+            .get(self.selected)
+            .is_some_and(SshKey::is_security_key);
+        (self.unlocking && security).then_some(strings::ADMIN_TOUCH_KEY)
+    }
+
+    /// "Unlocked as you@laptop-07. Each change asks your key to sign."
+    pub fn unlocked_as(&self) -> String {
+        self.key.as_ref().map_or_else(String::new, |key| {
+            let name = if key.comment().is_empty() {
+                key.fingerprint()
+            } else {
+                key.comment()
+            };
+            strings::admin_unlocked_as(name)
+        })
+    }
+
+    // The hub, peers and bundles
+
+    pub fn hub_peers_detail(&self) -> String {
+        strings::admin_hub_peers_detail(self.peers.len())
+    }
+
+    pub fn peers(&self) -> &[AdminPeerRow] {
+        &self.peers
+    }
+
+    pub fn peers_error(&self) -> Option<&str> {
+        self.peers_error.as_deref()
+    }
+
+    /// What the last change did, such as "Revoked laptop-02".
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    /// The peer just added, whose bundle the page offers.
+    pub fn added(&self) -> Option<&str> {
+        self.added.as_deref()
+    }
+
+    pub fn added_notice(&self) -> Option<String> {
+        self.added.as_deref().map(strings::admin_added_save_bundle)
+    }
+
+    /// No change is in flight, so another may start.
+    pub fn can_change(&self) -> bool {
+        !self.busy
+    }
+
+    pub fn revoking(&self) -> Option<&AdminPeerRow> {
+        self.revoking.as_ref()
+    }
+
+    // The audit log
+
+    pub fn audit(&self) -> &[AuditRow] {
+        &self.audit
+    }
+
+    pub fn audit_error(&self) -> Option<&str> {
+        self.audit_error.as_deref()
+    }
+
+    pub fn is_audit_loading(&self) -> bool {
+        self.audit_loading
+    }
+
+    pub fn is_audit_empty(&self) -> bool {
+        self.audit_loaded && self.audit.is_empty() && self.audit_error.is_none()
+    }
+
+    // The agent's state and the shell's moves
+
+    /// Takes a status from the agent's stream.
+    pub fn apply(&mut self, status: &AgentStatus) {
+        let (connected, internet) = match &status.connection {
+            ConnectionState::Connected { selection, .. } => {
+                (true, selection.profile == Profile::Internet)
+            }
+            _ => (false, false),
+        };
+        let body = if internet {
+            strings::ADMIN_NEEDS_LAN
+        } else {
+            strings::ADMIN_NEEDS_CONNECTION
+        };
+        self.set_reachable(connected && !internet, body);
+    }
+
+    /// The agent stopped answering.
+    pub fn set_unreachable(&mut self) {
+        self.set_reachable(false, strings::ADMIN_NEEDS_CONNECTION);
+        self.close();
+    }
+
+    /// The shell opened the page: the hub when unlocked, else the unlock page.
+    pub fn open(&mut self) {
+        self.open = true;
+        if !self.reachable {
+            self.section = Section::Unavailable;
+        } else if self.check_expiry() {
+            self.section = Section::Hub;
+            self.want(AdminRead::Peers);
+        } else {
+            self.show_unlock();
+        }
+    }
+
+    /// The shell left the page; admin stays unlocked until it locks.
+    pub fn close(&mut self) {
+        self.open = false;
+        self.reads.clear();
+        self.close_dialogs();
+    }
+
+    /// Back leads from an area to the hub; `false` when there is no area open, so Back leaves
+    /// the page.
+    pub fn back(&mut self) -> bool {
+        if !self.section.is_area() {
+            return false;
+        }
+        self.close_dialogs();
+        if self.check_expiry() {
+            self.section = Section::Hub;
+        }
+        true
+    }
+
+    /// Refresh (Ctrl+R, F5): the list the section shows.
+    pub fn refresh(&self) -> Option<AdminRead> {
+        match self.section {
+            Section::Unlock => Some(AdminRead::Keys),
+            Section::Hub | Section::Peers | Section::Bundles => Some(AdminRead::Peers),
+            Section::AuditLog => Some(AdminRead::Audit),
+            Section::Unavailable => None,
+        }
+    }
+
+    /// Opens an area from the hub.
+    pub fn open_section(&mut self, section: Section) {
+        if !section.is_area() || !self.check_expiry() {
+            return;
+        }
+        self.section = section;
+        self.want(match section {
+            Section::AuditLog => AdminRead::Audit,
+            _ => AdminRead::Peers,
+        });
+    }
+
+    // Keys and the lock
+
+    pub fn begin_load_keys(&mut self) -> bool {
+        if self.section != Section::Unlock {
+            return false;
+        }
+        self.loading_keys = true;
+        true
+    }
+
+    pub fn finish_load_keys(&mut self, answer: Result<SshAgentKeys, SshAgentError>) {
+        self.loading_keys = false;
+        let picked = self.keys.get(self.selected).cloned();
+        match answer {
+            Ok(found) => {
+                self.no_keys_text = if found.others > 0 {
+                    strings::admin_no_usable_keys(found.others)
+                } else {
+                    strings::ADMIN_NO_KEYS.to_owned()
+                };
+                self.keys = found.usable;
+            }
+            Err(error) => {
+                self.no_keys_text = if error == SshAgentError::Unavailable {
+                    strings::ADMIN_NO_AGENT
+                } else {
+                    strings::ADMIN_NO_KEYS
+                }
+                .to_owned();
+                self.keys.clear();
+            }
+        }
+        self.selected = picked
+            .and_then(|key| self.keys.iter().position(|found| *found == key))
+            .unwrap_or(0);
+    }
+
+    /// Proves the picked key with the Unlock action.
+    pub fn begin_unlock(&mut self) -> Option<AdminRequest> {
+        if !self.can_unlock() {
+            return None;
+        }
+        let key = self.keys.get(self.selected)?.clone();
+        self.unlocking = true;
+        self.unlock_error = None;
+        Some(AdminRequest {
+            key,
+            action: AdminAction::Unlock,
+        })
+    }
+
+    /// On success admin is unlocked with the key; a key the server does not list is refused
+    /// as KeyNotAdmin.
+    pub fn finish_unlock(&mut self, key: SshKey, answer: &AdminAnswer) {
+        self.unlocking = false;
+        match answer {
+            Ok(_) => {
+                self.unlocked_at = self.clock.now();
+                self.lock_reason = None;
+                self.key = Some(key);
+                if self.section == Section::Unlock {
+                    self.section = Section::Hub;
+                    self.want(AdminRead::Peers);
+                }
+            }
+            Err(failure) => self.unlock_error = Some(describe(failure)),
+        }
+    }
+
+    /// The Lock button: no reason is given.
+    pub fn lock(&mut self) {
+        self.lock_with(None);
+    }
+
+    /// Locks once the Unlock is older than the server keeps it; returns whether it is unlocked.
+    pub fn check_expiry(&mut self) -> bool {
+        let expired = self.clock.now().seconds_since(self.unlocked_at) >= UNLOCK_LIFETIME_SECONDS;
+        if self.key.is_some() && expired {
+            self.lock_with(Some(strings::ADMIN_LOCKED_EXPIRED.to_owned()));
+        }
+        self.key.is_some()
+    }
+
+    // Peers
+
+    pub fn begin_load_peers(&mut self) -> bool {
+        self.is_unlocked() && self.reachable
+    }
+
+    pub fn finish_load_peers(&mut self, answer: Result<PeerList, CallFailure>) {
+        match answer {
+            Ok(list) => {
+                let mut rows: Vec<AdminPeerRow> =
+                    list.peers.iter().map(AdminPeerRow::from_status).collect();
+                rows.sort_by_key(|row| row.host);
+                self.peers = rows;
+                self.peers_error = None;
+            }
+            Err(failure) => self.peers_error = Some(names::describe(&failure)),
+        }
+    }
+
+    /// Opens Add a Peer, and reads the free addresses for it.
+    pub fn open_add(&mut self) {
+        if self.can_change() && self.section == Section::Peers {
+            self.add_form = Some(AddPeerForm::default());
+            self.want(AdminRead::Free);
+        }
+    }
+
+    /// Opens Move for a peer, and reads the free addresses for it.
+    pub fn open_move(&mut self, name: &str) {
+        if !self.can_change() {
+            return;
+        }
+        if let Some(row) = self.peers.iter().find(|row| row.name == name) {
+            self.move_form = Some(MoveForm::new(row.clone()));
+            self.want(AdminRead::Free);
+        }
+    }
+
+    /// Asks to confirm revoking a peer.
+    pub fn ask_revoke(&mut self, name: &str) {
+        if self.can_change() {
+            self.revoking = self.peers.iter().find(|row| row.name == name).cloned();
+        }
+    }
+
+    /// The Revoke confirmation closed without revoking.
+    pub fn close_revoke(&mut self) {
+        self.revoking = None;
+    }
+
+    /// Fills the open dialog's suggestions: Add a Peer also gets the lowest free number.
+    pub fn finish_free(&mut self, answer: Result<FreeAddresses, CallFailure>) {
+        let (free, error) = match answer {
+            Ok(list) if list.hosts.is_empty() => {
+                (Vec::new(), Some(strings::ERROR_POOL_FULL.into()))
+            }
+            Ok(list) => (list.hosts, None),
+            Err(failure) => (Vec::new(), Some(names::describe(&failure))),
+        };
+        if let Some(form) = &mut self.add_form {
+            form.host.set_free(free, true);
+            form.error = error;
+        } else if let Some(form) = &mut self.move_form {
+            form.host.set_free(free, false);
+            form.error = error;
+        }
+    }
+
+    pub fn begin_add(&mut self) -> Option<AdminRequest> {
+        let peer = self.add_form.as_ref()?.to_peer()?;
+        if self.busy {
+            return None;
+        }
+        let request = self.request(AdminAction::AddPeer { peer });
+        let form = self.add_form.as_mut()?;
+        match request {
+            Ok(request) => {
+                form.busy = true;
+                form.error = None;
+                self.busy = true;
+                Some(request)
+            }
+            Err(reason) => {
+                form.error = Some(reason);
+                None
+            }
+        }
+    }
+
+    /// On success the dialog closes and the page offers the new peer's bundle; a refusal shows
+    /// on the field it is about, or above the form.
+    pub fn finish_add(&mut self, answer: &AdminAnswer) {
+        self.busy = false;
+        self.settle(answer);
+        let Some(form) = &mut self.add_form else {
+            return;
+        };
+        form.busy = false;
+        match answer {
+            Ok(done) => {
+                let name = match done {
+                    AdminDone::PeerAdded(Some(name)) => name.clone(),
+                    _ => form.name().to_owned(),
+                };
+                self.added = Some(name);
+                self.notice = None;
+                self.add_form = None;
+                self.want(AdminRead::Peers);
+            }
+            Err(failure) => {
+                let reason = describe(failure);
+                match server_refusal(failure) {
+                    Some(ApiError::NameTaken { .. }) => form.refuse_name(reason),
+                    Some(ApiError::AddressTaken { .. }) => form.host.refuse(reason),
+                    _ => form.error = Some(reason),
+                }
+            }
+        }
+    }
+
+    pub fn begin_move(&mut self) -> Option<AdminRequest> {
+        let form = self.move_form.as_ref()?;
+        if !form.can_move() || self.busy {
+            return None;
+        }
+        let action = AdminAction::ReaddressPeer {
+            name: form.row.name.parse().ok()?,
+            host: form.host.host()?,
+        };
+        let request = self.request(action);
+        let form = self.move_form.as_mut()?;
+        match request {
+            Ok(request) => {
+                form.busy = true;
+                form.error = None;
+                self.busy = true;
+                Some(request)
+            }
+            Err(reason) => {
+                form.error = Some(reason);
+                None
+            }
+        }
+    }
+
+    pub fn finish_move(&mut self, answer: &AdminAnswer) {
+        self.busy = false;
+        self.settle(answer);
+        let Some(form) = &mut self.move_form else {
+            return;
+        };
+        form.busy = false;
+        match answer {
+            Ok(_) => {
+                let address = form
+                    .host
+                    .host()
+                    .map(|host| host.address().to_string())
+                    .unwrap_or_default();
+                self.notice = Some(strings::admin_moved(&form.row.name, &address));
+                self.move_form = None;
+                self.want(AdminRead::Peers);
+            }
+            Err(failure) => form.host.refuse(describe(failure)),
+        }
+    }
+
+    /// Revokes the peer the confirmation asked about.
+    pub fn begin_revoke(&mut self) -> Option<AdminRequest> {
+        let row = self.revoking.take()?;
+        let name: PeerName = row.name.parse().ok()?;
+        self.begin_change(AdminAction::RevokePeer { name })
+    }
+
+    pub fn finish_revoke(&mut self, name: &str, answer: &AdminAnswer) {
+        if self.finish_change(answer) {
+            self.notice = Some(strings::admin_revoked(name));
+            if self.added.as_deref() == Some(name) {
+                self.added = None;
+            }
+            self.want(AdminRead::Peers);
+        }
+    }
+
+    /// Exports a peer's bundle, for the app to save.
+    pub fn begin_export(&mut self, name: &str) -> Option<AdminRequest> {
+        let name: PeerName = name.parse().ok()?;
+        self.begin_change(AdminAction::ExportBundle { name })
+    }
+
+    /// Returns the files to save, or shows why there are none.
+    pub fn finish_export(&mut self, peer: &str, answer: &AdminAnswer) -> Option<BundleFiles> {
+        if !self.finish_change(answer) {
+            return None;
+        }
+        match answer {
+            Ok(AdminDone::BundleExported(files)) if !files.is_empty() => Some(BundleFiles {
+                peer: peer.to_owned(),
+                files: files.clone(),
+            }),
+            _ => {
+                self.peers_error = Some(strings::error_refused());
+                None
+            }
+        }
+    }
+
+    pub fn finish_save_bundle(&mut self, peer: &str, saved: BundleSave) {
+        match saved {
+            BundleSave::Saved => {
+                self.notice = Some(strings::admin_bundle_saved(peer));
+                if self.added.as_deref() == Some(peer) {
+                    self.added = None;
+                }
+            }
+            BundleSave::Exists => self.notice = Some(strings::ADMIN_BUNDLE_EXISTS.to_owned()),
+            BundleSave::Failed => self.peers_error = Some(strings::ADMIN_BUNDLE_FAILED.to_owned()),
+            BundleSave::Cancelled => self.notice = None,
+        }
+    }
+
+    pub fn dismiss_added(&mut self) {
+        self.added = None;
+    }
+
+    // The audit log
+
+    pub fn begin_load_audit(&mut self) -> bool {
+        if !self.check_expiry() {
+            self.audit_error = self.lock_reason.clone();
+            return false;
+        }
+        self.audit_loading = true;
+        true
+    }
+
+    /// A refusal that admin is needed means the server's Unlock window passed, so admin
+    /// locks.
+    pub fn finish_load_audit(&mut self, answer: Result<AuditLog, CallFailure>) {
+        self.audit_loading = false;
+        match answer {
+            Ok(log) => {
+                self.audit = log
+                    .entries
+                    .iter()
+                    .map(|entry| AuditRow::from_entry(entry, self.clock.as_ref()))
+                    .collect();
+                self.audit_loaded = true;
+                self.audit_error = None;
+            }
+            Err(CallFailure::Refused(Error::Server(ApiError::AdminOnly))) => {
+                self.lock_with(Some(strings::ADMIN_LOCKED_EXPIRED.to_owned()));
+                self.audit_error = Some(strings::ADMIN_LOCKED_EXPIRED.to_owned());
+            }
+            Err(failure) => self.audit_error = Some(names::describe(&failure)),
+        }
+    }
+
+    // Helpers
+
+    /// The unlocked key with `action`, or why it cannot be signed.
+    fn request(&mut self, action: AdminAction) -> Result<AdminRequest, String> {
+        if !self.check_expiry() {
+            return Err(self
+                .lock_reason
+                .clone()
+                .unwrap_or_else(|| strings::ADMIN_LOCKED.to_owned()));
+        }
+        let key = self
+            .key
+            .clone()
+            .ok_or_else(|| strings::ADMIN_LOCKED.to_owned())?;
+        Ok(AdminRequest { key, action })
+    }
+
+    /// Starts a change made from a row, whose refusal shows above the list.
+    fn begin_change(&mut self, action: AdminAction) -> Option<AdminRequest> {
+        if self.busy {
+            return None;
+        }
+        match self.request(action) {
+            Ok(request) => {
+                self.busy = true;
+                self.peers_error = None;
+                Some(request)
+            }
+            Err(reason) => {
+                self.peers_error = Some(reason);
+                None
+            }
+        }
+    }
+
+    /// Ends a row's change; returns whether it went through.
+    fn finish_change(&mut self, answer: &AdminAnswer) -> bool {
+        self.busy = false;
+        self.settle(answer);
+        match answer {
+            Ok(_) => true,
+            Err(failure) => {
+                self.peers_error = Some(describe(failure));
+                false
+            }
+        }
+    }
+
+    /// A refusal of the key itself locks admin, since every later action would be refused too.
+    fn settle(&mut self, answer: &AdminAnswer) {
+        if let Err(failure) = answer
+            && matches!(server_refusal(failure), Some(ApiError::KeyNotAdmin))
+        {
+            self.lock_with(Some(describe(failure)));
+        }
+    }
+
+    fn lock_with(&mut self, reason: Option<String>) {
+        // The unlock page shows the reason, so it must be set before the page changes.
+        self.lock_reason = reason;
+        let was_unlocked = self.key.take().is_some();
+        if was_unlocked && self.section != Section::Unavailable {
+            self.close_dialogs();
+            self.show_unlock();
+        }
+    }
+
+    fn show_unlock(&mut self) {
+        self.section = Section::Unlock;
+        self.unlock_error.clone_from(&self.lock_reason);
+        // The agent's keys are read only while the page is open.
+        if self.open {
+            self.want(AdminRead::Keys);
+        }
+    }
+
+    fn want(&mut self, read: AdminRead) {
+        if !self.reads.contains(&read) {
+            self.reads.push(read);
+        }
+    }
+
+    fn close_dialogs(&mut self) {
+        self.add_form = None;
+        self.move_form = None;
+        self.revoking = None;
+    }
+
+    fn set_reachable(&mut self, reachable: bool, body: &'static str) {
+        self.unavailable_body = body;
+        if reachable == self.reachable {
+            return;
+        }
+        self.reachable = reachable;
+        if reachable {
+            if self.open {
+                self.open();
+            }
+        } else {
+            if self.key.is_some() {
+                self.lock_with(Some(strings::ADMIN_LOCKED_DISCONNECTED.to_owned()));
+            }
+            self.close_dialogs();
+            self.busy = false;
+            self.unlocking = false;
+            self.section = Section::Unavailable;
+        }
+    }
+}
+
+/// Words why a signed action did not run.
+pub fn describe(failure: &AdminFailure) -> String {
+    match failure {
+        AdminFailure::Call(failure) => names::describe(failure),
+        AdminFailure::NotSigned => strings::ADMIN_NOT_SIGNED.to_owned(),
+    }
+}
+
+fn server_refusal(failure: &AdminFailure) -> Option<&ApiError> {
+    match failure {
+        AdminFailure::Call(CallFailure::Refused(Error::Server(error))) => Some(error),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shared::{
+        DeviceKind, Exit, HostNumber, Peer, PeerStatus, Presence, Selection,
+        api::{AuditLog, FreeAddresses},
+    };
+
+    use super::{audit::tests::MovableClock, ssh::tests::test_key, *};
+    use crate::status::tests::{SINCE, status};
+
+    const KEY_NOT_ADMIN: &str = "The server didn't accept this key. Choose a key on the admin \
+                                 list, or ask an admin to add yours.";
+
+    fn connected_in(profile: Profile) -> AgentStatus {
+        status(
+            ConnectionState::Connected {
+                selection: Selection {
+                    profile,
+                    exit: Exit::Reality,
+                },
+                since: SINCE,
+            },
+            shared::Routes::default(),
+        )
+    }
+
+    fn off() -> AgentStatus {
+        status(ConnectionState::Off, shared::Routes::default())
+    }
+
+    fn host(number: u8) -> HostNumber {
+        HostNumber::new(number).unwrap()
+    }
+
+    fn peer(name: &str, kind: DeviceKind, number: u8, subnets: &[&str]) -> PeerStatus {
+        PeerStatus {
+            peer: Peer::new(
+                name.parse().unwrap(),
+                kind,
+                host(number),
+                subnets
+                    .iter()
+                    .map(|subnet| subnet.parse().unwrap())
+                    .collect(),
+            )
+            .unwrap(),
+            presence: Presence::Offline { last_seen: None },
+        }
+    }
+
+    fn sample_peers() -> PeerList {
+        PeerList {
+            peers: vec![
+                peer("nas-04", DeviceKind::Node, 24, &["192.168.50.0/24"]),
+                peer("desk-01", DeviceKind::Node, 22, &[]),
+                peer("laptop-02", DeviceKind::Node, 23, &[]),
+                peer("phone-05", DeviceKind::App, 26, &[]),
+            ],
+        }
+    }
+
+    fn refused(error: ApiError) -> AdminAnswer {
+        Err(AdminFailure::Call(CallFailure::Refused(Error::Server(
+            error,
+        ))))
+    }
+
+    struct Fixture {
+        clock: MovableClock,
+        admin: AdminModel,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let clock = MovableClock::new();
+            let admin = AdminModel::new(Box::new(clock.clone()));
+            Self { clock, admin }
+        }
+
+        /// Opens the page while connected in Full, with the agent's keys read.
+        fn opened() -> Self {
+            let mut fixture = Self::new();
+            fixture.admin.apply(&connected_in(Profile::Full));
+            fixture.admin.open();
+            assert_eq!(fixture.admin.take_reads(), vec![AdminRead::Keys]);
+            assert!(fixture.admin.begin_load_keys());
+            let (_, key) = test_key("you@laptop-07");
+            fixture.admin.finish_load_keys(Ok(SshAgentKeys {
+                usable: vec![key],
+                others: 0,
+            }));
+            fixture
+        }
+
+        fn unlocked() -> Self {
+            let mut fixture = Self::opened();
+            let request = fixture.admin.begin_unlock().unwrap();
+            fixture
+                .admin
+                .finish_unlock(request.key, &Ok(AdminDone::Done));
+            assert_eq!(fixture.admin.take_reads(), vec![AdminRead::Peers]);
+            assert!(fixture.admin.begin_load_peers());
+            fixture.admin.finish_load_peers(Ok(sample_peers()));
+            fixture
+        }
+    }
+
+    #[test]
+    fn test_admin_needs_the_vpn_up_in_lan_or_full() {
+        let mut fixture = Fixture::new();
+        let admin = &mut fixture.admin;
+        admin.apply(&off());
+        admin.open();
+        assert_eq!(admin.section(), Section::Unavailable);
+        assert_eq!(admin.unavailable_body(), strings::ADMIN_NEEDS_CONNECTION);
+        assert_eq!(admin.title(), "Unlock Admin");
+
+        admin.apply(&connected_in(Profile::Internet));
+        assert_eq!(admin.section(), Section::Unavailable);
+        assert_eq!(
+            admin.unavailable_body(),
+            "Admin needs the LAN, which the Internet profile turns off. Switch to LAN or Full."
+        );
+        assert!(admin.take_reads().is_empty());
+
+        admin.apply(&connected_in(Profile::Lan));
+        assert_eq!(admin.section(), Section::Unlock);
+        assert_eq!(admin.take_reads(), vec![AdminRead::Keys]);
+    }
+
+    #[test]
+    fn test_opening_lists_the_agents_keys_and_picks_the_first() {
+        let fixture = Fixture::opened();
+        let admin = &fixture.admin;
+
+        assert_eq!(admin.section(), Section::Unlock);
+        assert_eq!(admin.keys()[0].title, "you@laptop-07 · ed25519");
+        assert!(admin.keys()[0].detail.starts_with("SHA256:"));
+        assert_eq!(admin.selected_key(), Some(0));
+        assert!(admin.can_unlock());
+        assert!(!admin.has_no_keys());
+    }
+
+    #[test]
+    fn test_no_agent_or_only_other_keys_says_what_is_needed() {
+        let mut fixture = Fixture::opened();
+        let admin = &mut fixture.admin;
+
+        admin.finish_load_keys(Err(SshAgentError::Unavailable));
+        assert!(admin.has_no_keys());
+        assert!(admin.no_keys_text().starts_with("No SSH agent answered."));
+        assert!(!admin.can_unlock());
+
+        admin.finish_load_keys(Ok(SshAgentKeys {
+            usable: Vec::new(),
+            others: 2,
+        }));
+        assert_eq!(
+            admin.no_keys_text(),
+            "Your SSH agent has 2 keys, but GrouPN needs an ed25519 key or a security key."
+        );
+
+        admin.finish_load_keys(Ok(SshAgentKeys::default()));
+        assert!(admin.no_keys_text().starts_with("No keys found?"));
+    }
+
+    #[test]
+    fn test_unlock_signs_unlock_and_opens_the_hub() {
+        let mut fixture = Fixture::opened();
+        let request = fixture.admin.begin_unlock().unwrap();
+        assert_eq!(request.action, AdminAction::Unlock);
+        assert!(fixture.admin.is_unlocking());
+        assert_eq!(fixture.admin.begin_unlock(), None, "one unlock at a time");
+
+        fixture
+            .admin
+            .finish_unlock(request.key, &Ok(AdminDone::Done));
+
+        let admin = &mut fixture.admin;
+        assert!(admin.is_unlocked());
+        assert_eq!(admin.section(), Section::Hub);
+        assert_eq!(admin.title(), "Admin");
+        assert!(admin.unlocked_as().contains("you@laptop-07"));
+        assert_eq!(admin.take_reads(), vec![AdminRead::Peers]);
+        admin.finish_load_peers(Ok(sample_peers()));
+        assert_eq!(
+            admin.hub_peers_detail(),
+            "Add, re-address or revoke · 4 peers"
+        );
+        assert_eq!(admin.peers()[0].name, "desk-01", "sorted by address");
+    }
+
+    #[test]
+    fn test_a_key_off_the_list_or_a_refused_signature_stays_locked() {
+        let mut fixture = Fixture::opened();
+        let request = fixture.admin.begin_unlock().unwrap();
+        fixture
+            .admin
+            .finish_unlock(request.key, &refused(ApiError::KeyNotAdmin));
+        assert_eq!(fixture.admin.section(), Section::Unlock);
+        assert!(!fixture.admin.is_unlocked());
+        assert_eq!(fixture.admin.unlock_error(), Some(KEY_NOT_ADMIN));
+
+        let request = fixture.admin.begin_unlock().unwrap();
+        fixture
+            .admin
+            .finish_unlock(request.key, &Err(AdminFailure::NotSigned));
+        assert!(
+            fixture
+                .admin
+                .unlock_error()
+                .unwrap()
+                .starts_with("Your SSH agent didn't sign the change")
+        );
+    }
+
+    #[test]
+    fn test_admin_locks_after_15_minutes_and_when_the_vpn_leaves_lan() {
+        let mut fixture = Fixture::unlocked();
+        fixture.admin.open_section(Section::Peers);
+        fixture.admin.take_reads();
+        fixture.clock.advance(UNLOCK_LIFETIME_SECONDS);
+
+        fixture.admin.ask_revoke("laptop-02");
+        assert_eq!(fixture.admin.begin_revoke(), None);
+
+        let admin = &mut fixture.admin;
+        assert_eq!(admin.section(), Section::Unlock);
+        assert_eq!(admin.unlock_error(), Some(strings::ADMIN_LOCKED_EXPIRED));
+        assert_eq!(admin.take_reads(), vec![AdminRead::Keys]);
+
+        let mut again = Fixture::unlocked();
+        again.admin.apply(&connected_in(Profile::Internet));
+        assert!(!again.admin.is_unlocked());
+        assert_eq!(again.admin.section(), Section::Unavailable);
+        again.admin.apply(&connected_in(Profile::Full));
+        assert_eq!(again.admin.section(), Section::Unlock);
+        assert_eq!(
+            again.admin.unlock_error(),
+            Some("Admin locked when the VPN left LAN or Full. Unlock it again to go on.")
+        );
+    }
+
+    #[test]
+    fn test_adding_a_peer_signs_it_and_offers_its_bundle() {
+        let mut fixture = Fixture::unlocked();
+        let admin = &mut fixture.admin;
+        admin.open_section(Section::Peers);
+        admin.take_reads();
+        admin.open_add();
+        assert_eq!(admin.take_reads(), vec![AdminRead::Free]);
+        admin.finish_free(Ok(FreeAddresses {
+            hosts: vec![host(30), host(2)],
+        }));
+        let form = admin.add_form.as_mut().unwrap();
+        assert_eq!(form.host.input(), "2");
+        assert_eq!(form.error(), None);
+        form.set_name("test-01");
+        form.host.set_input("30");
+        form.set_subnets("192.168.60.0/24");
+
+        let request = admin.begin_add().unwrap();
+        let AdminAction::AddPeer { peer } = &request.action else {
+            panic!("not an add: {:?}", request.action);
+        };
+        assert_eq!(peer.name().as_str(), "test-01");
+        assert_eq!(peer.kind(), DeviceKind::Node);
+        assert_eq!(peer.host(), host(30));
+        assert_eq!(peer.subnets()[0].to_string(), "192.168.60.0/24");
+        assert!(!admin.can_change());
+
+        admin.finish_add(&Ok(AdminDone::PeerAdded(Some("test-01".to_owned()))));
+        assert_eq!(admin.add_form, None, "the dialog closes");
+        assert_eq!(admin.added(), Some("test-01"));
+        assert_eq!(
+            admin.added_notice().as_deref(),
+            Some("Added test-01. Save its bundle and send it to the device.")
+        );
+        assert_eq!(admin.take_reads(), vec![AdminRead::Peers]);
+
+        let request = admin.begin_export("test-01").unwrap();
+        assert!(matches!(request.action, AdminAction::ExportBundle { .. }));
+        let file = ExportedFile {
+            name: "test-01.groupn".to_owned(),
+            content: vec![1],
+        };
+        let bundle = admin
+            .finish_export("test-01", &Ok(AdminDone::BundleExported(vec![file])))
+            .unwrap();
+        assert!(bundle.is_single());
+        admin.finish_save_bundle("test-01", BundleSave::Saved);
+        assert_eq!(admin.added(), None);
+        assert_eq!(admin.notice(), Some("Saved the bundle for test-01"));
+    }
+
+    #[test]
+    fn test_a_taken_name_or_address_shows_on_its_field() {
+        let mut fixture = Fixture::unlocked();
+        let admin = &mut fixture.admin;
+        admin.open_section(Section::Peers);
+        admin.open_add();
+        let form = admin.add_form.as_mut().unwrap();
+        form.set_name("desk-01");
+        form.host.set_input("40");
+
+        admin.begin_add().unwrap();
+        admin.finish_add(&refused(ApiError::NameTaken {
+            name: "desk-01".parse().unwrap(),
+        }));
+        let form = admin.add_form.as_mut().unwrap();
+        assert_eq!(
+            form.name_error().as_deref(),
+            Some("desk-01 is already a peer. Pick another name.")
+        );
+        assert!(!form.can_add());
+
+        form.set_name("test-01");
+        form.host.set_input("22");
+        admin.begin_add().unwrap();
+        admin.finish_add(&refused(ApiError::AddressTaken {
+            host: host(22),
+            by: "desk-01".parse().unwrap(),
+        }));
+        let form = admin.add_form.as_ref().unwrap();
+        assert!(form.host.error().unwrap().contains("desk-01"));
+        assert_eq!(form.error(), None);
+        assert!(admin.can_change());
+    }
+
+    #[test]
+    fn test_revoke_and_move_are_signed_and_read_the_list_again() {
+        let mut fixture = Fixture::unlocked();
+        let admin = &mut fixture.admin;
+        admin.open_section(Section::Peers);
+        admin.take_reads();
+        let nas = admin
+            .peers()
+            .iter()
+            .find(|row| row.name == "nas-04")
+            .unwrap();
+        assert_eq!(nas.detail(), "10.66.0.24 · 192.168.50.0/24");
+        assert_eq!(
+            nas.accessible_name(),
+            "nas-04, Node, 10.66.0.24 · 192.168.50.0/24"
+        );
+
+        admin.ask_revoke("laptop-02");
+        assert_eq!(admin.revoking().unwrap().name, "laptop-02");
+        let request = admin.begin_revoke().unwrap();
+        assert_eq!(
+            request.action,
+            AdminAction::RevokePeer {
+                name: "laptop-02".parse().unwrap()
+            }
+        );
+        assert_eq!(admin.revoking(), None);
+        admin.finish_revoke("laptop-02", &Ok(AdminDone::Done));
+        assert_eq!(admin.notice(), Some("Revoked laptop-02"));
+        assert_eq!(admin.take_reads(), vec![AdminRead::Peers]);
+
+        admin.open_move("nas-04");
+        assert_eq!(admin.take_reads(), vec![AdminRead::Free]);
+        let form = admin.move_form.as_mut().unwrap();
+        assert_eq!(form.title(), "Move nas-04");
+        form.host.set_input("24");
+        assert_eq!(
+            form.host.error().as_deref(),
+            Some("The peer is at this address already.")
+        );
+        assert!(admin.begin_move().is_none());
+        admin.move_form.as_mut().unwrap().host.set_input("31");
+        let request = admin.begin_move().unwrap();
+        assert_eq!(
+            request.action,
+            AdminAction::ReaddressPeer {
+                name: "nas-04".parse().unwrap(),
+                host: host(31)
+            }
+        );
+        admin.finish_move(&Ok(AdminDone::Done));
+        assert_eq!(admin.move_form, None);
+        assert_eq!(admin.notice(), Some("Moved nas-04 to 10.66.0.31"));
+    }
+
+    #[test]
+    fn test_a_phones_profiles_never_replace_a_file() {
+        let mut fixture = Fixture::unlocked();
+        let admin = &mut fixture.admin;
+        admin.open_section(Section::Bundles);
+        assert_eq!(admin.title(), "Admin · Bundles");
+        let files: Vec<ExportedFile> = ["lan", "internet", "full"]
+            .iter()
+            .map(|profile| ExportedFile {
+                name: format!("phone-05-{profile}.json"),
+                content: Vec::new(),
+            })
+            .collect();
+
+        admin.begin_export("phone-05").unwrap();
+        let bundle = admin
+            .finish_export("phone-05", &Ok(AdminDone::BundleExported(files)))
+            .unwrap();
+        assert!(!bundle.is_single());
+        admin.finish_save_bundle("phone-05", BundleSave::Exists);
+
+        assert_eq!(
+            admin.notice(),
+            Some(
+                "A file with that name is there already. Pick another folder; bundles never \
+                 replace a file."
+            )
+        );
+        admin.finish_save_bundle("phone-05", BundleSave::Failed);
+        assert_eq!(admin.peers_error(), Some(strings::ADMIN_BUNDLE_FAILED));
+    }
+
+    #[test]
+    fn test_a_refused_key_locks_admin_from_any_change() {
+        let mut fixture = Fixture::unlocked();
+        let admin = &mut fixture.admin;
+        admin.open_section(Section::Peers);
+        admin.take_reads();
+        admin.ask_revoke("laptop-02");
+        admin.begin_revoke().unwrap();
+
+        admin.finish_revoke("laptop-02", &refused(ApiError::KeyNotAdmin));
+
+        assert!(!admin.is_unlocked());
+        assert_eq!(admin.section(), Section::Unlock);
+        assert_eq!(admin.unlock_error(), Some(KEY_NOT_ADMIN));
+    }
+
+    #[test]
+    fn test_the_audit_log_locks_admin_when_the_server_says_admin_is_needed() {
+        let mut fixture = Fixture::unlocked();
+        let admin = &mut fixture.admin;
+        admin.open_section(Section::AuditLog);
+        assert_eq!(admin.take_reads(), vec![AdminRead::Audit]);
+        assert!(admin.begin_load_audit());
+        admin.finish_load_audit(Ok(AuditLog {
+            entries: Vec::new(),
+        }));
+        assert!(admin.is_audit_empty());
+
+        admin.finish_load_audit(Err(CallFailure::Refused(Error::Server(
+            ApiError::AdminOnly,
+        ))));
+
+        assert_eq!(admin.audit_error(), Some(strings::ADMIN_LOCKED_EXPIRED));
+        assert!(!admin.is_unlocked());
+        assert_eq!(admin.section(), Section::Unlock);
+    }
+
+    #[test]
+    fn test_back_goes_from_an_area_to_the_hub_and_refresh_reads_again() {
+        let mut fixture = Fixture::unlocked();
+        let admin = &mut fixture.admin;
+        admin.open_section(Section::Peers);
+        assert_eq!(admin.title(), "Admin · Peers");
+        assert_eq!(admin.refresh(), Some(AdminRead::Peers));
+        admin.open_section(Section::AuditLog);
+        assert_eq!(admin.refresh(), Some(AdminRead::Audit));
+
+        assert!(admin.back());
+        assert_eq!(admin.section(), Section::Hub);
+        assert!(!admin.back(), "the hub's Back leaves the page");
+
+        admin.lock();
+        assert_eq!(admin.section(), Section::Unlock);
+        assert_eq!(
+            admin.unlock_error(),
+            None,
+            "the Lock button gives no reason"
+        );
+        assert_eq!(admin.refresh(), Some(AdminRead::Keys));
+    }
+
+    #[test]
+    fn test_a_closed_page_reopens_on_the_hub_while_unlocked() {
+        let mut fixture = Fixture::unlocked();
+        let admin = &mut fixture.admin;
+        admin.open_section(Section::Peers);
+        admin.take_reads();
+        admin.close();
+
+        admin.open();
+
+        assert_eq!(admin.section(), Section::Hub);
+        assert_eq!(admin.take_reads(), vec![AdminRead::Peers]);
+        fixture.clock.advance(UNLOCK_LIFETIME_SECONDS);
+        fixture.admin.close();
+        fixture.admin.open();
+        assert_eq!(fixture.admin.section(), Section::Unlock);
+        assert_eq!(fixture.admin.take_reads(), vec![AdminRead::Keys]);
+    }
+}

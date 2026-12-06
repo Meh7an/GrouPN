@@ -15,13 +15,18 @@ use fake_agent::{
 };
 use groupn_linux_core::{
     CallFailure,
+    admin::{
+        AdminDone, AdminFailure, AdminRequest,
+        ssh::{SshAgentClient, SshKey},
+    },
     agent::{Gateway, StatusEvent, follow_status},
     rules::RuleChange,
 };
 use shared::{
-    ConnectionState, DomainMatch, Exit, HostNumber, Profile, RoutingRule, RuleCounts, RuleListKind,
-    api::ApiError,
+    AdminAction, AuditOutcome, ConnectionState, DeviceKind, DomainMatch, Exit, HostNumber, Peer,
+    Profile, RoutingRule, RuleCounts, RuleListKind, api::ApiError,
 };
+use ssh_key::{PrivateKey, Signature, SigningKey, private::Ed25519Keypair};
 use tokio::sync::{Notify, mpsc};
 
 const NODE: &[u8] = include_bytes!("../../../../fake-agent/fixtures/laptop-07.groupn");
@@ -46,7 +51,11 @@ fn unique_endpoint() -> Endpoint {
 }
 
 fn start(scenario: Scenario, connect: Duration) -> (Gateway, SocketFile) {
-    let agent = FakeAgent::new(Options {
+    serve(fake(scenario, connect))
+}
+
+fn fake(scenario: Scenario, connect: Duration) -> FakeAgent {
+    FakeAgent::new(Options {
         scenario,
         connect_fails: false,
         timings: Timings {
@@ -55,7 +64,10 @@ fn start(scenario: Scenario, connect: Duration) -> (Gateway, SocketFile) {
             ..Timings::default()
         },
         log: false,
-    });
+    })
+}
+
+fn serve(agent: FakeAgent) -> (Gateway, SocketFile) {
     let endpoint = unique_endpoint();
     let incoming = transport::listen(&endpoint).unwrap();
     tokio::spawn(transport::serve(agent, incoming));
@@ -177,6 +189,169 @@ async fn test_lan_lists_need_a_connected_lan() {
     assert_eq!(peers.peers.len(), 6);
     // The sample's six, plus this device's announced Game server, which the app leaves out.
     assert_eq!(services.services.len(), 7);
+}
+
+/// A fixed ed25519 key, made in memory for the test.
+fn private_key(seed: u8, comment: &str) -> PrivateKey {
+    let mut key = PrivateKey::from(Ed25519Keypair::from_seed(&[seed; 32]));
+    key.set_comment(comment);
+    key
+}
+
+fn field(bytes: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(bytes.len()).unwrap();
+    [length.to_be_bytes().as_slice(), bytes].concat()
+}
+
+/// The bound brings `SigningKey`'s supertrait `Signer` into reach without naming its crate.
+fn raw_signature<K: SigningKey>(key: &K, data: &[u8]) -> Signature {
+    key.try_sign(data).unwrap()
+}
+
+/// Answers one SSH agent request as ssh-agent does, holding only `key`.
+fn ssh_agent_answer(key: &PrivateKey, request: &[u8]) -> Vec<u8> {
+    let blob = key.public_key().to_bytes().unwrap();
+    match request.first() {
+        Some(11) => [
+            vec![12],
+            1_u32.to_be_bytes().to_vec(),
+            field(&blob),
+            field(key.comment().as_bytes()),
+        ]
+        .concat(),
+        Some(13) => {
+            let key_length = u32::from_be_bytes(request[1..5].try_into().unwrap()) as usize;
+            let rest = &request[5 + key_length..];
+            let data_length = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+            let signature = raw_signature(key, &rest[4..4 + data_length]);
+            let blob = [
+                field(signature.algorithm().as_str().as_bytes()),
+                field(signature.as_bytes()),
+            ]
+            .concat();
+            [vec![14], field(&blob)].concat()
+        }
+        _ => vec![5],
+    }
+}
+
+/// An SSH agent on a Unix socket that holds `key`, serving until the test ends.
+fn start_ssh_agent(key: PrivateKey) -> (SshAgentClient, SocketFile) {
+    use std::{
+        io::{Read as _, Write as _},
+        os::unix::net::UnixListener,
+    };
+
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "groupn-linux-ssh-agent-{}-{n}.sock",
+        std::process::id()
+    ));
+    let listener = UnixListener::bind(&path).unwrap();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().map_while(Result::ok) {
+            let mut length = [0; 4];
+            if stream.read_exact(&mut length).is_err() {
+                continue;
+            }
+            let mut request = vec![0; u32::from_be_bytes(length) as usize];
+            if stream.read_exact(&mut request).is_err() {
+                continue;
+            }
+            let _ = stream.write_all(&field(&ssh_agent_answer(&key, &request)));
+        }
+    });
+    (SshAgentClient::new(Some(path.clone())), SocketFile(path))
+}
+
+#[tokio::test]
+async fn test_admin_actions_are_signed_by_the_ssh_agent_and_verified() {
+    let admin = private_key(7, "you@laptop-07");
+    let line = admin.public_key().to_openssh().unwrap();
+    let agent = fake(Scenario::Connected, Duration::from_millis(50))
+        .with_admin_key(&line)
+        .unwrap();
+    let (gateway, _socket) = serve(agent);
+    let (ssh, _ssh_socket) = start_ssh_agent(admin);
+
+    let keys = ssh.list_keys().await.unwrap();
+    assert_eq!(keys.others, 0);
+    let key: SshKey = keys.usable[0].clone();
+    assert_eq!(key.comment(), "you@laptop-07");
+    let run = |action| {
+        let request = AdminRequest {
+            key: key.clone(),
+            action,
+        };
+        gateway.admin(&ssh, request)
+    };
+
+    assert_eq!(run(AdminAction::Unlock).await, Ok(AdminDone::Done));
+    let peer = Peer::new(
+        "test-01".parse().unwrap(),
+        DeviceKind::Node,
+        HostNumber::new(30).unwrap(),
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(
+        run(AdminAction::AddPeer { peer }).await,
+        Ok(AdminDone::PeerAdded(Some("test-01".to_owned())))
+    );
+    assert_eq!(gateway.list_peers().await.unwrap().peers.len(), 7);
+    let name: shared::PeerName = "test-01".parse().unwrap();
+    let Ok(AdminDone::BundleExported(files)) =
+        run(AdminAction::ExportBundle { name: name.clone() }).await
+    else {
+        panic!("no bundle came back");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        run(AdminAction::RevokePeer { name }).await,
+        Ok(AdminDone::Done)
+    );
+    assert_eq!(gateway.list_peers().await.unwrap().peers.len(), 6);
+
+    let log = gateway.get_audit_log(200).await.unwrap();
+    assert_eq!(log.entries.len(), 4);
+    assert!(matches!(
+        log.entries[0].action,
+        AdminAction::RevokePeer { .. }
+    ));
+    assert!(
+        log.entries
+            .iter()
+            .all(|entry| entry.outcome == AuditOutcome::Done)
+    );
+}
+
+#[tokio::test]
+async fn test_a_key_off_the_admin_list_is_refused_after_signing() {
+    let admin = private_key(7, "you@laptop-07");
+    let agent = fake(Scenario::Connected, Duration::from_millis(50))
+        .with_admin_key(&admin.public_key().to_openssh().unwrap())
+        .unwrap();
+    let (gateway, _socket) = serve(agent);
+    let (ssh, _ssh_socket) = start_ssh_agent(private_key(8, "someone@else"));
+    let key = ssh.list_keys().await.unwrap().usable.remove(0);
+
+    let refused = gateway
+        .admin(
+            &ssh,
+            AdminRequest {
+                key,
+                action: AdminAction::Unlock,
+            },
+        )
+        .await;
+
+    assert_eq!(
+        refused,
+        Err(AdminFailure::Call(CallFailure::Refused(Error::Server(
+            ApiError::KeyNotAdmin
+        ))))
+    );
 }
 
 #[tokio::test]
