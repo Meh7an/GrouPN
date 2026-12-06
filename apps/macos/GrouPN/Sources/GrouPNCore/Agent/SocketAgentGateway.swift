@@ -122,6 +122,67 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
+    public func listRules() async throws(AgentCallError) -> Groupn_Agent_V1_ListRulesResponse {
+        try await unary { agent, options in
+            try await agent.listRules(Groupn_Agent_V1_ListRulesRequest(), options: options)
+        }
+    }
+
+    public func addRule(_ list: RuleList, _ value: String, _ match: DomainMatch)
+        async throws(AgentCallError) -> Groupn_Agent_V1_AddRuleResponse
+    {
+        var request = Groupn_Agent_V1_AddRuleRequest()
+        request.list = list
+        request.value = value
+        request.domainMatch = match
+        return try await unary { [request] agent, options in
+            try await agent.addRule(request, options: options)
+        }
+    }
+
+    public func updateRule(
+        _ rule: RoutingRule,
+        _ list: RuleList,
+        _ value: String,
+        _ match: DomainMatch
+    ) async throws(AgentCallError) -> Groupn_Agent_V1_UpdateRuleResponse {
+        var request = Groupn_Agent_V1_UpdateRuleRequest()
+        request.rule = rule
+        request.list = list
+        request.value = value
+        request.domainMatch = match
+        return try await unary { [request] agent, options in
+            try await agent.updateRule(request, options: options)
+        }
+    }
+
+    public func removeRule(_ rule: RoutingRule) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RemoveRuleResponse
+    {
+        var request = Groupn_Agent_V1_RemoveRuleRequest()
+        request.rule = rule
+        return try await unary { [request] agent, options in
+            try await agent.removeRule(request, options: options)
+        }
+    }
+
+    public func importRules(_ content: [UInt8], dryRun: Bool) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ImportRulesResponse
+    {
+        var request = Groupn_Agent_V1_ImportRulesRequest()
+        request.content = Data(content)
+        request.dryRun = dryRun
+        return try await unary { [request] agent, options in
+            try await agent.importRules(request, options: options)
+        }
+    }
+
+    public func exportRules() async throws(AgentCallError) -> Groupn_Agent_V1_ExportRulesResponse {
+        try await unary { agent, options in
+            try await agent.exportRules(Groupn_Agent_V1_ExportRulesRequest(), options: options)
+        }
+    }
+
     public func previewBundle(_ bundle: [UInt8]) async throws(AgentCallError)
         -> Groupn_Agent_V1_PreviewBundleResponse
     {

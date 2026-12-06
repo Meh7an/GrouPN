@@ -46,7 +46,12 @@ final class AppState {
             gateway: gateway,
             status: StatusModel(gateway: gateway, clipboard: Pasteboard()),
             firstRun: FirstRunModel(gateway: gateway),
-            lan: LanModel(gateway: gateway, clipboard: Pasteboard(), launcher: Browser())
+            lan: LanModel(gateway: gateway, clipboard: Pasteboard(), launcher: Browser()),
+            rules: RulesModel(
+                gateway: gateway,
+                picker: RulesFilePicker(),
+                saver: ExportedFileSaver()
+            )
         )
     }
 
@@ -122,7 +127,7 @@ struct AppCommands: Commands {
                     shell.showView(view)
                 }
                 .keyboardShortcut(view.shortcut, modifiers: .command)
-                .disabled(!shell.isViewAvailable(view) || !shell.isSwitcherVisible)
+                .disabled(!shell.isSwitcherVisible)
             }
             Button(Strings.refresh) {
                 Task { await shell.refresh() }

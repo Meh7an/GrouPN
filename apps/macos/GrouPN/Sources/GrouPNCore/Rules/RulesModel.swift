@@ -1,0 +1,344 @@
+import AgentContract
+import Observation
+
+/// Which rules the Rules view lists.
+public enum RuleFilter: Sendable, CaseIterable {
+    case all
+    case always
+    case never
+}
+
+/// The Rules view (design/screens/ScreenRules.dc.html): both lists as one, most specific first,
+/// with Always and Never tags, a filter, add, edit, move, remove, and import and export of a
+/// rules file. The agent applies the rules in every state, so the view works while off and down
+/// too; a line on top says what the rules do now. After each change the view reads the lists
+/// again, so it always shows them as the agent keeps them.
+@MainActor
+@Observable
+public final class RulesModel {
+    /// The largest rules file the app reads, as the agent takes; real ones are a few kilobytes.
+    public nonisolated static let maxFileBytes = 1024 * 1024
+
+    @ObservationIgnored private let gateway: any AgentGateway
+    @ObservationIgnored private let picker: any FilePicker
+    @ObservationIgnored private let saver: any FileSaver
+
+    private var saved = RuleLists()
+
+    public var filter = RuleFilter.all
+    /// What the rules do in the current state, as the line on top says it.
+    public private(set) var stateLine = ""
+    /// The VPN is down, so always rules go direct: the line shows as a warning.
+    public private(set) var isBypassed = false
+    /// Whether lists were read since the app started.
+    public private(set) var isLoaded = false
+    /// A read or a change is in flight.
+    public private(set) var isBusy = false
+    /// Why the last read or change failed; nil after one that worked.
+    public private(set) var error: String?
+    /// What the last import or export did, until the next change.
+    public private(set) var notice: String?
+
+    public init(gateway: any AgentGateway, picker: any FilePicker, saver: any FileSaver) {
+        self.gateway = gateway
+        self.picker = picker
+        self.saver = saver
+    }
+
+    public var rows: [RuleRow] {
+        let ordered = RuleText.mostSpecificFirst(saved)
+        return ordered.filter(isShown).map { entry in
+            let overridden = ordered.first { other in
+                other.list != entry.list && RuleText.overrides(entry.rule, other.rule)
+            }
+            return RuleRow(entry.rule, list: entry.list, overrides: overridden?.rule)
+        }
+    }
+
+    /// The filter's labels: "All · 5", "Always · 3", "Never · 2".
+    public func label(of filter: RuleFilter) -> String {
+        switch filter {
+        case .all: Strings.rulesFilterAll(saved.always.count + saved.never.count)
+        case .always: Strings.rulesFilterAlways(saved.always.count)
+        case .never: Strings.rulesFilterNever(saved.never.count)
+        }
+    }
+
+    public var isFirstLoad: Bool {
+        isBusy && !isLoaded
+    }
+
+    public var canEdit: Bool {
+        isLoaded && !isBusy
+    }
+
+    /// Both lists are empty: the view shows its empty page.
+    public var isEmpty: Bool {
+        isLoaded && saved.always.isEmpty && saved.never.isEmpty
+    }
+
+    public var hasRows: Bool {
+        !rows.isEmpty
+    }
+
+    /// The filter shows once lists were read and hold a rule.
+    public var isFilterShown: Bool {
+        isLoaded && !isEmpty
+    }
+
+    /// Rules exist, but none in the chosen list.
+    public var isFilteredEmpty: Bool {
+        isLoaded && !isEmpty && !hasRows
+    }
+
+    /// No read worked yet: the view shows the error with Try Again.
+    public var isLoadFailed: Bool {
+        !isLoaded && error != nil
+    }
+
+    /// Follows the agent's status: the line on top, and a read when the agent's rule counts
+    /// differ from the lists shown, such as after a change from the command line.
+    public func apply(_ status: AgentStatus) {
+        let connection = status.connection.state
+        var down = false
+        if case .down = connection {
+            down = true
+        }
+        isBypassed = (status.routes.hasAlways && status.routes.always == .bypassed) || down
+        stateLine =
+            switch connection {
+            case _ where isBypassed: Strings.rulesLineDown
+            case .connected(let connected):
+                Strings.rulesLineConnected(Names.name(of: connected.selection.profile))
+            case .connecting, .reconnecting: Strings.rulesLineConnecting
+            default: Strings.rulesLineOff
+            }
+        if isLoaded, !isBusy, status.hasRules, !matches(status.rules) {
+            Task { await load() }
+        }
+    }
+
+    /// Reads the lists again; nothing happens while a change is in flight.
+    public func load() async {
+        guard !isBusy else { return }
+        isBusy = true
+        error = nil
+        defer { isBusy = false }
+        await read()
+    }
+
+    /// The add sheet, or the edit sheet for `row`.
+    public func makeEditor(_ row: RuleRow?) -> RuleEditor {
+        let others = RuleText.mostSpecificFirst(saved).filter { $0.rule != row?.rule }
+        return RuleEditor(
+            editing: row,
+            startList: filter == .never ? .never : .always,
+            others: others
+        )
+    }
+
+    /// Adds the sheet's rule, or puts it in place of the one it edits. Returns true once the
+    /// agent kept it; otherwise the sheet shows why and stays open.
+    public func saveEditor(_ editor: RuleEditor) async -> Bool {
+        guard let value = editor.build() else { return false }
+        let gateway = gateway
+        let list = editor.list
+        let match = editor.match
+        let editing = editor.editing?.rule
+        editor.isSaving = true
+        editor.saveError = nil
+        let refusal = await change { () throws(AgentCallError) in
+            if let editing {
+                try await gateway.updateRule(editing, list, value, match).result?.refusal
+            } else {
+                try await gateway.addRule(list, value, match).result?.refusal
+            }
+        }
+        editor.isSaving = false
+        editor.saveError = refusal
+        return refusal == nil
+    }
+
+    /// Moves a rule to the other list, at its end.
+    public func move(_ row: RuleRow) async {
+        let gateway = gateway
+        await change { () throws(AgentCallError) in
+            try await gateway.updateRule(
+                row.rule,
+                RuleText.other(row.list),
+                row.value,
+                RuleText.match(of: row.rule)
+            ).result?.refusal
+        }
+    }
+
+    /// Removes a rule at once; it asks nothing, as the design draws it.
+    public func remove(_ row: RuleRow) async {
+        let gateway = gateway
+        await change { () throws(AgentCallError) in
+            try await gateway.removeRule(row.rule).result?.refusal
+        }
+    }
+
+    /// Asks for a rules file and the agent's dry run of it. Returns the preview to confirm, or
+    /// nil when the user cancelled or the file can't be imported, which sets the error.
+    public func previewImport() async -> RuleImportPreview? {
+        guard canEdit, let file = await picker.pick() else { return nil }
+        notice = nil
+        guard let content = file.content else {
+            error = Strings.errorRulesFileUnreadable
+            return nil
+        }
+        if content.isEmpty {
+            error = Strings.errorRulesFileEmpty
+            return nil
+        }
+        if content.count > Self.maxFileBytes {
+            error = Strings.errorRulesFileTooLarge
+            return nil
+        }
+        isBusy = true
+        error = nil
+        defer { isBusy = false }
+        let bytes = [UInt8](content)
+        do {
+            switch try await gateway.importRules(bytes, dryRun: true).result {
+            case .report(let report):
+                return RuleImportPreview(fileName: file.name, content: bytes, report: report)
+            case .error(let refusal):
+                error = Names.describe(refusal)
+            case nil:
+                error = Strings.errorRefused
+            }
+        } catch {
+            self.error = Strings.errorUnavailable
+        }
+        return nil
+    }
+
+    /// Imports the previewed file; returns true once the agent added its rules.
+    public func importRules(_ preview: RuleImportPreview) async -> Bool {
+        let gateway = gateway
+        var added: UInt32?
+        let refusal = await change { () throws(AgentCallError) in
+            switch try await gateway.importRules(preview.content, dryRun: false).result {
+            case .report(let report):
+                added = report.added.always + report.added.never
+                return nil
+            case .error(let refusal):
+                return refusal
+            case nil:
+                return nil
+            }
+        }
+        guard refusal == nil, let added else { return false }
+        notice = added == 1 ? Strings.rulesImportedOne : Strings.rulesImportedMany(added)
+        return true
+    }
+
+    /// Saves both lists as a rules file where the user picks.
+    public func export() async {
+        guard canEdit else { return }
+        isBusy = true
+        error = nil
+        notice = nil
+        defer { isBusy = false }
+        let file: ExportedFile
+        do {
+            switch try await gateway.exportRules().result {
+            case .file(let exported):
+                file = exported
+            case .error(let refusal):
+                error = Names.describe(refusal)
+                return
+            case nil:
+                error = Strings.errorRefused
+                return
+            }
+        } catch {
+            self.error = Strings.errorUnavailable
+            return
+        }
+        switch await saver.save(file) {
+        case .saved: notice = Strings.rulesExported
+        case .cancelled: break
+        case .failed: error = Strings.errorRulesNotSaved
+        }
+    }
+
+    /// Runs one change, then reads the lists again. Returns the agent's refusal worded, or nil
+    /// once it kept the change.
+    @discardableResult
+    private func change(
+        _ body: () async throws(AgentCallError) -> ResponseError?
+    ) async -> String? {
+        guard canEdit else { return Strings.errorBusy }
+        isBusy = true
+        error = nil
+        notice = nil
+        defer { isBusy = false }
+        do {
+            if let refusal = try await body() {
+                let worded = Names.describe(refusal)
+                error = worded
+                return worded
+            }
+        } catch {
+            self.error = Strings.errorUnavailable
+            return self.error
+        }
+        await read()
+        return nil
+    }
+
+    private func read() async {
+        do {
+            switch try await gateway.listRules().result {
+            case .rules(let lists):
+                saved = lists
+                isLoaded = true
+            case .error(let refusal):
+                error = Names.describe(refusal)
+            case nil:
+                error = Strings.errorRefused
+            }
+        } catch {
+            self.error = Strings.errorUnavailable
+        }
+    }
+
+    private func isShown(_ entry: ListedRule) -> Bool {
+        switch filter {
+        case .all: true
+        case .always: entry.list == .always
+        case .never: entry.list == .never
+        }
+    }
+
+    private func matches(_ counts: Groupn_Agent_V1_RuleCounts) -> Bool {
+        Int(counts.always) == saved.always.count && Int(counts.never) == saved.never.count
+    }
+}
+
+/// The result of a rule change: what the agent kept, or why it refused.
+protocol RuleChangeResult {
+    var refusal: ResponseError? { get }
+}
+
+extension Groupn_Agent_V1_AddRuleResponse.OneOf_Result: RuleChangeResult {
+    var refusal: ResponseError? {
+        if case .error(let error) = self { error } else { nil }
+    }
+}
+
+extension Groupn_Agent_V1_UpdateRuleResponse.OneOf_Result: RuleChangeResult {
+    var refusal: ResponseError? {
+        if case .error(let error) = self { error } else { nil }
+    }
+}
+
+extension Groupn_Agent_V1_RemoveRuleResponse.OneOf_Result: RuleChangeResult {
+    var refusal: ResponseError? {
+        if case .error(let error) = self { error } else { nil }
+    }
+}

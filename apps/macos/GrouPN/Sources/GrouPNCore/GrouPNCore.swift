@@ -23,12 +23,35 @@ public protocol Clipboard {
     func setText(_ text: String)
 }
 
+/// Asks the user for a file to read, such as a rules file.
+@MainActor
+public protocol FilePicker {
+    /// Returns the file, or nil when the user cancelled.
+    func pick() async -> PickedFile?
+}
+
+/// How saving an exported file ended.
+public enum SaveResult: Sendable {
+    case saved
+    case cancelled
+    case failed
+}
+
+/// Saves a file the agent exported where the user picks, through a save panel that asks before
+/// replacing a file.
+@MainActor
+public protocol FileSaver {
+    /// Writes the file; the panel suggests its name.
+    func save(_ file: ExportedFile) async -> SaveResult
+}
+
 /// A file the user picked or dropped.
 public struct PickedFile: Sendable, Equatable {
     /// The file name, without its folder.
     public var name: String
-    /// The bytes read, at most `FirstRunModel.maxBundleBytes` plus one so a larger file shows as
-    /// too large; nil when the file could not be read.
+    /// The bytes read, at most the reader's limit plus one (`FirstRunModel.maxBundleBytes`,
+    /// `RulesModel.maxFileBytes`) so a larger file shows as too large; nil when the file could
+    /// not be read.
     public var content: Data?
 
     public init(name: String, content: Data?) {

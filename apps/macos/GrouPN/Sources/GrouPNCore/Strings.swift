@@ -9,6 +9,7 @@ public enum Strings {
     public static let viewPeers = "Peers"
     public static let viewServices = "Services"
     public static let viewRules = "Rules"
+    public static let views = "Views"
     public static let more = "More"
     public static let moreImportBundle = "Import Bundle…"
     public static let moreDiagnostics = "Diagnostics"
@@ -317,6 +318,133 @@ public enum Strings {
     static func servicesFull(_ count: Int) -> String {
         "A device can announce at most \(count) services."
     }
+
+    // Routing rules
+    static let listAlways = "Always via VPN"
+    static let listNever = "Never via VPN"
+    static func rulesLineConnected(_ profile: String) -> String {
+        "Connected in \(profile). Always rules use the VPN; never rules go direct."
+    }
+    static let rulesLineConnecting =
+        "Connecting. Always rules keep using the VPN; never rules take effect once connected."
+    static let rulesLineOff =
+        "Off. Always rules still use the VPN. Never rules take effect when you connect."
+    static let rulesLineDown = "VPN down. Always rules go direct until the tunnel is back."
+    public static let rulesFilterName = "Show rules"
+    static func rulesFilterAll(_ count: Int) -> String { "All · \(count)" }
+    static func rulesFilterAlways(_ count: Int) -> String { "Always · \(count)" }
+    static func rulesFilterNever(_ count: Int) -> String { "Never · \(count)" }
+    public static let rulesListName = "Rules, most specific first"
+    public static let rulesMore = "More rule options"
+    public static let importRulesMenu = "Import Rules…"
+    public static let exportRulesMenu = "Export Rules…"
+    public static let addRule = "Add Rule"
+    public static let rulesEmptyTitle = "No rules yet"
+    public static let rulesEmptyBody = """
+        Add a domain or address that should always use the VPN, even while \(product) is off. \
+        Or add one that should never use it.
+        """
+    public static let rulesFilteredEmpty = "No rules in this list."
+    public static let rulesFailedTitle = "Rules can't be read"
+    static let ruleTagAlways = "Always"
+    static let ruleTagNever = "Never"
+    static let ruleKindSuffix = "And subdomains"
+    static let ruleKindDomain = "This domain only"
+    static let ruleKindAddress = "One address"
+    static let ruleKindRange = "Address range"
+    static func ruleOverrides(_ value: String) -> String { "overrides \(value)" }
+    static func ruleOptions(_ value: String) -> String { "More options for \(value)" }
+    public static let ruleEdit = "Edit…"
+    static func ruleMoveTo(_ list: String) -> String { "Move to \(list)" }
+    static func ruleRemove(_ value: String) -> String { "Remove \(value)" }
+    static func editRuleTitle(_ value: String) -> String { "Edit \(value)" }
+    public static let ruleValueLabel = "Domain, address or range"
+    public static let ruleValuePlaceholder = "example.com"
+    public static let ruleMatchLabel = "Match"
+    static let ruleMatchSubdomains = "This domain and its subdomains"
+    static let ruleMatchExact = "This domain only"
+    public static let ruleListLabel = "Add to"
+    static let ruleAddToAlways = "Always via VPN, even while \(product) is off"
+    static let ruleAddToNever = "Never via VPN, even while connected"
+    public static let rulesHint = """
+        IPs and ranges: 203.0.113.7 or 203.0.113.0/24. Domains match their subdomains unless \
+        you pick this domain only.
+        """
+    static let ruleValueEmpty = "Enter a domain, an address or a range."
+    static func ruleAddressInvalid(_ input: String) -> String {
+        "\(input) isn't a valid address. Use four numbers from 0 to 255, such as 203.0.113.7."
+    }
+    static func ruleRangeInvalid(_ input: String) -> String {
+        """
+        \(input) isn't a valid range. Use an address and a prefix length, such as \
+        203.0.113.0/24.
+        """
+    }
+    static func ruleHostBits(_ input: String, _ range: String) -> String {
+        "\(input) doesn't start its range. Use \(range)."
+    }
+    static let ruleZeroPrefix = "A range of every address (/0) can't be a rule."
+    static func ruleDomainNotAscii(_ input: String) -> String {
+        "\(input) has letters outside ASCII. Use the name's xn-- form."
+    }
+    static func ruleDomainTooLong(_ input: String, _ count: Int) -> String {
+        "\(input) is longer than \(count) characters."
+    }
+    static func ruleDomainInvalid(_ input: String) -> String {
+        """
+        \(input) isn't a valid domain. Each part between dots needs 1 to 63 letters, digits or \
+        hyphens, with no hyphen at either end.
+        """
+    }
+    static func ruleDomainNumeric(_ input: String) -> String {
+        "\(input) isn't a valid domain: its last part is all digits."
+    }
+    static func ruleAlreadyInOther(_ value: String, _ list: String) -> String {
+        """
+        \(value) is already in \(list). A rule can be in one list only: edit it there, or \
+        remove it first.
+        """
+    }
+    static func ruleAlreadyInSame(_ value: String, _ list: String) -> String {
+        "\(value) is already in \(list)."
+    }
+    static func errorRuleInvalid(_ reason: String) -> String { "This rule isn't valid: \(reason)." }
+    static let errorRuleNotFound = "That rule is no longer in either list."
+    static func importRulesTitle(_ file: String) -> String { "Import rules from \(file)?" }
+    static let importNothingNew = "There are no new rules in this file."
+    static let importNewOne = "1 new rule"
+    static func importNewMany(_ count: UInt32) -> String { "\(count) new rules" }
+    static func importAddedBoth(_ subject: String, _ always: UInt32, _ never: UInt32) -> String {
+        "\(subject) will be added: \(always) to Always via VPN, \(never) to Never via VPN."
+    }
+    static func importAddedOne(_ subject: String, _ list: String) -> String {
+        "\(subject) will be added to \(list)."
+    }
+    static let importSkippedOne = "1 line is skipped."
+    static func importSkippedMany(_ count: Int) -> String { "\(count) lines are skipped." }
+    public static let importShowSkipped = "Show Skipped Lines"
+    static func importSkippedLine(_ line: UInt32, _ text: String, _ reason: String) -> String {
+        "Line \(line): \(text), \(reason)"
+    }
+    static let importRulesOne = "Import 1 Rule"
+    static func importRulesMany(_ count: UInt32) -> String { "Import \(count) Rules" }
+    static func skipAlreadyIn(_ list: String) -> String { "already in \(list)" }
+    static let skipAddress = "not a valid address"
+    static func skipHostBits(_ network: String) -> String { "doesn't start its range (\(network))" }
+    static let skipZeroPrefix = "a range of every address"
+    static let skipDomain = "not a valid domain"
+    static let skipHeader = "not [always] or [never]"
+    static let skipOutsideList = "not under [always] or [never]"
+    static let skipInvalid = "not a valid rule"
+    static let errorRulesFileUnreadable =
+        "This file can't be read. Choose another copy of the rules file."
+    static let errorRulesFileEmpty = "This file is empty."
+    static let errorRulesFileTooLarge = "This file is too large to be a rules file."
+    static let errorRulesNotSaved = "The rules file couldn't be saved. Pick another place."
+    static let rulesImportedOne = "Added 1 rule."
+    static func rulesImportedMany(_ count: UInt32) -> String { "Added \(count) rules." }
+    static let rulesExported = "Rules exported."
+    public static let rulesFileType = "\(product) rules"
 
     // The unreachable page
     public static let unreachableTitle = "Can't reach the \(product) service"

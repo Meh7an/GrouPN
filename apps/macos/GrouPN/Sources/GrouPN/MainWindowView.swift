@@ -1,4 +1,3 @@
-import AppKit
 import GrouPNCore
 import SwiftUI
 
@@ -45,9 +44,10 @@ struct MainWindowView: View {
             FirstRunView(model: shell.firstRun, heading: shell.heading)
         case .main:
             switch shell.view {
-            case .status, .rules: StatusView(status: shell.status)
+            case .status: StatusView(status: shell.status, editRules: shell.showRules)
             case .peers: PeersView(shell: shell)
             case .services: ServicesView(shell: shell)
+            case .rules: RulesView(rules: shell.rules)
             }
         case .peerDetail:
             if let detail = shell.lan.detail {
@@ -93,45 +93,26 @@ struct MainWindowView: View {
     }
 }
 
-/// The segmented view switcher. SwiftUI's segmented Picker cannot disable one segment, so
-/// this is AppKit's control, which can.
-private struct ViewSwitcher: NSViewRepresentable {
+/// The segmented view switcher (DESIGN.md, macOS navigation).
+private struct ViewSwitcher: View {
     let shell: ShellModel
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(shell: shell)
-    }
-
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl(
-            labels: ShellView.allCases.map(\.title),
-            trackingMode: .selectOne,
-            target: context.coordinator,
-            action: #selector(Coordinator.picked(_:))
-        )
-        for view in ShellView.allCases {
-            control.setEnabled(shell.isViewAvailable(view), forSegment: view.rawValue)
+    var body: some View {
+        Picker(Strings.views, selection: selection) {
+            ForEach(ShellView.allCases) { view in
+                Text(view.title).tag(view)
+            }
         }
-        return control
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
     }
 
-    func updateNSView(_ control: NSSegmentedControl, context: Context) {
-        control.selectedSegment = shell.view.rawValue
-        control.setAccessibilityLabel(shell.view.title)
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        let shell: ShellModel
-
-        init(shell: ShellModel) {
-            self.shell = shell
-        }
-
-        @objc func picked(_ control: NSSegmentedControl) {
-            guard let view = ShellView(rawValue: control.selectedSegment) else { return }
+    private var selection: Binding<ShellView> {
+        Binding {
+            shell.view
+        } set: { view in
             shell.showView(view)
-            control.selectedSegment = shell.view.rawValue
         }
     }
 }

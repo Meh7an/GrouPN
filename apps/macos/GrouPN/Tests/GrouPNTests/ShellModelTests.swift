@@ -27,6 +27,7 @@ struct ShellModelTests {
             status: status,
             firstRun: firstRun,
             lan: lan,
+            rules: RulesModel(gateway: gateway, picker: FakePicker(), saver: FakeSaver()),
             delay: delay.delay
         )
         return (shell, Task { await shell.run() })
@@ -157,17 +158,38 @@ struct ShellModelTests {
         #expect(!shell.canRefresh)
     }
 
-    @Test func rulesIsNotOfferedUntilItsMilestone() async {
+    @Test func editRulesOpensTheRulesViewWhichReadsTheListsAndFollowsStatus() async {
         let (shell, running) = start()
         defer { running.cancel() }
-        gateway.push(Statuses.connected())
+        gateway.push(Statuses.down())
         await waitUntil { shell.page == .main }
+        #expect(gateway.ruleReads == 0)
 
-        shell.showView(.rules)
+        shell.showRules()
+
+        #expect(shell.view == .rules)
+        await waitUntil { shell.rules.isLoaded }
+        #expect(gateway.ruleReads == 1)
+        #expect(shell.rules.rows.count == 5)
+        #expect(shell.rules.isBypassed)
+        #expect(gateway.peerReads == 0)
+        #expect(shell.canRefresh)
+
+        await shell.refresh()
+        #expect(gateway.ruleReads == 2)
+    }
+
+    @Test func editRulesDoesNothingOnASecondaryPage() async {
+        let (shell, running) = start()
+        defer { running.cancel() }
+        gateway.push(Statuses.off())
+        await waitUntil { shell.page == .main }
+        shell.showImport()
+
+        shell.showRules()
 
         #expect(shell.view == .status)
-        #expect(!shell.isViewAvailable(.rules))
-        #expect(shell.isViewAvailable(.peers))
+        #expect(shell.page == .importBundle)
     }
 
     @Test func aPeerOpensAsASecondaryPageWithBack() async {

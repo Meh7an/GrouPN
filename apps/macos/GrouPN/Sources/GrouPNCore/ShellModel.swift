@@ -44,6 +44,7 @@ public final class ShellModel {
     public let firstRun: FirstRunModel
     public let lan: LanModel
     public let local: LocalServicesModel
+    public let rules: RulesModel
 
     public private(set) var page = ShellPage.starting {
         didSet { pageChanged() }
@@ -59,6 +60,7 @@ public final class ShellModel {
         status: StatusModel,
         firstRun: FirstRunModel,
         lan: LanModel,
+        rules: RulesModel,
         delay: @escaping Delay = realDelay
     ) {
         self.gateway = gateway
@@ -66,6 +68,7 @@ public final class ShellModel {
         self.status = status
         self.firstRun = firstRun
         self.lan = lan
+        self.rules = rules
         local = LocalServicesModel(gateway: gateway)
         firstRun.onImported = { [weak self] in
             guard let self, page == .importBundle else { return }
@@ -86,11 +89,6 @@ public final class ShellModel {
     /// which the agent keeps in any state.
     public var isServicesViewShown: Bool {
         page == .main && view == .services
-    }
-
-    /// Whether the switcher offers a view. Rules arrives in M5.6b.
-    public func isViewAvailable(_ view: ShellView) -> Bool {
-        view != .rules
     }
 
     /// The bundle page's heading: first run or Import Bundle.
@@ -134,8 +132,13 @@ public final class ShellModel {
 
     /// The switcher picked a view.
     public func showView(_ view: ShellView) {
-        guard isViewAvailable(view) else { return }
         self.view = view
+    }
+
+    /// Status's Edit Rules: the Rules view.
+    public func showRules() {
+        guard page == .main else { return }
+        view = .rules
     }
 
     public func showImport() {
@@ -160,7 +163,7 @@ public final class ShellModel {
     /// Whether the page on screen has lists to read again (Command-R).
     public var canRefresh: Bool {
         page == .peerDetail || page == .localServices
-            || (page == .main && (view == .peers || view == .services))
+            || (page == .main && view != .status)
     }
 
     /// Reads the lists on screen again.
@@ -168,6 +171,8 @@ public final class ShellModel {
         guard canRefresh else { return }
         if page == .localServices {
             await local.load()
+        } else if page == .main && view == .rules {
+            await rules.load()
         } else {
             await lan.refresh()
         }
@@ -183,6 +188,7 @@ public final class ShellModel {
     private func onStatus(_ status: AgentStatus) {
         self.status.apply(status)
         lan.apply(status)
+        rules.apply(status)
         if !status.hasSelection {
             if page != .firstRun {
                 firstRun.reset()
@@ -203,8 +209,10 @@ public final class ShellModel {
     private func viewChanged() {
         updateLanActive()
         // The Services view's link counts this device's announced services.
-        if view == .services {
-            Task { await local.load() }
+        switch view {
+        case .services: Task { await local.load() }
+        case .rules: Task { await rules.load() }
+        case .status, .peers: break
         }
     }
 

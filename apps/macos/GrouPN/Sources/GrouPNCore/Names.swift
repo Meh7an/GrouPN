@@ -27,7 +27,31 @@ public enum Names {
         switch error.kind {
         case .agent(let agent): describe(agent)
         case .server(let server): describe(server)
-        default: Strings.errorRefused
+        case .invalid(let invalid): Strings.errorRuleInvalid(problem(with: invalid))
+        case .rule(let rule):
+            switch rule.kind {
+            case .alreadyInList(let taken):
+                Strings.ruleAlreadyInOther(
+                    RuleText.value(of: taken.rule),
+                    RuleText.listName(taken.list)
+                )
+            case nil: Strings.errorRefused
+            }
+        case nil: Strings.errorRefused
+        }
+    }
+
+    /// What is wrong with a rule's value, short, as the import preview lists it: "not a valid
+    /// address".
+    public static func problem(with error: Groupn_Agent_V1_ValidationError) -> String {
+        switch error.problem {
+        case .address: Strings.skipAddress
+        case .hostBitsSet(let range): Strings.skipHostBits(range.network)
+        case .zeroPrefix: Strings.skipZeroPrefix
+        case .domain: Strings.skipDomain
+        case .ruleListHeader: Strings.skipHeader
+        case .ruleOutsideList: Strings.skipOutsideList
+        default: Strings.skipInvalid
         }
     }
 
@@ -60,7 +84,8 @@ public enum Names {
             return port.by.isEmpty
                 ? Strings.errorPortInUseUnknown(port.port)
                 : Strings.errorPortInUse(port.port, port.by)
-        case .ruleNotFound, nil: return Strings.errorRefused
+        case .ruleNotFound: return Strings.errorRuleNotFound
+        case nil: return Strings.errorRefused
         }
     }
 

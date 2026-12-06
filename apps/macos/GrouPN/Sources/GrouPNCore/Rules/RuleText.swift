@@ -1,0 +1,252 @@
+import AgentContract
+import Foundation
+
+/// A rule read from the add form, or why the text is not one.
+public struct ParsedRule: Sendable, Equatable {
+    /// The rule as the agent stores it; nil when the text is not valid.
+    public var rule: RoutingRule?
+    /// Why the text is not valid; nil when it is.
+    public var error: String?
+
+    static func valid(_ rule: RoutingRule) -> ParsedRule {
+        ParsedRule(rule: rule, error: nil)
+    }
+
+    static func invalid(_ error: String) -> ParsedRule {
+        ParsedRule(rule: nil, error: error)
+    }
+}
+
+/// A rule with the list it is in.
+public struct ListedRule: Sendable, Equatable {
+    public var rule: RoutingRule
+    public var list: RuleList
+}
+
+/// Reads rules the way the agent does (shared's `RoutingRule::parse`), so a form can say what is
+/// wrong before anything is sent, and orders them the way the router decides (overlay-core's
+/// `most_specific_first`): domains before addresses, a longer domain before its parents, an
+/// exact domain before a suffix of the same name, a longer prefix first.
+public enum RuleText {
+    static let addressBits = 32
+
+    /// Parses a domain, an IPv4 address or an IPv4 range. `match` applies to domains only. A
+    /// /32 range is the address itself, as the agent stores it.
+    public static func parse(_ text: String, _ match: DomainMatch) -> ParsedRule {
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if input.isEmpty {
+            return .invalid(Strings.ruleValueEmpty)
+        }
+        if input.contains("/") {
+            return parseRange(input)
+        }
+        if looksLikeAddress(input) {
+            guard let address = address(input) else {
+                return .invalid(Strings.ruleAddressInvalid(input))
+            }
+            return .valid(.with { $0.ip = format(address) })
+        }
+        return parseDomain(input, match)
+    }
+
+    /// Whether the text is an address or range rather than a domain.
+    public static func looksLikeAddress(_ text: String) -> Bool {
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !input.isEmpty && input.allSatisfy { $0.isASCIIDigit || $0 == "." || $0 == "/" }
+    }
+
+    /// The rule's value as the lists show it: a name, an address or a range.
+    public static func value(of rule: RoutingRule) -> String {
+        switch rule.rule {
+        case .domain(let value), .domainSuffix(let value), .ip(let value), .cidr(let value):
+            value
+        case nil:
+            ""
+        }
+    }
+
+    /// How the rule matches, as a row's line says it: "And subdomains".
+    static func kind(of rule: RoutingRule) -> String {
+        switch rule.rule {
+        case .domain: Strings.ruleKindDomain
+        case .domainSuffix: Strings.ruleKindSuffix
+        case .ip: Strings.ruleKindAddress
+        case .cidr, nil: Strings.ruleKindRange
+        }
+    }
+
+    /// The form's Match choice for a rule: exact for a domain-only rule.
+    public static func match(of rule: RoutingRule) -> DomainMatch {
+        if case .domain = rule.rule {
+            return .exact
+        }
+        return .withSubdomains
+    }
+
+    public static func isDomain(_ rule: RoutingRule) -> Bool {
+        switch rule.rule {
+        case .domain, .domainSuffix: true
+        case .ip, .cidr, nil: false
+        }
+    }
+
+    /// The list's name: "Always via VPN".
+    public static func listName(_ list: RuleList) -> String {
+        list == .never ? Strings.listNever : Strings.listAlways
+    }
+
+    public static func other(_ list: RuleList) -> RuleList {
+        list == .never ? .always : .never
+    }
+
+    /// Both lists, most specific first; rules of equal rank keep the lists' order, always first,
+    /// as the router walks them.
+    public static func mostSpecificFirst(_ lists: RuleLists) -> [ListedRule] {
+        let listed =
+            lists.always.map { ListedRule(rule: $0, list: .always) }
+            + lists.never.map { ListedRule(rule: $0, list: .never) }
+        // Swift's sort is stable, so equal ranks keep the order above.
+        return listed.sorted { first, second in
+            let firstDomain = isDomain(first.rule)
+            if firstDomain != isDomain(second.rule) {
+                return firstDomain
+            }
+            return specificity(first.rule) > specificity(second.rule)
+        }
+    }
+
+    /// Whether `rule` wins over `broader` where they overlap: it matches only inside what
+    /// `broader` matches, and is more specific.
+    public static func overrides(_ rule: RoutingRule, _ broader: RoutingRule) -> Bool {
+        guard isDomain(rule) == isDomain(broader), specificity(rule) > specificity(broader) else {
+            return false
+        }
+        if isDomain(rule) {
+            // An exact rule matches one name, so nothing narrower sits inside it.
+            guard case .domainSuffix(let parent) = broader.rule else { return false }
+            let name = value(of: rule)
+            return name == parent || name.hasSuffix("." + parent)
+        }
+        guard let inner = network(of: rule), let outer = network(of: broader) else {
+            return false
+        }
+        return inner.address & mask(outer.prefix) == outer.address
+    }
+
+    private static func specificity(_ rule: RoutingRule) -> Int {
+        switch rule.rule {
+        case .domain(let name): labels(name) * 2 + 1
+        case .domainSuffix(let name): labels(name) * 2
+        case .cidr: network(of: rule)?.prefix ?? 0
+        case .ip, nil: addressBits
+        }
+    }
+
+    private static func labels(_ name: String) -> Int {
+        name.split(separator: ".", omittingEmptySubsequences: false).count
+    }
+
+    private static func network(of rule: RoutingRule) -> (address: UInt32, prefix: Int)? {
+        switch rule.rule {
+        case .ip(let text):
+            return address(text).map { ($0, addressBits) }
+        case .cidr(let text):
+            let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 2, let address = address(String(parts[0])),
+                let prefix = decimal(parts[1])
+            else {
+                return nil
+            }
+            return (address, Int(prefix))
+        case .domain, .domainSuffix, nil:
+            return nil
+        }
+    }
+
+    private static func parseRange(_ input: String) -> ParsedRule {
+        let parts = input.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        let prefixText = parts[1]
+        let plainDecimal =
+            (1...2).contains(prefixText.count) && prefixText.allSatisfy(\.isASCIIDigit)
+            && (prefixText == "0" || prefixText.first != "0")
+        guard let address = address(String(parts[0])), plainDecimal,
+            let prefix = decimal(prefixText).map(Int.init), prefix <= addressBits
+        else {
+            return .invalid(Strings.ruleRangeInvalid(input))
+        }
+        if prefix == 0 {
+            return .invalid(Strings.ruleZeroPrefix)
+        }
+        let network = address & mask(prefix)
+        if network != address {
+            return .invalid(Strings.ruleHostBits(input, format(network, prefix)))
+        }
+        return prefix == addressBits
+            ? .valid(.with { $0.ip = format(address) })
+            : .valid(.with { $0.cidr = format(network, prefix) })
+    }
+
+    private static func parseDomain(_ input: String, _ match: DomainMatch) -> ParsedRule {
+        guard let name = DomainNames.normalize(input) else {
+            return .invalid(domainProblem(input))
+        }
+        return .valid(.with {
+            if match == .exact {
+                $0.domain = name
+            } else {
+                $0.domainSuffix = name
+            }
+        })
+    }
+
+    /// Why `DomainNames.normalize` refused a name, in the form's words.
+    private static func domainProblem(_ input: String) -> String {
+        var name = Substring(input)
+        while name.hasSuffix(".") {
+            name.removeLast()
+        }
+        if !name.allSatisfy(\.isASCII) {
+            return Strings.ruleDomainNotAscii(input)
+        }
+        if name.utf8.count > DomainNames.maxLength {
+            return Strings.ruleDomainTooLong(input, DomainNames.maxLength)
+        }
+        let last = name.split(separator: ".", omittingEmptySubsequences: false).last ?? ""
+        return !name.isEmpty && last.allSatisfy(\.isASCIIDigit)
+            ? Strings.ruleDomainNumeric(input)
+            : Strings.ruleDomainInvalid(input)
+    }
+
+    /// Reads four decimal numbers from 0 to 255 with no leading zeros, as Rust's `Ipv4Addr`
+    /// does; Foundation's parsers take forms the agent refuses, such as "1".
+    private static func address(_ text: String) -> UInt32? {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var address: UInt32 = 0
+        for part in parts {
+            guard (1...3).contains(part.count), part.allSatisfy(\.isASCIIDigit),
+                part == "0" || part.first != "0", let octet = decimal(part), octet <= 255
+            else {
+                return nil
+            }
+            address = address << 8 | octet
+        }
+        return address
+    }
+
+    private static func decimal(_ text: Substring) -> UInt32? {
+        text.allSatisfy(\.isASCIIDigit) ? UInt32(text) : nil
+    }
+
+    private static func mask(_ prefix: Int) -> UInt32 {
+        prefix == 0 ? 0 : UInt32.max << (addressBits - prefix)
+    }
+
+    private static func format(_ address: UInt32) -> String {
+        [24, 16, 8, 0].map { String(address >> $0 & 0xFF) }.joined(separator: ".")
+    }
+
+    private static func format(_ network: UInt32, _ prefix: Int) -> String {
+        "\(format(network))/\(prefix)"
+    }
+}

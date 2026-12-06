@@ -65,6 +65,23 @@ final class FakeGateway: AgentGateway {
             -> Groupn_Agent_V1_SetLocalServicesResponse = { services in
                 .with { $0.services.services = services }
             }
+        /// The lists ListRules answers; the rule calls change them as the agent would.
+        var rules = SampleRules.lists()
+        /// Answers a rule change instead of making it, such as a refusal.
+        var ruleRefusal: ResponseError?
+        var ruleReads = 0
+        /// While set, ListRules fails as with no agent on the socket.
+        var rulesUnavailable = false
+        /// Each rule change as "add always example.com", "remove 198.51.100.7".
+        var ruleChanges: [String] = []
+        /// Answers ImportRules for the content and the dry-run flag.
+        var importRulesReply: @Sendable ([UInt8], Bool) -> Groupn_Agent_V1_ImportRulesResponse = {
+            _, _ in .with { $0.report.added = Groupn_Agent_V1_RuleCounts() }
+        }
+        var ruleImports: [(content: [UInt8], dryRun: Bool)] = []
+        var exportRulesReply = Groupn_Agent_V1_ExportRulesResponse.with {
+            $0.file.name = "groupn-rules.txt"
+        }
     }
 
     typealias Reply<Response> = @Sendable () async throws(AgentCallError) -> Response
@@ -133,6 +150,9 @@ final class FakeGateway: AgentGateway {
     var addressesRequested: [UInt32] { state.withLock { $0.addressesRequested } }
     var localReads: Int { state.withLock { $0.localReads } }
     var localSaves: [[LocalService]] { state.withLock { $0.localSaves } }
+    var ruleReads: Int { state.withLock { $0.ruleReads } }
+    var ruleChanges: [String] { state.withLock { $0.ruleChanges } }
+    var ruleImports: [(content: [UInt8], dryRun: Bool)] { state.withLock { $0.ruleImports } }
 
     /// Changes the fake's state, such as a reply, under its lock.
     func set(_ change: (inout State) -> Void) {
@@ -209,6 +229,101 @@ final class FakeGateway: AgentGateway {
         return try await reply(services)
     }
 
+    func listRules() async throws(AgentCallError) -> Groupn_Agent_V1_ListRulesResponse {
+        let (rules, unavailable) = state.withLock {
+            $0.ruleReads += 1
+            return ($0.rules, $0.rulesUnavailable)
+        }
+        if unavailable {
+            throw .unavailable("no agent")
+        }
+        return .with { $0.rules = rules }
+    }
+
+    func addRule(_ list: RuleList, _ value: String, _ match: DomainMatch)
+        async throws(AgentCallError) -> Groupn_Agent_V1_AddRuleResponse
+    {
+        state.withLock {
+            $0.ruleChanges.append("add \(Self.word(list)) \(value)")
+            if let refusal = $0.ruleRefusal {
+                return .with { $0.error = refusal }
+            }
+            let rule = SampleRules.parse(value, match)
+            Self.append(rule, to: list, in: &$0.rules)
+            return .with { $0.rule = rule }
+        }
+    }
+
+    func updateRule(_ rule: RoutingRule, _ list: RuleList, _ value: String, _ match: DomainMatch)
+        async throws(AgentCallError) -> Groupn_Agent_V1_UpdateRuleResponse
+    {
+        state.withLock {
+            $0.ruleChanges.append(
+                "update \(RuleText.value(of: rule)) to \(Self.word(list)) \(value)"
+            )
+            if let refusal = $0.ruleRefusal {
+                return .with { $0.error = refusal }
+            }
+            let updated = SampleRules.parse(value, match)
+            if let index = $0.rules.always.firstIndex(of: rule) {
+                if list == .always {
+                    $0.rules.always[index] = updated
+                } else {
+                    $0.rules.always.remove(at: index)
+                    $0.rules.never.append(updated)
+                }
+            } else if let index = $0.rules.never.firstIndex(of: rule) {
+                if list == .never {
+                    $0.rules.never[index] = updated
+                } else {
+                    $0.rules.never.remove(at: index)
+                    $0.rules.always.append(updated)
+                }
+            }
+            return .with { $0.rule = updated }
+        }
+    }
+
+    func removeRule(_ rule: RoutingRule) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RemoveRuleResponse
+    {
+        state.withLock {
+            $0.ruleChanges.append("remove \(RuleText.value(of: rule))")
+            if let refusal = $0.ruleRefusal {
+                return .with { $0.error = refusal }
+            }
+            let from: RuleList = $0.rules.always.contains(rule) ? .always : .never
+            $0.rules.always.removeAll { $0 == rule }
+            $0.rules.never.removeAll { $0 == rule }
+            return .with { $0.removedFrom = from }
+        }
+    }
+
+    func importRules(_ content: [UInt8], dryRun: Bool) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ImportRulesResponse
+    {
+        state.withLock {
+            $0.ruleImports.append((content, dryRun))
+            return $0.importRulesReply
+        }(content, dryRun)
+    }
+
+    func exportRules() async throws(AgentCallError) -> Groupn_Agent_V1_ExportRulesResponse {
+        state.withLock { $0.exportRulesReply }
+    }
+
+    private static func word(_ list: RuleList) -> String {
+        list == .never ? "never" : "always"
+    }
+
+    private static func append(_ rule: RoutingRule, to list: RuleList, in lists: inout RuleLists) {
+        if list == .never {
+            lists.never.append(rule)
+        } else {
+            lists.always.append(rule)
+        }
+    }
+
     func previewBundle(_ bundle: [UInt8]) async throws(AgentCallError)
         -> Groupn_Agent_V1_PreviewBundleResponse
     {
@@ -226,6 +341,50 @@ final class FakeGateway: AgentGateway {
             $0.lastImport = (startProfile, connect)
             return $0.importReply
         }()
+    }
+}
+
+/// A file picker that hands over what the test set; nil is a cancelled pick.
+@MainActor
+final class FakePicker: FilePicker {
+    var picked: PickedFile?
+
+    func pick() async -> PickedFile? {
+        picked
+    }
+}
+
+/// A save panel that answers what the test set, and keeps each file it was given.
+@MainActor
+final class FakeSaver: FileSaver {
+    var result = SaveResult.saved
+    private(set) var saves: [ExportedFile] = []
+
+    func save(_ file: ExportedFile) async -> SaveResult {
+        saves.append(file)
+        return result
+    }
+}
+
+/// The design's five rules (design/screens/ScreenRules.dc.html).
+enum SampleRules {
+    static func lists() -> RuleLists {
+        .with {
+            $0.always = [
+                parse("example.com"),
+                parse("intranet.example.org", .exact),
+                parse("203.0.113.0/24"),
+            ]
+            $0.never = [parse("media.example.com"), parse("198.51.100.7")]
+        }
+    }
+
+    /// A rule as the agent would store it; the test's value must be valid.
+    static func parse(_ value: String, _ match: DomainMatch = .withSubdomains) -> RoutingRule {
+        guard let rule = RuleText.parse(value, match).rule else {
+            preconditionFailure("not a rule: \(value)")
+        }
+        return rule
     }
 }
 

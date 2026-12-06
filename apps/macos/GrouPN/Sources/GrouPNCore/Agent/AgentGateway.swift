@@ -6,6 +6,11 @@ public typealias Exit = Groupn_Agent_V1_Exit
 public typealias LocalService = Groupn_Agent_V1_LocalService
 public typealias ServiceSpec = Groupn_Agent_V1_ServiceSpec
 public typealias Transport = Groupn_Agent_V1_Transport
+public typealias RoutingRule = Groupn_Agent_V1_RoutingRule
+public typealias RuleList = Groupn_Agent_V1_RuleList
+public typealias RuleLists = Groupn_Agent_V1_RuleLists
+public typealias DomainMatch = Groupn_Agent_V1_DomainMatch
+public typealias ExportedFile = Groupn_Agent_V1_ExportedFile
 /// The typed error a unary response carries instead of its result.
 public typealias ResponseError = Groupn_Agent_V1_Error
 
@@ -53,6 +58,27 @@ public protocol AgentGateway: Sendable {
     /// the announced ones once it reaches the server.
     func setLocalServices(_ services: [LocalService]) async throws(AgentCallError)
         -> Groupn_Agent_V1_SetLocalServicesResponse
+
+    /// Reads both routing rule lists.
+    func listRules() async throws(AgentCallError) -> Groupn_Agent_V1_ListRulesResponse
+
+    /// Adds a rule at the end of a list; `match` applies to domains only.
+    func addRule(_ list: RuleList, _ value: String, _ match: DomainMatch)
+        async throws(AgentCallError) -> Groupn_Agent_V1_AddRuleResponse
+
+    /// Replaces a rule: in place when it stays in its list, at the end of the other otherwise.
+    func updateRule(_ rule: RoutingRule, _ list: RuleList, _ value: String, _ match: DomainMatch)
+        async throws(AgentCallError) -> Groupn_Agent_V1_UpdateRuleResponse
+
+    func removeRule(_ rule: RoutingRule) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RemoveRuleResponse
+
+    /// Adds a rules file's new rules, or with `dryRun` only says what it would add.
+    func importRules(_ content: [UInt8], dryRun: Bool) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ImportRulesResponse
+
+    /// Both lists as a rules file, with the name to suggest.
+    func exportRules() async throws(AgentCallError) -> Groupn_Agent_V1_ExportRulesResponse
 
     /// Describes a bundle file without importing it.
     func previewBundle(_ bundle: [UInt8]) async throws(AgentCallError)

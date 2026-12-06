@@ -209,7 +209,7 @@ private struct LocalServiceSheet: View {
 }
 
 /// A labelled field with its error under it.
-private struct Field<Control: View>: View {
+struct Field<Control: View>: View {
     let label: String
     let error: String?
     @ViewBuilder let control: Control

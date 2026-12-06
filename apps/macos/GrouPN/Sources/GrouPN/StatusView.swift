@@ -6,6 +6,7 @@ import SwiftUI
 /// the address, exit route and rules rows.
 struct StatusView: View {
     let status: StatusModel
+    let editRules: () -> Void
 
     @State private var exitPicker: ExitPicker?
     @State private var addressChange: AddressChange?
@@ -57,7 +58,8 @@ struct StatusView: View {
                     InfoCard(
                         status: status,
                         changeExit: { exitPicker = status.makeExitPicker() },
-                        changeAddress: { addressChange = status.makeAddressChange() }
+                        changeAddress: { addressChange = status.makeAddressChange() },
+                        editRules: editRules
                     )
                 }
 
@@ -103,6 +105,7 @@ private struct InfoCard: View {
     let status: StatusModel
     let changeExit: () -> Void
     let changeAddress: () -> Void
+    let editRules: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -160,10 +163,8 @@ private struct InfoCard: View {
                 Row(title: Strings.rulesTitle) {
                     Text(status.rulesSummary)
                 } action: {
-                    // The Rules view arrives in M5.6b.
-                    Button(Strings.editRules) {}
+                    Button(Strings.editRules, action: editRules)
                         .buttonStyle(.link)
-                        .disabled(true)
                 }
             }
         }
