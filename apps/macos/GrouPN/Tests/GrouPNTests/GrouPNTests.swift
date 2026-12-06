@@ -93,6 +93,10 @@ final class FakeGateway: AgentGateway {
         var auditReply: @Sendable () -> Groupn_Agent_V1_GetAuditLogResponse = {
             .with { $0.log = AuditLog() }
         }
+        var settingsReads = 0
+        var settingsReply: @Sendable () -> Groupn_Agent_V1_GetServerSettingsResponse = {
+            .with { $0.settings = Admins.settings(cdn: nil) }
+        }
         /// Every challenge asked for, in order.
         var challenges: [AdminAction] = []
         /// Each run's nonce and signature, in order.
@@ -171,6 +175,7 @@ final class FakeGateway: AgentGateway {
     var ruleImports: [(content: [UInt8], dryRun: Bool)] { state.withLock { $0.ruleImports } }
     var challenges: [AdminAction] { state.withLock { $0.challenges } }
     var runs: [(nonce: String, signature: String)] { state.withLock { $0.runs } }
+    var settingsReads: Int { state.withLock { $0.settingsReads } }
 
     /// Changes the fake's state, such as a reply, under its lock.
     func set(_ change: (inout State) -> Void) {
@@ -394,6 +399,15 @@ final class FakeGateway: AgentGateway {
         -> Groupn_Agent_V1_GetAuditLogResponse
     {
         state.withLock { $0.auditReply }()
+    }
+
+    func getServerSettings() async throws(AgentCallError)
+        -> Groupn_Agent_V1_GetServerSettingsResponse
+    {
+        state.withLock {
+            $0.settingsReads += 1
+            return $0.settingsReply
+        }()
     }
 }
 

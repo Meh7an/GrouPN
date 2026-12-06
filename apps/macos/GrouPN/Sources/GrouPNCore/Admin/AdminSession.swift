@@ -100,27 +100,56 @@ public final class AdminSession {
         return result
     }
 
-    /// Reads the audit log. The server answers only after a recent Unlock; an answer that
-    /// admin is needed means its Unlock window passed, so the session locks.
+    /// Reads the audit log.
     public func readAuditLog(limit: UInt32) async -> (log: AuditLog?, error: String?) {
+        await read { [gateway] () async throws(AgentCallError) -> Answer<AuditLog> in
+            switch try await gateway.getAuditLog(limit: limit).result {
+            case .log(let log): (log, nil)
+            case .error(let refusal): (nil, refusal)
+            case nil: (nil, nil)
+            }
+        }
+    }
+
+    /// Reads the server's REALITY SNI and CDN fallback.
+    public func readServerSettings() async -> (settings: ServerSettings?, error: String?) {
+        await read { [gateway] () async throws(AgentCallError) -> Answer<ServerSettings> in
+            switch try await gateway.getServerSettings().result {
+            case .settings(let settings): (settings, nil)
+            case .error(let refusal): (nil, refusal)
+            case nil: (nil, nil)
+            }
+        }
+    }
+
+    /// A read's value, or the server's refusal; neither when the answer was empty.
+    private typealias Answer<Value> = (Value?, ResponseError?)
+
+    /// Reads what the server shows only after a recent Unlock; an answer that admin is needed
+    /// means its Unlock window passed, so the session locks.
+    private func read<Value>(
+        _ call: () async throws(AgentCallError) -> Answer<Value>
+    ) async -> (Value?, String?) {
         guard checkExpiry() else {
             return (nil, lockReason ?? Strings.adminLocked)
         }
+        let answer: Answer<Value>
         do {
-            switch try await gateway.getAuditLog(limit: limit).result {
-            case .log(let log):
-                return (log, nil)
-            case .error(let refusal):
-                if case .server(let server)? = refusal.kind, case .adminOnly? = server.code {
-                    lock(reason: Strings.adminLockedExpired)
-                    return (nil, Strings.adminLockedExpired)
-                }
-                return (nil, Names.describe(refusal))
-            case nil:
-                return (nil, Strings.errorRefused)
-            }
+            answer = try await call()
         } catch {
             return (nil, Strings.errorUnavailable)
+        }
+        switch answer {
+        case (let value?, _):
+            return (value, nil)
+        case (nil, let refusal?):
+            if case .server(let server)? = refusal.kind, case .adminOnly? = server.code {
+                lock(reason: Strings.adminLockedExpired)
+                return (nil, Strings.adminLockedExpired)
+            }
+            return (nil, Names.describe(refusal))
+        case (nil, nil):
+            return (nil, Strings.errorRefused)
         }
     }
 

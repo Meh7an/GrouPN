@@ -151,8 +151,9 @@ struct LocalServicesView: View {
     }
 }
 
-/// The Add a Service and Edit sheets: name, TCP or UDP, and port, with inline errors.
-private struct LocalServiceSheet: View {
+/// The Add a Service and Edit sheets: name, TCP or UDP, and port, with inline errors. Admin's
+/// Services pages use it for another peer's list.
+struct LocalServiceSheet: View {
     @Bindable var editor: LocalServiceEditor
     let save: () async -> Bool
 

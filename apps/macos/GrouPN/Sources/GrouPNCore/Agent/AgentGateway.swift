@@ -16,6 +16,8 @@ public typealias AdminOutcome = Groupn_Agent_V1_AdminOutcome
 public typealias ApiError = Groupn_Agent_V1_ApiError
 public typealias AuditEntry = Groupn_Agent_V1_AuditEntry
 public typealias AuditLog = Groupn_Agent_V1_AuditLog
+public typealias ServerSettings = Groupn_Agent_V1_ServerSettings
+public typealias CdnSettings = Groupn_Agent_V1_CdnSettings
 /// The typed error a unary response carries instead of its result.
 public typealias ResponseError = Groupn_Agent_V1_Error
 
@@ -106,6 +108,11 @@ public protocol AgentGateway: Sendable {
     /// this device's own Unlock.
     func getAuditLog(limit: UInt32) async throws(AgentCallError)
         -> Groupn_Agent_V1_GetAuditLogResponse
+
+    /// Reads the server's REALITY SNI and CDN fallback as they are now; the server answers only
+    /// within 15 minutes of this device's own Unlock, as for the audit log.
+    func getServerSettings() async throws(AgentCallError)
+        -> Groupn_Agent_V1_GetServerSettingsResponse
 }
 
 /// A call that failed below the contract.

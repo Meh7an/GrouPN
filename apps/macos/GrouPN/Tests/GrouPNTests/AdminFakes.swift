@@ -91,10 +91,17 @@ struct AdminFixture {
     let gateway = FakeGateway()
     let agent = FakeSshAgent()
     let saver = FakeSaver()
+    let clipboard = FakeClipboard()
     let time = MovableTime()
 
     func newAdmin() -> AdminModel {
-        AdminModel(gateway: gateway, agent: agent, saver: saver, clock: time.clock)
+        AdminModel(
+            gateway: gateway,
+            agent: agent,
+            saver: saver,
+            clipboard: clipboard,
+            clock: time.clock
+        )
     }
 
     /// Connected in Full, the page open, unlocked with the first key: the hub.
@@ -130,6 +137,10 @@ enum Admins {
                 $0.peerReaddressed.lease.peer = move.name
                 $0.peerReaddressed.lease.host = move.host
             }
+        case .setPeerServices(let set):
+            .with { $0.peerServicesSet.name = set.name }
+        case .setRealitySni, .setCdn:
+            .with { $0.settingsChanged = AdminOutcome.SettingsChanged() }
         case .exportBundle(let export):
             .with {
                 $0.bundleExported.files = [
@@ -153,6 +164,28 @@ enum Admins {
                     $0.content = Data("{}".utf8)
                 }
             }
+        }
+    }
+
+    /// The root step the server answers after turning the CDN fallback on.
+    static let onStep = "sudo groupn-server install-cdn-unit"
+
+    /// fake-agent's starting settings, with the CDN fallback as given.
+    static func settings(cdn: CdnSettings?) -> ServerSettings {
+        .with {
+            $0.realitySni = "www.example.com"
+            if let cdn {
+                $0.cdn = cdn
+            }
+        }
+    }
+
+    /// A running CDN fallback on port 2053 with an edge address.
+    static func cdn() -> CdnSettings {
+        .with {
+            $0.domain = "cdn.example.com"
+            $0.originPort = 2053
+            $0.edge = "198.51.100.7"
         }
     }
 

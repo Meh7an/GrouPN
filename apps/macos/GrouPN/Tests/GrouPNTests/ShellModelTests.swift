@@ -32,6 +32,7 @@ struct ShellModelTests {
                 gateway: gateway,
                 agent: FakeSshAgent(),
                 saver: FakeSaver(),
+                clipboard: FakeClipboard(),
                 clock: FixedTime.clock
             ),
             delay: delay.delay

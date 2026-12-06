@@ -615,6 +615,74 @@ public enum Strings {
     public static let adminChooseFolder = "Save Here"
     public static let dismiss = "Dismiss"
 
+    // Admin: any peer's services
+    public static let adminHubServices = "Services"
+    public static let adminHubServicesDetail = "Edit any peer's services"
+    public static let adminServicesTitle = "Admin · Services"
+    static func adminPeerServicesTitle(_ name: String) -> String { "Admin · Services of \(name)" }
+    public static let adminServicesIntro =
+        "Pick a peer to change the services it announces. Your key signs each change, and it is written to the audit log."
+    static func adminServicesNodeNote(_ name: String) -> String {
+        "If \(name) runs \(product), its app announces its own services again and replaces changes made here within a minute. Change them on \(name) instead."
+    }
+
+    // Admin: server settings
+    public static let adminHubSettings = "Server settings"
+    public static let adminHubSettingsDetail = "REALITY SNI, CDN fallback"
+    public static let adminSettingsTitle = "Admin · Server Settings"
+    public static let adminSettingsIntro =
+        "These settings change how every device reaches the server. Your key signs each change, and it is written to the audit log."
+    public static let adminSettingsFailedTitle = "Couldn't read the server settings"
+    public static let adminSniLabel = "REALITY SNI"
+    public static let adminSniHint = "The real website that REALITY connections look like."
+    public static let adminSniChangeButton = "Change SNI…"
+    public static let adminSniTitle = "Change the REALITY SNI"
+    static func adminSniNow(_ sni: String) -> String { "Now \(sni)." }
+    public static let adminSniPlaceholder = "www.example.org"
+    static let adminSniImpactCdn =
+        "Every node and phone gets the new site. Nodes connected over REALITY lose the server until they read it over the CDN fallback or import a new bundle; phones need new profiles."
+    static let adminSniImpactNoCdn =
+        "Every node and phone gets the new site. The CDN fallback is off, so every node connected over REALITY loses the server until it imports a new bundle, and phones need new profiles."
+    public static let adminSniButton = "Change SNI"
+    static let adminSniSame = "The server uses this SNI already."
+    static let adminDomainInvalid = "Enter a domain name such as www.example.org."
+    static func adminSniChanged(_ sni: String) -> String { "Changed the SNI to \(sni)" }
+    public static let adminCdnLabel = "CDN fallback"
+    static let adminCdnOff = "Off"
+    static func adminCdnPort(_ port: String) -> String { "Port \(port)" }
+    static func adminCdnEdge(_ edge: String) -> String { "edge \(edge)" }
+    static let adminCdnTurnOn = "Turn On…"
+    static let adminCdnChange = "Change…"
+    public static let adminCdnTurnOff = "Turn Off…"
+    static let adminCdnOnTitle = "Turn On the CDN Fallback"
+    static let adminCdnChangeTitle = "Change the CDN Fallback"
+    static let adminCdnOnButton = "Turn On"
+    public static let adminCdnDomainLabel = "Domain"
+    public static let adminCdnDomainPlaceholder = "cdn.example.com"
+    public static let adminCdnDomainHint = "The server's name, proxied by Cloudflare."
+    public static let adminCdnPortLabel = "Origin port"
+    public static let adminCdnPortLocked = "To move it to another port, turn it off first."
+    public static let adminCdnEdgeLabel = "Edge (optional)"
+    public static let adminCdnEdgeHint =
+        "A Cloudflare address or name for devices to dial instead of the domain."
+    static let adminEdgeInvalid = "Enter an IPv4 address or a domain name."
+    public static let adminCdnImpact =
+        "Devices use the new settings once they read them from the server. Turning it on leaves a root step on the server, which refuses other changes until it runs."
+    public static let adminCdnOffTitle = "Turn off the CDN fallback?"
+    public static let adminCdnOffBody =
+        "Devices on the CDN fallback move to REALITY. If REALITY is blocked where they are, they lose the server."
+    public static let adminCdnOffButton = "Turn Off CDN Fallback"
+    static func adminCdnTurnedOn(_ domain: String) -> String {
+        "Turned on the CDN fallback at \(domain)"
+    }
+    static func adminCdnChanged(_ domain: String) -> String {
+        "Changed the CDN fallback to \(domain)"
+    }
+    static let adminCdnTurnedOff = "Turned off the CDN fallback"
+    public static let adminRootStepTitle = "One step left on the server"
+    public static let adminRootStepBody = "Run this on the server as root to finish the change."
+    public static let adminCopyCommand = "Copy Command"
+
     // Admin: the audit log
     public static let auditEmpty = "No admin changes yet."
     public static let auditNote = "Times use this device's time zone."

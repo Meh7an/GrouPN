@@ -12,6 +12,11 @@ public enum AdminSection: Sendable, Equatable {
     case peers
     case bundles
     case auditLog
+    /// Every peer with its service count.
+    case services
+    /// One peer's services, opened from the Services list.
+    case peerServices
+    case settings
 }
 
 /// A key on the unlock page.
@@ -43,9 +48,9 @@ public struct AdminKeyRow: Sendable, Hashable, Identifiable {
 }
 
 /// The Admin page (More, then Admin; design/screens/ScreenAdmin.dc.html): unlock with a key
-/// from the SSH agent, then Peers, Bundles and the audit log. Admin works only while the VPN is
-/// up in LAN or Full, since the server answers only over the overlay; leaving that state locks
-/// it.
+/// from the SSH agent, then Peers, Bundles, Services, Server settings and the audit log. Admin
+/// works only while the VPN is up in LAN or Full, since the server answers only over the
+/// overlay; leaving that state locks it.
 @MainActor
 @Observable
 public final class AdminModel {
@@ -55,6 +60,8 @@ public final class AdminModel {
     public let session: AdminSession
     public let peers: AdminPeersModel
     public let audit: AuditLogModel
+    public let services: AdminServicesModel
+    public let settings: AdminSettingsModel
 
     public private(set) var section = AdminSection.unavailable
     public private(set) var unavailableBody = ""
@@ -70,11 +77,14 @@ public final class AdminModel {
         gateway: any AgentGateway,
         agent: any SshAgent,
         saver: any FileSaver,
+        clipboard: any Clipboard,
         clock: StatusClock = .system
     ) {
         session = AdminSession(gateway: gateway, agent: agent, clock: clock)
         peers = AdminPeersModel(gateway: gateway, session: session, saver: saver)
         audit = AuditLogModel(session: session, clock: clock)
+        services = AdminServicesModel(gateway: gateway, session: session)
+        settings = AdminSettingsModel(session: session, clipboard: clipboard)
         session.onKeyChanged = { [weak self] in
             self?.keyChanged()
         }
@@ -86,6 +96,8 @@ public final class AdminModel {
         case .peers: Strings.adminPeersTitle
         case .bundles: Strings.adminBundlesTitle
         case .auditLog: Strings.adminAuditTitle
+        case .services, .peerServices: services.title
+        case .settings: Strings.adminSettingsTitle
         case .hub: Strings.adminTitle
         case .unavailable, .unlock: Strings.adminUnlockTitle
         }
@@ -168,25 +180,50 @@ public final class AdminModel {
         case .unlock: await loadKeys()
         case .hub, .peers, .bundles: await peers.load()
         case .auditLog: await audit.load()
+        case .services, .peerServices: await services.load()
+        case .settings: await settings.load()
         case .unavailable: break
         }
     }
 
-    /// Goes from an admin area to the hub; false when there is no area open.
+    /// Goes from one peer's services to the Services list, and from an admin area to the hub;
+    /// false when there is no area open.
     public func back() -> Bool {
         guard canGoBack else { return false }
-        section = session.checkExpiry() ? .hub : .unlock
+        if !session.checkExpiry() {
+            section = .unlock
+        } else if section == .peerServices && services.close() {
+            section = .services
+        } else {
+            section = .hub
+        }
         return true
     }
 
     public func openSection(_ section: AdminSection) async {
         guard session.checkExpiry() else { return }
+        if section == .services {
+            _ = services.close()
+        }
+        if section == .settings {
+            // The root-step bar belongs to the visit that made the change.
+            settings.dismissRootStep()
+        }
         self.section = section
         switch section {
         case .peers, .bundles: await peers.load()
         case .auditLog: await audit.load()
-        case .unavailable, .unlock, .hub: break
+        case .services: await services.load()
+        case .settings: await settings.load()
+        case .unavailable, .unlock, .hub, .peerServices: break
         }
+    }
+
+    /// Opens one peer's services from the Services list.
+    public func openPeerServices(_ row: AdminServicesPeerRow) {
+        guard session.checkExpiry() else { return }
+        services.open(row)
+        section = .peerServices
     }
 
     public func loadKeys() async {

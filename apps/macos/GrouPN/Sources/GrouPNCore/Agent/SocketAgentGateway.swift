@@ -236,6 +236,17 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
+    public func getServerSettings() async throws(AgentCallError)
+        -> Groupn_Agent_V1_GetServerSettingsResponse
+    {
+        try await unary { agent, options in
+            try await agent.getServerSettings(
+                Groupn_Agent_V1_GetServerSettingsRequest(),
+                options: options
+            )
+        }
+    }
+
     private typealias Agent = Groupn_Agent_V1_Agent.Client<HTTP2ClientTransport.Posix>
 
     private func unary<Response: Sendable>(

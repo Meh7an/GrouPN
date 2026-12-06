@@ -75,11 +75,24 @@ public final class LocalServiceEditor {
     public internal(set) var isSaving = false
     public private(set) var isValid = false
 
-    init(editing: LocalService?, others: [LocalService]) {
-        self.editing = editing.map(\.service)
-        announced = editing?.announced ?? true
-        self.others = others.map(\.service)
-        if let service = editing?.service {
+    convenience init(editing: LocalService?, others: [LocalService]) {
+        self.init(
+            spec: editing.map(\.service),
+            announced: editing?.announced ?? true,
+            others: others.map(\.service)
+        )
+    }
+
+    /// The sheet for another peer's service, which admin edits as its bare spec.
+    convenience init(spec: ServiceSpec?, others: [ServiceSpec]) {
+        self.init(spec: spec, announced: true, others: others)
+    }
+
+    private init(spec: ServiceSpec?, announced: Bool, others: [ServiceSpec]) {
+        editing = spec
+        self.announced = announced
+        self.others = others
+        if let service = spec {
             name = service.name
             transport = service.transport == .udp ? .udp : .tcp
             port = String(service.port)
@@ -107,12 +120,20 @@ public final class LocalServiceEditor {
 
     /// The service as it would be saved; nil while a field is not valid.
     func build() -> LocalService? {
+        guard let spec = buildSpec() else { return nil }
+        return .with {
+            $0.service = spec
+            $0.announced = announced
+        }
+    }
+
+    /// The service's name, protocol and port; nil while a field is not valid.
+    func buildSpec() -> ServiceSpec? {
         guard isValid, let number = portNumber else { return nil }
         return .with {
-            $0.service.name = trimmedName
-            $0.service.transport = transport
-            $0.service.port = number
-            $0.announced = announced
+            $0.name = trimmedName
+            $0.transport = transport
+            $0.port = number
         }
     }
 

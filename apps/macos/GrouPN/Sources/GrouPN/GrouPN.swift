@@ -55,7 +55,8 @@ final class AppState {
             admin: AdminModel(
                 gateway: gateway,
                 agent: SshAgentClient.socket(path: SshAgentSocket.forThisProcess()),
-                saver: ExportedFileSaver()
+                saver: ExportedFileSaver(),
+                clipboard: Pasteboard()
             )
         )
     }

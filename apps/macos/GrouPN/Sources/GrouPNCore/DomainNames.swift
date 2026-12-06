@@ -26,6 +26,16 @@ public enum DomainNames {
         return text
     }
 
+    /// An IPv4 address or a domain name, as a CDN edge; nil when it is neither. A host made
+    /// only of digits and dots is an address, written in its plain dotted form.
+    public static func normalizeHost(_ input: String) -> String? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.allSatisfy({ $0.isASCIIDigit || $0 == "." }) else {
+            return normalize(text)
+        }
+        return RuleText.address(text) != nil ? text : nil
+    }
+
     private static func isLabel(_ label: Substring) -> Bool {
         (1...maxLabelLength).contains(label.utf8.count)
             && label.allSatisfy { $0.isASCIIDigit || $0 == "-" || ("a"..."z").contains($0) }

@@ -2,7 +2,8 @@ import GrouPNCore
 import SwiftUI
 
 /// The Admin page (design/screens/ScreenAdmin.dc.html): unlock with a key from the SSH agent,
-/// then the hub, Peers, Bundles and the audit log. Back and Esc go from an area to the hub.
+/// then the hub, Peers, Bundles, Services, Server settings and the audit log. Back and Esc go
+/// from a peer's services to the Services list, and from an area to the hub.
 struct AdminView: View {
     let admin: AdminModel
 
@@ -18,6 +19,8 @@ struct AdminView: View {
                 case .hub: hub
                 case .peers, .bundles: AdminPeersView(admin: admin)
                 case .auditLog: AdminAuditView(audit: admin.audit)
+                case .services, .peerServices: AdminServicesView(admin: admin)
+                case .settings: AdminSettingsView(settings: admin.settings)
                 }
             }
             .padding(Layout.margin)
@@ -50,6 +53,20 @@ struct AdminView: View {
                 hubRow(Strings.adminHubPeers, admin.peers.hubDetail, "person.2", .peers)
                 Divider().padding(.leading, 12)
                 hubRow(Strings.adminHubBundles, Strings.adminHubBundlesDetail, "doc", .bundles)
+                Divider().padding(.leading, 12)
+                hubRow(
+                    Strings.adminHubServices,
+                    Strings.adminHubServicesDetail,
+                    "server.rack",
+                    .services
+                )
+                Divider().padding(.leading, 12)
+                hubRow(
+                    Strings.adminHubSettings,
+                    Strings.adminHubSettingsDetail,
+                    "gearshape",
+                    .settings
+                )
                 Divider().padding(.leading, 12)
                 hubRow(
                     Strings.adminHubAudit,
