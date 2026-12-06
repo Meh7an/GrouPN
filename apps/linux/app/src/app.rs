@@ -23,20 +23,21 @@ use groupn_linux_core::{
     agent::{self, Gateway, StatusEvent},
     lan::{self, LanModel, ServiceAction, ServiceFilter},
     local::LocalServiceEditor,
+    rules::{ChangeAnswer, ExportedFile, RuleChange, RuleEditor, SaveOutcome},
     shell::{Page, Read, Shell, View},
     status::{HeroAction, StatusModel, Switch, TrayMark, TrayView},
     strings,
 };
 use gtk::{gio, glib};
 use ksni::TrayMethods;
-use shared::{LocalService, PRODUCT_NAME};
+use shared::{LocalService, PRODUCT_NAME, RoutingRule};
 use tokio::{
     runtime::Handle,
     sync::{Notify, mpsc, watch},
 };
 
 use crate::{
-    dialogs::{AddressDialog, ExitDialog, ServiceDialog},
+    dialogs::{AddressDialog, ExitDialog, RuleDialog, RuleImportDialog, ServiceDialog},
     first_run_view::FirstRunView,
     intent::{DialogKind, Intent},
     status_view::profile_from_key,
@@ -131,6 +132,8 @@ struct Dialogs {
     exit: Option<ExitDialog>,
     address: Option<AddressDialog>,
     service: Option<ServiceDialog>,
+    rule: Option<RuleDialog>,
+    rule_import: Option<RuleImportDialog>,
 }
 
 /// The running app. No `Debug`: ksni's `Handle` has none.
@@ -152,6 +155,7 @@ pub struct App {
     hold: RefCell<Option<gio::ApplicationHoldGuard>>,
     rendering: Cell<bool>,
     announced: RefCell<Option<String>>,
+    rules_announced: RefCell<Option<String>>,
 }
 
 impl App {
@@ -184,6 +188,7 @@ impl App {
             hold: RefCell::new(None),
             rendering: Cell::new(false),
             announced: RefCell::new(None),
+            rules_announced: RefCell::new(None),
         });
         app.wire();
         app.add_actions();
@@ -212,8 +217,11 @@ impl App {
     fn handle(self: &Rc<Self>, event: Event) {
         match event {
             Event::Status(StatusEvent::Status(status)) => {
-                self.shell.borrow_mut().on_status(*status);
+                let read = self.shell.borrow_mut().on_status(*status);
                 self.render();
+                if let Some(read) = read {
+                    self.read(read);
+                }
             }
             Event::Status(StatusEvent::Unreachable) => {
                 self.shell.borrow_mut().on_unreachable();
@@ -251,7 +259,11 @@ impl App {
         self.set_enabled("import-bundle", shell.can_show_import());
         self.set_enabled("copy-address", shell.status.address().is_some());
         self.set_enabled("refresh", shell.refresh().is_some());
+        for action in ["import-rules", "export-rules"] {
+            self.set_enabled(action, shell.rules.can_edit());
+        }
         let announcement = announcement(&shell);
+        let rules_message = rules_announcement(&shell);
         let view = shell.status.tray();
         drop(shell);
         self.rendering.set(false);
@@ -268,6 +280,16 @@ impl App {
             *announced = announcement;
         }
         drop(announced);
+        let mut rules_announced = self.rules_announced.borrow_mut();
+        if *rules_announced != rules_message {
+            if let Some(text) = &rules_message {
+                self.window
+                    .window
+                    .announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+            }
+            *rules_announced = rules_message;
+        }
+        drop(rules_announced);
 
         let icons = self.marks.get(&view.mark).cloned().unwrap_or_default();
         self.tray_updates.send_if_modified(|shown| {
@@ -303,6 +325,22 @@ impl App {
         if let Some(dialog) = &dialogs.service {
             match shell.local.editor() {
                 Some(editor) => dialog.render(editor),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
+        if let Some(dialog) = &dialogs.rule {
+            match shell.rules.editor() {
+                Some(editor) => dialog.render(editor),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
+        if let Some(dialog) = &dialogs.rule_import {
+            match shell.rules.preview() {
+                Some(preview) => dialog.render(preview),
                 None => {
                     dialog.dialog.close();
                 }
@@ -423,6 +461,16 @@ impl App {
                         app.render();
                     },
                 );
+            }
+            Read::Rules => {
+                if !self.shell.borrow_mut().rules.begin_load() {
+                    return;
+                }
+                self.render();
+                self.call(async move { gateway.list_rules().await }, |app, answer| {
+                    app.shell.borrow_mut().rules.finish_load(answer);
+                    app.render();
+                });
             }
         }
     }
@@ -557,6 +605,35 @@ impl App {
                 if list.is_some() {
                     self.save_local(list);
                 }
+            }
+            Intent::EditRules => {
+                if self.shell.borrow().is_switcher_visible() {
+                    self.window.views.set_visible_child_name(View::Rules.key());
+                }
+            }
+            Intent::RuleFilter(filter) => {
+                self.shell.borrow_mut().rules.filter = filter;
+                self.render();
+            }
+            Intent::EditRule(rule) => self.show_rule_dialog(rule),
+            Intent::RuleValue(value) => self.edit_rule(|editor| editor.set_value(&value)),
+            Intent::RuleMatch(choice) => self.edit_rule(|editor| editor.set_domain_match(choice)),
+            Intent::RuleList(list) => self.edit_rule(|editor| editor.set_list(list)),
+            Intent::SaveRule => {
+                let change = self.shell.borrow_mut().rules.begin_save_editor();
+                self.change_rules(change);
+            }
+            Intent::MoveRule(rule) => {
+                let change = self.shell.borrow_mut().rules.begin_move(&rule);
+                self.change_rules(change);
+            }
+            Intent::RemoveRule(rule) => {
+                let change = self.shell.borrow_mut().rules.begin_remove(&rule);
+                self.change_rules(change);
+            }
+            Intent::ConfirmImport => {
+                let change = self.shell.borrow_mut().rules.begin_import();
+                self.change_rules(change);
             }
             Intent::DialogClosed(kind) => self.dialog_closed(kind),
         }
@@ -700,10 +777,209 @@ impl App {
                 dialogs.service = None;
                 shell.local.close_editor();
             }
+            DialogKind::Rule => {
+                dialogs.rule = None;
+                shell.rules.close_editor();
+            }
+            DialogKind::RuleImport => {
+                dialogs.rule_import = None;
+                shell.rules.close_preview();
+            }
         }
         drop(shell);
         drop(dialogs);
         self.render();
+    }
+
+    // Routing rules
+
+    fn show_rule_dialog(self: &Rc<Self>, rule: Option<RoutingRule>) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            if !shell.rules.can_edit() {
+                return;
+            }
+            shell.rules.open_editor(rule.as_ref());
+            let Some(editor) = shell.rules.editor() else {
+                return;
+            };
+            RuleDialog::new(editor, &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().rule = Some(dialog);
+    }
+
+    fn edit_rule(self: &Rc<Self>, change: impl FnOnce(&mut RuleEditor)) {
+        if let Some(editor) = self.shell.borrow_mut().rules.editor_mut() {
+            change(editor);
+        }
+        self.render();
+    }
+
+    /// Sends a change to the lists; the agent's answer and the lists read after it come back
+    /// together.
+    fn change_rules(self: &Rc<Self>, change: Option<RuleChange>) {
+        self.render();
+        let Some(change) = change else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { Ok(gateway.change_rules(change).await) },
+            |app, answer| {
+                let answer = answer.unwrap_or_else(|failure| ChangeAnswer {
+                    change: Err(failure),
+                    lists: None,
+                });
+                app.shell.borrow_mut().rules.finish_change(answer);
+                app.render();
+            },
+        );
+    }
+
+    /// The open and save dialogs' filters: rules files first, then every file.
+    fn rules_filters() -> (gio::ListStore, gtk::FileFilter) {
+        let rules = gtk::FileFilter::new();
+        rules.set_name(Some(&strings::rules_file_type()));
+        rules.add_suffix("txt");
+        let all = gtk::FileFilter::new();
+        all.set_name(Some(strings::ALL_FILES));
+        all.add_pattern("*");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&rules);
+        filters.append(&all);
+        (filters, rules)
+    }
+
+    fn choose_rules_file(self: &Rc<Self>) {
+        if !self.shell.borrow().rules.can_edit() {
+            return;
+        }
+        let (filters, rules) = Self::rules_filters();
+        let dialog = gtk::FileDialog::builder()
+            .title(strings::IMPORT_RULES_MENU.trim_end_matches('…'))
+            .modal(true)
+            .filters(&filters)
+            .default_filter(&rules)
+            .build();
+        let window = self.window.window.clone();
+        let app = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            // An error here means the dialog was dismissed.
+            let Ok(file) = dialog.open_future(Some(&window)).await else {
+                return;
+            };
+            if let Some(app) = app.upgrade() {
+                app.preview_rules_file(file);
+            }
+        });
+    }
+
+    /// Reads a picked rules file and asks the agent for a dry run, which the preview shows.
+    fn preview_rules_file(self: &Rc<Self>, file: gio::File) {
+        let app = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let name = file
+                .basename()
+                .map(|name| name.display().to_string())
+                .unwrap_or_default();
+            let content = file
+                .load_contents_future()
+                .await
+                .ok()
+                .map(|(bytes, _)| bytes.to_vec());
+            let Some(app) = app.upgrade() else {
+                return;
+            };
+            let content = app.shell.borrow_mut().rules.begin_preview(content);
+            app.render();
+            let Some(content) = content else {
+                return;
+            };
+            let gateway = app.gateway.clone();
+            let sent = content.clone();
+            app.call(
+                async move { gateway.import_rules(sent, true).await },
+                move |app, answer| {
+                    app.shell
+                        .borrow_mut()
+                        .rules
+                        .finish_preview(&name, content, answer);
+                    app.render();
+                    app.show_import_dialog();
+                },
+            );
+        });
+    }
+
+    fn show_import_dialog(self: &Rc<Self>) {
+        let dialog = {
+            let shell = self.shell.borrow();
+            let Some(preview) = shell.rules.preview() else {
+                return;
+            };
+            RuleImportDialog::new(preview, &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().rule_import = Some(dialog);
+    }
+
+    fn export_rules(self: &Rc<Self>) {
+        if !self.shell.borrow_mut().rules.begin_export() {
+            return;
+        }
+        self.render();
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.export_rules().await },
+            |app, answer| {
+                let file = app.shell.borrow_mut().rules.finish_export(answer);
+                app.render();
+                if let Some(file) = file {
+                    app.save_rules_file(file);
+                }
+            },
+        );
+    }
+
+    /// Asks where to save the agent's rules file and writes it there; the dialog asks before
+    /// replacing a file.
+    fn save_rules_file(self: &Rc<Self>, file: ExportedFile) {
+        let (filters, rules) = Self::rules_filters();
+        let dialog = gtk::FileDialog::builder()
+            .title(strings::EXPORT_RULES_MENU.trim_end_matches('…'))
+            .modal(true)
+            .initial_name(&file.name)
+            .filters(&filters)
+            .default_filter(&rules)
+            .build();
+        let window = self.window.window.clone();
+        let app = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let outcome = match dialog.save_future(Some(&window)).await {
+                Ok(target) => {
+                    let written = target
+                        .replace_contents_future(
+                            file.content,
+                            None,
+                            false,
+                            gio::FileCreateFlags::REPLACE_DESTINATION,
+                        )
+                        .await;
+                    if written.is_ok() {
+                        SaveOutcome::Saved
+                    } else {
+                        SaveOutcome::Failed
+                    }
+                }
+                Err(error) if error.matches(gtk::DialogError::Dismissed) => SaveOutcome::Cancelled,
+                Err(_) => SaveOutcome::Failed,
+            };
+            if let Some(app) = app.upgrade() {
+                app.shell.borrow_mut().rules.finish_save(outcome);
+                app.render();
+            }
+        });
     }
 
     // First run and Import Bundle
@@ -974,6 +1250,8 @@ impl App {
                 app.read(read);
             }
         });
+        self.add_action("import-rules", &[], Self::choose_rules_file);
+        self.add_action("export-rules", &[], Self::export_rules);
         self.add_action("quit", &["<Control>q"], |app| app.quit());
         self.add_action("close-window", &["<Control>w"], |app| {
             app.window.window.close()
@@ -1060,4 +1338,13 @@ fn announcement(shell: &Shell) -> Option<String> {
         Page::Unreachable => Some(strings::unreachable_title()),
         Page::Starting | Page::PeerDetail | Page::LocalServices => None,
     }
+}
+
+/// What a screen reader hears on the Rules view when a change, an import or an export ends: the
+/// notice or the error.
+fn rules_announcement(shell: &Shell) -> Option<String> {
+    let rules = &shell.rules;
+    (shell.page() == Page::Main && shell.view() == View::Rules)
+        .then(|| rules.notice().or(rules.error()).map(str::to_owned))
+        .flatten()
 }

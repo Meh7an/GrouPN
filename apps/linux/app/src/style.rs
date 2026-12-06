@@ -1,7 +1,8 @@
 //! GrouPN's own styling: the token colors as CSS variables for the current theme, and the rules
-//! for the few custom pieces (the hero, the drop zone, error text, presence dots). Everything
-//! else is libadwaita's. With animations off (`gtk-enable-animations`), GTK runs no CSS
-//! animation or transition, so the connecting pulse stops and state changes swap at once.
+//! for the few custom pieces (the hero, the drop zone, error text, presence dots, the rules
+//! line and tags). Everything else is libadwaita's. With animations off
+//! (`gtk-enable-animations`), GTK runs no CSS animation or transition, so the connecting pulse
+//! stops and state changes swap at once.
 
 use groupn_linux_core::tokens::{self, Theme};
 use gtk::gdk;
@@ -71,6 +72,29 @@ const STYLESHEET: &str = "
 }
 .groupn-dot.offline {
   border-color: var(--groupn-route-direct);
+}
+.groupn-state-line.bypassed {
+  color: var(--groupn-status-bypassed-fg);
+  border-left: 3px dashed var(--groupn-status-bypassed-fg);
+  padding-left: 8px;
+}
+.groupn-rule-tag {
+  min-height: 20px;
+  min-width: 52px;
+  padding: 0 6px;
+  margin-right: 4px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.groupn-rule-tag.always {
+  border: 2px solid var(--groupn-tunnel-fg);
+}
+.groupn-rule-tag.never {
+  border: 2px dashed var(--groupn-route-direct);
+}
+.groupn-address label.title {
+  font-family: monospace;
 }
 ";
 

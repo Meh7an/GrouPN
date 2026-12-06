@@ -1,5 +1,6 @@
-//! The dialogs over the views (design/screens/ScreenRouting.dc.html, ScreenServices.dc.html):
-//! the exit route, Change My Address, and Add or Edit a service. Each is an AdwDialog with
+//! The dialogs over the views (design/screens/ScreenRouting.dc.html, ScreenServices.dc.html,
+//! ScreenRules.dc.html): the exit route, Change My Address, Add or Edit a service, Add or Edit
+//! a rule, and the rules-file import preview. Each is an AdwDialog with
 //! Cancel and the primary button in its header bar; the app keeps its model in the shell and
 //! draws it again after every change.
 
@@ -13,10 +14,11 @@ use groupn_linux_core::{
     address::AddressChange,
     local::{LocalServiceEditor, PROTOCOLS},
     names,
+    rules::{LISTS, MATCHES, RuleEditor, RuleImportPreview},
     status::ExitPicker,
     strings,
 };
-use shared::{Exit, Protocol};
+use shared::{DomainMatch, Exit, Protocol, RuleListKind};
 
 use crate::{
     intent::{self, DialogKind, Intent, Sink},
@@ -423,6 +425,236 @@ impl ServiceDialog {
         ] {
             field.set_sensitive(!editor.is_saving());
         }
+    }
+}
+
+/// The Add Rule and Edit dialogs: the value, how a domain matches (hidden for an address), and
+/// the list, with the chosen list's meaning under it.
+pub struct RuleDialog {
+    pub dialog: adw::Dialog,
+    value: adw::EntryRow,
+    match_row: adw::ActionRow,
+    domain_match: adw::ToggleGroup,
+    list: adw::ToggleGroup,
+    list_description: gtk::Label,
+    value_error: gtk::Label,
+    save_error: gtk::Label,
+    save: gtk::Button,
+    updating: Rc<Cell<bool>>,
+}
+
+impl RuleDialog {
+    pub fn new(editor: &RuleEditor, sink: &Sink) -> Self {
+        let save = primary(editor.save_label());
+        save.connect_clicked(intent::on(sink, Intent::SaveRule));
+        let updating = Rc::new(Cell::new(true));
+
+        let value = adw::EntryRow::builder()
+            .title(strings::RULE_VALUE_LABEL)
+            .text(editor.value())
+            .build();
+        let typed = sink.clone();
+        value.connect_changed(move |entry| {
+            intent::send(&typed, Intent::RuleValue(entry.text().to_string()));
+        });
+        value.connect_entry_activated(intent::on(sink, Intent::SaveRule));
+
+        let domain_match = adw::ToggleGroup::builder()
+            .valign(gtk::Align::Center)
+            .build();
+        for choice in MATCHES {
+            let toggle = adw::Toggle::builder()
+                .name(match_key(choice))
+                .label(RuleEditor::match_label(choice))
+                .tooltip(RuleEditor::match_name(choice))
+                .build();
+            domain_match.add(toggle);
+        }
+        domain_match
+            .update_property(&[gtk::accessible::Property::Label(strings::RULE_MATCH_LABEL)]);
+        let picked = sink.clone();
+        let guard = Rc::clone(&updating);
+        domain_match.connect_active_name_notify(move |group| {
+            if guard.get() {
+                return;
+            }
+            let choice = MATCHES
+                .into_iter()
+                .find(|&choice| group.active_name().as_deref() == Some(match_key(choice)));
+            if let Some(choice) = choice {
+                intent::send(&picked, Intent::RuleMatch(choice));
+            }
+        });
+        let match_row = adw::ActionRow::builder()
+            .title(strings::RULE_MATCH_LABEL)
+            .build();
+        match_row.add_suffix(&domain_match);
+
+        let list = adw::ToggleGroup::builder()
+            .valign(gtk::Align::Center)
+            .build();
+        for choice in LISTS {
+            list.add(
+                adw::Toggle::builder()
+                    .name(list_key(choice))
+                    .label(names::rule_list(choice))
+                    .build(),
+            );
+        }
+        list.update_property(&[gtk::accessible::Property::Label(strings::RULE_LIST_LABEL)]);
+        let picked = sink.clone();
+        let guard = Rc::clone(&updating);
+        list.connect_active_name_notify(move |group| {
+            if guard.get() {
+                return;
+            }
+            let choice = LISTS
+                .into_iter()
+                .find(|&choice| group.active_name().as_deref() == Some(list_key(choice)));
+            if let Some(choice) = choice {
+                intent::send(&picked, Intent::RuleList(choice));
+            }
+        });
+        let list_row = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .build();
+        list_row.append(&text(strings::RULE_LIST_LABEL, &["heading"]));
+        list.set_hexpand(true);
+        list_row.append(&list);
+        let list_description = text("", &["dim-label", "caption"]);
+        list_row.append(&list_description);
+
+        let fields = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        fields.append(&value);
+        fields.append(&match_row);
+
+        let value_error = text("", &["groupn-error", "caption"]);
+        let save_error = text("", &["groupn-error"]);
+        let content = content();
+        content.append(&save_error);
+        content.append(&fields);
+        content.append(&value_error);
+        content.append(&text(strings::RULES_HINT, &["dim-label", "caption"]));
+        content.append(&list_row);
+
+        let dialog = frame(&editor.title(), &save, &content, DialogKind::Rule, sink);
+        dialog.set_focus(Some(&value));
+        let view = Self {
+            dialog,
+            value,
+            match_row,
+            domain_match,
+            list,
+            list_description,
+            value_error,
+            save_error,
+            save,
+            updating,
+        };
+        view.render(editor);
+        view
+    }
+
+    pub fn render(&self, editor: &RuleEditor) {
+        let value_error = editor.value_error();
+        show_error(&self.value_error, value_error.as_deref());
+        show_error(&self.save_error, editor.save_error());
+        if value_error.is_some() {
+            self.value.add_css_class("error");
+        } else {
+            self.value.remove_css_class("error");
+        }
+        self.match_row.set_visible(editor.is_match_shown());
+        self.updating.set(true);
+        self.domain_match
+            .set_active_name(Some(match_key(editor.domain_match())));
+        self.list.set_active_name(Some(list_key(editor.list())));
+        self.updating.set(false);
+        self.list_description
+            .set_label(&RuleEditor::list_description(editor.list()));
+        self.save.set_sensitive(editor.can_save());
+        for field in [
+            self.value.upcast_ref::<gtk::Widget>(),
+            self.domain_match.upcast_ref(),
+            self.list.upcast_ref(),
+        ] {
+            field.set_sensitive(!editor.is_saving());
+        }
+    }
+}
+
+/// The import preview: what the file adds, the lines it skips behind Show Skipped Lines, and
+/// Import N Rules.
+pub struct RuleImportDialog {
+    pub dialog: adw::Dialog,
+    import: gtk::Button,
+}
+
+impl RuleImportDialog {
+    pub fn new(preview: &RuleImportPreview, sink: &Sink) -> Self {
+        let import = primary(&preview.import_label);
+        import.connect_clicked(intent::on(sink, Intent::ConfirmImport));
+        let content = content();
+        content.append(&text(&preview.summary, &[]));
+        if let Some(skipped) = &preview.skipped_summary {
+            content.append(&text(skipped, &["dim-label"]));
+            let lines = adw::ExpanderRow::builder()
+                .title(strings::IMPORT_SHOW_SKIPPED)
+                .build();
+            for line in &preview.skipped_lines {
+                lines.add_row(
+                    &adw::ActionRow::builder()
+                        .title(line)
+                        .use_markup(false)
+                        .build(),
+                );
+            }
+            let list = gtk::ListBox::builder()
+                .selection_mode(gtk::SelectionMode::None)
+                .css_classes(["boxed-list"])
+                .build();
+            list.append(&lines);
+            content.append(&list);
+        }
+        let scrolled = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .child(&content)
+            .build();
+        let frame_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        frame_content.append(&scrolled);
+        let dialog = frame(
+            &preview.title,
+            &import,
+            &frame_content,
+            DialogKind::RuleImport,
+            sink,
+        );
+        let view = Self { dialog, import };
+        view.render(preview);
+        view
+    }
+
+    pub fn render(&self, preview: &RuleImportPreview) {
+        self.import.set_sensitive(preview.can_import());
+    }
+}
+
+fn match_key(domain_match: DomainMatch) -> &'static str {
+    match domain_match {
+        DomainMatch::WithSubdomains => "subdomains",
+        DomainMatch::Exact => "exact",
+    }
+}
+
+fn list_key(list: RuleListKind) -> &'static str {
+    match list {
+        RuleListKind::Always => "always",
+        RuleListKind::Never => "never",
     }
 }
 

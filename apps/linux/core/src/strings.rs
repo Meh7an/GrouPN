@@ -12,8 +12,6 @@ pub const VIEW_STATUS: &str = "Status";
 pub const VIEW_PEERS: &str = "Peers";
 pub const VIEW_SERVICES: &str = "Services";
 pub const VIEW_RULES: &str = "Rules";
-pub const NOT_YET_TITLE: &str = "Not Available Yet";
-pub const NOT_YET_BODY: &str = "This view comes in a later version.";
 pub const MAIN_MENU: &str = "Main Menu";
 pub const MENU_IMPORT_BUNDLE: &str = "Import Bundle…";
 pub const MENU_DIAGNOSTICS: &str = "Diagnostics";
@@ -611,4 +609,203 @@ pub fn keys_notice() -> String {
 /// The file dialog's filter name.
 pub fn bundle_file_type() -> String {
     format!("{PRODUCT_NAME} bundle")
+}
+
+// Routing rules
+pub const LIST_ALWAYS: &str = "Always via VPN";
+pub const LIST_NEVER: &str = "Never via VPN";
+pub const RULES_LINE_CONNECTING: &str =
+    "Connecting. Always rules keep using the VPN; never rules take effect once connected.";
+pub const RULES_LINE_OFF: &str =
+    "Off. Always rules still use the VPN. Never rules take effect when you connect.";
+pub const RULES_LINE_DOWN: &str = "VPN down. Always rules go direct until the tunnel is back.";
+pub const RULES_FILTER_NAME: &str = "Show rules";
+pub const RULES_LIST_NAME: &str = "Rules, most specific first";
+pub const RULES_MORE: &str = "More rule options";
+pub const IMPORT_RULES_MENU: &str = "Import Rules…";
+pub const EXPORT_RULES_MENU: &str = "Export Rules…";
+pub const ADD_RULE: &str = "Add Rule";
+pub const RULES_EMPTY_TITLE: &str = "No Rules Yet";
+pub const RULES_FILTERED_EMPTY: &str = "No rules in this list.";
+pub const RULES_FAILED_TITLE: &str = "Rules Can't Be Read";
+pub const RULE_TAG_ALWAYS: &str = "Always";
+pub const RULE_TAG_NEVER: &str = "Never";
+pub const RULE_KIND_SUFFIX: &str = "And subdomains";
+pub const RULE_KIND_DOMAIN: &str = "This domain only";
+pub const RULE_KIND_ADDRESS: &str = "One address";
+pub const RULE_KIND_RANGE: &str = "Address range";
+pub const RULE_EDIT: &str = "Edit…";
+pub const RULE_VALUE_LABEL: &str = "Domain, address or range";
+pub const RULE_MATCH_LABEL: &str = "Match";
+pub const RULE_MATCH_SUBDOMAINS_SHORT: &str = "And Subdomains";
+pub const RULE_MATCH_EXACT_SHORT: &str = "This Domain Only";
+pub const RULE_MATCH_SUBDOMAINS: &str = "This domain and its subdomains";
+pub const RULE_MATCH_EXACT: &str = "This domain only";
+pub const RULE_LIST_LABEL: &str = "Add to";
+pub const RULE_ADD_TO_NEVER: &str = "Never via VPN, even while connected";
+pub const RULES_HINT: &str = "IPs and ranges: 203.0.113.7 or 203.0.113.0/24. Domains match \
+    their subdomains unless you pick this domain only.";
+pub const RULE_VALUE_EMPTY: &str = "Enter a domain, an address or a range.";
+pub const RULE_ZERO_PREFIX: &str = "A range of every address (/0) can't be a rule.";
+pub const ERROR_RULE_NOT_FOUND: &str = "That rule is no longer in either list.";
+pub const IMPORT_NOTHING_NEW: &str = "There are no new rules in this file.";
+pub const IMPORT_NEW_ONE: &str = "1 new rule";
+pub const IMPORT_SKIPPED_ONE: &str = "1 line is skipped.";
+pub const IMPORT_SHOW_SKIPPED: &str = "Show Skipped Lines";
+pub const IMPORT_RULES_ONE: &str = "Import 1 Rule";
+pub const SKIP_ADDRESS: &str = "not a valid address";
+pub const SKIP_ZERO_PREFIX: &str = "a range of every address";
+pub const SKIP_DOMAIN: &str = "not a valid domain";
+pub const SKIP_HEADER: &str = "not [always] or [never]";
+pub const SKIP_OUTSIDE_LIST: &str = "not under [always] or [never]";
+pub const SKIP_INVALID: &str = "not a valid rule";
+pub const ERROR_RULES_FILE_UNREADABLE: &str =
+    "This file can't be read. Choose another copy of the rules file.";
+pub const ERROR_RULES_FILE_EMPTY: &str = "This file is empty.";
+pub const ERROR_RULES_FILE_TOO_LARGE: &str = "This file is too large to be a rules file.";
+pub const ERROR_RULES_NOT_SAVED: &str = "The rules file couldn't be saved. Pick another place.";
+pub const RULES_IMPORTED_ONE: &str = "Added 1 rule.";
+pub const RULES_EXPORTED: &str = "Rules exported.";
+
+pub fn rules_line_connected(profile: &str) -> String {
+    format!("Connected in {profile}. Always rules use the VPN; never rules go direct.")
+}
+
+pub fn rules_empty_body() -> String {
+    format!(
+        "Add a domain or address that should always use the VPN, even while {PRODUCT_NAME} is \
+         off. Or add one that should never use it."
+    )
+}
+
+pub fn rules_filter_all(count: usize) -> String {
+    format!("All · {count}")
+}
+
+pub fn rules_filter_always(count: usize) -> String {
+    format!("Always · {count}")
+}
+
+pub fn rules_filter_never(count: usize) -> String {
+    format!("Never · {count}")
+}
+
+pub fn rule_overrides(value: &str) -> String {
+    format!("overrides {value}")
+}
+
+pub fn rule_options(value: &str) -> String {
+    format!("More options for {value}")
+}
+
+pub fn rule_move_to(list: &str) -> String {
+    format!("Move to {list}")
+}
+
+pub fn rule_remove(value: &str) -> String {
+    format!("Remove {value}")
+}
+
+pub fn edit_rule_title(value: &str) -> String {
+    format!("Edit {value}")
+}
+
+pub fn rule_add_to_always() -> String {
+    format!("Always via VPN, even while {PRODUCT_NAME} is off")
+}
+
+pub fn rule_address_invalid(input: &str) -> String {
+    format!("{input} isn't a valid address. Use four numbers from 0 to 255, such as 203.0.113.7.")
+}
+
+pub fn rule_range_invalid(input: &str) -> String {
+    format!(
+        "{input} isn't a valid range. Use an address and a prefix length, such as \
+         203.0.113.0/24."
+    )
+}
+
+pub fn rule_host_bits(input: &str, range: &str) -> String {
+    format!("{input} doesn't start its range. Use {range}.")
+}
+
+pub fn rule_domain_not_ascii(input: &str) -> String {
+    format!("{input} has letters outside ASCII. Use the name's xn-- form.")
+}
+
+pub fn rule_domain_too_long(input: &str, count: usize) -> String {
+    format!("{input} is longer than {count} characters.")
+}
+
+pub fn rule_domain_invalid(input: &str) -> String {
+    format!(
+        "{input} isn't a valid domain. Each part between dots needs 1 to 63 letters, digits or \
+         hyphens, with no hyphen at either end."
+    )
+}
+
+pub fn rule_domain_numeric(input: &str) -> String {
+    format!("{input} isn't a valid domain: its last part is all digits.")
+}
+
+pub fn rule_already_in_other(value: &str, list: &str) -> String {
+    format!(
+        "{value} is already in {list}. A rule can be in one list only: edit it there, or remove \
+         it first."
+    )
+}
+
+pub fn rule_already_in_same(value: &str, list: &str) -> String {
+    format!("{value} is already in {list}.")
+}
+
+pub fn error_rule_invalid(reason: &str) -> String {
+    format!("This rule isn't valid: {reason}.")
+}
+
+pub fn import_rules_title(file: &str) -> String {
+    format!("Import rules from {file}?")
+}
+
+pub fn import_new_many(count: u32) -> String {
+    format!("{count} new rules")
+}
+
+pub fn import_added_both(subject: &str, always: u32, never: u32) -> String {
+    format!("{subject} will be added: {always} to Always via VPN, {never} to Never via VPN.")
+}
+
+pub fn import_added_one(subject: &str, list: &str) -> String {
+    format!("{subject} will be added to {list}.")
+}
+
+pub fn import_skipped_many(count: usize) -> String {
+    format!("{count} lines are skipped.")
+}
+
+pub fn import_skipped_line(line: u32, text: &str, reason: &str) -> String {
+    format!("Line {line}: {text}, {reason}")
+}
+
+pub fn import_rules_many(count: u32) -> String {
+    format!("Import {count} Rules")
+}
+
+pub fn skip_already_in(list: &str) -> String {
+    format!("already in {list}")
+}
+
+pub fn skip_host_bits(network: &str) -> String {
+    format!("doesn't start its range ({network})")
+}
+
+pub fn rules_imported_many(count: u32) -> String {
+    format!("Added {count} rules.")
+}
+
+pub const ALL_FILES: &str = "All Files";
+
+/// The file dialogs' filter name.
+pub fn rules_file_type() -> String {
+    format!("{PRODUCT_NAME} rules")
 }

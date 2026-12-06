@@ -1,33 +1,13 @@
 //! Decision 9's resolution: which list, if any, a domain or an address falls in, and the lists
 //! in the order a first-match engine needs. The more specific entry wins on overlap: a longer
 //! domain over its parents, an exact domain over a suffix of the same name, a longer prefix over
-//! a shorter one. Domain entries are decided before address entries.
+//! a shorter one. Domain entries are decided before address entries. The order itself is
+//! `shared`'s, so the apps list the rules as the router decides them.
 
 use std::{cmp::Reverse, collections::HashMap, net::Ipv4Addr};
 
+pub use shared::most_specific_first;
 use shared::{RoutingRule, RuleListKind, RuleLists};
-
-/// Every entry of both lists with its list, most specific first: domains by label count, an
-/// exact entry before a suffix entry of the same length, then addresses by prefix length.
-/// Entries of equal rank keep the lists' order.
-pub fn most_specific_first(lists: &RuleLists) -> Vec<(&RoutingRule, RuleListKind)> {
-    let mut entries: Vec<_> = [RuleListKind::Always, RuleListKind::Never]
-        .into_iter()
-        .flat_map(|kind| lists.list(kind).iter().map(move |rule| (rule, kind)))
-        .collect();
-    entries.sort_by_key(|(rule, _)| rank(rule));
-    entries
-}
-
-fn rank(rule: &RoutingRule) -> (bool, Reverse<usize>) {
-    let labels = |name: &shared::DomainName| name.as_str().split('.').count();
-    match rule {
-        RoutingRule::Domain(name) => (false, Reverse(labels(name) * 2 + 1)),
-        RoutingRule::DomainSuffix(name) => (false, Reverse(labels(name) * 2)),
-        RoutingRule::Ip(_) => (true, Reverse(32)),
-        RoutingRule::Cidr(network) => (true, Reverse(usize::from(network.prefix_len()))),
-    }
-}
 
 /// Consecutive entries of one list and one kind (domains or addresses), which a first-match
 /// engine can take as a single rule.
@@ -313,39 +293,6 @@ mod tests {
             Some(RuleListKind::Never)
         );
         assert_eq!(matcher.ip(Ipv4Addr::new(198, 51, 100, 1)), None);
-    }
-
-    #[test]
-    fn test_most_specific_first_orders_domains_then_addresses() {
-        let lists = lists(
-            &[
-                ("example.com", SUFFIX),
-                ("203.0.113.0/24", SUFFIX),
-                ("api.service.test", EXACT),
-            ],
-            &[
-                ("203.0.113.7", SUFFIX),
-                ("cdn.example.com", SUFFIX),
-                ("example.com", EXACT),
-            ],
-        );
-
-        let order: Vec<String> = most_specific_first(&lists)
-            .into_iter()
-            .map(|(rule, kind)| format!("{kind:?} {rule}"))
-            .collect();
-
-        assert_eq!(
-            order,
-            [
-                "Always api.service.test",
-                "Never cdn.example.com",
-                "Never example.com",
-                "Always example.com",
-                "Never 203.0.113.7",
-                "Always 203.0.113.0/24",
-            ]
-        );
     }
 
     #[test]

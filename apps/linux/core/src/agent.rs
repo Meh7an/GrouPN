@@ -11,17 +11,21 @@ use std::{
 };
 
 use contract::{
-    BundleSummary,
+    BundleSummary, RuleImport,
     v1::{self, agent_client::AgentClient},
 };
 use shared::{
-    AddressLease, AgentStatus, Exit, HostNumber, LocalService, Profile,
+    AddressLease, AgentStatus, DomainMatch, Exit, HostNumber, LocalService, Profile, RoutingRule,
+    RuleListKind, RuleLists,
     api::{FreeAddresses, PeerList, ServiceList},
 };
 use tokio::{sync::Notify, time};
 use tonic::{Code, Response, Status, transport::Channel};
 
-use crate::CallFailure;
+use crate::{
+    CallFailure,
+    rules::{ChangeAnswer, RuleChange},
+};
 
 /// How long opening the socket may take before the agent counts as not there.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -289,6 +293,160 @@ impl Gateway {
         mapped(response.result.map(|result| match result {
             v1::set_local_services_response::Result::Services(services) => Ok(services),
             v1::set_local_services_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Reads both rule lists, each in the order its rules were added.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn list_rules(&self) -> Result<RuleLists, CallFailure> {
+        let response = self
+            .unary(|mut agent| async move { agent.list_rules(v1::ListRulesRequest {}).await })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::list_rules_response::Result::Rules(rules) => Ok(rules),
+            v1::list_rules_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Parses `value` as the agent does and adds it to the end of `list`; returns the rule as
+    /// stored.
+    ///
+    /// # Errors
+    /// The value is not a rule, a list holds it already, or why the agent did not answer.
+    pub async fn add_rule(
+        &self,
+        list: RuleListKind,
+        value: &str,
+        domain_match: DomainMatch,
+    ) -> Result<RoutingRule, CallFailure> {
+        let request = v1::AddRuleRequest {
+            list: v1::RuleList::from(list).into(),
+            value: value.to_owned(),
+            domain_match: v1::DomainMatch::from(domain_match).into(),
+        };
+        let response = self
+            .unary(|mut agent| async move { agent.add_rule(request).await })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::add_rule_response::Result::Rule(rule) => Ok(rule),
+            v1::add_rule_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Replaces `rule` with `value` in `list`: in its place when it stays in its list, at the
+    /// end of the other list otherwise. Returns the rule as stored.
+    ///
+    /// # Errors
+    /// No list holds `rule`, the value is not a rule or is in a list already, or why the agent
+    /// did not answer.
+    pub async fn update_rule(
+        &self,
+        rule: RoutingRule,
+        list: RuleListKind,
+        value: &str,
+        domain_match: DomainMatch,
+    ) -> Result<RoutingRule, CallFailure> {
+        let request = v1::UpdateRuleRequest {
+            rule: Some(rule.into()),
+            list: v1::RuleList::from(list).into(),
+            value: value.to_owned(),
+            domain_match: v1::DomainMatch::from(domain_match).into(),
+        };
+        let response = self
+            .unary(|mut agent| async move { agent.update_rule(request).await })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::update_rule_response::Result::Rule(rule) => Ok(rule),
+            v1::update_rule_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Removes `rule` from whichever list holds it.
+    ///
+    /// # Errors
+    /// No list holds `rule`, or why the agent did not answer.
+    pub async fn remove_rule(&self, rule: RoutingRule) -> Result<(), CallFailure> {
+        let request = v1::RemoveRuleRequest {
+            rule: Some(rule.into()),
+        };
+        let response = self
+            .unary(|mut agent| async move { agent.remove_rule(request).await })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::remove_rule_response::Result::RemovedFrom(_) => Ok(()),
+            v1::remove_rule_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Adds a rules file's rules to the end of their lists, or with `dry_run` only says what
+    /// it would add and skip.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn import_rules(
+        &self,
+        content: Vec<u8>,
+        dry_run: bool,
+    ) -> Result<RuleImport, CallFailure> {
+        let request = v1::ImportRulesRequest { content, dry_run };
+        let response = self
+            .unary(|mut agent| async move { agent.import_rules(request).await })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::import_rules_response::Result::Report(report) => Ok(report),
+            v1::import_rules_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Sends a change to the rule lists, then reads them again when the agent kept it.
+    pub async fn change_rules(&self, change: RuleChange) -> ChangeAnswer {
+        let result = match change {
+            RuleChange::Add {
+                list,
+                value,
+                domain_match,
+            } => self
+                .add_rule(list, &value, domain_match)
+                .await
+                .map(|_| None),
+            RuleChange::Update {
+                rule,
+                list,
+                value,
+                domain_match,
+            } => self
+                .update_rule(rule, list, &value, domain_match)
+                .await
+                .map(|_| None),
+            RuleChange::Remove(rule) => self.remove_rule(rule).await.map(|()| None),
+            RuleChange::Import(content) => self
+                .import_rules(content, false)
+                .await
+                .map(|report| Some(report.added)),
+        };
+        let lists = match result {
+            Ok(_) => Some(self.list_rules().await),
+            Err(_) => None,
+        };
+        ChangeAnswer {
+            change: result,
+            lists,
+        }
+    }
+
+    /// Returns both lists as a rules file, with the name the agent suggests.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn export_rules(&self) -> Result<v1::ExportedFile, CallFailure> {
+        let response = self
+            .unary(|mut agent| async move { agent.export_rules(v1::ExportRulesRequest {}).await })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::export_rules_response::Result::File(file) => Ok(file),
+            v1::export_rules_response::Result::Error(error) => Err(error),
         }))
     }
 

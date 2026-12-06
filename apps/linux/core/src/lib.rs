@@ -8,6 +8,7 @@
 //! - [`lan::LanModel`]: the Peers and Services views and a peer's page.
 //! - [`local::LocalServices`]: this device's services and the service dialog.
 //! - [`address::AddressChange`]: the Change My Address dialog.
+//! - [`rules::RulesModel`]: the Rules view, its rule dialog and the rules-file import preview.
 //! - [`agent`]: the agent's Unix socket, the calls the app makes, and the status stream with
 //!   its retry loop (Linux and macOS only, like `ipc::uds`).
 //! - [`tokens`]: the design tokens as colors and as a GTK CSS block.
@@ -26,6 +27,7 @@ pub mod first_run;
 pub mod lan;
 pub mod local;
 pub mod names;
+pub mod rules;
 pub mod shell;
 pub mod status;
 pub mod strings;

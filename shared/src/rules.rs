@@ -1,9 +1,10 @@
 //! Routing rules (decision 9): per-device *always via VPN* and *never via VPN* lists.
 //!
-//! This module checks entries and keeps the lists consistent. Resolving overlaps (the more
-//! specific entry wins) and rendering rules into sing-box configs belong to `core` (M2.1).
+//! This module checks entries, keeps the lists consistent, and orders them the way the router
+//! decides, which the apps show too. Matching names and addresses against that order and
+//! rendering rules into sing-box configs belong to `core` (M2.1).
 
-use std::{fmt, net::Ipv4Addr};
+use std::{cmp::Reverse, fmt, net::Ipv4Addr};
 
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +66,24 @@ impl RoutingRule {
             DomainMatch::WithSubdomains => Self::DomainSuffix(name),
             DomainMatch::Exact => Self::Domain(name),
         })
+    }
+
+    /// Whether the rule names a domain rather than addresses.
+    pub fn is_domain(&self) -> bool {
+        matches!(self, Self::Domain(_) | Self::DomainSuffix(_))
+    }
+
+    /// How specific the rule is among rules of its kind, domains or addresses; where two
+    /// overlap, the more specific wins. A domain counts its labels twice, plus one when exact;
+    /// an address counts its prefix length.
+    pub fn specificity(&self) -> usize {
+        let labels = |name: &DomainName| name.as_str().split('.').count();
+        match self {
+            Self::Domain(name) => labels(name) * 2 + 1,
+            Self::DomainSuffix(name) => labels(name) * 2,
+            Self::Ip(_) => 32,
+            Self::Cidr(network) => usize::from(network.prefix_len()),
+        }
     }
 
     /// Turns a network into a rule: `/32` becomes an address, `/0` is refused.
@@ -265,6 +284,18 @@ impl RuleLists {
     }
 }
 
+/// Every entry of both lists with its list, most specific first: domains by label count, an
+/// exact entry before a suffix entry of the same length, then addresses by prefix length.
+/// Entries of equal rank keep the lists' order, *always* before *never*.
+pub fn most_specific_first(lists: &RuleLists) -> Vec<(&RoutingRule, RuleListKind)> {
+    let mut entries: Vec<_> = [RuleListKind::Always, RuleListKind::Never]
+        .into_iter()
+        .flat_map(|kind| lists.list(kind).iter().map(move |rule| (rule, kind)))
+        .collect();
+    entries.sort_by_key(|(rule, _)| (!rule.is_domain(), Reverse(rule.specificity())));
+    entries
+}
+
 #[derive(Deserialize)]
 struct UncheckedRuleLists {
     #[serde(default)]
@@ -294,6 +325,41 @@ mod tests {
 
     fn rule(input: &str) -> RoutingRule {
         RoutingRule::parse(input, DomainMatch::WithSubdomains).unwrap()
+    }
+
+    #[test]
+    fn test_most_specific_first_orders_domains_then_addresses() {
+        let mut lists = RuleLists::new();
+        for value in ["example.com", "203.0.113.0/24"] {
+            lists.add(RuleListKind::Always, rule(value)).unwrap();
+        }
+        let exact = |value| RoutingRule::parse(value, DomainMatch::Exact).unwrap();
+        lists
+            .add(RuleListKind::Always, exact("api.service.test"))
+            .unwrap();
+        for value in ["203.0.113.7", "cdn.example.com"] {
+            lists.add(RuleListKind::Never, rule(value)).unwrap();
+        }
+        lists
+            .add(RuleListKind::Never, exact("example.com"))
+            .unwrap();
+
+        let order: Vec<String> = most_specific_first(&lists)
+            .into_iter()
+            .map(|(rule, kind)| format!("{kind:?} {rule}"))
+            .collect();
+
+        assert_eq!(
+            order,
+            [
+                "Always api.service.test",
+                "Never cdn.example.com",
+                "Never example.com",
+                "Always example.com",
+                "Never 203.0.113.7",
+                "Always 203.0.113.0/24",
+            ]
+        );
     }
 
     #[test]

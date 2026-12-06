@@ -18,6 +18,8 @@ mod lan_view;
 #[cfg(target_os = "linux")]
 mod peers_view;
 #[cfg(target_os = "linux")]
+mod rules_view;
+#[cfg(target_os = "linux")]
 mod services_view;
 #[cfg(target_os = "linux")]
 mod status_view;

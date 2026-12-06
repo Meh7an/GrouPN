@@ -7,6 +7,7 @@ use crate::{
     first_run::FirstRun,
     lan::LanModel,
     local::LocalServices,
+    rules::RulesModel,
     status::{ExitPicker, StatusModel},
 };
 
@@ -64,6 +65,8 @@ pub enum Read {
     Lan,
     /// This device's services.
     LocalServices,
+    /// Both rule lists.
+    Rules,
 }
 
 /// The app's state: the page, the view, and every page's model.
@@ -73,6 +76,7 @@ pub struct Shell {
     pub first_run: FirstRun,
     pub lan: LanModel,
     pub local: LocalServices,
+    pub rules: RulesModel,
     /// The exit route dialog while it is open.
     pub exit_picker: Option<ExitPicker>,
     /// The Change My Address dialog while it is open.
@@ -88,6 +92,7 @@ impl Shell {
             first_run: FirstRun::default(),
             lan,
             local: LocalServices::default(),
+            rules: RulesModel::default(),
             exit_picker: None,
             address_change: None,
             page: Page::Starting,
@@ -120,10 +125,12 @@ impl Shell {
         self.page == Page::Main
     }
 
-    /// Takes a status from the agent's stream.
-    pub fn on_status(&mut self, status: AgentStatus) {
+    /// Takes a status from the agent's stream. Returns [`Read::Rules`] when its rule counts
+    /// differ from the lists the Rules view shows.
+    pub fn on_status(&mut self, status: AgentStatus) -> Option<Read> {
         let has_profile = status.selection.is_some();
         self.lan.apply(&status);
+        let rules_drifted = self.rules.apply(&status);
         self.status.apply(status);
         if !has_profile {
             if self.page != Page::FirstRun {
@@ -134,6 +141,7 @@ impl Shell {
             self.page = Page::Main;
         }
         self.update_lan_active();
+        rules_drifted.then_some(Read::Rules)
     }
 
     /// The stream ended or never started; the agent is asked again later.
@@ -143,16 +151,24 @@ impl Shell {
         self.exit_picker = None;
         self.address_change = None;
         self.local.close_editor();
+        self.rules.set_unreachable();
         self.page = Page::Unreachable;
         self.update_lan_active();
     }
 
     /// The switcher picked a view. The Services view's link counts this device's announced
-    /// services, so showing it reads them.
+    /// services, so showing it reads them; showing Rules reads the lists.
     pub fn show_view(&mut self, view: View) -> Option<Read> {
         self.view = view;
         self.update_lan_active();
-        (self.page == Page::Main && view == View::Services).then_some(Read::LocalServices)
+        if self.page != Page::Main {
+            return None;
+        }
+        match view {
+            View::Services => Some(Read::LocalServices),
+            View::Rules => Some(Read::Rules),
+            View::Status | View::Peers => None,
+        }
     }
 
     /// Opens Import Bundle from the views.
@@ -190,6 +206,7 @@ impl Shell {
             Page::LocalServices => Some(Read::LocalServices),
             Page::PeerDetail => Some(Read::Lan),
             Page::Main if matches!(self.view, View::Peers | View::Services) => Some(Read::Lan),
+            Page::Main if self.view == View::Rules => Some(Read::Rules),
             Page::Main
             | Page::Starting
             | Page::Unreachable
@@ -371,6 +388,26 @@ mod tests {
         assert_eq!(shell.show_local_services(), Some(Read::LocalServices));
         shell.on_unreachable();
         assert_eq!(shell.show_local_services(), None);
+    }
+
+    #[test]
+    fn test_rules_read_when_shown_on_refresh_and_when_counts_drift() {
+        let mut shell = shell();
+        assert_eq!(shell.on_status(ready()), None);
+
+        assert_eq!(shell.show_view(View::Rules), Some(Read::Rules));
+        assert_eq!(shell.refresh(), Some(Read::Rules));
+        assert!(shell.rules.begin_load());
+        shell.rules.finish_load(Ok(shared::RuleLists::new()));
+
+        let mut changed = ready();
+        changed.rules.never = 1;
+        assert_eq!(shell.on_status(changed), Some(Read::Rules));
+
+        shell.rules.open_editor(None);
+        shell.on_unreachable();
+        assert_eq!(shell.rules.editor(), None);
+        assert_eq!(shell.show_view(View::Rules), None);
     }
 
     #[test]

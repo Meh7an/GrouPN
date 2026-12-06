@@ -2,8 +2,8 @@
 //! through the app's event channel, so no view holds the app; the app handles each one with
 //! the shell's models.
 
-use groupn_linux_core::{lan::ServiceRow, shell::Read, status::Switch};
-use shared::{Exit, Protocol};
+use groupn_linux_core::{lan::ServiceRow, rules::RuleFilter, shell::Read, status::Switch};
+use shared::{DomainMatch, Exit, Protocol, RoutingRule, RuleListKind};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::Event;
@@ -17,6 +17,8 @@ pub enum DialogKind {
     Exit,
     Address,
     Service,
+    Rule,
+    RuleImport,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +52,19 @@ pub enum Intent {
     ServiceProtocol(Protocol),
     ServicePort(String),
     SaveService,
+    /// Status's Edit Rules: shows the Rules view.
+    EditRules,
+    RuleFilter(RuleFilter),
+    /// Opens the Add Rule dialog (`None`) or the Edit dialog for a rule.
+    EditRule(Option<RoutingRule>),
+    RuleValue(String),
+    RuleMatch(DomainMatch),
+    RuleList(RuleListKind),
+    SaveRule,
+    MoveRule(RoutingRule),
+    RemoveRule(RoutingRule),
+    /// The import preview's Import N Rules.
+    ConfirmImport,
     DialogClosed(DialogKind),
 }
 

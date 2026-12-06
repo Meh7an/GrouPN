@@ -51,7 +51,9 @@ pub use profile::{
     CdnEndpoint, CdnPath, CdnPort, CdnSettings, ClientProfile, Exit, Profile, ServerEndpoint,
     ServerSettings,
 };
-pub use rules::{DomainMatch, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists};
+pub use rules::{
+    DomainMatch, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, most_specific_first,
+};
 pub use rules_file::{RULES_FILE_FORMAT, RULES_FILE_NAME, RuleImport, SkipReason, SkippedLine};
 pub use secret::REDACTED;
 pub use service::{LocalService, Protocol, Reachability, ServiceEntry, ServiceName, ServiceSpec};

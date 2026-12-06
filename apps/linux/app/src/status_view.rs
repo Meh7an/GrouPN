@@ -208,11 +208,13 @@ impl StatusView {
         exit_button.connect_clicked(intent::on(sink, Intent::ShowExitDialog));
         let exit_row = info_row(strings::EXIT_ROUTE, &[&exit_value], &exit_button);
         let rules_value = value_label(&[]);
-        let rules_row = info_row(
-            strings::RULES_TITLE,
-            &[&rules_value],
-            &later_button(strings::EDIT_RULES),
-        );
+        let rules_button = gtk::Button::builder()
+            .label(strings::EDIT_RULES)
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        rules_button.connect_clicked(intent::on(sink, Intent::EditRules));
+        let rules_row = info_row(strings::RULES_TITLE, &[&rules_value], &rules_button);
         let info = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
@@ -404,17 +406,6 @@ fn value_label(classes: &[&str]) -> gtk::Label {
         .xalign(0.0)
         .wrap(true)
         .css_classes(classes.to_vec())
-        .build()
-}
-
-/// A button for an action that arrives in a later milestone (Edit Rules, M5.8b): shown, never
-/// sensitive.
-fn later_button(label: &str) -> gtk::Button {
-    gtk::Button::builder()
-        .label(label)
-        .valign(gtk::Align::Center)
-        .sensitive(false)
-        .css_classes(["flat"])
         .build()
 }
 

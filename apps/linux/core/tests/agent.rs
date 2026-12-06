@@ -16,8 +16,12 @@ use fake_agent::{
 use groupn_linux_core::{
     CallFailure,
     agent::{Gateway, StatusEvent, follow_status},
+    rules::RuleChange,
 };
-use shared::{ConnectionState, Exit, HostNumber, Profile, api::ApiError};
+use shared::{
+    ConnectionState, DomainMatch, Exit, HostNumber, Profile, RoutingRule, RuleCounts, RuleListKind,
+    api::ApiError,
+};
 use tokio::sync::{Notify, mpsc};
 
 const NODE: &[u8] = include_bytes!("../../../../fake-agent/fixtures/laptop-07.groupn");
@@ -205,6 +209,88 @@ async fn test_local_services_are_read_and_replaced_whole() {
     let saved = gateway.set_local_services(services.clone()).await.unwrap();
     assert_eq!(saved, services);
     assert_eq!(gateway.list_local_services().await.unwrap(), services);
+}
+
+#[tokio::test]
+async fn test_rules_are_added_moved_removed_imported_and_exported() {
+    let (gateway, _socket) = start(Scenario::Rules, Duration::from_millis(50));
+    let sample = gateway.list_rules().await.unwrap();
+    assert_eq!(
+        sample.counts(),
+        RuleCounts {
+            always: 3,
+            never: 2
+        }
+    );
+
+    let added = gateway
+        .add_rule(RuleListKind::Never, "cdn.example.net", DomainMatch::Exact)
+        .await
+        .unwrap();
+    assert_eq!(added.to_string(), "cdn.example.net");
+    let twice = gateway
+        .add_rule(RuleListKind::Always, "cdn.example.net", DomainMatch::Exact)
+        .await;
+    assert!(matches!(twice, Err(CallFailure::Refused(Error::Rule(_)))));
+
+    let moved = gateway
+        .update_rule(
+            added,
+            RuleListKind::Always,
+            "203.0.113.9/32",
+            DomainMatch::WithSubdomains,
+        )
+        .await
+        .unwrap();
+    assert_eq!(moved.to_string(), "203.0.113.9");
+    gateway.remove_rule(moved.clone()).await.unwrap();
+    assert!(matches!(
+        gateway.remove_rule(moved).await,
+        Err(CallFailure::Refused(Error::Agent(
+            AgentError::RuleNotFound { .. }
+        )))
+    ));
+
+    let file = b"[never]\nexample.com\nnew.example.net\n".to_vec();
+    let preview = gateway.import_rules(file.clone(), true).await.unwrap();
+    assert_eq!(
+        preview.added,
+        RuleCounts {
+            always: 0,
+            never: 1
+        }
+    );
+    assert_eq!(preview.skipped.len(), 1);
+    assert_eq!(gateway.list_rules().await.unwrap(), sample);
+    let imported = gateway.change_rules(RuleChange::Import(file)).await;
+    assert_eq!(
+        imported.change,
+        Ok(Some(RuleCounts {
+            always: 0,
+            never: 1
+        }))
+    );
+    let lists = imported.lists.unwrap().unwrap();
+    assert_eq!(
+        lists.counts(),
+        RuleCounts {
+            always: 3,
+            never: 3
+        }
+    );
+
+    let removed = RoutingRule::parse("203.0.113.9", DomainMatch::WithSubdomains).unwrap();
+    let refused = gateway.change_rules(RuleChange::Remove(removed)).await;
+    assert!(refused.change.is_err());
+    assert_eq!(refused.lists, None);
+
+    let exported = gateway.export_rules().await.unwrap();
+    assert_eq!(exported.name, shared::RULES_FILE_NAME);
+    assert!(
+        String::from_utf8(exported.content)
+            .unwrap()
+            .contains("new.example.net")
+    );
 }
 
 #[tokio::test]

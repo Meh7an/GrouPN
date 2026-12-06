@@ -16,6 +16,7 @@ use crate::{
     first_run_view::FirstRunView,
     intent::Sink,
     peers_view::{PeerPage, PeersView},
+    rules_view::RulesView,
     services_view::{LocalServicesPage, ServicesView},
     status_view::StatusView,
 };
@@ -38,6 +39,7 @@ pub struct Window {
     pub status: StatusView,
     pub peers: PeersView,
     pub services: ServicesView,
+    pub rules: RulesView,
     pub first_run: FirstRunView,
     pub import: FirstRunView,
     pub import_page: adw::NavigationPage,
@@ -62,13 +64,13 @@ impl Window {
         let status = StatusView::new(sink);
         let peers = PeersView::new(sink);
         let services = ServicesView::new(sink);
+        let rules = RulesView::new(sink);
         let first_run = FirstRunView::new();
         let import = FirstRunView::new();
         let peer = PeerPage::new(sink, PEER_TAG);
         let local = LocalServicesPage::new(sink, LOCAL_TAG);
 
         let views = adw::ViewStack::new();
-        let rules_icon = "view-list-symbolic";
         for (view, child, title, icon) in [
             (
                 View::Status,
@@ -90,9 +92,9 @@ impl Window {
             ),
             (
                 View::Rules,
-                not_yet_page(rules_icon).upcast_ref(),
+                rules.root.upcast_ref(),
                 strings::VIEW_RULES,
-                rules_icon,
+                "view-list-symbolic",
             ),
         ] {
             views.add_titled_with_icon(child, Some(view.key()), title, icon);
@@ -204,6 +206,7 @@ impl Window {
             status,
             peers,
             services,
+            rules,
             first_run,
             import,
             import_page,
@@ -291,6 +294,7 @@ impl Window {
         self.status.render(&shell.status);
         self.peers.render(&shell.lan);
         self.services.render(&shell.lan, &shell.local);
+        self.rules.render(&shell.rules);
         self.peer.render(&shell.lan);
         self.local.render(&shell.local);
         self.first_run.render(&shell.first_run);
@@ -324,12 +328,4 @@ fn primary_menu(quit_section: &gio::Menu) -> gio::Menu {
     menu.append_section(None, &app_items);
     menu.append_section(None, quit_section);
     menu
-}
-
-fn not_yet_page(icon: &str) -> adw::StatusPage {
-    adw::StatusPage::builder()
-        .icon_name(icon)
-        .title(strings::NOT_YET_TITLE)
-        .description(strings::NOT_YET_BODY)
-        .build()
 }

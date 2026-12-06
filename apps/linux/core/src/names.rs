@@ -1,7 +1,7 @@
 //! Display names for the contract's values, and the wording of its errors.
 
 use contract::{AgentError, Error};
-use shared::{Exit, Profile, api::ApiError};
+use shared::{Exit, Profile, RuleError, RuleListKind, ValidationError, api::ApiError};
 
 use crate::{CallFailure, strings};
 
@@ -28,6 +28,30 @@ pub fn exit(exit: Exit) -> &'static str {
     }
 }
 
+/// The name a rule list is shown with: "Always via VPN".
+pub fn rule_list(list: RuleListKind) -> &'static str {
+    match list {
+        RuleListKind::Always => strings::LIST_ALWAYS,
+        RuleListKind::Never => strings::LIST_NEVER,
+    }
+}
+
+/// What is wrong with a rule's value, short, as the import preview lists it: "not a valid
+/// address".
+pub fn problem(error: &ValidationError) -> String {
+    match error {
+        ValidationError::Address { .. } => strings::SKIP_ADDRESS.to_owned(),
+        ValidationError::HostBitsSet { network, .. } => {
+            strings::skip_host_bits(&network.to_string())
+        }
+        ValidationError::ZeroPrefix => strings::SKIP_ZERO_PREFIX.to_owned(),
+        ValidationError::Domain { .. } => strings::SKIP_DOMAIN.to_owned(),
+        ValidationError::RuleListHeader { .. } => strings::SKIP_HEADER.to_owned(),
+        ValidationError::RuleOutsideList => strings::SKIP_OUTSIDE_LIST.to_owned(),
+        _ => strings::SKIP_INVALID.to_owned(),
+    }
+}
+
 /// Words a failed call, as the design's errors read.
 pub fn describe(failure: &CallFailure) -> String {
     match failure {
@@ -37,13 +61,16 @@ pub fn describe(failure: &CallFailure) -> String {
     }
 }
 
-/// Words a typed refusal. The rule and admin refusals come from parts of the contract this app
-/// does not call yet, so they read as a plain refusal.
+/// Words a typed refusal. The admin refusals come from a part of the contract this app does not
+/// call yet, so they read as a plain refusal.
 pub fn describe_refusal(error: &Error) -> String {
     match error {
         Error::Agent(error) => describe_agent(error),
         Error::Server(error) => describe_server(error),
-        Error::Invalid(_) | Error::Rule(_) => strings::error_refused(),
+        Error::Invalid(error) => strings::error_rule_invalid(&problem(error)),
+        Error::Rule(RuleError::AlreadyInList { rule, list }) => {
+            strings::rule_already_in_other(&rule.to_string(), rule_list(*list))
+        }
     }
 }
 
@@ -84,7 +111,7 @@ fn describe_agent(error: &AgentError) -> String {
         AgentError::BundleForPhone { name } => strings::error_bundle_for_phone(name.as_str()),
         AgentError::PortInUse { port, by: Some(by) } => strings::error_port_in_use(*port, by),
         AgentError::PortInUse { port, by: None } => strings::error_port_in_use_unknown(*port),
-        AgentError::RuleNotFound { .. } => strings::error_refused(),
+        AgentError::RuleNotFound { .. } => strings::ERROR_RULE_NOT_FOUND.to_owned(),
     }
 }
 
@@ -140,6 +167,23 @@ mod tests {
         assert_eq!(
             describe_refusal(&Error::Server(ApiError::PoolFull)),
             "No free address is left. Ask an admin to free one."
+        );
+    }
+
+    #[test]
+    fn test_describe_rule_refusals_by_kind() {
+        let not_found = Error::Agent(AgentError::RuleNotFound {
+            rule: shared::RoutingRule::parse("example.com", shared::DomainMatch::Exact).unwrap(),
+        });
+        let invalid = Error::Invalid(ValidationError::RuleOutsideList);
+
+        assert_eq!(
+            describe_refusal(&not_found),
+            "That rule is no longer in either list."
+        );
+        assert_eq!(
+            describe_refusal(&invalid),
+            "This rule isn't valid: not under [always] or [never]."
         );
     }
 
