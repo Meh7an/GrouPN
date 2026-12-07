@@ -113,6 +113,7 @@
                 </StackPanel>
                 <TextBlock
                     Padding="8,24"
+                    local:Live.Setting="Polite"
                     Style="{StaticResource BodyTextBlockStyle}"
                     Text="{x:Bind Shell.Lan.Peers.NoMatchText, Mode=OneWay}"
                     TextWrapping="WrapWholeWords"

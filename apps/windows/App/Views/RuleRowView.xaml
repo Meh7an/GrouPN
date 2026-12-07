@@ -32,7 +32,7 @@
 
         <Grid VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
             <Border
-                Height="20"
+                MinHeight="20"
                 Padding="8,0"
                 BorderBrush="{ThemeResource GrouPNTunnelForegroundBrush}"
                 BorderThickness="1"
@@ -53,7 +53,7 @@
                 </StackPanel>
             </Border>
             <Border
-                Height="20"
+                MinHeight="20"
                 Padding="8,0"
                 BorderBrush="{ThemeResource GrouPNRouteDirectBrush}"
                 BorderThickness="1"

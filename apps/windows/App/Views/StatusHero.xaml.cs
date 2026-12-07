@@ -29,6 +29,14 @@ public sealed partial class StatusHero : UserControl
     {
         InitializeComponent();
         Loaded += (_, _) => ApplyState(useTransitions: false);
+        // Both settings change while the app runs; their events arrive off the UI thread.
+        var dispatcher = DispatcherQueue;
+        _settings.TextScaleFactorChanged += (_, _) => dispatcher.TryEnqueue(ApplySize);
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            _settings.AnimationsEnabledChanged +=
+                (_, _) => dispatcher.TryEnqueue(() => ApplyState(useTransitions: false));
+        }
     }
 
     public StatusViewModel? ViewModel
@@ -45,6 +53,7 @@ public sealed partial class StatusHero : UserControl
         {
             _isCompact = value;
             VisualStateManager.GoToState(this, value ? "Popup" : "Window", false);
+            ApplySize();
         }
     }
 
@@ -73,9 +82,12 @@ public sealed partial class StatusHero : UserControl
         {
             ApplyState(useTransitions: true);
         }
-        else if (args.PropertyName == nameof(StatusViewModel.Title))
+        else if (args.PropertyName == nameof(StatusViewModel.Title)
+            && _isCompact
+            && Live.IsShown(TitleText))
         {
-            // The state title is the live region the design asks for.
+            // The popup's title is its live region; the main window announces state changes
+            // from its page, whichever view shows.
             FrameworkElementAutomationPeer.FromElement(TitleText)
                 ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         }
@@ -95,5 +107,24 @@ public sealed partial class StatusHero : UserControl
         var pulse = look == "Connecting" && _settings.AnimationsEnabled;
         VisualStateManager.GoToState(this, pulse ? "Pulsing" : "Still", useTransitions);
         VisualStateManager.GoToState(this, _isCompact ? "Popup" : "Window", false);
+        ApplySize();
+    }
+
+    /// <summary>
+    /// Sizes the round control and its ring to the design's 112 (popup 96) times Windows' Text
+    /// size, so the glyph and label, which grow with it, stay inside the circle.
+    /// </summary>
+    private void ApplySize()
+    {
+        var key = _isCompact ? "GrouPNHeroPopupSize" : "GrouPNHeroSize";
+        var size = (double)Application.Current.Resources[key]
+            * Math.Max(1, _settings.TextScaleFactor);
+        var round = new CornerRadius(size / 2);
+        HeroButton.Width = size;
+        HeroButton.Height = size;
+        HeroButton.CornerRadius = round;
+        Ring.Width = size;
+        Ring.Height = size;
+        Ring.CornerRadius = round;
     }
 }

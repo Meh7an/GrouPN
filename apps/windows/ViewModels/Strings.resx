@@ -226,7 +226,7 @@
 
   <!-- The Peers view and a peer's page -->
   <data name="SearchPeers" xml:space="preserve"><value>Search peers</value></data>
-  <data name="PeersListName" xml:space="preserve"><value>Peers list</value></data>
+  <data name="PeersListName" xml:space="preserve"><value>Peers</value><comment>Narrator adds the role: "Peers list".</comment></data>
   <data name="PeersCount" xml:space="preserve"><value>{0} · {1}</value><comment>{0}: "5 peers"; {1}: "4 online"</comment></data>
   <data name="PeersOne" xml:space="preserve"><value>1 peer</value></data>
   <data name="PeersMany" xml:space="preserve"><value>{0} peers</value></data>

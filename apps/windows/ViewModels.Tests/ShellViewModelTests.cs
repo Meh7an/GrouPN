@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Diagnostics;
@@ -216,6 +217,8 @@ public sealed class ShellViewModelTests
         await Wait.Until(() => shell.Status.IsServiceReconnecting);
         Assert.AreEqual(ShellPage.Diagnostics, shell.Page);
         _gateway.Push(Statuses.Connected());
+        // The grace shows before its first wait begins; releasing that wait earlier is a no-op.
+        await Wait.Until(() => _delay.PendingDurations.Contains(TimeSpan.FromSeconds(0.5)));
         _delay.Release(TimeSpan.FromSeconds(0.5));
 
         await Wait.Until(() => !shell.Status.IsServiceReconnecting);
@@ -368,6 +371,79 @@ public sealed class ShellViewModelTests
         shell.BackCommand.Execute(null);
         Assert.AreEqual(ShellPage.Main, shell.Page);
         Assert.AreEqual(ShellView.Services, shell.View);
+    }
+
+    [TestMethod]
+    public void Page_announcements_name_the_page_that_replaced_the_views_and_the_state_after_it()
+    {
+        Assert.AreEqual(
+            ProductText.UnreachableTitle,
+            ShellViewModel.PageAnnouncement(ShellPage.Main, ShellPage.Unreachable, "Connected"));
+        Assert.AreEqual(
+            ProductText.UnreachableTitle,
+            ShellViewModel.PageAnnouncement(ShellPage.Starting, ShellPage.Unreachable, ""));
+        Assert.AreEqual(
+            "Set up GrouPN",
+            ShellViewModel.PageAnnouncement(ShellPage.Main, ShellPage.FirstRun, "Off"));
+        Assert.AreEqual(
+            "Connected",
+            ShellViewModel.PageAnnouncement(ShellPage.Unreachable, ShellPage.Main, "Connected"));
+        Assert.AreEqual(
+            "Off",
+            ShellViewModel.PageAnnouncement(ShellPage.FirstRun, ShellPage.Main, "Off"));
+        // The app's own start, and moves the user made, say nothing more.
+        Assert.IsNull(ShellViewModel.PageAnnouncement(ShellPage.Starting, ShellPage.FirstRun, ""));
+        Assert.IsNull(ShellViewModel.PageAnnouncement(ShellPage.Starting, ShellPage.Main, "Off"));
+        Assert.IsNull(
+            ShellViewModel.PageAnnouncement(ShellPage.Main, ShellPage.Diagnostics, "Off"));
+        Assert.IsNull(ShellViewModel.PageAnnouncement(ShellPage.PeerDetail, ShellPage.Main, "Off"));
+    }
+
+    [TestMethod]
+    public async Task State_titles_are_announced_on_any_view_but_not_as_first_run_replaces_them()
+    {
+        var (shell, _) = Start();
+        var said = new ConcurrentQueue<string>();
+        shell.Announced += (_, text) => said.Enqueue(text);
+        _gateway.Push(Statuses.Connected());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        Assert.IsTrue(said.IsEmpty);
+
+        shell.ShowView(ShellView.Rules);
+        _gateway.Push(Statuses.Down());
+        await Wait.Until(() => said.Count == 1);
+        Assert.AreEqual(HeroState.Down, shell.Status.HeroState);
+        var down = shell.Status.Title;
+
+        _gateway.Push(Statuses.FirstRun());
+        await Wait.Until(() => said.Count == 2);
+
+        Assert.AreEqual(ShellPage.FirstRun, shell.Page);
+        Assert.AreEqual(string.Join(" | ", down, "Set up GrouPN"), string.Join(" | ", said));
+    }
+
+    [TestMethod]
+    public async Task The_unreachable_page_and_the_return_from_it_are_announced_once_each()
+    {
+        var (shell, _) = Start();
+        var said = new ConcurrentQueue<string>();
+        shell.Announced += (_, text) => said.Enqueue(text);
+        _gateway.Push(Statuses.Off());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        _gateway.EndStream();
+        await Wait.Until(() => shell.Status.IsServiceReconnecting);
+        _delay.Release(ShellViewModel.GraceTime);
+        await Wait.Until(() => shell.Page == ShellPage.Unreachable);
+
+        await Wait.Until(() => _delay.PendingDurations.Contains(ShellViewModel.RetryInterval));
+        _gateway.Push(Statuses.Connected());
+        _delay.Release(ShellViewModel.RetryInterval);
+        await Wait.Until(() => said.Count == 2);
+
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+        Assert.AreEqual(
+            string.Join(" | ", ProductText.UnreachableTitle, "Connected"),
+            string.Join(" | ", said));
     }
 
     [TestMethod]

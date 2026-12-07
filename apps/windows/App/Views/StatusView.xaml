@@ -49,6 +49,7 @@
                     Visibility="{x:Bind ViewModel.IsConnectWithVisible, Mode=OneWay}" />
                 <controls:Segmented
                     HorizontalAlignment="Stretch"
+                    local:FocusReturn.IsEnabled="True"
                     AutomationProperties.Name="{x:Bind ViewModel.ProfilePickerName, Mode=OneWay}"
                     IsEnabled="{x:Bind ViewModel.CanSwitch, Mode=OneWay}"
                     SelectedIndex="{x:Bind ViewModel.ProfileIndex, Mode=OneWay}"
@@ -131,6 +132,11 @@
                     <Grid
                         Style="{StaticResource GrouPNRowStyle}"
                         Visibility="{x:Bind ViewModel.IsExitRowVisible, Mode=OneWay}">
+                        <!-- From large Text sizes the link moves to the second row (code). -->
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -143,8 +149,10 @@
                             Grid.Column="1"
                             VerticalAlignment="Center"
                             Style="{StaticResource BodyTextBlockStyle}"
-                            Text="{x:Bind ViewModel.ExitName, Mode=OneWay}" />
+                            Text="{x:Bind ViewModel.ExitName, Mode=OneWay}"
+                            TextWrapping="WrapWholeWords" />
                         <HyperlinkButton
+                            x:Name="ExitLink"
                             Grid.Column="2"
                             Click="OnChangeExitClick"
                             Content="{x:Bind vm:Strings.ChangeExitRoute}"

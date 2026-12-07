@@ -1,9 +1,13 @@
 using System.Windows.Input;
 using GrouPN.ViewModels;
+using GrouPN.Views;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
+using Windows.UI.ViewManagement;
 
 namespace GrouPN;
 
@@ -13,9 +17,18 @@ public sealed record MainPageContext(ShellViewModel Shell, ICommand Quit);
 /// <summary>The main window's content.</summary>
 public sealed partial class MainPage : Page
 {
+    private readonly UISettings _settings = new();
+    private ShellPage _page;
+    private DependencyObject? _opener;
+    private DependencyObject? _returnTo;
+    private Thickness? _itemPadding;
+
     public MainPage()
     {
         InitializeComponent();
+        Loaded += (_, _) => FitSwitcher();
+        var dispatcher = DispatcherQueue;
+        _settings.TextScaleFactorChanged += (_, _) => dispatcher.TryEnqueue(FitSwitcher);
     }
 
     public ShellViewModel Shell { get; private set; } = null!;
@@ -51,8 +64,98 @@ public sealed partial class MainPage : Page
             {
                 ItemFor(Shell.View).IsSelected = true;
             }
+            else if (changed.PropertyName == nameof(ShellViewModel.Page))
+            {
+                OnPageChanged();
+            }
         };
+        // Hidden in the tray, the window stays quiet; the popup, when open, speaks for itself.
+        Shell.Announced += (_, text) =>
+        {
+            if (XamlRoot is { IsHostVisible: true })
+            {
+                Live.Announce(this, text, "GrouPNState", important: true);
+            }
+        };
+        _page = Shell.Page;
         base.OnNavigatedTo(args);
+    }
+
+    /// <summary>
+    /// Where focus goes when the control that had it left the screen with its page or state:
+    /// back to the control that opened a secondary page when its views return, else the
+    /// current view's switcher item, or on any other page its first control. The title bar
+    /// would otherwise take it.
+    /// </summary>
+    public DependencyObject? FocusTarget()
+    {
+        var origin = _returnTo;
+        _returnTo = null;
+        if (Shell.Page != ShellPage.Main)
+        {
+            return FocusManager.FindFirstFocusableElement(this);
+        }
+        return origin is Control { IsEnabled: true } control && Live.IsShown(control)
+            ? control
+            : ItemFor(Shell.View);
+    }
+
+    /// <summary>
+    /// The four view names and More fit the 400 px window up to Windows' largest Text size only
+    /// with narrower item padding there.
+    /// </summary>
+    private void FitSwitcher()
+    {
+        _itemPadding ??= StatusItem.Padding;
+        var padding = _itemPadding.Value;
+        if (TextScale.IsLarge(_settings))
+        {
+            padding = new Thickness(4, padding.Top, 4, padding.Bottom);
+        }
+        foreach (var item in new[] { StatusItem, PeersItem, ServicesItem, RulesItem })
+        {
+            item.Padding = padding;
+        }
+    }
+
+    /// <summary>
+    /// A peer of its own, which a Page lacks, so the page's announcements have a source a
+    /// screen reader hears.
+    /// </summary>
+    protected override AutomationPeer OnCreateAutomationPeer() =>
+        new FrameworkElementAutomationPeer(this);
+
+    private void OnPageChanged()
+    {
+        // At start focus is still on the title bar, where XAML put it while the page had
+        // nothing to focus; in an inactive window it can stay on a control the page change hid.
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            var focused = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot);
+            var lost = focused switch
+            {
+                null or TitleBar => true,
+                UIElement element => !Live.IsShown(element),
+                _ => false,
+            };
+            if (XamlRoot is not null && lost && FocusTarget() is { } target)
+            {
+                _ = FocusManager.TryFocusAsync(target, FocusState.Programmatic);
+            }
+        });
+        var from = _page;
+        _page = Shell.Page;
+        if (from == ShellPage.Main && Shell.IsBackVisible && XamlRoot is not null)
+        {
+            // Focus is still on the control that opened the page; a More menu item hands
+            // back to More.
+            var focused = FocusManager.GetFocusedElement(XamlRoot);
+            _opener = focused is MenuFlyoutItem ? MoreButton : focused as DependencyObject;
+            _returnTo = null;
+            return;
+        }
+        _returnTo = Shell.Page == ShellPage.Main ? _opener : null;
+        _opener = null;
     }
 
     private void OnShowStatus(

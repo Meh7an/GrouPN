@@ -26,7 +26,7 @@
             </StackPanel>
 
             <InfoBar
-                AutomationProperties.LiveSetting="Assertive"
+                local:Live.Setting="Assertive"
                 IsClosable="False"
                 IsOpen="{x:Bind Local.HasError, Mode=OneWay}"
                 Message="{x:Bind Local.Error, Mode=OneWay}"
@@ -68,7 +68,10 @@
             </Border>
 
             <StackPanel Spacing="8" Visibility="{x:Bind Local.IsLoaded, Mode=OneWay}">
-                <Button Click="OnAdd" IsEnabled="{x:Bind Local.CanAdd, Mode=OneWay}">
+                <Button
+                    AutomationProperties.Name="{x:Bind vm:Strings.AddService}"
+                    Click="OnAdd"
+                    IsEnabled="{x:Bind Local.CanAdd, Mode=OneWay}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <FontIcon FontSize="14" Glyph="&#xE710;" />
                         <TextBlock Text="{x:Bind vm:Strings.AddService}" />

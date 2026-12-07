@@ -24,7 +24,7 @@
                 TextWrapping="WrapWholeWords"
                 Visibility="{x:Bind local:LanFormat.IfText(Shell.Lan.MessageTitle), Mode=OneWay}" />
             <TextBlock
-                AutomationProperties.LiveSetting="Polite"
+                local:Live.Setting="Polite"
                 Style="{StaticResource BodyTextBlockStyle}"
                 Text="{x:Bind Shell.Lan.MessageBody, Mode=OneWay}"
                 TextWrapping="WrapWholeWords" />

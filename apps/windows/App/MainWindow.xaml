@@ -13,7 +13,11 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <TitleBar x:Name="AppTitleBar">
+        <!--
+          Not a tab stop: it has nothing to act on (its back button still is one), and as the
+          first focusable element it took focus whenever the focused control left the screen.
+        -->
+        <TitleBar x:Name="AppTitleBar" IsTabStop="False">
             <TitleBar.IconSource>
                 <ImageIconSource ImageSource="Assets/AppIcon.ico" />
             </TitleBar.IconSource>

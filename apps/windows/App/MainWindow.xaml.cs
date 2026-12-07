@@ -4,6 +4,8 @@ using H.NotifyIcon;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Windows.Graphics;
 
 namespace GrouPN;
@@ -56,6 +58,41 @@ public sealed partial class MainWindow : Window
             this.Hide(enableEfficiencyMode: true);
         };
 
+        // When the focused control leaves the screen with its page or is turned off, XAML moves
+        // focus up to the title bar; the page says where it belongs instead. Tab, the back
+        // button and clicks are left alone.
+        AppTitleBar.GettingFocus += (titleBar, args) =>
+        {
+            var displaced = args.OldFocusedElement switch
+            {
+                null => true,
+                Control { IsEnabled: false } => true,
+                UIElement old => !Views.Live.IsShown(old),
+                _ => false,
+            };
+            if (!displaced
+                || args.Direction != FocusNavigationDirection.None
+                || RootFrame.Content is not MainPage page)
+            {
+                return;
+            }
+            if (page.FocusTarget() is { } now && args.TrySetNewFocusedElement(now))
+            {
+                args.Handled = true;
+                return;
+            }
+            // The new page may not be in the tree yet; try once it is.
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (RootFrame.XamlRoot is { } root
+                    && IsInTitleBar(FocusManager.GetFocusedElement(root) as DependencyObject)
+                    && page.FocusTarget() is { } target)
+                {
+                    _ = FocusManager.TryFocusAsync(target, FocusState.Programmatic);
+                }
+            });
+        };
+
         RootFrame.Navigate(typeof(MainPage), new MainPageContext(shell, quit));
         // The limits are pixels, so a move to a monitor with another scale needs them again.
         RootFrame.Loaded += (_, _) => RootFrame.XamlRoot.Changed += (_, _) => ApplySizeLimits();
@@ -72,6 +109,15 @@ public sealed partial class MainWindow : Window
     {
         _quitting = true;
         Close();
+    }
+
+    private bool IsInTitleBar(DependencyObject? node)
+    {
+        while (node is not null && node != AppTitleBar)
+        {
+            node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node);
+        }
+        return node is not null;
     }
 
     private void SizeToDesign()

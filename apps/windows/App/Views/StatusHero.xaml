@@ -126,8 +126,6 @@
                             Value="{ThemeResource GrouPNTunnelForegroundBrush}" />
                         <Setter Target="HeroButton.BorderThickness" Value="0" />
                         <Setter Target="Ring.Visibility" Value="Visible" />
-                        <Setter Target="Busy.Visibility" Value="Visible" />
-                        <Setter Target="Busy.IsActive" Value="True" />
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="Down">
@@ -149,6 +147,10 @@
             <VisualStateGroup x:Name="MotionStates">
                 <VisualState x:Name="Still" />
                 <VisualState x:Name="Pulsing">
+                    <VisualState.Setters>
+                        <Setter Target="Busy.Visibility" Value="Visible" />
+                        <Setter Target="Busy.IsActive" Value="True" />
+                    </VisualState.Setters>
                     <Storyboard RepeatBehavior="Forever">
                         <DoubleAnimationUsingKeyFrames
                             Storyboard.TargetName="Ring"
@@ -172,16 +174,6 @@
                 <VisualState x:Name="Window" />
                 <VisualState x:Name="Popup">
                     <VisualState.Setters>
-                        <Setter
-                            Target="HeroButton.Width"
-                            Value="{StaticResource GrouPNHeroPopupSize}" />
-                        <Setter
-                            Target="HeroButton.Height"
-                            Value="{StaticResource GrouPNHeroPopupSize}" />
-                        <Setter Target="HeroButton.CornerRadius" Value="48" />
-                        <Setter Target="Ring.Width" Value="{StaticResource GrouPNHeroPopupSize}" />
-                        <Setter Target="Ring.Height" Value="{StaticResource GrouPNHeroPopupSize}" />
-                        <Setter Target="Ring.CornerRadius" Value="48" />
                         <Setter Target="HeroContent.Spacing" Value="4" />
                         <Setter Target="HeroGlyph.FontSize" Value="22" />
                         <Setter Target="HeroLabel.FontSize" Value="12" />

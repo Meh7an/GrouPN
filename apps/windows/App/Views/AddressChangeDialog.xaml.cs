@@ -14,6 +14,7 @@ public sealed partial class AddressChangeDialog : ContentDialog
     {
         Change = change;
         InitializeComponent();
+        SuggestBoxes.Label(HostBox, NewAddressLabel);
     }
 
     public AddressChange Change { get; }
@@ -42,6 +43,12 @@ public sealed partial class AddressChangeDialog : ContentDialog
         var deferral = args.GetDeferral();
         args.Cancel = !await Change.ChangeAsync();
         deferral.Complete();
+        // A refusal turns Change address off, which moved focus to Cancel; the number to fix
+        // is in the field.
+        if (Change.HasFieldError)
+        {
+            HostBox.Focus(FocusState.Programmatic);
+        }
     }
 
     private void OnClosing(ContentDialog sender, ContentDialogClosingEventArgs args)

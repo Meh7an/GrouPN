@@ -93,7 +93,20 @@ public sealed partial class ShellViewModel : ObservableObject
                 Page = ShellPage.Main;
             }
         };
+        Status.PropertyChanged += (_, changed) =>
+        {
+            if (changed.PropertyName == nameof(StatusViewModel.Title) && AnnouncesState)
+            {
+                Announced?.Invoke(this, Status.Title);
+            }
+        };
     }
+
+    /// <summary>
+    /// A sentence for a screen reader to say now, whichever view is on screen: the connection's
+    /// new state title, or the page that replaced the one on screen.
+    /// </summary>
+    public event EventHandler<string>? Announced;
 
     public StatusViewModel Status { get; }
 
@@ -136,8 +149,35 @@ public sealed partial class ShellViewModel : ObservableObject
         Page is ShellPage.Import or ShellPage.PeerDetail or ShellPage.LocalServices
             or ShellPage.Admin or ShellPage.Diagnostics;
 
+    /// <summary>
+    /// What to announce when the page changes from <paramref name="from"/> to
+    /// <paramref name="to"/>: the unreachable page's title, first run's title once the agent
+    /// has none of this device's profile, and the state title when the views come back. Other
+    /// moves follow a user's own action, and focus on the new page says enough.
+    /// </summary>
+    public static string? PageAnnouncement(ShellPage from, ShellPage to, string stateTitle) =>
+        to switch
+        {
+            ShellPage.Unreachable => ProductText.UnreachableTitle,
+            ShellPage.FirstRun when from != ShellPage.Starting => ProductText.FirstRunTitle,
+            ShellPage.Main when from is ShellPage.Unreachable or ShellPage.FirstRun => stateTitle,
+            _ => null,
+        };
+
+    /// <summary>
+    /// State titles are announced on the views and the pages opened from them; the start,
+    /// unreachable and first-run pages say what they are instead.
+    /// </summary>
+    private bool AnnouncesState =>
+        Status.HasProfile
+        && Page is not (ShellPage.Starting or ShellPage.Unreachable or ShellPage.FirstRun);
+
     partial void OnPageChanged(ShellPage oldValue, ShellPage newValue)
     {
+        if (PageAnnouncement(oldValue, newValue, Status.Title) is { } text)
+        {
+            Announced?.Invoke(this, text);
+        }
         UpdateLanActive();
         if (newValue == ShellPage.LocalServices)
         {

@@ -200,7 +200,7 @@
                     </Grid>
                 </Border>
                 <TextBlock
-                    AutomationProperties.LiveSetting="Assertive"
+                    local:Live.Setting="Assertive"
                     Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
                     Style="{StaticResource BodyTextBlockStyle}"
                     Text="{x:Bind ViewModel.FileError, Mode=OneWay}"

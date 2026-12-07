@@ -39,7 +39,7 @@
                 Text="{x:Bind vm:Strings.AdminPeerNameHint}"
                 Visibility="{x:Bind Form.ShowsNameHint, Mode=OneWay}" />
             <TextBlock
-                AutomationProperties.LiveSetting="Assertive"
+                local:Live.Setting="Assertive"
                 Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
                 Style="{StaticResource CaptionTextBlockStyle}"
                 Text="{x:Bind Form.NameError, Mode=OneWay}"
@@ -70,7 +70,7 @@
                 PlaceholderText="{x:Bind vm:Strings.AdminSubnetsPlaceholder}"
                 Text="{x:Bind Form.Subnets, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
             <TextBlock
-                AutomationProperties.LiveSetting="Assertive"
+                local:Live.Setting="Assertive"
                 Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
                 Style="{StaticResource CaptionTextBlockStyle}"
                 Text="{x:Bind Form.SubnetsError, Mode=OneWay}"

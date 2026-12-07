@@ -42,7 +42,7 @@
                     Text="{x:Bind local:AdminView.UnlockIntro}"
                     TextWrapping="WrapWholeWords" />
                 <InfoBar
-                    AutomationProperties.LiveSetting="Assertive"
+                    local:Live.Setting="Assertive"
                     IsClosable="False"
                     IsOpen="{x:Bind Admin.HasUnlockError, Mode=OneWay}"
                     Message="{x:Bind Admin.UnlockError, Mode=OneWay}"
@@ -101,7 +101,7 @@
                         Visibility="{x:Bind Admin.IsUnlocking, Mode=OneWay}" />
                     <TextBlock
                         VerticalAlignment="Center"
-                        AutomationProperties.LiveSetting="Assertive"
+                        local:Live.Setting="Assertive"
                         Style="{StaticResource BodyTextBlockStyle}"
                         Text="{x:Bind Admin.SigningHint, Mode=OneWay}" />
                 </StackPanel>
@@ -168,19 +168,19 @@
                     TextWrapping="WrapWholeWords"
                     Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 4), Mode=OneWay}" />
                 <InfoBar
-                    AutomationProperties.LiveSetting="Assertive"
+                    local:Live.Setting="Assertive"
                     IsClosable="False"
                     IsOpen="{x:Bind Admin.Peers.HasError, Mode=OneWay}"
                     Message="{x:Bind Admin.Peers.Error, Mode=OneWay}"
                     Severity="Error" />
                 <InfoBar
-                    AutomationProperties.LiveSetting="Polite"
+                    local:Live.Setting="Polite"
                     IsClosable="False"
                     IsOpen="{x:Bind Admin.Peers.HasNotice, Mode=OneWay}"
                     Message="{x:Bind Admin.Peers.Notice, Mode=OneWay}"
                     Severity="Informational" />
                 <InfoBar
-                    AutomationProperties.LiveSetting="Polite"
+                    local:Live.Setting="Polite"
                     CloseButtonCommand="{x:Bind Admin.Peers.DismissAddedCommand, Mode=OneWay}"
                     IsOpen="{x:Bind Admin.Peers.HasAdded, Mode=OneWay}"
                     Message="{x:Bind Admin.Peers.AddedNotice, Mode=OneWay}"
@@ -193,6 +193,7 @@
                     </InfoBar.ActionButton>
                 </InfoBar>
                 <Button
+                    AutomationProperties.Name="{x:Bind vm:Strings.AdminAddPeer}"
                     Click="OnAdd"
                     IsEnabled="{x:Bind Admin.Peers.CanChange, Mode=OneWay}"
                     Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 3), Mode=OneWay}">
@@ -238,7 +239,7 @@
                 Spacing="12"
                 Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 5), Mode=OneWay}">
                 <InfoBar
-                    AutomationProperties.LiveSetting="Assertive"
+                    local:Live.Setting="Assertive"
                     IsClosable="False"
                     IsOpen="{x:Bind Admin.Audit.HasError, Mode=OneWay}"
                     Message="{x:Bind Admin.Audit.Error, Mode=OneWay}"
@@ -299,14 +300,14 @@
 
             <!-- Services: every peer, then one peer's list. -->
             <InfoBar
-                AutomationProperties.LiveSetting="Assertive"
+                local:Live.Setting="Assertive"
                 IsClosable="False"
                 IsOpen="{x:Bind Admin.Services.HasError, Mode=OneWay}"
                 Message="{x:Bind Admin.Services.Error, Mode=OneWay}"
                 Severity="Error"
                 Visibility="{x:Bind local:AdminView.ShowsServices(Admin.Section), Mode=OneWay}" />
             <InfoBar
-                AutomationProperties.LiveSetting="Polite"
+                local:Live.Setting="Polite"
                 IsClosable="False"
                 IsOpen="{x:Bind Admin.Services.HasNotice, Mode=OneWay}"
                 Message="{x:Bind Admin.Services.Notice, Mode=OneWay}"
@@ -343,6 +344,7 @@
                     Severity="Warning" />
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <Button
+                        AutomationProperties.Name="{x:Bind vm:Strings.AddService}"
                         Click="OnAddService"
                         IsEnabled="{x:Bind Admin.Services.CanAdd, Mode=OneWay}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -397,7 +399,7 @@
                     Text="{x:Bind vm:Strings.AdminSettingsIntro}"
                     TextWrapping="WrapWholeWords" />
                 <InfoBar
-                    AutomationProperties.LiveSetting="Assertive"
+                    local:Live.Setting="Assertive"
                     IsClosable="False"
                     IsOpen="{x:Bind Admin.Settings.HasError, Mode=OneWay}"
                     Message="{x:Bind Admin.Settings.Error, Mode=OneWay}"
@@ -409,13 +411,13 @@
                     </InfoBar.ActionButton>
                 </InfoBar>
                 <InfoBar
-                    AutomationProperties.LiveSetting="Polite"
+                    local:Live.Setting="Polite"
                     IsClosable="False"
                     IsOpen="{x:Bind Admin.Settings.HasNotice, Mode=OneWay}"
                     Message="{x:Bind Admin.Settings.Notice, Mode=OneWay}"
                     Severity="Success" />
                 <InfoBar
-                    AutomationProperties.LiveSetting="Assertive"
+                    local:Live.Setting="Assertive"
                     CloseButtonCommand="{x:Bind Admin.Settings.DismissRootStepCommand, Mode=OneWay}"
                     IsOpen="{x:Bind Admin.Settings.HasRootStep, Mode=OneWay}"
                     Message="{x:Bind vm:Strings.AdminRootStepBody}"

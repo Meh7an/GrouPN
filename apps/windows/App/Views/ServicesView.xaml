@@ -39,12 +39,16 @@
                     <controls:SegmentedItem>
                         <TextBlock
                             FontSize="14"
-                            Text="{x:Bind Shell.Lan.Services.AllLabel, Mode=OneWay}" />
+                            Text="{x:Bind Shell.Lan.Services.AllLabel, Mode=OneWay}"
+                            TextAlignment="Center"
+                            TextWrapping="WrapWholeWords" />
                     </controls:SegmentedItem>
                     <controls:SegmentedItem>
                         <TextBlock
                             FontSize="14"
-                            Text="{x:Bind Shell.Lan.Services.ReachableLabel, Mode=OneWay}" />
+                            Text="{x:Bind Shell.Lan.Services.ReachableLabel, Mode=OneWay}"
+                            TextAlignment="Center"
+                            TextWrapping="WrapWholeWords" />
                     </controls:SegmentedItem>
                 </controls:Segmented>
                 <local:RefreshButton Grid.Column="1" Shell="{x:Bind Shell, Mode=OneWay}" />
@@ -57,7 +61,7 @@
                     Message="{x:Bind Shell.Lan.Error, Mode=OneWay}"
                     Severity="Warning" />
                 <InfoBar
-                    AutomationProperties.LiveSetting="Polite"
+                    local:Live.Setting="Polite"
                     IsClosable="False"
                     IsOpen="{x:Bind Shell.Lan.HasNotice, Mode=OneWay}"
                     Message="{x:Bind Shell.Lan.Notice, Mode=OneWay}"

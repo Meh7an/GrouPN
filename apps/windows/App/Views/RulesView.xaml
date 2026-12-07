@@ -16,14 +16,14 @@
     <ScrollViewer>
         <StackPanel Padding="16,12,16,16" Spacing="12">
             <InfoBar
-                AutomationProperties.LiveSetting="Polite"
+                local:Live.Setting="Polite"
                 IsClosable="False"
                 IsOpen="True"
                 Message="{x:Bind Rules.StateLine, Mode=OneWay}"
                 Severity="{x:Bind local:RulesView.StateSeverity(Rules.IsBypassed), Mode=OneWay}" />
 
             <InfoBar
-                AutomationProperties.LiveSetting="Assertive"
+                local:Live.Setting="Assertive"
                 IsClosable="False"
                 IsOpen="{x:Bind Rules.HasError, Mode=OneWay}"
                 Message="{x:Bind Rules.Error, Mode=OneWay}"
@@ -38,7 +38,7 @@
             </InfoBar>
 
             <InfoBar
-                AutomationProperties.LiveSetting="Polite"
+                local:Live.Setting="Polite"
                 IsClosable="False"
                 IsOpen="{x:Bind Rules.HasNotice, Mode=OneWay}"
                 Message="{x:Bind Rules.Notice, Mode=OneWay}"
@@ -56,6 +56,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Button
+                    AutomationProperties.Name="{x:Bind vm:Strings.AddRule}"
                     Click="OnAdd"
                     IsEnabled="{x:Bind Rules.CanEdit, Mode=OneWay}"
                     Style="{StaticResource AccentButtonStyle}">
@@ -105,13 +106,22 @@
                 SelectedIndex="{x:Bind Rules.FilterIndex, Mode=TwoWay}"
                 Visibility="{x:Bind Rules.IsFilterShown, Mode=OneWay}">
                 <controls:SegmentedItem>
-                    <TextBlock Text="{x:Bind Rules.AllLabel, Mode=OneWay}" />
+                    <TextBlock
+                        Text="{x:Bind Rules.AllLabel, Mode=OneWay}"
+                        TextAlignment="Center"
+                        TextWrapping="WrapWholeWords" />
                 </controls:SegmentedItem>
                 <controls:SegmentedItem>
-                    <TextBlock Text="{x:Bind Rules.AlwaysLabel, Mode=OneWay}" />
+                    <TextBlock
+                        Text="{x:Bind Rules.AlwaysLabel, Mode=OneWay}"
+                        TextAlignment="Center"
+                        TextWrapping="WrapWholeWords" />
                 </controls:SegmentedItem>
                 <controls:SegmentedItem>
-                    <TextBlock Text="{x:Bind Rules.NeverLabel, Mode=OneWay}" />
+                    <TextBlock
+                        Text="{x:Bind Rules.NeverLabel, Mode=OneWay}"
+                        TextAlignment="Center"
+                        TextWrapping="WrapWholeWords" />
                 </controls:SegmentedItem>
             </controls:Segmented>
 

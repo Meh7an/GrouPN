@@ -90,8 +90,13 @@ internal sealed class TrayIcon : IDisposable
             LeftClickCommand = togglePopup,
         };
         Render();
+        // Windows 11 names an overflow icon for screen readers by the tooltip it was added with
+        // and then the current one ("GrouPN: can't reach… GrouPN: connected…"), so it is added
+        // with the product name alone.
+        _icon.ToolTipText = ProductInfo.Name;
         // Efficiency Mode follows the main window's visibility instead (WindowExtensions).
         _icon.ForceCreate(enablesEfficiencyMode: false);
+        _icon.ToolTipText = _status.Tooltip;
 
         status.PropertyChanged += OnStatusChanged;
         // Fires on a theme change, such as the taskbar turning dark; off the UI thread.

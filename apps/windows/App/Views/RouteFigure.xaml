@@ -36,7 +36,11 @@
                         Height="{StaticResource GrouPNRouteNode}"
                         Fill="{ThemeResource GrouPNTunnelForegroundBrush}" />
                 </Canvas>
-                <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Label}" />
+                <TextBlock
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Text="{x:Bind Label}"
+                    TextWrapping="WrapWholeWords" />
             </Grid>
         </DataTemplate>
 
@@ -59,7 +63,11 @@
                         Stroke="{ThemeResource GrouPNRouteDirectBrush}"
                         StrokeThickness="2" />
                 </Canvas>
-                <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Label}" />
+                <TextBlock
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Text="{x:Bind Label}"
+                    TextWrapping="WrapWholeWords" />
             </Grid>
         </DataTemplate>
 
@@ -83,7 +91,11 @@
                         Stroke="{ThemeResource GrouPNRouteDirectBrush}"
                         StrokeThickness="2" />
                 </Canvas>
-                <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Label}" />
+                <TextBlock
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Text="{x:Bind Label}"
+                    TextWrapping="WrapWholeWords" />
             </Grid>
         </DataTemplate>
 
@@ -107,7 +119,11 @@
                         Stroke="{ThemeResource GrouPNStatusDownForegroundBrush}"
                         StrokeThickness="2" />
                 </Canvas>
-                <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Label}" />
+                <TextBlock
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Text="{x:Bind Label}"
+                    TextWrapping="WrapWholeWords" />
             </Grid>
         </DataTemplate>
 
@@ -130,7 +146,11 @@
                         Fill="{ThemeResource GrouPNStatusBypassedForegroundBrush}"
                         RadiusX="2" RadiusY="2" />
                 </Canvas>
-                <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Label}" />
+                <TextBlock
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Text="{x:Bind Label}"
+                    TextWrapping="WrapWholeWords" />
             </Grid>
         </DataTemplate>
 

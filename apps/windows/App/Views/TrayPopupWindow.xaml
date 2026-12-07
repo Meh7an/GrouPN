@@ -16,12 +16,13 @@
 
     <!--
       The scroller lays the content out at its full height whatever the window's, so the popup
-      reads that height from Root and sizes itself to it; it never actually scrolls.
+      reads that height from Root and sizes itself to it. It scrolls only when large Text sizes
+      make the content taller than the popup's height limit.
     -->
     <ScrollViewer
         HorizontalScrollMode="Disabled"
-        VerticalScrollBarVisibility="Hidden"
-        VerticalScrollMode="Disabled">
+        VerticalScrollBarVisibility="Auto"
+        VerticalScrollMode="Auto">
         <StackPanel
             x:Name="Root"
             Padding="16"
@@ -42,6 +43,7 @@
                 Severity="Error" />
             <controls:Segmented
                 HorizontalAlignment="Stretch"
+                local:FocusReturn.IsEnabled="True"
                 AutomationProperties.Name="{x:Bind ViewModel.ProfilePickerName, Mode=OneWay}"
                 IsEnabled="{x:Bind ViewModel.CanSwitch, Mode=OneWay}"
                 SelectedIndex="{x:Bind ViewModel.ProfileIndex, Mode=OneWay}"

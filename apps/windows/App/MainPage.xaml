@@ -46,6 +46,7 @@
                 <SelectorBarItem x:Name="RulesItem" Text="{x:Bind vm:Strings.ViewRules}" />
             </SelectorBar>
             <Button
+                x:Name="MoreButton"
                 Grid.Column="1"
                 Width="40"
                 Height="36"

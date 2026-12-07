@@ -4,6 +4,7 @@
     x:Class="GrouPN.Views.AddressChangeDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:GrouPN.Views"
     xmlns:vm="using:GrouPN.ViewModels"
     Title="{x:Bind vm:Strings.AddressChangeTitle}"
     CloseButtonText="{x:Bind vm:Strings.Cancel}"
@@ -57,7 +58,7 @@
                     Text="{x:Bind Change.Input, Mode=TwoWay}" />
             </StackPanel>
             <TextBlock
-                AutomationProperties.LiveSetting="Assertive"
+                local:Live.Setting="Assertive"
                 Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
                 Style="{StaticResource BodyTextBlockStyle}"
                 Text="{x:Bind Change.FieldError, Mode=OneWay}"
@@ -80,7 +81,7 @@
                 Height="16"
                 IsActive="{x:Bind Change.IsChanging, Mode=OneWay}" />
             <TextBlock
-                AutomationProperties.LiveSetting="Polite"
+                local:Live.Setting="Polite"
                 Style="{StaticResource BodyTextBlockStyle}"
                 Text="{x:Bind vm:Strings.AddressChanging}" />
         </StackPanel>

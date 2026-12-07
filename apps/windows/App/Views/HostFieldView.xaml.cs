@@ -21,6 +21,7 @@ public sealed partial class HostFieldView : UserControl
     public HostFieldView()
     {
         InitializeComponent();
+        SuggestBoxes.Label(HostBox, FieldLabel);
     }
 
     public HostField? Field

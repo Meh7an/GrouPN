@@ -140,7 +140,7 @@
                     Visibility="{x:Bind Shell.Lan.Detail.IsPhone, Mode=OneWay}" />
 
                 <InfoBar
-                    AutomationProperties.LiveSetting="Polite"
+                    local:Live.Setting="Polite"
                     IsClosable="False"
                     IsOpen="{x:Bind Shell.Lan.HasNotice, Mode=OneWay}"
                     Message="{x:Bind Shell.Lan.Notice, Mode=OneWay}"
