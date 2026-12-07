@@ -12,17 +12,22 @@
 
 pub mod audit;
 pub mod peers;
+pub mod services;
+pub mod settings;
 pub mod ssh;
 
 use contract::{Error, v1::ExportedFile};
 use shared::{
     AdminAction, AgentStatus, ConnectionState, PeerName, Profile, Timestamp,
-    api::{ApiError, AuditLog, FreeAddresses, PeerList},
+    api::{AdminSettings, ApiError, AuditLog, FreeAddresses, PeerList, ServiceList},
 };
 
+use self::settings::Change;
 pub use self::{
     audit::{AdminClock, AuditRow},
     peers::{AddPeerForm, AdminPeerRow, HostField, MoveForm},
+    services::{AdminServiceRow, AdminServices, ServicesPeerRow},
+    settings::{CdnForm, ServerSettings, SniForm},
     ssh::{SshAgentError, SshAgentKeys, SshKey},
 };
 use crate::{CallFailure, names, strings};
@@ -43,13 +48,17 @@ pub enum Section {
     Hub,
     Peers,
     Bundles,
+    Services,
+    /// One peer's services, opened from Services, whose Back leads to Services.
+    PeerServices,
+    Settings,
     AuditLog,
 }
 
 impl Section {
-    /// An area opened from the hub, whose Back leads to the hub.
+    /// An area over the hub: one opened from it, or a page opened from such an area.
     pub fn is_area(self) -> bool {
-        matches!(self, Self::Peers | Self::Bundles | Self::AuditLog)
+        !matches!(self, Self::Unavailable | Self::Unlock | Self::Hub)
     }
 }
 
@@ -62,6 +71,10 @@ pub enum AdminRead {
     Peers,
     /// The free host numbers, for the open Add a Peer or Move dialog.
     Free,
+    /// Every peer with its announced services, for the Services area.
+    Services,
+    /// The server settings.
+    Settings,
     /// The audit log.
     Audit,
 }
@@ -80,6 +93,8 @@ pub enum AdminDone {
     PeerAdded(Option<String>),
     /// The files to save: one bundle for a node, a phone's sing-box profiles.
     BundleExported(Vec<ExportedFile>),
+    /// The server settings changed, with the root step the server needs next, if any.
+    SettingsChanged(Option<String>),
     Done,
 }
 
@@ -186,6 +201,11 @@ pub struct AdminModel {
     audit_loaded: bool,
     audit_loading: bool,
     audit_error: Option<String>,
+
+    /// The Services area and its service dialog.
+    pub services: AdminServices,
+    /// The Server Settings area and its dialogs.
+    pub settings: ServerSettings,
 }
 
 impl std::fmt::Debug for AdminModel {
@@ -227,6 +247,8 @@ impl AdminModel {
             audit_loaded: false,
             audit_loading: false,
             audit_error: None,
+            services: AdminServices::default(),
+            settings: ServerSettings::default(),
         }
     }
 
@@ -237,13 +259,15 @@ impl AdminModel {
     }
 
     /// The page's heading for its section.
-    pub fn title(&self) -> &'static str {
+    pub fn title(&self) -> String {
         match self.section {
-            Section::Unavailable | Section::Unlock => strings::ADMIN_UNLOCK_TITLE,
-            Section::Hub => strings::ADMIN_TITLE,
-            Section::Peers => strings::ADMIN_PEERS_TITLE,
-            Section::Bundles => strings::ADMIN_BUNDLES_TITLE,
-            Section::AuditLog => strings::ADMIN_AUDIT_TITLE,
+            Section::Unavailable | Section::Unlock => strings::ADMIN_UNLOCK_TITLE.to_owned(),
+            Section::Hub => strings::ADMIN_TITLE.to_owned(),
+            Section::Peers => strings::ADMIN_PEERS_TITLE.to_owned(),
+            Section::Bundles => strings::ADMIN_BUNDLES_TITLE.to_owned(),
+            Section::Services | Section::PeerServices => self.services.title(),
+            Section::Settings => strings::ADMIN_SETTINGS_TITLE.to_owned(),
+            Section::AuditLog => strings::ADMIN_AUDIT_TITLE.to_owned(),
         }
     }
 
@@ -422,15 +446,20 @@ impl AdminModel {
         self.close_dialogs();
     }
 
-    /// Back leads from an area to the hub; `false` when there is no area open, so Back leaves
-    /// the page.
+    /// Back leads from a peer's services to Services, and from an area to the hub; `false`
+    /// when there is no area open, so Back leaves the page.
     pub fn back(&mut self) -> bool {
         if !self.section.is_area() {
             return false;
         }
         self.close_dialogs();
         if self.check_expiry() {
-            self.section = Section::Hub;
+            self.section = if self.section == Section::PeerServices {
+                self.services.close();
+                Section::Services
+            } else {
+                Section::Hub
+            };
         }
         true
     }
@@ -440,6 +469,8 @@ impl AdminModel {
         match self.section {
             Section::Unlock => Some(AdminRead::Keys),
             Section::Hub | Section::Peers | Section::Bundles => Some(AdminRead::Peers),
+            Section::Services | Section::PeerServices => Some(AdminRead::Services),
+            Section::Settings => Some(AdminRead::Settings),
             Section::AuditLog => Some(AdminRead::Audit),
             Section::Unavailable => None,
         }
@@ -447,14 +478,30 @@ impl AdminModel {
 
     /// Opens an area from the hub.
     pub fn open_section(&mut self, section: Section) {
-        if !section.is_area() || !self.check_expiry() {
+        if !section.is_area() || section == Section::PeerServices || !self.check_expiry() {
             return;
         }
         self.section = section;
-        self.want(match section {
+        let read = match section {
+            Section::Services => {
+                self.services.show_list();
+                AdminRead::Services
+            }
+            Section::Settings => {
+                self.settings.show();
+                AdminRead::Settings
+            }
             Section::AuditLog => AdminRead::Audit,
             _ => AdminRead::Peers,
-        });
+        };
+        self.want(read);
+    }
+
+    /// Opens a peer's services from the Services area.
+    pub fn open_peer_services(&mut self, name: &str) {
+        if self.section == Section::Services && self.check_expiry() && self.services.open(name) {
+            self.section = Section::PeerServices;
+        }
     }
 
     // Keys and the lock
@@ -799,6 +846,170 @@ impl AdminModel {
         }
     }
 
+    // Any peer's services
+
+    pub fn begin_load_services(&mut self) -> bool {
+        self.is_unlocked() && self.reachable
+    }
+
+    pub fn finish_load_services(&mut self, answer: Result<(PeerList, ServiceList), CallFailure>) {
+        self.services.finish_load(answer);
+    }
+
+    /// Opens the add dialog, or the edit dialog for a service of the open peer.
+    pub fn open_service_editor(&mut self, index: Option<usize>) {
+        if self.can_change() && self.section == Section::PeerServices {
+            self.services.open_editor(index);
+        }
+    }
+
+    /// Signs the open peer's list with the dialog's service in it.
+    pub fn begin_save_service(&mut self) -> Option<AdminRequest> {
+        if self.busy {
+            return None;
+        }
+        let action = self.services.save_action()?;
+        self.begin_services_change(action)
+    }
+
+    /// Signs the open peer's list without the service at `index`.
+    pub fn begin_remove_service(&mut self, index: usize) -> Option<AdminRequest> {
+        if self.busy {
+            return None;
+        }
+        let action = self.services.remove_action(index)?;
+        self.begin_services_change(action)
+    }
+
+    /// On success the dialog closes and the lists are read again; a refusal shows on the
+    /// dialog, or above the list for a remove.
+    pub fn finish_services_change(&mut self, answer: &AdminAnswer) {
+        self.busy = false;
+        self.settle(answer);
+        self.services
+            .finish(answer.as_ref().map(|_| ()).map_err(describe));
+        if answer.is_ok() {
+            self.want(AdminRead::Services);
+        }
+    }
+
+    fn begin_services_change(&mut self, action: AdminAction) -> Option<AdminRequest> {
+        match self.request(action) {
+            Ok(request) => {
+                self.busy = true;
+                self.services.start();
+                Some(request)
+            }
+            Err(reason) => {
+                self.services.refuse(reason);
+                None
+            }
+        }
+    }
+
+    // Server settings
+
+    /// A change can start: the settings were read, and nothing else is in flight.
+    pub fn can_change_settings(&self) -> bool {
+        self.can_change() && self.settings.is_loaded() && !self.settings.is_loading()
+    }
+
+    pub fn begin_load_settings(&mut self) -> bool {
+        if !self.check_expiry() {
+            let reason = self
+                .lock_reason
+                .clone()
+                .unwrap_or_else(|| strings::ADMIN_LOCKED.to_owned());
+            self.settings.fail_load(reason);
+            return false;
+        }
+        self.settings.begin_load()
+    }
+
+    /// A refusal that admin is needed means the server's Unlock window passed, so admin
+    /// locks, as for the audit log.
+    pub fn finish_load_settings(&mut self, answer: Result<AdminSettings, CallFailure>) {
+        if let Err(CallFailure::Refused(Error::Server(ApiError::AdminOnly))) = answer {
+            self.lock_with(Some(strings::ADMIN_LOCKED_EXPIRED.to_owned()));
+            self.settings
+                .fail_load(strings::ADMIN_LOCKED_EXPIRED.to_owned());
+            return;
+        }
+        self.settings.finish_load(answer);
+    }
+
+    pub fn open_sni(&mut self) {
+        if self.can_change_settings() {
+            self.settings.open_sni();
+        }
+    }
+
+    pub fn open_cdn(&mut self) {
+        if self.can_change_settings() {
+            self.settings.open_cdn();
+        }
+    }
+
+    pub fn ask_turn_off_cdn(&mut self) {
+        if self.can_change_settings() {
+            self.settings.ask_turn_off();
+        }
+    }
+
+    pub fn begin_change_sni(&mut self) -> Option<AdminRequest> {
+        let action = self.settings.sni_action();
+        self.begin_settings_change(action)
+    }
+
+    pub fn begin_set_cdn(&mut self) -> Option<AdminRequest> {
+        let action = self.settings.cdn_action();
+        self.begin_settings_change(action)
+    }
+
+    /// Turns the CDN fallback off once the confirmation said so.
+    pub fn begin_turn_off_cdn(&mut self) -> Option<AdminRequest> {
+        let action = self.settings.turn_off_action();
+        self.begin_settings_change(action)
+    }
+
+    /// On success the dialog closes, the page shows the root step the server asks for, and the
+    /// settings are read again; a refusal shows on the dialog, or above the values.
+    pub fn finish_settings_change(&mut self, answer: &AdminAnswer) {
+        self.busy = false;
+        self.settle(answer);
+        let result = match answer {
+            Ok(AdminDone::SettingsChanged(root_step)) => Ok(root_step.clone()),
+            Ok(_) => Ok(None),
+            Err(failure) => Err(describe(failure)),
+        };
+        let changed = result.is_ok();
+        self.settings.finish(result);
+        if changed {
+            self.want(AdminRead::Settings);
+        }
+    }
+
+    fn begin_settings_change(
+        &mut self,
+        action: Option<(AdminAction, Change)>,
+    ) -> Option<AdminRequest> {
+        if !self.can_change_settings() {
+            return None;
+        }
+        let (action, change) = action?;
+        match self.request(action) {
+            Ok(request) => {
+                self.busy = true;
+                self.settings.start(change);
+                Some(request)
+            }
+            Err(reason) => {
+                self.settings.refuse(reason);
+                None
+            }
+        }
+    }
+
     // Helpers
 
     /// The unlocked key with `action`, or why it cannot be signed.
@@ -885,6 +1096,8 @@ impl AdminModel {
         self.add_form = None;
         self.move_form = None;
         self.revoking = None;
+        self.services.close_editor();
+        self.settings.close_dialogs();
     }
 
     fn set_reachable(&mut self, reachable: bool, body: &'static str) {
@@ -974,7 +1187,7 @@ mod tests {
         }
     }
 
-    fn sample_peers() -> PeerList {
+    pub(super) fn sample_peers() -> PeerList {
         PeerList {
             peers: vec![
                 peer("nas-04", DeviceKind::Node, 24, &["192.168.50.0/24"]),
@@ -985,15 +1198,15 @@ mod tests {
         }
     }
 
-    fn refused(error: ApiError) -> AdminAnswer {
+    pub(super) fn refused(error: ApiError) -> AdminAnswer {
         Err(AdminFailure::Call(CallFailure::Refused(Error::Server(
             error,
         ))))
     }
 
-    struct Fixture {
-        clock: MovableClock,
-        admin: AdminModel,
+    pub(super) struct Fixture {
+        pub(super) clock: MovableClock,
+        pub(super) admin: AdminModel,
     }
 
     impl Fixture {
@@ -1018,7 +1231,7 @@ mod tests {
             fixture
         }
 
-        fn unlocked() -> Self {
+        pub(super) fn unlocked() -> Self {
             let mut fixture = Self::opened();
             let request = fixture.admin.begin_unlock().unwrap();
             fixture

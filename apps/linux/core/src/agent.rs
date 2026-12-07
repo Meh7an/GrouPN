@@ -18,8 +18,8 @@ use shared::{
     AddressLease, AdminAction, AgentStatus, DomainMatch, Exit, HostNumber, LocalService, Profile,
     RoutingRule, RuleListKind, RuleLists,
     api::{
-        AdminChallenge, AdminChallengeRequest, AuditLog, FreeAddresses, Nonce, PeerList,
-        ServiceList, SignedAdminAction, SshSignature,
+        AdminChallenge, AdminChallengeRequest, AdminSettings, AuditLog, FreeAddresses, Nonce,
+        PeerList, ServiceList, SignedAdminAction, SshSignature,
     },
 };
 use tokio::{sync::Notify, time};
@@ -522,6 +522,9 @@ impl Gateway {
                 };
                 Ok(AdminDone::BundleExported(files))
             }
+            Some(Outcome::SettingsChanged(changed)) => {
+                Ok(AdminDone::SettingsChanged(changed.root_step))
+            }
             Some(_) => Ok(AdminDone::Done),
             None => Err(CallFailure::Fault),
         }
@@ -541,6 +544,26 @@ impl Gateway {
         mapped(response.result.map(|result| match result {
             v1::get_audit_log_response::Result::Log(log) => Ok(log),
             v1::get_audit_log_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Reads the server settings an admin changes; the server answers them only within 15
+    /// minutes of this device's Unlock, as the audit log.
+    ///
+    /// # Errors
+    /// The server's refusal (AdminOnly once the Unlock is older), or why the agent did not
+    /// answer.
+    pub async fn get_server_settings(&self) -> Result<AdminSettings, CallFailure> {
+        let response = self
+            .unary(|mut agent| async move {
+                agent
+                    .get_server_settings(v1::GetServerSettingsRequest {})
+                    .await
+            })
+            .await?;
+        mapped(response.result.map(|result| match result {
+            v1::get_server_settings_response::Result::Settings(settings) => Ok(settings),
+            v1::get_server_settings_response::Result::Error(error) => Err(error),
         }))
     }
 

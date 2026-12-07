@@ -1,12 +1,13 @@
 //! The main window: an AdwNavigationView whose root page holds the header bar with the view
 //! switcher and the primary menu, and the pages (starting, unreachable, first run, the views).
 //! Import Bundle, a peer's page, this device's services and Admin are pushed over it with Back;
-//! an admin area is pushed over Admin's hub.
+//! an admin area is pushed over Admin's hub, and a peer's services over admin's Services.
 
 use std::cell::{Cell, RefCell};
 
 use adw::prelude::*;
 use groupn_linux_core::{
+    admin::Section,
     shell::{Page, Shell, View},
     strings,
 };
@@ -35,6 +36,7 @@ const PEER_TAG: &str = "peer";
 const LOCAL_TAG: &str = "local-services";
 const ADMIN_TAG: &str = "admin";
 const ADMIN_AREA_TAG: &str = "admin-area";
+const ADMIN_DETAIL_TAG: &str = "admin-detail";
 
 pub struct Window {
     pub window: adw::ApplicationWindow,
@@ -75,7 +77,7 @@ impl Window {
         let import = FirstRunView::new();
         let peer = PeerPage::new(sink, PEER_TAG);
         let local = LocalServicesPage::new(sink, LOCAL_TAG);
-        let admin = AdminPage::new(sink, ADMIN_TAG, ADMIN_AREA_TAG);
+        let admin = AdminPage::new(sink, ADMIN_TAG, ADMIN_AREA_TAG, ADMIN_DETAIL_TAG);
 
         let views = adw::ViewStack::new();
         for (view, child, title, icon) in [
@@ -314,8 +316,12 @@ impl Window {
             Page::LocalServices => wanted.push(self.local.page.clone()),
             Page::Admin => {
                 wanted.push(self.admin.page.clone());
-                if shell.admin.section().is_area() {
+                let section = shell.admin.section();
+                if section.is_area() {
                     wanted.push(self.admin.area.clone());
+                }
+                if section == Section::PeerServices {
+                    wanted.push(self.admin.detail.clone());
                 }
             }
             Page::Starting | Page::Unreachable | Page::FirstRun | Page::Main => {}

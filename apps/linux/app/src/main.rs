@@ -7,6 +7,12 @@
 //! `--ssh-agent-socket PATH`, else at `SSH_AUTH_SOCK`.
 
 #[cfg(target_os = "linux")]
+mod admin_dialogs;
+#[cfg(target_os = "linux")]
+mod admin_services_view;
+#[cfg(target_os = "linux")]
+mod admin_settings_view;
+#[cfg(target_os = "linux")]
 mod admin_view;
 #[cfg(target_os = "linux")]
 mod app;

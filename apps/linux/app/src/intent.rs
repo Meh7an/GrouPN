@@ -24,6 +24,10 @@ pub enum DialogKind {
     AddPeer,
     MovePeer,
     Revoke,
+    AdminService,
+    Sni,
+    Cdn,
+    TurnOffCdn,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +98,26 @@ pub enum Intent {
     /// Saves the bundle of the peer just added.
     AdminSaveAdded,
     AdminDismissAdded,
+    /// Opens a peer's services from admin's Services area.
+    AdminOpenPeerServices(String),
+    /// Opens admin's add dialog (`None`) or the edit dialog for a service of the open peer;
+    /// the dialog's fields send the same intents as This Device's.
+    AdminEditService(Option<usize>),
+    AdminRemoveService(usize),
+    AdminShowSni,
+    AdminSniInput(String),
+    AdminChangeSni,
+    AdminShowCdn,
+    AdminCdnDomain(String),
+    AdminCdnPort(u16),
+    AdminCdnEdge(String),
+    AdminSetCdn,
+    /// Asks to confirm turning the CDN fallback off.
+    AdminAskTurnOffCdn,
+    /// The confirmation's Turn Off CDN Fallback.
+    AdminTurnOffCdn,
+    AdminCopyRootStep,
+    AdminDismissRootStep,
     DialogClosed(DialogKind),
 }
 

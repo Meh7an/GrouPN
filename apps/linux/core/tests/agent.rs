@@ -16,15 +16,16 @@ use fake_agent::{
 use groupn_linux_core::{
     CallFailure,
     admin::{
-        AdminDone, AdminFailure, AdminRequest,
+        AdminAnswer, AdminDone, AdminFailure, AdminRequest,
         ssh::{SshAgentClient, SshKey},
     },
     agent::{Gateway, StatusEvent, follow_status},
     rules::RuleChange,
 };
 use shared::{
-    AdminAction, AuditOutcome, ConnectionState, DeviceKind, DomainMatch, Exit, HostNumber, Peer,
-    Profile, RoutingRule, RuleCounts, RuleListKind, api::ApiError,
+    AdminAction, AuditOutcome, CdnPort, CdnSettings, ConnectionState, DeviceKind, DomainMatch,
+    Exit, HostNumber, Peer, Profile, Protocol, RoutingRule, RuleCounts, RuleListKind, ServiceSpec,
+    api::{ApiError, CDN_OFF_STEP, CDN_ON_STEP},
 };
 use ssh_key::{PrivateKey, Signature, SigningKey, private::Ed25519Keypair};
 use tokio::sync::{Notify, mpsc};
@@ -324,6 +325,94 @@ async fn test_admin_actions_are_signed_by_the_ssh_agent_and_verified() {
             .iter()
             .all(|entry| entry.outcome == AuditOutcome::Done)
     );
+}
+
+/// The fake agent with an admin key, and an SSH agent holding that key.
+fn admin_fixture() -> (Gateway, SshAgentClient, [SocketFile; 2]) {
+    let admin = private_key(7, "you@laptop-07");
+    let agent = fake(Scenario::Connected, Duration::from_millis(50))
+        .with_admin_key(&admin.public_key().to_openssh().unwrap())
+        .unwrap();
+    let (gateway, socket) = serve(agent);
+    let (ssh, ssh_socket) = start_ssh_agent(admin);
+    (gateway, ssh, [socket, ssh_socket])
+}
+
+async fn run_admin(gateway: &Gateway, ssh: &SshAgentClient, action: AdminAction) -> AdminAnswer {
+    let key = ssh.list_keys().await.unwrap().usable.remove(0);
+    gateway.admin(ssh, AdminRequest { key, action }).await
+}
+
+#[tokio::test]
+async fn test_a_peers_services_are_replaced_by_a_signed_whole_list() {
+    let (gateway, ssh, _sockets) = admin_fixture();
+    let web = ServiceSpec {
+        name: "Web".parse().unwrap(),
+        protocol: Protocol::Tcp,
+        port: 8443.try_into().unwrap(),
+    };
+
+    let answer = run_admin(
+        &gateway,
+        &ssh,
+        AdminAction::SetPeerServices {
+            name: "nas-04".parse().unwrap(),
+            services: vec![web.clone()],
+        },
+    )
+    .await;
+
+    assert_eq!(answer, Ok(AdminDone::Done));
+    let (_, services) = gateway.list_lan().await.unwrap();
+    let nas: Vec<&ServiceSpec> = services
+        .services
+        .iter()
+        .filter(|entry| entry.peer.as_str() == "nas-04")
+        .map(|entry| &entry.service)
+        .collect();
+    assert_eq!(nas, [&web]);
+}
+
+#[tokio::test]
+async fn test_server_settings_are_read_and_a_cdn_change_returns_its_root_step() {
+    let (gateway, ssh, _sockets) = admin_fixture();
+    let settings = gateway.get_server_settings().await.unwrap();
+    assert_eq!(settings.reality_sni.as_str(), "www.example.com");
+    assert_eq!(settings.cdn, None);
+    let cdn = |port| {
+        Some(CdnSettings {
+            domain: "cdn.example.com".parse().unwrap(),
+            origin_port: CdnPort::new(port).unwrap(),
+            edge: None,
+        })
+    };
+    let step = |step: &str| Ok(AdminDone::SettingsChanged(Some(step.to_owned())));
+
+    let on = run_admin(&gateway, &ssh, AdminAction::SetCdn { cdn: cdn(2053) }).await;
+    assert_eq!(on, step(CDN_ON_STEP));
+    let read = gateway.get_server_settings().await.unwrap();
+    assert_eq!(read.cdn, cdn(2053));
+
+    let moved = run_admin(&gateway, &ssh, AdminAction::SetCdn { cdn: cdn(8443) }).await;
+    assert!(matches!(
+        moved,
+        Err(AdminFailure::Call(CallFailure::Refused(Error::Server(
+            ApiError::Invalid { .. }
+        ))))
+    ));
+
+    let sni = AdminAction::SetRealitySni {
+        sni: "www.example.org".parse().unwrap(),
+    };
+    assert_eq!(
+        run_admin(&gateway, &ssh, sni).await,
+        Ok(AdminDone::SettingsChanged(None))
+    );
+    let off = run_admin(&gateway, &ssh, AdminAction::SetCdn { cdn: None }).await;
+    assert_eq!(off, step(CDN_OFF_STEP));
+    let read = gateway.get_server_settings().await.unwrap();
+    assert_eq!(read.reality_sni.as_str(), "www.example.org");
+    assert_eq!(read.cdn, None);
 }
 
 #[tokio::test]

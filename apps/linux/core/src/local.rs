@@ -90,6 +90,15 @@ impl LocalServiceEditor {
         }
     }
 
+    /// Admin's dialogs for another peer's list, which has no announce switch.
+    pub fn for_spec(editing: Option<&ServiceSpec>, others: Vec<ServiceSpec>) -> Self {
+        let local = editing.map(|service| LocalService {
+            service: service.clone(),
+            announced: true,
+        });
+        Self::new(local.as_ref(), others)
+    }
+
     pub fn is_new(&self) -> bool {
         self.editing.is_none()
     }
@@ -176,6 +185,21 @@ impl LocalServiceEditor {
             },
             announced: self.announced,
         })
+    }
+
+    /// The service alone, for admin's lists.
+    pub fn build_spec(&self) -> Option<ServiceSpec> {
+        self.build().map(|local| local.service)
+    }
+
+    pub(crate) fn start_saving(&mut self) {
+        self.saving = true;
+        self.save_error = None;
+    }
+
+    pub(crate) fn stop_saving(&mut self, error: Option<String>) {
+        self.saving = false;
+        self.save_error = error;
     }
 
     fn port_number(&self) -> Option<NonZeroU16> {

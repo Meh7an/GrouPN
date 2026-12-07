@@ -1001,6 +1001,102 @@ pub fn bundle_file_type_for(name: &str) -> String {
     format!("{PRODUCT_NAME} bundle for {name}")
 }
 
+// Admin: any peer's services
+pub const ADMIN_HUB_SERVICES: &str = "Services";
+pub const ADMIN_HUB_SERVICES_DETAIL: &str = "Edit any peer's services";
+pub const ADMIN_SERVICES_TITLE: &str = "Admin · Services";
+pub const ADMIN_SERVICES_INTRO: &str = "Pick a peer to change the services it announces. Your key \
+                                        signs each change, and it is written to the audit log.";
+
+pub fn admin_peer_services_title(name: &str) -> String {
+    format!("Admin · Services of {name}")
+}
+
+pub fn admin_services_node_note(name: &str) -> String {
+    format!(
+        "If {name} runs {PRODUCT_NAME}, its app announces its own services again and replaces \
+         changes made here within a minute. Change them on {name} instead."
+    )
+}
+
+// Admin: server settings
+pub const ADMIN_HUB_SETTINGS: &str = "Server Settings";
+pub const ADMIN_HUB_SETTINGS_DETAIL: &str = "REALITY SNI, CDN fallback";
+pub const ADMIN_SETTINGS_TITLE: &str = "Admin · Server Settings";
+pub const ADMIN_SETTINGS_INTRO: &str = "These settings change how every device reaches the \
+                                        server. Your key signs each change, and it is written to \
+                                        the audit log.";
+pub const ADMIN_SETTINGS_LOADING: &str = "Reading the server settings…";
+pub const ADMIN_SETTINGS_FAILED_TITLE: &str = "Couldn't Read the Server Settings";
+pub const ADMIN_SNI_LABEL: &str = "REALITY SNI";
+pub const ADMIN_SNI_HINT: &str = "The real website that REALITY connections look like.";
+pub const ADMIN_SNI_CHANGE: &str = "Change SNI…";
+pub const ADMIN_SNI_TITLE: &str = "Change the REALITY SNI";
+pub const ADMIN_SNI_FIELD: &str = "SNI";
+pub const ADMIN_SNI_IMPACT_CDN: &str = "Every node and phone gets the new site. Nodes connected \
+                                        over REALITY lose the server until they read it over the \
+                                        CDN fallback or import a new bundle; phones need new \
+                                        profiles.";
+pub const ADMIN_SNI_IMPACT_NO_CDN: &str = "Every node and phone gets the new site. The CDN \
+                                           fallback is off, so every node connected over REALITY \
+                                           loses the server until it imports a new bundle, and \
+                                           phones need new profiles.";
+pub const ADMIN_SNI_BUTTON: &str = "Change SNI";
+pub const ADMIN_SNI_SAME: &str = "The server uses this SNI already.";
+pub const ADMIN_DOMAIN_INVALID: &str = "Enter a domain name such as www.example.org.";
+pub const ADMIN_CDN_LABEL: &str = "CDN Fallback";
+pub const ADMIN_CDN_OFF: &str = "Off";
+pub const ADMIN_CDN_TURN_ON: &str = "Turn On…";
+pub const ADMIN_CDN_CHANGE: &str = "Change…";
+pub const ADMIN_CDN_TURN_OFF: &str = "Turn Off…";
+pub const ADMIN_CDN_ON_TITLE: &str = "Turn On the CDN Fallback";
+pub const ADMIN_CDN_CHANGE_TITLE: &str = "Change the CDN Fallback";
+pub const ADMIN_CDN_ON_BUTTON: &str = "Turn On";
+pub const ADMIN_CDN_DOMAIN_LABEL: &str = "Domain";
+pub const ADMIN_CDN_DOMAIN_HINT: &str = "The server's name, proxied by Cloudflare.";
+pub const ADMIN_CDN_PORT_LABEL: &str = "Origin port";
+pub const ADMIN_CDN_PORT_LOCKED: &str = "To move it to another port, turn it off first.";
+pub const ADMIN_CDN_EDGE_LABEL: &str = "Edge (optional)";
+pub const ADMIN_CDN_EDGE_HINT: &str =
+    "A Cloudflare address or name for devices to dial instead of the domain.";
+pub const ADMIN_EDGE_INVALID: &str = "Enter an IPv4 address or a domain name.";
+pub const ADMIN_CDN_IMPACT: &str = "Devices use the new settings once they read them from the \
+                                    server. Turning it on leaves a root step on the server, which \
+                                    refuses other changes until it runs.";
+pub const ADMIN_CDN_OFF_TITLE: &str = "Turn Off the CDN Fallback?";
+pub const ADMIN_CDN_OFF_BODY: &str = "Devices on the CDN fallback move to REALITY. If REALITY is \
+                                      blocked where they are, they lose the server.";
+pub const ADMIN_CDN_OFF_BUTTON: &str = "Turn Off CDN Fallback";
+pub const ADMIN_CDN_TURNED_OFF: &str = "Turned off the CDN fallback";
+pub const ADMIN_ROOT_STEP_TITLE: &str = "One Step Left on the Server";
+pub const ADMIN_ROOT_STEP_BODY: &str = "Run this on the server as root to finish the change.";
+pub const ADMIN_COPY_COMMAND: &str = "Copy Command";
+pub const ADMIN_COMMAND_COPIED: &str = "Command copied";
+
+pub fn admin_sni_now(sni: &str) -> String {
+    format!("Now {sni}.")
+}
+
+pub fn admin_sni_changed(sni: &str) -> String {
+    format!("Changed the SNI to {sni}")
+}
+
+pub fn admin_cdn_port(port: u16) -> String {
+    format!("Port {port}")
+}
+
+pub fn admin_cdn_edge(edge: &str) -> String {
+    format!("edge {edge}")
+}
+
+pub fn admin_cdn_turned_on(domain: &str) -> String {
+    format!("Turned on the CDN fallback at {domain}")
+}
+
+pub fn admin_cdn_changed(domain: &str) -> String {
+    format!("Changed the CDN fallback to {domain}")
+}
+
 // Admin: the audit log
 pub const AUDIT_EMPTY: &str = "No admin changes yet.";
 pub const AUDIT_NOTE: &str = "Times use this device's time zone.";

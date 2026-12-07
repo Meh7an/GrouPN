@@ -22,7 +22,7 @@ use groupn_linux_core::{
     CallFailure,
     admin::{
         self, AddPeerForm, AdminAnswer, AdminFailure, AdminModel, AdminRead, AdminRequest,
-        BundleFiles, BundleSave, Section, SshAgentError,
+        BundleFiles, BundleSave, CdnForm, Section, SshAgentError,
         ssh::{self, SshAgentClient},
     },
     agent::{self, Gateway, StatusEvent},
@@ -42,6 +42,7 @@ use tokio::{
 };
 
 use crate::{
+    admin_dialogs::{self, CdnDialog, SniDialog},
     dialogs::{
         self, AddPeerDialog, AddressDialog, ExitDialog, MoveDialog, RuleDialog, RuleImportDialog,
         ServiceDialog,
@@ -152,6 +153,10 @@ struct Dialogs {
     add_peer: Option<AddPeerDialog>,
     move_peer: Option<MoveDialog>,
     revoke: Option<adw::AlertDialog>,
+    admin_service: Option<ServiceDialog>,
+    sni: Option<SniDialog>,
+    cdn: Option<CdnDialog>,
+    turn_off: Option<adw::AlertDialog>,
 }
 
 /// The running app. No `Debug`: ksni's `Handle` has none.
@@ -398,6 +403,36 @@ impl App {
         {
             dialog.close();
         }
+        if let Some(dialog) = &dialogs.admin_service {
+            match shell.admin.services.editor() {
+                Some(editor) => dialog.render(editor),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
+        let settings = &shell.admin.settings;
+        if let Some(dialog) = &dialogs.sni {
+            match &settings.sni_form {
+                Some(form) => dialog.render(form),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
+        if let Some(dialog) = &dialogs.cdn {
+            match &settings.cdn_form {
+                Some(form) => dialog.render(form),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
+        if let Some(dialog) = &dialogs.turn_off
+            && !settings.is_turning_off()
+        {
+            dialog.close();
+        }
     }
 
     // The agent
@@ -559,6 +594,29 @@ impl App {
                     async move { gateway.list_free_addresses().await },
                     |app, answer| {
                         app.shell.borrow_mut().admin.finish_free(answer);
+                        app.render();
+                    },
+                );
+            }
+            AdminRead::Services => {
+                if !self.shell.borrow_mut().admin.begin_load_services() {
+                    return;
+                }
+                self.call(async move { gateway.list_lan().await }, |app, answer| {
+                    app.shell.borrow_mut().admin.finish_load_services(answer);
+                    app.render();
+                });
+            }
+            AdminRead::Settings => {
+                let started = self.shell.borrow_mut().admin.begin_load_settings();
+                self.render();
+                if !started {
+                    return;
+                }
+                self.call(
+                    async move { gateway.get_server_settings().await },
+                    |app, answer| {
+                        app.shell.borrow_mut().admin.finish_load_settings(answer);
                         app.render();
                     },
                 );
@@ -763,6 +821,13 @@ impl App {
                 self.edit_service(|editor| editor.set_protocol(protocol));
             }
             Intent::ServicePort(port) => self.edit_service(|editor| editor.set_port(&port)),
+            Intent::SaveService if self.dialogs.borrow().admin_service.is_some() => {
+                let request = self.shell.borrow_mut().admin.begin_save_service();
+                self.run_admin(request, |admin, _, answer| {
+                    admin.finish_services_change(answer);
+                    None
+                });
+            }
             Intent::SaveService => {
                 let list = self.shell.borrow_mut().local.begin_save_editor();
                 if list.is_some() {
@@ -871,8 +936,130 @@ impl App {
                 self.shell.borrow_mut().admin.dismiss_added();
                 self.render();
             }
+            other => self.act_admin_areas(other),
+        }
+    }
+
+    /// What admin's Services and Server Settings areas ask for.
+    fn act_admin_areas(self: &Rc<Self>, intent: Intent) {
+        match intent {
+            Intent::AdminOpenPeerServices(name) => {
+                self.shell.borrow_mut().admin.open_peer_services(&name);
+                self.render();
+            }
+            Intent::AdminEditService(index) => self.show_admin_service_dialog(index),
+            Intent::AdminRemoveService(index) => {
+                let request = self.shell.borrow_mut().admin.begin_remove_service(index);
+                self.run_admin(request, |admin, _, answer| {
+                    admin.finish_services_change(answer);
+                    None
+                });
+            }
+            Intent::AdminShowSni => self.show_sni_dialog(),
+            Intent::AdminSniInput(input) => {
+                if let Some(form) = &mut self.shell.borrow_mut().admin.settings.sni_form {
+                    form.set_input(&input);
+                }
+                self.render();
+            }
+            Intent::AdminChangeSni => {
+                let request = self.shell.borrow_mut().admin.begin_change_sni();
+                self.run_settings_change(request);
+            }
+            Intent::AdminShowCdn => self.show_cdn_dialog(),
+            Intent::AdminCdnDomain(domain) => self.edit_cdn_form(|form| form.set_domain(&domain)),
+            Intent::AdminCdnPort(port) => self.edit_cdn_form(|form| form.set_port(port)),
+            Intent::AdminCdnEdge(edge) => self.edit_cdn_form(|form| form.set_edge(&edge)),
+            Intent::AdminSetCdn => {
+                let request = self.shell.borrow_mut().admin.begin_set_cdn();
+                self.run_settings_change(request);
+            }
+            Intent::AdminAskTurnOffCdn => self.show_turn_off_dialog(),
+            Intent::AdminTurnOffCdn => {
+                let request = self.shell.borrow_mut().admin.begin_turn_off_cdn();
+                self.run_settings_change(request);
+            }
+            Intent::AdminCopyRootStep => {
+                let shell = self.shell.borrow();
+                let step = shell.admin.settings.root_step().map(str::to_owned);
+                drop(shell);
+                if let Some(step) = step {
+                    self.copy(&step, strings::ADMIN_COMMAND_COPIED);
+                }
+            }
+            Intent::AdminDismissRootStep => {
+                self.shell.borrow_mut().admin.settings.dismiss_root_step();
+                self.render();
+            }
             _ => {}
         }
+    }
+
+    fn run_settings_change(self: &Rc<Self>, request: Option<AdminRequest>) {
+        self.run_admin(request, |admin, _, answer| {
+            admin.finish_settings_change(answer);
+            None
+        });
+    }
+
+    fn show_admin_service_dialog(self: &Rc<Self>, index: Option<usize>) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            shell.admin.open_service_editor(index);
+            let Some(editor) = shell.admin.services.editor() else {
+                return;
+            };
+            ServiceDialog::new(editor, DialogKind::AdminService, &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().admin_service = Some(dialog);
+    }
+
+    fn show_sni_dialog(self: &Rc<Self>) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            shell.admin.open_sni();
+            let settings = &shell.admin.settings;
+            let Some(form) = &settings.sni_form else {
+                return;
+            };
+            SniDialog::new(form, settings.sni_impact(), &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().sni = Some(dialog);
+    }
+
+    fn show_cdn_dialog(self: &Rc<Self>) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            shell.admin.open_cdn();
+            let Some(form) = &shell.admin.settings.cdn_form else {
+                return;
+            };
+            CdnDialog::new(form, &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().cdn = Some(dialog);
+    }
+
+    fn edit_cdn_form(self: &Rc<Self>, change: impl FnOnce(&mut CdnForm)) {
+        if let Some(form) = &mut self.shell.borrow_mut().admin.settings.cdn_form {
+            change(form);
+        }
+        self.render();
+    }
+
+    fn show_turn_off_dialog(self: &Rc<Self>) {
+        {
+            let mut shell = self.shell.borrow_mut();
+            shell.admin.ask_turn_off_cdn();
+            if !shell.admin.settings.is_turning_off() {
+                return;
+            }
+        }
+        let dialog = admin_dialogs::turn_off_dialog(&self.events);
+        dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().turn_off = Some(dialog);
     }
 
     fn export_bundle(self: &Rc<Self>, name: &str) {
@@ -1022,16 +1209,26 @@ impl App {
             let Some(editor) = shell.local.editor() else {
                 return;
             };
-            ServiceDialog::new(editor, &self.events)
+            ServiceDialog::new(editor, DialogKind::Service, &self.events)
         };
         dialog.dialog.present(Some(&self.window.window));
         self.dialogs.borrow_mut().service = Some(dialog);
     }
 
+    /// Changes the open service dialog's editor: admin's when its dialog is open, else This
+    /// Device's.
     fn edit_service(self: &Rc<Self>, change: impl FnOnce(&mut LocalServiceEditor)) {
-        if let Some(editor) = self.shell.borrow_mut().local.editor_mut() {
+        let admin = self.dialogs.borrow().admin_service.is_some();
+        let mut shell = self.shell.borrow_mut();
+        let editor = if admin {
+            shell.admin.services.editor_mut()
+        } else {
+            shell.local.editor_mut()
+        };
+        if let Some(editor) = editor {
             change(editor);
         }
+        drop(shell);
         self.render();
     }
 
@@ -1087,6 +1284,22 @@ impl App {
             DialogKind::Revoke => {
                 dialogs.revoke = None;
                 shell.admin.close_revoke();
+            }
+            DialogKind::AdminService => {
+                dialogs.admin_service = None;
+                shell.admin.services.close_editor();
+            }
+            DialogKind::Sni => {
+                dialogs.sni = None;
+                shell.admin.settings.sni_form = None;
+            }
+            DialogKind::Cdn => {
+                dialogs.cdn = None;
+                shell.admin.settings.cdn_form = None;
+            }
+            DialogKind::TurnOffCdn => {
+                dialogs.turn_off = None;
+                shell.admin.settings.close_turn_off();
             }
         }
         drop(shell);
@@ -1659,6 +1872,10 @@ fn message_announcement(shell: &Shell) -> Option<String> {
             Section::Hub | Section::Peers | Section::Bundles => {
                 admin.peers_error().or(admin.notice())
             }
+            Section::Services | Section::PeerServices => {
+                admin.services.error().or(admin.services.notice())
+            }
+            Section::Settings => admin.settings.error().or(admin.settings.notice()),
             Section::AuditLog => admin.audit_error(),
             Section::Unavailable => Some(admin.unavailable_body()),
         },

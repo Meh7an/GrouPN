@@ -61,6 +61,10 @@ const STYLESHEET: &str = "
 .groupn-error {
   color: var(--groupn-status-down-fg);
 }
+.groupn-warning {
+  padding: 12px;
+  border: 2px solid var(--groupn-status-bypassed-fg);
+}
 .groupn-dot {
   min-width: 10px;
   min-height: 10px;

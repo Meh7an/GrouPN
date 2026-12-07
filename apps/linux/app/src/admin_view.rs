@@ -1,6 +1,7 @@
 //! The Admin page (design/screens/ScreenAdmin.dc.html), pushed from the primary menu: the
-//! unavailable and unlock states and the hub on one page, and the area opened from the hub
-//! (Peers, Bundles, Audit Log) pushed over it, so Back leads from an area to the hub.
+//! unavailable and unlock states and the hub on one page, the area opened from the hub (Peers,
+//! Bundles, Services, Server Settings, Audit Log) pushed over it, and a peer's services pushed
+//! over Services, so Back leads one step back each time.
 
 use std::cell::RefCell;
 
@@ -12,6 +13,8 @@ use groupn_linux_core::{
 };
 
 use crate::{
+    admin_services_view::ServicesArea,
+    admin_settings_view::SettingsArea,
     intent::{self, Intent, Sink},
     lan_view::{self, MenuItem},
     peers_view::{column, scrolled},
@@ -36,6 +39,10 @@ struct PeersShown {
 pub struct AdminPage {
     pub page: adw::NavigationPage,
     pub area: adw::NavigationPage,
+    /// A peer's services, pushed over the Services area.
+    pub detail: adw::NavigationPage,
+    services: ServicesArea,
+    settings: SettingsArea,
     sections: gtk::Stack,
     unavailable: adw::StatusPage,
     unlock_error: gtk::Label,
@@ -70,7 +77,7 @@ pub struct AdminPage {
 }
 
 impl AdminPage {
-    pub fn new(sink: &Sink, tag: &str, area_tag: &str) -> Self {
+    pub fn new(sink: &Sink, tag: &str, area_tag: &str, detail_tag: &str) -> Self {
         let unavailable = adw::StatusPage::builder()
             .icon_name("network-offline-symbolic")
             .title(strings::ADMIN_UNAVAILABLE_TITLE)
@@ -117,6 +124,18 @@ impl AdminPage {
             strings::ADMIN_HUB_BUNDLES,
             strings::ADMIN_HUB_BUNDLES_DETAIL,
             Section::Bundles,
+            sink,
+        ));
+        areas_group.add(&hub_row(
+            strings::ADMIN_HUB_SERVICES,
+            strings::ADMIN_HUB_SERVICES_DETAIL,
+            Section::Services,
+            sink,
+        ));
+        areas_group.add(&hub_row(
+            strings::ADMIN_HUB_SETTINGS,
+            strings::ADMIN_HUB_SETTINGS_DETAIL,
+            Section::Settings,
             sink,
         ));
         areas_group.add(&hub_row(
@@ -194,14 +213,24 @@ impl AdminPage {
         audit_page.append(&audit_empty);
         audit_page.append(&label(strings::AUDIT_NOTE, &["dim-label", "caption"]));
 
+        let services = ServicesArea::new(sink);
+        let settings = SettingsArea::new(sink);
         let areas = gtk::Stack::new();
         areas.add_named(&scrolled(&peers_page), Some("peers"));
+        areas.add_named(&services.list, Some("services"));
+        areas.add_named(&settings.content, Some("settings"));
         areas.add_named(&scrolled(&audit_page), Some("audit"));
         let area = navigation_page(&areas, strings::ADMIN_PEERS_TITLE, area_tag);
+        let detail_content = gtk::Stack::new();
+        detail_content.add_named(&services.peer, Some("services"));
+        let detail = navigation_page(&detail_content, strings::ADMIN_SERVICES_TITLE, detail_tag);
 
         Self {
             page,
             area,
+            detail,
+            services,
+            settings,
             sections,
             unavailable,
             unlock_error,
@@ -241,7 +270,7 @@ impl AdminPage {
         self.sections.set_visible_child_name(match section {
             Section::Unavailable => "unavailable",
             Section::Unlock => "unlock",
-            Section::Hub | Section::Peers | Section::Bundles | Section::AuditLog => "hub",
+            _ => "hub",
         });
         self.page.set_title(
             if section == Section::Unavailable || section == Section::Unlock {
@@ -263,16 +292,23 @@ impl AdminPage {
         let hub_error = admin.peers_error().filter(|_| section == Section::Hub);
         show(&self.hub_error, hub_error);
 
+        if section == Section::PeerServices {
+            self.area.set_title(strings::ADMIN_SERVICES_TITLE);
+            self.detail.set_title(&admin.title());
+        } else if section.is_area() {
+            self.area.set_title(&admin.title());
+        }
         if section.is_area() {
-            self.area.set_title(admin.title());
-            self.areas
-                .set_visible_child_name(if section == Section::AuditLog {
-                    "audit"
-                } else {
-                    "peers"
-                });
+            self.areas.set_visible_child_name(match section {
+                Section::AuditLog => "audit",
+                Section::Services | Section::PeerServices => "services",
+                Section::Settings => "settings",
+                _ => "peers",
+            });
         }
         self.render_peers(admin, section == Section::Bundles);
+        self.services.render(admin);
+        self.settings.render(admin);
         self.render_audit(admin);
     }
 
@@ -444,7 +480,7 @@ impl AdminPage {
     }
 }
 
-fn label(text: &str, classes: &[&str]) -> gtk::Label {
+pub(crate) fn label(text: &str, classes: &[&str]) -> gtk::Label {
     gtk::Label::builder()
         .label(text)
         .xalign(0.0)
@@ -454,20 +490,56 @@ fn label(text: &str, classes: &[&str]) -> gtk::Label {
 }
 
 /// Shows `text` in `label`, hiding it when there is none.
-fn show(label: &gtk::Label, text: Option<&str>) {
+pub(crate) fn show(label: &gtk::Label, text: Option<&str>) {
     label.set_visible(text.is_some());
     label.set_label(text.unwrap_or_default());
 }
 
+/// A bordered card for a warning that stays on its page (a node's note, the root step), with
+/// its first line.
+pub(crate) fn warning_card() -> (gtk::Box, gtk::Label) {
+    let first = label("", &[]);
+    let card = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["card", "groupn-warning"])
+        .build();
+    card.append(&first);
+    (card, first)
+}
+
+/// Gives keyboard focus back to the first of `targets` that can take it when `page` shows and
+/// focus is lost: a focused button goes insensitive while a change is signed, or is hidden or
+/// rebuilt after it, which leaves focus nowhere or on a widget no longer on screen, and Esc
+/// with nowhere to go.
+pub(crate) fn restore_focus(page: &impl IsA<gtk::Widget>, targets: &[gtk::Widget]) {
+    if !page.is_mapped() {
+        return;
+    }
+    let Some(window) = page.root().and_downcast::<gtk::Window>() else {
+        return;
+    };
+    let focused = GtkWindowExt::focus(&window);
+    if focused.is_some_and(|focus| focus.is_mapped() && focus.is_sensitive()) {
+        return;
+    }
+    if let Some(target) = targets
+        .iter()
+        .find(|target| target.is_mapped() && target.is_sensitive())
+    {
+        target.grab_focus();
+    }
+}
+
 /// Gives a row the whole name a screen reader reads. A row is labelled by its title alone, and
 /// GTK exposes no description for its subtitle, so the address or the detail would be lost.
-fn name_row(row: &adw::ActionRow, name: &str) {
+pub(crate) fn name_row(row: &adw::ActionRow, name: &str) {
     row.reset_relation(gtk::AccessibleRelation::LabelledBy);
     row.update_property(&[gtk::accessible::Property::Label(name)]);
 }
 
 /// "Peers, Add, re-address or revoke · 6 peers".
-fn name_titled(row: &adw::ActionRow) {
+pub(crate) fn name_titled(row: &adw::ActionRow) {
     let subtitle = row.subtitle().unwrap_or_default();
     let name = if subtitle.is_empty() {
         row.title().to_string()

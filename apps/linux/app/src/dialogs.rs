@@ -28,13 +28,46 @@ const WIDTH: i32 = 380;
 const MARGIN: i32 = 16;
 
 /// A dialog's frame: the header with Cancel and the primary button, and the content.
-fn frame(
+pub(crate) fn frame(
     title: &str,
     primary: &gtk::Button,
     content: &gtk::Box,
     kind: DialogKind,
     sink: &Sink,
 ) -> adw::Dialog {
+    let (dialog, _) = framed(title, primary, content, kind, sink);
+    dialog
+}
+
+/// A dialog whose change reaches every node: Cancel is the default, so Enter never sends it.
+/// Enter in a field cancels too; the primary button is clicked or reached with Tab.
+pub(crate) fn cautious_frame(
+    title: &str,
+    primary: &gtk::Button,
+    content: &gtk::Box,
+    kind: DialogKind,
+    sink: &Sink,
+) -> adw::Dialog {
+    let (dialog, cancel) = framed(title, primary, content, kind, sink);
+    dialog.set_default_widget(Some(&cancel));
+    dialog
+}
+
+/// Closes `dialog` when Enter is pressed in `entry`.
+pub(crate) fn enter_closes(entry: &adw::EntryRow, dialog: &adw::Dialog) {
+    let closing = dialog.clone();
+    entry.connect_entry_activated(move |_| {
+        closing.close();
+    });
+}
+
+fn framed(
+    title: &str,
+    primary: &gtk::Button,
+    content: &gtk::Box,
+    kind: DialogKind,
+    sink: &Sink,
+) -> (adw::Dialog, gtk::Button) {
     let cancel = gtk::Button::with_label(strings::CANCEL);
     let header = adw::HeaderBar::builder()
         .show_start_title_buttons(false)
@@ -56,10 +89,10 @@ fn frame(
         closing.close();
     });
     dialog.connect_closed(intent::on(sink, Intent::DialogClosed(kind)));
-    dialog
+    (dialog, cancel)
 }
 
-fn content() -> gtk::Box {
+pub(crate) fn content() -> gtk::Box {
     gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(12)
@@ -70,7 +103,7 @@ fn content() -> gtk::Box {
         .build()
 }
 
-fn text(label: &str, classes: &[&str]) -> gtk::Label {
+pub(crate) fn text(label: &str, classes: &[&str]) -> gtk::Label {
     gtk::Label::builder()
         .label(label)
         .xalign(0.0)
@@ -79,7 +112,7 @@ fn text(label: &str, classes: &[&str]) -> gtk::Label {
         .build()
 }
 
-fn primary(label: &str) -> gtk::Button {
+pub(crate) fn primary(label: &str) -> gtk::Button {
     gtk::Button::builder()
         .label(label)
         .css_classes(["suggested-action"])
@@ -87,7 +120,7 @@ fn primary(label: &str) -> gtk::Button {
 }
 
 /// Shows `error` in `label`, hiding it when there is none.
-fn show_error(label: &gtk::Label, error: Option<&str>) {
+pub(crate) fn show_error(label: &gtk::Label, error: Option<&str>) {
     label.set_visible(error.is_some());
     label.set_label(error.unwrap_or_default());
 }
@@ -323,7 +356,7 @@ fn overlay_prefix() -> String {
 }
 
 /// Marks a field's row as wrong while it has an error.
-fn mark_error(row: &impl IsA<gtk::Widget>, error: bool) {
+pub(crate) fn mark_error(row: &impl IsA<gtk::Widget>, error: bool) {
     if error {
         row.add_css_class("error");
     } else {
@@ -346,7 +379,7 @@ fn host_entry(title: &str, input: &str, sink: &Sink, typed: fn(String) -> Intent
     entry
 }
 
-fn boxed_list(rows: &[&gtk::Widget]) -> gtk::ListBox {
+pub(crate) fn boxed_list(rows: &[&gtk::Widget]) -> gtk::ListBox {
     let list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .css_classes(["boxed-list"])
@@ -670,7 +703,8 @@ fn kind_key(kind: DeviceKind) -> &'static str {
     }
 }
 
-/// The Add a Service and Edit dialogs.
+/// The Add a Service and Edit dialogs, for This Device's list (`DialogKind::Service`) or for
+/// another peer's from admin (`DialogKind::AdminService`).
 pub struct ServiceDialog {
     pub dialog: adw::Dialog,
     name: adw::EntryRow,
@@ -681,10 +715,13 @@ pub struct ServiceDialog {
     save_error: gtk::Label,
     save: gtk::Button,
     updating: Rc<Cell<bool>>,
+    /// The fields are read-only while a change is saved, as an insensitive field would drop
+    /// keyboard focus; focus comes back to the name after a refusal.
+    saving: Cell<bool>,
 }
 
 impl ServiceDialog {
-    pub fn new(editor: &LocalServiceEditor, sink: &Sink) -> Self {
+    pub fn new(editor: &LocalServiceEditor, kind: DialogKind, sink: &Sink) -> Self {
         let save = primary(editor.save_label());
         save.connect_clicked(intent::on(sink, Intent::SaveService));
         let updating = Rc::new(Cell::new(true));
@@ -760,7 +797,11 @@ impl ServiceDialog {
         content.append(&name_error);
         content.append(&port_error);
 
-        let dialog = frame(&editor.title(), &save, &content, DialogKind::Service, sink);
+        if kind == DialogKind::AdminService {
+            content.append(&text(strings::ADMIN_SIGNS_NOTE, &["dim-label", "caption"]));
+        }
+
+        let dialog = frame(&editor.title(), &save, &content, kind, sink);
         dialog.set_focus(Some(&name));
         let view = Self {
             dialog,
@@ -772,6 +813,7 @@ impl ServiceDialog {
             save_error,
             save,
             updating,
+            saving: Cell::new(false),
         };
         view.updating.set(false);
         view.render(editor);
@@ -796,12 +838,12 @@ impl ServiceDialog {
             .set_active_name(Some(protocol_key(editor.protocol())));
         self.updating.set(false);
         self.save.set_sensitive(editor.can_save());
-        for field in [
-            self.name.upcast_ref::<gtk::Widget>(),
-            self.port.upcast_ref(),
-            self.protocol.upcast_ref(),
-        ] {
-            field.set_sensitive(!editor.is_saving());
+        let saving = editor.is_saving();
+        self.name.set_editable(!saving);
+        self.port.set_editable(!saving);
+        self.protocol.set_sensitive(!saving);
+        if self.saving.replace(saving) && !saving {
+            self.name.grab_focus();
         }
     }
 }
