@@ -102,6 +102,15 @@ final class FakeGateway: AgentGateway {
         /// Each run's nonce and signature, in order.
         var runs: [(nonce: String, signature: String)] = []
         var openChallenges: [String: AdminAction] = [:]
+        /// The client each ExportDiagnostics named, in order.
+        var diagnosticsClients: [String] = []
+        /// Answers ExportDiagnostics; a reply that waits keeps the export in flight.
+        var diagnosticsReply: Reply<Groupn_Agent_V1_ExportDiagnosticsResponse> = {
+            .with {
+                $0.report.fileName = "GrouPN-diagnostics-20261128-0930.txt"
+                $0.report.text = "GrouPN diagnostics\n"
+            }
+        }
     }
 
     typealias Reply<Response> = @Sendable () async throws(AgentCallError) -> Response
@@ -176,6 +185,7 @@ final class FakeGateway: AgentGateway {
     var challenges: [AdminAction] { state.withLock { $0.challenges } }
     var runs: [(nonce: String, signature: String)] { state.withLock { $0.runs } }
     var settingsReads: Int { state.withLock { $0.settingsReads } }
+    var diagnosticsClients: [String] { state.withLock { $0.diagnosticsClients } }
 
     /// Changes the fake's state, such as a reply, under its lock.
     func set(_ change: (inout State) -> Void) {
@@ -408,6 +418,16 @@ final class FakeGateway: AgentGateway {
             $0.settingsReads += 1
             return $0.settingsReply
         }()
+    }
+
+    func exportDiagnostics(client: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ExportDiagnosticsResponse
+    {
+        let reply = state.withLock {
+            $0.diagnosticsClients.append(client)
+            return $0.diagnosticsReply
+        }
+        return try await reply()
     }
 }
 

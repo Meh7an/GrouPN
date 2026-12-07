@@ -7,6 +7,7 @@ import SwiftUI
 struct StatusView: View {
     let status: StatusModel
     let editRules: () -> Void
+    let openDiagnostics: () -> Void
 
     @State private var exitPicker: ExitPicker?
     @State private var addressChange: AddressChange?
@@ -28,10 +29,14 @@ struct StatusView: View {
             VStack(alignment: .leading, spacing: 16) {
                 if status.isDownBannerVisible {
                     Banner(text: Strings.keepsTrying, kind: .error) {
-                        // Diagnostics arrives in M6.1.
-                        Button(Strings.openDiagnostics) {}
+                        Button(Strings.openDiagnostics, action: openDiagnostics)
                             .buttonStyle(.link)
-                            .disabled(true)
+                    }
+                }
+                if status.isCrashLoopBannerVisible {
+                    Banner(text: Strings.crashLoop, kind: .warning) {
+                        Button(Strings.openDiagnostics, action: openDiagnostics)
+                            .buttonStyle(.link)
                     }
                 }
                 if let error = status.actionError {

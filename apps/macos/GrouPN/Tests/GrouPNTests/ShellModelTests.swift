@@ -35,6 +35,12 @@ struct ShellModelTests {
                 clipboard: FakeClipboard(),
                 clock: FixedTime.clock
             ),
+            diagnostics: DiagnosticsModel(
+                gateway: gateway,
+                saver: FakeSaver(),
+                clock: FixedTime.clock,
+                client: "GrouPN for macOS 0.1.0"
+            ),
             delay: delay.delay
         )
         return (shell, Task { await shell.run() })
@@ -90,27 +96,120 @@ struct ShellModelTests {
         await waitUntil { gateway.watches == 2 }
     }
 
-    @Test func aStreamTheAgentEndsCountsAsUnreachable() async {
+    /// Lets the reconnect grace's next wait end.
+    func endGraceWait() async {
+        await waitUntil { delay.pending == 1 }
+        delay.releaseAll()
+    }
+
+    @Test(arguments: [nil, AgentCallError.unavailable("reset")])
+    func aStreamThatEndsKeepsTheLastStatusForTheGraceThenShowsUnreachable(
+        error: AgentCallError?
+    ) async {
         let (shell, running) = start()
         defer { running.cancel() }
-        gateway.push(Statuses.off())
+        gateway.push(Statuses.connected())
         await waitUntil { shell.page == .main }
+        #expect(!shell.isReconnectingToService)
+
+        gateway.unavailable = true
+        gateway.endStream(error)
+
+        await waitUntil { shell.isReconnectingToService }
+        #expect(shell.page == .main)
+        #expect(shell.status.isReachable)
+        #expect(shell.status.heroState == .connected)
+        #expect(!shell.canRefresh)
+        #expect(!shell.canShowDiagnostics)
+        // Asked again after 0.5, 1 and 2 s, then at 5 s, and only then the error page.
+        for asked in 2...4 {
+            await endGraceWait()
+            await waitUntil { gateway.watches == asked }
+            #expect(shell.page == .main)
+            #expect(shell.isReconnectingToService)
+        }
+        await endGraceWait()
+        await waitUntil { shell.page == .unreachable }
+        #expect(gateway.watches == 5)
+        #expect(!shell.isReconnectingToService)
+        #expect(!shell.status.isReachable)
+        #expect(
+            ShellModel.graceWaits == [
+                .milliseconds(500), .seconds(1), .seconds(2), .milliseconds(1500),
+            ]
+        )
+        #expect(ShellModel.graceWaits.reduce(.zero, +) == .seconds(5))
+
+        // Then every 5 s as before, with no new grace while the agent stays away.
+        await waitUntil { delay.pending == 1 }
+        delay.releaseAll()
+        await waitUntil { gateway.watches == 6 }
+        #expect(shell.page == .unreachable)
+        #expect(!shell.isReconnectingToService)
+    }
+
+    @Test func anAgentBackWithinTheGraceNeverShowsTheUnreachablePage() async {
+        let (shell, running) = start()
+        defer { running.cancel() }
+        gateway.push(Statuses.connected())
+        await waitUntil { shell.page == .main }
+        shell.showView(.rules)
+        await waitUntil { shell.rules.isLoaded }
+
+        gateway.unavailable = true
+        gateway.endStream()
+        await endGraceWait()
+        await waitUntil { gateway.watches == 2 }
+
+        // The restarted agent answers the next ask.
+        gateway.unavailable = false
+        gateway.push(Statuses.off())
+        await endGraceWait()
+
+        await waitUntil { shell.status.heroState == .off }
+        #expect(gateway.watches == 3)
+        #expect(!shell.isReconnectingToService)
+        #expect(shell.page == .main)
+        #expect(shell.view == .rules)
+        #expect(shell.canRefresh)
+    }
+
+    @Test func theGraceKeepsASecondaryPage() async {
+        let (shell, running) = start()
+        defer { running.cancel() }
+        gateway.push(Statuses.connected())
+        await waitUntil { shell.page == .main }
+        shell.showDiagnostics()
 
         gateway.endStream()
 
-        await waitUntil { shell.page == .unreachable }
-        #expect(!shell.status.isReachable)
+        await waitUntil { shell.isReconnectingToService }
+        #expect(shell.page == .diagnostics)
+        #expect(shell.isBackVisible)
     }
 
-    @Test func aStreamThatFailsCountsAsUnreachable() async {
+    @Test func diagnosticsIsASecondaryPageThatFollowsTheStatus() async {
         let (shell, running) = start()
         defer { running.cancel() }
-        gateway.push(Statuses.off())
+        gateway.push(Statuses.connected())
         await waitUntil { shell.page == .main }
+        #expect(shell.canShowDiagnostics)
 
-        gateway.endStream(AgentCallError.unavailable("reset"))
+        shell.showDiagnostics()
+        #expect(shell.page == .diagnostics)
+        #expect(shell.isBackVisible)
+        #expect(!shell.isSwitcherVisible)
+        #expect(!shell.canShowDiagnostics)
+        #expect(!shell.canRefresh)
+        #expect(shell.diagnostics.rows.first?.value == "Connected since \(FixedTime.at0914)")
 
-        await waitUntil { shell.page == .unreachable }
+        gateway.push(Statuses.down())
+        await waitUntil { shell.diagnostics.rows.first?.value == "Down since \(FixedTime.at0914)" }
+        #expect(shell.page == .diagnostics)
+
+        shell.back()
+        #expect(shell.page == .main)
+        #expect(shell.view == .status)
     }
 
     @Test func importBundleIsASecondaryPageWithBack() async {

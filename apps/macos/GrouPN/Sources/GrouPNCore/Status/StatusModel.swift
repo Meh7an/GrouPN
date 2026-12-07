@@ -9,12 +9,19 @@ import SwiftProtobuf
 @Observable
 public final class StatusModel {
     static let copiedNoticeTime = Duration.seconds(2)
+    /// How long the stream may send with nothing back before the hero says the server stopped
+    /// answering.
+    static let staleAfter: TimeInterval = 15
 
     @ObservationIgnored private let gateway: any AgentGateway
     @ObservationIgnored private let clipboard: any Clipboard
     @ObservationIgnored private let delay: Delay
     @ObservationIgnored private let clock: StatusClock
     @ObservationIgnored private var copies = 0
+    @ObservationIgnored private var staleCheck: Task<Void, Never>?
+    /// Counts the stale-stream checks that came due, so the values read from the clock are
+    /// drawn again when the 15 s pass without a new status.
+    private var staleChecks = 0
 
     /// The latest status from the agent's stream.
     public private(set) var status = AgentStatus()
@@ -48,11 +55,63 @@ public final class StatusModel {
     public func apply(_ status: AgentStatus) {
         self.status = status
         isReachable = true
+        scheduleStaleCheck()
     }
 
     /// Notes that the agent stopped answering; the last status stays on screen.
     public func setUnreachable() {
         isReachable = false
+        staleCheck?.cancel()
+    }
+
+    // MARK: Health
+
+    /// Whether a part the agent supervises keeps stopping: the Status banner and the tooltip's
+    /// extra sentence.
+    public var isCrashLoopBannerVisible: Bool {
+        isReachable && status.hasHealth
+            && status.health.processes.contains { entry in
+                if case .crashLoop? = entry.health.state { true } else { false }
+            }
+    }
+
+    /// Whether the server stopped answering the stream: the agent reconnects for that reason,
+    /// or the stream has sent with nothing back for over 15 s. The hero then says Reconnecting.
+    public var isStreamStale: Bool {
+        switch status.connection.state {
+        case .reconnecting(let back) where back.hasCause && back.cause == .stream:
+            return true
+        case .connected, .reconnecting:
+            _ = staleChecks
+            guard let since = sendOnlySince else { return false }
+            return clock.now().timeIntervalSince(since) > Self.staleAfter
+        default:
+            return false
+        }
+    }
+
+    /// When the stream last got a reply, while it only sends.
+    private var sendOnlySince: Date? {
+        guard status.hasHealth, status.health.hasTunnel,
+            case .sendOnly(let only)? = status.health.tunnel.stream.state, only.hasSince
+        else { return nil }
+        return only.since.date
+    }
+
+    /// Draws the stale-stream values again once a send-only stream reaches 15 s, in case no
+    /// new status arrives by then.
+    private func scheduleStaleCheck() {
+        staleCheck?.cancel()
+        staleCheck = nil
+        guard let since = sendOnlySince else { return }
+        let remaining = Self.staleAfter - clock.now().timeIntervalSince(since)
+        guard remaining >= 0 else { return }
+        let delay = self.delay
+        staleCheck = Task { [weak self] in
+            try? await delay(.milliseconds(Int(remaining * 1000) + 1))
+            guard !Task.isCancelled else { return }
+            self?.staleChecks += 1
+        }
     }
 
     // MARK: The hero
@@ -60,7 +119,7 @@ public final class StatusModel {
     public var heroState: HeroState {
         switch status.connection.state {
         case .connecting: .connecting
-        case .connected: .connected
+        case .connected: isStreamStale ? .reconnecting : .connected
         case .reconnecting: .reconnecting
         case .down: .down
         case .off, nil: status.rules.always > 0 ? .offRules : .off
@@ -102,6 +161,9 @@ public final class StatusModel {
 
     public var subtitle: String {
         let name = profile.map(Names.name(of:)) ?? ""
+        if isStreamStale {
+            return Strings.subtitleNoReply(staleSince)
+        }
         switch status.connection.state {
         case .connecting: return Strings.subtitleProfile(name)
         case .connected(let up): return Strings.subtitleConnected(name, when(up.since, up.hasSince))
@@ -112,6 +174,18 @@ public final class StatusModel {
         case .off, nil:
             return heroState == .offRules ? Strings.subtitleOffRules : Strings.subtitleOff
         }
+    }
+
+    /// The last reply's time while the stream is stale: when it went send-only, else when the
+    /// agent started reconnecting.
+    private var staleSince: String {
+        if let since = sendOnlySince {
+            return clock.describe(since)
+        }
+        if case .reconnecting(let back)? = status.connection.state {
+            return when(back.since, back.hasSince)
+        }
+        return ""
     }
 
     /// Connects while off, otherwise disconnects (which also cancels a connect).
@@ -364,6 +438,9 @@ public final class StatusModel {
         let state: String
         let rulesText: String?
         switch status.connection.state {
+        case .connected where isStreamStale:
+            state = Strings.summaryReconnecting(name)
+            rulesText = bothLists(rules)
         case .connected(let up):
             state = Strings.summaryConnected(name, when(up.since, up.hasSince))
             rulesText = bothLists(rules)
@@ -380,7 +457,8 @@ public final class StatusModel {
             state = Strings.summaryOff
             rulesText = alwaysOnly(rules, Strings.summaryOffRulesOne, Strings.summaryOffRulesMany)
         }
-        return rulesText.map { "\(state) \($0)" } ?? state
+        let sentences = [state, rulesText, isCrashLoopBannerVisible ? Strings.crashLoop : nil]
+        return sentences.compactMap { $0 }.joined(separator: " ")
     }
 
     /// Quit's label: the VPN keeps its state when the app quits, and says so while it is on.

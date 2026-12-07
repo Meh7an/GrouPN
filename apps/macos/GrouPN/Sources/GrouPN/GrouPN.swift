@@ -57,7 +57,8 @@ final class AppState {
                 agent: SshAgentClient.socket(path: SshAgentSocket.forThisProcess()),
                 saver: ExportedFileSaver(),
                 clipboard: Pasteboard()
-            )
+            ),
+            diagnostics: DiagnosticsModel(gateway: gateway, saver: ExportedFileSaver())
         )
     }
 
@@ -123,7 +124,7 @@ struct AppCommands: Commands {
                 Task { await shell.status.copyAddress() }
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(shell.status.address == nil)
+            .disabled(shell.status.address == nil || shell.isReconnectingToService)
         }
         // In the View menu: Command-1 to 4 switch views (design, Patterns), and Command-R
         // reads the lists on screen again, as F5 does on Windows.

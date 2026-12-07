@@ -7,6 +7,16 @@ public enum ProductInfo {
 
     /// The app's bundle identifier, also its notification and defaults domain.
     public static let bundleIdentifier = "groupn.app"
+
+    /// The app's version from its bundle; "dev" for a build run outside `GrouPN.app`.
+    public static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+
+    /// The app as the diagnostics report's header names it: "GrouPN for macOS 0.1.0".
+    public static var client: String {
+        "\(name) for macOS \(version)"
+    }
 }
 
 /// Waits for a duration, as `Task.sleep(for:)` does, and throws `CancellationError` when the

@@ -247,6 +247,16 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
+    public func exportDiagnostics(client: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ExportDiagnosticsResponse
+    {
+        var request = Groupn_Agent_V1_ExportDiagnosticsRequest()
+        request.client = client
+        return try await unary { [request] agent, options in
+            try await agent.exportDiagnostics(request, options: options)
+        }
+    }
+
     private typealias Agent = Groupn_Agent_V1_Agent.Client<HTTP2ClientTransport.Posix>
 
     private func unary<Response: Sendable>(

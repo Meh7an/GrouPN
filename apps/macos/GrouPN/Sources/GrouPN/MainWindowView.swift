@@ -22,11 +22,17 @@ struct MainWindowView: View {
     let shell: ShellModel
 
     var body: some View {
-        page
-            .frame(width: Layout.windowWidth)
-            .frame(minHeight: Layout.windowMinHeight, maxHeight: .infinity, alignment: .top)
-            .toolbar { toolbar }
-            .navigationTitle(ProductInfo.name)
+        VStack(spacing: 0) {
+            if shell.isReconnectingToService {
+                ReconnectingNote()
+            }
+            page
+                .disabled(shell.isReconnectingToService)
+        }
+        .frame(width: Layout.windowWidth)
+        .frame(minHeight: Layout.windowMinHeight, maxHeight: .infinity, alignment: .top)
+        .toolbar { toolbar }
+        .navigationTitle(ProductInfo.name)
     }
 
     @ViewBuilder private var page: some View {
@@ -44,7 +50,12 @@ struct MainWindowView: View {
             FirstRunView(model: shell.firstRun, heading: shell.heading)
         case .main:
             switch shell.view {
-            case .status: StatusView(status: shell.status, editRules: shell.showRules)
+            case .status:
+                StatusView(
+                    status: shell.status,
+                    editRules: shell.showRules,
+                    openDiagnostics: shell.showDiagnostics
+                )
             case .peers: PeersView(shell: shell)
             case .services: ServicesView(shell: shell)
             case .rules: RulesView(rules: shell.rules)
@@ -57,6 +68,8 @@ struct MainWindowView: View {
             LocalServicesView(local: shell.local)
         case .admin:
             AdminView(admin: shell.admin)
+        case .diagnostics:
+            DiagnosticsView(diagnostics: shell.diagnostics)
         }
     }
 
@@ -81,9 +94,10 @@ struct MainWindowView: View {
                     Button(Strings.moreImportBundle) {
                         shell.showImport()
                     }
-                    // Diagnostics arrives in M6.1.
-                    Button(Strings.moreDiagnostics) {}
-                        .disabled(true)
+                    Button(Strings.moreDiagnostics) {
+                        shell.showDiagnostics()
+                    }
+                    .disabled(!shell.canShowDiagnostics)
                     Button(Strings.moreAdmin) {
                         Task { await shell.showAdmin() }
                     }
@@ -92,6 +106,25 @@ struct MainWindowView: View {
                 }
                 .help(Strings.more)
             }
+        }
+    }
+}
+
+/// The reconnect grace's one-line note above the last status, announced once as it appears.
+private struct ReconnectingNote: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+            Text(Strings.reconnectingToService)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Layout.margin)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+        .onAppear {
+            AccessibilityNotification.Announcement(Strings.reconnectingToService).post()
         }
     }
 }

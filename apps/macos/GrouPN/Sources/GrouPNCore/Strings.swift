@@ -94,6 +94,10 @@ public enum Strings {
     public static let editRules = "Edit Rules…"
     public static let keepsTrying = "\(product) keeps trying."
     public static let openDiagnostics = "Open Diagnostics"
+    public static let crashLoop = "Part of \(product) keeps stopping. It tries again every minute."
+    static func subtitleNoReply(_ since: String) -> String { "No reply from the server since \(since)" }
+    /// The reconnect grace's note while the service's stream is away for a moment.
+    public static let reconnectingToService = "Reconnecting to the \(product) service…"
 
     // The menu-bar item's spoken name: the design's tray tooltip
     static func summaryConnected(_ profile: String, _ since: String) -> String {
@@ -445,6 +449,85 @@ public enum Strings {
     static func rulesImportedMany(_ count: UInt32) -> String { "Added \(count) rules." }
     static let rulesExported = "Rules exported."
     public static let rulesFileType = "\(product) rules"
+
+    // Diagnostics (technical terms allowed, D018)
+    public static let diagnosticsTitle = "Diagnostics"
+    static let diagConnection = "Connection"
+    static let diagSelection = "Profile and exit route"
+    static let diagInterface = "WireGuard interface"
+    static let diagHandshake = "Latest handshake"
+    static let diagStream = "Stream"
+    static let diagFramePort = "wgframe port"
+    static let diagExit = "Exit route"
+    static let diagRouterTun = "Router TUN"
+    static let diagTransfer = "Transfer"
+    static let diagCheckedAt = "Health checked at"
+    static let diagHealth = "Health"
+    static let diagNotChecked = "Not checked yet"
+    static let diagOff = "Off"
+    static let diagConnecting = "Connecting"
+    static func diagConnected(_ since: String) -> String { "Connected since \(since)" }
+    static func diagReconnecting(_ since: String) -> String { "Reconnecting since \(since)" }
+    static func diagDown(_ since: String) -> String { "Down since \(since)" }
+    static func diagWithCause(_ state: String, _ cause: String) -> String { "\(state) · \(cause)" }
+    static let causeExit = "the exit route is being replaced"
+    static let causeStream = "the stream got no reply"
+    static let causeTunnel = "the WireGuard interface disappeared"
+    static let causeNetwork = "the network changed or the Mac woke"
+    static func diagSelectionValue(_ profile: String, _ exit: String) -> String {
+        "\(profile) · \(exit)"
+    }
+    static let diagUp = "Up"
+    static let diagDownState = "Down"
+    static func diagUpMtu(_ mtu: UInt32) -> String { "Up, MTU \(mtu)" }
+    static let diagNoHandshake = "None yet"
+    static let streamFlowing = "Sending and receiving"
+    static func streamSendOnly(_ since: String) -> String { "Sending, nothing back since \(since)" }
+    static let streamIdle = "Idle, no traffic either way"
+    static let streamClosed = "Closed"
+    static let framePortAddress = "127.0.0.1:51821"
+    static func portListening(_ port: String) -> String { "\(port) listening" }
+    static func portNotListening(_ port: String) -> String { "\(port) not listening" }
+    static func portInUseBy(_ port: String, _ program: String) -> String {
+        "\(port) in use by \(program)"
+    }
+    static func portInUse(_ port: String) -> String { "\(port) in use by another program" }
+    static func exitLastSuccess(_ at: String) -> String { "last success \(at)" }
+    static let exitNoSuccess = "no success yet"
+    static let exitFailureOne = "1 failure in a row"
+    static func exitFailuresMany(_ count: UInt32) -> String { "\(count) failures in a row" }
+    static func exitLatestFailure(_ failures: String, _ why: String) -> String {
+        "\(failures), latest: \(why)"
+    }
+    static let failureRefused = "refused"
+    static let failureTimeout = "timed out"
+    static let failureTls = "TLS or REALITY handshake failed"
+    static let failureAuth = "VLESS user refused"
+    static let failureOther = "other error"
+    static func diagParts(_ parts: [String]) -> String { parts.joined(separator: " · ") }
+    static let restartsOne = "1 restart in 24 h"
+    static func restartsMany(_ count: UInt32) -> String { "\(count) restarts in 24 h" }
+    static func processRunning(_ restarts: String) -> String { "Running · \(restarts)" }
+    static func processCrashLoop(_ restarts: String) -> String { "Crash loop · \(restarts)" }
+    static let processStopped = "Stopped"
+    static func transfer(_ received: String, _ sent: String) -> String {
+        "\(received) received, \(sent) sent"
+    }
+    static func legacyServices(_ names: [String]) -> String {
+        let list =
+            names.count < 3
+            ? names.joined(separator: " and ")
+            : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+        return """
+            Old stealth-lan services found: \(list). They can hold port 51821. Stop them \
+            before connecting.
+            """
+    }
+    public static let exportDiagnostics = "Export Diagnostics…"
+    public static let exportDiagnosticsNote =
+        "Keys, UUIDs, tokens and the server's address are removed from the export."
+    static let diagnosticsSaved = "Diagnostics saved"
+    static let errorDiagnosticsNotSaved = "The diagnostics file couldn't be saved. Pick another place."
 
     // The unreachable page
     public static let unreachableTitle = "Can't reach the \(product) service"

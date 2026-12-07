@@ -30,9 +30,17 @@ struct PopoverView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            case .main, .importBundle, .peerDetail, .localServices, .admin:
-                StatusHero(status: status, compact: true)
-                ProfilePicker(status: status)
+            case .main, .importBundle, .peerDetail, .localServices, .admin, .diagnostics:
+                if shell.isReconnectingToService {
+                    Text(Strings.reconnectingToService)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Group {
+                    StatusHero(status: status, compact: true)
+                    ProfilePicker(status: status)
+                }
+                .disabled(shell.isReconnectingToService)
                 if let error = status.actionError {
                     Text(error)
                         .font(.callout)
@@ -47,7 +55,7 @@ struct PopoverView: View {
                 PopoverButton(status.isAddressCopied ? Strings.addressCopied : Strings.copyMyAddress) {
                     Task { await status.copyAddress() }
                 }
-                .disabled(status.address == nil)
+                .disabled(status.address == nil || shell.isReconnectingToService)
                 PopoverButton(Strings.open) {
                     isPresented = false
                     WindowFronting.shared.show()

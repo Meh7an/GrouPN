@@ -18,6 +18,8 @@ public enum ShellPage: Sendable, Equatable {
     case localServices
     /// More, then Admin, with Back.
     case admin
+    /// More, then Diagnostics (or a banner's Open Diagnostics), with Back.
+    case diagnostics
 }
 
 /// The view the switcher shows on the main page.
@@ -37,10 +39,17 @@ public enum ShellView: Int, Sendable, CaseIterable, Identifiable {
 public final class ShellModel {
     /// How long the app waits before asking a missing agent again.
     public static let retryInterval = Duration.seconds(5)
+    /// The reconnect grace: after a stream that was up ends, the app asks again after each of
+    /// these waits (0.5, 1 and 2 s, then the rest of 5 s) before it shows the unreachable page,
+    /// so an agent restart never flashes it.
+    public static let graceWaits: [Duration] = [
+        .milliseconds(500), .seconds(1), .seconds(2), .milliseconds(1500),
+    ]
 
     @ObservationIgnored private let gateway: any AgentGateway
     @ObservationIgnored private let delay: Delay
     @ObservationIgnored private var retryWait: Task<Void, Never>?
+    @ObservationIgnored private var statusesSeen = 0
 
     public let status: StatusModel
     public let firstRun: FirstRunModel
@@ -48,10 +57,15 @@ public final class ShellModel {
     public let local: LocalServicesModel
     public let rules: RulesModel
     public let admin: AdminModel
+    public let diagnostics: DiagnosticsModel
 
     public private(set) var page = ShellPage.starting {
         didSet { pageChanged(from: oldValue) }
     }
+
+    /// True during the reconnect grace: the last status stays on screen with its controls off
+    /// and the "Reconnecting to the GrouPN service…" note.
+    public private(set) var isReconnectingToService = false
 
     /// The view the switcher shows while `page` is the main page.
     public private(set) var view = ShellView.status {
@@ -65,6 +79,7 @@ public final class ShellModel {
         lan: LanModel,
         rules: RulesModel,
         admin: AdminModel,
+        diagnostics: DiagnosticsModel,
         delay: @escaping Delay = realDelay
     ) {
         self.gateway = gateway
@@ -74,6 +89,7 @@ public final class ShellModel {
         self.lan = lan
         self.rules = rules
         self.admin = admin
+        self.diagnostics = diagnostics
         local = LocalServicesModel(gateway: gateway)
         firstRun.onImported = { [weak self] in
             guard let self, page == .importBundle else { return }
@@ -87,7 +103,7 @@ public final class ShellModel {
     }
 
     public var isBackVisible: Bool {
-        [.importBundle, .peerDetail, .localServices, .admin].contains(page)
+        [.importBundle, .peerDetail, .localServices, .admin, .diagnostics].contains(page)
     }
 
     /// The Services view shows, so its message page keeps the way to this device's services,
@@ -113,26 +129,60 @@ public final class ShellModel {
         page == .main
     }
 
-    /// Follows the agent's status until the task is cancelled. While the agent is away it shows
-    /// the unreachable page and asks again every `retryInterval`, or at once on Try Again.
+    /// Follows the agent's status until the task is cancelled. When a stream that was up ends,
+    /// the reconnect grace keeps the last status and asks again after each of `graceWaits`;
+    /// while the agent stays away it shows the unreachable page and asks again every
+    /// `retryInterval`, or at once on Try Again.
     public func run() async {
+        // The grace waits still to try; empty outside the grace.
+        var graceLeft: [Duration] = []
         while !Task.isCancelled {
-            do {
-                try await gateway.watchStatus { status in
-                    await self.onStatus(status)
-                }
-            } catch {
-                // Handled below, the same way as a stream the agent ended.
-            }
+            let wasUp = await watch()
             if Task.isCancelled {
                 return
             }
+            if wasUp {
+                graceLeft = Self.graceWaits
+            }
+            if !graceLeft.isEmpty {
+                isReconnectingToService = true
+                let wait = graceLeft.removeFirst()
+                try? await delay(wait)
+                continue
+            }
+            isReconnectingToService = false
             page = .unreachable
             status.setUnreachable()
             lan.setUnreachable()
             admin.setUnreachable()
+            diagnostics.setUnreachable()
             await waitToRetry()
         }
+    }
+
+    /// Follows one status stream to its end. Returns whether it carried a status, which makes
+    /// its end a drop to ride out rather than an agent still away.
+    private func watch() async -> Bool {
+        let before = statusesSeen
+        do {
+            try await gateway.watchStatus { status in
+                await self.onStatus(status)
+            }
+        } catch {
+            // Handled by the caller, the same way as a stream the agent ended.
+        }
+        return statusesSeen != before
+    }
+
+    /// More, then Diagnostics, or a banner's Open Diagnostics.
+    public func showDiagnostics() {
+        guard canShowDiagnostics else { return }
+        diagnostics.open()
+        page = .diagnostics
+    }
+
+    public var canShowDiagnostics: Bool {
+        page == .main && !isReconnectingToService
     }
 
     /// Asks the agent again now instead of at the end of the wait.
@@ -179,7 +229,8 @@ public final class ShellModel {
 
     /// Whether the page on screen has lists to read again (Command-R).
     public var canRefresh: Bool {
-        page == .peerDetail || page == .localServices || page == .admin
+        guard !isReconnectingToService else { return false }
+        return page == .peerDetail || page == .localServices || page == .admin
             || (page == .main && view != .status)
     }
 
@@ -207,10 +258,13 @@ public final class ShellModel {
     }
 
     private func onStatus(_ status: AgentStatus) {
+        statusesSeen += 1
+        isReconnectingToService = false
         self.status.apply(status)
         lan.apply(status)
         rules.apply(status)
         admin.apply(status)
+        diagnostics.apply(status)
         if !status.hasSelection {
             if page != .firstRun {
                 firstRun.reset()

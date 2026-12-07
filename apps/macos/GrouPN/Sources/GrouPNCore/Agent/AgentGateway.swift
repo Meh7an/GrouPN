@@ -113,6 +113,11 @@ public protocol AgentGateway: Sendable {
     /// within 15 minutes of this device's own Unlock, as for the audit log.
     func getServerSettings() async throws(AgentCallError)
         -> Groupn_Agent_V1_GetServerSettingsResponse
+
+    /// Builds a redacted diagnostics report for the user to save; `client` names this app and
+    /// its version in the report's header.
+    func exportDiagnostics(client: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ExportDiagnosticsResponse
 }
 
 /// A call that failed below the contract.
