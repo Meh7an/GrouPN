@@ -88,7 +88,8 @@ pub enum Intent {
     AdminMove,
     /// Asks to confirm revoking a peer.
     AdminAskRevoke(String),
-    AdminRevoke,
+    /// The confirmation's Revoke, for this peer.
+    AdminRevoke(String),
     AdminSaveBundle(String),
     /// Saves the bundle of the peer just added.
     AdminSaveAdded,

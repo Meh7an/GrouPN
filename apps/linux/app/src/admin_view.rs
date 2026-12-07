@@ -255,7 +255,11 @@ impl AdminPage {
         self.render_unlock(admin);
 
         self.unlocked_as.set_label(&admin.unlocked_as());
-        self.peers_row.set_subtitle(&admin.hub_peers_detail());
+        let peers_detail = admin.hub_peers_detail();
+        if self.peers_row.subtitle().as_deref() != Some(peers_detail.as_str()) {
+            self.peers_row.set_subtitle(&peers_detail);
+            name_titled(&self.peers_row);
+        }
         let hub_error = admin.peers_error().filter(|_| section == Section::Hub);
         show(&self.hub_error, hub_error);
 
@@ -292,23 +296,32 @@ impl AdminPage {
         for row in self.key_rows.borrow_mut().drain(..) {
             self.keys.remove(&row);
         }
-        let mut group: Option<gtk::CheckButton> = None;
-        for (index, key) in shown.keys.iter().enumerate() {
-            let check = gtk::CheckButton::builder()
-                .active(shown.selected == Some(index))
-                .sensitive(!shown.unlocking)
-                .build();
-            if let Some(first) = &group {
+        // Grouping turns a check into a radio, a role GTK cannot change once it is on screen, so
+        // the whole group is built before any row is added.
+        let checks: Vec<gtk::CheckButton> = shown
+            .keys
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                gtk::CheckButton::builder()
+                    .active(shown.selected == Some(index))
+                    .sensitive(!shown.unlocking)
+                    .build()
+            })
+            .collect();
+        if let Some((first, rest)) = checks.split_first() {
+            for check in rest {
                 check.set_group(Some(first));
-            } else {
-                group = Some(check.clone());
             }
+        }
+        for (index, (key, check)) in shown.keys.iter().zip(&checks).enumerate() {
             let row = adw::ActionRow::builder()
                 .title(&key.title)
                 .subtitle(&key.detail)
-                .activatable_widget(&check)
+                .activatable_widget(check)
                 .build();
-            row.add_prefix(&check);
+            name_titled(&row);
+            row.add_prefix(check);
             let sink = self.sink.clone();
             check.connect_toggled(move |check| {
                 if check.is_active() {
@@ -362,7 +375,7 @@ impl AdminPage {
             .subtitle(peer.detail())
             .subtitle_selectable(true)
             .build();
-        row.update_property(&[gtk::accessible::Property::Label(&peer.accessible_name())]);
+        name_row(&row, &peer.accessible_name());
         let suffix = gtk::Box::builder().spacing(6).build();
         if bundles {
             let save = gtk::Button::builder()
@@ -423,7 +436,7 @@ impl AdminPage {
                     .build();
                 row.add_prefix(&icon);
             }
-            row.update_property(&[gtk::accessible::Property::Label(&line.accessible_name())]);
+            name_row(&row, &line.accessible_name());
             self.audit.add(&row);
             self.audit_rows.borrow_mut().push(row.upcast());
         }
@@ -446,6 +459,24 @@ fn show(label: &gtk::Label, text: Option<&str>) {
     label.set_label(text.unwrap_or_default());
 }
 
+/// Gives a row the whole name a screen reader reads. A row is labelled by its title alone, and
+/// GTK exposes no description for its subtitle, so the address or the detail would be lost.
+fn name_row(row: &adw::ActionRow, name: &str) {
+    row.reset_relation(gtk::AccessibleRelation::LabelledBy);
+    row.update_property(&[gtk::accessible::Property::Label(name)]);
+}
+
+/// "Peers, Add, re-address or revoke · 6 peers".
+fn name_titled(row: &adw::ActionRow) {
+    let subtitle = row.subtitle().unwrap_or_default();
+    let name = if subtitle.is_empty() {
+        row.title().to_string()
+    } else {
+        format!("{}, {subtitle}", row.title())
+    };
+    name_row(row, &name);
+}
+
 fn hub_row(title: &str, subtitle: &str, section: Section, sink: &Sink) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(title)
@@ -454,6 +485,7 @@ fn hub_row(title: &str, subtitle: &str, section: Section, sink: &Sink) -> adw::A
         .build();
     row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     row.connect_activated(intent::on(sink, Intent::AdminSection(section)));
+    name_titled(&row);
     row
 }
 

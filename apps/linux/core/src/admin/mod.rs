@@ -707,10 +707,11 @@ impl AdminModel {
         }
     }
 
-    /// Revokes the peer the confirmation asked about.
-    pub fn begin_revoke(&mut self) -> Option<AdminRequest> {
-        let row = self.revoking.take()?;
-        let name: PeerName = row.name.parse().ok()?;
+    /// Revokes `name` once the confirmation said so. The name comes with the answer, since the
+    /// confirmation may report itself closed before its answer arrives.
+    pub fn begin_revoke(&mut self, name: &str) -> Option<AdminRequest> {
+        self.revoking = None;
+        let name: PeerName = name.parse().ok()?;
         self.begin_change(AdminAction::RevokePeer { name })
     }
 
@@ -1147,7 +1148,7 @@ mod tests {
         fixture.clock.advance(UNLOCK_LIFETIME_SECONDS);
 
         fixture.admin.ask_revoke("laptop-02");
-        assert_eq!(fixture.admin.begin_revoke(), None);
+        assert_eq!(fixture.admin.begin_revoke("laptop-02"), None);
 
         let admin = &mut fixture.admin;
         assert_eq!(admin.section(), Section::Unlock);
@@ -1271,7 +1272,8 @@ mod tests {
 
         admin.ask_revoke("laptop-02");
         assert_eq!(admin.revoking().unwrap().name, "laptop-02");
-        let request = admin.begin_revoke().unwrap();
+        admin.close_revoke();
+        let request = admin.begin_revoke("laptop-02").unwrap();
         assert_eq!(
             request.action,
             AdminAction::RevokePeer {
@@ -1346,7 +1348,7 @@ mod tests {
         admin.open_section(Section::Peers);
         admin.take_reads();
         admin.ask_revoke("laptop-02");
-        admin.begin_revoke().unwrap();
+        admin.begin_revoke("laptop-02").unwrap();
 
         admin.finish_revoke("laptop-02", &refused(ApiError::KeyNotAdmin));
 

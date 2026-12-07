@@ -853,8 +853,8 @@ impl App {
                 });
             }
             Intent::AdminAskRevoke(name) => self.show_revoke_dialog(&name),
-            Intent::AdminRevoke => {
-                let request = self.shell.borrow_mut().admin.begin_revoke();
+            Intent::AdminRevoke(name) => {
+                let request = self.shell.borrow_mut().admin.begin_revoke(&name);
                 self.run_admin(request, |admin, request, answer| {
                     admin.finish_revoke(&Self::peer_of(&request), answer);
                     None

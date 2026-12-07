@@ -22,10 +22,7 @@ use groupn_linux_core::{
 };
 use shared::{DeviceKind, DomainMatch, Exit, Protocol, RuleListKind};
 
-use crate::{
-    intent::{self, DialogKind, Intent, Sink},
-    lan_view,
-};
+use crate::intent::{self, DialogKind, Intent, Sink};
 
 const WIDTH: i32 = 380;
 const MARGIN: i32 = 16;
@@ -181,7 +178,7 @@ pub struct AddressDialog {
     entry: adw::EntryRow,
     field_error: gtk::Label,
     error: gtk::Label,
-    suggestions: gtk::Box,
+    suggestions: adw::WrapBox,
     changing: gtk::Box,
     change: gtk::Button,
     shown: RefCell<Option<Vec<String>>>,
@@ -208,7 +205,7 @@ impl AddressDialog {
             .build();
         field.append(&entry);
 
-        let suggestions = gtk::Box::builder().spacing(6).build();
+        let suggestions = suggestion_box();
         let changing = gtk::Box::builder().spacing(8).visible(false).build();
         changing.append(&adw::Spinner::new());
         changing.append(&text(strings::ADDRESS_CHANGING, &[]));
@@ -273,9 +270,17 @@ impl AddressDialog {
     }
 }
 
+/// The free numbers' row, which wraps so a narrow window never clips the dialog.
+fn suggestion_box() -> adw::WrapBox {
+    adw::WrapBox::builder()
+        .child_spacing(6)
+        .line_spacing(6)
+        .build()
+}
+
 /// Draws the free numbers under an address field as buttons that fill it in, once they change.
 fn render_suggestions(
-    container: &gtk::Box,
+    container: &adw::WrapBox,
     shown: &RefCell<Option<Vec<String>>>,
     entry: &adw::EntryRow,
     prefix: &str,
@@ -284,7 +289,9 @@ fn render_suggestions(
     if shown.borrow().as_ref() == Some(&suggestions) {
         return;
     }
-    lan_view::clear(container);
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
     container.set_visible(!suggestions.is_empty());
     if !suggestions.is_empty() {
         container.append(&text(strings::FREE_ADDRESSES, &["dim-label", "caption"]));
@@ -363,10 +370,13 @@ pub struct AddPeerDialog {
     host_error: gtk::Label,
     subnets_error: gtk::Label,
     error: gtk::Label,
-    suggestions: gtk::Box,
+    suggestions: adw::WrapBox,
     add: gtk::Button,
     shown: RefCell<Option<Vec<String>>>,
     updating: Rc<Cell<bool>>,
+    /// Add goes insensitive while a change is signed, which drops keyboard focus when Add had
+    /// it; focus comes back to the field the answer is about.
+    busy: Cell<bool>,
 }
 
 impl AddPeerDialog {
@@ -447,7 +457,7 @@ impl AddPeerDialog {
         let error = text("", &["groupn-error"]);
         let kind_hint = text("", &["dim-label", "caption"]);
         let subnets_hint = text(strings::ADMIN_SUBNETS_HINT, &["dim-label", "caption"]);
-        let suggestions = gtk::Box::builder().spacing(6).build();
+        let suggestions = suggestion_box();
         let content = content();
         content.append(&error);
         content.append(&fields);
@@ -490,6 +500,7 @@ impl AddPeerDialog {
             add,
             shown: RefCell::new(None),
             updating,
+            busy: Cell::new(false),
         };
         view.updating.set(false);
         view.render(form);
@@ -522,13 +533,18 @@ impl AddPeerDialog {
         self.subnets.set_visible(form.is_node());
         self.subnets_hint.set_visible(form.is_node());
         self.add.set_sensitive(form.can_add());
-        for field in [
-            self.name.upcast_ref::<gtk::Widget>(),
-            self.kind.upcast_ref(),
-            self.host.upcast_ref(),
-            self.subnets.upcast_ref(),
-        ] {
-            field.set_sensitive(!form.is_busy());
+        // Read-only rather than insensitive: a focused text field made insensitive loses focus.
+        for field in [&self.name, &self.host, &self.subnets] {
+            field.set_editable(!form.is_busy());
+        }
+        self.kind.set_sensitive(!form.is_busy());
+        if self.busy.replace(form.is_busy()) && !form.is_busy() {
+            let refused = if host_error.is_some() && name_error.is_none() {
+                &self.host
+            } else {
+                &self.name
+            };
+            refused.grab_focus();
         }
         render_suggestions(
             &self.suggestions,
@@ -546,9 +562,12 @@ pub struct MoveDialog {
     host: adw::EntryRow,
     host_error: gtk::Label,
     error: gtk::Label,
-    suggestions: gtk::Box,
+    suggestions: adw::WrapBox,
     move_button: gtk::Button,
     shown: RefCell<Option<Vec<String>>>,
+    /// Move goes insensitive while the move is signed, which drops keyboard focus when Move
+    /// had it; focus comes back to the field after.
+    busy: Cell<bool>,
 }
 
 impl MoveDialog {
@@ -564,7 +583,7 @@ impl MoveDialog {
         host.connect_entry_activated(intent::on(sink, Intent::AdminMove));
         let host_error = text("", &["groupn-error", "caption"]);
         let error = text("", &["groupn-error"]);
-        let suggestions = gtk::Box::builder().spacing(6).build();
+        let suggestions = suggestion_box();
         let content = content();
         content.append(&text(&form.intro(), &[]));
         content.append(&error);
@@ -588,6 +607,7 @@ impl MoveDialog {
             suggestions,
             move_button,
             shown: RefCell::new(None),
+            busy: Cell::new(false),
         };
         view.render(form);
         view
@@ -598,7 +618,10 @@ impl MoveDialog {
         show_error(&self.host_error, host_error.as_deref());
         show_error(&self.error, form.error());
         mark_error(&self.host, host_error.is_some());
-        self.host.set_sensitive(!form.is_busy());
+        self.host.set_editable(!form.is_busy());
+        if self.busy.replace(form.is_busy()) && !form.is_busy() {
+            self.host.grab_focus();
+        }
         self.move_button.set_sensitive(form.can_move());
         render_suggestions(
             &self.suggestions,
@@ -628,9 +651,10 @@ pub fn revoke_dialog(row: &AdminPeerRow, sink: &Sink) -> adw::AlertDialog {
     dialog.add_response(REVOKE, &strings::admin_revoke_button(&row.name));
     dialog.set_response_appearance(REVOKE, adw::ResponseAppearance::Destructive);
     let answered = sink.clone();
+    let name = row.name.clone();
     dialog.connect_response(None, move |_, response| {
         if response == REVOKE {
-            intent::send(&answered, Intent::AdminRevoke);
+            intent::send(&answered, Intent::AdminRevoke(name.clone()));
         }
     });
     dialog.connect_closed(intent::on(sink, Intent::DialogClosed(DialogKind::Revoke)));
