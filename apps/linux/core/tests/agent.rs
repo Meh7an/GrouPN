@@ -19,7 +19,7 @@ use groupn_linux_core::{
         AdminAnswer, AdminDone, AdminFailure, AdminRequest,
         ssh::{SshAgentClient, SshKey},
     },
-    agent::{Gateway, StatusEvent, follow_status},
+    agent::{GRACE, Gateway, StatusEvent, follow_status},
     rules::RuleChange,
 };
 use shared::{
@@ -100,7 +100,7 @@ async fn status_where(
 fn follow(gateway: Gateway, retry: std::sync::Arc<Notify>) -> mpsc::UnboundedReceiver<StatusEvent> {
     let (sender, receiver) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        follow_status(&gateway, &retry, Duration::from_secs(60), |event| {
+        follow_status(&gateway, &retry, |event| {
             let _ = sender.send(event);
         })
         .await;
@@ -558,15 +558,53 @@ async fn test_rules_are_added_moved_removed_imported_and_exported() {
 }
 
 #[tokio::test]
-async fn test_missing_socket_reports_unreachable_and_retries_on_notify() {
+async fn test_missing_socket_is_lost_then_unreachable_after_the_grace_and_retries_on_notify() {
     let endpoint = unique_endpoint();
     let gateway = Gateway::new(endpoint.path().to_owned());
     let retry = std::sync::Arc::new(Notify::new());
     let mut events = follow(gateway.clone(), retry.clone());
 
-    assert_eq!(next(&mut events).await, StatusEvent::Unreachable);
+    assert_eq!(next(&mut events).await, StatusEvent::Lost);
+    let lost_at = std::time::Instant::now();
     assert_eq!(gateway.connect().await, Err(CallFailure::Unavailable));
+    let unreachable = tokio::time::timeout(GRACE + WAIT, events.recv()).await;
+    assert_eq!(unreachable.unwrap(), Some(StatusEvent::Unreachable));
+    let waited = lost_at.elapsed();
+    assert!(
+        waited >= GRACE - Duration::from_millis(100) && waited < GRACE + Duration::from_secs(1),
+        "unreachable after {waited:?}"
+    );
 
     retry.notify_one();
     assert_eq!(next(&mut events).await, StatusEvent::Unreachable);
+}
+
+#[tokio::test]
+async fn test_an_agent_back_within_the_grace_is_never_unreachable() {
+    let endpoint = unique_endpoint();
+    let mut events = follow(Gateway::new(endpoint.path().to_owned()), Default::default());
+    assert_eq!(next(&mut events).await, StatusEvent::Lost);
+
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let incoming = transport::listen(&endpoint).unwrap();
+    let _socket = SocketFile(endpoint.path().to_owned());
+    tokio::spawn(transport::serve(
+        fake(Scenario::Connected, Duration::from_millis(50)),
+        incoming,
+    ));
+
+    assert!(matches!(next(&mut events).await, StatusEvent::Status(_)));
+}
+
+#[tokio::test]
+async fn test_export_diagnostics_names_the_client_in_the_report() {
+    let (gateway, _socket) = start(Scenario::CrashLoop, Duration::from_millis(50));
+
+    let report = gateway
+        .export_diagnostics("GrouPN for Linux 0.1.0".to_owned())
+        .await
+        .unwrap();
+
+    assert!(report.file_name.ends_with(".txt"), "{}", report.file_name);
+    assert!(report.text.contains("GrouPN for Linux 0.1.0"));
 }

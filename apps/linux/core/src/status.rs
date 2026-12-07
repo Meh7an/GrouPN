@@ -1,10 +1,11 @@
 //! The Status view, the tray icon and the tray menu, all read from one agent status. Every value
 //! is derived from the latest status; nothing changes ahead of the agent.
 
-use std::net::Ipv4Addr;
+use std::{net::Ipv4Addr, time::Duration};
 
 use shared::{
-    AgentStatus, ConnectionState, Exit, Profile, RouteState, RuleCounts, Selection, Timestamp,
+    AgentStatus, ConnectionState, Exit, HealthCheck, ProcessHealth, Profile, ReconnectCause,
+    RouteState, RuleCounts, Selection, StreamHealth, Timestamp,
 };
 
 use crate::{CallFailure, address::AddressChange, names, strings};
@@ -138,10 +139,25 @@ impl ExitPicker {
     }
 }
 
+/// Whether the agent's status stream is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    /// The stream delivers statuses.
+    Answering,
+    /// The stream ended moments ago; the last status stays on screen while the app asks again.
+    Lost,
+    /// No status for the whole grace: the agent counts as away.
+    Away,
+}
+
+/// How long the stream may send and get nothing back before Status calls it stale, as the
+/// agent's own send-only check (decision 8).
+pub const STALE_AFTER_SECS: i64 = 15;
+
 /// The Status view's state: the agent's latest status and the hero action in flight.
 pub struct StatusModel {
     status: Option<AgentStatus>,
-    reachable: bool,
+    link: Link,
     acting: bool,
     switching: bool,
     selection_shown: u64,
@@ -153,7 +169,7 @@ impl std::fmt::Debug for StatusModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StatusModel")
             .field("status", &self.status)
-            .field("reachable", &self.reachable)
+            .field("link", &self.link)
             .field("acting", &self.acting)
             .field("switching", &self.switching)
             .field("action_error", &self.action_error)
@@ -166,7 +182,7 @@ impl StatusModel {
     pub fn new(time: Box<dyn TimeText>) -> Self {
         Self {
             status: None,
-            reachable: false,
+            link: Link::Away,
             acting: false,
             switching: false,
             selection_shown: 0,
@@ -180,22 +196,35 @@ impl StatusModel {
     pub fn apply(&mut self, status: AgentStatus) {
         let before = self.hero_state();
         self.status = Some(status);
-        self.reachable = true;
+        self.link = Link::Answering;
         if self.hero_state() != before {
             self.action_error = None;
         }
     }
 
-    /// Notes that the agent stopped answering; the last status stays on screen, and an earlier
-    /// action's refusal is cleared.
-    pub fn set_unreachable(&mut self) {
-        self.reachable = false;
+    /// Notes that the stream ended: the last status stays on screen, including the tray's,
+    /// with every action off, and an earlier action's refusal is cleared.
+    pub fn set_lost(&mut self) {
+        if self.link == Link::Answering {
+            self.link = Link::Lost;
+        }
         self.action_error = None;
     }
 
-    /// Whether the agent answers.
+    /// Notes that the agent stopped answering for the whole grace; the last status stays on
+    /// screen, the tray says the service is away, and an earlier action's refusal is cleared.
+    pub fn set_unreachable(&mut self) {
+        self.link = Link::Away;
+        self.action_error = None;
+    }
+
+    /// Whether the agent answers, so actions can go to it.
     pub fn is_reachable(&self) -> bool {
-        self.reachable
+        self.link == Link::Answering
+    }
+
+    pub fn link(&self) -> Link {
+        self.link
     }
 
     /// Why the last connect, disconnect or switch was refused; `None` when it was not.
@@ -210,11 +239,16 @@ impl StatusModel {
 
     // The hero
 
+    /// The hero's state. A connected tunnel whose stream has gone stale shows as reconnecting:
+    /// nothing gets through until the agent replaces the stream.
     pub fn hero_state(&self) -> HeroState {
         match self.connection() {
             ConnectionState::Off if self.rules().always > 0 => HeroState::OffRules,
             ConnectionState::Off => HeroState::Off,
             ConnectionState::Connecting { .. } => HeroState::Connecting,
+            ConnectionState::Connected { .. } if self.stale_since().is_some() => {
+                HeroState::Reconnecting
+            }
             ConnectionState::Connected { .. } => HeroState::Connected,
             ConnectionState::Reconnecting { .. } => HeroState::Reconnecting,
             ConnectionState::Down { .. } => HeroState::Down,
@@ -243,7 +277,7 @@ impl StatusModel {
     /// Whether the hero can act: a profile is imported, the agent answers, and no call is on
     /// its way.
     pub fn can_act(&self) -> bool {
-        self.has_profile() && self.reachable && !self.acting
+        self.has_profile() && self.is_reachable() && !self.acting
     }
 
     pub fn is_off(&self) -> bool {
@@ -268,6 +302,9 @@ impl StatusModel {
     }
 
     pub fn subtitle(&self) -> String {
+        if let Some(since) = self.stale_since() {
+            return strings::no_reply_since(&self.time.describe(since));
+        }
         let name = self.profile().map(names::profile).unwrap_or_default();
         match self.connection() {
             ConnectionState::Connecting { .. } => strings::subtitle_profile(name),
@@ -369,7 +406,10 @@ impl StatusModel {
 
     /// Whether a picker takes a change: off, up or down, with no switch already on its way.
     pub fn can_switch(&self) -> bool {
-        self.reachable && self.has_profile() && !self.switching && !self.is_profile_hint_visible()
+        self.is_reachable()
+            && self.has_profile()
+            && !self.switching
+            && !self.is_profile_hint_visible()
     }
 
     /// Counts the switches answered or dropped. A picker the user moved keeps showing its own
@@ -416,7 +456,7 @@ impl StatusModel {
     /// Whether this device can move to another address now: connected in LAN or Full, with no
     /// switch on its way.
     pub fn can_change_address(&self) -> bool {
-        self.reachable
+        self.is_reachable()
             && !self.switching
             && self.address().is_some()
             && self.hero_state() == HeroState::Connected
@@ -473,6 +513,69 @@ impl StatusModel {
 
     pub fn is_down_banner_visible(&self) -> bool {
         self.hero_state() == HeroState::Down
+    }
+
+    /// Whether a part the agent supervises keeps stopping (a crash loop), while the agent is
+    /// not counted away.
+    pub fn is_crash_banner_visible(&self) -> bool {
+        self.link != Link::Away
+            && self.health().is_some_and(|health| {
+                health
+                    .processes
+                    .iter()
+                    .any(|part| matches!(part.health, ProcessHealth::CrashLoop { .. }))
+            })
+    }
+
+    // The stale stream
+
+    /// Since when the tunnel's stream has had no reply, while that keeps traffic from getting
+    /// through: reconnecting with the stream as the cause, or connected with the stream sending
+    /// only for over [`STALE_AFTER_SECS`]. The time is the stream's own when the health check
+    /// has it.
+    pub fn stale_since(&self) -> Option<Timestamp> {
+        let send_only = self.send_only_since();
+        match self.connection() {
+            ConnectionState::Reconnecting {
+                since,
+                cause: Some(ReconnectCause::Stream),
+                ..
+            } => Some(send_only.unwrap_or(since)),
+            ConnectionState::Connected { .. } => {
+                send_only.filter(|&since| self.time.now().seconds_since(since) > STALE_AFTER_SECS)
+            }
+            ConnectionState::Off
+            | ConnectionState::Connecting { .. }
+            | ConnectionState::Reconnecting { .. }
+            | ConnectionState::Down { .. } => None,
+        }
+    }
+
+    /// How long until a connected stream that sends only turns stale, so the app can draw
+    /// Status again then without a new status; `None` when nothing is pending.
+    pub fn stale_due_in(&self) -> Option<Duration> {
+        if !matches!(self.connection(), ConnectionState::Connected { .. }) {
+            return None;
+        }
+        let since = self.send_only_since()?;
+        let left = STALE_AFTER_SECS + 1 - self.time.now().seconds_since(since);
+        u64::try_from(left)
+            .ok()
+            .filter(|&left| left > 0)
+            .map(Duration::from_secs)
+    }
+
+    fn send_only_since(&self) -> Option<Timestamp> {
+        match self.health()?.tunnel?.stream {
+            StreamHealth::SendOnly { since } => Some(since),
+            StreamHealth::Flowing | StreamHealth::Idle | StreamHealth::Closed => None,
+        }
+    }
+
+    fn health(&self) -> Option<&HealthCheck> {
+        self.status
+            .as_ref()
+            .and_then(|status| status.health.as_ref())
     }
 
     // The route figure
@@ -538,7 +641,7 @@ impl StatusModel {
     // The tray
 
     pub fn tray_mark(&self) -> TrayMark {
-        if !self.reachable || !self.has_profile() {
+        if self.link == Link::Away || !self.has_profile() {
             return TrayMark::Off;
         }
         match self.hero_state() {
@@ -555,9 +658,19 @@ impl StatusModel {
         strings::tray_line(&self.tray_state())
     }
 
-    /// The design's tray tooltip, also the window's announcement text for the tray state.
+    /// The design's tray tooltip, ending with the crash-loop sentence while a part keeps
+    /// stopping.
     pub fn summary(&self) -> String {
-        if !self.reachable {
+        let summary = self.state_summary();
+        if self.is_crash_banner_visible() {
+            format!("{summary} {}", strings::crash_loop())
+        } else {
+            summary
+        }
+    }
+
+    fn state_summary(&self) -> String {
+        if self.link == Link::Away {
             return strings::summary_unreachable();
         }
         if !self.has_profile() {
@@ -566,6 +679,9 @@ impl StatusModel {
         let name = self.profile().map(names::profile).unwrap_or_default();
         let rules = self.rules();
         let (state, rules_text) = match self.connection() {
+            ConnectionState::Connected { .. } if self.stale_since().is_some() => {
+                (strings::summary_reconnecting(name), both_lists(rules))
+            }
             ConnectionState::Connected { since, .. } => (
                 strings::summary_connected(name, &self.time.describe(since)),
                 both_lists(rules),
@@ -601,7 +717,7 @@ impl StatusModel {
 
     /// Quit's label: the VPN keeps its state when the app quits, and says so while it is on.
     pub fn quit_label(&self) -> String {
-        if self.reachable && !self.is_off() {
+        if self.link != Link::Away && !self.is_off() {
             strings::quit_vpn_stays_on()
         } else {
             strings::quit()
@@ -658,7 +774,7 @@ impl StatusModel {
     }
 
     fn tray_state(&self) -> String {
-        if !self.reachable {
+        if self.link == Link::Away {
             return strings::TRAY_UNREACHABLE.to_owned();
         }
         if !self.has_profile() {
@@ -994,6 +1110,172 @@ pub(crate) mod tests {
         assert_eq!(model.tray_mark(), TrayMark::Off);
         assert_eq!(model.summary(), "GrouPN: can't reach the GrouPN service.");
         assert!(!model.can_act());
+    }
+
+    /// A health check with one supervised part and the tunnel's stream as given.
+    pub(crate) fn health(stream: StreamHealth, part: ProcessHealth) -> HealthCheck {
+        HealthCheck {
+            checked_at: NOW,
+            tunnel: Some(shared::TunnelHealth {
+                up: true,
+                mtu: Some(60000),
+                latest_handshake: Some(Timestamp::from_unix_seconds(NOW.unix_seconds() - 12)),
+                received_bytes: 1_288_490_188,
+                sent_bytes: 402_653_184,
+                stream,
+            }),
+            frame_port: Some(shared::PortHealth::Listening),
+            processes: vec![shared::ProcessEntry {
+                name: "wgframe".to_owned(),
+                health: part,
+            }],
+            exit: Some(shared::ExitHealth {
+                exit: Exit::Reality,
+                last_success: Some(Timestamp::from_unix_seconds(NOW.unix_seconds() - 12)),
+                failures: 0,
+                last_failure: None,
+            }),
+            router_tun_up: Some(true),
+            legacy_services: Vec::new(),
+        }
+    }
+
+    pub(crate) const RUNNING: ProcessHealth = ProcessHealth::Running { restarts_24h: 0 };
+
+    fn seconds_ago(seconds: i64) -> Timestamp {
+        Timestamp::from_unix_seconds(NOW.unix_seconds() - seconds)
+    }
+
+    fn connected_with(health: HealthCheck) -> AgentStatus {
+        let mut status = connected();
+        status.health = Some(health);
+        status
+    }
+
+    #[test]
+    fn test_a_lost_stream_keeps_the_status_and_tray_but_turns_actions_off() {
+        let mut model = model(connected());
+        model.set_lost();
+
+        assert_eq!(model.link(), Link::Lost);
+        assert_eq!(model.title(), "Connected");
+        assert_eq!(model.tray_mark(), TrayMark::Connected);
+        assert_eq!(model.tray_line(), "GrouPN · Connected in Full");
+        assert_eq!(model.quit_label(), "Quit GrouPN (VPN Stays On)");
+        assert!(!model.can_act());
+        assert!(!model.can_switch());
+        assert!(!model.can_change_address());
+
+        model.set_unreachable();
+        assert_eq!(model.link(), Link::Away);
+        model.set_lost();
+        assert_eq!(model.link(), Link::Away, "away stays away until a status");
+
+        model.apply(connected());
+        assert!(model.can_act());
+    }
+
+    #[test]
+    fn test_a_crash_loop_shows_the_banner_and_ends_the_tooltip() {
+        let looping = ProcessHealth::CrashLoop { restarts_24h: 7 };
+        let mut model = model(connected_with(health(StreamHealth::Flowing, looping)));
+
+        assert!(model.is_crash_banner_visible());
+        assert_eq!(model.title(), "Connected");
+        assert_eq!(
+            model.summary(),
+            "GrouPN: connected in Full since 09:14. \
+             Part of GrouPN keeps stopping. It tries again every minute."
+        );
+
+        model.set_unreachable();
+        assert!(!model.is_crash_banner_visible());
+
+        model.apply(connected_with(health(StreamHealth::Flowing, RUNNING)));
+        assert!(!model.is_crash_banner_visible());
+        assert_eq!(model.summary(), "GrouPN: connected in Full since 09:14.");
+    }
+
+    #[test]
+    fn test_reconnecting_for_the_stream_says_no_reply_since_the_send_only_time() {
+        let mut stale = status(
+            ConnectionState::Reconnecting {
+                selection: FULL,
+                since: SINCE,
+                cause: Some(ReconnectCause::Stream),
+            },
+            Routes::default(),
+        );
+        let model_without_health = model(stale.clone());
+        assert_eq!(model_without_health.stale_since(), Some(SINCE));
+        assert_eq!(
+            model_without_health.subtitle(),
+            "No reply from the server since 09:14"
+        );
+
+        stale.health = Some(health(
+            StreamHealth::SendOnly {
+                since: seconds_ago(40),
+            },
+            RUNNING,
+        ));
+        let model = model(stale);
+        assert_eq!(model.stale_since(), Some(seconds_ago(40)));
+        assert_eq!(model.hero_state(), HeroState::Reconnecting);
+        assert_eq!(model.title(), "Reconnecting…");
+    }
+
+    #[test]
+    fn test_reconnecting_for_another_cause_keeps_the_dropped_at_subtitle() {
+        let model = model(status(
+            ConnectionState::Reconnecting {
+                selection: FULL,
+                since: SINCE,
+                cause: Some(ReconnectCause::Network),
+            },
+            Routes::default(),
+        ));
+
+        assert_eq!(model.stale_since(), None);
+        assert_eq!(model.subtitle(), "Full profile · dropped at 09:14");
+    }
+
+    #[test]
+    fn test_connected_but_sending_only_turns_reconnecting_after_fifteen_seconds() {
+        let fresh = model(connected_with(health(
+            StreamHealth::SendOnly {
+                since: seconds_ago(10),
+            },
+            RUNNING,
+        )));
+        assert_eq!(fresh.hero_state(), HeroState::Connected);
+        assert_eq!(fresh.stale_due_in(), Some(Duration::from_secs(6)));
+
+        let at_limit = model(connected_with(health(
+            StreamHealth::SendOnly {
+                since: seconds_ago(STALE_AFTER_SECS),
+            },
+            RUNNING,
+        )));
+        assert_eq!(at_limit.hero_state(), HeroState::Connected);
+
+        let stale = model(connected_with(health(
+            StreamHealth::SendOnly {
+                since: seconds_ago(16),
+            },
+            RUNNING,
+        )));
+        assert_eq!(stale.hero_state(), HeroState::Reconnecting);
+        assert_eq!(stale.hero_action(), HeroAction::Disconnect);
+        assert_eq!(stale.subtitle(), "No reply from the server since 09:14");
+        assert_eq!(stale.tray_mark(), TrayMark::Connecting);
+        assert_eq!(stale.tray_line(), "GrouPN · Reconnecting in Full");
+        assert_eq!(stale.summary(), "GrouPN: reconnecting in Full.");
+        assert_eq!(stale.stale_due_in(), None);
+
+        let flowing = model(connected_with(health(StreamHealth::Flowing, RUNNING)));
+        assert_eq!(flowing.stale_since(), None);
+        assert_eq!(flowing.stale_due_in(), None);
     }
 
     #[test]

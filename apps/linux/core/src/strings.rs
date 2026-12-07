@@ -153,6 +153,21 @@ pub fn keeps_trying() -> String {
     format!("{PRODUCT_NAME} keeps trying.")
 }
 
+/// The crash-loop banner on Status, also the tray tooltip's last sentence.
+pub fn crash_loop() -> String {
+    format!("Part of {PRODUCT_NAME} keeps stopping. It tries again every minute.")
+}
+
+/// The note over every page while the status stream comes back.
+pub fn reconnecting_to_service() -> String {
+    format!("Reconnecting to the {PRODUCT_NAME} service…")
+}
+
+/// The hero's subtitle while the stream sends and gets nothing back.
+pub fn no_reply_since(at: &str) -> String {
+    format!("No reply from the server since {at}")
+}
+
 // The tray: its menu's state line, menu items and tooltip
 pub const MENU_PROFILE: &str = "Profile";
 pub const MENU_EXIT_ROUTE: &str = "Exit Route";
@@ -1183,4 +1198,139 @@ pub fn audit_sni_changed(sni: &str) -> String {
 
 pub fn audit_sni_change(sni: &str) -> String {
     format!("Change the REALITY SNI to {sni}")
+}
+
+// Diagnostics (technical terms allowed, D018)
+pub const DIAGNOSTICS_TITLE: &str = "Diagnostics";
+pub const DIAG_CONNECTION: &str = "Connection";
+pub const DIAG_SELECTION: &str = "Profile and Exit Route";
+pub const DIAG_WIREGUARD: &str = "WireGuard Interface";
+pub const DIAG_HANDSHAKE: &str = "Latest Handshake";
+pub const DIAG_STREAM: &str = "Stream";
+pub const DIAG_FRAME_PORT: &str = "wgframe Port";
+pub const DIAG_EXIT: &str = "Exit Route";
+pub const DIAG_ROUTER_TUN: &str = "Router TUN";
+pub const DIAG_TRANSFER: &str = "Transfer";
+pub const DIAG_CHECKED: &str = "Health Checked";
+pub const DIAG_OFF: &str = "Off";
+pub const DIAG_CONNECTING: &str = "Connecting";
+pub const DIAG_UP: &str = "Up";
+pub const DIAG_DOWN: &str = "Down";
+pub const DIAG_NONE_YET: &str = "None yet";
+pub const DIAG_STREAM_FLOWING: &str = "Sending and receiving";
+pub const DIAG_STREAM_IDLE: &str = "Idle, no traffic either way";
+pub const DIAG_STREAM_CLOSED: &str = "Closed";
+pub const DIAG_PART_STOPPED: &str = "Stopped";
+pub const DIAG_FAILURE_REFUSED: &str = "refused";
+pub const DIAG_FAILURE_TIMEOUT: &str = "timed out";
+pub const DIAG_FAILURE_TLS: &str = "TLS handshake failed";
+pub const DIAG_FAILURE_AUTH: &str = "server refused this device's user";
+pub const DIAG_FAILURE_OTHER: &str = "other error";
+pub const DIAG_CAUSE_EXIT: &str = "replacing the exit connection";
+pub const DIAG_CAUSE_STREAM: &str = "replacing the stream after no reply";
+pub const DIAG_CAUSE_TUNNEL: &str = "bringing the tunnel interface back";
+pub const DIAG_CAUSE_NETWORK: &str = "after a network change or wake";
+pub const DIAG_HEALTH_OFF: &str = "Health checks run while the VPN is on.";
+pub const EXPORT_DIAGNOSTICS: &str = "Export Diagnostics…";
+pub const EXPORT_DIAGNOSTICS_NOTE: &str =
+    "Keys, UUIDs, tokens and the server's address are removed from the export.";
+pub const DIAGNOSTICS_SAVED: &str = "Diagnostics saved";
+pub const ERROR_DIAGNOSTICS_NOT_SAVED: &str =
+    "The diagnostics file couldn't be saved. Pick another place.";
+pub const DIAGNOSTICS_FILE_TYPE: &str = "Text files";
+
+/// What the export's header says asked for it: "GrouPN for Linux 0.1.0".
+pub fn diagnostics_client(version: &str) -> String {
+    format!("{PRODUCT_NAME} for Linux {version}")
+}
+
+pub fn diag_since(state: &str, at: &str) -> String {
+    format!("{state} since {at}")
+}
+
+pub fn diag_reconnecting(at: &str, cause: Option<&str>) -> String {
+    match cause {
+        Some(cause) => format!("Reconnecting since {at}, {cause}"),
+        None => format!("Reconnecting since {at}"),
+    }
+}
+
+pub fn diag_selection(profile: &str, exit: &str) -> String {
+    format!("{profile} profile over {exit}")
+}
+
+pub fn diag_mtu(state: &str, mtu: u16) -> String {
+    format!("{state}, MTU {mtu}")
+}
+
+pub fn diag_send_only(at: &str) -> String {
+    format!("Sending only, no reply since {at}")
+}
+
+pub fn diag_port_listening(endpoint: &str) -> String {
+    format!("{endpoint}, listening")
+}
+
+pub fn diag_port_not_listening(endpoint: &str) -> String {
+    format!("{endpoint}, not listening")
+}
+
+pub fn diag_port_in_use(endpoint: &str, by: Option<&str>) -> String {
+    match by {
+        Some(by) => format!("{endpoint}, in use by {by}"),
+        None => format!("{endpoint}, in use by another program"),
+    }
+}
+
+pub fn diag_exit_success(exit: &str, ago: &str) -> String {
+    format!("{exit}, last success {ago}")
+}
+
+pub fn diag_exit_no_success(exit: &str) -> String {
+    format!("{exit}, no success yet")
+}
+
+pub fn diag_exit_failures(line: &str, failures: u32, reason: &str) -> String {
+    if failures == 1 {
+        format!("{line}; 1 failure, {reason}")
+    } else {
+        format!("{line}; {failures} failures in a row, the latest {reason}")
+    }
+}
+
+pub fn diag_running(restarts: u32) -> String {
+    format!("Running, {}", restarts_24h(restarts))
+}
+
+pub fn diag_crash_loop(restarts: u32) -> String {
+    format!("Crash loop, {}", restarts_24h(restarts))
+}
+
+fn restarts_24h(restarts: u32) -> String {
+    if restarts == 1 {
+        "1 restart in 24 h".to_owned()
+    } else {
+        format!("{restarts} restarts in 24 h")
+    }
+}
+
+pub fn diag_transfer(received: &str, sent: &str) -> String {
+    format!("{received} received, {sent} sent")
+}
+
+/// The legacy services warning: "Old stealth-lan services found: A and B. …".
+pub fn diag_legacy(names: &str) -> String {
+    format!(
+        "Old stealth-lan services found: {names}. They can hold the ports {PRODUCT_NAME} uses. \
+         Stop them before connecting."
+    )
+}
+
+/// Joins names as "A", "A and B", or "A, B and C".
+pub fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
 }

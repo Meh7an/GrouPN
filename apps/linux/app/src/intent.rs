@@ -118,6 +118,9 @@ pub enum Intent {
     AdminTurnOffCdn,
     AdminCopyRootStep,
     AdminDismissRootStep,
+    /// The crash-loop banner's Open Diagnostics.
+    ShowDiagnostics,
+    ExportDiagnostics,
     DialogClosed(DialogKind),
 }
 

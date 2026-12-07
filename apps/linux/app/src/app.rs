@@ -26,6 +26,7 @@ use groupn_linux_core::{
         ssh::{self, SshAgentClient},
     },
     agent::{self, Gateway, StatusEvent},
+    diagnostics::{DiagnosticsModel, DiagnosticsReport},
     lan::{self, LanModel, ServiceAction, ServiceFilter},
     local::LocalServiceEditor,
     rules::{ChangeAnswer, ExportedFile, RuleChange, RuleEditor, SaveOutcome},
@@ -171,6 +172,7 @@ pub struct App {
     window: Window,
     dialogs: RefCell<Dialogs>,
     lan_timer: RefCell<Option<glib::SourceId>>,
+    stale_timer: RefCell<Option<glib::SourceId>>,
     marks: HashMap<TrayMark, Vec<ksni::Icon>>,
     tray: RefCell<Option<ksni::Handle<Tray>>>,
     tray_updates: watch::Sender<(TrayView, Vec<ksni::Icon>)>,
@@ -180,6 +182,8 @@ pub struct App {
     rendering: Cell<bool>,
     announced: RefCell<Option<String>>,
     message_announced: RefCell<Option<String>>,
+    reconnecting_announced: Cell<bool>,
+    crash_announced: Cell<bool>,
 }
 
 impl App {
@@ -194,6 +198,7 @@ impl App {
             StatusModel::new(Box::new(LocalTime)),
             LanModel::new(Box::new(LocalTime)),
             AdminModel::new(Box::new(LocalTime)),
+            DiagnosticsModel::new(Box::new(LocalTime)),
         );
         let marks = tray::draw_marks();
         let view = shell.status.tray();
@@ -211,6 +216,7 @@ impl App {
             window,
             dialogs: RefCell::default(),
             lan_timer: RefCell::new(None),
+            stale_timer: RefCell::new(None),
             marks,
             tray: RefCell::new(None),
             tray_updates,
@@ -220,6 +226,8 @@ impl App {
             rendering: Cell::new(false),
             announced: RefCell::new(None),
             message_announced: RefCell::new(None),
+            reconnecting_announced: Cell::new(false),
+            crash_announced: Cell::new(false),
         });
         app.wire();
         app.add_actions();
@@ -253,6 +261,10 @@ impl App {
                 if let Some(read) = read {
                     self.read(read);
                 }
+            }
+            Event::Status(StatusEvent::Lost) => {
+                self.shell.borrow_mut().on_stream_lost();
+                self.render();
             }
             Event::Status(StatusEvent::Unreachable) => {
                 self.shell.borrow_mut().on_unreachable();
@@ -291,14 +303,32 @@ impl App {
         self.set_enabled("copy-address", shell.status.address().is_some());
         self.set_enabled("refresh", shell.refresh().is_some());
         self.set_enabled("admin", shell.can_show_admin());
+        self.set_enabled("diagnostics", shell.can_show_diagnostics());
         for action in ["import-rules", "export-rules"] {
             self.set_enabled(action, shell.rules.can_edit());
         }
         let announcement = announcement(&shell);
         let message = message_announcement(&shell);
+        let reconnecting = shell.is_reconnecting();
+        let crash_loop = shell.status.is_crash_banner_visible();
         let view = shell.status.tray();
         drop(shell);
         self.rendering.set(false);
+
+        // Each note is announced once as its state begins, wherever the window is, apart from
+        // the state title.
+        if self.reconnecting_announced.replace(reconnecting) != reconnecting && reconnecting {
+            self.window.window.announce(
+                &strings::reconnecting_to_service(),
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
+        }
+        if self.crash_announced.replace(crash_loop) != crash_loop && crash_loop {
+            self.window.window.announce(
+                &strings::crash_loop(),
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
+        }
 
         let mut announced = self.announced.borrow_mut();
         if *announced != announcement {
@@ -332,6 +362,7 @@ impl App {
             true
         });
         self.sync_lan_timer();
+        self.sync_stale_timer();
         let reads = self.shell.borrow_mut().admin.take_reads();
         for read in reads {
             self.read(Read::Admin(read));
@@ -454,7 +485,7 @@ impl App {
         let retry = Arc::clone(&self.retry);
         let events = self.events.clone();
         self.runtime.spawn(async move {
-            agent::follow_status(&gateway, &retry, agent::RETRY_INTERVAL, |event| {
+            agent::follow_status(&gateway, &retry, |event| {
                 let _ = events.send(Event::Status(event));
             })
             .await;
@@ -863,6 +894,11 @@ impl App {
                 let change = self.shell.borrow_mut().rules.begin_import();
                 self.change_rules(change);
             }
+            Intent::ShowDiagnostics => {
+                self.shell.borrow_mut().show_diagnostics();
+                self.render();
+            }
+            Intent::ExportDiagnostics => self.export_diagnostics(),
             Intent::DialogClosed(kind) => self.dialog_closed(kind),
             other => self.act_admin(other),
         }
@@ -1498,6 +1534,92 @@ impl App {
         });
     }
 
+    // Diagnostics
+
+    fn export_diagnostics(self: &Rc<Self>) {
+        if !self.shell.borrow().can_export_diagnostics()
+            || !self.shell.borrow_mut().diagnostics.begin_export()
+        {
+            return;
+        }
+        self.render();
+        let gateway = self.gateway.clone();
+        let client = strings::diagnostics_client(env!("CARGO_PKG_VERSION"));
+        self.call(
+            async move { gateway.export_diagnostics(client).await },
+            |app, answer| {
+                let report = app.shell.borrow_mut().diagnostics.finish_export(answer);
+                app.render();
+                if let Some(report) = report {
+                    app.save_diagnostics(report);
+                }
+            },
+        );
+    }
+
+    /// Asks where to save the agent's report and writes its text as it is; the dialog asks
+    /// before replacing a file.
+    fn save_diagnostics(self: &Rc<Self>, report: DiagnosticsReport) {
+        let text = gtk::FileFilter::new();
+        text.set_name(Some(strings::DIAGNOSTICS_FILE_TYPE));
+        text.add_mime_type("text/plain");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&text);
+        let dialog = gtk::FileDialog::builder()
+            .title(strings::EXPORT_DIAGNOSTICS.trim_end_matches('…'))
+            .modal(true)
+            .initial_name(&report.file_name)
+            .filters(&filters)
+            .default_filter(&text)
+            .build();
+        let window = self.window.window.clone();
+        let app = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let outcome = match dialog.save_future(Some(&window)).await {
+                Ok(target) => {
+                    let written = target
+                        .replace_contents_future(
+                            report.text.into_bytes(),
+                            None,
+                            false,
+                            gio::FileCreateFlags::REPLACE_DESTINATION,
+                        )
+                        .await;
+                    if written.is_ok() {
+                        SaveOutcome::Saved
+                    } else {
+                        SaveOutcome::Failed
+                    }
+                }
+                Err(error) if error.matches(gtk::DialogError::Dismissed) => SaveOutcome::Cancelled,
+                Err(_) => SaveOutcome::Failed,
+            };
+            if let Some(app) = app.upgrade() {
+                app.shell.borrow_mut().diagnostics.finish_save(outcome);
+                app.render();
+            }
+        });
+    }
+
+    /// Draws Status again when a connected stream that sends only turns stale, since no new
+    /// status may come by then.
+    fn sync_stale_timer(self: &Rc<Self>) {
+        let due = self.shell.borrow().status.stale_due_in();
+        let mut timer = self.stale_timer.borrow_mut();
+        if let Some(source) = timer.take() {
+            source.remove();
+        }
+        if let Some(due) = due {
+            let app = Rc::downgrade(self);
+            *timer = Some(glib::timeout_add_local_once(due, move || {
+                if let Some(app) = app.upgrade() {
+                    app.stale_timer.borrow_mut().take();
+                    app.render();
+                }
+            }));
+        }
+    }
+
     // First run and Import Bundle
 
     fn choose_bundle(self: &Rc<Self>) {
@@ -1770,6 +1892,10 @@ impl App {
             app.shell.borrow_mut().show_admin();
             app.render();
         });
+        self.add_action("diagnostics", &[], |app| {
+            app.shell.borrow_mut().show_diagnostics();
+            app.render();
+        });
         self.add_action("import-rules", &[], Self::choose_rules_file);
         self.add_action("export-rules", &[], Self::export_rules);
         self.add_action("quit", &["<Control>q"], |app| app.quit());
@@ -1797,7 +1923,7 @@ impl App {
             );
         }
         // Each arrives with its own milestone: shown in the menu, never enabled yet.
-        for name in ["diagnostics", "preferences", "shortcuts"] {
+        for name in ["preferences", "shortcuts"] {
             let action = gio::SimpleAction::new(name, None);
             action.set_enabled(false);
             self.application.add_action(&action);
@@ -1856,12 +1982,17 @@ fn announcement(shell: &Shell) -> Option<String> {
             .or(shell.first_run.import_error())
             .map(str::to_owned),
         Page::Unreachable => Some(strings::unreachable_title()),
-        Page::Starting | Page::PeerDetail | Page::LocalServices | Page::Admin => None,
+        Page::Starting
+        | Page::PeerDetail
+        | Page::LocalServices
+        | Page::Admin
+        | Page::Diagnostics => None,
     }
 }
 
 /// What a screen reader hears when a change ends: on the Rules view the notice or the error of
-/// a change, an import or an export; on Admin why it locked or refused, or what a change did.
+/// a change, an import or an export; on Admin why it locked or refused, or what a change did;
+/// on Diagnostics how the export ended.
 fn message_announcement(shell: &Shell) -> Option<String> {
     let rules = &shell.rules;
     let admin = &shell.admin;
@@ -1879,6 +2010,7 @@ fn message_announcement(shell: &Shell) -> Option<String> {
             Section::AuditLog => admin.audit_error(),
             Section::Unavailable => Some(admin.unavailable_body()),
         },
+        Page::Diagnostics => shell.diagnostics.notice().or(shell.diagnostics.error()),
         _ => None,
     };
     message.map(str::to_owned)

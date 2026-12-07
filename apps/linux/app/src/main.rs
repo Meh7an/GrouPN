@@ -17,6 +17,8 @@ mod admin_view;
 #[cfg(target_os = "linux")]
 mod app;
 #[cfg(target_os = "linux")]
+mod diagnostics_view;
+#[cfg(target_os = "linux")]
 mod dialogs;
 #[cfg(target_os = "linux")]
 mod first_run_view;

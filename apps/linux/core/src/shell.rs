@@ -5,11 +5,12 @@ use shared::AgentStatus;
 use crate::{
     address::AddressChange,
     admin::{AdminModel, AdminRead},
+    diagnostics::DiagnosticsModel,
     first_run::FirstRun,
     lan::LanModel,
     local::LocalServices,
     rules::RulesModel,
-    status::{ExitPicker, StatusModel},
+    status::{ExitPicker, Link, StatusModel},
 };
 
 /// What the main window shows.
@@ -31,6 +32,8 @@ pub enum Page {
     LocalServices,
     /// The primary menu's Admin, with Back; an admin area is pushed over its hub.
     Admin,
+    /// The primary menu's Diagnostics, or the crash-loop banner's Open Diagnostics, with Back.
+    Diagnostics,
 }
 
 /// The views the switcher picks, in its order (Ctrl+1 to Ctrl+4).
@@ -83,6 +86,7 @@ pub struct Shell {
     pub local: LocalServices,
     pub rules: RulesModel,
     pub admin: AdminModel,
+    pub diagnostics: DiagnosticsModel,
     /// The exit route dialog while it is open.
     pub exit_picker: Option<ExitPicker>,
     /// The Change My Address dialog while it is open.
@@ -92,7 +96,12 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(status: StatusModel, lan: LanModel, admin: AdminModel) -> Self {
+    pub fn new(
+        status: StatusModel,
+        lan: LanModel,
+        admin: AdminModel,
+        diagnostics: DiagnosticsModel,
+    ) -> Self {
         Self {
             status,
             first_run: FirstRun::default(),
@@ -100,6 +109,7 @@ impl Shell {
             local: LocalServices::default(),
             rules: RulesModel::default(),
             admin,
+            diagnostics,
             exit_picker: None,
             address_change: None,
             page: Page::Starting,
@@ -124,8 +134,28 @@ impl Shell {
     pub fn is_back_visible(&self) -> bool {
         matches!(
             self.page,
-            Page::ImportBundle | Page::PeerDetail | Page::LocalServices | Page::Admin
+            Page::ImportBundle
+                | Page::PeerDetail
+                | Page::LocalServices
+                | Page::Admin
+                | Page::Diagnostics
         )
+    }
+
+    /// The status stream ended moments ago and the page on screen stays, dimmed, under the
+    /// "Reconnecting to the GrouPN service…" note. Before the first status the starting page
+    /// says it is looking already.
+    pub fn is_reconnecting(&self) -> bool {
+        self.status.link() == Link::Lost && self.page != Page::Starting
+    }
+
+    pub fn can_show_diagnostics(&self) -> bool {
+        self.page == Page::Main
+    }
+
+    /// Whether Export Diagnostics… can ask the agent now.
+    pub fn can_export_diagnostics(&self) -> bool {
+        self.status.is_reachable() && self.diagnostics.can_export()
     }
 
     pub fn can_show_import(&self) -> bool {
@@ -142,6 +172,7 @@ impl Shell {
         let has_profile = status.selection.is_some();
         self.lan.apply(&status);
         self.admin.apply(&status);
+        self.diagnostics.apply(&status);
         let rules_drifted = self.rules.apply(&status);
         self.status.apply(status);
         if !has_profile {
@@ -157,7 +188,13 @@ impl Shell {
         rules_drifted.then_some(Read::Rules)
     }
 
-    /// The stream ended or never started; the agent is asked again later.
+    /// The stream ended or could not start: everything stays as it is, the dialogs included,
+    /// while the app asks again, and the agent takes no action until a status comes back.
+    pub fn on_stream_lost(&mut self) {
+        self.status.set_lost();
+    }
+
+    /// No status for the whole grace; the agent is asked again later.
     pub fn on_unreachable(&mut self) {
         self.status.set_unreachable();
         self.lan.set_unreachable();
@@ -203,6 +240,15 @@ impl Shell {
         }
     }
 
+    /// Opens Diagnostics from the primary menu or the crash-loop banner.
+    pub fn show_diagnostics(&mut self) {
+        if self.can_show_diagnostics() {
+            self.diagnostics.open();
+            self.page = Page::Diagnostics;
+            self.update_lan_active();
+        }
+    }
+
     /// Opens a peer's page from the Peers view.
     pub fn open_peer(&mut self, name: &str) {
         if self.page == Page::Main {
@@ -236,7 +282,8 @@ impl Shell {
             | Page::Starting
             | Page::Unreachable
             | Page::FirstRun
-            | Page::ImportBundle => None,
+            | Page::ImportBundle
+            | Page::Diagnostics => None,
         }
     }
 
@@ -277,6 +324,7 @@ mod tests {
             StatusModel::new(Box::new(FixedTime)),
             LanModel::new(Box::new(FixedTime)),
             AdminModel::new(Box::new(MovableClock::new())),
+            DiagnosticsModel::new(Box::new(FixedTime)),
         )
     }
 
@@ -318,6 +366,77 @@ mod tests {
         assert!(!shell.status.is_reachable());
 
         shell.on_status(ready());
+        assert_eq!(shell.page(), Page::Main);
+    }
+
+    #[test]
+    fn test_a_lost_stream_keeps_the_page_and_dialogs_until_the_grace_ends() {
+        let mut shell = shell();
+        shell.on_status(connected());
+        shell.show_view(View::Peers);
+        shell.open_peer("nas-04");
+        shell.exit_picker = Some(shell.status.exit_picker());
+
+        shell.on_stream_lost();
+
+        assert!(shell.is_reconnecting());
+        assert_eq!(shell.page(), Page::PeerDetail);
+        assert!(shell.exit_picker.is_some());
+        assert!(shell.lan.wants_reads());
+        assert!(!shell.status.can_act());
+
+        shell.on_status(connected());
+        assert!(!shell.is_reconnecting());
+        assert_eq!(shell.page(), Page::PeerDetail);
+
+        shell.on_stream_lost();
+        shell.on_unreachable();
+        assert!(!shell.is_reconnecting());
+        assert_eq!(shell.page(), Page::Unreachable);
+        assert!(shell.exit_picker.is_none());
+    }
+
+    #[test]
+    fn test_a_lost_stream_before_any_status_stays_on_starting() {
+        let mut shell = shell();
+
+        shell.on_stream_lost();
+
+        assert_eq!(shell.page(), Page::Starting);
+        assert!(!shell.is_reconnecting());
+    }
+
+    #[test]
+    fn test_diagnostics_opens_from_the_views_with_back_and_lists_each_status() {
+        let mut shell = shell();
+        shell.on_status(first_run_status());
+        shell.show_diagnostics();
+        assert_eq!(shell.page(), Page::FirstRun);
+
+        shell.on_status(connected());
+        shell.diagnostics.begin_export();
+        shell
+            .diagnostics
+            .finish_export(Err(crate::CallFailure::Unavailable));
+        shell.show_diagnostics();
+
+        assert_eq!(shell.page(), Page::Diagnostics);
+        assert!(shell.is_back_visible());
+        assert!(!shell.is_switcher_visible());
+        assert_eq!(shell.refresh(), None);
+        assert_eq!(shell.diagnostics.error(), None, "opening clears the line");
+        assert!(shell.can_export_diagnostics());
+        assert_eq!(shell.diagnostics.rows()[0].value, "Connected since 09:14");
+
+        shell.on_status(ready());
+        assert_eq!(shell.page(), Page::Diagnostics);
+        assert_eq!(shell.diagnostics.rows()[0].value, "Off");
+
+        shell.on_stream_lost();
+        assert!(!shell.can_export_diagnostics());
+
+        shell.on_status(ready());
+        shell.back();
         assert_eq!(shell.page(), Page::Main);
     }
 

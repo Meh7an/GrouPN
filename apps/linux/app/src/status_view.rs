@@ -39,6 +39,7 @@ pub struct StatusView {
     updating: Rc<Cell<bool>>,
     shown_selection: Cell<Option<(Option<Profile>, u64)>>,
     down_banner: adw::Banner,
+    crash_banner: adw::Banner,
     error_banner: adw::Banner,
     hero_glyph: gtk::Image,
     hero_label: gtk::Label,
@@ -62,6 +63,14 @@ pub struct StatusView {
 impl StatusView {
     pub fn new(sink: &Sink) -> Self {
         let down_banner = adw::Banner::new(&strings::keeps_trying());
+        let crash_banner = adw::Banner::builder()
+            .title(strings::crash_loop())
+            .button_label(strings::OPEN_DIAGNOSTICS)
+            .build();
+        let open_diagnostics = sink.clone();
+        crash_banner.connect_button_clicked(move |_| {
+            intent::send(&open_diagnostics, Intent::ShowDiagnostics);
+        });
         let error_banner = adw::Banner::new("");
 
         let hero_glyph = gtk::Image::builder()
@@ -248,6 +257,7 @@ impl StatusView {
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.append(&down_banner);
+        root.append(&crash_banner);
         root.append(&error_banner);
         root.append(&scrolled);
 
@@ -260,6 +270,7 @@ impl StatusView {
             updating,
             shown_selection: Cell::new(None),
             down_banner,
+            crash_banner,
             error_banner,
             hero_glyph,
             hero_label,
@@ -284,6 +295,8 @@ impl StatusView {
     pub fn render(&self, status: &StatusModel) {
         self.down_banner
             .set_revealed(status.is_down_banner_visible());
+        self.crash_banner
+            .set_revealed(status.is_crash_banner_visible());
         match status.action_error() {
             Some(error) => {
                 self.error_banner.set_title(error);

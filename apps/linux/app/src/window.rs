@@ -11,11 +11,12 @@ use groupn_linux_core::{
     shell::{Page, Shell, View},
     strings,
 };
-use gtk::gio;
+use gtk::{gio, glib};
 use shared::PRODUCT_NAME;
 
 use crate::{
     admin_view::AdminPage,
+    diagnostics_view::DiagnosticsPage,
     first_run_view::FirstRunView,
     intent::Sink,
     peers_view::{PeerPage, PeersView},
@@ -37,6 +38,13 @@ const LOCAL_TAG: &str = "local-services";
 const ADMIN_TAG: &str = "admin";
 const ADMIN_AREA_TAG: &str = "admin-area";
 const ADMIN_DETAIL_TAG: &str = "admin-detail";
+const DIAGNOSTICS_TAG: &str = "diagnostics";
+
+/// The note over a page while the status stream comes back, and the page's content it dims.
+struct Grace {
+    content: gtk::Widget,
+    banner: adw::Banner,
+}
 
 pub struct Window {
     pub window: adw::ApplicationWindow,
@@ -52,7 +60,11 @@ pub struct Window {
     pub peer: PeerPage,
     pub local: LocalServicesPage,
     pub admin: AdminPage,
+    pub diagnostics: DiagnosticsPage,
     pub navigation: adw::NavigationView,
+    graces: Vec<Grace>,
+    in_grace: Cell<bool>,
+    grace_focus: RefCell<Option<glib::WeakRef<gtk::Widget>>>,
     root_page: adw::NavigationPage,
     pub try_again: gtk::Button,
     pub breakpoint: adw::Breakpoint,
@@ -78,6 +90,7 @@ impl Window {
         let peer = PeerPage::new(sink, PEER_TAG);
         let local = LocalServicesPage::new(sink, LOCAL_TAG);
         let admin = AdminPage::new(sink, ADMIN_TAG, ADMIN_AREA_TAG, ADMIN_DETAIL_TAG);
+        let diagnostics = DiagnosticsPage::new(sink, DIAGNOSTICS_TAG);
 
         let views = adw::ViewStack::new();
         for (view, child, title, icon) in [
@@ -208,6 +221,25 @@ impl Window {
         ));
         window.add_breakpoint(breakpoint.clone());
 
+        let graces = [
+            &root_page,
+            &import_page,
+            &peer.page,
+            &local.page,
+            &admin.page,
+            &admin.area,
+            &admin.detail,
+            &diagnostics.page,
+        ]
+        .into_iter()
+        .filter_map(|page| page.child().and_downcast::<adw::ToolbarView>())
+        .filter_map(|view| {
+            let banner = adw::Banner::new(&strings::reconnecting_to_service());
+            view.add_top_bar(&banner);
+            view.content().map(|content| Grace { content, banner })
+        })
+        .collect();
+
         Self {
             window,
             toasts,
@@ -222,7 +254,11 @@ impl Window {
             peer,
             local,
             admin,
+            diagnostics,
             navigation,
+            graces,
+            in_grace: Cell::new(false),
+            grace_focus: RefCell::new(None),
             root_page,
             try_again,
             breakpoint,
@@ -252,10 +288,20 @@ impl Window {
     }
 
     pub fn render(&self, shell: &Shell) {
+        // Before any view turns its controls off, which drops keyboard focus.
+        if shell.is_reconnecting() && !self.in_grace.get() {
+            let focused = GtkWindowExt::focus(&self.window);
+            *self.grace_focus.borrow_mut() = focused.map(|widget| widget.downgrade());
+        }
         let page = shell.page();
         let on_views = matches!(
             page,
-            Page::Main | Page::ImportBundle | Page::PeerDetail | Page::LocalServices | Page::Admin
+            Page::Main
+                | Page::ImportBundle
+                | Page::PeerDetail
+                | Page::LocalServices
+                | Page::Admin
+                | Page::Diagnostics
         );
         self.pages.set_visible_child_name(match page {
             Page::Starting => "starting",
@@ -265,7 +311,8 @@ impl Window {
             | Page::ImportBundle
             | Page::PeerDetail
             | Page::LocalServices
-            | Page::Admin => "main",
+            | Page::Admin
+            | Page::Diagnostics => "main",
         });
 
         let wide_switcher = on_views && !self.narrow.get();
@@ -294,8 +341,11 @@ impl Window {
         self.peer.render(&shell.lan);
         self.local.render(&shell.local);
         self.admin.render(&shell.admin);
+        self.diagnostics
+            .render(&shell.diagnostics, shell.can_export_diagnostics());
         self.first_run.render(&shell.first_run);
         self.import.render(&shell.first_run);
+        self.render_grace(shell.is_reconnecting());
 
         let quit_label = shell.status.quit_label();
         if *self.quit_label.borrow() != quit_label {
@@ -303,6 +353,26 @@ impl Window {
             self.quit_section
                 .append(Some(&quit_label), Some("app.quit"));
             *self.quit_label.borrow_mut() = quit_label;
+        }
+    }
+
+    /// Shows the reconnecting note over every page and dims each page's content while the
+    /// stream comes back. Focus inside the dimmed content is lost, so it goes back to the
+    /// widget `render` saved once the status returns, when that widget can still take it.
+    fn render_grace(&self, grace: bool) {
+        if self.in_grace.replace(grace) == grace {
+            return;
+        }
+        for page in &self.graces {
+            page.banner.set_revealed(grace);
+            page.content.set_sensitive(!grace);
+        }
+        if !grace
+            && let Some(widget) = self.grace_focus.take().and_then(|widget| widget.upgrade())
+            && widget.is_mapped()
+            && widget.is_sensitive()
+        {
+            widget.grab_focus();
         }
     }
 
@@ -324,6 +394,7 @@ impl Window {
                     wanted.push(self.admin.detail.clone());
                 }
             }
+            Page::Diagnostics => wanted.push(self.diagnostics.page.clone()),
             Page::Starting | Page::Unreachable | Page::FirstRun | Page::Main => {}
         }
         let stack = self.navigation.navigation_stack();
@@ -346,7 +417,8 @@ impl Window {
 }
 
 /// The primary menu (DESIGN.md, Linux): Import Bundle…, Diagnostics, Admin, Preferences,
-/// Keyboard Shortcuts, About GrouPN, Quit. The later items exist with their actions disabled.
+/// Keyboard Shortcuts, About GrouPN, Quit. Preferences and Keyboard Shortcuts exist with their
+/// actions disabled until their milestones.
 fn primary_menu(quit_section: &gio::Menu) -> gio::Menu {
     let menu = gio::Menu::new();
     let import = gio::Menu::new();

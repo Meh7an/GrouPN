@@ -12,7 +12,7 @@ use std::{
 
 use contract::{
     BundleSummary, RuleImport,
-    v1::{self, agent_client::AgentClient},
+    v1::{self, DiagnosticsReport, agent_client::AgentClient},
 };
 use shared::{
     AddressLease, AdminAction, AgentStatus, DomainMatch, Exit, HostNumber, LocalService, Profile,
@@ -22,7 +22,10 @@ use shared::{
         PeerList, ServiceList, SignedAdminAction, SshSignature,
     },
 };
-use tokio::{sync::Notify, time};
+use tokio::{
+    sync::Notify,
+    time::{self, Instant},
+};
 use tonic::{Code, Response, Status, transport::Channel};
 
 use crate::{
@@ -76,8 +79,34 @@ pub fn resolve_socket(arguments: &[String], variable: Option<&str>, temp_dir: &P
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatusEvent {
     Status(Box<AgentStatus>),
-    /// The stream ended or could not start; the agent is asked again later.
+    /// The stream ended or could not start: the last status stays while the agent is asked
+    /// again within [`GRACE`], as a restarting agent comes back within it.
+    Lost,
+    /// No status for [`GRACE`]; the agent is asked again every [`RETRY_INTERVAL`].
     Unreachable,
+}
+
+/// How long the last status stays on screen after the stream is lost.
+pub const GRACE: Duration = Duration::from_secs(5);
+/// When the agent is asked again during the grace, counted from the loss: after 0.5, 1 and
+/// 2 s, then once more as the grace ends.
+const GRACE_RETRIES: [Duration; 3] = [
+    Duration::from_millis(500),
+    Duration::from_millis(1500),
+    Duration::from_millis(3500),
+];
+
+/// How long to wait before asking again: the next grace retry counted from the loss, then
+/// [`RETRY_INTERVAL`] once the grace is over. `asked` counts the tries since the loss.
+pub fn retry_wait(since_loss: Duration, asked: usize) -> Duration {
+    if since_loss >= GRACE {
+        return RETRY_INTERVAL;
+    }
+    GRACE_RETRIES
+        .get(asked)
+        .copied()
+        .unwrap_or(GRACE)
+        .saturating_sub(since_loss)
 }
 
 /// The calls the app makes to the agent at one socket.
@@ -457,6 +486,25 @@ impl Gateway {
         }))
     }
 
+    /// Asks the agent for a redacted diagnostics report; `client` names the app and its
+    /// version in the report's header.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn export_diagnostics(
+        &self,
+        client: String,
+    ) -> Result<DiagnosticsReport, CallFailure> {
+        let request = v1::ExportDiagnosticsRequest { client };
+        let response = self
+            .unary(|mut agent| async move { agent.export_diagnostics(request).await })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::export_diagnostics_response::Result::Report(report) => Ok(report),
+            v1::export_diagnostics_response::Result::Error(error) => Err(error),
+        }))
+    }
+
     /// Reads every peer with its presence, for admin's lists.
     ///
     /// # Errors
@@ -641,22 +689,34 @@ impl Gateway {
     }
 }
 
-/// Follows the agent's status for as long as the future runs. While the agent is away it
-/// reports [`StatusEvent::Unreachable`] and asks again after `interval`, or at once when `retry`
-/// is notified (Try Again).
-pub async fn follow_status(
-    gateway: &Gateway,
-    retry: &Notify,
-    interval: Duration,
-    mut sink: impl FnMut(StatusEvent),
-) {
+/// Follows the agent's status for as long as the future runs. When the stream ends it reports
+/// [`StatusEvent::Lost`] and asks again on [`retry_wait`]'s schedule; a try that fails once
+/// [`GRACE`] has passed reports [`StatusEvent::Unreachable`]. `retry` (Try Again) asks at once.
+pub async fn follow_status(gateway: &Gateway, retry: &Notify, mut sink: impl FnMut(StatusEvent)) {
+    let mut lost: Option<(Instant, usize)> = None;
     loop {
+        let mut answered = false;
         gateway
-            .watch_status(|status| sink(StatusEvent::Status(Box::new(status))))
+            .watch_status(|status| {
+                answered = true;
+                sink(StatusEvent::Status(Box::new(status)));
+            })
             .await;
-        sink(StatusEvent::Unreachable);
+        if answered {
+            lost = None;
+        }
+        let (since, asked) = lost.get_or_insert_with(|| {
+            sink(StatusEvent::Lost);
+            (Instant::now(), 0)
+        });
+        let since_loss = since.elapsed();
+        if since_loss >= GRACE {
+            sink(StatusEvent::Unreachable);
+        }
+        let wait = retry_wait(since_loss, *asked);
+        *asked += 1;
         tokio::select! {
-            () = time::sleep(interval) => {}
+            () = time::sleep(wait) => {}
             () = retry.notified() => {}
         }
     }
@@ -753,6 +813,22 @@ mod tests {
         assert_eq!(
             failure_of(&Status::unimplemented("M5.2")),
             CallFailure::Fault
+        );
+    }
+
+    #[test]
+    fn test_retry_wait_asks_at_half_one_and_a_half_three_and_a_half_then_five_seconds() {
+        let ms = Duration::from_millis;
+
+        assert_eq!(retry_wait(ms(0), 0), ms(500));
+        assert_eq!(retry_wait(ms(520), 1), ms(980));
+        assert_eq!(retry_wait(ms(1510), 2), ms(1990));
+        assert_eq!(retry_wait(ms(3600), 3), ms(1400));
+        assert_eq!(retry_wait(ms(5000), 4), RETRY_INTERVAL);
+        assert_eq!(
+            retry_wait(ms(4000), 2),
+            ms(0),
+            "a slow try asks again at once"
         );
     }
 
