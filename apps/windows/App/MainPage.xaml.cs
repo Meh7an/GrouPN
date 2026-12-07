@@ -29,6 +29,8 @@ public sealed partial class MainPage : Page
     public static Visibility Is(ShellPage page, int index) =>
         (int)page == index ? Visibility.Visible : Visibility.Collapsed;
 
+    public static bool Not(bool value) => !value;
+
     public static Visibility IsBundlePage(ShellPage page) =>
         page is ShellPage.FirstRun or ShellPage.Import ? Visibility.Visible : Visibility.Collapsed;
 

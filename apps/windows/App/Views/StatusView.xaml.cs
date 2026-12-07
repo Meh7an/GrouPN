@@ -20,9 +20,23 @@ public sealed partial class StatusView : UserControl
         typeof(StatusView),
         new PropertyMetadata(null));
 
+    public static readonly DependencyProperty ShowDiagnosticsProperty =
+        DependencyProperty.Register(
+            nameof(ShowDiagnostics),
+            typeof(ICommand),
+            typeof(StatusView),
+            new PropertyMetadata(null));
+
     public StatusView()
     {
         InitializeComponent();
+    }
+
+    /// <summary>The banners' Open diagnostics, which opens the Diagnostics page.</summary>
+    public ICommand? ShowDiagnostics
+    {
+        get => (ICommand?)GetValue(ShowDiagnosticsProperty);
+        set => SetValue(ShowDiagnosticsProperty, value);
     }
 
     public StatusViewModel? ViewModel

@@ -292,4 +292,126 @@ public sealed class StatusViewModelTests
         Assert.IsFalse(model.IsAddressCopied);
         Assert.AreEqual("Copy address", model.CopyButtonLabel);
     }
+
+    [TestMethod]
+    public void Reconnecting_to_the_service_keeps_the_last_status_with_controls_off()
+    {
+        var model = Model(Statuses.Connected());
+
+        model.SetServiceReconnecting();
+
+        Assert.IsTrue(model.IsServiceReconnecting);
+        Assert.AreEqual(HeroState.Connected, model.HeroState);
+        Assert.AreEqual("Connected", model.Title);
+        Assert.IsFalse(model.HeroCommand.CanExecute(null));
+        Assert.IsFalse(model.CanSwitch);
+        Assert.IsFalse(model.CanChangeAddress);
+        Assert.AreEqual(TrayMark.Connected, model.TrayMark);
+        Assert.AreEqual("GrouPN · Connected in Full", model.TrayLine);
+        Assert.AreEqual(
+            "GrouPN: connected in Full since 09:14. 3 always rules, 2 never rules.",
+            model.Tooltip);
+        Assert.AreEqual("Quit GrouPN (VPN stays on)", model.QuitLabel);
+
+        model.Apply(Statuses.Connected());
+        Assert.IsFalse(model.IsServiceReconnecting);
+        Assert.IsTrue(model.HeroCommand.CanExecute(null));
+        Assert.IsTrue(model.CanSwitch);
+
+        model.SetServiceReconnecting();
+        model.SetUnreachable();
+        Assert.IsFalse(model.IsServiceReconnecting);
+        Assert.AreEqual(TrayMark.Off, model.TrayMark);
+        Assert.AreEqual("GrouPN · Can't reach the service", model.TrayLine);
+    }
+
+    [TestMethod]
+    public void A_crash_loop_shows_the_banner_and_the_tooltip_sentence()
+    {
+        var model = Model(Statuses.CrashLoop());
+
+        Assert.IsTrue(model.IsCrashLoopBannerVisible);
+        Assert.AreEqual(HeroState.Connected, model.HeroState);
+        // Both sentences and the rules don't fit in 127 characters, so the rules go.
+        Assert.AreEqual(
+            "GrouPN: connected in Full since 09:14. "
+                + "Part of GrouPN keeps stopping. It tries again every minute.",
+            model.Tooltip);
+
+        var fewRules = Statuses.Connected(always: 0, never: 1);
+        model.Apply(Statuses.With(fewRules, Statuses.CrashLoop().Health));
+        Assert.AreEqual(
+            "GrouPN: connected in Full since 09:14. "
+                + "Part of GrouPN keeps stopping. It tries again every minute. 1 never rule.",
+            model.Tooltip);
+
+        model.Apply(Statuses.With(Statuses.Connected(), Statuses.Health()));
+        Assert.IsFalse(model.IsCrashLoopBannerVisible);
+        Assert.AreEqual(
+            "GrouPN: connected in Full since 09:14. 3 always rules, 2 never rules.",
+            model.Tooltip);
+    }
+
+    [TestMethod]
+    public void A_crash_loop_banner_hides_while_the_service_is_away()
+    {
+        var model = Model(Statuses.CrashLoop());
+
+        model.SetServiceReconnecting();
+        Assert.IsTrue(model.IsCrashLoopBannerVisible);
+
+        model.SetUnreachable();
+        Assert.IsFalse(model.IsCrashLoopBannerVisible);
+        Assert.AreEqual("GrouPN: can't reach the GrouPN service.", model.Tooltip);
+    }
+
+    [TestMethod]
+    public void A_reconnect_for_the_stream_says_since_when_the_server_has_not_replied()
+    {
+        var model = Model(Statuses.StaleStream(sendOnlyFor: 40, ReconnectCause.Stream));
+
+        Assert.AreEqual(HeroState.Reconnecting, model.HeroState);
+        Assert.AreEqual("Reconnecting…", model.Title);
+        // FixedTime is 09:30:00; the stream went send-only 40 s earlier.
+        Assert.AreEqual("No reply from the server since 09:29", model.Subtitle);
+        Assert.IsFalse(model.IsCrashLoopBannerVisible);
+        Assert.IsFalse(model.IsDownBannerVisible);
+    }
+
+    [TestMethod]
+    public void A_stream_reconnect_without_send_only_uses_the_reconnect_time()
+    {
+        var model = Model(Statuses.With(
+            Statuses.StaleStream(sendOnlyFor: 0, ReconnectCause.Stream),
+            Statuses.Health()));
+
+        Assert.AreEqual("No reply from the server since 09:14", model.Subtitle);
+    }
+
+    [TestMethod]
+    public void A_send_only_stream_counts_as_stale_after_fifteen_seconds()
+    {
+        var fresh = Model(Statuses.StaleStream(sendOnlyFor: 10, ReconnectCause.Network));
+        Assert.AreEqual("Full profile · dropped at 09:14", fresh.Subtitle);
+
+        var stale = Model(Statuses.StaleStream(sendOnlyFor: 16, ReconnectCause.Network));
+        Assert.AreEqual("No reply from the server since 09:29", stale.Subtitle);
+
+        // An agent before revision 8 names no cause.
+        var older = Model(Statuses.StaleStream(sendOnlyFor: 16, cause: null));
+        Assert.AreEqual("No reply from the server since 09:29", older.Subtitle);
+    }
+
+    [TestMethod]
+    public void A_send_only_stream_while_connected_keeps_the_hero_connected()
+    {
+        var status = Statuses.With(
+            Statuses.Connected(),
+            Statuses.StaleStream(sendOnlyFor: 40, ReconnectCause.Stream).Health);
+
+        var model = Model(status);
+
+        Assert.AreEqual(HeroState.Connected, model.HeroState);
+        Assert.AreEqual("Full profile · since 09:14", model.Subtitle);
+    }
 }

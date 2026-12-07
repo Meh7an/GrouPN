@@ -17,6 +17,9 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary>The longest tooltip Windows shows.</summary>
     public const int MaxTooltipLength = 127;
 
+    /// <summary>How long a send-only stream goes unanswered before Status says so.</summary>
+    public static readonly TimeSpan StaleStreamTime = TimeSpan.FromSeconds(15);
+
     private static readonly TimeSpan CopiedNoticeTime = TimeSpan.FromSeconds(2);
 
     private readonly IAgentGateway _gateway;
@@ -26,6 +29,7 @@ public sealed partial class StatusViewModel : ObservableObject
     private readonly Delay _delay;
     private AgentStatus? _status;
     private bool _reachable;
+    private bool _reconnecting;
     private bool _switching;
     private int _copies;
 
@@ -148,6 +152,17 @@ public sealed partial class StatusViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsDownBannerVisible { get; private set; }
 
+    /// <summary>Whether a part the agent supervises keeps stopping: Status's warning.</summary>
+    [ObservableProperty]
+    public partial bool IsCrashLoopBannerVisible { get; private set; }
+
+    /// <summary>
+    /// The stream to the agent ended and the app is asking again: the last status stays on
+    /// screen with its controls off, under "Reconnecting to the GrouPN service…".
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsServiceReconnecting { get; private set; }
+
     /// <summary>Why the last action or switch was refused; null when it was not.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActionError))]
@@ -160,6 +175,7 @@ public sealed partial class StatusViewModel : ObservableObject
     public partial bool HasProfile { get; private set; }
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(HeroCommand))]
     public partial bool IsReachable { get; private set; }
 
     [ObservableProperty]
@@ -187,6 +203,18 @@ public sealed partial class StatusViewModel : ObservableObject
     {
         _status = status;
         _reachable = true;
+        _reconnecting = false;
+        Refresh();
+    }
+
+    /// <summary>
+    /// Notes that the status stream ended and the app is asking again. The last status stays
+    /// on screen and in the tray; only the controls go off.
+    /// </summary>
+    public void SetServiceReconnecting()
+    {
+        _reachable = false;
+        _reconnecting = true;
         Refresh();
     }
 
@@ -194,10 +222,13 @@ public sealed partial class StatusViewModel : ObservableObject
     public void SetUnreachable()
     {
         _reachable = false;
+        _reconnecting = false;
         Refresh();
     }
 
-    [RelayCommand]
+    private bool CanHero() => IsReachable;
+
+    [RelayCommand(CanExecute = nameof(CanHero))]
     private async Task HeroAsync()
     {
         ActionError = null;
@@ -325,9 +356,14 @@ public sealed partial class StatusViewModel : ObservableObject
         var selection = ActiveSelection(connection) ?? status.Selection;
         var profile = selection?.Profile;
         var hero = Hero(connection.StateCase, rules);
+        // While the app asks the agent again, the tray keeps showing the last status.
+        var away = !_reachable && !_reconnecting;
+        var crashLoop = status.Health?.Processes.Any(
+            part => part.Health?.StateCase == ProcessHealth.StateOneofCase.CrashLoop) == true;
 
         HasProfile = status.Selection is not null;
         IsReachable = _reachable;
+        IsServiceReconnecting = _reconnecting;
         HeroState = hero;
         HeroAction = hero switch
         {
@@ -342,7 +378,9 @@ public sealed partial class StatusViewModel : ObservableObject
             _ => Strings.ActionDisconnect,
         };
         Title = HeroTitle(hero, rules);
-        Subtitle = HeroSubtitle(hero, connection, profile);
+        Subtitle = StaleSince(connection, status.Health) is { } since
+            ? Names.Format(Strings.SubtitleNoReply, When(since))
+            : HeroSubtitle(hero, connection, profile);
 
         Exit = selection?.Exit ?? Exit.Reality;
         ExitName = Names.For(Exit);
@@ -377,12 +415,15 @@ public sealed partial class StatusViewModel : ObservableObject
         IsRulesRowVisible = off || hero == HeroState.Connected;
         IsInfoCardVisible = IsAddressRowVisible || IsExitRowVisible || IsRulesRowVisible;
         IsDownBannerVisible = hero == HeroState.Down;
+        IsCrashLoopBannerVisible = !away && HasProfile && crashLoop;
 
-        TrayMark = !_reachable || !HasProfile ? TrayMark.Off : Mark(hero);
-        TrayLine = Names.Format(Strings.TrayLine, ProductInfo.Name, TrayState(hero, profile));
-        Tooltip = TooltipText(hero, connection, profile, rules);
-        QuitLabel = ProductInfo.Fill(
-            _reachable && !off ? Strings.QuitVpnStaysOn : Strings.Quit);
+        TrayMark = away || !HasProfile ? TrayMark.Off : Mark(hero);
+        TrayLine = Names.Format(
+            Strings.TrayLine,
+            ProductInfo.Name,
+            TrayState(hero, profile, away));
+        Tooltip = TooltipText(hero, connection, profile, rules, away, crashLoop);
+        QuitLabel = ProductInfo.Fill(!away && !off ? Strings.QuitVpnStaysOn : Strings.Quit);
         CopyAddressMenuLabel = Address is null
             ? Strings.MenuCopyAddressNone
             : Names.Format(Strings.MenuCopyAddress, Address);
@@ -454,6 +495,31 @@ public sealed partial class StatusViewModel : ObservableObject
                 When(connection.Reconnecting.Since)),
             _ => Names.Format(Strings.SubtitleDown, name, When(connection.Down.Since)),
         };
+    }
+
+    /// <summary>
+    /// When the server last answered, while the agent reconnects because of a stale stream: a
+    /// reconnect that names the stream, or a send-only stream older than
+    /// <see cref="StaleStreamTime"/>. Null otherwise.
+    /// </summary>
+    private Timestamp? StaleSince(ConnectionState connection, HealthCheck? health)
+    {
+        if (connection.StateCase != State.Reconnecting)
+        {
+            return null;
+        }
+        var reconnecting = connection.Reconnecting;
+        var stream = health?.Tunnel?.Stream;
+        var sendOnly = stream?.StateCase == StreamHealth.StateOneofCase.SendOnly
+            ? stream.SendOnly.Since
+            : null;
+        var stale = sendOnly is not null
+            && _time.GetUtcNow() - sendOnly.ToDateTimeOffset() > StaleStreamTime;
+        if (reconnecting.Cause == ReconnectCause.Stream || stale)
+        {
+            return sendOnly ?? reconnecting.Since;
+        }
+        return null;
     }
 
     /// <summary>A clock time for today, otherwise the day, in this device's time zone.</summary>
@@ -541,9 +607,9 @@ public sealed partial class StatusViewModel : ObservableObject
         };
     }
 
-    private string TrayState(HeroState hero, Profile? profile)
+    private string TrayState(HeroState hero, Profile? profile, bool away)
     {
-        if (!_reachable)
+        if (away)
         {
             return Strings.TrayUnreachable;
         }
@@ -566,10 +632,12 @@ public sealed partial class StatusViewModel : ObservableObject
         HeroState hero,
         ConnectionState connection,
         Profile? profile,
-        RuleCounts rules)
+        RuleCounts rules,
+        bool away,
+        bool crashLoop)
     {
         var product = ProductInfo.Name;
-        if (!_reachable)
+        if (away)
         {
             return Clip(Names.Format(Strings.TooltipUnreachable, product));
         }
@@ -600,7 +668,14 @@ public sealed partial class StatusViewModel : ObservableObject
                 Names.Format(Strings.TooltipOff, product),
                 AlwaysOnly(rules, Strings.TooltipOffRulesOne, Strings.TooltipOffRulesMany)),
         };
-        return Clip(rulesText is null ? state : $"{state} {rulesText}");
+        if (!crashLoop)
+        {
+            return Clip(rulesText is null ? state : $"{state} {rulesText}");
+        }
+        // A part that keeps stopping matters more than the rules: they go when both don't fit.
+        var warned = $"{state} {ProductText.CrashLoop}";
+        var full = rulesText is null ? warned : $"{warned} {rulesText}";
+        return Clip(full.Length <= MaxTooltipLength ? full : warned);
     }
 
     /// <summary>The always rules' sentence while off or down; null without always rules.</summary>

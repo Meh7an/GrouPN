@@ -4,6 +4,7 @@ using GrouPN.Tray;
 using GrouPN.ViewModels;
 using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Agent;
+using GrouPN.ViewModels.Diagnostics;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Rules;
 using GrouPN.ViewModels.Status;
@@ -72,6 +73,11 @@ public partial class App : Application
             _gateway,
             new FilePicker(() => _main!.AppWindow.Id, FilePicker.RulesExtension),
             saver);
+        var diagnostics = new DiagnosticsViewModel(
+            _gateway,
+            saver,
+            TimeProvider.System,
+            CultureInfo.CurrentCulture);
         var shell = new ShellViewModel(
             _gateway,
             status,
@@ -79,6 +85,7 @@ public partial class App : Application
             lan,
             rules,
             admin,
+            diagnostics,
             delay);
 
         var quit = new RelayCommand(Quit);

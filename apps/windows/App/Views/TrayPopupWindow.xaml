@@ -29,6 +29,12 @@
             KeyDown="OnKeyDown"
             Spacing="12">
             <local:StatusHero IsCompact="True" ViewModel="{x:Bind ViewModel}" />
+            <TextBlock
+                HorizontalAlignment="Center"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind vm:ProductText.ServiceReconnecting}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind ViewModel.IsServiceReconnecting, Mode=OneWay}" />
             <InfoBar
                 IsClosable="False"
                 IsOpen="{x:Bind ViewModel.HasActionError, Mode=OneWay}"

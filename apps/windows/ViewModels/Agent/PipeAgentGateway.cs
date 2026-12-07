@@ -245,6 +245,16 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
             options => _client.GetServerSettingsAsync(new GetServerSettingsRequest(), options),
             cancellationToken);
 
+    public Task<ExportDiagnosticsResponse> ExportDiagnosticsAsync(
+        string client,
+        CancellationToken cancellationToken)
+    {
+        var request = new ExportDiagnosticsRequest { Client = client };
+        return Invoke(
+            options => _client.ExportDiagnosticsAsync(request, options),
+            cancellationToken);
+    }
+
     private static async ValueTask<Stream> OpenPipeAsync(
         string pipeName,
         CancellationToken cancellationToken)

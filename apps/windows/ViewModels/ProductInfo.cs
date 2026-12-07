@@ -10,6 +10,9 @@ public static class ProductInfo
 {
     public const string Name = "GrouPN";
 
+    /// <summary>The app's version, the agent's crates' own until releases stamp one.</summary>
+    public const string Version = "0.1.0";
+
     /// <summary>Fills a product string, such as <see cref="Strings.Open"/>.</summary>
     public static string Fill(string format) =>
         string.Format(CultureInfo.CurrentCulture, format, Name);
@@ -35,4 +38,8 @@ public static class ProductText
     public static string KeysNotice => ProductInfo.Fill(Strings.KeysNotice);
 
     public static string BundleFileType => ProductInfo.Fill(Strings.BundleFileType);
+
+    public static string ServiceReconnecting => ProductInfo.Fill(Strings.ServiceReconnecting);
+
+    public static string CrashLoop => ProductInfo.Fill(Strings.CrashLoop);
 }

@@ -134,6 +134,14 @@ public interface IAgentGateway
     /// minutes of this device's own Unlock.
     /// </summary>
     Task<GetServerSettingsResponse> GetServerSettingsAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Asks for a redacted diagnostics report; <paramref name="client"/> names this app and its
+    /// version in the report's header.
+    /// </summary>
+    Task<ExportDiagnosticsResponse> ExportDiagnosticsAsync(
+        string client,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>A call that failed below the contract.</summary>

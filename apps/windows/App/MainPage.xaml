@@ -27,6 +27,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -60,9 +61,9 @@
                         <MenuFlyoutItem
                             Command="{x:Bind Shell.ShowImportCommand}"
                             Text="{x:Bind vm:Strings.MoreImportBundle}" />
-                        <!-- Diagnostics (M6.1) and Settings are later milestones. -->
+                        <!-- Settings is a later milestone. -->
                         <MenuFlyoutItem
-                            IsEnabled="False"
+                            Command="{x:Bind Shell.ShowDiagnosticsCommand}"
                             Text="{x:Bind vm:Strings.MoreDiagnostics}" />
                         <MenuFlyoutItem
                             Command="{x:Bind Shell.ShowAdminCommand}"
@@ -77,46 +78,69 @@
             </Button>
         </Grid>
 
-        <Grid Grid.Row="1">
-            <StackPanel
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Spacing="12"
-                Visibility="{x:Bind local:MainPage.Is(Shell.Page, 0), Mode=OneWay}">
-                <ProgressRing IsActive="True" />
-                <TextBlock
-                    Style="{StaticResource BodyTextBlockStyle}"
-                    Text="{x:Bind vm:ProductText.Starting}" />
-            </StackPanel>
-            <views:UnreachableView
-                ViewModel="{x:Bind Shell}"
-                Visibility="{x:Bind local:MainPage.Is(Shell.Page, 1), Mode=OneWay}" />
-            <views:FirstRunView
-                Heading="{x:Bind Shell.Heading, Mode=OneWay}"
-                ViewModel="{x:Bind Shell.FirstRun}"
-                Visibility="{x:Bind local:MainPage.IsBundlePage(Shell.Page), Mode=OneWay}" />
-            <views:StatusView
-                ShowRules="{x:Bind Shell.ShowRulesCommand}"
-                ViewModel="{x:Bind Shell.Status}"
-                Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 0), Mode=OneWay}" />
-            <views:PeersView
-                Shell="{x:Bind Shell}"
-                Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 1), Mode=OneWay}" />
-            <views:ServicesView
-                Shell="{x:Bind Shell}"
-                Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 2), Mode=OneWay}" />
-            <views:RulesView
-                Rules="{x:Bind Shell.Rules}"
-                Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 3), Mode=OneWay}" />
-            <views:PeerDetailView
-                Shell="{x:Bind Shell}"
-                Visibility="{x:Bind local:MainPage.Is(Shell.Page, 5), Mode=OneWay}" />
-            <views:LocalServicesView
-                Local="{x:Bind Shell.Local}"
-                Visibility="{x:Bind local:MainPage.Is(Shell.Page, 6), Mode=OneWay}" />
-            <views:AdminView
-                Admin="{x:Bind Shell.Admin}"
-                Visibility="{x:Bind local:MainPage.Is(Shell.Page, 7), Mode=OneWay}" />
-        </Grid>
+        <!--
+          The stream to the service ended and the app is asking again: the last status stays on
+          screen with its controls off. The bar announces itself once as it opens.
+        -->
+        <InfoBar
+            Grid.Row="1"
+            Margin="16,8,16,0"
+            IsClosable="False"
+            IsOpen="{x:Bind Shell.Status.IsServiceReconnecting, Mode=OneWay}"
+            Message="{x:Bind vm:ProductText.ServiceReconnecting}"
+            Severity="Informational" />
+
+        <ContentControl
+            Grid.Row="2"
+            HorizontalContentAlignment="Stretch"
+            VerticalContentAlignment="Stretch"
+            IsEnabled="{x:Bind local:MainPage.Not(Shell.Status.IsServiceReconnecting), Mode=OneWay}"
+            IsTabStop="False">
+            <Grid>
+                <StackPanel
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Spacing="12"
+                    Visibility="{x:Bind local:MainPage.Is(Shell.Page, 0), Mode=OneWay}">
+                    <ProgressRing IsActive="True" />
+                    <TextBlock
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind vm:ProductText.Starting}" />
+                </StackPanel>
+                <views:UnreachableView
+                    ViewModel="{x:Bind Shell}"
+                    Visibility="{x:Bind local:MainPage.Is(Shell.Page, 1), Mode=OneWay}" />
+                <views:FirstRunView
+                    Heading="{x:Bind Shell.Heading, Mode=OneWay}"
+                    ViewModel="{x:Bind Shell.FirstRun}"
+                    Visibility="{x:Bind local:MainPage.IsBundlePage(Shell.Page), Mode=OneWay}" />
+                <views:StatusView
+                    ShowDiagnostics="{x:Bind Shell.ShowDiagnosticsCommand}"
+                    ShowRules="{x:Bind Shell.ShowRulesCommand}"
+                    ViewModel="{x:Bind Shell.Status}"
+                    Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 0), Mode=OneWay}" />
+                <views:PeersView
+                    Shell="{x:Bind Shell}"
+                    Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 1), Mode=OneWay}" />
+                <views:ServicesView
+                    Shell="{x:Bind Shell}"
+                    Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 2), Mode=OneWay}" />
+                <views:RulesView
+                    Rules="{x:Bind Shell.Rules}"
+                    Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 3), Mode=OneWay}" />
+                <views:PeerDetailView
+                    Shell="{x:Bind Shell}"
+                    Visibility="{x:Bind local:MainPage.Is(Shell.Page, 5), Mode=OneWay}" />
+                <views:LocalServicesView
+                    Local="{x:Bind Shell.Local}"
+                    Visibility="{x:Bind local:MainPage.Is(Shell.Page, 6), Mode=OneWay}" />
+                <views:AdminView
+                    Admin="{x:Bind Shell.Admin}"
+                    Visibility="{x:Bind local:MainPage.Is(Shell.Page, 7), Mode=OneWay}" />
+                <views:DiagnosticsView
+                    Diagnostics="{x:Bind Shell.Diagnostics}"
+                    Visibility="{x:Bind local:MainPage.Is(Shell.Page, 8), Mode=OneWay}" />
+            </Grid>
+        </ContentControl>
     </Grid>
 </Page>

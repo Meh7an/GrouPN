@@ -550,4 +550,71 @@
   <data name="RulesImportedOne" xml:space="preserve"><value>Added 1 rule.</value></data>
   <data name="RulesImportedMany" xml:space="preserve"><value>Added {0} rules.</value></data>
   <data name="RulesExported" xml:space="preserve"><value>Rules exported.</value></data>
+
+  <!-- Resilience (M6.1b): the service coming back, a part that keeps stopping, a stale stream -->
+  <data name="ServiceReconnecting" xml:space="preserve"><value>Reconnecting to the {0} service…</value><comment>product</comment></data>
+  <data name="CrashLoop" xml:space="preserve"><value>Part of {0} keeps stopping. It tries again every minute.</value><comment>product</comment></data>
+  <data name="SubtitleNoReply" xml:space="preserve"><value>No reply from the server since {0}</value><comment>{0}: time or date</comment></data>
+
+  <!-- Diagnostics (design/screens/ScreenSystem.dc.html); technical terms are allowed here -->
+  <data name="DiagConnection" xml:space="preserve"><value>Connection</value></data>
+  <data name="DiagOff" xml:space="preserve"><value>Off</value></data>
+  <data name="DiagConnecting" xml:space="preserve"><value>Connecting</value></data>
+  <data name="DiagConnected" xml:space="preserve"><value>Connected since {0}</value><comment>{0}: time or date</comment></data>
+  <data name="DiagReconnecting" xml:space="preserve"><value>Reconnecting since {0}</value><comment>{0}: time or date</comment></data>
+  <data name="DiagReconnectingCause" xml:space="preserve"><value>Reconnecting since {0}, {1}</value><comment>{0}: time or date; {1}: the cause</comment></data>
+  <data name="DiagDownSince" xml:space="preserve"><value>Down since {0}</value><comment>{0}: time or date</comment></data>
+  <data name="CauseExit" xml:space="preserve"><value>replacing the exit connection</value></data>
+  <data name="CauseStream" xml:space="preserve"><value>replacing the stream (no reply)</value></data>
+  <data name="CauseTunnel" xml:space="preserve"><value>bringing the tunnel back</value></data>
+  <data name="CauseNetwork" xml:space="preserve"><value>after a network change or wake</value></data>
+  <data name="DiagSelection" xml:space="preserve"><value>Profile and exit route</value></data>
+  <data name="DiagInterface" xml:space="preserve"><value>WireGuard interface</value></data>
+  <data name="DiagUp" xml:space="preserve"><value>Up</value></data>
+  <data name="DiagUpMtu" xml:space="preserve"><value>Up, MTU {0}</value></data>
+  <data name="DiagDown" xml:space="preserve"><value>Down</value></data>
+  <data name="DiagHandshake" xml:space="preserve"><value>Latest handshake</value></data>
+  <data name="DiagNoneYet" xml:space="preserve"><value>None yet</value></data>
+  <data name="DiagStream" xml:space="preserve"><value>Stream</value></data>
+  <data name="StreamFlowing" xml:space="preserve"><value>Sending and receiving</value></data>
+  <data name="StreamSendOnly" xml:space="preserve"><value>Send-only since {0}</value><comment>{0}: time or date</comment></data>
+  <data name="StreamIdle" xml:space="preserve"><value>Idle</value></data>
+  <data name="StreamClosed" xml:space="preserve"><value>Closed</value></data>
+  <data name="DiagFramePort" xml:space="preserve"><value>wgframe port</value></data>
+  <data name="PortListening" xml:space="preserve"><value>{0} listening</value><comment>{0}: the address and port</comment></data>
+  <data name="PortNotListening" xml:space="preserve"><value>{0} not listening</value><comment>{0}: the address and port</comment></data>
+  <data name="PortHeldBy" xml:space="preserve"><value>{0} held by {1}</value><comment>{0}: the address and port; {1}: the program</comment></data>
+  <data name="PortHeld" xml:space="preserve"><value>{0} held by another program</value><comment>{0}: the address and port</comment></data>
+  <data name="DiagExit" xml:space="preserve"><value>Exit route</value></data>
+  <data name="ExitLastSuccess" xml:space="preserve"><value>last success {0}</value><comment>{0}: how long ago</comment></data>
+  <data name="ExitNoSuccess" xml:space="preserve"><value>no success yet</value></data>
+  <data name="ExitFailuresOne" xml:space="preserve"><value>1 failure in a row</value></data>
+  <data name="ExitFailuresMany" xml:space="preserve"><value>{0} failures in a row</value></data>
+  <data name="ExitLastFailure" xml:space="preserve"><value>last failure: {0}</value></data>
+  <data name="FailureRefused" xml:space="preserve"><value>refused</value></data>
+  <data name="FailureTimeout" xml:space="preserve"><value>timed out</value></data>
+  <data name="FailureTls" xml:space="preserve"><value>TLS handshake failed</value></data>
+  <data name="FailureAuth" xml:space="preserve"><value>VLESS user refused</value></data>
+  <data name="FailureOther" xml:space="preserve"><value>other error</value></data>
+  <data name="DiagRouterTun" xml:space="preserve"><value>Router TUN</value></data>
+  <data name="PartRunningOne" xml:space="preserve"><value>Running, 1 restart in 24 h</value></data>
+  <data name="PartRunningMany" xml:space="preserve"><value>Running, {0} restarts in 24 h</value></data>
+  <data name="PartCrashLoopOne" xml:space="preserve"><value>Crash loop, 1 restart in 24 h</value></data>
+  <data name="PartCrashLoopMany" xml:space="preserve"><value>Crash loop, {0} restarts in 24 h</value></data>
+  <data name="PartStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="DiagTransfer" xml:space="preserve"><value>Transfer</value></data>
+  <data name="TransferLine" xml:space="preserve"><value>{0} received, {1} sent</value></data>
+  <data name="SizeBytes" xml:space="preserve"><value>{0} bytes</value></data>
+  <data name="SizeKb" xml:space="preserve"><value>{0} KB</value></data>
+  <data name="SizeMb" xml:space="preserve"><value>{0} MB</value></data>
+  <data name="SizeGb" xml:space="preserve"><value>{0} GB</value></data>
+  <data name="DiagChecked" xml:space="preserve"><value>Health checked</value></data>
+  <data name="DiagHealth" xml:space="preserve"><value>Health</value></data>
+  <data name="DiagNoCheck" xml:space="preserve"><value>No check yet. The service checks while the VPN or always rules run.</value></data>
+  <data name="LegacyServices" xml:space="preserve"><value>Old stealth-lan services found: {1}. They can hold the ports {0} needs. Stop them before connecting.</value><comment>product; {1}: the services' names</comment></data>
+  <data name="ExportDiagnostics" xml:space="preserve"><value>Export diagnostics…</value></data>
+  <data name="DiagnosticsNote" xml:space="preserve"><value>Keys, UUIDs, tokens and the server's address are removed from the export.</value></data>
+  <data name="DiagnosticsSaved" xml:space="preserve"><value>Diagnostics saved.</value></data>
+  <data name="ErrorDiagnosticsNotSaved" xml:space="preserve"><value>The diagnostics file couldn't be saved. Pick another place.</value></data>
+  <data name="DiagnosticsClient" xml:space="preserve"><value>{0} for Windows {1}</value><comment>product; the app's version. Sent to the service for the report's header.</comment></data>
 </root>

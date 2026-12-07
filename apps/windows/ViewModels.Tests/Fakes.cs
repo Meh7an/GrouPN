@@ -128,6 +128,23 @@ internal sealed class FakeGateway : IAgentGateway
 
     public int SettingsReads { get; private set; }
 
+    /// <summary>Answers ExportDiagnostics; by default the fake agent's sample report.</summary>
+    public Func<ExportDiagnosticsResponse> DiagnosticsReply { get; set; } =
+        () => new ExportDiagnosticsResponse
+        {
+            Report = new DiagnosticsReport
+            {
+                FileName = "GrouPN-diagnostics-20261128-0930.txt",
+                Text = "GrouPN diagnostics\nApp         GrouPN for Windows 0.1.0\n",
+            },
+        };
+
+    /// <summary>While set, ExportDiagnostics fails as with no agent on the pipe.</summary>
+    public bool DiagnosticsUnavailable { get; set; }
+
+    /// <summary>The client named in each ExportDiagnostics, in order.</summary>
+    public List<string> DiagnosticsClients { get; } = [];
+
     /// <summary>Every challenge asked for, in order.</summary>
     public List<AdminAction> Challenges { get; } = [];
 
@@ -366,6 +383,18 @@ internal sealed class FakeGateway : IAgentGateway
         SettingsReads++;
         return Task.FromResult(SettingsReply());
     }
+
+    public Task<ExportDiagnosticsResponse> ExportDiagnosticsAsync(
+        string client,
+        CancellationToken cancellationToken)
+    {
+        DiagnosticsClients.Add(client);
+        if (DiagnosticsUnavailable)
+        {
+            throw new AgentUnavailableException("no agent", null);
+        }
+        return Task.FromResult(DiagnosticsReply());
+    }
 }
 
 /// <summary>An SSH agent in memory with fixed keys and a signature of zeros.</summary>
@@ -556,6 +585,19 @@ internal sealed class FakeClipboard : IClipboard
 internal sealed class ManualDelay
 {
     private readonly List<TaskCompletionSource> _waits = [];
+    private readonly List<(TimeSpan Duration, TaskCompletionSource Wait)> _timed = [];
+
+    /// <summary>The duration of each wait not yet over, in the order they began.</summary>
+    public IReadOnlyList<TimeSpan> PendingDurations
+    {
+        get
+        {
+            lock (_waits)
+            {
+                return [.. _timed.Where(t => !t.Wait.Task.IsCompleted).Select(t => t.Duration)];
+            }
+        }
+    }
 
     public int Pending
     {
@@ -575,8 +617,21 @@ internal sealed class ManualDelay
         lock (_waits)
         {
             _waits.Add(wait);
+            _timed.Add((duration, wait));
         }
         return wait.Task;
+    }
+
+    /// <summary>Ends the waits of exactly <paramref name="duration"/> not yet over.</summary>
+    public void Release(TimeSpan duration)
+    {
+        lock (_waits)
+        {
+            foreach (var (_, wait) in _timed.Where(t => t.Duration == duration))
+            {
+                wait.TrySetResult();
+            }
+        }
     }
 
     public void ReleaseAll()
@@ -730,6 +785,83 @@ internal static class Statuses
             routes,
             always,
             never);
+    }
+
+    /// <summary>
+    /// The fake agent's healthy check at <see cref="FixedTime.Now"/>: a handshake 12 s ago, the
+    /// stream flowing, wgframe running.
+    /// </summary>
+    public static HealthCheck Health()
+    {
+        var now = FixedTime.Now;
+        Timestamp Ago(int seconds) => Timestamp.FromDateTimeOffset(now.AddSeconds(-seconds));
+        return new HealthCheck
+        {
+            CheckedAt = Timestamp.FromDateTimeOffset(now.AddSeconds(5)),
+            Tunnel = new TunnelHealth
+            {
+                Up = true,
+                Mtu = 60000,
+                LatestHandshake = Ago(12),
+                ReceivedBytes = 1_288_490_188,
+                SentBytes = 402_653_184,
+                Stream = new StreamHealth { Flowing = new StreamHealth.Types.Flowing() },
+            },
+            FramePort = new PortHealth { Listening = new PortHealth.Types.Listening() },
+            Processes =
+            {
+                new ProcessEntry
+                {
+                    Name = "wgframe",
+                    Health = new ProcessHealth
+                    {
+                        Running = new ProcessHealth.Types.Running { Restarts24H = 0 },
+                    },
+                },
+            },
+            Exit = new ExitHealth { Exit = Exit.Reality, LastSuccess = Ago(12) },
+            RouterTunUp = true,
+        };
+    }
+
+    /// <summary>The status with <paramref name="health"/> as its latest check.</summary>
+    public static AgentStatus With(AgentStatus status, HealthCheck health)
+    {
+        status.Health = health;
+        return status;
+    }
+
+    /// <summary>Connected while wgframe keeps stopping, as fake-agent's crash loop.</summary>
+    public static AgentStatus CrashLoop()
+    {
+        var health = Health();
+        health.Processes[0].Health = new ProcessHealth
+        {
+            CrashLoop = new ProcessHealth.Types.CrashLoop { Restarts24H = 7 },
+        };
+        return With(Connected(), health);
+    }
+
+    /// <summary>
+    /// Reconnecting while the stream sends with no reply since <paramref name="sendOnlyFor"/>
+    /// seconds ago, the reconnect naming <paramref name="cause"/>.
+    /// </summary>
+    public static AgentStatus StaleStream(int sendOnlyFor, ReconnectCause? cause)
+    {
+        var status = Reconnecting();
+        if (cause is { } named)
+        {
+            status.Connection.Reconnecting.Cause = named;
+        }
+        var health = Health();
+        health.Tunnel.Stream = new StreamHealth
+        {
+            SendOnly = new StreamHealth.Types.SendOnly
+            {
+                Since = Timestamp.FromDateTimeOffset(FixedTime.Now.AddSeconds(-sendOnlyFor)),
+            },
+        };
+        return With(status, health);
     }
 
     private static AgentStatus WithProfile(

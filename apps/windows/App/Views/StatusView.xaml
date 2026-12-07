@@ -18,10 +18,21 @@
                 Message="{x:Bind vm:ProductText.KeepsTrying}"
                 Severity="Error">
                 <InfoBar.ActionButton>
-                    <!-- Diagnostics arrives in M6.1. -->
                     <HyperlinkButton
-                        Content="{x:Bind vm:Strings.OpenDiagnostics}"
-                        IsEnabled="False" />
+                        Command="{x:Bind ShowDiagnostics, Mode=OneWay}"
+                        Content="{x:Bind vm:Strings.OpenDiagnostics}" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.IsCrashLoopBannerVisible, Mode=OneWay}"
+                Message="{x:Bind vm:ProductText.CrashLoop}"
+                Severity="Warning">
+                <InfoBar.ActionButton>
+                    <HyperlinkButton
+                        Command="{x:Bind ShowDiagnostics, Mode=OneWay}"
+                        Content="{x:Bind vm:Strings.OpenDiagnostics}" />
                 </InfoBar.ActionButton>
             </InfoBar>
 

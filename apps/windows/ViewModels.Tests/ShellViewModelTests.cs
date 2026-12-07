@@ -1,5 +1,6 @@
 using System.Globalization;
 using GrouPN.ViewModels.Admin;
+using GrouPN.ViewModels.Diagnostics;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Rules;
 using GrouPN.ViewModels.Status;
@@ -36,6 +37,11 @@ public sealed class ShellViewModelTests
             new FakeClipboard(),
             new FixedTime());
         var rules = new RulesViewModel(_gateway, new NoPicker(), new FakeSaver());
+        var diagnostics = new DiagnosticsViewModel(
+            _gateway,
+            new FakeSaver(),
+            new FixedTime(),
+            CultureInfo.InvariantCulture);
         var shell = new ShellViewModel(
             _gateway,
             status,
@@ -43,6 +49,7 @@ public sealed class ShellViewModelTests
             lan,
             rules,
             admin,
+            diagnostics,
             _delay.Wait);
         return (shell, shell.RunAsync(_stop.Token));
     }
@@ -126,7 +133,7 @@ public sealed class ShellViewModelTests
     }
 
     [TestMethod]
-    public async Task A_stream_the_agent_ends_counts_as_unreachable()
+    public async Task A_stream_the_agent_ends_counts_as_unreachable_once_the_grace_is_over()
     {
         var (shell, _) = Start();
         _gateway.Push(Statuses.Off());
@@ -134,8 +141,107 @@ public sealed class ShellViewModelTests
 
         _gateway.EndStream();
 
+        await Wait.Until(() => shell.Status.IsServiceReconnecting);
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+        _delay.Release(ShellViewModel.GraceTime);
         await Wait.Until(() => shell.Page == ShellPage.Unreachable);
         Assert.IsFalse(shell.Status.IsReachable);
+        Assert.IsFalse(shell.Status.IsServiceReconnecting);
+    }
+
+    [TestMethod]
+    public async Task The_grace_asks_again_at_half_a_second_one_and_two_then_shows_unreachable()
+    {
+        var half = TimeSpan.FromSeconds(0.5);
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Connected());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        _gateway.Unavailable = true;
+
+        _gateway.EndStream();
+
+        await Wait.Until(() => _delay.PendingDurations.Contains(half));
+        Assert.IsTrue(shell.Status.IsServiceReconnecting);
+        Assert.AreEqual(HeroState.Connected, shell.Status.HeroState);
+        Assert.IsFalse(shell.Status.CanSwitch);
+        CollectionAssert.AreEqual(
+            new[] { ShellViewModel.GraceTime, half },
+            _delay.PendingDurations.ToList());
+
+        _delay.Release(half);
+        await Wait.Until(() => _gateway.Watches == 2 && _delay.PendingDurations.Contains(half));
+        _delay.Release(half);
+        var second = TimeSpan.FromSeconds(1);
+        await Wait.Until(() => _gateway.Watches == 3 && _delay.PendingDurations.Contains(second));
+        _delay.Release(second);
+        await Wait.Until(() => _gateway.Watches == 4);
+
+        // The last retry failed at 2 s; the page waits for the rest of the 5 s.
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+        Assert.IsTrue(shell.Status.IsServiceReconnecting);
+        _delay.Release(ShellViewModel.GraceTime);
+        await Wait.Until(() => shell.Page == ShellPage.Unreachable);
+        await Wait.Until(() => _delay.PendingDurations.Contains(ShellViewModel.RetryInterval));
+        Assert.AreEqual(4, _gateway.Watches);
+    }
+
+    [TestMethod]
+    public async Task A_status_during_the_grace_ends_it_without_the_unreachable_page()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Connected());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+
+        _gateway.EndStream();
+        await Wait.Until(() => shell.Status.IsServiceReconnecting);
+        _gateway.Push(Statuses.Off());
+        _delay.Release(TimeSpan.FromSeconds(0.5));
+
+        await Wait.Until(() => shell.Status.HeroState == HeroState.Off);
+        Assert.IsFalse(shell.Status.IsServiceReconnecting);
+        Assert.IsTrue(shell.Status.IsReachable);
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+        await Wait.Until(() => _delay.Pending == 0);
+    }
+
+    [TestMethod]
+    public async Task A_grace_keeps_a_secondary_page_and_a_status_after_it_still_does()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Connected());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        shell.ShowDiagnosticsCommand.Execute(null);
+
+        _gateway.EndStream();
+        await Wait.Until(() => shell.Status.IsServiceReconnecting);
+        Assert.AreEqual(ShellPage.Diagnostics, shell.Page);
+        _gateway.Push(Statuses.Connected());
+        _delay.Release(TimeSpan.FromSeconds(0.5));
+
+        await Wait.Until(() => !shell.Status.IsServiceReconnecting);
+        Assert.AreEqual(ShellPage.Diagnostics, shell.Page);
+    }
+
+    [TestMethod]
+    public async Task Diagnostics_opens_from_more_follows_the_status_and_back_returns()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Off());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+
+        shell.ShowDiagnosticsCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Diagnostics, shell.Page);
+        Assert.IsTrue(shell.IsBackVisible);
+        Assert.IsFalse(shell.IsSwitcherVisible);
+        Assert.IsFalse(shell.ShowDiagnosticsCommand.CanExecute(null));
+        Assert.AreEqual("Off", shell.Diagnostics.Rows[0].Value);
+
+        _gateway.Push(Statuses.CrashLoop());
+        await Wait.Until(() => shell.Diagnostics.Rows[0].Value == "Connected since 09:14");
+        Assert.AreEqual(ShellPage.Diagnostics, shell.Page);
+
+        shell.BackCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Main, shell.Page);
     }
 
     [TestMethod]

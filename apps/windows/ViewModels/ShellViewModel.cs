@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Agent;
+using GrouPN.ViewModels.Diagnostics;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Local;
 using GrouPN.ViewModels.Rules;
@@ -38,6 +39,8 @@ public enum ShellPage
     LocalServices,
     /// <summary>More, then Admin: unlock and the admin areas, with Back.</summary>
     Admin,
+    /// <summary>More, then Diagnostics, or Open diagnostics on Status, with Back.</summary>
+    Diagnostics,
 }
 
 /// <summary>
@@ -49,9 +52,20 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>How long the app waits before asking a missing agent again.</summary>
     public static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// When the app asks again after a status stream ends, counted from its end, so an agent
+    /// restart is over before the unreachable page could show.
+    /// </summary>
+    public static readonly IReadOnlyList<TimeSpan> GraceRetries =
+        [TimeSpan.FromSeconds(0.5), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)];
+
+    /// <summary>How long the last status stays on screen before the unreachable page.</summary>
+    public static readonly TimeSpan GraceTime = TimeSpan.FromSeconds(5);
+
     private readonly IAgentGateway _gateway;
     private readonly Delay _delay;
     private CancellationTokenSource? _retry;
+    private CancellationTokenSource? _grace;
 
     public ShellViewModel(
         IAgentGateway gateway,
@@ -60,6 +74,7 @@ public sealed partial class ShellViewModel : ObservableObject
         LanViewModel lan,
         RulesViewModel rules,
         AdminViewModel admin,
+        DiagnosticsViewModel diagnostics,
         Delay delay)
     {
         _gateway = gateway;
@@ -69,6 +84,7 @@ public sealed partial class ShellViewModel : ObservableObject
         Lan = lan;
         Rules = rules;
         Admin = admin;
+        Diagnostics = diagnostics;
         Local = new LocalServicesViewModel(gateway);
         FirstRun.Imported += (_, _) =>
         {
@@ -91,11 +107,13 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public AdminViewModel Admin { get; }
 
+    public DiagnosticsViewModel Diagnostics { get; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSwitcherVisible), nameof(IsBackVisible), nameof(Heading))]
     [NotifyPropertyChangedFor(nameof(IsServicesViewShown))]
     [NotifyCanExecuteChangedFor(nameof(ShowImportCommand), nameof(ShowLocalServicesCommand))]
-    [NotifyCanExecuteChangedFor(nameof(ShowAdminCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ShowAdminCommand), nameof(ShowDiagnosticsCommand))]
     public partial ShellPage Page { get; private set; }
 
     /// <summary>The view the switcher shows while <see cref="Page"/> is the main page.</summary>
@@ -116,7 +134,7 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public bool IsBackVisible =>
         Page is ShellPage.Import or ShellPage.PeerDetail or ShellPage.LocalServices
-            or ShellPage.Admin;
+            or ShellPage.Admin or ShellPage.Diagnostics;
 
     partial void OnPageChanged(ShellPage oldValue, ShellPage newValue)
     {
@@ -132,6 +150,10 @@ public sealed partial class ShellViewModel : ObservableObject
         else if (oldValue == ShellPage.Admin)
         {
             Admin.Close();
+        }
+        if (newValue == ShellPage.Diagnostics)
+        {
+            Diagnostics.Open();
         }
     }
 
@@ -178,38 +200,124 @@ public sealed partial class ShellViewModel : ObservableObject
 
     /// <summary>
     /// Follows the agent's status until <paramref name="cancellationToken"/> is cancelled.
-    /// While the agent is away it shows the unreachable page and asks again every
+    /// When a stream that brought a status ends, the last status stays on screen while the app
+    /// asks again at each of <see cref="GraceRetries"/>; only after <see cref="GraceTime"/> does
+    /// the unreachable page show. While the agent is away the app asks again every
     /// <see cref="RetryInterval"/>, or at once on Try again.
     /// </summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
+        var received = await FollowAsync(cancellationToken);
         while (!cancellationToken.IsCancellationRequested)
         {
-            try
+            if (received)
             {
-                await foreach (var status in _gateway.WatchStatusAsync(cancellationToken))
-                {
-                    OnStatus(status);
-                }
+                received = await GraceAsync(cancellationToken);
+                continue;
             }
-            catch (AgentException)
-            {
-                // Handled below, the same way as a stream the agent ended.
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
+            ShowUnreachable();
+            await WaitToRetryAsync(cancellationToken);
             if (cancellationToken.IsCancellationRequested)
             {
                 return;
             }
-            Page = ShellPage.Unreachable;
-            Status.SetUnreachable();
-            Lan.SetUnreachable();
-            Admin.SetUnreachable();
-            await WaitToRetryAsync(cancellationToken);
+            received = await FollowAsync(cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Reads one status stream to its end; returns whether it brought any status. A stream the
+    /// agent ends and one that fails end the same way.
+    /// </summary>
+    private async Task<bool> FollowAsync(CancellationToken cancellationToken)
+    {
+        var received = false;
+        try
+        {
+            await foreach (var status in _gateway.WatchStatusAsync(cancellationToken))
+            {
+                received = true;
+                OnStatus(status);
+            }
+        }
+        catch (AgentException)
+        {
+            // The agent is away, as when it ends the stream.
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The app is closing; the loop checks.
+        }
+        return received;
+    }
+
+    /// <summary>
+    /// Keeps the last status on screen and asks again at each of <see cref="GraceRetries"/>.
+    /// Returns true when a status came back (and that stream has since ended too), false once
+    /// the grace is over and the unreachable page shows.
+    /// </summary>
+    private async Task<bool> GraceAsync(CancellationToken cancellationToken)
+    {
+        using var grace = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _grace = grace;
+        Status.SetServiceReconnecting();
+        var over = EndGraceAsync(grace);
+        var waited = TimeSpan.Zero;
+        foreach (var at in GraceRetries)
+        {
+            try
+            {
+                await _delay(at - waited, grace.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // The grace ran out during an earlier attempt, or the app is closing.
+                break;
+            }
+            waited = at;
+            if (await FollowAsync(cancellationToken))
+            {
+                return true;
+            }
+        }
+        await over;
+        return false;
+    }
+
+    /// <summary>Shows the unreachable page when the grace runs out, unless a status ended it.</summary>
+    private async Task EndGraceAsync(CancellationTokenSource grace)
+    {
+        try
+        {
+            await _delay(GraceTime, grace.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (_grace == grace)
+        {
+            ShowUnreachable();
+        }
+    }
+
+    /// <summary>Ends the grace, if any: a status came back or the page now says so.</summary>
+    private void EndGrace()
+    {
+        if (_grace is { } grace)
+        {
+            _grace = null;
+            grace.Cancel();
+        }
+    }
+
+    private void ShowUnreachable()
+    {
+        EndGrace();
+        Page = ShellPage.Unreachable;
+        Status.SetUnreachable();
+        Lan.SetUnreachable();
+        Admin.SetUnreachable();
     }
 
     [RelayCommand]
@@ -236,6 +344,12 @@ public sealed partial class ShellViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanShowAdmin))]
     private void ShowAdmin() => Page = ShellPage.Admin;
 
+    private bool CanShowDiagnostics() => Page == ShellPage.Main;
+
+    /// <summary>Opens Diagnostics from More, or from a Status banner's Open diagnostics.</summary>
+    [RelayCommand(CanExecute = nameof(CanShowDiagnostics))]
+    private void ShowDiagnostics() => Page = ShellPage.Diagnostics;
+
     /// <summary>
     /// Back: an admin area goes to the admin hub first, any other page to the views.
     /// </summary>
@@ -254,10 +368,12 @@ public sealed partial class ShellViewModel : ObservableObject
 
     private void OnStatus(AgentStatus status)
     {
+        EndGrace();
         Status.Apply(status);
         Lan.Apply(status);
         Rules.Apply(status);
         Admin.Apply(status);
+        Diagnostics.Apply(status);
         if (status.Selection is null)
         {
             if (Page != ShellPage.FirstRun)
