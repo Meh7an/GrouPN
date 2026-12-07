@@ -163,15 +163,9 @@ struct PeerDetailView: View {
                         .textSelection(.enabled)
                 }
                 Spacer()
-                Button {
+                IconButton(Strings.copyAddress, systemImage: "doc.on.doc") {
                     Task { await lan.copyAddress(detail.address) }
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.borderless)
-                .help(Strings.copyAddress)
-                .accessibilityLabel(Strings.copyAddress)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 52)
@@ -428,21 +422,16 @@ struct RefreshButton: View {
     let lan: LanModel
 
     var body: some View {
-        Button {
+        IconButton(name: Strings.refresh) {
             Task { await lan.refresh() }
-        } label: {
+        } icon: {
             if lan.isRefreshing {
                 ProgressView()
                     .controlSize(.small)
-                    .frame(width: 24, height: 24)
             } else {
                 Image(systemName: "arrow.clockwise")
-                    .frame(width: 24, height: 24)
             }
         }
-        .buttonStyle(.borderless)
-        .help(Strings.refresh)
-        .accessibilityLabel(Strings.refresh)
     }
 }
 
@@ -465,9 +454,6 @@ private struct NoticeBanner: View {
         if let notice = lan.notice {
             Banner(text: notice, kind: .success)
                 .padding(Layout.margin)
-                .onChange(of: notice, initial: true) {
-                    AccessibilityNotification.Announcement(notice).post()
-                }
         }
     }
 }

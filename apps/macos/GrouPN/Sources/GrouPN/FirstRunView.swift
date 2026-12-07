@@ -146,6 +146,7 @@ struct FirstRunView: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .announced(model.fileError ?? "")
         Button(Strings.chooseAnotherFile) {
             isChoosing = true
         }

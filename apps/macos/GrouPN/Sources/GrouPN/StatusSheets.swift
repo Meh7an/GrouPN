@@ -91,10 +91,7 @@ struct AddressChangeSheet: View {
                         .onSubmit(submit)
                 }
                 if let fieldError = change.fieldError {
-                    Text(fieldError)
-                        .font(.callout)
-                        .foregroundStyle(Tokens.statusDownForeground)
-                        .fixedSize(horizontal: false, vertical: true)
+                    InlineError(text: fieldError)
                 }
                 Text(Strings.newAddressHint)
                     .font(.caption)

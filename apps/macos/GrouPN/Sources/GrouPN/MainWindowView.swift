@@ -23,6 +23,11 @@ struct MainWindowView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if shell.isSwitcherVisible {
+                ViewSwitcher(shell: shell)
+                    .padding(.horizontal, Layout.margin)
+                    .padding(.vertical, 8)
+            }
             if shell.isReconnectingToService {
                 ReconnectingNote()
             }
@@ -86,9 +91,6 @@ struct MainWindowView: View {
             }
         }
         if shell.isSwitcherVisible {
-            ToolbarItem(placement: .principal) {
-                ViewSwitcher(shell: shell)
-            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button(Strings.moreImportBundle) {
@@ -129,7 +131,9 @@ private struct ReconnectingNote: View {
     }
 }
 
-/// The segmented view switcher (DESIGN.md, macOS navigation).
+/// The segmented view switcher, just under the toolbar: in the toolbar's principal slot
+/// (DESIGN.md, macOS navigation) a 400-point window folds it and More behind the overflow
+/// chevron, so it sits in the window as Windows' SelectorBar does (M6.2).
 private struct ViewSwitcher: View {
     let shell: ShellModel
 
@@ -141,7 +145,7 @@ private struct ViewSwitcher: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .fixedSize()
+        .frame(maxWidth: .infinity)
     }
 
     private var selection: Binding<ShellView> {

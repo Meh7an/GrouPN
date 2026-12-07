@@ -60,9 +60,6 @@ struct RulesView: View {
         }
         if let notice = rules.notice {
             Banner(text: notice, kind: .success)
-                .onChange(of: notice, initial: true) {
-                    AccessibilityNotification.Announcement(notice).post()
-                }
         }
         HStack(spacing: 8) {
             if rules.isFilterShown {
@@ -101,22 +98,15 @@ struct RulesView: View {
     }
 
     private var moreMenu: some View {
-        Menu {
+        IconMenu(name: Strings.rulesMore, systemImage: "arrow.up.arrow.down") {
             Button(Strings.importRulesMenu) {
                 Task { preview = await rules.previewImport() }
             }
             Button(Strings.exportRulesMenu) {
                 Task { await rules.export() }
             }
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
         .frame(minWidth: 32, minHeight: 32)
-        .help(Strings.rulesMore)
-        .accessibilityLabel(Strings.rulesMore)
         .disabled(!rules.canEdit)
     }
 
@@ -134,17 +124,9 @@ struct RulesView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(row.accessibleName)
             Spacer(minLength: 8)
-            Menu {
+            IconMenu(name: row.optionsName) {
                 rowActions(row)
-            } label: {
-                Image(systemName: "ellipsis.circle")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .frame(minWidth: 24, minHeight: 24)
-            .help(row.optionsName)
-            .accessibilityLabel(row.optionsName)
             .disabled(!rules.canEdit)
         }
         .padding(.horizontal, 12)
@@ -189,7 +171,7 @@ private struct FilterPicker: View {
 }
 
 /// What the rules do now. While the VPN is down it is a warning with the bypassed route's
-/// dashed line, so the state never rests on color alone.
+/// dashed line, so the state never rests on color alone, and it is announced.
 private struct StateLine: View {
     let text: String
     let isBypassed: Bool
@@ -213,6 +195,7 @@ private struct StateLine: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .announced(isBypassed ? text : "")
     }
 
     private var background: Color {

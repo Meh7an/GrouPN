@@ -15,6 +15,8 @@ struct UnreachableView: View {
             Text(Strings.unreachableTitle)
                 .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+                .announced(Strings.unreachableTitle)
             Text(Strings.unreachableBody)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)

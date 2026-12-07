@@ -20,8 +20,10 @@ public final class RuleEditor {
     /// The row this sheet edits; nil for a new rule.
     public let editing: RuleRow?
 
+    /// A text field writes its text back as it takes focus; only a change counts as typing.
     public var value = "" {
         didSet {
+            guard value != oldValue else { return }
             typed = true
             check()
         }

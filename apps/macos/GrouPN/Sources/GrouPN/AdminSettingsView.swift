@@ -36,7 +36,7 @@ struct AdminSettingsView: View {
         }
         .alert(Strings.adminCdnOffTitle, isPresented: $isTurningOff) {
             Button(Strings.cancel, role: .cancel) {}
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(.cancelAction)
             Button(Strings.adminCdnOffButton, role: .destructive) {
                 Task { await settings.turnOffCdn() }
             }
@@ -160,12 +160,7 @@ private struct RootStepBar: View {
                 Button(Strings.adminCopyCommand, action: copy)
             }
             Spacer(minLength: 0)
-            Button(action: close) {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(.borderless)
-            .help(Strings.dismiss)
-            .accessibilityLabel(Strings.dismiss)
+            IconButton(Strings.dismiss, systemImage: "xmark", action: close)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 6).fill(Tokens.statusBypassedBackground))

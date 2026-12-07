@@ -50,8 +50,10 @@ public final class LocalServiceEditor {
     @ObservationIgnored private var nameTyped = false
     @ObservationIgnored private var portTyped = false
 
+    /// A text field writes its text back as it takes focus; only a change counts as typing.
     public var name = "" {
         didSet {
+            guard name != oldValue else { return }
             nameTyped = true
             check()
         }
@@ -63,6 +65,7 @@ public final class LocalServiceEditor {
 
     public var port = "" {
         didSet {
+            guard port != oldValue else { return }
             portTyped = true
             check()
         }

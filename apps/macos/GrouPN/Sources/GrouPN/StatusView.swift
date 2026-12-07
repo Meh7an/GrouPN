@@ -129,27 +129,13 @@ private struct InfoCard: View {
                     }
                 } action: {
                     HStack(spacing: 4) {
-                        Button {
+                        IconButton(Strings.copyAddress, systemImage: "doc.on.doc") {
                             Task { await status.copyAddress() }
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                                .frame(width: 24, height: 24)
                         }
-                        .buttonStyle(.borderless)
-                        .help(Strings.copyAddress)
-                        .accessibilityLabel(Strings.copyAddress)
-                        Menu {
+                        IconMenu(name: Strings.addressOptions) {
                             Button(status.changeAddressLabel, action: changeAddress)
                                 .disabled(!status.canChangeAddress)
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .frame(minWidth: 24, minHeight: 24)
-                        .help(Strings.addressOptions)
-                        .accessibilityLabel(Strings.addressOptions)
                     }
                 }
             }
@@ -212,8 +198,9 @@ private struct Row<Value: View, Action: View>: View {
     }
 }
 
-/// An inline banner. GrouPN's own status colors stand in for the native severity colors,
-/// which SwiftUI on macOS has no banner for (design D017 allows either).
+/// An inline banner, announced as it appears. GrouPN's own status colors stand in for the
+/// native severity colors, which SwiftUI on macOS has no banner for (design D017 allows
+/// either).
 struct Banner<Action: View>: View {
     enum Kind {
         case error
@@ -239,6 +226,7 @@ struct Banner<Action: View>: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(background))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(foreground))
         .accessibilityElement(children: .combine)
+        .announced(text)
     }
 
     private var symbol: String {

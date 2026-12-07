@@ -42,10 +42,7 @@ struct PopoverView: View {
                 }
                 .disabled(shell.isReconnectingToService)
                 if let error = status.actionError {
-                    Text(error)
-                        .font(.callout)
-                        .foregroundStyle(Tokens.statusDownForeground)
-                        .fixedSize(horizontal: false, vertical: true)
+                    InlineError(text: error)
                 }
             }
 

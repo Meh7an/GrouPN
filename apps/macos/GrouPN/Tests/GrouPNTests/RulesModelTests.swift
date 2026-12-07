@@ -182,6 +182,19 @@ struct RulesModelTests {
         #expect(model.label(of: .never) == "Never · 3")
     }
 
+    @Test func aFieldWritingBackItsEmptyTextShowsNoErrorUntilSomethingIsTyped() async {
+        let model = await loaded()
+        let editor = model.makeEditor(nil)
+
+        editor.value = ""
+        #expect(editor.valueError == nil)
+        #expect(!editor.canSave)
+
+        editor.value = "x"
+        editor.value = ""
+        #expect(editor.valueError == "Enter a domain, an address or a range.")
+    }
+
     nonisolated static let addressHelp =
         " isn't a valid address. Use four numbers from 0 to 255, such as 203.0.113.7."
     nonisolated static let rangeHelp =

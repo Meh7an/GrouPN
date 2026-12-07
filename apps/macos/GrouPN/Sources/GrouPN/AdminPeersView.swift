@@ -46,14 +46,9 @@ struct AdminPeersView: View {
                         Task { await peers.saveBundle(added) }
                     }
                     .disabled(!peers.canChange)
-                    Button {
+                    IconButton(Strings.dismiss, systemImage: "xmark") {
                         peers.dismissAdded()
-                    } label: {
-                        Image(systemName: "xmark")
                     }
-                    .buttonStyle(.borderless)
-                    .help(Strings.dismiss)
-                    .accessibilityLabel(Strings.dismiss)
                 }
             }
             if !isBundles {
@@ -90,9 +85,9 @@ struct AdminPeersView: View {
             isPresented: isRevoking,
             presenting: revoking
         ) { row in
-            // Cancel is the default, so Return never revokes by accident.
+            // No button takes Return, so it never revokes by accident; Esc cancels.
             Button(Strings.cancel, role: .cancel) {}
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(.cancelAction)
             Button(row.revokeButton, role: .destructive) {
                 Task { await peers.revoke(row) }
             }
@@ -118,17 +113,9 @@ struct AdminPeersView: View {
                 }
                 .disabled(!peers.canChange)
             } else {
-                Menu {
+                IconMenu(name: row.optionsName) {
                     rowActions(row)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .frame(minWidth: 24, minHeight: 24)
-                .help(row.optionsName)
-                .accessibilityLabel(row.optionsName)
                 .disabled(!peers.canChange)
             }
         }
@@ -325,10 +312,7 @@ private struct HostFieldView: View {
                     .onSubmit(submit)
             }
             if let error = field.error {
-                Text(error)
-                    .font(.callout)
-                    .foregroundStyle(Tokens.statusDownForeground)
-                    .fixedSize(horizontal: false, vertical: true)
+                InlineError(text: error)
             }
         }
     }

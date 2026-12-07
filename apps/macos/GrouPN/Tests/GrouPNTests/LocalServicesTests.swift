@@ -174,6 +174,20 @@ struct LocalServicesTests {
         #expect(!sent[1].announced)
     }
 
+    @Test func fieldsWritingBackTheirEmptyTextShowNoErrorUntilSomethingIsTyped() async {
+        let model = await loaded()
+        let editor = model.makeEditor(nil)
+
+        editor.name = ""
+        editor.port = ""
+        #expect(editor.nameError == nil)
+        #expect(editor.portError == nil)
+
+        editor.name = "x"
+        editor.name = ""
+        #expect(editor.nameError == "Enter a name.")
+    }
+
     @Test func theEditorChecksFieldsAsTheAgentDoes() async {
         let model = await loaded()
         let editor = model.makeEditor(nil)

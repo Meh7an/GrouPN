@@ -112,17 +112,9 @@ struct LocalServicesView: View {
                 .labelsHidden()
                 .accessibilityLabel(row.switchName)
                 .disabled(!local.canEdit)
-            Menu {
+            IconMenu(name: row.optionsName) {
                 rowActions(row)
-            } label: {
-                Image(systemName: "ellipsis.circle")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .frame(minWidth: 24, minHeight: 24)
-            .help(row.optionsName)
-            .accessibilityLabel(row.optionsName)
             .disabled(!local.canEdit)
         }
         .padding(.horizontal, 12)
@@ -223,10 +215,7 @@ struct Field<Control: View>: View {
                 .labelsHidden()
                 .accessibilityLabel(label)
             if let error {
-                Text(error)
-                    .font(.callout)
-                    .foregroundStyle(Tokens.statusDownForeground)
-                    .fixedSize(horizontal: false, vertical: true)
+                InlineError(text: error)
             }
         }
     }

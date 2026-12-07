@@ -127,17 +127,9 @@ struct AdminServicesView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(row.accessibleName)
             Spacer(minLength: 8)
-            Menu {
+            IconMenu(name: row.optionsName) {
                 rowActions(row)
-            } label: {
-                Image(systemName: "ellipsis.circle")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .frame(minWidth: 24, minHeight: 24)
-            .help(row.optionsName)
-            .accessibilityLabel(row.optionsName)
             .disabled(!services.canChange)
         }
         .padding(.horizontal, 12)

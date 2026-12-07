@@ -6,6 +6,9 @@ import SwiftUI
 struct DiagnosticsView: View {
     let diagnostics: DiagnosticsModel
 
+    /// The save sheet drops keyboard focus to Back when it closes; it goes back to Export.
+    @FocusState private var isExportFocused: Bool
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -17,9 +20,6 @@ struct DiagnosticsView: View {
                 }
                 if let notice = diagnostics.notice {
                     Banner(text: notice, kind: .success)
-                        .onChange(of: notice, initial: true) {
-                            AccessibilityNotification.Announcement(notice).post()
-                        }
                 }
                 Card {
                     ForEach(Array(diagnostics.rows.enumerated()), id: \.element.id) { index, row in
@@ -35,8 +35,12 @@ struct DiagnosticsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         Button(Strings.exportDiagnostics) {
-                            Task { await diagnostics.export() }
+                            Task {
+                                await diagnostics.export()
+                                isExportFocused = true
+                            }
                         }
+                        .focused($isExportFocused)
                         .disabled(!diagnostics.canExport)
                         if diagnostics.isExporting {
                             ProgressView()

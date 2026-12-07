@@ -2,7 +2,7 @@ import AppKit
 import GrouPNCore
 import UniformTypeIdentifiers
 
-/// Picks a rules file with an open panel, as a sheet on the window in front.
+/// Picks a rules file with an open panel, as a sheet on the GrouPN window.
 struct RulesFilePicker: FilePicker {
     func pick() async -> PickedFile? {
         let panel = NSOpenPanel()
@@ -66,12 +66,14 @@ struct ExportedFileSaver: FileSaver {
     }
 }
 
-/// Runs a panel as a sheet on the key window, or on its own when no window is in front.
+/// Runs a panel as a sheet on the GrouPN window, which every caller is a page of, even when
+/// another app is in front (M6.2). Only with no window at all does it run on its own.
 @MainActor
 private func run(_ panel: NSSavePanel) async -> NSApplication.ModalResponse {
-    guard let window = NSApp.keyWindow else {
+    guard let window = WindowFronting.shared.mainWindow else {
         return panel.runModal()
     }
+    window.makeKeyAndOrderFront(nil)
     return await withCheckedContinuation { continuation in
         panel.beginSheetModal(for: window) { response in
             continuation.resume(returning: response)
