@@ -4,6 +4,7 @@
 use std::net::Ipv4Addr;
 
 use overlay_core::{RouterPlan, TransportConfig};
+use router::PhysicalPath;
 use shared::{ClientProfile, DomainName, Exit, ExitFailure, PortHealth, Timestamp};
 
 /// Wall-clock time for the status stream, which reports Unix seconds.
@@ -111,6 +112,9 @@ pub trait Router: Send + Sync + 'static {
         &self,
         name: &DomainName,
     ) -> impl Future<Output = Result<Ipv4Addr, BackendError>> + Send;
+
+    /// The physical network's default routes as last read, from memory.
+    fn physical(&self) -> PhysicalPath;
 }
 
 /// Read-only checks of this device: who holds a port, and which old services are installed.
@@ -133,4 +137,6 @@ pub enum Signal {
     ExitClosed,
     /// The agent's TUN or wg0 disappeared.
     TunLost,
+    /// The physical path may have changed: another network, a cable pulled, Wi-Fi back.
+    NetworkChanged,
 }

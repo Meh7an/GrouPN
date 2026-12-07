@@ -11,10 +11,11 @@ use std::{
 };
 
 use router::{
-    Device, DnsCapture, NetworkConfig, PacketIo, Platform, TUN, TunConfig, Wake,
+    Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TUN, TunConfig,
+    Wake,
     socket2::{Domain, Socket},
 };
-use tokio::task::spawn_blocking;
+use tokio::{sync::watch, task::spawn_blocking};
 use tun_rs::{DeviceBuilder, InterruptEvent, SyncDevice};
 use windows_sys::Win32::Networking::WinSock::{
     IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, SOCKET, setsockopt,
@@ -58,6 +59,8 @@ struct Shared {
     settings: Settings,
     network: Mutex<Applied>,
     physical: Mutex<Snapshot>,
+    /// The paths of `physical`, for the agent.
+    path: watch::Sender<PhysicalPath>,
 }
 
 /// What is set in Windows now.
@@ -76,10 +79,12 @@ impl TunPlatform {
     /// # Errors
     /// Returns why the watcher could not start.
     pub fn new(settings: Settings) -> io::Result<Self> {
+        let physical = read_physical().unwrap_or_default();
         let shared = Arc::new(Shared {
             settings,
             network: Mutex::default(),
-            physical: Mutex::new(read_physical().unwrap_or_default()),
+            path: watch::Sender::new(physical_path(&physical)),
+            physical: Mutex::new(physical),
         });
         let seen = Arc::downgrade(&shared);
         let watch = Watch::start(move || {
@@ -109,11 +114,35 @@ fn read_physical() -> io::Result<Snapshot> {
     network::snapshot(IpAddr::V4(TUN.resolver))
 }
 
+/// The default routes of `snapshot`; Windows routes name an interface by its index only.
+fn physical_path(snapshot: &Snapshot) -> PhysicalPath {
+    let link = |path: &routes::Path| PathLink {
+        name: format!("interface {}", path.index),
+        index: path.index,
+        gateway: path.gateway,
+    };
+    PhysicalPath {
+        v4: snapshot.v4.as_ref().map(link),
+        v6: snapshot.v6.as_ref().map(link),
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Shared {
+    /// Keeps `found` as the physical network, and tells the agent when its paths moved.
+    fn store_physical(&self, found: Snapshot) {
+        let path = physical_path(&found);
+        *lock(&self.physical) = found;
+        self.path.send_if_modified(|current| {
+            let changed = *current != path;
+            *current = path;
+            changed
+        });
+    }
+
     /// Follows the physical network: excluded routes move to its new path.
     fn network_changed(&self) {
         let found = match read_physical() {
@@ -124,19 +153,16 @@ impl Shared {
             }
         };
         let mut applied = lock(&self.network);
-        {
-            let mut physical = lock(&self.physical);
-            if *physical == found {
-                return;
-            }
-            tracing::info!(
-                v4 = ?found.v4.as_ref().map(|path| path.index),
-                v6 = ?found.v6.as_ref().map(|path| path.index),
-                resolvers = found.resolvers.len(),
-                "the physical network changed"
-            );
-            *physical = found;
+        if *lock(&self.physical) == found {
+            return;
         }
+        tracing::info!(
+            v4 = ?found.v4.as_ref().map(|path| path.index),
+            v6 = ?found.v6.as_ref().map(|path| path.index),
+            resolvers = found.resolvers.len(),
+            "the physical network changed"
+        );
+        self.store_physical(found);
         if let Some(wanted) = applied.wanted.clone()
             && let Err(error) = self.route(&mut applied, &wanted)
         {
@@ -147,7 +173,7 @@ impl Shared {
     fn configure(&self, wanted: &NetworkConfig) -> io::Result<()> {
         let mut applied = lock(&self.network);
         // Read again now: the watcher may not have settled yet.
-        *lock(&self.physical) = read_physical()?;
+        self.store_physical(read_physical()?);
         self.route(&mut applied, wanted)?;
         applied.wanted = Some(wanted.clone());
         let rules = nrpt::rules(&wanted.dns);
@@ -336,6 +362,10 @@ impl Platform for TunPlatform {
 
     fn resolvers(&self) -> Vec<SocketAddr> {
         lock(&self.shared.physical).resolvers.clone()
+    }
+
+    fn physical(&self) -> watch::Receiver<PhysicalPath> {
+        self.shared.path.subscribe()
     }
 }
 

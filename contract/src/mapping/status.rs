@@ -2,8 +2,8 @@
 
 use shared::{
     AgentStatus, ConnectionState, Exit, ExitFailure, ExitHealth, HealthCheck, PortHealth,
-    ProcessEntry, ProcessHealth, Profile, RouteState, Routes, Selection, StreamHealth,
-    TunnelHealth,
+    ProcessEntry, ProcessHealth, Profile, ReconnectCause, RouteState, Routes, Selection,
+    StreamHealth, TunnelHealth,
 };
 
 use super::{
@@ -32,6 +32,13 @@ enum_mapping!(ExitFailure <=> ExitFailure {
     Tls <=> Tls,
     Auth <=> Auth,
     Other <=> Other,
+});
+
+enum_mapping!(ReconnectCause <=> ReconnectCause {
+    Exit <=> Exit,
+    Stream <=> Stream,
+    Tunnel <=> Tunnel,
+    Network <=> Network,
 });
 
 enum_mapping!(RouteState <=> RouteState {
@@ -75,12 +82,15 @@ impl From<ConnectionState> for v1::ConnectionState {
                 selection: Some(selection.into()),
                 since: Some(timestamp(since)),
             }),
-            ConnectionState::Reconnecting { selection, since } => {
-                State::Reconnecting(Reconnecting {
-                    selection: Some(selection.into()),
-                    since: Some(timestamp(since)),
-                })
-            }
+            ConnectionState::Reconnecting {
+                selection,
+                since,
+                cause,
+            } => State::Reconnecting(Reconnecting {
+                selection: Some(selection.into()),
+                since: Some(timestamp(since)),
+                cause: cause.map(EnumField::encode),
+            }),
             ConnectionState::Down { selection, since } => State::Down(Down {
                 selection: Some(selection.into()),
                 since: Some(timestamp(since)),
@@ -110,6 +120,10 @@ impl TryFrom<v1::ConnectionState> for ConnectionState {
             State::Reconnecting(state) => Self::Reconnecting {
                 selection: convert(state.selection, SELECTION)?,
                 since: required_timestamp(state.since, SINCE)?,
+                cause: state
+                    .cause
+                    .map(|cause| ReconnectCause::decode(cause, "ConnectionState.cause"))
+                    .transpose()?,
             },
             State::Down(state) => Self::Down {
                 selection: convert(state.selection, SELECTION)?,

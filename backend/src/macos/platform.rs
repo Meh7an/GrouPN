@@ -14,11 +14,12 @@ use std::{
 };
 
 use router::{
-    Device, DnsCapture, NetworkConfig, PacketIo, Platform, TUN, TunConfig, Wake,
+    Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TUN, TunConfig,
+    Wake,
     socket2::{Domain, Socket},
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, mpsc},
+    sync::{Mutex as AsyncMutex, mpsc, watch},
     task::{JoinHandle, spawn_blocking},
     time::sleep,
 };
@@ -57,6 +58,8 @@ struct Shared {
     store: Store,
     network: AsyncMutex<Applied>,
     physical: Mutex<Snapshot>,
+    /// The paths of `physical`, for the agent.
+    path: watch::Sender<PhysicalPath>,
 }
 
 /// What is set in macOS now.
@@ -78,6 +81,20 @@ struct Snapshot {
     resolvers: Vec<SocketAddr>,
 }
 
+impl Snapshot {
+    fn path(&self) -> PhysicalPath {
+        let link = |path: &Path| PathLink {
+            name: path.interface.clone(),
+            index: path.index,
+            gateway: Some(path.gateway),
+        };
+        PhysicalPath {
+            v4: self.v4.as_ref().map(link),
+            v6: self.v6.as_ref().map(link),
+        }
+    }
+}
+
 impl TunPlatform {
     /// Reads the physical network and starts following its changes, on the current runtime.
     ///
@@ -93,6 +110,7 @@ impl TunPlatform {
             settings,
             store,
             network: AsyncMutex::default(),
+            path: watch::Sender::new(physical.path()),
             physical: Mutex::new(physical),
         });
         let notices = notices::listen()?;
@@ -177,6 +195,17 @@ impl Shared {
         read_physical(&self.store, applied.tun.as_slice()).await
     }
 
+    /// Keeps `found` as the physical network, and tells the agent when its paths moved.
+    fn store_physical(&self, found: Snapshot) {
+        let path = found.path();
+        *lock(&self.physical) = found;
+        self.path.send_if_modified(|current| {
+            let changed = *current != path;
+            *current = path;
+            changed
+        });
+    }
+
     /// Follows the physical network: excluded routes move to its new path.
     async fn network_changed(&self) {
         let mut applied = self.network.lock().await;
@@ -187,19 +216,16 @@ impl Shared {
                 return;
             }
         };
-        {
-            let mut physical = lock(&self.physical);
-            if *physical == found {
-                return;
-            }
-            tracing::info!(
-                v4 = ?found.v4.as_ref().map(|path| &path.interface),
-                v6 = ?found.v6.as_ref().map(|path| &path.interface),
-                resolvers = found.resolvers.len(),
-                "the physical network changed"
-            );
-            *physical = found;
+        if *lock(&self.physical) == found {
+            return;
         }
+        tracing::info!(
+            v4 = ?found.v4.as_ref().map(|path| &path.interface),
+            v6 = ?found.v6.as_ref().map(|path| &path.interface),
+            resolvers = found.resolvers.len(),
+            "the physical network changed"
+        );
+        self.store_physical(found);
         if let Some(wanted) = applied.wanted.clone()
             && let Err(error) = self.route(&mut applied, &wanted).await
         {
@@ -210,7 +236,7 @@ impl Shared {
     async fn configure(&self, wanted: &NetworkConfig) -> io::Result<()> {
         let mut applied = self.network.lock().await;
         // Read again now: a notice may not have settled yet.
-        *lock(&self.physical) = self.read_physical(&applied).await?;
+        self.store_physical(self.read_physical(&applied).await?);
         self.route(&mut applied, wanted).await?;
         applied.wanted = Some(wanted.clone());
         let names = match &wanted.dns {
@@ -439,6 +465,10 @@ impl Platform for TunPlatform {
 
     fn resolvers(&self) -> Vec<SocketAddr> {
         lock(&self.shared.physical).resolvers.clone()
+    }
+
+    fn physical(&self) -> watch::Receiver<PhysicalPath> {
+        self.shared.path.subscribe()
     }
 }
 

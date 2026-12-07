@@ -257,6 +257,7 @@ mod tests {
             shared::ConnectionState::Reconnecting {
                 selection: FULL,
                 since: at,
+                cause: None,
             },
             shared::ConnectionState::Down {
                 selection: FULL,

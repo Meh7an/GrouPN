@@ -34,7 +34,9 @@ use tonic::{Request, Response, Status};
 use crate::{
     Scenario,
     admin::{self, Admin},
-    console, lan,
+    console,
+    health::{self, HealthMode},
+    lan,
     lan::{Lan, NotOnLan, Probe},
 };
 
@@ -134,6 +136,7 @@ struct World {
     script: Option<JoinHandle<()>>,
     lan: Lan,
     local: Vec<LocalService>,
+    health: HealthMode,
 }
 
 impl World {
@@ -193,7 +196,7 @@ impl World {
             routes: routes(self.connection, self.selection, self.rules.counts()),
             rules: self.rules.counts(),
             address: self.device.as_ref().map(|device| device.peer.address()),
-            health: None,
+            health: health::check(self.health, self.connection, Timestamp::now()),
         }
     }
 
@@ -237,7 +240,13 @@ impl FakeAgent {
             profile: Profile::Full,
             exit: Exit::Reality,
         });
+        let health = scenario.health();
         let connection = match selection {
+            Some(selection) if health == HealthMode::StaleStream => ConnectionState::Reconnecting {
+                selection,
+                since: Timestamp::now(),
+                cause: Some(health.reconnect_cause()),
+            },
             Some(selection) if scenario.starts_connected() => ConnectionState::Connected {
                 selection,
                 since: Timestamp::now(),
@@ -258,6 +267,7 @@ impl FakeAgent {
             script: None,
             lan: Lan::sample(Timestamp::now()),
             local,
+            health,
         };
         world.place_device();
         let (status, _) = watch::channel(world.status());
@@ -324,6 +334,13 @@ impl FakeAgent {
     /// Makes the next unary call answer with `fault`'s error.
     pub fn set_fault(&self, fault: Fault) {
         self.world().fault = Some(fault);
+    }
+
+    /// Reports `mode`'s health from now on; the connection stays as it is.
+    pub fn set_health(&self, mode: HealthMode) {
+        let mut world = self.world();
+        world.health = mode;
+        self.publish(&world);
     }
 
     /// Forgets the profile, as on a device that never imported a bundle.
@@ -449,6 +466,7 @@ impl FakeAgent {
             (Phase::Reconnecting, Some(selection)) => ConnectionState::Reconnecting {
                 selection,
                 since: now,
+                cause: Some(world.health.reconnect_cause()),
             },
             (Phase::Down, Some(selection)) => ConnectionState::Down {
                 selection,
@@ -1166,6 +1184,23 @@ impl v1::agent_server::Agent for FakeAgent {
             result
         )))
     }
+
+    async fn export_diagnostics(
+        &self,
+        request: Request<v1::ExportDiagnosticsRequest>,
+    ) -> Result<Response<v1::ExportDiagnosticsResponse>, Status> {
+        let client = request.into_inner().client;
+        let result = self
+            .begin()
+            .map(|world| health::report(&client, &world.status(), Timestamp::now()));
+        self.log("ExportDiagnostics", &result);
+        Ok(Response::new(reply!(
+            ExportDiagnosticsResponse,
+            export_diagnostics_response,
+            Report,
+            result
+        )))
+    }
 }
 
 #[cfg(test)]
@@ -1273,6 +1308,68 @@ mod tests {
         agent.set_fault(Fault::Failure);
         assert_eq!(connect(&agent).await, Err(AgentError::AgentFailure.into()));
         assert_eq!(connect(&agent).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn test_health_scenarios_and_the_console_change_the_reported_health() {
+        use shared::{ProcessHealth, ReconnectCause};
+
+        let looping = agent(Scenario::CrashLoop, false);
+        let stale = agent(Scenario::StaleStream, false);
+
+        let health = looping.status().health.unwrap();
+        assert!(matches!(
+            health.processes[0].health,
+            ProcessHealth::CrashLoop { .. }
+        ));
+        assert!(matches!(
+            stale.status().connection,
+            ConnectionState::Reconnecting {
+                cause: Some(ReconnectCause::Stream),
+                ..
+            }
+        ));
+        looping.set_health(HealthMode::Healthy);
+        let health = looping.status().health.unwrap();
+        assert!(matches!(
+            health.processes[0].health,
+            ProcessHealth::Running { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_export_diagnostics_answers_a_sample_report() {
+        let agent = agent(Scenario::Connected, false);
+        let request = Request::new(v1::ExportDiagnosticsRequest {
+            client: "GrouPN for tests".to_owned(),
+        });
+
+        let answer = agent
+            .export_diagnostics(request)
+            .await
+            .unwrap()
+            .into_inner();
+
+        let Some(v1::export_diagnostics_response::Result::Report(report)) = answer.result else {
+            panic!("no report");
+        };
+        assert!(report.text.contains("App         GrouPN for tests"));
+        assert!(
+            report
+                .text
+                .contains("connection  connected (full via reality)")
+        );
+        agent.set_fault(Fault::Busy);
+        let request = Request::new(v1::ExportDiagnosticsRequest::default());
+        let refused = agent
+            .export_diagnostics(request)
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(matches!(
+            refused.result,
+            Some(v1::export_diagnostics_response::Result::Error(_))
+        ));
     }
 
     #[tokio::test]

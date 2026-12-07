@@ -7,19 +7,22 @@ use std::{
 };
 
 use overlay_core::{Mode, RouterInput, RouterPlan, TransportConfig, TunnelState, WhenDown};
+use router::PhysicalPath;
 use shared::{
     AgentStatus, CdnEndpoint, ClientProfile, ConnectionState, DomainName, Exit, ExitFailure,
-    ExitHealth, HealthCheck, Host, PortHealth, ProcessEntry, ProcessHealth, Profile, RuleLists,
-    Selection, StreamHealth, Timestamp, TunnelHealth, method::LOCAL_FRAME_UDP_PORT,
+    ExitHealth, HealthCheck, Host, PortHealth, ProcessEntry, ProcessHealth, Profile,
+    ReconnectCause as Cause, RuleLists, Selection, StreamHealth, Timestamp, TunnelHealth,
+    method::LOCAL_FRAME_UDP_PORT,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
-    time::{MissedTickBehavior, interval},
+    time::{Instant, MissedTickBehavior, interval, sleep_until},
 };
-use tracing::warn;
+use tracing::{info, warn};
 use wgframe::{Client, ClientConfig, StreamStatus, Upstream};
 
 use crate::{
+    diagnostics::EventLog,
     error::Error,
     parts::{Clock, Router, Signal, SystemProbe, Transport, TunnelBackend, WireGuardStats},
     restart::{Scoped, supervise},
@@ -30,6 +33,15 @@ use crate::{
 pub const HEALTH_EVERY: Duration = Duration::from_secs(5);
 /// How often a down exit is tried again (M0.7).
 pub const PROBE_EVERY: Duration = Duration::from_secs(2);
+/// Once the exit has been down this long, it is tried every [`PROBE_SLOW_EVERY`] instead, until a
+/// network change or a wake (M6.1).
+pub const PROBE_SLOW_AFTER: Duration = Duration::from_secs(60);
+pub const PROBE_SLOW_EVERY: Duration = Duration::from_secs(10);
+/// A burst of network notices is read once, this long after the first.
+pub const NETWORK_SETTLE: Duration = Duration::from_secs(2);
+/// A health tick whose wall-clock gap passes its monotonic gap by more than this many seconds
+/// follows a sleep: the monotonic clock stops while the device sleeps.
+pub const SLEEP_GAP_SECS: i64 = 20;
 /// How often the legacy services are looked for.
 pub const LEGACY_EVERY: Duration = Duration::from_secs(60);
 /// WireGuard re-handshakes every 2 minutes under traffic; a handshake older than this while
@@ -106,6 +118,8 @@ pub struct AgentHandle {
     commands: mpsc::Sender<Command>,
     signals: mpsc::Sender<Signal>,
     status: watch::Receiver<AgentStatus>,
+    events: EventLog,
+    physical: watch::Receiver<PhysicalPath>,
 }
 
 impl AgentHandle {
@@ -185,6 +199,16 @@ impl AgentHandle {
         self.signals.clone()
     }
 
+    /// Returns what the agent saw happen, for diagnostics.
+    pub fn events(&self) -> &EventLog {
+        &self.events
+    }
+
+    /// Returns the physical path the agent last saw.
+    pub fn physical(&self) -> PhysicalPath {
+        self.physical.borrow().clone()
+    }
+
     async fn call(&self, command: impl FnOnce(Reply) -> Command) -> Result<(), Error> {
         let (reply, answer) = oneshot::channel();
         self.commands
@@ -193,17 +217,6 @@ impl AgentHandle {
             .map_err(|_| Error::Stopped)?;
         answer.await.map_err(|_| Error::Stopped)?
     }
-}
-
-/// Why the agent is reconnecting, so the matching check can settle it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Cause {
-    /// The exit is being replaced (an exit switch or a CDN WebSocket close).
-    Exit,
-    /// wgframe's stream went one-way and was replaced.
-    Stream,
-    /// The TUN or wg0 disappeared.
-    Tunnel,
 }
 
 /// What the transport holds and how its exit has done.
@@ -215,6 +228,8 @@ struct ExitTrack {
     last_success: Option<Timestamp>,
     failures: u32,
     last_failure: Option<ExitFailure>,
+    /// When the failures in a row began, for slowing the probes.
+    down_since: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -244,6 +259,13 @@ struct State {
     send_only_since: Option<Timestamp>,
     legacy: Vec<String>,
     health: Option<HealthCheck>,
+    /// The physical path last seen.
+    path: PhysicalPath,
+    /// When the path is read again after a network notice.
+    network_due: Option<Instant>,
+    /// The wall and monotonic clocks at the last health tick, to notice a sleep.
+    last_tick: Option<(Timestamp, Instant)>,
+    last_probe: Option<Instant>,
 }
 
 impl Default for State {
@@ -265,6 +287,10 @@ impl Default for State {
             send_only_since: None,
             legacy: Vec::new(),
             health: None,
+            path: PhysicalPath::default(),
+            network_due: None,
+            last_tick: None,
+            last_probe: None,
         }
     }
 }
@@ -280,6 +306,8 @@ pub struct Agent<T, R, W, S, C> {
     status: watch::Sender<AgentStatus>,
     state: State,
     frame: Option<Frame>,
+    events: EventLog,
+    physical: watch::Sender<PhysicalPath>,
 }
 
 enum Event {
@@ -289,6 +317,7 @@ enum Event {
     Probe,
     Legacy,
     Frame,
+    NetworkSettled,
     Closed,
 }
 
@@ -304,7 +333,12 @@ where
     pub fn new(parts: Parts<T, R, W, S, C>, settings: Settings) -> (Self, AgentHandle) {
         let (command_tx, commands) = mpsc::channel(COMMAND_QUEUE);
         let (signal_tx, signals) = mpsc::channel(SIGNAL_QUEUE);
-        let state = State::default();
+        let state = State {
+            path: parts.router.physical(),
+            ..State::default()
+        };
+        let events = EventLog::default();
+        let (physical, physical_rx) = watch::channel(state.path.clone());
         let (status, status_rx) = watch::channel(AgentStatus {
             connection: ConnectionState::Off,
             selection: None,
@@ -322,11 +356,15 @@ where
             status,
             state,
             frame: None,
+            events: events.clone(),
+            physical,
         };
         let handle = AgentHandle {
             commands: command_tx,
             signals: signal_tx,
             status: status_rx,
+            events,
+            physical: physical_rx,
         };
         (agent, handle)
     }
@@ -345,6 +383,13 @@ where
                     None => std::future::pending().await,
                 }
             };
+            let network_due = self.state.network_due;
+            let network = async move {
+                match network_due {
+                    Some(at) => sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
             let event = tokio::select! {
                 command = self.commands.recv() => command.map_or(Event::Closed, Event::Command),
                 Some(signal) = self.signals.recv() => Event::Signal(signal),
@@ -352,6 +397,7 @@ where
                 _ = probe.tick(), if probing => Event::Probe,
                 _ = legacy.tick() => Event::Legacy,
                 true = frame => Event::Frame,
+                () = network => Event::NetworkSettled,
             };
             match event {
                 Event::Command(command) => self.handle(command).await,
@@ -359,16 +405,30 @@ where
                     self.on_signal(signal).await;
                     self.health_pass().await;
                 }
-                Event::Health => self.health_pass().await,
-                Event::Probe => {
-                    self.probe().await;
+                Event::Health => {
+                    if self.woke() {
+                        self.recover_path().await;
+                    } else {
+                        self.check_path().await;
+                    }
                     self.health_pass().await;
+                }
+                Event::Probe => {
+                    if self.probe_due() {
+                        self.probe().await;
+                        self.health_pass().await;
+                    }
                 }
                 Event::Legacy => self.state.legacy = self.parts.probe.legacy_services().await,
                 Event::Frame => {
                     if self.on_frame_status() {
                         self.health_pass().await;
                     }
+                }
+                Event::NetworkSettled => {
+                    self.state.network_due = None;
+                    self.check_path().await;
+                    self.health_pass().await;
                 }
                 Event::Closed => {
                     self.shut_down().await;
@@ -561,7 +621,106 @@ where
                     self.apply_router_logged().await;
                 }
             }
+            Signal::NetworkChanged => {
+                self.state
+                    .network_due
+                    .get_or_insert_with(|| Instant::now() + NETWORK_SETTLE);
+            }
         }
+    }
+
+    /// Reads the physical path; a path that moved since the last read starts the recovery.
+    async fn check_path(&mut self) {
+        let path = self.parts.router.physical();
+        if path == self.state.path {
+            return;
+        }
+        info!(path = %describe_path(&path), "the physical network changed");
+        self.events
+            .record(format!("network changed: {}", describe_path(&path)));
+        self.set_path(path);
+        self.recover_path().await;
+    }
+
+    fn set_path(&mut self, path: PhysicalPath) {
+        self.physical.send_replace(path.clone());
+        self.state.path = path;
+    }
+
+    /// Whether the device slept since the last health tick: the wall clock moved on further
+    /// than the monotonic clock, which stops during a sleep.
+    fn woke(&mut self) -> bool {
+        let wall = self.parts.clock.now();
+        let monotonic = Instant::now();
+        let slept = self
+            .state
+            .last_tick
+            .and_then(|(last_wall, last_monotonic)| {
+                let monotonic_gap = monotonic.duration_since(last_monotonic).as_secs();
+                let gap = wall
+                    .seconds_since(last_wall)
+                    .saturating_sub(i64::try_from(monotonic_gap).unwrap_or(i64::MAX));
+                (gap > SLEEP_GAP_SECS).then_some(gap)
+            });
+        self.state.last_tick = Some((wall, monotonic));
+        if let Some(gap) = slept {
+            info!(seconds = gap, "the device woke from sleep");
+            self.events
+                .record(format!("woke from sleep after about {gap} s"));
+            let path = self.parts.router.physical();
+            self.set_path(path);
+        }
+        slept.is_some()
+    }
+
+    /// Rebuilds what a network change or a wake may have broken: the exit's connection (its
+    /// CDN edge looked up again), wgframe's stream and the router's routes. The probes start
+    /// fast again. The sync runs by itself once connected again.
+    async fn recover_path(&mut self) {
+        self.state.exit.down_since = None;
+        self.state.last_probe = None;
+        let Some(selection) = self.state.connection.selection() else {
+            // While off, only *always* rules use the exit.
+            if let Some(exit) = self.state.exit.target {
+                self.state.edge = None;
+                self.connect_exit(exit).await;
+                self.apply_router_logged().await;
+            }
+            return;
+        };
+        self.reconnecting(selection, Cause::Network);
+        self.publish();
+        self.state.edge = None;
+        self.connect_exit(selection.exit).await;
+        if self.frame.is_some() {
+            self.frame = None;
+            self.frame = Some(self.start_frame());
+            self.state.last_stream = StreamStatus::default();
+            self.state.last_stats = None;
+            self.state.send_only_since = None;
+        }
+        self.apply_router_logged().await;
+        self.settle(selection);
+    }
+
+    /// Whether a probe is due: every tick at first, every [`PROBE_SLOW_EVERY`] once the exit
+    /// has been down for [`PROBE_SLOW_AFTER`].
+    fn probe_due(&mut self) -> bool {
+        let now = Instant::now();
+        let slow = self
+            .state
+            .exit
+            .down_since
+            .is_some_and(|since| now.duration_since(since) >= PROBE_SLOW_AFTER);
+        let due = !slow
+            || self
+                .state
+                .last_probe
+                .is_none_or(|at| now.duration_since(at) >= PROBE_SLOW_EVERY);
+        if due {
+            self.state.last_probe = Some(now);
+        }
+        due
     }
 
     async fn probe(&mut self) {
@@ -661,6 +820,15 @@ where
                 }]
             })
             .unwrap_or_default();
+        let before = self
+            .state
+            .health
+            .as_ref()
+            .map(|health| health.processes.as_slice())
+            .unwrap_or_default();
+        for text in process_events(before, &processes) {
+            self.events.record(text);
+        }
         let exit = self.state.exit;
         self.state.health = Some(HealthCheck {
             checked_at: now,
@@ -794,11 +962,13 @@ where
                 exit.up = true;
                 exit.failures = 0;
                 exit.last_success = Some(self.parts.clock.now());
+                exit.down_since = None;
             }
             Err(failure) => {
                 exit.up = false;
                 exit.failures = exit.failures.saturating_add(1);
                 exit.last_failure = Some(failure);
+                exit.down_since.get_or_insert_with(Instant::now);
             }
         }
         exit.up
@@ -909,6 +1079,7 @@ where
         self.state.connection = ConnectionState::Reconnecting {
             selection,
             since: self.parts.clock.now(),
+            cause: Some(cause),
         };
         self.state.reconnect = Some(cause);
     }
@@ -959,6 +1130,11 @@ where
             address: state.profile.as_ref().map(|profile| profile.peer.address()),
             health: state.health.clone(),
         };
+        let previous = self.status.borrow().connection;
+        if std::mem::discriminant(&previous) != std::mem::discriminant(&status.connection) {
+            self.events
+                .record(connection_event(status.connection, &state.exit));
+        }
         self.status.send_if_modified(|current| {
             let changed = *current != status;
             if changed {
@@ -999,6 +1175,88 @@ async fn run_frame<U: Upstream>(
         result = client.run() => result.map(|never| match never {}),
         () = forward => Ok(()),
     }
+}
+
+/// The physical path in words, without its addresses: "IPv4 en0 with a gateway, no IPv6".
+pub(crate) fn describe_path(path: &PhysicalPath) -> String {
+    let side = |family: &str, link: Option<&router::PathLink>| match link {
+        Some(link) if link.gateway.is_some() => format!("{family} {} with a gateway", link.name),
+        Some(link) => format!("{family} {}", link.name),
+        None => format!("no {family}"),
+    };
+    format!(
+        "{}, {}",
+        side("IPv4", path.v4.as_ref()),
+        side("IPv6", path.v6.as_ref())
+    )
+}
+
+/// The event a new connection state makes in the diagnostics log.
+fn connection_event(connection: ConnectionState, exit: &ExitTrack) -> String {
+    let selection = |selection: Selection| format!("{} via {}", selection.profile, selection.exit);
+    match connection {
+        ConnectionState::Off => "off".to_owned(),
+        ConnectionState::Connecting { selection: chosen } => {
+            format!("connecting ({})", selection(chosen))
+        }
+        ConnectionState::Connected {
+            selection: chosen, ..
+        } => format!("connected ({})", selection(chosen)),
+        ConnectionState::Reconnecting {
+            selection: chosen,
+            cause,
+            ..
+        } => {
+            let cause = match cause {
+                Some(Cause::Exit) => ": replacing the exit connection",
+                Some(Cause::Stream) => ": replacing the stream",
+                Some(Cause::Tunnel) => ": bringing the tunnel back",
+                Some(Cause::Network) => ": network change or wake",
+                None => "",
+            };
+            format!("reconnecting ({}){cause}", selection(chosen))
+        }
+        ConnectionState::Down {
+            selection: chosen, ..
+        } => {
+            let failure = exit
+                .last_failure
+                .map_or_else(String::new, |failure| format!(", exit failed: {failure:?}"));
+            format!("down ({}){failure}", selection(chosen))
+        }
+    }
+}
+
+/// What changed between two health passes' supervised parts: restarts and crash loops.
+fn process_events(before: &[ProcessEntry], after: &[ProcessEntry]) -> Vec<String> {
+    after
+        .iter()
+        .filter_map(|entry| {
+            let previous = before
+                .iter()
+                .find(|old| old.name == entry.name)
+                .map(|old| old.health);
+            let name = &entry.name;
+            match (previous, entry.health) {
+                (Some(ProcessHealth::CrashLoop { .. }), ProcessHealth::CrashLoop { .. }) => None,
+                (_, ProcessHealth::CrashLoop { restarts_24h }) => Some(format!(
+                    "{name} keeps stopping: crash loop, {restarts_24h} restarts in 24 h"
+                )),
+                (
+                    Some(ProcessHealth::Running {
+                        restarts_24h: earlier,
+                    }),
+                    ProcessHealth::Running { restarts_24h },
+                ) if restarts_24h > earlier => Some(format!(
+                    "{name} restarted ({restarts_24h} restarts in 24 h)"
+                )),
+                (Some(ProcessHealth::CrashLoop { .. }), ProcessHealth::Running { .. }) => {
+                    Some(format!("{name} running again"))
+                }
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 fn ticks(every: Duration) -> tokio::time::Interval {
@@ -1081,10 +1339,13 @@ mod tests {
 
     use super::*;
     use crate::fake::{
-        CLOCK_START, FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel, sample_profile,
+        CLOCK_START, FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel, path_over,
+        sample_profile,
     };
 
     const WAIT: Duration = Duration::from_secs(30);
+    /// Past [`NETWORK_SETTLE`], so a test reads after the agent has, never in a tie with it.
+    const SETTLED: Duration = Duration::from_secs(3);
 
     struct Harness {
         handle: AgentHandle,
@@ -1092,20 +1353,23 @@ mod tests {
         router: Arc<FakeRouter>,
         tunnel: Arc<FakeTunnel>,
         probe: Arc<FakeProbe>,
+        clock: FakeClock,
     }
 
     impl Harness {
         fn start(settings: Settings) -> Self {
             let transport = Arc::new(FakeTransport::default());
             let router = Arc::new(FakeRouter::default());
+            router.set_physical(path_over("en0", [192, 168, 1, 1]));
             let tunnel = Arc::new(FakeTunnel::default());
             let probe = Arc::new(FakeProbe::default());
+            let clock = FakeClock::default();
             let parts = Parts {
                 transport: Arc::clone(&transport),
                 router: Arc::clone(&router),
                 tunnel: Arc::clone(&tunnel),
                 probe: Arc::clone(&probe),
-                clock: FakeClock::default(),
+                clock: clock.clone(),
             };
             let (agent, handle) = Agent::new(parts, settings);
             tokio::spawn(agent.run());
@@ -1115,6 +1379,7 @@ mod tests {
                 router,
                 tunnel,
                 probe,
+                clock,
             }
         }
 
@@ -1166,6 +1431,273 @@ mod tests {
 
     fn is_down(status: &AgentStatus) -> bool {
         matches!(status.connection, ConnectionState::Down { .. })
+    }
+
+    fn is_reconnecting_for(cause: Cause) -> impl Fn(&AgentStatus) -> bool {
+        move |status| {
+            matches!(
+                status.connection,
+                ConnectionState::Reconnecting { cause: Some(seen), .. } if seen == cause
+            )
+        }
+    }
+
+    fn texts(agent: &Harness) -> Vec<String> {
+        agent
+            .handle
+            .events()
+            .snapshot()
+            .into_iter()
+            .map(|event| event.text)
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_network_change_redials_replaces_the_stream_and_reapplies_the_router() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+        agent.handle.connect(None).await.unwrap();
+        let connects = agent.transport.connects().len();
+        let plans = agent.router.plans().len();
+
+        agent.router.set_physical(path_over("en1", [10, 0, 0, 1]));
+        agent.signal(Signal::NetworkChanged).await;
+        sleep(SETTLED).await;
+
+        let back = agent.until(is_connected).await;
+        assert_eq!(back.routes.always, Some(RouteState::Through));
+        assert_eq!(agent.transport.connects().len(), connects + 1);
+        assert!(agent.router.plans().len() > plans, "the router follows");
+        assert_eq!(agent.handle.physical(), path_over("en1", [10, 0, 0, 1]));
+        let texts = texts(&agent);
+        let changed = texts
+            .iter()
+            .position(|text| text.starts_with("network changed: IPv4 en1"))
+            .expect("the change is recorded");
+        assert_eq!(
+            texts[changed + 1..],
+            [
+                "reconnecting (full via reality): network change or wake",
+                "connected (full via reality)"
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_reconnecting_names_its_cause_in_the_status() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.connect(None).await.unwrap();
+        agent.transport.fail_with(Some(ExitFailure::Timeout));
+
+        agent.signal(Signal::ExitClosed).await;
+
+        agent.until(is_down).await;
+        let texts = texts(&agent);
+        assert!(
+            texts
+                .contains(&"reconnecting (full via reality): replacing the exit connection".into()),
+            "{texts:?}"
+        );
+        agent.transport.fail_with(None);
+        agent.until(is_connected).await;
+        agent.tunnel.set_stats(WireGuardStats {
+            up: true,
+            mtu: Some(60000),
+            latest_handshake: Some(Timestamp::from_unix_seconds(CLOCK_START - 200)),
+            received_bytes: 0,
+            sent_bytes: 4096,
+        });
+        agent.until(is_reconnecting_for(Cause::Stream)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_burst_of_network_notices_is_read_once_after_it_settles() {
+        let agent = Harness::imported(Profile::Lan).await;
+        agent.handle.connect(None).await.unwrap();
+        let connects = agent.transport.connects().len();
+
+        agent.router.set_physical(path_over("en1", [10, 0, 0, 1]));
+        for _ in 0..5 {
+            agent.signal(Signal::NetworkChanged).await;
+        }
+        sleep(NETWORK_SETTLE / 2).await;
+        assert_eq!(agent.transport.connects().len(), connects, "still settling");
+        sleep(SETTLED).await;
+
+        assert_eq!(agent.transport.connects().len(), connects + 1);
+        assert!(is_connected(&agent.status()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_notice_without_a_path_change_changes_nothing() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.connect(None).await.unwrap();
+        let connects = agent.transport.connects().len();
+
+        agent.signal(Signal::NetworkChanged).await;
+        sleep(NETWORK_SETTLE * 2).await;
+
+        assert_eq!(agent.transport.connects().len(), connects);
+        assert!(is_connected(&agent.status()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_path_change_with_no_notice_is_caught_by_the_health_pass() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.connect(None).await.unwrap();
+        let connects = agent.transport.connects().len();
+
+        agent
+            .router
+            .set_physical(path_over("wlan0", [172, 20, 10, 1]));
+        sleep(HEALTH_EVERY + Duration::from_secs(1)).await;
+
+        assert_eq!(agent.transport.connects().len(), connects + 1);
+        assert!(is_connected(&agent.status()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_wake_from_sleep_reconnects_and_is_recorded() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.connect(None).await.unwrap();
+        sleep(HEALTH_EVERY).await;
+        let connects = agent.transport.connects().len();
+
+        agent.clock.sleep_for(3600);
+        sleep(HEALTH_EVERY).await;
+
+        agent.until(is_connected).await;
+        assert_eq!(agent.transport.connects().len(), connects + 1);
+        let texts = texts(&agent);
+        assert!(
+            texts.iter().any(|text| text.starts_with("woke from sleep")),
+            "{texts:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.ends_with(": network change or wake")),
+            "{texts:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_time_passing_without_a_clock_gap_is_no_wake() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.connect(None).await.unwrap();
+        let connects = agent.transport.connects().len();
+
+        sleep(Duration::from_secs(120)).await;
+
+        assert_eq!(agent.transport.connects().len(), connects);
+        assert!(!texts(&agent).iter().any(|text| text.starts_with("woke")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_network_change_while_down_brings_the_rules_back() {
+        let agent = Harness::imported(Profile::Internet).await;
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+        agent.handle.connect(None).await.unwrap();
+        agent.transport.fail_with(Some(ExitFailure::Timeout));
+        agent.signal(Signal::ExitFailed(ExitFailure::Timeout)).await;
+        let down = agent.until(is_down).await;
+        assert_eq!(down.routes.always, Some(RouteState::Bypassed));
+        assert_eq!(agent.router.last_plan().entries[0].route, Route::Direct);
+
+        agent.transport.fail_with(None);
+        agent.router.set_physical(path_over("en1", [10, 0, 0, 1]));
+        agent.signal(Signal::NetworkChanged).await;
+        sleep(SETTLED).await;
+
+        let back = agent.status();
+        assert!(is_connected(&back), "{:?}", back.connection);
+        assert_eq!(back.routes.always, Some(RouteState::Through));
+        assert_eq!(agent.router.last_plan().tunnel, TunnelState::Up);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_probes_slow_after_a_minute_down_and_speed_up_on_a_network_change() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.connect(None).await.unwrap();
+        agent.transport.fail_with(Some(ExitFailure::Refused));
+        agent.signal(Signal::ExitFailed(ExitFailure::Refused)).await;
+        agent.until(is_down).await;
+
+        sleep(PROBE_SLOW_AFTER).await;
+        let before = agent.transport.connects().len();
+        sleep(Duration::from_secs(30)).await;
+        let slow = agent.transport.connects().len() - before;
+        assert!((3..=4).contains(&slow), "{slow} probes in 30 s");
+
+        agent.router.set_physical(path_over("en1", [10, 0, 0, 1]));
+        agent.signal(Signal::NetworkChanged).await;
+        sleep(SETTLED).await;
+        let before = agent.transport.connects().len();
+        sleep(Duration::from_secs(10)).await;
+        let fast = agent.transport.connects().len() - before;
+        assert!(fast >= 4, "{fast} probes in 10 s after the change");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_network_change_while_off_keeps_always_rules_on_the_exit() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+        let connects = agent.transport.connects().len();
+
+        agent.router.set_physical(path_over("en1", [10, 0, 0, 1]));
+        agent.signal(Signal::NetworkChanged).await;
+        sleep(SETTLED).await;
+
+        let status = agent.status();
+        assert_eq!(status.connection, ConnectionState::Off);
+        assert_eq!(status.routes.always, Some(RouteState::Through));
+        assert_eq!(agent.transport.connects().len(), connects + 1);
+        assert_eq!(agent.router.last_plan().mode, Mode::Off);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_network_change_while_off_without_rules_dials_nothing() {
+        let agent = Harness::imported(Profile::Full).await;
+
+        agent.router.set_physical(path_over("en1", [10, 0, 0, 1]));
+        agent.signal(Signal::NetworkChanged).await;
+        sleep(NETWORK_SETTLE * 2).await;
+
+        assert!(agent.transport.connects().is_empty());
+        assert_eq!(agent.status().connection, ConnectionState::Off);
+    }
+
+    #[test]
+    fn test_process_events_name_restarts_and_crash_loops() {
+        let entry = |health| ProcessEntry {
+            name: WGFRAME.to_owned(),
+            health,
+        };
+        let running = |restarts_24h| entry(ProcessHealth::Running { restarts_24h });
+        let looping = entry(ProcessHealth::CrashLoop { restarts_24h: 5 });
+
+        assert_eq!(
+            process_events(&[running(0)], &[running(1)]),
+            ["wgframe restarted (1 restarts in 24 h)"]
+        );
+        assert_eq!(
+            process_events(&[running(4)], std::slice::from_ref(&looping)),
+            ["wgframe keeps stopping: crash loop, 5 restarts in 24 h"]
+        );
+        let same = std::slice::from_ref(&looping);
+        assert!(process_events(same, same).is_empty());
+        assert_eq!(
+            process_events(&[looping], &[running(5)]),
+            ["wgframe running again"]
+        );
+    }
+
+    #[test]
+    fn test_describe_path_leaves_addresses_out() {
+        let path = path_over("en0", [192, 168, 1, 1]);
+
+        assert_eq!(describe_path(&path), "IPv4 en0 with a gateway, no IPv6");
+        assert_eq!(describe_path(&PhysicalPath::default()), "no IPv4, no IPv6");
     }
 
     #[tokio::test(start_paused = true)]

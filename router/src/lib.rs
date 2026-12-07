@@ -29,7 +29,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub use error::Error;
 pub use exit::{DatagramReceiver, DatagramSender, Exit};
 pub use net::{Network, Target};
-pub use platform::{Device, DnsCapture, NetworkConfig, PacketIo, Platform, TunConfig, Wake};
+pub use platform::{
+    Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TunConfig, Wake,
+};
 pub use router::{Event, MAX_TCP_FLOWS, Router, TUN};
 pub use socket2;
 

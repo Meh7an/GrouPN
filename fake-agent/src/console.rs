@@ -6,7 +6,7 @@ use contract::AgentError;
 use shared::{AgentStatus, ConnectionState, RuleCounts, Selection};
 
 use crate::{
-    FakeAgent, Fault, ParseError, Phase,
+    FakeAgent, Fault, HealthMode, ParseError, Phase,
     lan::{NotOnLan, Probe},
 };
 
@@ -23,6 +23,7 @@ commands:
                                                  change what the last probe found
   lan sample | lan empty                         the sample peers and services, or none
   local sample | local empty                     this device's sample services, or none
+  health ok | crash-loop | stale-stream          the health the status reports
   status            print the status
   help               print this text
   quit               stop the fake agent";
@@ -55,6 +56,8 @@ pub enum Command {
     Lan(bool),
     /// Fills this device's services with the sample (`true`), or empties them.
     Local(bool),
+    /// Reports this health from now on: a crash loop, a stale stream, or all well.
+    Health(HealthMode),
     Status,
     Help,
     Quit,
@@ -95,6 +98,7 @@ impl FromStr for Command {
             ["lan", "empty"] => Self::Lan(false),
             ["local", "sample"] => Self::Local(true),
             ["local", "empty"] => Self::Local(false),
+            ["health", mode] => Self::Health(mode.parse()?),
             ["status"] => Self::Status,
             ["help"] => Self::Help,
             ["quit" | "exit"] => Self::Quit,
@@ -179,6 +183,10 @@ pub fn apply(agent: &FakeAgent, command: Command) -> Result<String, Refusal> {
         Command::Local(sample) => {
             agent.set_sample_local(sample);
             return Ok(format!("local {}", if sample { "sample" } else { "empty" }));
+        }
+        Command::Health(mode) => {
+            agent.set_health(mode);
+            return Ok(format!("health {mode}"));
         }
         Command::Help => return Ok(HELP.to_owned()),
         Command::Status | Command::Quit => {}

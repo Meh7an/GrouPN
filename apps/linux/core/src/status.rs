@@ -1094,6 +1094,7 @@ pub(crate) mod tests {
             ConnectionState::Reconnecting {
                 selection: FULL,
                 since: SINCE,
+                cause: None,
             },
             Routes::default(),
         )
@@ -1119,9 +1120,11 @@ pub(crate) mod tests {
             ConnectionState::Connected { since, .. } => {
                 ConnectionState::Connected { selection, since }
             }
-            ConnectionState::Reconnecting { since, .. } => {
-                ConnectionState::Reconnecting { selection, since }
-            }
+            ConnectionState::Reconnecting { since, cause, .. } => ConnectionState::Reconnecting {
+                selection,
+                since,
+                cause,
+            },
             ConnectionState::Down { since, .. } => ConnectionState::Down { selection, since },
         };
         status

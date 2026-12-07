@@ -2,6 +2,7 @@
 //! and the CLI see, the state the agent saves, and a restart that restores it.
 
 use std::{
+    io::Write,
     net::{Ipv4Addr, SocketAddr},
     sync::Arc,
     time::Duration,
@@ -15,9 +16,11 @@ use shared::{
 use tempfile::TempDir;
 use tokio::{sync::oneshot, task::JoinHandle, time::timeout};
 use tonic::transport::Channel;
+use tracing_subscriber::fmt::MakeWriter;
 
 use crate::{
     Agent, Parts, ServeError, Settings,
+    diagnostics::DiagnosticsSources,
     fake::{FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel, sample_profile},
     serve,
     store::{Saved, Store},
@@ -41,12 +44,14 @@ struct Place {
     state: TempDir,
     #[cfg(unix)]
     socket: TempDir,
+    diagnostics: DiagnosticsSources,
 }
 
 impl Place {
     fn new() -> Self {
         Self {
             state: tempfile::tempdir().unwrap(),
+            diagnostics: DiagnosticsSources::default(),
             // macOS's per-user temp path eats into the 104 bytes a socket path may have.
             #[cfg(unix)]
             socket: tempfile::Builder::new()
@@ -106,7 +111,14 @@ impl Place {
         let shutdown = async {
             let _ = stopped.await;
         };
-        let served = tokio::spawn(serve(agent, handle, self.store(), incoming, shutdown));
+        let served = tokio::spawn(serve(
+            agent,
+            handle,
+            self.store(),
+            self.diagnostics.clone(),
+            incoming,
+            shutdown,
+        ));
         let client = Client::new(ipc::channel(&endpoint).await.unwrap());
         Served {
             client,
@@ -538,4 +550,61 @@ async fn test_stop_ends_open_status_streams() {
         while let Ok(Some(_)) = stream.message().await {}
     });
     ended.await.expect("the stream ended");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_diagnostics_export_holds_status_and_logs_but_no_secret() {
+    let profile = sample_profile();
+    let cdn = profile.cdn.clone().unwrap();
+    let secrets = [
+        profile.server.address.to_string(),
+        profile.server.reality_sni.as_str().to_owned(),
+        profile.server.reality_public_key.to_text(),
+        profile.server.short_id.expose_text().to_string(),
+        profile.server.wg_public_key.to_text(),
+        profile.wg_private_key.expose_text().to_string(),
+        profile.vless_uuid.expose_text().to_string(),
+        cdn.domain.as_str().to_owned(),
+        cdn.path.as_str().to_owned(),
+        "104.16.1.1".to_owned(),
+    ];
+    let place = Place::new();
+    {
+        let mut writer = place.diagnostics.log_ring.make_writer();
+        for secret in &secrets {
+            writeln!(writer, "INFO a line that leaks {secret}").unwrap();
+        }
+    }
+    let mut served = place.serve().await;
+    served.import(node_bundle(), true).await;
+    served.until(is_connected).await;
+
+    let answer = served
+        .client
+        .export_diagnostics(v1::ExportDiagnosticsRequest {
+            client: "GrouPN for tests 0.0.0".to_owned(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+
+    let Some(v1::export_diagnostics_response::Result::Report(report)) = answer.result else {
+        panic!("the export is refused");
+    };
+    assert!(report.file_name.starts_with("GrouPN-diagnostics-"));
+    assert!(report.text.contains("App         GrouPN for tests 0.0.0"));
+    assert!(
+        report
+            .text
+            .contains("connection  connected (lan via reality)")
+    );
+    assert!(report.text.contains("connected (lan via reality)\n"));
+    assert!(report.text.contains("a line that leaks [server]"));
+    for secret in &secrets {
+        assert!(
+            !report.text.contains(secret.as_str()),
+            "{secret} left in the export"
+        );
+    }
+    served.stop().await;
 }

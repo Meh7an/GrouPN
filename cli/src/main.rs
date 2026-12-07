@@ -5,7 +5,11 @@ mod admin;
 mod overlay;
 mod show;
 
-use std::{io::Write as _, path::PathBuf, process::ExitCode};
+use std::{
+    io::Write as _,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -84,6 +88,14 @@ enum Command {
     Address(overlay::AddressCommand),
     /// Admin actions, each signed with an SSH key on the server's admin list.
     Admin(admin::AdminArgs),
+    /// Saves a diagnostics report to share: status, health, recent events and logs, with keys,
+    /// UUIDs, tokens and the server's address taken out.
+    Diagnostics {
+        /// Where to save it (`-` prints it); its suggested name in this folder by default. An
+        /// existing file is never replaced.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -235,6 +247,7 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Services(args) => overlay::services(&mut client, args).await,
         Command::Address(command) => overlay::address(&mut client, command).await,
         Command::Admin(args) => admin::run(&mut client, args).await,
+        Command::Diagnostics { out } => diagnostics(&mut client, out).await,
     }
 }
 
@@ -454,16 +467,45 @@ async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
                 std::io::stdout().write_all(&exported.content)?;
                 return Ok(());
             };
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .and_then(|mut handle| handle.write_all(&exported.content))
-                .with_context(|| format!("cannot create {}", path.display()))?;
+            write_new(&path, &exported.content)?;
             println!("exported to {}", path.display());
             Ok(())
         }
     }
+}
+
+/// Writes `content` to a new file at `path`, never over one that exists.
+fn write_new(path: &Path, content: &[u8]) -> Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut handle| handle.write_all(content))
+        .with_context(|| format!("cannot create {}", path.display()))
+}
+
+/// Saves the agent's diagnostics report, already redacted, to `out` (`-` for stdout) or to its
+/// suggested name in this folder.
+async fn diagnostics(client: &mut Client, out: Option<PathBuf>) -> Result<()> {
+    let request = v1::ExportDiagnosticsRequest {
+        client: format!("groupn {}", env!("CARGO_PKG_VERSION")),
+    };
+    let answer = client.export_diagnostics(request).await?;
+    let report = match answer.into_inner().result {
+        Some(v1::export_diagnostics_response::Result::Report(report)) => report,
+        Some(v1::export_diagnostics_response::Result::Error(error)) => {
+            return Err(refused(error));
+        }
+        None => bail!("the agent sent an empty answer"),
+    };
+    let path = out.unwrap_or_else(|| PathBuf::from(&report.file_name));
+    if path.as_os_str() == "-" {
+        print!("{}", report.text);
+        return Ok(());
+    }
+    write_new(&path, report.text.as_bytes())?;
+    println!("saved to {}", path.display());
+    Ok(())
 }
 
 fn domain_match(exact: bool) -> v1::DomainMatch {

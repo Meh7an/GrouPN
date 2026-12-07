@@ -3,12 +3,13 @@
 
 use std::{
     io,
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
 
 use socket2::{Domain, Socket};
+use tokio::sync::watch;
 
 use crate::net::Network;
 
@@ -79,6 +80,24 @@ pub struct NetworkConfig {
     pub dns: DnsCapture,
 }
 
+/// One default route of the physical network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathLink {
+    /// The interface's name, or its index where the OS names none ("interface 12").
+    pub name: String,
+    pub index: u32,
+    /// `None` on point-to-point links.
+    pub gateway: Option<IpAddr>,
+}
+
+/// The physical network's default routes, skipping the agent's own interfaces. A change of
+/// either means the device moved to another network.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PhysicalPath {
+    pub v4: Option<PathLink>,
+    pub v6: Option<PathLink>,
+}
+
 /// The TUN, routes and DNS of one OS.
 pub trait Platform: Send + Sync + 'static {
     /// The OS's TUN.
@@ -118,4 +137,8 @@ pub trait Platform: Send + Sync + 'static {
     /// The physical network's own DNS servers, never the router's resolver. Asked at each lookup,
     /// so it must answer from memory.
     fn resolvers(&self) -> Vec<SocketAddr>;
+
+    /// The physical path as last read, updated whenever the platform sees it change, whether a
+    /// TUN is open or not.
+    fn physical(&self) -> watch::Receiver<PhysicalPath>;
 }

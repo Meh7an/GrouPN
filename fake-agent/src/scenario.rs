@@ -5,7 +5,7 @@ use std::{fmt, str::FromStr};
 use contract::BundleSummary;
 use shared::RuleLists;
 
-use crate::{ParseError, bundle};
+use crate::{ParseError, bundle, health::HealthMode};
 
 /// The bundle the scenarios with a profile start from: the laptop-07 fixture.
 const SAMPLE_BUNDLE: &[u8] = include_bytes!("../fixtures/laptop-07.groupn");
@@ -27,16 +27,22 @@ pub enum Scenario {
     Connected,
     /// Connected, then dropping and coming back in a loop: reconnecting, back, down, back.
     Flaky,
+    /// Connected in Full while wgframe keeps stopping: a crash loop.
+    CrashLoop,
+    /// Reconnecting in Full because the stream sends and gets nothing back.
+    StaleStream,
 }
 
 impl Scenario {
     /// Every scenario, in the order `--help` lists them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::FirstRun,
         Self::Ready,
         Self::Rules,
         Self::Connected,
         Self::Flaky,
+        Self::CrashLoop,
+        Self::StaleStream,
     ];
 
     /// The name `--scenario` takes.
@@ -47,6 +53,8 @@ impl Scenario {
             Self::Rules => "rules",
             Self::Connected => "connected",
             Self::Flaky => "flaky",
+            Self::CrashLoop => "crash-loop",
+            Self::StaleStream => "stale-stream",
         }
     }
 
@@ -54,14 +62,14 @@ impl Scenario {
     pub fn device(self) -> Option<BundleSummary> {
         match self {
             Self::FirstRun => None,
-            Self::Ready | Self::Rules | Self::Connected | Self::Flaky => Some(sample_device()),
+            _ => Some(sample_device()),
         }
     }
 
     /// The rules at the start.
     pub fn rules(self) -> RuleLists {
         let mut rules = RuleLists::new();
-        if matches!(self, Self::Rules | Self::Connected | Self::Flaky) {
+        if !matches!(self, Self::FirstRun | Self::Ready) {
             rules.import(SAMPLE_RULES.as_bytes());
         }
         rules
@@ -69,7 +77,16 @@ impl Scenario {
 
     /// Whether the tunnel is up at the start.
     pub const fn starts_connected(self) -> bool {
-        matches!(self, Self::Connected | Self::Flaky)
+        matches!(self, Self::Connected | Self::Flaky | Self::CrashLoop)
+    }
+
+    /// The health reported at the start.
+    pub const fn health(self) -> HealthMode {
+        match self {
+            Self::CrashLoop => HealthMode::CrashLoop,
+            Self::StaleStream => HealthMode::StaleStream,
+            _ => HealthMode::Healthy,
+        }
     }
 
     /// Whether the tunnel keeps dropping and coming back while connected.

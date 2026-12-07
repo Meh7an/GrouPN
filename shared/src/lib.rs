@@ -3,7 +3,8 @@
 //! - [`method`]: the method's fixed overlay network and ports.
 //! - Peers, profiles and exit routes, and [`ClientProfile`], everything one device needs.
 //! - Routing rules (decision 9): [`RoutingRule`] and [`RuleLists`], and their rules file.
-//! - The agent's status ([`AgentStatus`]), services, and admin actions with their audit log.
+//! - The agent's status ([`AgentStatus`]), services, and admin actions with their audit log;
+//!   [`status_text`] writes the status as plain text.
 //! - [`ServerState`], the exact contents of gen.py's `out/state.json`.
 //! - [`api`]: the messages between the agent and the server companion.
 //! - [`bundle`]: the `.groupn` file that carries a node's profile from the server to the agent.
@@ -32,6 +33,7 @@ mod service;
 mod sql;
 mod state_json;
 mod status;
+pub mod status_text;
 mod time;
 
 pub use admin::{
@@ -60,7 +62,7 @@ pub use service::{LocalService, Protocol, Reachability, ServiceEntry, ServiceNam
 pub use state_json::{CdnKeys, ClientKeys, ServerKeys, ServerState, StateError};
 pub use status::{
     AgentStatus, ConnectionState, ExitFailure, ExitHealth, HealthCheck, PortHealth, ProcessEntry,
-    ProcessHealth, RouteState, Routes, Selection, StreamHealth, TunnelHealth,
+    ProcessHealth, ReconnectCause, RouteState, Routes, Selection, StreamHealth, TunnelHealth,
 };
 pub use time::Timestamp;
 

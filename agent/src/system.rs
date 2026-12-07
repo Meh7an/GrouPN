@@ -1,14 +1,14 @@
 //! The real agent on this OS: its folders, its parts as `examples/console.rs` wires them, and
 //! its endpoint (M3.1, the names and paths in Locked Decisions).
 
-use std::{
-    io,
-    path::{Path, PathBuf},
-};
+use std::{io, path::PathBuf};
 
 use agent::{
-    Agent, Parts, Settings as AgentSettings, VpnExit, parts::SystemClock, relay_events,
-    relay_router_events, serve, store::Store,
+    Agent, Parts, Settings as AgentSettings, VpnExit,
+    diagnostics::{DiagnosticsSources, LogRing},
+    parts::SystemClock,
+    relay_events, relay_network_changes, relay_router_events, serve,
+    store::Store,
 };
 use anyhow::{Context, Result};
 use tokio::sync::mpsc;
@@ -22,7 +22,7 @@ const EVENT_QUEUE: usize = 16;
 fn program_folder() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("cannot find this program's path")?;
     exe.parent()
-        .map(Path::to_owned)
+        .map(std::path::Path::to_owned)
         .context("this program has no folder")
 }
 
@@ -31,7 +31,7 @@ fn program_folder() -> Result<PathBuf> {
 /// # Errors
 /// When a folder, the endpoint or a part cannot be set up, or the server fails.
 #[cfg(windows)]
-pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
+pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Result<()> {
     use backend::windows::{Settings, TunPlatform, WindowsProbe, WireGuard};
     use ipc::Endpoint;
 
@@ -58,7 +58,13 @@ pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
         platform,
         tunnel,
         WindowsProbe::new(),
-        &data,
+        Keep {
+            store: Store::in_dir(&data),
+            diagnostics: DiagnosticsSources {
+                log_ring,
+                child_logs: Vec::new(),
+            },
+        },
         incoming,
         shutdown,
     )
@@ -70,7 +76,7 @@ pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
 /// # Errors
 /// When the group, a folder, the endpoint or a part cannot be set up, or the server fails.
 #[cfg(target_os = "linux")]
-pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
+pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Result<()> {
     use backend::linux::{LinuxProbe, Settings, TunPlatform, WireGuard};
 
     let incoming = unix::listen().await?;
@@ -91,7 +97,13 @@ pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
         platform,
         tunnel,
         LinuxProbe::new(),
-        &state,
+        Keep {
+            store: Store::in_dir(&state),
+            diagnostics: DiagnosticsSources {
+                log_ring,
+                child_logs: Vec::new(),
+            },
+        },
         incoming,
         shutdown,
     )
@@ -103,9 +115,10 @@ pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
 /// # Errors
 /// When the group, a folder, the endpoint or a part cannot be set up, or the server fails.
 #[cfg(target_os = "macos")]
-pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
+pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Result<()> {
     use backend::macos::{MacProbe, Settings, TunPlatform, WireGuard, WireGuardSettings};
 
+    const WIREGUARD_LOG: &str = "/Library/Logs/GrouPN/wireguard-go.log";
     let folder = program_folder()?;
     let incoming = unix::listen().await?;
     let state = folder.join("state");
@@ -122,7 +135,7 @@ pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
         WireGuardSettings {
             program: folder.join("wireguard-go"),
             state_dir: run,
-            log_file: PathBuf::from("/Library/Logs/GrouPN/wireguard-go.log"),
+            log_file: PathBuf::from(WIREGUARD_LOG),
         },
         router_events.clone(),
     );
@@ -136,7 +149,13 @@ pub async fn run(shutdown: impl Future<Output = ()>) -> Result<()> {
         tunnel,
         MacProbe::new(),
         (router_events, router_received),
-        &state,
+        Keep {
+            store: Store::in_dir(&state),
+            diagnostics: DiagnosticsSources {
+                log_ring,
+                child_logs: vec![("wireguard-go".to_owned(), PathBuf::from(WIREGUARD_LOG))],
+            },
+        },
         incoming,
         shutdown,
     )
@@ -148,7 +167,7 @@ async fn start<P, W, S, I, IO>(
     platform: P,
     tunnel: W,
     probe: S,
-    state: &Path,
+    keep: Keep,
     incoming: I,
     shutdown: impl Future<Output = ()>,
 ) -> Result<()>
@@ -165,7 +184,13 @@ where
         + 'static,
 {
     let events = mpsc::channel(EVENT_QUEUE);
-    start_with_events(platform, tunnel, probe, events, state, incoming, shutdown).await
+    start_with_events(platform, tunnel, probe, events, keep, incoming, shutdown).await
+}
+
+/// Where the agent keeps its state, and the logs its diagnostics export reads.
+struct Keep {
+    store: Store,
+    diagnostics: DiagnosticsSources,
 }
 
 /// Builds the transport, the router and the agent over this OS's parts, then serves.
@@ -174,7 +199,7 @@ async fn start_with_events<P, W, S, I, IO>(
     tunnel: W,
     probe: S,
     (router_events, router_received): (mpsc::Sender<router::Event>, mpsc::Receiver<router::Event>),
-    state: &Path,
+    keep: Keep,
     incoming: I,
     shutdown: impl Future<Output = ()>,
 ) -> Result<()>
@@ -193,6 +218,7 @@ where
     let (transport_events, transport_received) = mpsc::channel(EVENT_QUEUE);
     let client = Client::new(Some(transport_events));
     let router = router::Router::new(platform, VpnExit::new(client.clone()), router_events);
+    let network_changes = router.physical_changes();
     let (agent, handle) = Agent::new(
         Parts {
             transport: client,
@@ -205,8 +231,16 @@ where
     );
     tokio::spawn(relay_events(transport_received, handle.signals()));
     tokio::spawn(relay_router_events(router_received, handle.signals()));
-    let store = Store::in_dir(state);
-    serve(agent, handle, store, incoming, shutdown).await?;
+    tokio::spawn(relay_network_changes(network_changes, handle.signals()));
+    serve(
+        agent,
+        handle,
+        keep.store,
+        keep.diagnostics,
+        incoming,
+        shutdown,
+    )
+    .await?;
     Ok(())
 }
 

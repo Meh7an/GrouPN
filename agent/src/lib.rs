@@ -10,10 +10,11 @@
 //! [`serve`] runs an agent behind the contract's `Agent` service ([`AgentService`], M3.1) on the
 //! local pipe or socket, with its state saved across restarts ([`store`]). The `groupn-agent`
 //! binary runs it as a service on each OS. Admin calls go to the server companion through
-//! [`companion`].
+//! [`companion`]. [`diagnostics`] builds the redacted report the apps export.
 
 mod agent;
 pub mod companion;
+pub mod diagnostics;
 mod error;
 mod exit;
 #[cfg(test)]
@@ -51,6 +52,6 @@ pub use logs::{LOG_FILE_LIMIT, LOG_FILES, RotatingLog};
 pub use process::{ChildError, ChildExit, ChildSpec, ProcessRunner, RunningChild, supervise_child};
 pub use restart::{RestartTracker, Scoped, supervise};
 pub use routes::routes;
-pub use routing::{VpnExit, VpnReceiver, VpnSender, relay_router_events};
+pub use routing::{VpnExit, VpnReceiver, VpnSender, relay_network_changes, relay_router_events};
 pub use rpc::AgentService;
 pub use serve::{STOP_WAIT, ServeError, serve};

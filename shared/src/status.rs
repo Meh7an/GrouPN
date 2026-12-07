@@ -30,10 +30,13 @@ pub enum ConnectionState {
         selection: Selection,
         since: Timestamp,
     },
-    /// Lost briefly; the agent is bringing it back. `since` is when it dropped.
+    /// Lost briefly; the agent is bringing it back. `since` is when it dropped. `cause` is unset
+    /// from agents before contract revision 8.
     Reconnecting {
         selection: Selection,
         since: Timestamp,
+        #[serde(default)]
+        cause: Option<ReconnectCause>,
     },
     /// REALITY has been unreachable since `since`; *always* rules go direct until it returns.
     Down {
@@ -53,6 +56,20 @@ impl ConnectionState {
             | Self::Down { selection, .. } => Some(*selection),
         }
     }
+}
+
+/// Why the agent is reconnecting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReconnectCause {
+    /// The exit route is being replaced: an exit switch, or its connection closed.
+    Exit,
+    /// The stream sent and got nothing back, so it is being replaced.
+    Stream,
+    /// The tunnel's interface disappeared.
+    Tunnel,
+    /// The network changed or the device woke from sleep.
+    Network,
 }
 
 /// Where one kind of traffic goes right now: the route line's patterns in the design.

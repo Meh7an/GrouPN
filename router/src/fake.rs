@@ -21,7 +21,7 @@ use smoltcp::{
 use socket2::{Domain, Socket};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
-    sync::mpsc,
+    sync::{mpsc, watch},
 };
 
 use crate::{
@@ -29,7 +29,7 @@ use crate::{
     exit::{DatagramReceiver, DatagramSender, Exit},
     net::Target,
     packet,
-    platform::{Device, NetworkConfig, PacketIo, Platform, TunConfig, Wake},
+    platform::{Device, NetworkConfig, PacketIo, PhysicalPath, Platform, TunConfig, Wake},
     router::TUN,
     stack::device::QueueDevice,
 };
@@ -373,6 +373,7 @@ pub struct FakePlatform {
     pub refuse_configure: AtomicBool,
     pub refuse_open: AtomicBool,
     pub binds: AtomicU32,
+    pub path: watch::Sender<PhysicalPath>,
 }
 
 impl FakePlatform {
@@ -445,6 +446,10 @@ impl Platform for Arc<FakePlatform> {
 
     fn resolvers(&self) -> Vec<SocketAddr> {
         self.resolvers.lock().unwrap().clone()
+    }
+
+    fn physical(&self) -> watch::Receiver<PhysicalPath> {
+        self.path.subscribe()
     }
 }
 

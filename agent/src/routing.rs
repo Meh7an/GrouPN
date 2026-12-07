@@ -7,10 +7,11 @@ use std::{
 };
 
 use overlay_core::RouterPlan;
+use router::PhysicalPath;
 use shared::DomainName;
 use tokio::{
     io::{ReadHalf, WriteHalf},
-    sync::mpsc,
+    sync::{mpsc, watch},
 };
 use transport::{
     Client, MAX_DATAGRAM, SecureStream, Stream, Target, TargetHost, UdpReceiver, UdpSender,
@@ -95,6 +96,10 @@ impl<P: router::Platform, E: router::Exit> Router for router::Router<P, E> {
             .await
             .map_err(|error| BackendError::new(described(&error)))
     }
+
+    fn physical(&self) -> PhysicalPath {
+        router::Router::physical(self)
+    }
 }
 
 /// An error with what caused it, for the agent's log.
@@ -120,6 +125,18 @@ pub async fn relay_router_events(
             _ => continue,
         };
         if signals.send(signal).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Tells the agent of each change of the physical path, until either side ends.
+pub async fn relay_network_changes(
+    mut changes: watch::Receiver<PhysicalPath>,
+    signals: mpsc::Sender<Signal>,
+) {
+    while changes.changed().await.is_ok() {
+        if signals.send(Signal::NetworkChanged).await.is_err() {
             return;
         }
     }
@@ -188,6 +205,10 @@ mod tests {
 
         fn resolvers(&self) -> Vec<SocketAddr> {
             Vec::new()
+        }
+
+        fn physical(&self) -> watch::Receiver<PhysicalPath> {
+            watch::channel(PhysicalPath::default()).1
         }
     }
 
@@ -258,5 +279,25 @@ mod tests {
 
         assert_eq!(signals.recv().await, Some(Signal::TunLost));
         assert_eq!(signals.recv().await, None);
+    }
+
+    #[tokio::test]
+    async fn test_relay_turns_a_path_change_into_its_signal() {
+        let (path, changes) = watch::channel(PhysicalPath::default());
+        let (signal_tx, mut signals) = mpsc::channel(1);
+        let relay = tokio::spawn(relay_network_changes(changes, signal_tx));
+
+        path.send_replace(PhysicalPath {
+            v4: Some(router::PathLink {
+                name: "en0".to_owned(),
+                index: 4,
+                gateway: Some(Ipv4Addr::new(192, 168, 1, 1).into()),
+            }),
+            v6: None,
+        });
+
+        assert_eq!(signals.recv().await, Some(Signal::NetworkChanged));
+        drop(path);
+        relay.await.unwrap();
     }
 }

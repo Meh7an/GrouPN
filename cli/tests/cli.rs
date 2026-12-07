@@ -93,6 +93,31 @@ async fn test_info_and_status_of_a_ready_agent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_status_and_diagnostics_show_a_crash_loop() {
+    let fake = Fake::start(Scenario::CrashLoop);
+    let status = fake.groupn(&["status"]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    assert!(
+        stdout(&status).contains("process     wgframe: crash loop, 7 restarts in 24 h"),
+        "{}",
+        stdout(&status)
+    );
+
+    let folder = TempDir::new().unwrap();
+    let saved = folder.path().join("report.txt");
+    let save = fake.groupn(&["diagnostics", "--out", saved.to_str().unwrap()]);
+    assert!(save.status.success(), "{}", stderr(&save));
+    let report = std::fs::read_to_string(&saved).unwrap();
+    assert!(report.contains("App         groupn "), "{report}");
+    assert!(report.contains("crash loop"), "{report}");
+    let again = fake.groupn(&["diagnostics", "--out", saved.to_str().unwrap()]);
+    assert!(
+        !again.status.success(),
+        "an existing file is never replaced"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_connect_then_disconnect() {
     let fake = Fake::start(Scenario::Ready);
     let connect = fake.groupn(&["connect", "full", "reality"]);

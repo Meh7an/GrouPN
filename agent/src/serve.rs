@@ -12,6 +12,7 @@ use tracing::{info, warn};
 
 use crate::{
     Agent, AgentHandle,
+    diagnostics::DiagnosticsSources,
     parts::{Clock, Router, SystemProbe, Transport, TunnelBackend},
     rpc::AgentService,
     store::Store,
@@ -33,7 +34,8 @@ pub enum ServeError {
 /// Runs `agent`, gives it what `store` saved, and serves the contract on `incoming` until
 /// `shutdown` completes. Then the server stops taking calls, open status streams end, and the
 /// agent takes the tunnel down before this returns. The saved state keeps whether the user
-/// left it connected, so the next start connects again.
+/// left it connected, so the next start connects again. The diagnostics export reads its logs
+/// from `diagnostics`.
 ///
 /// # Errors
 /// [`ServeError::State`] when the state file cannot be read, [`ServeError::Server`] when the
@@ -42,6 +44,7 @@ pub async fn serve<T, R, W, S, C, I, IO>(
     agent: Agent<T, R, W, S, C>,
     handle: AgentHandle,
     store: Store,
+    diagnostics: DiagnosticsSources,
     incoming: I,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), ServeError>
@@ -57,7 +60,9 @@ where
 {
     let running = tokio::spawn(agent.run());
     let (stop, stopping) = watch::channel(false);
-    let service = AgentService::restore(handle, store, stopping).await?;
+    let service = AgentService::restore(handle, store, stopping)
+        .await?
+        .with_diagnostics(diagnostics);
     let sync = service.spawn_sync();
     let signal = async {
         shutdown.await;

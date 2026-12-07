@@ -13,11 +13,12 @@ use std::{
 };
 
 use router::{
-    Device, DnsCapture, NetworkConfig, PacketIo, Platform, TUN, TunConfig, Wake,
+    Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TUN, TunConfig,
+    Wake,
     socket2::{Domain, Socket},
 };
 use tokio::{
-    sync::Mutex as AsyncMutex,
+    sync::{Mutex as AsyncMutex, watch},
     task::{JoinHandle, spawn_blocking},
     time::sleep,
 };
@@ -65,6 +66,8 @@ struct Shared {
     settings: Settings,
     network: AsyncMutex<Applied>,
     physical: Mutex<Snapshot>,
+    /// The paths of `physical`, for the agent.
+    path: watch::Sender<PhysicalPath>,
 }
 
 /// What is set in Linux now.
@@ -87,6 +90,20 @@ struct Snapshot {
     resolvers: Vec<SocketAddr>,
 }
 
+impl Snapshot {
+    fn path(&self) -> PhysicalPath {
+        let link = |path: &Path| PathLink {
+            name: path.link.clone(),
+            index: path.index,
+            gateway: Some(path.gateway),
+        };
+        PhysicalPath {
+            v4: self.v4.as_ref().map(link),
+            v6: self.v6.as_ref().map(link),
+        }
+    }
+}
+
 impl TunPlatform {
     /// Reads the physical network and starts following its changes, on the current runtime.
     ///
@@ -100,6 +117,7 @@ impl TunPlatform {
         let shared = Arc::new(Shared {
             settings,
             network: AsyncMutex::default(),
+            path: watch::Sender::new(physical.path()),
             physical: Mutex::new(physical),
         });
         let notices = Notices::listen()?;
@@ -175,6 +193,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    /// Keeps `found` as the physical network, and tells the agent when its paths moved.
+    fn store_physical(&self, found: Snapshot) {
+        let path = found.path();
+        *lock(&self.physical) = found;
+        self.path.send_if_modified(|current| {
+            let changed = *current != path;
+            *current = path;
+            changed
+        });
+    }
+
     /// Follows the physical network: excluded routes move to its new path.
     async fn network_changed(&self) {
         let found = match read_physical().await {
@@ -185,19 +214,16 @@ impl Shared {
             }
         };
         let mut applied = self.network.lock().await;
-        {
-            let mut physical = lock(&self.physical);
-            if *physical == found {
-                return;
-            }
-            tracing::info!(
-                v4 = ?found.v4.as_ref().map(|path| &path.link),
-                v6 = ?found.v6.as_ref().map(|path| &path.link),
-                resolvers = found.resolvers.len(),
-                "the physical network changed"
-            );
-            *physical = found;
+        if *lock(&self.physical) == found {
+            return;
         }
+        tracing::info!(
+            v4 = ?found.v4.as_ref().map(|path| &path.link),
+            v6 = ?found.v6.as_ref().map(|path| &path.link),
+            resolvers = found.resolvers.len(),
+            "the physical network changed"
+        );
+        self.store_physical(found);
         if let Some(wanted) = applied.wanted.clone()
             && let Err(error) = self.route(&mut applied, &wanted).await
         {
@@ -208,7 +234,7 @@ impl Shared {
     async fn configure(&self, wanted: &NetworkConfig) -> io::Result<()> {
         let mut applied = self.network.lock().await;
         // Read again now: a notice may not have settled yet.
-        *lock(&self.physical) = read_physical().await?;
+        self.store_physical(read_physical().await?);
         self.route(&mut applied, wanted).await?;
         applied.wanted = Some(wanted.clone());
         let current = applied.dns.clone().unwrap_or(DnsCapture::None);
@@ -471,6 +497,10 @@ impl Platform for TunPlatform {
     fn resolvers(&self) -> Vec<SocketAddr> {
         lock(&self.shared.physical).resolvers.clone()
     }
+
+    fn physical(&self) -> watch::Receiver<PhysicalPath> {
+        self.shared.path.subscribe()
+    }
 }
 
 /// The open TUN. It is not persistent: the kernel removes it, its routes and its DNS settings
@@ -546,6 +576,7 @@ mod tests {
             },
             network: AsyncMutex::default(),
             physical: Mutex::default(),
+            path: watch::Sender::default(),
         }
     }
 

@@ -9,11 +9,15 @@ use std::{
     io::IsTerminal,
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
 };
 
-use agent::RotatingLog;
+use agent::{RotatingLog, diagnostics::LogRing};
 use tracing::{error, level_filters::LevelFilter};
+use tracing_subscriber::fmt::writer::MakeWriterExt;
+
+/// The agent's recent log lines for the diagnostics export, beside whichever log it writes.
+static LOG_RING: LazyLock<LogRing> = LazyLock::new(LogRing::default);
 
 const USAGE: &str = "\
 usage: groupn-agent run [--log-file PATH] [--debug]
@@ -118,7 +122,7 @@ fn run(shutdown: impl Future<Output = ()>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(system::run(shutdown)) {
+    match runtime.block_on(system::run(shutdown, LOG_RING.clone())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             error!("{error:#}");
@@ -131,7 +135,7 @@ fn log_to_stderr(level: LevelFilter) {
     tracing_subscriber::fmt()
         .with_max_level(level)
         .with_ansi(std::io::stderr().is_terminal())
-        .with_writer(std::io::stderr)
+        .with_writer(std::io::stderr.and(LOG_RING.clone()))
         .init();
 }
 
@@ -150,7 +154,7 @@ fn log_into(log: RotatingLog, level: LevelFilter) {
     tracing_subscriber::fmt()
         .with_max_level(level)
         .with_ansi(false)
-        .with_writer(Mutex::new(log))
+        .with_writer(Mutex::new(log).and(LOG_RING.clone()))
         .init();
 }
 

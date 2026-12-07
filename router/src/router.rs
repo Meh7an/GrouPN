@@ -12,7 +12,11 @@ use std::{
 };
 
 use overlay_core::{ROUTER_FAKE_IP_RANGE, RouterPlan};
-use tokio::{runtime::Handle, sync::mpsc, task::spawn_blocking};
+use tokio::{
+    runtime::Handle,
+    sync::{mpsc, watch},
+    task::spawn_blocking,
+};
 use tracing::{debug, warn};
 
 use crate::{
@@ -22,7 +26,7 @@ use crate::{
     exit::Exit,
     fakeip::FakePool,
     net::Network,
-    platform::{Device, DnsCapture, NetworkConfig, Platform, TunConfig, Wake},
+    platform::{Device, DnsCapture, NetworkConfig, PhysicalPath, Platform, TunConfig, Wake},
     stack,
     table::Table,
 };
@@ -180,6 +184,16 @@ impl<P: Platform, E: Exit> Router<P, E> {
     /// Returns why no resolver gave an address.
     pub async fn resolve(&self, name: &str) -> io::Result<Ipv4Addr> {
         direct::resolve(&self.core.platform, name).await
+    }
+
+    /// The physical path as the platform last read it.
+    pub fn physical(&self) -> PhysicalPath {
+        self.core.platform.physical().borrow().clone()
+    }
+
+    /// Changes of the physical path, as the platform sees them.
+    pub fn physical_changes(&self) -> watch::Receiver<PhysicalPath> {
+        self.core.platform.physical()
     }
 
     #[cfg(test)]

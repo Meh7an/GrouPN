@@ -15,7 +15,7 @@ use contract::{
 use shared::{
     AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
     LocalService, Peer, PeerStatus, Profile, RULES_FILE_NAME, RoutingRule, RuleError, RuleListKind,
-    RuleLists, Selection, ServiceSpec, ValidationError,
+    RuleLists, Selection, ServiceSpec, Timestamp, ValidationError,
     api::{
         AddressChangeRequest, AdminChallengeRequest, Exits, ServiceList, SetServices,
         SignedAdminAction, check_services,
@@ -30,6 +30,7 @@ use tracing::{error, info, warn};
 use crate::{
     AgentHandle, Error, Scoped,
     companion::{Companion, CompanionError},
+    diagnostics::{self, DiagnosticsSources},
     store::{Saved, Store},
     sync,
 };
@@ -125,6 +126,7 @@ macro_rules! reply {
 pub struct AgentService {
     inner: Arc<Inner>,
     companion: Companion,
+    diagnostics: DiagnosticsSources,
 }
 
 #[derive(Debug)]
@@ -185,6 +187,7 @@ impl AgentService {
                 wake: Notify::new(),
             }),
             companion: Companion::default(),
+            diagnostics: DiagnosticsSources::default(),
         })
     }
 
@@ -192,6 +195,13 @@ impl AgentService {
     #[must_use]
     pub fn with_companion(mut self, companion: Companion) -> Self {
         self.companion = companion;
+        self
+    }
+
+    /// Reads the diagnostics export's logs from `sources`.
+    #[must_use]
+    pub fn with_diagnostics(mut self, sources: DiagnosticsSources) -> Self {
+        self.diagnostics = sources;
         self
     }
 
@@ -446,6 +456,27 @@ impl AgentService {
 
     fn handle(&self) -> &AgentHandle {
         &self.inner.handle
+    }
+
+    /// The diagnostics report, redacted with the saved profile's values. The profile itself
+    /// never goes into it.
+    async fn diagnostics_report(&self, client: &str) -> diagnostics::Report {
+        let profile = self.saved().await.profile.clone();
+        let handle = self.handle();
+        let status = handle.status().borrow().clone();
+        let sources = &self.diagnostics;
+        let child_logs = sources.read_child_logs();
+        let input = diagnostics::ReportInput {
+            client,
+            now: Timestamp::now(),
+            system: &diagnostics::system_text(),
+            status: &status,
+            events: &handle.events().snapshot(),
+            path: &handle.physical(),
+            agent_log: &sources.log_ring.lines(),
+            child_logs: &child_logs,
+        };
+        diagnostics::build(&input, &diagnostics::Redactor::new(profile.as_ref()))
     }
 
     async fn saved(&self) -> MutexGuard<'_, Saved> {
@@ -953,6 +984,24 @@ impl v1::agent_server::Agent for AgentService {
             get_server_settings_response,
             Settings,
             result
+        )
+    }
+
+    async fn export_diagnostics(
+        &self,
+        request: Request<v1::ExportDiagnosticsRequest>,
+    ) -> Result<Response<v1::ExportDiagnosticsResponse>, Status> {
+        let report = self.diagnostics_report(&request.into_inner().client).await;
+        info!(bytes = report.text.len(), "diagnostics exported");
+        let report = v1::DiagnosticsReport {
+            file_name: report.file_name,
+            text: report.text,
+        };
+        reply!(
+            ExportDiagnosticsResponse,
+            export_diagnostics_response,
+            Report,
+            Ok::<_, Fault>(report)
         )
     }
 }

@@ -33,7 +33,8 @@ pub use types::BundleSummary;
 /// Revision 6 adds `GetServerSettings` and `SettingsChanged.root_step` (M5.4b).
 /// Revision 7 adds `ValidationError.RuleListHeader` and `RuleOutsideList`, for rules-file
 /// lines an import skips (M5.5).
-pub const CONTRACT_REVISION: u32 = 7;
+/// Revision 8 adds `ConnectionState.Reconnecting.cause` and `ExportDiagnostics` (M6.1).
+pub const CONTRACT_REVISION: u32 = 8;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

@@ -18,7 +18,7 @@ mod console {
 
     use agent::{
         Agent, AgentHandle, Parts, Settings as AgentSettings, VpnExit, parts::SystemClock,
-        relay_events, relay_router_events,
+        relay_events, relay_network_changes, relay_router_events,
     };
     #[cfg(target_os = "linux")]
     use backend::linux::{LinuxProbe, Settings, TunPlatform, WireGuard};
@@ -116,6 +116,7 @@ mod console {
         #[cfg(not(target_os = "macos"))]
         let (platform, tunnel, probe) = os_parts(&args).await?;
         let router = router::Router::new(platform, VpnExit::new(client.clone()), router_events);
+        let network_changes = router.physical_changes();
         let (agent, handle) = Agent::new(
             Parts {
                 transport: client,
@@ -128,6 +129,7 @@ mod console {
         );
         tokio::spawn(relay_events(transport_received, handle.signals()));
         tokio::spawn(relay_router_events(router_received, handle.signals()));
+        tokio::spawn(relay_network_changes(network_changes, handle.signals()));
         let running = tokio::spawn(agent.run());
 
         let first = Selection {

@@ -5,11 +5,12 @@ use std::{
     net::Ipv4Addr,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicI64, AtomicU32, Ordering},
     },
 };
 
 use overlay_core::{RouterPlan, TransportConfig};
+use router::{PathLink, PhysicalPath};
 use shared::{
     CdnEndpoint, ClientProfile, DeviceKind, DomainName, Exit, ExitFailure, Host, HostNumber, Peer,
     PortHealth, ServerEndpoint, Timestamp,
@@ -138,15 +139,33 @@ impl wgframe::Upstream for FakeUpstream {
     }
 }
 
-/// A router that keeps every plan it was given and resolves every name to the address set.
+/// A router that keeps every plan it was given, resolves every name to the address set, and
+/// reports the physical path set.
 #[derive(Debug, Default)]
 pub struct FakeRouter {
     plans: Mutex<Vec<RouterPlan>>,
     address: Mutex<Option<Ipv4Addr>>,
     lookups: AtomicU32,
+    path: Mutex<PhysicalPath>,
+}
+
+/// A physical path over `link` through gateway `gateway`.
+pub fn path_over(link: &str, gateway: [u8; 4]) -> PhysicalPath {
+    PhysicalPath {
+        v4: Some(PathLink {
+            name: link.to_owned(),
+            index: 4,
+            gateway: Some(Ipv4Addr::from(gateway).into()),
+        }),
+        v6: None,
+    }
 }
 
 impl FakeRouter {
+    pub fn set_physical(&self, path: PhysicalPath) {
+        *lock(&self.path) = path;
+    }
+
     pub fn resolve_to(&self, address: Option<Ipv4Addr>) {
         *lock(&self.address) = address;
     }
@@ -183,6 +202,10 @@ impl Router for Arc<FakeRouter> {
     async fn resolve(&self, _name: &DomainName) -> Result<Ipv4Addr, BackendError> {
         self.lookups.fetch_add(1, Ordering::Relaxed);
         lock(&self.address).ok_or_else(|| BackendError::new("no resolver answered"))
+    }
+
+    fn physical(&self) -> PhysicalPath {
+        lock(&self.path).clone()
     }
 }
 
@@ -270,10 +293,12 @@ impl SystemProbe for Arc<FakeProbe> {
     }
 }
 
-/// Wall-clock seconds that follow Tokio's clock, so paused tests move it too.
-#[derive(Debug)]
+/// Wall-clock seconds that follow Tokio's clock, so paused tests move it too. A clone shares its
+/// jumps.
+#[derive(Debug, Clone)]
 pub struct FakeClock {
     origin: Instant,
+    jumped: Arc<AtomicI64>,
 }
 
 /// Where [`FakeClock`] starts.
@@ -283,14 +308,23 @@ impl Default for FakeClock {
     fn default() -> Self {
         Self {
             origin: Instant::now(),
+            jumped: Arc::default(),
         }
+    }
+}
+
+impl FakeClock {
+    /// Moves the wall clock on by `seconds` while Tokio's clock stands still, as a sleep does.
+    pub fn sleep_for(&self, seconds: i64) {
+        self.jumped.fetch_add(seconds, Ordering::Relaxed);
     }
 }
 
 impl Clock for FakeClock {
     fn now(&self) -> Timestamp {
         let elapsed = i64::try_from(self.origin.elapsed().as_secs()).unwrap();
-        Timestamp::from_unix_seconds(CLOCK_START + elapsed)
+        let jumped = self.jumped.load(Ordering::Relaxed);
+        Timestamp::from_unix_seconds(CLOCK_START + elapsed + jumped)
     }
 }
 

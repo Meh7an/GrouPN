@@ -126,6 +126,12 @@ fn test_agent_status_round_trips_in_every_connection_state() {
                 exit: Exit::Cdn,
             },
             since: at(1_764_320_050),
+            cause: None,
+        },
+        ConnectionState::Reconnecting {
+            selection: full_over_reality(),
+            since: at(1_764_320_055),
+            cause: Some(shared::ReconnectCause::Network),
         },
         ConnectionState::Down {
             selection: Selection {

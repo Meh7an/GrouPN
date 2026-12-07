@@ -89,6 +89,10 @@ service Agent {
   // Returns the server's REALITY SNI and CDN fallback as they are now. The server answers it
   // only to a device that unlocked admin in the last 15 minutes (revision 6).
   rpc GetServerSettings(GetServerSettingsRequest) returns (GetServerSettingsResponse);
+  // Returns a diagnostics report for the user to save and share: status, health, recent events
+  // and logs, with keys, UUIDs, tokens, admin material and the server's address removed
+  // (revision 8).
+  rpc ExportDiagnostics(ExportDiagnosticsRequest) returns (ExportDiagnosticsResponse);
 }
 
 // The result of a call that returns nothing else.
@@ -148,6 +152,8 @@ message ConnectionState {
   message Reconnecting {
     Selection selection = 1;
     google.protobuf.Timestamp since = 2;
+    // What the agent is replacing; unset from agents before revision 8.
+    optional ReconnectCause cause = 3;
   }
   // REALITY unreachable since `since`; always rules go direct until it returns.
   message Down {
@@ -162,6 +168,19 @@ message ConnectionState {
     Reconnecting reconnecting = 4;
     Down down = 5;
   }
+}
+
+// Why the agent is reconnecting (revision 8).
+enum ReconnectCause {
+  RECONNECT_CAUSE_UNSPECIFIED = 0;
+  // The exit route is being replaced: an exit switch, or its connection closed.
+  RECONNECT_CAUSE_EXIT = 1;
+  // The stream sent and got nothing back, so it is being replaced.
+  RECONNECT_CAUSE_STREAM = 2;
+  // The tunnel's interface disappeared.
+  RECONNECT_CAUSE_TUNNEL = 3;
+  // The network changed or the device woke from sleep.
+  RECONNECT_CAUSE_NETWORK = 4;
 }
 
 // Where one kind of traffic goes: the route line's patterns in the design.
@@ -1241,6 +1260,27 @@ message GetServerSettingsRequest {}
 message GetServerSettingsResponse {
   oneof result {
     ServerSettings settings = 1;
+    Error error = 2;
+  }
+}
+
+message ExportDiagnosticsRequest {
+  // The app asking, with its version, as in "GrouPN for Windows 0.1.0"; written into the
+  // report's header. At most 120 characters.
+  string client = 1;
+}
+
+// A diagnostics report, already redacted.
+message DiagnosticsReport {
+  // A suggested file name, as in "GrouPN-diagnostics-20261207-0914.txt".
+  string file_name = 1;
+  // The report as UTF-8 text, at most 2 MiB.
+  string text = 2;
+}
+
+message ExportDiagnosticsResponse {
+  oneof result {
+    DiagnosticsReport report = 1;
     Error error = 2;
   }
 }
