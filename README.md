@@ -64,11 +64,16 @@ It saves the imported profile, the selection, the rules and whether it was left 
 - Windows: `groupn-agent install` (elevated) registers the `GrouPNAgent` service, started by
   hand for now; `uninstall` stops and removes it. `wireguard.dll` and `wintun.dll` sit beside the
   exe; logs go to `C:\ProgramData\GrouPN\logs\agent.log`.
-- Linux: `agent/dist/linux/groupn-agent.service` runs `/usr/local/bin/groupn-agent run`; logs go
-  to the journal.
+- Linux: `agent/dist/linux/groupn-agent.service` runs `/usr/bin/groupn-agent run`; logs go to
+  the journal.
 - macOS: `agent/dist/macos/groupn.agent.plist` runs
   `/Library/Application Support/GrouPN/groupn-agent`, with `wireguard-go` beside it; logs go to
   `/Library/Logs/GrouPN/agent.log`.
+
+Uninstalling keeps `agent.json` and the logs, so a reinstall keeps the device's keys and address.
+`groupn-agent purge` (elevated, with the service stopped) deletes them: the Windows folder above,
+`/var/lib/groupn`, or the macOS `state` folder and `/Library/Logs/GrouPN`. Run it before removing
+the package.
 
 `groupn-agent run` runs it in the foreground anywhere (`--debug` for more detail). `groupn`
 drives it, on the service's endpoint or another one (`--endpoint`, such as

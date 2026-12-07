@@ -2,6 +2,11 @@
 # with lld by default since Rust 1.90, and the macOS system linker is already fast.
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"
+# The installed agent and CLI must start on a machine without the VC++ runtime (M7.1).
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
 
 # The hub's static wgframe cross-links from any host: the musl target ships its own C runtime,
 # so rust-lld needs no Linux toolchain.

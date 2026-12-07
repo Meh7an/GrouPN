@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/groupn-agent run
+ExecStart=/usr/bin/groupn-agent run
 Restart=on-failure
 RestartSec=2
 # The saved profile and rules, root's alone. The socket's /run/groupn (0750 root:groupn) is the

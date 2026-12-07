@@ -17,6 +17,48 @@ use transport::Client;
 /// How many transport or router events wait for the agent before their sender waits.
 const EVENT_QUEUE: usize = 16;
 
+/// The saved profile, rules and services.
+#[cfg(target_os = "linux")]
+const STATE_DIR: &str = "/var/lib/groupn";
+
+/// The agent's and wireguard-go's logs.
+#[cfg(target_os = "macos")]
+const LOG_DIR: &str = "/Library/Logs/GrouPN";
+
+/// What an uninstall leaves for a reinstall and `purge` deletes: the data folder with the saved
+/// state, the device's keys, the logs and the router's state file.
+///
+/// # Errors
+/// When `ProgramData` is not set.
+#[cfg(windows)]
+pub fn kept_folders() -> Result<Vec<PathBuf>> {
+    Ok(vec![windows::data_folder()?])
+}
+
+/// What an uninstall leaves for a reinstall and `purge` deletes: the saved state with the
+/// device's keys. Logs go to the journal. `/run/groupn` stays: it is emptied at boot, and it
+/// holds the routes a crash left for the next start to sweep.
+///
+/// # Errors
+/// Never on Linux; the signature matches the other OSes.
+#[cfg(target_os = "linux")]
+pub fn kept_folders() -> Result<Vec<PathBuf>> {
+    Ok(vec![PathBuf::from(STATE_DIR)])
+}
+
+/// What an uninstall leaves for a reinstall and `purge` deletes: the saved state with the
+/// device's keys, and the logs. `/var/run/groupn` stays, as on Linux.
+///
+/// # Errors
+/// When this program's folder is unknown.
+#[cfg(target_os = "macos")]
+pub fn kept_folders() -> Result<Vec<PathBuf>> {
+    Ok(vec![
+        program_folder()?.join("state"),
+        PathBuf::from(LOG_DIR),
+    ])
+}
+
 /// The folder of this program, where its helper binaries and DLLs sit.
 #[cfg(any(windows, target_os = "macos"))]
 fn program_folder() -> Result<PathBuf> {
@@ -80,7 +122,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
     use backend::linux::{LinuxProbe, Settings, TunPlatform, WireGuard};
 
     let incoming = unix::listen().await?;
-    let state = PathBuf::from("/var/lib/groupn");
+    let state = PathBuf::from(STATE_DIR);
     unix::private_folder(&state)?;
     let platform = TunPlatform::new(Settings {
         state_file: PathBuf::from("/run/groupn/routes"),
@@ -118,7 +160,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
 pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Result<()> {
     use backend::macos::{MacProbe, Settings, TunPlatform, WireGuard, WireGuardSettings};
 
-    const WIREGUARD_LOG: &str = "/Library/Logs/GrouPN/wireguard-go.log";
+    let wireguard_log = PathBuf::from(LOG_DIR).join("wireguard-go.log");
     let folder = program_folder()?;
     let incoming = unix::listen().await?;
     let state = folder.join("state");
@@ -135,7 +177,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
         WireGuardSettings {
             program: folder.join("wireguard-go"),
             state_dir: run,
-            log_file: PathBuf::from(WIREGUARD_LOG),
+            log_file: wireguard_log.clone(),
         },
         router_events.clone(),
     );
@@ -153,7 +195,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
             store: Store::in_dir(&state),
             diagnostics: DiagnosticsSources {
                 log_ring,
-                child_logs: vec![("wireguard-go".to_owned(), PathBuf::from(WIREGUARD_LOG))],
+                child_logs: vec![("wireguard-go".to_owned(), wireguard_log)],
             },
         },
         incoming,

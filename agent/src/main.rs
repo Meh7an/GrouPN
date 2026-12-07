@@ -1,6 +1,7 @@
 //! `groupn-agent`: the privileged agent as a service (M3.1). It runs as SYSTEM on Windows and as
 //! root elsewhere, and serves the contract on the local pipe or socket.
 
+mod purge;
 mod system;
 #[cfg(windows)]
 mod win_service;
@@ -25,7 +26,9 @@ usage: groupn-agent run [--log-file PATH] [--debug]
          hand), logging to stderr or to PATH (rotated at 10 MiB, 5 files)
        groupn-agent service [--debug]          (Windows) started by the service manager
        groupn-agent install | uninstall        (Windows, elevated) registers or removes the
-                                               GrouPNAgent service";
+                                               GrouPNAgent service
+       groupn-agent purge                      (elevated, service stopped) deletes the saved
+                                               profile, keys and logs an uninstall keeps";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
@@ -41,6 +44,7 @@ enum Command {
     Install,
     #[cfg(windows)]
     Uninstall,
+    Purge,
     Help,
 }
 
@@ -69,6 +73,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
         "install" => Ok(Command::Install),
         #[cfg(windows)]
         "uninstall" => Ok(Command::Uninstall),
+        "purge" => Ok(Command::Purge),
         "help" | "--help" | "-h" => Ok(Command::Help),
         other => Err(format!("unknown command {other:?}")),
     }
@@ -91,6 +96,7 @@ fn main() -> ExitCode {
         Command::Install => win_service::install(),
         #[cfg(windows)]
         Command::Uninstall => win_service::uninstall(),
+        Command::Purge => purge::purge(),
         Command::Help => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -212,6 +218,8 @@ mod tests {
         assert!(parse(&args(&["run", "--log-file"])).is_err());
         assert!(parse(&args(&["run", "--verbose"])).is_err());
         assert!(parse(&args(&["start"])).is_err());
+        assert!(parse(&args(&["purge", "--log-file", "/x/agent.log"])).is_err());
         assert_eq!(parse(&args(&[])), Ok(Command::Help));
+        assert_eq!(parse(&args(&["purge"])), Ok(Command::Purge));
     }
 }
