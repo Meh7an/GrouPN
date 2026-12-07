@@ -2,8 +2,9 @@
 //! items. ksni runs it on the Tokio runtime and calls it there, so every user intent goes to the
 //! GTK main loop as an [`Event`].
 //!
-//! The mark carries the state by shape (design/screens/ScreenTray.dc.html, the five states), in
-//! one light tone with a dark edge, so it reads on dark and light panels alike.
+//! The mark is the GrouPN G and carries the state by shape (design/brand/masters/tray, the five
+//! states). When the marks are installed as symbolic icons the host draws them by name in its
+//! panel's text color; the pixmaps, in one light tone with a dark edge, are the fallback.
 
 use std::collections::HashMap;
 
@@ -35,6 +36,8 @@ const MARKS: [TrayMark; 5] = [
 pub struct Tray {
     pub view: TrayView,
     pub icons: Vec<Icon>,
+    /// The marks are installed as symbolic icons, which the tray host recolors to its panel.
+    pub named: bool,
     pub events: UnboundedSender<Event>,
 }
 
@@ -61,6 +64,14 @@ impl ksni::Tray for Tray {
 
     fn title(&self) -> String {
         PRODUCT_NAME.to_owned()
+    }
+
+    fn icon_name(&self) -> String {
+        if self.named {
+            icon_name(self.view.mark)
+        } else {
+            String::new()
+        }
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
@@ -203,6 +214,26 @@ impl ksni::Tray for Tray {
     }
 }
 
+/// The mark's symbolic icon (`app/data/icons`, made by design/brand/tools/tray-symbolic.swift).
+pub fn icon_name(mark: TrayMark) -> String {
+    let state = match mark {
+        TrayMark::Connected => "connected",
+        TrayMark::Connecting => "connecting",
+        TrayMark::Off => "off",
+        TrayMark::OffRules => "off-rules",
+        TrayMark::Down => "down",
+    };
+    format!("{}-tray-{state}-symbolic", app::APP_ID)
+}
+
+/// Whether every mark is installed as a symbolic icon; without them the tray sends pixmaps only.
+pub fn named_icons_installed() -> bool {
+    gtk::gdk::Display::default().is_some_and(|display| {
+        let theme = gtk::IconTheme::for_display(&display);
+        MARKS.iter().all(|&mark| theme.has_icon(&icon_name(mark)))
+    })
+}
+
 /// Every mark at every icon size, drawn once at start.
 pub fn draw_marks() -> HashMap<TrayMark, Vec<Icon>> {
     MARKS
@@ -221,14 +252,14 @@ pub fn draw_marks() -> HashMap<TrayMark, Vec<Icon>> {
 const GRID: f64 = 16.0;
 const STROKE: f64 = 1.5;
 const EDGE: f64 = 1.2;
-const FILLED_RADIUS: f64 = 2.0;
-const HOLLOW_RADIUS: f64 = 1.6;
-const HUB: (f64, f64) = (5.0, 8.0);
-const UPPER: (f64, f64) = (11.0, 4.5);
-const LOWER: (f64, f64) = (11.0, 11.5);
-const SOURCE: (f64, f64) = (3.0, 8.0);
-const UPPER_NODE: (f64, f64) = (13.0, 4.0);
-const LOWER_NODE: (f64, f64) = (13.0, 12.0);
+const CENTER: (f64, f64) = (8.0, 8.0);
+const RING_RADIUS: f64 = 4.67;
+const G_BAR_END: f64 = 10.0;
+const NODE_RADIUS: f64 = 1.6;
+const HOLLOW_RADIUS: f64 = 1.75;
+const HOLLOW_STROKE: f64 = 1.0;
+const BADGE: (f64, f64) = (12.0, 12.0);
+const BADGE_GAP: f64 = 4.25;
 const LIGHT: (f64, f64, f64) = (0.910, 0.925, 0.937);
 const DARK: (f64, f64, f64) = (0.078, 0.094, 0.110);
 
@@ -241,43 +272,62 @@ enum Dash {
 
 #[derive(Debug, Clone, Copy)]
 enum Shape {
-    Line(Dash, (f64, f64), (f64, f64)),
-    Filled((f64, f64)),
-    Hollow((f64, f64)),
+    /// The G: the ring from 1:30 counterclockwise round to 3 o'clock, then the bar in.
+    G {
+        dash: Dash,
+        badge_gap: bool,
+    },
+    /// The power sign: the ring open at the top, and the bar from above it to the node.
+    Power {
+        ring: Dash,
+        bar_end: f64,
+    },
+    Node,
+    Hollow {
+        badge_gap: bool,
+    },
     Badge,
 }
 
 fn shapes(mark: TrayMark) -> Vec<Shape> {
-    use Shape::{Badge, Filled, Hollow, Line};
-    let lines = |dash| [Line(dash, HUB, UPPER), Line(dash, HUB, LOWER)];
+    use Shape::{Badge, G, Hollow, Node, Power};
     match mark {
-        TrayMark::Connected => [
-            lines(Dash::Solid).as_slice(),
-            &[Filled(SOURCE), Filled(UPPER_NODE), Filled(LOWER_NODE)],
-        ]
-        .concat(),
-        TrayMark::Connecting => [
-            lines(Dash::Dotted).as_slice(),
-            &[Filled(SOURCE), Hollow(UPPER_NODE), Hollow(LOWER_NODE)],
-        ]
-        .concat(),
-        TrayMark::OffRules => vec![
-            Line(Dash::Solid, HUB, UPPER),
-            Line(Dash::Dashed, HUB, LOWER),
-            Hollow(SOURCE),
-            Hollow(LOWER_NODE),
-            Filled(UPPER_NODE),
+        TrayMark::Connected => vec![
+            G {
+                dash: Dash::Solid,
+                badge_gap: false,
+            },
+            Node,
         ],
-        TrayMark::Down => [
-            lines(Dash::Dotted).as_slice(),
-            &[Hollow(SOURCE), Hollow(UPPER_NODE), Badge],
-        ]
-        .concat(),
-        TrayMark::Off => [
-            lines(Dash::Dashed).as_slice(),
-            &[Hollow(SOURCE), Hollow(UPPER_NODE), Hollow(LOWER_NODE)],
-        ]
-        .concat(),
+        TrayMark::Connecting => vec![
+            G {
+                dash: Dash::Dotted,
+                badge_gap: false,
+            },
+            Node,
+        ],
+        TrayMark::OffRules => vec![
+            Power {
+                ring: Dash::Dashed,
+                bar_end: 6.4,
+            },
+            Node,
+        ],
+        TrayMark::Down => vec![
+            G {
+                dash: Dash::Dotted,
+                badge_gap: true,
+            },
+            Hollow { badge_gap: true },
+            Badge,
+        ],
+        TrayMark::Off => vec![
+            Power {
+                ring: Dash::Solid,
+                bar_end: 5.5,
+            },
+            Hollow { badge_gap: false },
+        ],
     }
 }
 
@@ -328,39 +378,53 @@ fn draw_shape(
     (red, green, blue): (f64, f64, f64),
     widen: f64,
 ) -> Result<(), cairo::Error> {
+    use std::f64::consts::{FRAC_PI_4, TAU};
+
+    let (x, y) = CENTER;
     context.set_source_rgb(red, green, blue);
     context.set_line_cap(cairo::LineCap::Round);
+    context.set_line_join(cairo::LineJoin::Round);
     context.set_dash(&[], 0.0);
+    context.set_line_width(STROKE + widen);
+    context.new_path();
     match shape {
-        Shape::Line(dash, (x1, y1), (x2, y2)) => {
-            context.set_line_width(STROKE + widen);
-            match dash {
-                Dash::Solid => {}
-                Dash::Dotted => context.set_dash(&[0.1, 2.0], 0.0),
-                Dash::Dashed => context.set_dash(&[1.5, 1.5], 0.0),
+        Shape::G { dash, badge_gap } => {
+            context.save()?;
+            if badge_gap {
+                clip_badge(context);
             }
-            context.move_to(x1, y1);
-            context.line_to(x2, y2);
+            set_dash(context, dash);
+            context.arc_negative(x, y, RING_RADIUS, -FRAC_PI_4, 0.0);
+            context.line_to(G_BAR_END, y);
+            context.stroke()?;
+            context.restore()
+        }
+        Shape::Power { ring, bar_end } => {
+            set_dash(context, ring);
+            context.arc(x, y, RING_RADIUS, -FRAC_PI_4, -3.0 * FRAC_PI_4);
+            context.stroke()?;
+            context.set_dash(&[], 0.0);
+            context.move_to(x, 2.0);
+            context.line_to(x, bar_end);
             context.stroke()
         }
-        Shape::Filled((x, y)) => {
-            context.arc(
-                x,
-                y,
-                FILLED_RADIUS + widen / 2.0,
-                0.0,
-                std::f64::consts::TAU,
-            );
+        Shape::Node => {
+            context.arc(x, y, NODE_RADIUS + widen / 2.0, 0.0, TAU);
             context.fill()
         }
-        Shape::Hollow((x, y)) => {
-            context.set_line_width(STROKE + widen);
-            context.new_sub_path();
-            context.arc(x, y, HOLLOW_RADIUS, 0.0, std::f64::consts::TAU);
-            context.stroke()
+        Shape::Hollow { badge_gap } => {
+            context.save()?;
+            if badge_gap {
+                clip_badge(context);
+            }
+            context.set_line_width(HOLLOW_STROKE + widen);
+            context.arc(x, y, HOLLOW_RADIUS, 0.0, TAU);
+            context.stroke()?;
+            context.restore()
         }
         Shape::Badge => {
-            context.arc(12.0, 12.0, 3.5 + widen / 2.0, 0.0, std::f64::consts::TAU);
+            let (badge_x, badge_y) = BADGE;
+            context.arc(badge_x, badge_y, 3.5 + widen / 2.0, 0.0, TAU);
             context.fill()?;
             if widen > 0.0 {
                 return Ok(());
@@ -375,6 +439,25 @@ fn draw_shape(
             context.stroke()
         }
     }
+}
+
+/// The SVG dash arrays: "0.1 2.6" dotted, "0.75 3" dashed.
+fn set_dash(context: &cairo::Context, dash: Dash) {
+    match dash {
+        Dash::Solid => context.set_dash(&[], 0.0),
+        Dash::Dotted => context.set_dash(&[0.1, 2.6], 0.0),
+        Dash::Dashed => context.set_dash(&[0.75, 3.0], 0.0),
+    }
+}
+
+/// Keeps the ring and the node clear of the down badge.
+fn clip_badge(context: &cairo::Context) {
+    let (x, y) = BADGE;
+    context.set_fill_rule(cairo::FillRule::EvenOdd);
+    context.rectangle(0.0, 0.0, GRID, GRID);
+    context.new_sub_path();
+    context.arc(x, y, BADGE_GAP, 0.0, std::f64::consts::TAU);
+    context.clip();
 }
 
 #[cfg(test)]
@@ -406,9 +489,22 @@ mod tests {
     fn test_connected_node_is_opaque_and_corner_transparent() {
         let icon = draw_mark(TrayMark::Connected, 32).unwrap();
 
-        assert_eq!(alpha_at(&icon, 6, 16), 255);
+        assert_eq!(alpha_at(&icon, 16, 16), 255);
         assert_eq!(alpha_at(&icon, 0, 0), 0);
         assert_eq!(alpha_at(&icon, 31, 31), 0);
+    }
+
+    #[test]
+    fn test_every_mark_has_its_own_symbolic_icon_name() {
+        let names: std::collections::HashSet<String> = MARKS.into_iter().map(icon_name).collect();
+
+        assert_eq!(names.len(), MARKS.len());
+        assert!(
+            names
+                .iter()
+                .all(|name| name.starts_with("groupn.app-tray-"))
+        );
+        assert!(names.iter().all(|name| name.ends_with("-symbolic")));
     }
 
     #[test]

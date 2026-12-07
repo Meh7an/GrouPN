@@ -12,9 +12,10 @@ bin=$(swift build -c release --package-path "$here" --show-bin-path)
 
 binary="$app/Contents/MacOS/GrouPN"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
 install -m 0755 "$bin/GrouPN" "$binary"
 install -m 0644 "$here/bundle/Info.plist" "$app/Contents/Info.plist"
+install -m 0644 "$here/bundle/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 
 # Swift 6.2+ links libswiftCompatibilitySpan.dylib, which macOS ships only from 26 on. Xcode
 # embeds it for older targets and SwiftPM does not, so the bundle carries Apple's copy for

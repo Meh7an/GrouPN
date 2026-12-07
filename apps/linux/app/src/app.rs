@@ -116,6 +116,7 @@ pub fn run() -> glib::ExitCode {
     let handle = runtime.handle().clone();
     let on_startup = Rc::clone(&started);
     application.connect_startup(move |application| {
+        gtk::Window::set_default_icon_name(APP_ID);
         let app = App::start(
             application,
             handle.clone(),
@@ -239,6 +240,7 @@ impl App {
             Tray {
                 view,
                 icons,
+                named: tray::named_icons_installed(),
                 events: app.events.clone(),
             },
             tray_receiver,
@@ -1931,7 +1933,7 @@ impl App {
         self.add_action("about", &[], |app| {
             adw::AboutDialog::builder()
                 .application_name(PRODUCT_NAME)
-                .application_icon("network-vpn")
+                .application_icon(APP_ID)
                 .version(env!("CARGO_PKG_VERSION"))
                 .build()
                 .present(Some(&app.window.window));
