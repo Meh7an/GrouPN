@@ -15,7 +15,7 @@ use gtk::{gio, glib};
 use shared::PRODUCT_NAME;
 
 use crate::{
-    admin_view::AdminPage,
+    admin_view::{AdminPage, banner, reveal},
     diagnostics_view::DiagnosticsPage,
     first_run_view::FirstRunView,
     intent::Sink,
@@ -32,6 +32,9 @@ const MIN_HEIGHT: i32 = 560;
 /// Below this width the four view titles no longer fit in the header bar, so the switcher moves
 /// to a bar at the bottom.
 const NARROW_MAX_WIDTH_SP: f64 = 550.0;
+/// Below this width in text units (large text in a narrow window) the profile picker and the
+/// info rows stack, so nothing needs a sideways scroll. It holds only where the narrow one does.
+const LARGE_TEXT_MAX_WIDTH_SP: f64 = 300.0;
 const IMPORT_TAG: &str = "import";
 const PEER_TAG: &str = "peer";
 const LOCAL_TAG: &str = "local-services";
@@ -68,6 +71,7 @@ pub struct Window {
     root_page: adw::NavigationPage,
     pub try_again: gtk::Button,
     pub breakpoint: adw::Breakpoint,
+    pub large_text: adw::Breakpoint,
     header: adw::HeaderBar,
     switcher: adw::ViewSwitcher,
     switcher_bar: adw::ViewSwitcherBar,
@@ -77,6 +81,7 @@ pub struct Window {
     quit_label: RefCell<String>,
     pages: gtk::Stack,
     narrow: Cell<bool>,
+    large: Cell<bool>,
 }
 
 impl Window {
@@ -92,7 +97,9 @@ impl Window {
         let admin = AdminPage::new(sink, ADMIN_TAG, ADMIN_AREA_TAG, ADMIN_DETAIL_TAG);
         let diagnostics = DiagnosticsPage::new(sink, DIAGNOSTICS_TAG);
 
-        let views = adw::ViewStack::new();
+        // Each view and page is as narrow as its own content, not the widest one's, so large
+        // text never asks for a wider window than the view on screen needs.
+        let views = adw::ViewStack::builder().hhomogeneous(false).build();
         for (view, child, title, icon) in [
             (
                 View::Status,
@@ -179,6 +186,7 @@ impl Window {
 
         let pages = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
+            .hhomogeneous(false)
             .build();
         pages.add_named(&starting, Some("starting"));
         pages.add_named(&unreachable, Some("unreachable"));
@@ -202,6 +210,19 @@ impl Window {
 
         let navigation = adw::NavigationView::new();
         navigation.add(&root_page);
+        // Pages stay in the view while popped: GTK 4.22 logs a critical when a page holding a
+        // GtkStack is rooted again after a screen reader read it.
+        for page in [
+            &import_page,
+            &peer.page,
+            &local.page,
+            &admin.page,
+            &admin.area,
+            &admin.detail,
+            &diagnostics.page,
+        ] {
+            navigation.add(page);
+        }
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&navigation));
 
@@ -220,6 +241,13 @@ impl Window {
             adw::LengthUnit::Sp,
         ));
         window.add_breakpoint(breakpoint.clone());
+        // libadwaita applies the last breakpoint that holds, so this one comes after.
+        let large_text = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            LARGE_TEXT_MAX_WIDTH_SP,
+            adw::LengthUnit::Sp,
+        ));
+        window.add_breakpoint(large_text.clone());
 
         let graces = [
             &root_page,
@@ -234,7 +262,7 @@ impl Window {
         .into_iter()
         .filter_map(|page| page.child().and_downcast::<adw::ToolbarView>())
         .filter_map(|view| {
-            let banner = adw::Banner::new(&strings::reconnecting_to_service());
+            let banner = banner(&strings::reconnecting_to_service());
             view.add_top_bar(&banner);
             view.content().map(|content| Grace { content, banner })
         })
@@ -262,6 +290,7 @@ impl Window {
             root_page,
             try_again,
             breakpoint,
+            large_text,
             header,
             switcher,
             switcher_bar,
@@ -271,12 +300,18 @@ impl Window {
             quit_label: RefCell::new(String::new()),
             pages,
             narrow: Cell::new(false),
+            large: Cell::new(false),
         }
     }
 
     /// Notes whether the narrow breakpoint applies; the next render moves the switcher.
     pub fn set_narrow(&self, narrow: bool) {
         self.narrow.set(narrow);
+    }
+
+    /// Notes whether the large-text breakpoint applies; the next render stacks the wide rows.
+    pub fn set_large_text(&self, large: bool) {
+        self.large.set(large);
     }
 
     /// The view the switcher shows now.
@@ -303,7 +338,7 @@ impl Window {
                 | Page::Admin
                 | Page::Diagnostics
         );
-        self.pages.set_visible_child_name(match page {
+        let shown = match page {
             Page::Starting => "starting",
             Page::Unreachable => "unreachable",
             Page::FirstRun => "first-run",
@@ -313,7 +348,9 @@ impl Window {
             | Page::LocalServices
             | Page::Admin
             | Page::Diagnostics => "main",
-        });
+        };
+        let page_changed = self.pages.visible_child_name().as_deref() != Some(shown);
+        self.pages.set_visible_child_name(shown);
 
         let wide_switcher = on_views && !self.narrow.get();
         if wide_switcher {
@@ -334,6 +371,9 @@ impl Window {
             self.views.set_visible_child_name(shell.view().key());
         }
 
+        self.status.set_stacked(self.large.get());
+        self.services.set_stacked(self.large.get());
+        self.rules.set_stacked(self.large.get());
         self.status.render(&shell.status);
         self.peers.render(&shell.lan);
         self.services.render(&shell.lan, &shell.local);
@@ -346,6 +386,21 @@ impl Window {
         self.first_run.render(&shell.first_run);
         self.import.render(&shell.first_run);
         self.render_grace(shell.is_reconnecting());
+        // A page shows before its controls turn on, which leaves focus on whatever was on first
+        // or nowhere, so focus starts again at its first control once its content is drawn. A
+        // view switched by its shortcut leaves focus on the view now hidden, so the same holds.
+        let first = if shown == "main" {
+            self.views.visible_child()
+        } else {
+            self.pages.visible_child()
+        };
+        let focus_lost = GtkWindowExt::focus(&self.window).is_none_or(|focus| !focus.is_mapped());
+        let on_root = self.navigation.visible_page().as_ref() == Some(&self.root_page);
+        let refocus = page_changed || (focus_lost && on_root && !self.in_grace.get());
+        if refocus && let Some(first) = first {
+            GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
+            first.child_focus(gtk::DirectionType::TabForward);
+        }
 
         let quit_label = shell.status.quit_label();
         if *self.quit_label.borrow() != quit_label {
@@ -360,11 +415,13 @@ impl Window {
     /// stream comes back. Focus inside the dimmed content is lost, so it goes back to the
     /// widget `render` saved once the status returns, when that widget can still take it.
     fn render_grace(&self, grace: bool) {
+        for page in &self.graces {
+            reveal(&page.banner, grace);
+        }
         if self.in_grace.replace(grace) == grace {
             return;
         }
         for page in &self.graces {
-            page.banner.set_revealed(grace);
             page.content.set_sensitive(!grace);
         }
         if !grace

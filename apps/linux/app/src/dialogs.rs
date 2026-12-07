@@ -22,7 +22,10 @@ use groupn_linux_core::{
 };
 use shared::{DeviceKind, DomainMatch, Exit, Protocol, RuleListKind};
 
-use crate::intent::{self, DialogKind, Intent, Sink};
+use crate::{
+    admin_view::name_titled,
+    intent::{self, DialogKind, Intent, Sink},
+};
 
 const WIDTH: i32 = 380;
 const MARGIN: i32 = 16;
@@ -119,10 +122,23 @@ pub(crate) fn primary(label: &str) -> gtk::Button {
         .build()
 }
 
-/// Shows `error` in `label`, hiding it when there is none.
+/// Shows `error` in `label`, hiding it when there is none. A screen reader hears an error as it
+/// appears or changes, while focus stays in the field.
 pub(crate) fn show_error(label: &gtk::Label, error: Option<&str>) {
+    let new = error.filter(|text| !label.is_visible() || label.label() != *text);
     label.set_visible(error.is_some());
     label.set_label(error.unwrap_or_default());
+    if let Some(text) = new {
+        announce(label, text);
+    }
+}
+
+/// Says `text` to a screen reader through the window `widget` is in. GTK drops an
+/// announcement from a widget that no screen reader has read yet, as a label just shown.
+pub(crate) fn announce(widget: &impl IsA<gtk::Widget>, text: &str) {
+    if let Some(root) = widget.root() {
+        root.announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+    }
 }
 
 /// The exit route dialog: every route, the CDN off with its reason until the server has it.
@@ -160,6 +176,7 @@ impl ExitDialog {
                 .activatable_widget(check)
                 .sensitive(picker.is_offered(exit))
                 .build();
+            name_titled(&row);
             row.add_prefix(check);
             routes.append(&row);
             let sink = sink.clone();
@@ -189,6 +206,11 @@ impl ExitDialog {
             updating,
         };
         view.render(picker);
+        let chosen = match picker.chosen {
+            Exit::Reality => &view.reality,
+            Exit::Cdn => &view.cdn,
+        };
+        view.dialog.set_focus(Some(chosen));
         view
     }
 
@@ -1056,6 +1078,7 @@ impl RuleImportDialog {
         );
         let view = Self { dialog, import };
         view.render(preview);
+        view.dialog.set_focus(Some(&view.import));
         view
     }
 

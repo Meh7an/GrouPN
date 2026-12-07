@@ -16,9 +16,11 @@ use groupn_linux_core::{
 use gtk::gio;
 
 use crate::{
+    admin_view::name_row,
     intent::{self, Intent, Sink},
     lan_view::{self, MenuItem},
-    peers_view::{column, scrolled},
+    peers_view::{column, page_stack, scrolled},
+    status_view::stacked_orientation,
 };
 
 const ICON: &str = "view-list-symbolic";
@@ -138,7 +140,8 @@ impl RulesView {
             .vexpand(true)
             .build();
 
-        let pages = gtk::Stack::builder().vexpand(true).build();
+        let pages = page_stack();
+        pages.set_vexpand(true);
         pages.add_named(&loading, Some("loading"));
         pages.add_named(&failed, Some("failed"));
         pages.add_named(&empty, Some("empty"));
@@ -182,6 +185,11 @@ impl RulesView {
                 .unwrap_or_default();
             intent::send(&sink, Intent::RuleFilter(filter));
         });
+    }
+
+    /// Stacks the filter's toggles for large text in a narrow window.
+    pub fn set_stacked(&self, stacked: bool) {
+        self.filter.set_orientation(stacked_orientation(stacked));
     }
 
     pub fn render(&self, rules: &RulesModel) {
@@ -252,7 +260,7 @@ fn rule_row(row: &RuleRow, can_edit: bool, sink: &Sink) -> adw::ActionRow {
     if row.is_address() {
         widget.add_css_class("groupn-address");
     }
-    widget.update_property(&[gtk::accessible::Property::Label(&row.accessible_name)]);
+    name_row(&widget, &row.accessible_name);
     let tag = gtk::Label::builder()
         .label(row.tag)
         .valign(gtk::Align::Center)

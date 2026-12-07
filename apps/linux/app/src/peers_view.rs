@@ -11,6 +11,8 @@ use groupn_linux_core::{
 use gtk::glib;
 
 use crate::{
+    admin_view::{banner, name_row, name_titled, reveal},
+    dialogs::announce,
     intent::{self, Intent, Sink},
     lan_view::{self, LanMessage},
 };
@@ -34,7 +36,7 @@ pub struct PeersView {
 impl PeersView {
     pub fn new(sink: &Sink) -> Self {
         let message = LanMessage::new(sink, "system-users-symbolic");
-        let stale = adw::Banner::new("");
+        let stale = banner("");
 
         let search = gtk::SearchEntry::builder()
             .placeholder_text(strings::SEARCH_PEERS)
@@ -76,7 +78,7 @@ impl PeersView {
             .vexpand(true)
             .build();
 
-        let pages = gtk::Stack::new();
+        let pages = page_stack();
         pages.add_named(&message.root, Some("message"));
         pages.add_named(&scrolled(&content), Some("list"));
         pages.add_named(&empty, Some("empty"));
@@ -111,8 +113,13 @@ impl PeersView {
         };
         self.pages.set_visible_child_name(page);
         self.count.set_label(&lan.peers_count_line());
+        let appears = lan.is_no_match() && !self.no_match.is_visible();
         self.no_match.set_visible(lan.is_no_match());
         self.no_match.set_label(&lan.no_match_text());
+        // Said once as the search stops matching, not on every key typed after.
+        if appears {
+            announce(&self.no_match, &lan.no_match_text());
+        }
 
         let rows = lan.peer_rows();
         self.list.set_visible(!rows.is_empty());
@@ -150,7 +157,7 @@ pub struct PeerPage {
 impl PeerPage {
     pub fn new(sink: &Sink, tag: &str) -> Self {
         let message = LanMessage::new(sink, "system-users-symbolic");
-        let stale = adw::Banner::new("");
+        let stale = banner("");
         let gone = adw::StatusPage::builder()
             .icon_name("system-users-symbolic")
             .vexpand(true)
@@ -207,7 +214,7 @@ impl PeerPage {
         content.append(&services);
         content.append(&phone_note);
 
-        let pages = gtk::Stack::new();
+        let pages = page_stack();
         pages.add_named(&message.root, Some("message"));
         pages.add_named(&gone, Some("gone"));
         pages.add_named(&scrolled(&content), Some("detail"));
@@ -272,6 +279,7 @@ impl PeerPage {
         self.name.set_label(&detail.name);
         self.subtitle.set_label(&detail.subtitle);
         self.address.set_subtitle(&detail.address);
+        name_titled(&self.address);
         self.address_text.replace(detail.address.clone());
 
         for row in self.subnet_rows.borrow_mut().drain(..) {
@@ -317,7 +325,7 @@ fn peer_row(row: &PeerRow, sink: &Sink) -> adw::ActionRow {
         .activatable(true)
         .use_markup(false)
         .build();
-    widget.update_property(&[gtk::accessible::Property::Label(&row.accessible_name)]);
+    name_row(&widget, &row.accessible_name);
     widget.add_prefix(&lan_view::presence_dot(row.is_online));
     widget.add_suffix(
         &gtk::Label::builder()
@@ -337,10 +345,16 @@ fn peer_row(row: &PeerRow, sink: &Sink) -> adw::ActionRow {
 
 /// A failed read while older lists still show: a banner above them.
 pub fn render_stale(banner: &adw::Banner, lan: &LanModel) {
-    banner.set_revealed(lan.has_stale_error());
+    reveal(banner, lan.has_stale_error());
     if let Some(error) = lan.error() {
         banner.set_title(error);
     }
+}
+
+/// A stack of a view's states, each as narrow as its own content, so a hidden state never
+/// widens the window under large text.
+pub fn page_stack() -> gtk::Stack {
+    gtk::Stack::builder().hhomogeneous(false).build()
 }
 
 pub fn column() -> gtk::Box {

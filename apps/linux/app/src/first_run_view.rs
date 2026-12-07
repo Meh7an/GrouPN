@@ -8,7 +8,10 @@ use groupn_linux_core::{
 };
 use gtk::{gdk, gio, glib};
 
-use crate::status_view::profile_key;
+use crate::{
+    admin_view::{name_from_values, restore_focus},
+    status_view::profile_key,
+};
 
 const MARGIN: i32 = 16;
 
@@ -236,6 +239,14 @@ impl FirstRunView {
         self.import_only.set_sensitive(page.can_import());
         self.start_profiles
             .set_active_name(Some(profile_key(page.start_profile())));
+        restore_focus(
+            &self.root,
+            &[
+                self.another_button.clone().upcast(),
+                self.choose_button.clone().upcast(),
+                self.import_and_connect.clone().upcast(),
+            ],
+        );
     }
 
     /// The file a drop carries, if it is one.
@@ -269,8 +280,10 @@ fn review_row(title: &str, value: &gtk::Label) -> gtk::ListBoxRow {
             .build(),
     );
     line.append(value);
-    gtk::ListBoxRow::builder()
+    let row = gtk::ListBoxRow::builder()
         .child(&line)
         .activatable(false)
-        .build()
+        .build();
+    name_from_values(&row, title, &[value]);
+    row
 }

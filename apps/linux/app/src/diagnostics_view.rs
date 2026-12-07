@@ -10,7 +10,7 @@ use groupn_linux_core::{
 };
 
 use crate::{
-    admin_view::{label, name_titled, show, warning_card},
+    admin_view::{label, name_titled, restore_focus, show, warning_card},
     intent::{self, Intent, Sink},
     peers_view::{column, scrolled},
 };
@@ -88,6 +88,11 @@ impl DiagnosticsPage {
         self.export.set_sensitive(can_export);
         show(&self.error, diagnostics.error());
         show(&self.notice, diagnostics.notice());
+        // Export turns off while the agent writes the report and the save dialog follows, so
+        // focus goes back to it once the export has ended.
+        if can_export {
+            restore_focus(&self.page, &[self.export.clone().upcast()]);
+        }
     }
 
     /// Updates the values in place while the names stay the same, so keyboard focus stays on

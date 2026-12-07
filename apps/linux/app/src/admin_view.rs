@@ -3,7 +3,7 @@
 //! Bundles, Services, Server Settings, Audit Log) pushed over it, and a peer's services pushed
 //! over Services, so Back leads one step back each time.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
 use groupn_linux_core::{
@@ -17,7 +17,7 @@ use crate::{
     admin_settings_view::SettingsArea,
     intent::{self, Intent, Sink},
     lan_view::{self, MenuItem},
-    peers_view::{column, scrolled},
+    peers_view::{column, page_stack, scrolled},
 };
 
 /// What the key list was last drawn from.
@@ -149,7 +149,7 @@ impl AdminPage {
         hub_page.append(&hub_error);
         hub_page.append(&areas_group);
 
-        let sections = gtk::Stack::new();
+        let sections = page_stack();
         sections.add_named(&unavailable, Some("unavailable"));
         sections.add_named(&scrolled(&unlock_page), Some("unlock"));
         sections.add_named(&scrolled(&hub_page), Some("hub"));
@@ -215,13 +215,13 @@ impl AdminPage {
 
         let services = ServicesArea::new(sink);
         let settings = SettingsArea::new(sink);
-        let areas = gtk::Stack::new();
+        let areas = page_stack();
         areas.add_named(&scrolled(&peers_page), Some("peers"));
         areas.add_named(&services.list, Some("services"));
         areas.add_named(&settings.content, Some("settings"));
         areas.add_named(&scrolled(&audit_page), Some("audit"));
         let area = navigation_page(&areas, strings::ADMIN_PEERS_TITLE, area_tag);
-        let detail_content = gtk::Stack::new();
+        let detail_content = page_stack();
         detail_content.add_named(&services.peer, Some("services"));
         let detail = navigation_page(&detail_content, strings::ADMIN_SERVICES_TITLE, detail_tag);
 
@@ -310,6 +310,22 @@ impl AdminPage {
         self.services.render(admin);
         self.settings.render(admin);
         self.render_audit(admin);
+        match section {
+            Section::Hub => restore_focus(&self.page, &[self.peers_row.clone().upcast()]),
+            Section::Unlock => {
+                let mut targets = self.key_rows.borrow().clone();
+                targets.push(self.unlock.clone().upcast());
+                targets.push(self.look_again.clone().upcast());
+                restore_focus(&self.page, &targets);
+            }
+            Section::Peers | Section::Bundles => {
+                let mut targets = vec![self.add.clone().upcast()];
+                targets.extend(self.peer_rows.borrow().iter().cloned());
+                restore_focus(&self.area, &targets);
+            }
+            Section::AuditLog => restore_focus(&self.area, &self.audit_rows.borrow()),
+            _ => {}
+        }
     }
 
     fn render_unlock(&self, admin: &AdminModel) {
@@ -510,8 +526,9 @@ pub(crate) fn warning_card() -> (gtk::Box, gtk::Label) {
 
 /// Gives keyboard focus back to the first of `targets` that can take it when `page` shows and
 /// focus is lost: a focused button goes insensitive while a change is signed, or is hidden or
-/// rebuilt after it, which leaves focus nowhere or on a widget no longer on screen, and Esc
-/// with nowhere to go.
+/// rebuilt after it, which leaves focus nowhere, on a widget no longer on screen, on `page`
+/// itself, or on a scrolled window, which takes it while its content has nothing to focus yet,
+/// and Esc with nowhere to go.
 pub(crate) fn restore_focus(page: &impl IsA<gtk::Widget>, targets: &[gtk::Widget]) {
     if !page.is_mapped() {
         return;
@@ -520,7 +537,13 @@ pub(crate) fn restore_focus(page: &impl IsA<gtk::Widget>, targets: &[gtk::Widget
         return;
     };
     let focused = GtkWindowExt::focus(&window);
-    if focused.is_some_and(|focus| focus.is_mapped() && focus.is_sensitive()) {
+    let page = page.upcast_ref::<gtk::Widget>();
+    if focused.is_some_and(|focus| {
+        focus.is_mapped()
+            && focus.is_sensitive()
+            && focus != *page
+            && !focus.is::<gtk::ScrolledWindow>()
+    }) {
         return;
     }
     if let Some(target) = targets
@@ -536,6 +559,48 @@ pub(crate) fn restore_focus(page: &impl IsA<gtk::Widget>, targets: &[gtk::Widget
 pub(crate) fn name_row(row: &adw::ActionRow, name: &str) {
     row.reset_relation(gtk::AccessibleRelation::LabelledBy);
     row.update_property(&[gtk::accessible::Property::Label(name)]);
+}
+
+/// A banner that starts hidden. Use `reveal` to show it.
+pub(crate) fn banner(title: &str) -> adw::Banner {
+    let banner = adw::Banner::new(title);
+    reveal(&banner, false);
+    banner
+}
+
+/// Shows or hides a banner, for screen readers as well: a hidden banner keeps its title on the
+/// accessibility tree, where a screen reader would read a warning that is not on screen.
+pub(crate) fn reveal(banner: &adw::Banner, shown: bool) {
+    banner.set_revealed(shown);
+    banner.update_state(&[gtk::accessible::State::Hidden(!shown)]);
+}
+
+/// Names a plain row "My Address, 10.66.0.21" from its title and the text of `values`, again
+/// each time a value changes: a row that takes focus has no name of its own.
+pub(crate) fn name_from_values(row: &gtk::ListBoxRow, title: &str, values: &[&gtk::Label]) {
+    let title = title.to_owned();
+    let labels: Vec<_> = values.iter().map(|value| value.downgrade()).collect();
+    let named = row.downgrade();
+    let name = move || {
+        let Some(row) = named.upgrade() else {
+            return;
+        };
+        let mut parts = vec![title.clone()];
+        parts.extend(
+            labels
+                .iter()
+                .filter_map(|label| label.upgrade())
+                .map(|label| label.label().to_string())
+                .filter(|text| !text.is_empty()),
+        );
+        row.update_property(&[gtk::accessible::Property::Label(&parts.join(", "))]);
+    };
+    name();
+    let name = Rc::new(name);
+    for value in values {
+        let name = name.clone();
+        value.connect_label_notify(move |_| name());
+    }
 }
 
 /// "Peers, Add, re-address or revoke · 6 peers".

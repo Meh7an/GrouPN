@@ -18,6 +18,7 @@ use gtk::cairo;
 use shared::Profile;
 
 use crate::{
+    admin_view::{banner, name_from_values, reveal},
     intent::{self, Intent, Sink},
     style,
 };
@@ -62,16 +63,14 @@ pub struct StatusView {
 
 impl StatusView {
     pub fn new(sink: &Sink) -> Self {
-        let down_banner = adw::Banner::new(&strings::keeps_trying());
-        let crash_banner = adw::Banner::builder()
-            .title(strings::crash_loop())
-            .button_label(strings::OPEN_DIAGNOSTICS)
-            .build();
+        let down_banner = banner(&strings::keeps_trying());
+        let crash_banner = banner(&strings::crash_loop());
+        crash_banner.set_button_label(Some(strings::OPEN_DIAGNOSTICS));
         let open_diagnostics = sink.clone();
         crash_banner.connect_button_clicked(move |_| {
             intent::send(&open_diagnostics, Intent::ShowDiagnostics);
         });
-        let error_banner = adw::Banner::new("");
+        let error_banner = banner("");
 
         let hero_glyph = gtk::Image::builder()
             .icon_name("system-shutdown-symbolic")
@@ -292,17 +291,27 @@ impl StatusView {
         }
     }
 
+    /// Stacks the profile picker and puts each info row's action under its value, for large
+    /// text in a narrow window.
+    pub fn set_stacked(&self, stacked: bool) {
+        let orientation = stacked_orientation(stacked);
+        self.profiles.set_orientation(orientation);
+        for row in [&self.address_row, &self.exit_row, &self.rules_row] {
+            if let Some(line) = row.child().and_downcast::<gtk::Box>() {
+                line.set_orientation(orientation);
+            }
+        }
+    }
+
     pub fn render(&self, status: &StatusModel) {
-        self.down_banner
-            .set_revealed(status.is_down_banner_visible());
-        self.crash_banner
-            .set_revealed(status.is_crash_banner_visible());
+        reveal(&self.down_banner, status.is_down_banner_visible());
+        reveal(&self.crash_banner, status.is_crash_banner_visible());
         match status.action_error() {
             Some(error) => {
                 self.error_banner.set_title(error);
-                self.error_banner.set_revealed(true);
+                reveal(&self.error_banner, true);
             }
-            None => self.error_banner.set_revealed(false),
+            None => reveal(&self.error_banner, false),
         }
 
         let (glyph, state_class) = hero_look(status.hero_state(), status.hero_action());
@@ -422,6 +431,15 @@ fn value_label(classes: &[&str]) -> gtk::Label {
         .build()
 }
 
+/// Vertical when large text stacks a view's side-by-side pieces, horizontal otherwise.
+pub(crate) fn stacked_orientation(stacked: bool) -> gtk::Orientation {
+    if stacked {
+        gtk::Orientation::Vertical
+    } else {
+        gtk::Orientation::Horizontal
+    }
+}
+
 /// One row of the info list: a caption, its values, and an action at the end.
 fn info_row(
     title: &str,
@@ -453,11 +471,14 @@ fn info_row(
         .height_request(40)
         .build();
     line.append(&text);
+    action.set_halign(gtk::Align::Start);
     line.append(action);
-    gtk::ListBoxRow::builder()
+    let row = gtk::ListBoxRow::builder()
         .child(&line)
         .activatable(false)
-        .build()
+        .build();
+    name_from_values(&row, title, values);
+    row
 }
 
 fn route_row(line: &RouteLine) -> gtk::Box {

@@ -181,6 +181,7 @@ pub struct App {
     hold: RefCell<Option<gio::ApplicationHoldGuard>>,
     rendering: Cell<bool>,
     announced: RefCell<Option<String>>,
+    announcing: Cell<bool>,
     message_announced: RefCell<Option<String>>,
     reconnecting_announced: Cell<bool>,
     crash_announced: Cell<bool>,
@@ -225,6 +226,7 @@ impl App {
             hold: RefCell::new(None),
             rendering: Cell::new(false),
             announced: RefCell::new(None),
+            announcing: Cell::new(false),
             message_announced: RefCell::new(None),
             reconnecting_announced: Cell::new(false),
             crash_announced: Cell::new(false),
@@ -312,6 +314,7 @@ impl App {
         let reconnecting = shell.is_reconnecting();
         let crash_loop = shell.status.is_crash_banner_visible();
         let view = shell.status.tray();
+        let started = shell.page() != Page::Starting;
         drop(shell);
         self.rendering.set(false);
 
@@ -330,9 +333,11 @@ impl App {
             );
         }
 
+        // The first page after start-up is not announced, since the window has just opened on
+        // it; a first-run error after it is, though nothing was announced before it.
         let mut announced = self.announced.borrow_mut();
         if *announced != announcement {
-            if announced.is_some()
+            if self.announcing.get()
                 && let Some(text) = &announcement
             {
                 self.window
@@ -340,6 +345,9 @@ impl App {
                     .announce(text, gtk::AccessibleAnnouncementPriority::Medium);
             }
             *announced = announcement;
+        }
+        if started {
+            self.announcing.set(true);
         }
         drop(announced);
         let mut message_announced = self.message_announced.borrow_mut();
@@ -1816,6 +1824,24 @@ impl App {
         window.breakpoint.connect_unapply(move |_| {
             if let Some(app) = app.upgrade() {
                 app.window.set_narrow(false);
+                app.render();
+            }
+        });
+        // Only one breakpoint applies at a time, and large text holds only inside narrow, so it
+        // sets both; when it unapplies the narrow one applies again if it still holds.
+        let app = Rc::downgrade(self);
+        window.large_text.connect_apply(move |_| {
+            if let Some(app) = app.upgrade() {
+                app.window.set_narrow(true);
+                app.window.set_large_text(true);
+                app.render();
+            }
+        });
+        let app = Rc::downgrade(self);
+        window.large_text.connect_unapply(move |_| {
+            if let Some(app) = app.upgrade() {
+                app.window.set_narrow(false);
+                app.window.set_large_text(false);
                 app.render();
             }
         });

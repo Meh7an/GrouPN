@@ -11,7 +11,10 @@ use groupn_linux_core::{
 use gtk::gdk;
 use shared::Profile;
 
-use crate::intent::{self, Intent, Sink};
+use crate::{
+    admin_view::name_row,
+    intent::{self, Intent, Sink},
+};
 
 /// What a LAN page shows while it has no lists: not connected, the Internet profile, loading,
 /// or a failed first read, with the one action that helps.
@@ -79,8 +82,13 @@ impl LanMessage {
 }
 
 pub fn pill(label: &str) -> gtk::Button {
-    gtk::Button::builder()
+    let text = gtk::Label::builder()
         .label(label)
+        .wrap(true)
+        .justify(gtk::Justification::Center)
+        .build();
+    gtk::Button::builder()
+        .child(&text)
         .halign(gtk::Align::Center)
         .css_classes(["pill", "suggested-action"])
         .build()
@@ -187,7 +195,7 @@ pub fn service_row(row: &ServiceRow, sink: &Sink) -> adw::ActionRow {
         .title_selectable(false)
         .use_markup(false)
         .build();
-    widget.update_property(&[gtk::accessible::Property::Label(&row.accessible_name)]);
+    name_row(&widget, &row.accessible_name);
     let suffix = gtk::Box::builder()
         .spacing(4)
         .valign(gtk::Align::Center)

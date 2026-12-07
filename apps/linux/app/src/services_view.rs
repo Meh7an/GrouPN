@@ -16,9 +16,11 @@ use groupn_linux_core::{
 };
 
 use crate::{
+    admin_view::{banner, name_row},
     intent::{self, Intent, Sink},
     lan_view::{self, LanMessage, MenuItem},
-    peers_view::{column, render_stale, scrolled},
+    peers_view::{column, page_stack, render_stale, scrolled},
+    status_view::stacked_orientation,
 };
 
 const FILTER_ALL: &str = "all";
@@ -42,7 +44,7 @@ pub struct ServicesView {
 impl ServicesView {
     pub fn new(sink: &Sink) -> Self {
         let message = LanMessage::new(sink, "network-server-symbolic");
-        let stale = adw::Banner::new("");
+        let stale = banner("");
 
         let filter = adw::ToggleGroup::builder().homogeneous(true).build();
         for name in [FILTER_ALL, FILTER_REACHABLE] {
@@ -85,7 +87,8 @@ impl ServicesView {
             .vexpand(true)
             .build();
 
-        let pages = gtk::Stack::builder().vexpand(true).build();
+        let pages = page_stack();
+        pages.set_vexpand(true);
         pages.add_named(&message.root, Some("message"));
         pages.add_named(&scrolled(&content), Some("list"));
         pages.add_named(&empty, Some("empty"));
@@ -147,6 +150,11 @@ impl ServicesView {
             let all = group.active_name().is_none_or(|name| name == FILTER_ALL);
             intent::send(&sink, Intent::ShowAllServices(all));
         });
+    }
+
+    /// Stacks the filter's toggles for large text in a narrow window.
+    pub fn set_stacked(&self, stacked: bool) {
+        self.filter.set_orientation(stacked_orientation(stacked));
     }
 
     pub fn render(&self, lan: &LanModel, local: &LocalServices) {
@@ -274,7 +282,7 @@ impl LocalServicesPage {
             .vexpand(true)
             .build();
 
-        let pages = gtk::Stack::new();
+        let pages = page_stack();
         pages.add_named(&loading, Some("loading"));
         pages.add_named(&failed, Some("failed"));
         pages.add_named(&scrolled(&content), Some("list"));
@@ -342,7 +350,7 @@ fn local_row(row: &LocalServiceRow, can_edit: bool, sink: &Sink) -> adw::ActionR
         .subtitle(&row.detail)
         .use_markup(false)
         .build();
-    widget.update_property(&[gtk::accessible::Property::Label(&row.accessible_name)]);
+    name_row(&widget, &row.accessible_name);
     let switch = gtk::Switch::builder()
         .active(row.announced)
         .valign(gtk::Align::Center)
