@@ -4,7 +4,8 @@ namespace GrouPN;
 
 /// <summary>
 /// The few Win32 calls the app makes itself: finding the tray icon and the taskbar for the
-/// popup, fronting windows, sizing for DPI, and waiting during the single-instance handover.
+/// popup, fronting windows, sizing for DPI, waiting during the single-instance handover, and
+/// hearing the end of the session.
 /// </summary>
 internal static class Native
 {
@@ -18,6 +19,7 @@ internal static class Native
     public const int DwmwaBorderColor = 34;
     public const int DwmwcpRound = 2;
     public const int DwmwaColorDefault = unchecked((int)0xFFFFFFFF);
+    public const uint WmEndSession = 0x0016;
 
     private const int SmCxSmIcon = 49;
     private const uint CwmoDefault = 0;
@@ -66,6 +68,15 @@ internal static class Native
         public uint UId;
         public Guid GuidItem;
     }
+
+    /// <summary>A window procedure added with <see cref="SetWindowSubclass"/>.</summary>
+    public delegate IntPtr SubclassProc(
+        IntPtr hwnd,
+        uint message,
+        IntPtr wParam,
+        IntPtr lParam,
+        UIntPtr id,
+        UIntPtr data);
 
     /// <summary>
     /// The tray icon's screen rectangle, or null when the shell cannot say (for example while
@@ -145,6 +156,21 @@ internal static class Native
         int attribute,
         out Rect value,
         int size);
+
+    [DllImport("comctl32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetWindowSubclass(
+        IntPtr hwnd,
+        SubclassProc proc,
+        UIntPtr id,
+        UIntPtr data);
+
+    [DllImport("comctl32.dll")]
+    public static extern IntPtr DefSubclassProc(
+        IntPtr hwnd,
+        uint message,
+        IntPtr wParam,
+        IntPtr lParam);
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForSystem();

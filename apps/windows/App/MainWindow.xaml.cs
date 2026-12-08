@@ -22,6 +22,8 @@ public sealed partial class MainWindow : Window
     private const double MinHeightDips = 560;
 
     private readonly IntPtr _hwnd;
+    // Held here so the delegate lives as long as the window that calls it.
+    private readonly Native.SubclassProc _sessionEnding;
     private uint _limitsDpi;
     private bool _quitting;
 
@@ -57,6 +59,18 @@ public sealed partial class MainWindow : Window
             args.Cancel = true;
             this.Hide(enableEfficiencyMode: true);
         };
+
+        // Sign-out, shutdown and an installer's Restart Manager end the session; hiding as for
+        // the close button would keep the app's files in use, so it quits instead.
+        _sessionEnding = (hwnd, message, wParam, lParam, _, _) =>
+        {
+            if (message == Native.WmEndSession && wParam != IntPtr.Zero)
+            {
+                DispatcherQueue.TryEnqueue(() => quit.Execute(null));
+            }
+            return Native.DefSubclassProc(hwnd, message, wParam, lParam);
+        };
+        Native.SetWindowSubclass(_hwnd, _sessionEnding, UIntPtr.Zero, UIntPtr.Zero);
 
         // When the focused control leaves the screen with its page or is turned off, XAML moves
         // focus up to the title bar; the page says where it belongs instead. Tab, the back
