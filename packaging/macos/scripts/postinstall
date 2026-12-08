@@ -1,0 +1,60 @@
+#!/bin/sh
+# Runs as root after the payload is in place: creates the agent's socket group, adds the logged-in
+# user to it, links the CLI into the PATH, then starts the agent and the app.
+set -eu
+
+group=_groupn
+daemon_plist=/Library/LaunchDaemons/groupn.agent.plist
+login_plist=/Library/LaunchAgents/groupn.app.plist
+support="/Library/Application Support/GrouPN"
+
+# $3 is the target volume; the agent only runs from the boot volume.
+if [ "${3:-/}" != "/" ]; then
+    exit 0
+fi
+
+# System groups live below 500; dseditgroup would take the first free id from 501, a user's range.
+free_system_gid() {
+    used=$( (dscl . -list /Groups PrimaryGroupID; dscl . -list /Users PrimaryGroupID) |
+        awk '{ print $2 }')
+    gid=499
+    while [ "$gid" -ge 300 ]; do
+        if ! printf '%s\n' "$used" | grep -qx "$gid"; then
+            echo "$gid"
+            return 0
+        fi
+        gid=$((gid - 1))
+    done
+    return 1
+}
+
+if ! dscl . -read "/Groups/$group" >/dev/null 2>&1; then
+    gid=$(free_system_gid) || {
+        echo "postinstall: no free group id from 300 to 499" >&2
+        exit 1
+    }
+    dseditgroup -o create -i "$gid" -r "GrouPN" "$group"
+fi
+
+# macOS 27 leaves /dev/console owned by root, so its owner no longer names the logged-in user.
+console_user=$(echo "show State:/Users/ConsoleUser" | scutil | awk '/^  Name : / { print $3 }')
+case "$console_user" in
+    "" | root | loginwindow | _mbsetupuser) console_user="" ;;
+    *) dseditgroup -o edit -a "$console_user" -t user "$group" ;;
+esac
+
+# A payload entry would let Installer reset /usr/local/bin's owner, which Homebrew relies on.
+mkdir -p /usr/local/bin
+ln -sfh "$support/groupn" /usr/local/bin/groupn
+
+# launchd does not create the folder of the plist's StandardErrorPath.
+mkdir -p /Library/Logs/GrouPN
+
+launchctl bootout system/groupn.agent 2>/dev/null || true
+launchctl bootstrap system "$daemon_plist"
+
+if [ -n "$console_user" ]; then
+    uid=$(id -u "$console_user")
+    launchctl bootout "gui/$uid/groupn.app" 2>/dev/null || true
+    launchctl bootstrap "gui/$uid" "$login_plist"
+fi

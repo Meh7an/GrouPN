@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+body { font: 13px -apple-system, sans-serif; }
+code { font: 12px ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<p>This installs GrouPN for every user of this Mac:</p>
+<ul>
+<li>the GrouPN app in Applications, which starts at login and lives in the menu bar;</li>
+<li>the GrouPN agent, a background service that runs the VPN and starts with the Mac;</li>
+<li>the <code>groupn</code> command for Terminal.</li>
+</ul>
+<p>macOS will show a notice that a background item was added. That is the agent.</p>
+<p>To remove GrouPN later, run this in Terminal:</p>
+<p><code>sudo "/Library/Application Support/GrouPN/uninstall.sh"</code></p>
+<p>Your settings and keys stay for a reinstall. Add <code>--purge</code> to delete them too.</p>
+</body>
+</html>

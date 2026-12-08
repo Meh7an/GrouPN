@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs as root before the payload is copied: stops the agent and the app so an upgrade can replace
+# their binaries. The postinstall starts both again.
+set -u
+
+launchctl bootout system/groupn.agent 2>/dev/null
+
+console_user=$(echo "show State:/Users/ConsoleUser" | scutil | awk '/^  Name : / { print $3 }')
+case "$console_user" in
+    "" | root | loginwindow | _mbsetupuser) ;;
+    *) launchctl bootout "gui/$(id -u "$console_user")/groupn.app" 2>/dev/null ;;
+esac
+# An app opened from Finder is not the login agent's job, so bootout leaves it running.
+pkill -x GrouPN 2>/dev/null
+exit 0

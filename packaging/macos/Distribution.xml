@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>GrouPN</title>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <background file="background.png" alignment="bottomleft" scaling="none"/>
+    <background-darkAqua file="background.png" alignment="bottomleft" scaling="none"/>
+    <options customize="never" require-scripts="true" hostArchitectures="arm64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="15.0"/>
+        </allowed-os-versions>
+    </volume-check>
+    <choices-outline>
+        <line choice="default">
+            <line choice="groupn.pkg"/>
+        </line>
+    </choices-outline>
+    <choice id="default"/>
+    <choice id="groupn.pkg" visible="false">
+        <pkg-ref id="groupn.pkg"/>
+    </choice>
+    <pkg-ref id="groupn.pkg" onConclusion="none">groupn-component.pkg</pkg-ref>
+</installer-gui-script>
