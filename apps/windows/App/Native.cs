@@ -19,7 +19,9 @@ internal static class Native
     public const int DwmwaBorderColor = 34;
     public const int DwmwcpRound = 2;
     public const int DwmwaColorDefault = unchecked((int)0xFFFFFFFF);
+    public const uint WmQueryEndSession = 0x0011;
     public const uint WmEndSession = 0x0016;
+    public const long EndSessionCloseApp = 0x1;
 
     private const int SmCxSmIcon = 49;
     private const uint CwmoDefault = 0;

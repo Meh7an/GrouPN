@@ -61,11 +61,17 @@ public sealed partial class MainWindow : Window
         };
 
         // Sign-out, shutdown and an installer's Restart Manager end the session; hiding as for
-        // the close button would keep the app's files in use, so it quits instead.
+        // the close button would keep the app's files in use, so it quits instead. Restart
+        // Manager asks with ENDSESSION_CLOSEAPP and follows with WM_ENDSESSION as not ending
+        // when any window of the process said no, so its question is enough.
         _sessionEnding = (hwnd, message, wParam, lParam, _, _) =>
         {
-            if (message == Native.WmEndSession && wParam != IntPtr.Zero)
+            var closeApp = message == Native.WmQueryEndSession
+                && ((long)lParam & Native.EndSessionCloseApp) != 0;
+            var ending = message == Native.WmEndSession && wParam != IntPtr.Zero;
+            if ((closeApp || ending) && !_quitting)
             {
+                _quitting = true;
                 DispatcherQueue.TryEnqueue(() => quit.Execute(null));
             }
             return Native.DefSubclassProc(hwnd, message, wParam, lParam);
