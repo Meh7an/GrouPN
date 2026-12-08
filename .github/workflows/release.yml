@@ -1,0 +1,306 @@
+name: Release
+
+# A tag vX.Y.Z builds every installer and the server binaries and attaches them, with
+# SHA256SUMS and provenance attestations, to a draft release that Mehran publishes by hand.
+# vX.Y.Z-test.N gives a draft prerelease for a dry run. A manual run builds the same files as
+# workflow artifacts only. No cache: a release builds from a clean slate.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  NFPM_VERSION: "2.49.0"
+  GO_VERSION: "1.27.4"
+  GO_SHA256: 91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4
+  WIREGUARD_GO_COMMIT: b3bc704ef0ee21a36298601a9e1e5ff90377ac52
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      test: ${{ steps.version.outputs.test }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the version
+        id: version
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: sh packaging/release/version.sh "$TAG" | tee -a "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows MSI (${{ matrix.arch }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            triple: x86_64-pc-windows-msvc
+            runner: windows-2025-vs2026
+          - arch: arm64
+            triple: aarch64-pc-windows-msvc
+            runner: windows-11-vs2026-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.triple }}
+
+      # The official zips; build.ps1 checks the DLLs inside against their own pins.
+      - name: Fetch WireGuardNT and wintun
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dlls = Join-Path $env:RUNNER_TEMP 'dlls'
+          New-Item -ItemType Directory -Force $dlls | Out-Null
+          $zips = @(
+              @{
+                  Url    = 'https://download.wireguard.com/wireguard-nt/wireguard-nt-1.1.zip'
+                  Sha256 = 'dceb30a9bc4be48cce0f74160fc88a585a2c2627366e8f846fc6658f9038dace'
+              },
+              @{
+                  Url    = 'https://www.wintun.net/builds/wintun-0.14.1.zip'
+                  Sha256 = '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51'
+              }
+          )
+          foreach ($zip in $zips) {
+              $file = Join-Path $env:RUNNER_TEMP (Split-Path -Leaf $zip.Url)
+              Invoke-WebRequest -Uri $zip.Url -OutFile $file
+              $actual = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant()
+              if ($actual -ne $zip.Sha256) {
+                  throw "$($zip.Url) has SHA-256 $actual, expected $($zip.Sha256)"
+              }
+              Expand-Archive -Path $file -DestinationPath $dlls
+          }
+          "DLL_FOLDER=$dlls" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Build the MSI
+        shell: pwsh
+        run: |
+          .\packaging\windows\build.ps1 -Arch ${{ matrix.arch }} -DllFolder $env:DLL_FOLDER `
+              -OutDir (Join-Path $env:RUNNER_TEMP 'msi')
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'msi\*.msi') dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS pkg (arm64)
+    needs: version
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: rustup toolchain install
+
+      # The same build as M2.5's, so build-pkg.sh's pinned sha256 must match it.
+      - name: Build wireguard-go
+        run: |
+          lab="$RUNNER_TEMP/wireguard-go-build"
+          mkdir -p "$lab"
+          archive="go$GO_VERSION.darwin-arm64.tar.gz"
+          curl -fsSL -o "$lab/$archive" "https://go.dev/dl/$archive"
+          echo "$GO_SHA256  $lab/$archive" | shasum -a 256 -c -
+          tar -xzf "$lab/$archive" -C "$lab"
+          git clone -q https://github.com/WireGuard/wireguard-go.git "$lab/src"
+          git -C "$lab/src" checkout -q "$WIREGUARD_GO_COMMIT"
+          PATH="$lab/go/bin:$PATH" GOTOOLCHAIN=local GOFLAGS=-trimpath make -C "$lab/src"
+          codesign --force --sign - --identifier groupn.wireguard-go "$lab/src/wireguard-go"
+          shasum -a 256 "$lab/src/wireguard-go"
+          echo "WIREGUARD_GO=$lab/src/wireguard-go" >> "$GITHUB_ENV"
+
+      - name: Build the pkg
+        run: |
+          sh packaging/macos/build-pkg.sh
+          mkdir -p dist
+          cp target/groupn-pkg/GrouPN-*.pkg dist/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    name: Linux packages (${{ matrix.arch }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            nfpm: Linux_x86_64
+            nfpm-sha256: 2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7
+            runner: ubuntu-26.04
+          - arch: arm64
+            nfpm: Linux_arm64
+            nfpm-sha256: d4eee71839e92c68cbd3b101640bad32d2856fc551acae0635be9118e48c9d9c
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install GTK, libadwaita and binutils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+              libgtk-4-dev libadwaita-1-dev binutils
+
+      - name: Install the toolchain
+        run: rustup toolchain install
+
+      - name: Install nFPM
+        run: |
+          archive="nfpm_${NFPM_VERSION}_${{ matrix.nfpm }}.tar.gz"
+          url="https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/$archive"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "$url"
+          echo "${{ matrix.nfpm-sha256 }}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/nfpm"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/nfpm" nfpm
+          echo "NFPM=$RUNNER_TEMP/nfpm/nfpm" >> "$GITHUB_ENV"
+
+      - name: Build the packages
+        run: sh packaging/linux/build.sh --out dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  server:
+    name: Server binaries (x86_64 musl)
+    needs: version
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      # The bundled SQLite is C; rust-lld links the result.
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install musl-tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+
+      - name: Build
+        run: >-
+          cargo build --release --locked --target "$TARGET"
+          -p server --bin groupn-server -p wgframe --bin wgframe
+
+      - name: Pack
+        run: |
+          mkdir -p dist
+          for binary in groupn-server wgframe; do
+              path="target/$TARGET/release/$binary"
+              file "$path" | grep -q 'statically linked' || { file "$path"; exit 1; }
+              tar -czf "dist/$binary-$VERSION-x86_64-linux-musl.tar.gz" \
+                  -C "target/$TARGET/release" "$binary"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-x86_64
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: [version, windows, macos, linux, server]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.version.outputs.version }}
+      TEST: ${{ needs.version.outputs.test }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sh packaging/release/notes.sh "$TAG" "$VERSION" "$TEST" > "$RUNNER_TEMP/notes.md"
+          title="GrouPN $VERSION"
+          flags=""
+          if [ "$TEST" = true ]; then
+              title="GrouPN $VERSION test ${TAG##*-test.} (dry run, not for use)"
+              flags="--prerelease"
+          fi
+          # shellcheck disable=SC2086
+          gh release create "$TAG" dist/* --draft --verify-tag $flags \
+              --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
