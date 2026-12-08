@@ -2,6 +2,8 @@
 name = "ipc-spike"
 version = "0.1.0"
 edition = "2024"
+description = "Research prototype: gRPC over a named pipe and a Unix socket"
+license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]

@@ -1,0 +1,134 @@
+# Building from source
+
+## Rust
+
+The toolchain is pinned in `rust-toolchain.toml`, and rustup picks it up automatically. Building
+the transport needs a C compiler for aws-lc; on Windows ARM64 that is `clang-cl` from the Visual
+Studio C++ Clang tools. On Linux, the desktop app needs the GTK 4 and libadwaita development
+files (GTK 4.18 and libadwaita 1.7 or later), for example `libgtk-4-dev` and `libadwaita-1-dev`.
+
+The checks CI runs on Windows, Linux and macOS:
+
+```sh
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+Formatting uses options that are still nightly-only, so it runs on a dated nightly. The date is
+`FMT_TOOLCHAIN` in `.github/workflows/ci.yml`:
+
+```sh
+rustup toolchain install nightly-2026-11-25 --profile minimal --component rustfmt
+cargo +nightly-2026-11-25 fmt --all --check
+```
+
+The hub binaries are static musl builds. The release workflow builds them on Linux with the
+musl C tools (`musl-tools` on Ubuntu) installed:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --release --locked --target x86_64-unknown-linux-musl \
+    -p server --bin groupn-server -p wgframe --bin wgframe
+```
+
+The companion's schema lives in `server/migrations/`. CI checks that `server/src/db/schema.rs`
+is exactly what `diesel_cli` generates from them.
+
+## The apps
+
+Each app is an unprivileged client of the agent. To work on one without a tunnel, run the fake
+agent (below) and point the app at it.
+
+### Windows
+
+The WinUI 3 app, its view models with their tests, and the C# agent client are in
+`apps/windows/GrouPN.slnx`. It needs the .NET SDK that `apps/windows/global.json` names (10.0.4xx).
+The app is unpackaged and self-contained, so it runs from its build folder.
+
+```powershell
+cd apps/windows
+dotnet build GrouPN.slnx -warnaserror
+dotnet test GrouPN.slnx
+```
+
+It finds the agent through `--agent-pipe NAME`, then `GROUPN_AGENT_PIPE`, then the agent
+service's pipe.
+
+### macOS
+
+The menu-bar app is a Swift package in `apps/macos/GrouPN`, and the Swift agent client is
+`apps/macos/AgentContract`. They need Xcode 26 or later, and run on macOS 15 or later.
+
+```sh
+swift build --package-path apps/macos/GrouPN
+swift test --package-path apps/macos/GrouPN
+sh apps/macos/GrouPN/make-app.sh
+```
+
+`make-app.sh` wraps the build in an ad-hoc signed `target/groupn-app/GrouPN.app`. The app finds
+the agent through `--agent-socket PATH`, then `GROUPN_AGENT_SOCKET`, then the agent's socket;
+`--agent-socket fake` means the fake agent's.
+
+### Linux
+
+The GTK app is two crates in the workspace: `apps/linux/core` (no GTK, tested on every OS) and
+`apps/linux/app`. `install-local.sh` installs a build for the current user, with its menu entry
+and icons:
+
+```sh
+cargo build -p groupn-linux
+sh apps/linux/install-local.sh target/debug/groupn-linux --agent-socket fake
+```
+
+It finds the agent the same way as the macOS app.
+
+## The fake agent
+
+`fake-agent` serves the agent's API on the same kind of endpoint, plays scripted states, and
+touches no network, WireGuard or system settings. Its bundles hold no real keys.
+
+```sh
+cargo run -p fake-agent -- --scenario ready
+```
+
+- `--scenario`: `first-run` (the default), `ready`, `rules`, `connected`, `flaky`,
+  `crash-loop` or `stale-stream`.
+- `--connect-fails`: every connect ends down.
+- `--admin-key FILE.pub`: the key its admin mode accepts.
+- `--endpoint NAME`: another pipe name or socket path.
+
+Its console changes the state while an app watches: type `help` for the commands. The sample
+bundles are in `fake-agent/fixtures/`.
+
+## The agent API
+
+`proto/groupn/agent/v1/agent.proto` is the one contract between the apps and the agent. Rust,
+C# and Swift generate their code from it at build time, so no generated code is checked in and
+nothing needs `protoc` installed. Changes within `v1` are additive only; raise
+`contract::CONTRACT_REVISION` with each one, and copy the file into the Swift package as
+[proto/README.md](../proto/README.md) describes.
+
+## Interop tests
+
+Some tests need outside binaries and are ignored by default:
+
+```sh
+SING_BOX_BIN=/path/to/sing-box cargo test -p transport -- --ignored
+WGFRAME_GO_BIN=/path/to/go/wgframe cargo test -p wgframe --test relay -- --ignored
+```
+
+The transport's tests run against sing-box 1.14, with keys and certificates they make
+themselves; the REALITY ones reach a public site for the handshake. The wgframe tests run
+against the original Go implementation, and two of them idle past its 5-minute timeout.
+
+## Installers
+
+Each installer builds on its own system, with the steps in its README:
+[Windows](../packaging/windows/README.md), [macOS](../packaging/macos/README.md),
+[Linux](../packaging/linux/README.md). The release workflow,
+`.github/workflows/release.yml`, builds all of them from a version tag.
+
+## Contributing
+
+Bug reports and pull requests are welcome. For anything larger than a fix, open an issue first
+to talk it through. Pull requests need the checks above to pass.

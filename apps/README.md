@@ -1,17 +1,16 @@
 # apps
 
-The native client apps, each an unprivileged UI over the local agent:
+The native apps, each an unprivileged client of the local agent:
 
-- `windows/`: C#, WinUI 3 (milestone M4.2): `App/`, `ViewModels/`, `ViewModels.Tests/` in
-  `GrouPN.slnx`; see the root README, "Windows app"
-- `macos/`: Swift, SwiftUI menu-bar app (milestone M4.3)
-- `linux/`: Rust, gtk4-rs and libadwaita (milestone M4.4)
+| Folder | App | Built with |
+| --- | --- | --- |
+| `windows/` | `App/` (the app), `ViewModels/` and `ViewModels.Tests/`, all in `GrouPN.slnx` | C#, WinUI 3, Windows App SDK, .NET 10 |
+| `macos/GrouPN/` | The menu-bar app: `GrouPNCore` (agent client and models) and the `GrouPN` app target | Swift, SwiftUI |
+| `linux/` | `core/` (crate `groupn-linux-core`, no GTK) and `app/` (crate `groupn-linux`) | Rust, gtk4-rs, libadwaita |
 
-The generated agent clients come first (milestone M1.2):
+The agent clients are generated from `proto/groupn/agent/v1/agent.proto` at build time:
+`windows/AgentContract/` for C# and `macos/AgentContract/` for Swift. The Linux app uses the Rust
+crate `contract`.
 
-- `windows/AgentContract/`: a .NET 10 class library (namespace `GrouPN.Agent.V1`);
-  `windows/global.json` pins the SDK to 10.0.4xx;
-- `macos/AgentContract/`: a Swift package (macOS 15+, types `Groupn_Agent_V1_*`).
-
-The Linux app uses the Rust crate `contract`. Until the real agent (M3.1), every app runs
-against `fake-agent` at the repo root.
+[docs/building.md](../docs/building.md) covers building each app and running it against the
+fake agent.

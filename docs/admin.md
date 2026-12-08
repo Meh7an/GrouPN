@@ -1,0 +1,112 @@
+# Admin mode and the hub
+
+## Admin mode
+
+Admin mode changes the network for everyone: peers, their bundles and services, and the hub's
+settings. Every change needs a fresh signature from an SSH key on the hub's admin list, and the
+hub writes every change to an audit log.
+
+### Admin keys
+
+An admin key is an `ssh-ed25519` key or a hardware-backed `sk-ssh-ed25519@openssh.com` key. Keys
+are added on the hub only, as root:
+
+```sh
+sudo groupn-server admin-key add ~/.ssh/id_ed25519.pub
+sudo groupn-server admin-key list
+sudo groupn-server admin-key remove SHA256:...
+```
+
+### Unlocking
+
+In the app, open **Admin** and choose **Unlock admin**. The app asks your SSH agent to sign a
+single-use challenge from the hub, bound to that action and to this device:
+
+- Windows: the OpenSSH Authentication Agent service.
+- macOS and Linux: the agent in `SSH_AUTH_SOCK`, or the socket given with
+  `--ssh-agent-socket PATH`.
+
+Unlocking proves the key and changes nothing. Each change after that asks the key to sign again.
+Admin locks after 15 minutes, and when the profile leaves LAN or Full.
+
+### What an admin can do
+
+| Action | In the app | On the command line |
+| --- | --- | --- |
+| Add a peer, a computer (node) or a phone (app), with new keys | Admin > Peers | `groupn admin peer add NAME --kind node\|app [--host N] [--subnet CIDR]...` |
+| Revoke a peer for good | Admin > Peers | `groupn admin peer revoke NAME` |
+| Move a peer to another address | Admin > Peers | `groupn admin peer readdress NAME N` |
+| Export a peer's bundle: a node's `.groupn` file, or a phone's sing-box profiles | Admin > Bundles | `groupn admin bundle NAME [--out DIR]` |
+| Replace the services a peer announces | Admin > Services | `groupn admin services NAME tcp/22=SSH ...` |
+| Change the site REALITY presents | Admin > Server settings | `groupn admin sni DOMAIN` |
+| Set up, change or remove the CDN fallback | Admin > Server settings | `groupn admin cdn set DOMAIN --port P [--edge HOST]`, `groupn admin cdn off` |
+| Read the audit log | Admin > Audit log | `groupn admin unlock`, then `groupn admin audit [--limit N]` |
+
+Peer names are one lowercase DNS label, such as `laptop-02`. Addresses are host numbers 2 to 254
+on `10.66.0.0/24`. Only computers may publish subnets, and a subnet may not overlap the overlay.
+A revoked peer's keys cannot be restored; it needs a new bundle.
+
+Changing the REALITY site or the CDN fallback changes every device's profile, so every device
+needs a new bundle afterwards. The CDN origin port is one Cloudflare proxies: 2053, 2083, 2087,
+2096 or 8443.
+
+On the command line, `--key FILE` names the admin key: a `.pub` file signs through ssh-agent, a
+private key file signs directly. `GROUPN_ADMIN_KEY` sets a default. `groupn` shows each change
+and asks before signing; `--yes` skips the question.
+
+## Running the hub
+
+The hub is a Linux server with WireGuard (`wg-quick@wg0`), sing-box and wgframe as systemd units,
+and the companion, `groupn-server`. Only TCP 443 is open to the internet, plus the CDN origin
+port to Cloudflare's addresses when the CDN fallback is on.
+
+### The companion
+
+Install the binary as `/usr/local/bin/groupn-server` and the unit from
+[server/dist/groupn-server.service](../server/dist/groupn-server.service), then:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now groupn-server.service
+```
+
+It listens on `10.66.0.1:8066`, which exists only once WireGuard is up, and keeps its database
+in `/var/lib/groupn/server.db`, readable by root alone. It runs as root with only the rights it
+needs: writing `/etc/wireguard` and `/etc/groupn`, changing WireGuard and routes, and reloading
+sing-box.
+
+The companion owns these files and rewrites them when the network changes:
+
+- `/etc/wireguard/wg0.conf`
+- `/etc/groupn/sing-box.json`
+- the sing-box and wgframe units in `/etc/systemd/system/`
+- with the CDN fallback on: `/etc/groupn/cdn.crt`, `cdn.key` and `cdn-firewall.sh`
+
+The CDN fallback also needs a firewall unit, which the companion cannot install itself. After
+turning the CDN fallback on:
+
+```sh
+sudo groupn-server install-cdn-unit
+sudo systemctl daemon-reload
+sudo systemctl enable --now cdn-firewall.service
+```
+
+### Taking over a hub
+
+There is no setup for a new hub yet. The companion takes over a hub that already runs this
+layout, once, into an empty database:
+
+```sh
+sudo groupn-server import --state state.json --input input.json
+```
+
+`--state` is the earlier generator's state file, with the hub's and every device's keys;
+`--input` is its settings and device list. Nothing is kept unless the companion's rendering of
+every hub file equals the installed one. After that, check the hub at any time:
+
+```sh
+sudo groupn-server check
+```
+
+It compares the installed files with the database's rendering, prints the names of any that
+differ, and exits with 1 when one does.

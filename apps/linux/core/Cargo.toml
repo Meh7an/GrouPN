@@ -2,6 +2,8 @@
 name = "groupn-linux-core"
 version = "0.1.0"
 edition = "2024"
+description = "The GrouPN Linux app's agent client and state, without GTK"
+license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]

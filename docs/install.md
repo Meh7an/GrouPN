@@ -1,0 +1,121 @@
+# Installing GrouPN
+
+Each release on the [Releases](https://github.com/meh7an/GrouPN/releases) page carries an
+installer for every supported system, the hub's server binaries, and a `SHA256SUMS` file.
+Releases are tagged `vX.Y.Z`.
+
+| System | File |
+| --- | --- |
+| Windows 11, x64 (Intel and AMD) | `GrouPN-<version>-x64.msi` |
+| Windows 11, ARM64 | `GrouPN-<version>-arm64.msi` |
+| macOS 15 or later, Apple silicon | `GrouPN-<version>.pkg` |
+| Ubuntu 26.04, Debian 13 | `groupn_<version>-1_<amd64 or arm64>.deb`, plus `groupn-desktop` for the app |
+| Fedora 44 and 45 | `groupn-<version>-1.<x86_64 or aarch64>.rpm`, plus `groupn-desktop` for the app |
+| The hub, Linux x86_64 | `groupn-server-<version>-x86_64-linux-musl.tar.gz`, `wgframe-<version>-x86_64-linux-musl.tar.gz` |
+
+Every installer puts the agent service, the `groupn` command and the app on the device. After
+installing, import the bundle your admin made for this device ([usage.md](usage.md)).
+
+## Checking a download
+
+`SHA256SUMS` lists the SHA-256 of every file. In the folder that holds the downloads:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS        # Linux
+shasum -a 256 -c --ignore-missing SHA256SUMS    # macOS
+```
+
+On Windows, compare the output of `Get-FileHash <file>` with the file's line in `SHA256SUMS`.
+
+Each file also has a build provenance attestation from this repository's release workflow:
+
+```sh
+gh attestation verify <file> --repo meh7an/GrouPN
+```
+
+## Windows
+
+Double-click the MSI, choose **Next** and **Install**, and accept the administrator prompt.
+The MSI is not signed by a publisher yet, so Windows asks first:
+
+- SmartScreen's "Windows protected your PC": choose **More info**, then **Run anyway**.
+- Or "Open File - Security Warning" with "Unknown Publisher": choose **Run**.
+
+The MSI installs the agent as the `GrouPNAgent` service, the app, and `groupn` on the system
+`PATH`. The app starts at sign-in and sits in the notification area. Install the MSI that
+matches the machine, x64 or ARM64: it installs the WireGuardNT and wintun drivers for that
+architecture.
+
+- **Upgrade:** run the newer MSI. Settings and keys stay.
+- **Uninstall:** Settings > Apps > Installed apps > GrouPN > Uninstall. This device's profile,
+  keys and logs stay in `C:\ProgramData\GrouPN`, so a reinstall keeps its identity and address.
+- **Purge:** to delete those too, uninstall with `msiexec /x <file>.msi PURGE=1` from an
+  administrator terminal.
+
+Unattended installs and the full details: [packaging/windows/README.md](../packaging/windows/README.md).
+
+## macOS
+
+The pkg is not signed with a Developer ID, so Gatekeeper blocks the first open:
+
+1. Open the pkg. macOS says it cannot verify the developer. Choose **Done**.
+2. Open **System Settings > Privacy & Security**. Under Security, choose **Open Anyway** next to
+   the line about the pkg.
+3. Choose **Open Anyway** again, enter your password, and follow the installer.
+
+Or from Terminal, with no Gatekeeper step:
+
+```sh
+sudo installer -pkg GrouPN-<version>.pkg -target /
+```
+
+The pkg installs the menu-bar app in Applications, the agent as a launchd daemon, and `groupn`
+in `/usr/local/bin`. It adds the signed-in user to the `_groupn` group, which may use the agent.
+macOS shows a "Background item added" notice for the agent.
+
+- **Upgrade:** install the newer pkg over the old one. Settings and keys stay.
+- **Uninstall:** `sudo "/Library/Application Support/GrouPN/uninstall.sh"`. The device's
+  profile and keys stay for a reinstall.
+- **Purge:** add `--purge` to delete them too.
+
+Full details: [packaging/macos/README.md](../packaging/macos/README.md).
+
+## Linux
+
+Two packages: `groupn` holds the agent, the `groupn` command and the systemd unit, and is all a
+headless machine needs; `groupn-desktop` adds the app, its menu entry and its login start.
+
+```sh
+sudo apt install ./groupn_<version>-1_amd64.deb ./groupn-desktop_<version>-1_amd64.deb   # Ubuntu, Debian
+sudo dnf install ./groupn-<version>-1.x86_64.rpm ./groupn-desktop-<version>-1.x86_64.rpm # Fedora
+```
+
+The packages are not signed yet. apt installs a local package without a check; dnf prints a
+warning that it skipped the OpenPGP check. Use dnf rather than `rpm -i`, which refuses them.
+
+The install starts `groupn-agent.service` and adds the user who ran `sudo` to the `groupn`
+group. Log out and back in before using the app or `groupn`, since group membership is read at
+login. To add another user:
+
+```sh
+sudo usermod -aG groupn <user>
+```
+
+The tray icon needs a StatusNotifierItem host. KDE Plasma and Ubuntu's GNOME have one. Stock
+GNOME, as on Fedora Workstation, needs the AppIndicator extension; without it the app runs as a
+window only.
+
+- **Upgrade:** install the newer packages the same way. The agent restarts on the new version;
+  a running app keeps the old one until you quit and reopen it.
+- **Uninstall:** `sudo apt remove groupn-desktop groupn` or `sudo dnf remove groupn-desktop
+  groupn`. The device's profile and keys stay in `/var/lib/groupn`.
+- **Purge:** `sudo apt purge groupn-desktop groupn` on Ubuntu and Debian. Fedora steps are in
+  the full details.
+
+Full details: [packaging/linux/README.md](../packaging/linux/README.md).
+
+## The hub
+
+The hub runs Linux with WireGuard and sing-box, plus two GrouPN binaries: `groupn-server`, the
+companion, and `wgframe`. Both are static x86_64 builds. [admin.md](admin.md) covers installing
+and running the companion.

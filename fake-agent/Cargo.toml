@@ -2,6 +2,8 @@
 name = "fake-agent"
 version = "0.1.0"
 edition = "2024"
+description = "A scripted stand-in for the GrouPN agent, for app development and UI tests"
+license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]

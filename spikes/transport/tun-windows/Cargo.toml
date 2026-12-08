@@ -2,6 +2,8 @@
 name = "tun-windows"
 version = "0.1.0"
 edition = "2024"
+description = "Research prototype: a TUN device on Windows with wintun and smoltcp"
+license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]

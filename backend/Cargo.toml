@@ -2,6 +2,8 @@
 name = "backend"
 version = "0.1.0"
 edition = "2024"
+description = "WireGuard, routes and DNS for the GrouPN agent on Windows, Linux and macOS"
+license = "MIT OR Apache-2.0"
 publish = false
 
 [target."cfg(windows)".dependencies]

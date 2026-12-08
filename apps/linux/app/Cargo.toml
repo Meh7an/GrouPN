@@ -2,6 +2,8 @@
 name = "groupn-linux"
 version = "0.1.0"
 edition = "2024"
+description = "The GrouPN app for Linux, on GTK 4 and libadwaita"
+license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
