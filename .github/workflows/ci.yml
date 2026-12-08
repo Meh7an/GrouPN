@@ -53,6 +53,12 @@ jobs:
       - name: Format
         run: cargo +"$FMT_TOOLCHAIN" fmt --all --check
 
+      # rust.txt lists every third-party crate the installers ship; a changed Cargo.lock needs
+      # packaging/notices/notices.sh generate.
+      - name: Third-party notices
+        if: runner.os == 'Linux'
+        run: sh packaging/notices/notices.sh check
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 

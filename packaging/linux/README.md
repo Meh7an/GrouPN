@@ -10,7 +10,8 @@ Two packages, each as a `.deb` (Ubuntu 26.04, Debian 13) and an `.rpm` (Fedora 4
 |                  | (`/etc/xdg/autostart/groupn.app.desktop`); needs `groupn` of the same     |
 |                  | version, GTK 4.18 and libadwaita 1.7 or newer                              |
 
-A headless node needs only `groupn`. Members of the `groupn` group may use the agent's socket
+Each package also carries `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD-PARTY-NOTICES.txt` in
+`/usr/share/doc/<package>/`. A headless node needs only `groupn`. Members of the `groupn` group may use the agent's socket
 (`/run/groupn/agent.sock`), so they run `groupn` and the app without `sudo`.
 
 ## Build

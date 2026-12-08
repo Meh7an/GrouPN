@@ -46,6 +46,9 @@ jobs:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: sh packaging/release/version.sh "$TAG" | tee -a "$GITHUB_OUTPUT"
 
+      - name: Check the third-party notices
+        run: sh packaging/notices/notices.sh check
+
   windows:
     name: Windows MSI (${{ matrix.arch }})
     needs: version
@@ -246,8 +249,12 @@ jobs:
           for binary in groupn-server wgframe; do
               path="target/$TARGET/release/$binary"
               file "$path" | grep -qE 'static(-pie|ally) linked' || { file "$path"; exit 1; }
-              tar -czf "dist/$binary-$VERSION-x86_64-linux-musl.tar.gz" \
-                  -C "target/$TARGET/release" "$binary"
+              pack="$RUNNER_TEMP/pack-$binary"
+              mkdir -p "$pack"
+              cp "$path" LICENSE-MIT LICENSE-APACHE "$pack/"
+              sh packaging/notices/notices.sh common "$pack/THIRD-PARTY-NOTICES.txt"
+              tar -czf "dist/$binary-$VERSION-x86_64-linux-musl.tar.gz" -C "$pack" \
+                  "$binary" LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt
           done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

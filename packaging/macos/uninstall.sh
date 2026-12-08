@@ -44,7 +44,8 @@ if [ "$(readlink /usr/local/bin/groupn 2>/dev/null)" = "$support/groupn" ]; then
     rm -f /usr/local/bin/groupn
 fi
 rm -rf /Applications/GrouPN.app
-rm -f "$support/groupn-agent" "$support/wireguard-go" "$support/groupn" "$support/uninstall.sh"
+rm -f "$support/groupn-agent" "$support/wireguard-go" "$support/groupn" "$support/uninstall.sh" \
+    "$support/LICENSE-MIT" "$support/LICENSE-APACHE" "$support/THIRD-PARTY-NOTICES.txt"
 # Without --purge the folder still holds the saved state, so it stays.
 rmdir "$support" 2>/dev/null
 

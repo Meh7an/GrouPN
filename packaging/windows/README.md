@@ -5,7 +5,8 @@
 `agent/Cargo.toml`. The MSI installs, per machine:
 
 - `C:\Program Files\GrouPN\`: `groupn-agent.exe`, `groupn.exe`, `wireguard.dll` (WireGuardNT
-  1.1) and `wintun.dll` (0.14.1). The folder goes on the system `PATH`.
+  1.1) and `wintun.dll` (0.14.1), with `LICENSE-MIT`, `LICENSE-APACHE` and
+  `THIRD-PARTY-NOTICES.txt`. The folder goes on the system `PATH`.
 - `C:\Program Files\GrouPN\app\`: the app, self-contained (.NET and the Windows App SDK inside).
 - The `GrouPNAgent` service: LocalSystem, automatic start, restarted 5 s after a failure (three
   times, counted over a day), as `groupn-agent install` registers it.

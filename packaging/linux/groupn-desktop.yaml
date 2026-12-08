@@ -49,6 +49,18 @@ contents:
     dst: /etc/xdg/autostart/groupn.app.desktop
     file_info:
       mode: 0644
+  - src: LICENSE-MIT
+    dst: /usr/share/doc/groupn-desktop/LICENSE-MIT
+    file_info:
+      mode: 0644
+  - src: LICENSE-APACHE
+    dst: /usr/share/doc/groupn-desktop/LICENSE-APACHE
+    file_info:
+      mode: 0644
+  - src: target/nfpm-stage/THIRD-PARTY-NOTICES.txt
+    dst: /usr/share/doc/groupn-desktop/THIRD-PARTY-NOTICES.txt
+    file_info:
+      mode: 0644
 
 scripts:
   postinstall: packaging/linux/desktop/refresh-caches.sh

@@ -5,6 +5,7 @@ One unsigned `.pkg` for Apple silicon Macs (arm64) on macOS 15 or later. It inst
 | What | Where |
 | --- | --- |
 | The agent, `wireguard-go`, the CLI and `uninstall.sh` | `/Library/Application Support/GrouPN/` |
+| `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD-PARTY-NOTICES.txt` | `/Library/Application Support/GrouPN/` |
 | The agent's launchd daemon `groupn.agent` (starts at boot) | `/Library/LaunchDaemons/groupn.agent.plist` |
 | The menu-bar app | `/Applications/GrouPN.app` |
 | Start at login for every user (`groupn.app`) | `/Library/LaunchAgents/groupn.app.plist` |

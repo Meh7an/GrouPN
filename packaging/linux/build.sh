@@ -63,6 +63,7 @@ mkdir -p "$stage" "$out"
 for binary in groupn-agent groupn groupn-linux; do
     cp "$bin/$binary" "$stage/$binary"
 done
+sh packaging/notices/notices.sh common "$stage/THIRD-PARTY-NOTICES.txt"
 export GROUPN_ARCH=$arch GROUPN_VERSION=$version GROUPN_GLIBC=$glibc
 for package in groupn groupn-desktop; do
     for format in deb rpm; do

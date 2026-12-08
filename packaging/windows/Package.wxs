@@ -77,6 +77,16 @@
       <File Id="WintunDll" Source="$(StageDir)\wintun.dll" KeyPath="yes" />
     </Component>
 
+    <Component Directory="INSTALLFOLDER">
+      <File Id="LicenseMit" Source="$(StageDir)\LICENSE-MIT" KeyPath="yes" />
+    </Component>
+    <Component Directory="INSTALLFOLDER">
+      <File Id="LicenseApache" Source="$(StageDir)\LICENSE-APACHE" KeyPath="yes" />
+    </Component>
+    <Component Directory="INSTALLFOLDER">
+      <File Id="ThirdPartyNotices" Source="$(StageDir)\THIRD-PARTY-NOTICES.txt" KeyPath="yes" />
+    </Component>
+
     <Component Directory="AppFolder">
       <File Id="AppExe" Source="$(StageDir)\app\GrouPN.exe" KeyPath="yes">
         <Shortcut

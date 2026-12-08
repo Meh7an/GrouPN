@@ -114,6 +114,96 @@ function Copy-PinnedDll {
     Copy-Item $Source $Stage
 }
 
+# One package's license: the text of a license file, or the expression or URL it names.
+function Get-NuGetLicense {
+    param([string] $PackageFolder)
+    $nuspec = Get-ChildItem $PackageFolder -Filter *.nuspec | Select-Object -First 1
+    if (-not $nuspec) {
+        throw "no .nuspec in $PackageFolder"
+    }
+    # The indexer returns $null for a missing element, which strict mode allows.
+    $metadata = ([xml] (Get-Content -Raw $nuspec.FullName)).DocumentElement['metadata']
+    $id = $metadata['id'].InnerText
+    $lines = @("NuGet package $id $($metadata['version'].InnerText)")
+    foreach ($field in @(@('projectUrl', 'Project'), @('copyright', 'Copyright'))) {
+        if ($metadata[$field[0]]) {
+            $lines += "$($field[1]): $($metadata[$field[0]].InnerText)"
+        }
+    }
+    $license = $metadata['license']
+    if ($license -and $license.GetAttribute('type') -eq 'file') {
+        $lines += '', (Get-Content -Raw (Join-Path $PackageFolder $license.InnerText))
+    } elseif ($license -and $license.GetAttribute('type') -eq 'expression') {
+        $expression = $license.InnerText
+        $lines += "License: $expression (https://licenses.nuget.org/$expression)"
+    } elseif ($metadata['licenseUrl']) {
+        $lines += "License: $($metadata['licenseUrl'].InnerText)"
+    } else {
+        throw "$id names no license"
+    }
+    return $lines
+}
+
+# THIRD-PARTY-NOTICES.txt: the shared part (as notices.sh common writes it; CI checks that
+# rust.txt is current), WireGuardNT and wintun from their zips, every NuGet package the app
+# restored, and the .NET runtime packs a self-contained app carries.
+function Write-Notices {
+    param([string] $Path)
+    $rule = '=' * 80
+    $text = @(
+        'GrouPN third-party notices', '',
+        'GrouPN is licensed under MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE).',
+        'It contains or links the third-party work below.', '',
+        $rule, (Get-Content -Raw (Join-Path $Root 'transport\THIRD-PARTY.md')),
+        $rule, (Get-Content -Raw (Join-Path $Root 'packaging\notices\rust.txt'))
+    )
+    foreach ($part in @(
+            @{ Name = 'WireGuardNT (wireguard.dll)'; File = 'wireguard-nt\LICENSE.txt' },
+            @{ Name = 'Wintun (wintun.dll)'; File = 'wintun\LICENSE.txt' })) {
+        $file = Join-Path $DllFolder $part.File
+        if (-not (Test-Path $file)) {
+            throw "missing $file"
+        }
+        $text += $rule, $part.Name, '', (Get-Content -Raw $file)
+    }
+
+    $assets = Get-Content -Raw (Join-Path $Root 'apps\windows\App\obj\project.assets.json') |
+        ConvertFrom-Json
+    $packages = ($assets.packageFolders.PSObject.Properties | Select-Object -First 1).Name
+    foreach ($library in $assets.libraries.PSObject.Properties) {
+        if ($library.Value.type -eq 'package') {
+            $text += $rule
+            $text += Get-NuGetLicense (Join-Path $packages $library.Value.path)
+        }
+    }
+
+    $packs = Join-Path (Split-Path -Parent $dotnet) 'packs'
+    foreach ($framework in $assets.project.frameworks.PSObject.Properties) {
+        $downloads = $framework.Value.PSObject.Properties['downloadDependencies']
+        foreach ($dependency in @(if ($downloads) { $downloads.Value })) {
+            if ($dependency.name -notmatch '^Microsoft\.(NETCore|WindowsDesktop)\.App\.Runtime\.') {
+                continue
+            }
+            $packVersion = ($dependency.version -split '[\[\],\s]+' | Where-Object { $_ })[0]
+            $folder = @(
+                (Join-Path $packages "$($dependency.name.ToLowerInvariant())\$packVersion"),
+                (Join-Path $packs "$($dependency.name)\$packVersion")
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $folder) {
+                throw "no runtime pack $($dependency.name) $packVersion"
+            }
+            $text += $rule, "$($dependency.name) $packVersion, the .NET runtime in the app folder"
+            foreach ($name in 'LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT') {
+                $file = Join-Path $folder $name
+                if (Test-Path $file) {
+                    $text += '', "--- $name", '', (Get-Content -Raw $file)
+                }
+            }
+        }
+    }
+    Set-Content -Path $Path -Value $text -Encoding utf8
+}
+
 $target = $Targets[$Arch]
 $version = Get-AgentVersion
 $dotnet = Find-Dotnet
@@ -153,6 +243,8 @@ Invoke-Native $dotnet @(
     '-o', (Join-Path $stage 'app')
 )
 Copy-Item (Join-Path $Root 'apps\windows\App\Assets\AppIcon.ico') $stage
+Copy-Item (Join-Path $Root 'LICENSE-MIT'), (Join-Path $Root 'LICENSE-APACHE') $stage
+Write-Notices (Join-Path $stage 'THIRD-PARTY-NOTICES.txt')
 
 Invoke-Native $dotnet @(
     'build', (Join-Path $PSScriptRoot 'GrouPN.wixproj'),
