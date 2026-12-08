@@ -1,0 +1,2 @@
+# Members may use the agent's socket, /run/groupn/agent.sock.
+g groupn -

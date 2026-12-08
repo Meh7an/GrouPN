@@ -1,0 +1,52 @@
+# nFPM config for `groupn`: the agent, the CLI, the unit and the group, for headless nodes too.
+# build.sh runs nFPM from the repository root, copies the release binaries to target/nfpm-stage
+# (nFPM expands no variables in a source path) and sets GROUPN_ARCH (Go names: arm64, amd64),
+# GROUPN_VERSION (agent/Cargo.toml) and GROUPN_GLIBC (the binaries' newest glibc symbol).
+name: groupn
+arch: ${GROUPN_ARCH}
+platform: linux
+version: ${GROUPN_VERSION}
+release: "1"
+section: net
+priority: optional
+maintainer: Mehran <hi@mehran.tech>
+vendor: GrouPN
+homepage: https://github.com/meh7an/GrouPN
+license: Proprietary
+description: |-
+  GrouPN agent and command line
+  The GrouPN agent runs as the groupn-agent systemd service and keeps the device on its GrouPN
+  network. Members of the groupn group control it with the groupn command and the desktop app.
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= ${GROUPN_GLIBC})
+      - libgcc-s1
+  rpm:
+    depends:
+      - glibc >= ${GROUPN_GLIBC}
+      - libgcc
+
+contents:
+  - src: target/nfpm-stage/groupn-agent
+    dst: /usr/bin/groupn-agent
+    file_info:
+      mode: 0755
+  - src: target/nfpm-stage/groupn
+    dst: /usr/bin/groupn
+    file_info:
+      mode: 0755
+  - src: agent/dist/linux/groupn-agent.service
+    dst: /usr/lib/systemd/system/groupn-agent.service
+    file_info:
+      mode: 0644
+  - src: packaging/linux/groupn/groupn.sysusers
+    dst: /usr/lib/sysusers.d/groupn.conf
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: packaging/linux/groupn/postinstall.sh
+  preremove: packaging/linux/groupn/preremove.sh
+  postremove: packaging/linux/groupn/postremove.sh

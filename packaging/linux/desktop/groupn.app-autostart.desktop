@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=GrouPN
+Comment=Connect to your GrouPN network
+TryExec=groupn-linux
+Exec=groupn-linux
+Icon=groupn.app
