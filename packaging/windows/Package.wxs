@@ -1,0 +1,145 @@
+<Wix
+  xmlns="http://wixtoolset.org/schemas/v4/wxs"
+  xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package
+    Name="GrouPN"
+    Manufacturer="GrouPN"
+    Version="$(ProductVersion)"
+    UpgradeCode="D7221F87-4A5E-4662-9609-6A3C5B0AF5A7"
+    Scope="perMachine">
+    <!-- Two builds of one version carry different product codes; the later replaces the other. -->
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of GrouPN is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="GrouPN.ico" SourceFile="$(StageDir)\AppIcon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="GrouPN.ico" />
+    <Property Id="PURGE" Secure="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="GrouPN">
+        <Directory Id="AppFolder" Name="app" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Component Directory="INSTALLFOLDER">
+      <File Id="AgentExe" Source="$(StageDir)\groupn-agent.exe" KeyPath="yes" />
+      <ServiceInstall
+        Name="GrouPNAgent"
+        DisplayName="GrouPN Agent"
+        Description="Runs the GrouPN tunnel and serves the GrouPN apps on this computer."
+        Type="ownProcess"
+        Start="auto"
+        ErrorControl="normal"
+        Account="LocalSystem"
+        Arguments="service"
+        Vital="yes">
+        <ServiceConfig
+          FailureActionsWhen="failedToStopOrReturnedError"
+          OnInstall="yes"
+          OnReinstall="yes" />
+        <util:ServiceConfig
+          FirstFailureActionType="restart"
+          SecondFailureActionType="restart"
+          ThirdFailureActionType="restart"
+          RestartServiceDelayInSeconds="5"
+          ResetPeriodInDays="1" />
+      </ServiceInstall>
+      <ServiceControl
+        Id="AgentControl"
+        Name="GrouPNAgent"
+        Start="install"
+        Stop="both"
+        Remove="uninstall"
+        Wait="yes" />
+    </Component>
+
+    <Component Directory="INSTALLFOLDER">
+      <File Id="CliExe" Source="$(StageDir)\groupn.exe" KeyPath="yes" />
+      <Environment
+        Id="SystemPath"
+        Name="PATH"
+        Value="[INSTALLFOLDER]"
+        Part="last"
+        Action="set"
+        System="yes"
+        Permanent="no" />
+    </Component>
+
+    <!-- Only the DLLs: the drivers they install stay in the driver store, which the
+         WireGuard app shares. -->
+    <Component Directory="INSTALLFOLDER">
+      <File Id="WireGuardDll" Source="$(StageDir)\wireguard.dll" KeyPath="yes" />
+    </Component>
+    <Component Directory="INSTALLFOLDER">
+      <File Id="WintunDll" Source="$(StageDir)\wintun.dll" KeyPath="yes" />
+    </Component>
+
+    <Component Directory="AppFolder">
+      <File Id="AppExe" Source="$(StageDir)\app\GrouPN.exe" KeyPath="yes">
+        <Shortcut
+          Id="StartMenuShortcut"
+          Directory="ProgramMenuFolder"
+          Name="GrouPN"
+          WorkingDirectory="AppFolder"
+          Advertise="no" />
+      </File>
+      <RegistryValue
+        Root="HKLM"
+        Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+        Name="GrouPN"
+        Type="string"
+        Value="&quot;[#AppExe]&quot;" />
+    </Component>
+
+    <!-- The app hides in the tray on close, and its locked files would otherwise need a
+         restart to replace. It starts again from the finish page or at the next sign-in. -->
+    <util:CloseApplication
+      Id="CloseApp"
+      Target="GrouPN.exe"
+      CloseMessage="yes"
+      EndSessionMessage="yes"
+      TerminateProcess="1"
+      Timeout="5"
+      RebootPrompt="no" />
+
+    <Files Directory="AppFolder" Include="$(StageDir)\app\**">
+      <Exclude Files="$(StageDir)\app\GrouPN.exe" />
+    </Files>
+
+    <!-- The agent's folder outlives an uninstall on purpose; PURGE=1 deletes it, after the
+         service stops and while groupn-agent.exe is still there to do it. -->
+    <SetProperty
+      Id="PurgeKeptFolders"
+      Value="&quot;[INSTALLFOLDER]groupn-agent.exe&quot; purge"
+      Before="PurgeKeptFolders"
+      Sequence="execute"
+      Condition="PURGE = &quot;1&quot; AND REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    <CustomAction
+      Id="PurgeKeptFolders"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="deferred"
+      Impersonate="no"
+      Return="check" />
+    <InstallExecuteSequence>
+      <Custom
+        Action="PurgeKeptFolders"
+        After="StopServices"
+        Condition="PURGE = &quot;1&quot; AND REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch GrouPN" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#AppExe]" />
+    <CustomAction
+      Id="LaunchApp"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixShellExec"
+      Impersonate="yes"
+      Return="ignore" />
+    <UIRef Id="GrouPNUI" />
+  </Package>
+</Wix>

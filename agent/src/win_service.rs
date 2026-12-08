@@ -1,5 +1,5 @@
 //! The Windows service: the service manager's entry point, and install and uninstall for the
-//! steps (M7.1's installer will do the same).
+//! steps (the MSI in `packaging/windows` does the same).
 
 use std::{ffi::OsString, process::ExitCode, sync::OnceLock, thread, time::Duration};
 
@@ -113,8 +113,8 @@ fn report(status: ServiceStatusHandle, state: ServiceState, wait_hint: Duration,
     }
 }
 
-/// Registers the service for this program: started by hand (or by the app) for now, restarted
-/// by the service manager when it fails.
+/// Registers the service for this program: started at boot, so rules apply while the app is
+/// closed, and restarted by the service manager when it fails. The MSI registers the same.
 pub fn install() -> ExitCode {
     match try_install() {
         Ok(()) => {
@@ -141,7 +141,7 @@ fn try_install() -> windows_service::Result<()> {
         name: OsString::from(SERVICE_NAME),
         display_name: OsString::from(DISPLAY_NAME),
         service_type: SERVICE_TYPE,
-        start_type: ServiceStartType::OnDemand,
+        start_type: ServiceStartType::AutoStart,
         error_control: ServiceErrorControl::Normal,
         executable_path,
         launch_arguments: vec![OsString::from("service")],
@@ -149,7 +149,9 @@ fn try_install() -> windows_service::Result<()> {
         account_name: None,
         account_password: None,
     };
-    let service = manager.create_service(&info, ServiceAccess::CHANGE_CONFIG)?;
+    // Restart failure actions need the right to start the service, not only to configure it.
+    let service =
+        manager.create_service(&info, ServiceAccess::CHANGE_CONFIG | ServiceAccess::START)?;
     service.set_description(DESCRIPTION)?;
     let restart = ServiceAction {
         action_type: ServiceActionType::Restart,
