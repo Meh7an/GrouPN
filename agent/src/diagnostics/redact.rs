@@ -1,6 +1,6 @@
 //! Takes secrets out of text bound for the diagnostics export. Two passes: the profile's own
 //! values wherever they appear, then patterns for what the profile does not hold (other peers'
-//! keys, SSH keys and signatures, tokens, long hex, public addresses).
+//! keys, SSH keys and signatures, tokens, long hex, public addresses, Windows account SIDs).
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -13,7 +13,10 @@ const SECRET: &str = "[secret]";
 const NAME: &str = "[server-name]";
 const PUBLIC_IP: &str = "[public-ip]";
 const HEX: &str = "[hex]";
+const SID: &str = "[sid]";
 const BLOCK: &str = "[redacted block]";
+/// A Windows account SID starts so; the numbers after it identify the machine and the user.
+const ACCOUNT_SID_PREFIX: &str = "S-1-5-21-";
 /// Field names whose value is taken out whatever it looks like.
 const SENSITIVE_KEYS: [&str; 11] = [
     "token",
@@ -181,6 +184,8 @@ fn value_text(token: &str) -> String {
     let tail = &token[core.len()..];
     let replaced = if is_uuid(core) {
         Some(UUID.to_owned())
+    } else if is_account_sid(core) {
+        Some(SID.to_owned())
     } else if core.len() >= LONG_HEX && core.chars().all(|c| c.is_ascii_hexdigit()) {
         Some(HEX.to_owned())
     } else if is_key_text(core) {
@@ -203,6 +208,13 @@ fn is_uuid(text: &str) -> bool {
             .iter()
             .zip([8, 4, 4, 4, 12])
             .all(|(group, len)| group.len() == len && group.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn is_account_sid(text: &str) -> bool {
+    text.strip_prefix(ACCOUNT_SID_PREFIX).is_some_and(|rest| {
+        rest.split('-')
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+    })
 }
 
 fn is_base64_char(c: char) -> bool {
@@ -355,6 +367,19 @@ mod tests {
             redacted,
             "dial [public-ip]:443 from 192.168.1.20 overlay 10.66.0.22 tun 198.19.0.1 \
              v6 [public-ip] ula fd5e:9a3c:71d4::1 net [public-ip]/24 to [public-ip]."
+        );
+    }
+
+    #[test]
+    fn test_redactor_removes_windows_account_sids_and_keeps_well_known_ones() {
+        let line = "caller connected: user S-1-5-21-4227396005-3595233207-3135102077-1000, \
+                    pid 4264; service S-1-5-18";
+
+        let redacted = redact(line);
+
+        assert_eq!(
+            redacted,
+            "caller connected: user [sid], pid 4264; service S-1-5-18"
         );
     }
 
