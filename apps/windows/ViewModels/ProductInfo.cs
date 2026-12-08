@@ -11,7 +11,7 @@ public static class ProductInfo
     public const string Name = "GrouPN";
 
     /// <summary>The app's version, the agent's crates' own until releases stamp one.</summary>
-    public const string Version = "0.1.0";
+    public const string Version = "0.1.1";
 
     /// <summary>Fills a product string, such as <see cref="Strings.Open"/>.</summary>
     public static string Fill(string format) =>

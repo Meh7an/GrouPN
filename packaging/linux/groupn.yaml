@@ -12,7 +12,7 @@ priority: optional
 maintainer: Mehran <hi@mehran.tech>
 vendor: GrouPN
 homepage: https://github.com/meh7an/GrouPN
-license: Proprietary
+license: MIT OR Apache-2.0
 description: |-
   GrouPN agent and command line
   The GrouPN agent runs as the groupn-agent systemd service and keeps the device on its GrouPN

@@ -11,7 +11,7 @@ priority: optional
 maintainer: Mehran <hi@mehran.tech>
 vendor: GrouPN
 homepage: https://github.com/meh7an/GrouPN
-license: Proprietary
+license: MIT OR Apache-2.0
 description: |-
   GrouPN desktop app
   The GrouPN app for GNOME and KDE Plasma: connect, choose an exit, and manage peers, services
