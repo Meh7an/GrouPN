@@ -2068,7 +2068,7 @@ async fn save_one_file(window: &adw::ApplicationWindow, bundle: &BundleFiles) ->
                     file.content.clone(),
                     None,
                     false,
-                    gio::FileCreateFlags::REPLACE_DESTINATION,
+                    gio::FileCreateFlags::REPLACE_DESTINATION | gio::FileCreateFlags::PRIVATE,
                 )
                 .await;
             if written.is_ok() {
@@ -2112,7 +2112,7 @@ async fn save_into_folder(window: &adw::ApplicationWindow, bundle: &BundleFiles)
                 file.content.clone(),
                 None,
                 false,
-                gio::FileCreateFlags::NONE,
+                gio::FileCreateFlags::PRIVATE,
             )
             .await;
         if written.is_err() {

@@ -24,6 +24,9 @@ struct RulesFilePicker: FilePicker {
 /// Saves exported files: one with a save panel, which asks before replacing a file, or several
 /// into a folder picked with an open panel.
 struct ExportedFileSaver: FileSaver {
+    /// Creates each file readable by its owner alone, for files that hold a device's keys.
+    var ownerOnly = false
+
     func save(_ file: ExportedFile) async -> SaveResult {
         let panel = NSSavePanel()
         let name = (file.name as NSString).lastPathComponent
@@ -32,12 +35,7 @@ struct ExportedFileSaver: FileSaver {
             panel.allowedContentTypes = [type]
         }
         guard await run(panel) == .OK, let url = panel.url else { return .cancelled }
-        do {
-            try file.content.write(to: url, options: .atomic)
-            return .saved
-        } catch {
-            return .failed
-        }
+        return write(file.content, to: url) ? .saved : .failed
     }
 
     func saveIntoFolder(_ files: [ExportedFile]) async -> SaveResult {
@@ -55,14 +53,21 @@ struct ExportedFileSaver: FileSaver {
         if targets.contains(where: { manager.fileExists(atPath: $0.path(percentEncoded: false)) }) {
             return .exists
         }
-        do {
-            for (file, url) in zip(files, targets) {
-                try file.content.write(to: url, options: .withoutOverwriting)
-            }
-            return .saved
-        } catch {
+        for (file, url) in zip(files, targets) where !write(file.content, to: url) {
             return .failed
         }
+        return .saved
+    }
+
+    /// Creating the file with its mode leaves no moment in which a key file is readable by
+    /// others, as writing it first and changing the mode after would.
+    private func write(_ content: Data, to url: URL) -> Bool {
+        let attributes: [FileAttributeKey: Any]? = ownerOnly ? [.posixPermissions: 0o600] : nil
+        return FileManager.default.createFile(
+            atPath: url.path(percentEncoded: false),
+            contents: content,
+            attributes: attributes
+        )
     }
 }
 
