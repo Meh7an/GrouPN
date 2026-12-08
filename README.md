@@ -18,6 +18,7 @@ WireGuard, carried by wgframe framing through sing-box VLESS + REALITY. It repla
 | `cli/` | `groupn`, the agent's command line |
 | `fake-agent/` | A fake agent on the contract with scripted states, for the apps until the real agent (M3.1) and for UI tests after |
 | `apps/` | The native Windows, macOS and Linux apps |
+| `packaging/` | The installers: a Windows MSI, a macOS pkg, Linux deb and rpm |
 | `design/` | The UI design |
 | `spikes/` | Throwaway risk spikes: `ipc` (M0.3) gives way to the agent's IPC in M3.1, `macos` (M0.4) to the macOS app, `sshsig` (M0.6) to the admin API in M3.3, `transport` (M0.8) measured Rust clients against sing-box |
 
@@ -61,8 +62,8 @@ It saves the imported profile, the selection, the rules and whether it was left 
 `agent.json` (`C:\ProgramData\GrouPN`, `/var/lib/groupn`, or
 `/Library/Application Support/GrouPN/state`), and connects again at start if it was.
 
-- Windows: `groupn-agent install` (elevated) registers the `GrouPNAgent` service, started by
-  hand for now; `uninstall` stops and removes it. `wireguard.dll` and `wintun.dll` sit beside the
+- Windows: `groupn-agent install` (elevated) registers the `GrouPNAgent` service, started at
+  boot; `uninstall` stops and removes it. `wireguard.dll` and `wintun.dll` sit beside the
   exe; logs go to `C:\ProgramData\GrouPN\logs\agent.log`.
 - Linux: `agent/dist/linux/groupn-agent.service` runs `/usr/bin/groupn-agent run`; logs go to
   the journal.
@@ -72,8 +73,8 @@ It saves the imported profile, the selection, the rules and whether it was left 
 
 Uninstalling keeps `agent.json` and the logs, so a reinstall keeps the device's keys and address.
 `groupn-agent purge` (elevated, with the service stopped) deletes them: the Windows folder above,
-`/var/lib/groupn`, or the macOS `state` folder and `/Library/Logs/GrouPN`. Run it before removing
-the package.
+`/var/lib/groupn`, or the macOS `state` folder and `/Library/Logs/GrouPN`. Each installer's purge
+path runs it before the program goes.
 
 `groupn-agent run` runs it in the foreground anywhere (`--debug` for more detail). `groupn`
 drives it, on the service's endpoint or another one (`--endpoint`, such as
@@ -87,6 +88,18 @@ groupn connect full cdn
 groupn rules add always example.com
 groupn disconnect
 ```
+
+## Installers
+
+Each OS has one, with its build, install, upgrade, uninstall and purge steps beside it:
+
+- Windows: a WiX MSI, x64 and ARM64 (`packaging/windows/README.md`).
+- macOS: an arm64 `.pkg` with `uninstall.sh` (`packaging/macos/README.md`).
+- Linux: `groupn` and `groupn-desktop` as `.deb` and `.rpm`, built with nFPM
+  (`packaging/linux/README.md`).
+
+None is signed by a publisher, so Windows SmartScreen and macOS Gatekeeper each ask once; the
+READMEs give the steps.
 
 ## Fake agent
 
