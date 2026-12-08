@@ -152,7 +152,7 @@ public sealed class DiagnosticsViewModelTests
         await model.ExportCommand.ExecuteAsync(null);
 
         CollectionAssert.AreEqual(
-            new[] { "GrouPN for Windows 0.1.0" },
+            new[] { $"GrouPN for Windows {ProductInfo.Version}" },
             _gateway.DiagnosticsClients);
         var file = _saver.Saves.Single().Single();
         Assert.AreEqual("GrouPN-diagnostics-20261128-0930.txt", file.Name);
