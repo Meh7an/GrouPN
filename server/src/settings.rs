@@ -22,7 +22,7 @@ use crate::{
 /// The `out/` path of the CDN fallback's firewall unit, which only root installs.
 pub const CDN_UNIT: &str = "server/cdn-firewall.service";
 
-/// The CDN files the companion writes itself, under `/etc/stealth-lan`.
+/// The CDN files the companion writes itself, under `/etc/groupn`.
 const CDN_FILES: [&str; 3] = ["server/cdn.key", "server/cdn.crt", "server/cdn-firewall.sh"];
 
 /// Returns the stored settings.
@@ -78,7 +78,7 @@ pub fn set_cdn(
     Ok(root_step)
 }
 
-/// Writes the rendered CDN files under `/etc/stealth-lan` that differ, before sing-box
+/// Writes the rendered CDN files under `/etc/groupn` that differ, before sing-box
 /// reloads with a config that names them.
 fn write_cdn_files(conn: &mut SqliteConnection, host: &impl Host) -> Result<(), Error> {
     let files = render::server_files(&render::deployment(conn)?)?;
@@ -104,7 +104,7 @@ mod tests {
         testing::{case_file, imported},
     };
 
-    const SING_BOX: &str = "/etc/stealth-lan/sing-box.json";
+    const SING_BOX: &str = "/etc/groupn/sing-box.json";
 
     fn cdn(domain: &str, port: u16) -> CdnSettings {
         CdnSettings {
@@ -136,9 +136,9 @@ mod tests {
         let step = set_cdn(&mut db.conn, &host, Some(cdn("cdn.example.net", 8443))).unwrap();
         assert_eq!(step, Some(CDN_ON_STEP));
         for path in [
-            "/etc/stealth-lan/cdn.key",
-            "/etc/stealth-lan/cdn.crt",
-            "/etc/stealth-lan/cdn-firewall.sh",
+            "/etc/groupn/cdn.key",
+            "/etc/groupn/cdn.crt",
+            "/etc/groupn/cdn-firewall.sh",
         ] {
             assert!(host.file(path).is_some(), "{path}");
         }
@@ -146,7 +146,7 @@ mod tests {
             host.file("/etc/systemd/system/cdn-firewall.service")
                 .is_none()
         );
-        assert!(file(&host, "/etc/stealth-lan/cdn-firewall.sh").contains("--dport 8443"));
+        assert!(file(&host, "/etc/groupn/cdn-firewall.sh").contains("--dport 8443"));
         assert!(file(&host, SING_BOX).contains("8443"));
         let keys = repo::load_server_keys(&mut db.conn).unwrap().unwrap();
         assert_eq!(keys.cdn.unwrap().domain.as_str(), "cdn.example.net");
@@ -179,7 +179,7 @@ mod tests {
             .unwrap();
         assert_eq!(after.path, before.path);
         assert_ne!(after.certificate, before.certificate);
-        assert!(file(&host, "/etc/stealth-lan/cdn.crt").contains("BEGIN CERTIFICATE"));
+        assert!(file(&host, "/etc/groupn/cdn.crt").contains("BEGIN CERTIFICATE"));
     }
 
     #[test]
@@ -207,7 +207,7 @@ mod tests {
                 .cdn
                 .is_some()
         );
-        assert!(host.file("/etc/stealth-lan/cdn-firewall.sh").is_some());
+        assert!(host.file("/etc/groupn/cdn-firewall.sh").is_some());
         render::check_installed(&mut db.conn, &host).unwrap();
     }
 }

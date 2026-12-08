@@ -513,16 +513,6 @@ public enum Strings {
     static func transfer(_ received: String, _ sent: String) -> String {
         "\(received) received, \(sent) sent"
     }
-    static func legacyServices(_ names: [String]) -> String {
-        let list =
-            names.count < 3
-            ? names.joined(separator: " and ")
-            : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
-        return """
-            Old stealth-lan services found: \(list). They can hold port 51821. Stop them \
-            before connecting.
-            """
-    }
     public static let exportDiagnostics = "Export Diagnostics…"
     public static let exportDiagnosticsNote =
         "Keys, UUIDs, tokens and the server's address are removed from the export."

@@ -29,9 +29,6 @@ struct DiagnosticsView: View {
                         DefinitionRow(row: row)
                     }
                 }
-                if let warning = diagnostics.legacyWarning {
-                    Banner(text: warning, kind: .warning)
-                }
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         Button(Strings.exportDiagnostics) {

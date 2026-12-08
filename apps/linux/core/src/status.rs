@@ -1136,7 +1136,6 @@ pub(crate) mod tests {
                 last_failure: None,
             }),
             router_tun_up: Some(true),
-            legacy_services: Vec::new(),
         }
     }
 

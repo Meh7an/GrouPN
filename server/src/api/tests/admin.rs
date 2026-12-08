@@ -10,7 +10,7 @@ use crate::{
     db::repo::{self, StoredAudit},
 };
 
-const SING_BOX: &str = "/etc/stealth-lan/sing-box.json";
+const SING_BOX: &str = "/etc/groupn/sing-box.json";
 
 /// The API with one admin key on the list.
 struct Admin {

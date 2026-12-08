@@ -83,15 +83,6 @@ public sealed class DiagnosticsText(TimeProvider time, CultureInfo culture)
         return rows;
     }
 
-    /// <summary>The old stealth-lan services' warning; null when none were found.</summary>
-    public static string? LegacyWarning(AgentStatus status) =>
-        status.Health is { LegacyServices.Count: > 0 } health
-            ? Names.Format(
-                Strings.LegacyServices,
-                ProductInfo.Name,
-                string.Join(Strings.NameSeparator, health.LegacyServices))
-            : null;
-
     /// <summary>
     /// A byte count in binary units, as Windows shows file sizes: "1.2 GB", "384 MB".
     /// </summary>

@@ -47,12 +47,6 @@
                 </ItemsControl>
             </Border>
 
-            <InfoBar
-                IsClosable="False"
-                IsOpen="{x:Bind Diagnostics.HasLegacyWarning, Mode=OneWay}"
-                Message="{x:Bind Diagnostics.LegacyWarning, Mode=OneWay}"
-                Severity="Warning" />
-
             <StackPanel Spacing="8">
                 <Button
                     Command="{x:Bind Diagnostics.ExportCommand, Mode=OneWay}"

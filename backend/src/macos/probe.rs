@@ -1,26 +1,18 @@
-//! Read-only checks of this Mac: who holds a UDP port, and which stealth-lan parts are installed
-//! or running (its launchd daemons, the WireGuard app's tunnel).
+//! Read-only checks of this Mac: who holds a UDP port.
 
-use std::{fs, io, process::Command, sync::Mutex};
+use std::process::Command;
 
 use shared::PortHealth;
 
-use super::sys;
-use crate::macos_output::{active_wireguard_tunnels, lsof_pids};
-
-const LAUNCH_DAEMONS: &str = "/Library/LaunchDaemons";
-const LEGACY_PREFIX: &str = "stealth-lan.";
+use crate::macos_output::lsof_pids;
 
 /// The system checks of this Mac.
 #[derive(Debug, Default)]
-pub struct MacProbe {
-    /// What the last look found, so each change is logged once.
-    seen: Mutex<Vec<String>>,
-}
+pub struct MacProbe;
 
 impl MacProbe {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 
     /// Reports UDP `port`: free, held by this process, or held by another.
@@ -37,44 +29,6 @@ impl MacProbe {
             }
         }
     }
-
-    /// Names the stealth-lan daemons installed here and the WireGuard app tunnels that are up.
-    /// Nothing is stopped or changed.
-    pub fn legacy_services(&self) -> Vec<String> {
-        let daemons = legacy_daemons().unwrap_or_else(|error| {
-            tracing::warn!(%error, "listing {LAUNCH_DAEMONS} failed");
-            Vec::new()
-        });
-        let tunnels = sys::run("scutil", &["--nc", "list"])
-            .map(|output| active_wireguard_tunnels(&output))
-            .unwrap_or_default();
-        let found: Vec<String> = daemons
-            .into_iter()
-            .chain(
-                tunnels
-                    .into_iter()
-                    .map(|name| format!("WireGuard app tunnel {name}")),
-            )
-            .collect();
-        // A poisoned lock only means a panic while logging; what it holds is still the last look.
-        let mut seen = self.seen.lock().unwrap_or_else(|error| error.into_inner());
-        if *seen != found {
-            let loaded: Vec<&String> = found
-                .iter()
-                .filter(|name| {
-                    name.starts_with(LEGACY_PREFIX)
-                        && sys::run("launchctl", &["print", &format!("system/{name}")]).is_ok()
-                })
-                .collect();
-            tracing::info!(
-                found = %found.join(", "),
-                loaded = ?loaded,
-                "stealth-lan on this Mac"
-            );
-            seen.clone_from(&found);
-        }
-        found
-    }
 }
 
 fn holder(pids: &[u32]) -> PortHealth {
@@ -88,20 +42,6 @@ fn holder(pids: &[u32]) -> PortHealth {
         },
         None => PortHealth::NotListening,
     }
-}
-
-/// The labels of the `stealth-lan.*` plists in `/Library/LaunchDaemons`.
-fn legacy_daemons() -> io::Result<Vec<String>> {
-    let mut labels: Vec<String> = fs::read_dir(LAUNCH_DAEMONS)?
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let label = name.strip_suffix(".plist")?;
-            label.starts_with(LEGACY_PREFIX).then(|| label.to_owned())
-        })
-        .collect();
-    labels.sort();
-    Ok(labels)
 }
 
 #[cfg(test)]
@@ -129,10 +69,5 @@ mod tests {
         assert_eq!(MacProbe::new().udp_port(port), PortHealth::Listening);
         drop(socket);
         assert_eq!(MacProbe::new().udp_port(port), PortHealth::NotListening);
-    }
-
-    #[test]
-    fn test_legacy_daemons_reads_the_launch_daemons_folder() {
-        assert!(legacy_daemons().is_ok());
     }
 }

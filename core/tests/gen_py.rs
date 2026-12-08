@@ -1,5 +1,5 @@
 //! Every file gen.py writes, byte for byte and mode for mode, against its own output for three
-//! fake cases (`tests/golden/README.md`).
+//! fake cases with GrouPN's hub paths (`tests/golden/README.md`).
 
 use std::{
     collections::BTreeMap,

@@ -1317,20 +1317,3 @@ fn restarts_24h(restarts: u32) -> String {
 pub fn diag_transfer(received: &str, sent: &str) -> String {
     format!("{received} received, {sent} sent")
 }
-
-/// The legacy services warning: "Old stealth-lan services found: A and B. …".
-pub fn diag_legacy(names: &str) -> String {
-    format!(
-        "Old stealth-lan services found: {names}. They can hold the ports {PRODUCT_NAME} uses. \
-         Stop them before connecting."
-    )
-}
-
-/// Joins names as "A", "A and B", or "A, B and C".
-pub fn and_list(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [head @ .., last] => format!("{} and {last}", head.join(", ")),
-    }
-}

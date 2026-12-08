@@ -1,17 +1,13 @@
-//! Services: asking for one's state, and telling the DNS client that its rules changed.
+//! Services: telling the DNS client that its rules changed.
 
 use std::{io, ptr};
 
-use windows_sys::Win32::{
-    Foundation::ERROR_SERVICE_DOES_NOT_EXIST,
-    System::Services::{
-        CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
-        SC_HANDLE, SC_MANAGER_CONNECT, SERVICE_CONTROL_PARAMCHANGE, SERVICE_PAUSE_CONTINUE,
-        SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STOPPED,
-    },
+use windows_sys::Win32::System::Services::{
+    CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW, SC_HANDLE,
+    SC_MANAGER_CONNECT, SERVICE_CONTROL_PARAMCHANGE, SERVICE_PAUSE_CONTINUE, SERVICE_STATUS,
 };
 
-use super::sys::{is, wide};
+use super::sys::wide;
 
 /// A service manager or service handle, closed on drop.
 struct Handle(SC_HANDLE);
@@ -57,26 +53,4 @@ pub fn refresh_dns_client() -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
-}
-
-/// How a service stands; `None` when it is not installed.
-///
-/// # Errors
-/// Returns why the service manager refused.
-pub fn state(name: &str) -> io::Result<Option<&'static str>> {
-    let service = match open(name, SERVICE_QUERY_STATUS) {
-        Ok(service) => service,
-        Err(error) if is(&error, ERROR_SERVICE_DOES_NOT_EXIST) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let mut status = SERVICE_STATUS::default();
-    // SAFETY: `service` is open and `status` is a valid out pointer.
-    if unsafe { QueryServiceStatus(service.0, &mut status) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(Some(match status.dwCurrentState {
-        SERVICE_RUNNING => "running",
-        SERVICE_STOPPED => "stopped",
-        _ => "changing",
-    }))
 }

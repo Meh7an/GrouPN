@@ -117,14 +117,11 @@ pub trait Router: Send + Sync + 'static {
     fn physical(&self) -> PhysicalPath;
 }
 
-/// Read-only checks of this device: who holds a port, and which old services are installed.
+/// Read-only checks of this device: who holds a port.
 pub trait SystemProbe: Send + Sync + 'static {
     /// Reports the UDP `port` on loopback: free, held by this agent (`Listening`), or held by
     /// another program.
     fn udp_port(&self, port: u16) -> impl Future<Output = PortHealth> + Send;
-
-    /// Names the stealth-lan services installed here (NSSM services, launchd daemons, units).
-    fn legacy_services(&self) -> impl Future<Output = Vec<String>> + Send;
 }
 
 /// What the transport and the router tell the agent about the exit and the TUN as it happens.

@@ -263,7 +263,7 @@ through Cloudflare) with a Chrome-shaped ClientHello, accepted by sing-box 1.14.
 
 ## Setup
 
-- gen.py's CDN shape (`meh7an/stealth-lan` `8d0ea85`): the server inbound is VLESS with no
+- gen.py's CDN shape (the earlier generator at `8d0ea85`): the server inbound is VLESS with no
   `flow`, TLS with a self-signed cert (`sing-box generate tls-keypair CDN_DOMAIN -m 120`) and
   no `alpn`, transport `ws` with only `path`; the client dials CDN_EDGE or CDN_DOMAIN on 443
   with uTLS chrome, `ws` path and `Host: CDN_DOMAIN`, no early data.

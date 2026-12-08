@@ -34,7 +34,8 @@ pub use types::BundleSummary;
 /// Revision 7 adds `ValidationError.RuleListHeader` and `RuleOutsideList`, for rules-file
 /// lines an import skips (M5.5).
 /// Revision 8 adds `ConnectionState.Reconnecting.cause` and `ExportDiagnostics` (M6.1).
-pub const CONTRACT_REVISION: u32 = 8;
+/// Revision 9 removes `HealthCheck.legacy_services` and reserves its number.
+pub const CONTRACT_REVISION: u32 = 9;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

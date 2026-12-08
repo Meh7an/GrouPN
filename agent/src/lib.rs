@@ -43,8 +43,7 @@ mod tests_sync;
 mod windows;
 
 pub use agent::{
-    Agent, AgentHandle, HANDSHAKE_STALE_SECS, HEALTH_EVERY, LEGACY_EVERY, PROBE_EVERY, Parts,
-    Settings, WHEN_DOWN,
+    Agent, AgentHandle, HANDSHAKE_STALE_SECS, HEALTH_EVERY, PROBE_EVERY, Parts, Settings, WHEN_DOWN,
 };
 pub use error::Error;
 pub use exit::{FrameUpstream, relay_events};

@@ -37,13 +37,6 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
     [ObservableProperty]
     public partial IReadOnlyList<DiagnosticsRow> Rows { get; private set; } = [];
 
-    /// <summary>The old stealth-lan services' warning; null when none were found.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasLegacyWarning))]
-    public partial string? LegacyWarning { get; private set; }
-
-    public bool HasLegacyWarning => LegacyWarning is not null;
-
     /// <summary>Why the last export failed; null when it did not.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
@@ -126,6 +119,5 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
             return;
         }
         Rows = _text.Rows(status);
-        LegacyWarning = DiagnosticsText.LegacyWarning(status);
     }
 }

@@ -136,9 +136,6 @@ fn health_lines(health: &HealthCheck, now: Timestamp) -> Vec<(&'static str, Stri
         };
         lines.push(("process", format!("{}: {state}", process.name)));
     }
-    if !health.legacy_services.is_empty() {
-        lines.push(("legacy", health.legacy_services.join(", ")));
-    }
     lines
 }
 

@@ -40,8 +40,4 @@ impl SystemProbe for LinuxProbe {
     async fn udp_port(&self, port: u16) -> PortHealth {
         LinuxProbe::udp_port(self, port)
     }
-
-    async fn legacy_services(&self) -> Vec<String> {
-        LinuxProbe::legacy_services(self)
-    }
 }

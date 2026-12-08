@@ -40,10 +40,6 @@ impl SystemProbe for WindowsProbe {
     async fn udp_port(&self, port: u16) -> PortHealth {
         WindowsProbe::udp_port(self, port)
     }
-
-    async fn legacy_services(&self) -> Vec<String> {
-        WindowsProbe::legacy_services(self)
-    }
 }
 
 #[cfg(test)]

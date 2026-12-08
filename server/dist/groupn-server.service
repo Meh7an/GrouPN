@@ -14,10 +14,10 @@ RestartSec=5
 StateDirectory=groupn
 StateDirectoryMode=0700
 UMask=0077
-# Root, but only for what it changes: the two config folders gen.py's README installs into,
-# WireGuard and routes over netlink (CAP_NET_ADMIN), and sing-box's reload through systemd.
+# Root, but only for what it changes: the hub's two config folders, WireGuard and routes over
+# netlink (CAP_NET_ADMIN), and sing-box's reload through systemd.
 ProtectSystem=strict
-ReadWritePaths=/etc/wireguard /etc/stealth-lan
+ReadWritePaths=/etc/wireguard /etc/groupn
 CapabilityBoundingSet=CAP_NET_ADMIN
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 NoNewPrivileges=yes

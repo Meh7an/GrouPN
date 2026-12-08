@@ -42,8 +42,6 @@ pub const NETWORK_SETTLE: Duration = Duration::from_secs(2);
 /// A health tick whose wall-clock gap passes its monotonic gap by more than this many seconds
 /// follows a sleep: the monotonic clock stops while the device sleeps.
 pub const SLEEP_GAP_SECS: i64 = 20;
-/// How often the legacy services are looked for.
-pub const LEGACY_EVERY: Duration = Duration::from_secs(60);
 /// WireGuard re-handshakes every 2 minutes under traffic; a handshake older than this while
 /// sending marks the stream as one-way.
 pub const HANDSHAKE_STALE_SECS: i64 = 180;
@@ -257,7 +255,6 @@ struct State {
     last_stream: StreamStatus,
     last_stats: Option<WireGuardStats>,
     send_only_since: Option<Timestamp>,
-    legacy: Vec<String>,
     health: Option<HealthCheck>,
     /// The physical path last seen.
     path: PhysicalPath,
@@ -285,7 +282,6 @@ impl Default for State {
             last_stream: StreamStatus::default(),
             last_stats: None,
             send_only_since: None,
-            legacy: Vec::new(),
             health: None,
             path: PhysicalPath::default(),
             network_due: None,
@@ -315,7 +311,6 @@ enum Event {
     Signal(Signal),
     Health,
     Probe,
-    Legacy,
     Frame,
     NetworkSettled,
     Closed,
@@ -373,7 +368,6 @@ where
     pub async fn run(mut self) {
         let mut health = ticks(HEALTH_EVERY);
         let mut probe = ticks(PROBE_EVERY);
-        let mut legacy = ticks(LEGACY_EVERY);
         loop {
             let probing = self.probing();
             let frame_status = self.frame.as_mut().map(|frame| &mut frame.status);
@@ -395,7 +389,6 @@ where
                 Some(signal) = self.signals.recv() => Event::Signal(signal),
                 _ = health.tick() => Event::Health,
                 _ = probe.tick(), if probing => Event::Probe,
-                _ = legacy.tick() => Event::Legacy,
                 true = frame => Event::Frame,
                 () = network => Event::NetworkSettled,
             };
@@ -419,7 +412,6 @@ where
                         self.health_pass().await;
                     }
                 }
-                Event::Legacy => self.state.legacy = self.parts.probe.legacy_services().await,
                 Event::Frame => {
                     if self.on_frame_status() {
                         self.health_pass().await;
@@ -484,7 +476,6 @@ where
         if self.state.connection != ConnectionState::Off {
             return self.select(selection).await;
         }
-        self.state.legacy = self.parts.probe.legacy_services().await;
         if selection.profile.uses_overlay() {
             self.check_frame_port().await?;
         }
@@ -842,7 +833,6 @@ where
                 last_failure: exit.last_failure,
             }),
             router_tun_up: self.parts.router.tun_up(),
-            legacy_services: self.state.legacy.clone(),
         });
         self.publish();
     }
@@ -1703,7 +1693,6 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn test_connect_with_the_frame_port_held_is_refused_naming_the_holder() {
         let agent = Harness::imported(Profile::Full).await;
-        agent.probe.set_legacy(&["StealthSingBox", "wgframe"]);
         agent.probe.set_port(PortHealth::InUse {
             by: Some("wgframe".to_owned()),
         });
@@ -1720,8 +1709,7 @@ mod tests {
         assert_eq!(agent.tunnel.ups(), 0);
         let status = agent.status();
         assert_eq!(status.connection, ConnectionState::Off);
-        let health = status.health.expect("a health check ran");
-        assert_eq!(health.legacy_services, ["StealthSingBox", "wgframe"]);
+        assert!(status.health.is_some(), "a health check ran");
 
         agent
             .handle

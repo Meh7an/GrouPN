@@ -6,8 +6,8 @@ ranges and the domains are `example.*`.
 
 ## `gen-py/`: gen.py's own output
 
-Each case is one run of gen.py from `meh7an/stealth-lan` (blob `0cb3bf72`, commit `8d0ea85`,
-the server's copy) against a fake `state.json`, laid out as its `out/` folder:
+Each case is one run of gen.py, the generator GrouPN replaced (blob `0cb3bf72`, commit
+`8d0ea85`, the server's copy), against a fake `state.json`, laid out as its `out/` folder:
 
 - `base`: two nodes and two phones, no subnets, the CDN off while the state still holds CDN
   keys;
@@ -25,6 +25,11 @@ a stub `sing-box` first on PATH that answers only `generate rand --hex 8` (gen.p
 CDN path even when the state has one, and drops the answer) and refuses every other call:
 
     PATH=stub:$PATH python3 -I harness.py gen.py cases/<case>.json runs/<case>
+
+One change was made to that output afterwards (2026-12-08): GrouPN's names for the hub's
+config folder (`/etc/groupn`), the CDN firewall's iptables chain (`GROUPN_CDN`) and the macOS
+installer's launchd labels, folder and logs (`groupn.*`). Every other byte is gen.py's, and
+`gen_py.rs` checks the rendering against these files byte for byte and mode for mode.
 
 gen.py is retired at M7.3, so these files are frozen.
 

@@ -4,7 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/sing-box run -c /etc/stealth-lan/sing-box.json
+ExecStart=/usr/local/bin/sing-box run -c /etc/groupn/sing-box.json
 Restart=always
 RestartSec=2
 LimitNOFILE=65535

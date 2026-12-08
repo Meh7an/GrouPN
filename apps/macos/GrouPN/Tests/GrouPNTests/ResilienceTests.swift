@@ -246,7 +246,6 @@ struct DiagnosticsModelTests {
                 ),
             ]
         )
-        #expect(model.legacyWarning == nil)
     }
 
     @Test func aCrashLoopIsAWarningRow() {
@@ -290,7 +289,6 @@ struct DiagnosticsModelTests {
         health.exit.lastFailure = .timeout
         health.routerTunUp = false
         health.processes = [Health.process("transport", .stopped(.init()))]
-        health.legacyServices = ["StealthSingBox", "wgframe"]
         let model = model(Health.with(Statuses.down(), health))
 
         let values = values(model)
@@ -302,12 +300,6 @@ struct DiagnosticsModelTests {
         #expect(values["Exit route"] == "REALITY · no success yet · 3 failures in a row, latest: timed out")
         #expect(values["Router TUN"] == "Down")
         #expect(values["transport"] == "Stopped")
-        #expect(
-            model.legacyWarning == """
-                Old stealth-lan services found: StealthSingBox and wgframe. They can hold port \
-                51821. Stop them before connecting.
-                """
-        )
     }
 
     @Test func noHealthYetSaysSo() {

@@ -611,7 +611,6 @@
   <data name="DiagChecked" xml:space="preserve"><value>Health checked</value></data>
   <data name="DiagHealth" xml:space="preserve"><value>Health</value></data>
   <data name="DiagNoCheck" xml:space="preserve"><value>No check yet. The service checks while the VPN or always rules run.</value></data>
-  <data name="LegacyServices" xml:space="preserve"><value>Old stealth-lan services found: {1}. They can hold the ports {0} needs. Stop them before connecting.</value><comment>product; {1}: the services' names</comment></data>
   <data name="ExportDiagnostics" xml:space="preserve"><value>Export diagnostics…</value></data>
   <data name="DiagnosticsNote" xml:space="preserve"><value>Keys, UUIDs, tokens and the server's address are removed from the export.</value></data>
   <data name="DiagnosticsSaved" xml:space="preserve"><value>Diagnostics saved.</value></data>

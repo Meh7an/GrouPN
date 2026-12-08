@@ -1,40 +1,20 @@
-//! Read-only checks of this machine: who holds a UDP port, and which stealth-lan parts are
-//! installed.
+//! Read-only checks of this machine: who holds a UDP port.
 
-use std::{fs, io, path::Path, sync::Mutex};
+use std::{fs, io, path::Path};
 
 use shared::PortHealth;
 
 use crate::proc_net::{socket_inode, udp_inodes};
 
-/// The units stealth-lan installs on Linux, and where systemd keeps each.
-const LEGACY_UNITS: [(&str, &str); 3] = [
-    ("wgframe.service", "/etc/systemd/system/wgframe.service"),
-    ("sing-box.service", "/etc/systemd/system/sing-box.service"),
-    (
-        "wg-quick@wg0",
-        "/etc/systemd/system/multi-user.target.wants/wg-quick@wg0.service",
-    ),
-];
-/// Logged when present, never touched.
-const LEGACY_PATHS: [&str; 4] = [
-    "/sys/class/net/wg0",
-    "/etc/wireguard/wg0.conf",
-    "/etc/stealth-lan",
-    "/usr/local/etc/stealth-lan",
-];
 const UDP_TABLES: [&str; 2] = ["/proc/net/udp", "/proc/net/udp6"];
 
 /// The system checks of this machine.
 #[derive(Debug, Default)]
-pub struct LinuxProbe {
-    /// What the last look found, so each change is logged once.
-    seen: Mutex<Vec<String>>,
-}
+pub struct LinuxProbe;
 
 impl LinuxProbe {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 
     /// Reports UDP `port`: free, held by this process, or held by another.
@@ -51,32 +31,6 @@ impl LinuxProbe {
                 PortHealth::NotListening
             }
         }
-    }
-
-    /// Names the stealth-lan units installed here. Nothing is stopped or changed.
-    pub fn legacy_services(&self) -> Vec<String> {
-        let installed: Vec<&str> = LEGACY_UNITS
-            .iter()
-            .filter(|(_, path)| Path::new(path).exists())
-            .map(|(name, _)| *name)
-            .collect();
-        let described: Vec<String> = installed
-            .iter()
-            .copied()
-            .chain(
-                LEGACY_PATHS
-                    .into_iter()
-                    .filter(|path| Path::new(path).exists()),
-            )
-            .map(str::to_owned)
-            .collect();
-        // A poisoned lock only means a panic while logging; what it holds is still the last look.
-        let mut seen = self.seen.lock().unwrap_or_else(|error| error.into_inner());
-        if *seen != described {
-            tracing::info!(found = %described.join(", "), "stealth-lan on this machine");
-            *seen = described;
-        }
-        installed.into_iter().map(str::to_owned).collect()
     }
 }
 

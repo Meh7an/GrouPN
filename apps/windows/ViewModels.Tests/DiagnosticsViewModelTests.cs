@@ -45,7 +45,6 @@ public sealed class DiagnosticsViewModelTests
                 "Health checked: 09:30:05",
             },
             Lines(model));
-        Assert.IsFalse(model.HasLegacyWarning);
     }
 
     [TestMethod]
@@ -143,22 +142,6 @@ public sealed class DiagnosticsViewModelTests
         Assert.AreEqual("384 MB", text.Size(402_653_184));
         Assert.AreEqual("1.2 GB", text.Size(1_288_490_188));
         Assert.AreEqual("2048 GB", text.Size(2_199_023_255_552));
-    }
-
-    [TestMethod]
-    public void Legacy_services_bring_the_warning()
-    {
-        var health = Statuses.Health();
-        health.LegacyServices.Add("StealthSingBox");
-        health.LegacyServices.Add("wgframe");
-
-        var model = Model(Statuses.With(Statuses.Connected(), health));
-
-        Assert.IsTrue(model.HasLegacyWarning);
-        Assert.AreEqual(
-            "Old stealth-lan services found: StealthSingBox, wgframe. "
-                + "They can hold the ports GrouPN needs. Stop them before connecting.",
-            model.LegacyWarning);
     }
 
     [TestMethod]

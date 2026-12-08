@@ -328,8 +328,9 @@ message HealthCheck {
   PortHealth frame_port = 3;
   // Nodes run no sing-box since revision 3; agents leave it unset and clients ignore it.
   ProcessHealth sing_box = 4 [deprecated = true];
-  // Old stealth-lan services found on this device, which can hold its ports.
-  repeated string legacy_services = 5;
+  // Named services left from the earlier setup until revision 9.
+  reserved 5;
+  reserved "legacy_services";
   // The parts the agent supervises: its own tasks and any child process (revision 3).
   repeated ProcessEntry processes = 6;
   // The exit route, while the tunnel or the always rules use it (revision 3).

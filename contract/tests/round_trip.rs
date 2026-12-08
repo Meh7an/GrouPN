@@ -105,7 +105,6 @@ fn healthy_check(stream: StreamHealth, frame_port: PortHealth) -> HealthCheck {
             last_failure: None,
         }),
         router_tun_up: Some(true),
-        legacy_services: vec![],
     }
 }
 
@@ -194,7 +193,7 @@ fn test_health_check_round_trips_in_every_state() {
         PortHealth::Listening,
         PortHealth::NotListening,
         PortHealth::InUse {
-            by: Some("StealthSingBox".to_owned()),
+            by: Some("sing-box".to_owned()),
         },
         PortHealth::InUse { by: None },
     ];
@@ -239,7 +238,6 @@ fn test_health_check_round_trips_in_every_state() {
                 last_failure,
             }),
             router_tun_up: None,
-            legacy_services: vec!["StealthSingBox".to_owned(), "wgframe".to_owned()],
         });
     }
 }

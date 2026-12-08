@@ -207,8 +207,6 @@ pub struct HealthCheck {
     pub exit: Option<ExitHealth>,
     /// Whether the agent's own TUN is up; `None` when no TUN is needed.
     pub router_tun_up: Option<bool>,
-    /// Old stealth-lan services found on this device, which can hold its ports.
-    pub legacy_services: Vec<String>,
 }
 
 /// Everything the status stream carries.
@@ -318,7 +316,6 @@ mod tests {
                     last_failure: Some(ExitFailure::Refused),
                 }),
                 router_tun_up: Some(true),
-                legacy_services: vec!["StealthSingBox".to_owned(), "wgframe".to_owned()],
             }),
         };
         let json = serde_json::to_string(&status).unwrap();

@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn test_import_when_installed_differs_stores_nothing() {
         let mut db = test_db();
-        let host = installed_host("base").with_file("/etc/stealth-lan/sing-box.json", "{}");
+        let host = installed_host("base").with_file("/etc/groupn/sing-box.json", "{}");
         let result = import(
             &mut db.conn,
             &host,
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!(
             drift,
             [Mismatch {
-                path: "/etc/stealth-lan/sing-box.json".to_owned(),
+                path: "/etc/groupn/sing-box.json".to_owned(),
                 drift: Drift::Differs,
             }]
         );

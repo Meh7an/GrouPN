@@ -18,8 +18,8 @@ use crate::{
     wireguard,
 };
 
-const CDN_CERT_PATH: &str = "/etc/stealth-lan/cdn.crt";
-const CDN_KEY_PATH: &str = "/etc/stealth-lan/cdn.key";
+const CDN_CERT_PATH: &str = "/etc/groupn/cdn.crt";
+const CDN_KEY_PATH: &str = "/etc/groupn/cdn.key";
 
 /// Renders `server/` in gen.py's order. `cdn` holds the CDN keys when the CDN is on.
 pub(crate) fn server_files(

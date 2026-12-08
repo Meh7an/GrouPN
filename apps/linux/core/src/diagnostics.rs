@@ -90,12 +90,6 @@ impl DiagnosticsModel {
         rows
     }
 
-    /// The legacy services warning, when the agent found any.
-    pub fn legacy_warning(&self) -> Option<String> {
-        let services = &self.health()?.legacy_services;
-        (!services.is_empty()).then(|| strings::diag_legacy(&strings::and_list(services)))
-    }
-
     /// Says why the health rows are missing: the agent checks only while the VPN is on.
     pub fn health_note(&self) -> Option<&'static str> {
         (self.status.is_some() && self.health().is_none()).then_some(strings::DIAG_HEALTH_OFF)
@@ -370,7 +364,6 @@ mod tests {
             ]
         );
         assert_eq!(model.health_note(), None);
-        assert_eq!(model.legacy_warning(), None);
     }
 
     #[test]
@@ -469,21 +462,6 @@ mod tests {
         assert_eq!(
             pairs(&model)[0],
             pair("Connection", "Reconnecting since 09:14")
-        );
-    }
-
-    #[test]
-    fn test_legacy_services_read_as_one_warning() {
-        let mut check = health(StreamHealth::Idle, RUNNING);
-        check.legacy_services = vec!["StealthSingBox".to_owned(), "wgframe".to_owned()];
-        let model = model_with(connected(Some(check)));
-
-        assert_eq!(
-            model.legacy_warning().as_deref(),
-            Some(
-                "Old stealth-lan services found: StealthSingBox and wgframe. They can hold the \
-                 ports GrouPN uses. Stop them before connecting."
-            )
         );
     }
 

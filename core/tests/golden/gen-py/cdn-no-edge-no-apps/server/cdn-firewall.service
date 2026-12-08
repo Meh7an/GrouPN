@@ -5,8 +5,8 @@ Before=sing-box.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/etc/stealth-lan/cdn-firewall.sh up
-ExecStop=/etc/stealth-lan/cdn-firewall.sh down
+ExecStart=/etc/groupn/cdn-firewall.sh up
+ExecStop=/etc/groupn/cdn-firewall.sh down
 
 [Install]
 WantedBy=multi-user.target

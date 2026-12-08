@@ -21,7 +21,7 @@ use windows_sys::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE
 
 use crate::system;
 
-/// The service's name: never a stealth-lan, WireGuard or NSSM name.
+/// The service's name: never a WireGuard or NSSM name.
 pub const SERVICE_NAME: &str = "GrouPNAgent";
 const DISPLAY_NAME: &str = "GrouPN Agent";
 const DESCRIPTION: &str = "Runs the GrouPN tunnel and serves the GrouPN apps on this computer.";

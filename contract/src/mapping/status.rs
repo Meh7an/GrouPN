@@ -342,7 +342,6 @@ impl From<HealthCheck> for v1::HealthCheck {
             checked_at: Some(timestamp(health.checked_at)),
             tunnel: health.tunnel.map(Into::into),
             frame_port: health.frame_port.map(Into::into),
-            legacy_services: health.legacy_services,
             processes: encode_all(health.processes),
             exit: health.exit.map(Into::into),
             router_tun_up: health.router_tun_up,
@@ -362,7 +361,6 @@ impl TryFrom<v1::HealthCheck> for HealthCheck {
             processes: convert_all(health.processes)?,
             exit: convert_optional(health.exit)?,
             router_tun_up: health.router_tun_up,
-            legacy_services: health.legacy_services,
         })
     }
 }

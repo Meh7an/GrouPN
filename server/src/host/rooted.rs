@@ -101,8 +101,7 @@ mod tests {
             .unwrap();
         assert_eq!(read.as_deref(), Some(&b"[Interface]\n"[..]));
         assert_eq!(
-            host.read_file(Path::new("/etc/stealth-lan/cdn.key"))
-                .unwrap(),
+            host.read_file(Path::new("/etc/groupn/cdn.key")).unwrap(),
             None
         );
         assert!(matches!(

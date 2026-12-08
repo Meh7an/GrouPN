@@ -1,4 +1,4 @@
-//! The method's fixed values, frozen with `meh7an/stealth-lan` (ROADMAP.md, "The method").
+//! The method's fixed values, frozen with the hub's wire format (ROADMAP.md, "The method").
 //!
 //! Every generated config depends on them, so changing one changes the method.
 

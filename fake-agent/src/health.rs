@@ -120,7 +120,6 @@ pub fn check(mode: HealthMode, connection: ConnectionState, now: Timestamp) -> O
             last_failure: down.then_some(ExitFailure::Timeout),
         }),
         router_tun_up: (selection.profile != Profile::Lan).then_some(true),
-        legacy_services: Vec::new(),
     })
 }
 

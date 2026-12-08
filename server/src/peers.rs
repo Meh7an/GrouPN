@@ -260,7 +260,7 @@ mod tests {
     };
 
     const WG_CONF: &str = "/etc/wireguard/wg0.conf";
-    const SING_BOX: &str = "/etc/stealth-lan/sing-box.json";
+    const SING_BOX: &str = "/etc/groupn/sing-box.json";
 
     fn host(number: u8) -> HostNumber {
         HostNumber::new(number).unwrap()

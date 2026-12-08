@@ -162,12 +162,6 @@ public final class DiagnosticsModel {
         return rows
     }
 
-    /// The old stealth-lan services' warning; nil when none were found.
-    public var legacyWarning: String? {
-        let names = status.hasHealth ? status.health.legacyServices : []
-        return names.isEmpty ? nil : Strings.legacyServices(names)
-    }
-
     private var connection: String {
         switch status.connection.state {
         case .connecting:

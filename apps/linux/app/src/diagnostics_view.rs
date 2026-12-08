@@ -1,5 +1,5 @@
 //! The Diagnostics page (design/screens/ScreenSystem.dc.html): a definition list of the agent's
-//! status and health, the legacy services warning, and Export Diagnostics… with its note.
+//! status and health, and Export Diagnostics… with its note.
 
 use std::cell::RefCell;
 
@@ -10,7 +10,7 @@ use groupn_linux_core::{
 };
 
 use crate::{
-    admin_view::{label, name_titled, restore_focus, show, warning_card},
+    admin_view::{label, name_titled, restore_focus, show},
     intent::{self, Intent, Sink},
     peers_view::{column, scrolled},
 };
@@ -19,8 +19,6 @@ pub struct DiagnosticsPage {
     pub page: adw::NavigationPage,
     list: gtk::ListBox,
     note: gtk::Label,
-    legacy: gtk::Box,
-    legacy_text: gtk::Label,
     export: gtk::Button,
     error: gtk::Label,
     notice: gtk::Label,
@@ -36,7 +34,6 @@ impl DiagnosticsPage {
             .build();
         list.update_property(&[gtk::accessible::Property::Label(strings::DIAGNOSTICS_TITLE)]);
         let note = label(strings::DIAG_HEALTH_OFF, &["dim-label"]);
-        let (legacy, legacy_text) = warning_card();
         let export = gtk::Button::builder()
             .label(strings::EXPORT_DIAGNOSTICS)
             .halign(gtk::Align::Start)
@@ -49,7 +46,6 @@ impl DiagnosticsPage {
         let content = column();
         content.append(&list);
         content.append(&note);
-        content.append(&legacy);
         content.append(&export);
         content.append(&export_note);
         content.append(&error);
@@ -68,8 +64,6 @@ impl DiagnosticsPage {
             page,
             list,
             note,
-            legacy,
-            legacy_text,
             export,
             error,
             notice,
@@ -81,10 +75,6 @@ impl DiagnosticsPage {
     pub fn render(&self, diagnostics: &DiagnosticsModel, can_export: bool) {
         self.render_rows(diagnostics.rows());
         self.note.set_visible(diagnostics.health_note().is_some());
-        let legacy = diagnostics.legacy_warning();
-        self.legacy.set_visible(legacy.is_some());
-        self.legacy_text
-            .set_label(legacy.as_deref().unwrap_or_default());
         self.export.set_sensitive(can_export);
         show(&self.error, diagnostics.error());
         show(&self.notice, diagnostics.notice());

@@ -46,7 +46,7 @@ pub(crate) fn server_wgframe_unit() -> String {
 pub(crate) fn server_sing_box_unit() -> String {
     unit(
         "sing-box REALITY",
-        "/usr/local/bin/sing-box run -c /etc/stealth-lan/sing-box.json",
+        "/usr/local/bin/sing-box run -c /etc/groupn/sing-box.json",
     )
 }
 
@@ -62,8 +62,8 @@ pub(crate) fn client_wgframe_unit() -> String {
 
 pub(crate) fn client_sing_box_unit() -> String {
     unit(
-        "sing-box REALITY client (profile: /etc/stealth-lan/sing-box.json -> lan|internet|full)",
-        "/usr/local/bin/sing-box run -c /etc/stealth-lan/sing-box.json",
+        "sing-box REALITY client (profile: /etc/groupn/sing-box.json -> lan|internet|full)",
+        "/usr/local/bin/sing-box run -c /etc/groupn/sing-box.json",
     )
 }
 
@@ -73,16 +73,16 @@ pub(crate) fn cdn_firewall(port: CdnPort) -> String {
     let port = port.get();
     let allow: String = CLOUDFLARE_V4
         .iter()
-        .map(|range| format!("  iptables -A STEALTH_CDN -s {range} -j ACCEPT\n"))
+        .map(|range| format!("  iptables -A GROUPN_CDN -s {range} -j ACCEPT\n"))
         .collect();
     format!(
         "#!/bin/sh\n# usage: cdn-firewall.sh up|down\ndown() {{\n\
-         \x20 iptables -D INPUT -p tcp --dport {port} -j STEALTH_CDN 2>/dev/null\n\
-         \x20 iptables -F STEALTH_CDN 2>/dev/null; iptables -X STEALTH_CDN 2>/dev/null\n\
+         \x20 iptables -D INPUT -p tcp --dport {port} -j GROUPN_CDN 2>/dev/null\n\
+         \x20 iptables -F GROUPN_CDN 2>/dev/null; iptables -X GROUPN_CDN 2>/dev/null\n\
          \x20 ip6tables -D INPUT -p tcp --dport {port} -j DROP 2>/dev/null\n\
-         \x20 true\n}}\nup() {{\n  down\n  iptables -N STEALTH_CDN\n{allow}\
-         \x20 iptables -A STEALTH_CDN -j DROP\n\
-         \x20 iptables -I INPUT -p tcp --dport {port} -j STEALTH_CDN\n\
+         \x20 true\n}}\nup() {{\n  down\n  iptables -N GROUPN_CDN\n{allow}\
+         \x20 iptables -A GROUPN_CDN -j DROP\n\
+         \x20 iptables -I INPUT -p tcp --dport {port} -j GROUPN_CDN\n\
          \x20 ip6tables -I INPUT -p tcp --dport {port} -j DROP 2>/dev/null\n\
          \x20 true\n}}\n\
          case \"$1\" in up) up ;; down) down ;; *) echo \"usage: $0 up|down\"; exit 1 ;; esac\n"
@@ -93,8 +93,8 @@ pub(crate) const CDN_FIREWALL_UNIT: &str = "[Unit]\n\
     Description=Allow only Cloudflare to reach the CDN origin port\n\
     Before=sing-box.service\n\n\
     [Service]\nType=oneshot\nRemainAfterExit=yes\n\
-    ExecStart=/etc/stealth-lan/cdn-firewall.sh up\n\
-    ExecStop=/etc/stealth-lan/cdn-firewall.sh down\n\n\
+    ExecStart=/etc/groupn/cdn-firewall.sh up\n\
+    ExecStop=/etc/groupn/cdn-firewall.sh down\n\n\
     [Install]\nWantedBy=multi-user.target\n";
 
 /// A launchd daemon that keeps one command running from boot.
@@ -120,7 +120,7 @@ fn plist(label: &str, arguments: &[&str]) -> String {
 }
 
 const MACOS_INSTALL_HEAD: &str = r##"#!/bin/bash
-# Stealth LAN: run sing-box + wgframe at boot on macOS (launchd daemons).
+# GrouPN: run sing-box + wgframe at boot on macOS (launchd daemons).
 #   sudo ./install.sh lan|internet|full      install or switch profile
 #   sudo ./install.sh full-cdn                same, via the CDN fallback
 #   sudo ./install.sh uninstall
@@ -129,11 +129,11 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
 cd "$(dirname "$0")"
 D=/Library/LaunchDaemons
-stop() { for l in stealth-lan.sing-box stealth-lan.wgframe; do
+stop() { for l in groupn.sing-box groupn.wgframe; do
   launchctl bootout system/$l 2>/dev/null || true; done; }
 
 if [ "${1:-}" = uninstall ]; then
-  stop; rm -f $D/stealth-lan.*.plist; echo "removed"; exit 0
+  stop; rm -f $D/groupn.*.plist; echo "removed"; exit 0
 fi
 P="${1:-}"
 [ -f "../sing-box-$P.json" ] || { echo "usage: sudo $0 lan|internet|full[-cdn]|uninstall"; exit 1; }
@@ -146,40 +146,40 @@ WF=$(pick ./wgframe ../wgframe-darwin-$ARCH ./wgframe-darwin-$ARCH "$(command -v
 [ -n "$WF" ] || { echo "wgframe binary not found (put wgframe-darwin-$ARCH next to install.sh)"; exit 1; }
 
 stop
-mkdir -p /usr/local/bin /usr/local/etc/stealth-lan
+mkdir -p /usr/local/bin /usr/local/etc/groupn
 [ "$SB" -ef /usr/local/bin/sing-box ] || install -m755 "$SB" /usr/local/bin/sing-box
 [ "$WF" -ef /usr/local/bin/wgframe ]  || install -m755 "$WF" /usr/local/bin/wgframe
 xattr -d com.apple.quarantine /usr/local/bin/sing-box /usr/local/bin/wgframe 2>/dev/null || true
-install -m600 "../sing-box-$P.json" /usr/local/etc/stealth-lan/sing-box.json
+install -m600 "../sing-box-$P.json" /usr/local/etc/groupn/sing-box.json
 
-cat > $D/stealth-lan.sing-box.plist <<'EOF'
+cat > $D/groupn.sing-box.plist <<'EOF'
 "##;
 
 const MACOS_INSTALL_TAIL: &str = r##"EOF
-chown root:wheel $D/stealth-lan.*.plist; chmod 644 $D/stealth-lan.*.plist
-launchctl bootstrap system $D/stealth-lan.sing-box.plist
-launchctl bootstrap system $D/stealth-lan.wgframe.plist
+chown root:wheel $D/groupn.*.plist; chmod 644 $D/groupn.*.plist
+launchctl bootstrap system $D/groupn.sing-box.plist
+launchctl bootstrap system $D/groupn.wgframe.plist
 sleep 1
-launchctl print system/stealth-lan.sing-box | grep -m1 'state ='
-launchctl print system/stealth-lan.wgframe  | grep -m1 'state ='
-echo "profile '$P' installed; starts at boot. Logs: /var/log/stealth-lan.*.log"
+launchctl print system/groupn.sing-box | grep -m1 'state ='
+launchctl print system/groupn.wgframe  | grep -m1 'state ='
+echo "profile '$P' installed; starts at boot. Logs: /var/log/groupn.*.log"
 "##;
 
 /// The installer for macOS nodes: sing-box and wgframe as launchd daemons.
 pub(crate) fn macos_install() -> String {
     let sing_box = plist(
-        "stealth-lan.sing-box",
+        "groupn.sing-box",
         &[
             "/usr/local/bin/sing-box",
             "run",
             "-c",
-            "/usr/local/etc/stealth-lan/sing-box.json",
+            "/usr/local/etc/groupn/sing-box.json",
         ],
     );
     let udp = format!("127.0.0.1:{LOCAL_FRAME_UDP_PORT}");
     let tcp = format!("127.0.0.1:{LOCAL_SING_BOX_TCP_PORT}");
     let wgframe = plist(
-        "stealth-lan.wgframe",
+        "groupn.wgframe",
         &[
             "/usr/local/bin/wgframe",
             "client",
@@ -190,7 +190,7 @@ pub(crate) fn macos_install() -> String {
         ],
     );
     format!(
-        "{MACOS_INSTALL_HEAD}{sing_box}EOF\ncat > $D/stealth-lan.wgframe.plist <<'EOF'\n\
+        "{MACOS_INSTALL_HEAD}{sing_box}EOF\ncat > $D/groupn.wgframe.plist <<'EOF'\n\
          {wgframe}{MACOS_INSTALL_TAIL}"
     )
 }

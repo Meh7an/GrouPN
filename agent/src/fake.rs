@@ -257,18 +257,16 @@ impl TunnelBackend for Arc<FakeTunnel> {
     }
 }
 
-/// Port and legacy-service answers the test sets.
+/// The port answer the test sets.
 #[derive(Debug)]
 pub struct FakeProbe {
     port: Mutex<PortHealth>,
-    legacy: Mutex<Vec<String>>,
 }
 
 impl Default for FakeProbe {
     fn default() -> Self {
         Self {
             port: Mutex::new(PortHealth::NotListening),
-            legacy: Mutex::new(Vec::new()),
         }
     }
 }
@@ -277,19 +275,11 @@ impl FakeProbe {
     pub fn set_port(&self, health: PortHealth) {
         *lock(&self.port) = health;
     }
-
-    pub fn set_legacy(&self, services: &[&str]) {
-        *lock(&self.legacy) = services.iter().map(|&name| name.to_owned()).collect();
-    }
 }
 
 impl SystemProbe for Arc<FakeProbe> {
     async fn udp_port(&self, _port: u16) -> PortHealth {
         lock(&self.port).clone()
-    }
-
-    async fn legacy_services(&self) -> Vec<String> {
-        lock(&self.legacy).clone()
     }
 }
 

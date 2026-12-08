@@ -40,8 +40,4 @@ impl SystemProbe for MacProbe {
     async fn udp_port(&self, port: u16) -> PortHealth {
         MacProbe::udp_port(self, port)
     }
-
-    async fn legacy_services(&self) -> Vec<String> {
-        MacProbe::legacy_services(self)
-    }
 }

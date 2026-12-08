@@ -54,8 +54,8 @@
       "tls": {
         "enabled": true,
         "server_name": "edge.example.net",
-        "certificate_path": "/etc/stealth-lan/cdn.crt",
-        "key_path": "/etc/stealth-lan/cdn.key"
+        "certificate_path": "/etc/groupn/cdn.crt",
+        "key_path": "/etc/groupn/cdn.key"
       },
       "transport": {
         "type": "ws",

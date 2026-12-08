@@ -16,7 +16,7 @@ use crate::{
 /// Where gen.py's README installs each file of `out/server/` on the hub.
 const INSTALLED: [(&str, &str); 8] = [
     ("server/wg0.conf", "/etc/wireguard/wg0.conf"),
-    ("server/sing-box.json", "/etc/stealth-lan/sing-box.json"),
+    ("server/sing-box.json", "/etc/groupn/sing-box.json"),
     (
         "server/wgframe.service",
         "/etc/systemd/system/wgframe.service",
@@ -25,9 +25,9 @@ const INSTALLED: [(&str, &str); 8] = [
         "server/sing-box.service",
         "/etc/systemd/system/sing-box.service",
     ),
-    ("server/cdn.key", "/etc/stealth-lan/cdn.key"),
-    ("server/cdn.crt", "/etc/stealth-lan/cdn.crt"),
-    ("server/cdn-firewall.sh", "/etc/stealth-lan/cdn-firewall.sh"),
+    ("server/cdn.key", "/etc/groupn/cdn.key"),
+    ("server/cdn.crt", "/etc/groupn/cdn.crt"),
+    ("server/cdn-firewall.sh", "/etc/groupn/cdn-firewall.sh"),
     (
         "server/cdn-firewall.service",
         "/etc/systemd/system/cdn-firewall.service",
