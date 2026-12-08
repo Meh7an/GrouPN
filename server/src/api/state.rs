@@ -17,8 +17,9 @@ use crate::{
     probe, render,
 };
 
-/// How long an address change waits between its answer and the hub, so the answer reaches
-/// the peer at its old address first.
+/// How long a change that would cut the caller off waits after its answer, so the answer
+/// arrives first: an address change, which moves the peer away from the address the answer
+/// goes to, and a sing-box reload, which drops every REALITY stream.
 pub const APPLY_DELAY: Duration = Duration::from_secs(2);
 
 /// How often every TCP service is probed.
@@ -50,7 +51,8 @@ impl<H> Clone for AppState<H> {
 }
 
 impl<H: Host + Send + 'static> AppState<H> {
-    /// Shares `pool` and `host`; address changes reach the hub `apply_delay` after their answer.
+    /// Shares `pool` and `host`; address changes and sing-box reloads reach the hub
+    /// `apply_delay` after their answer.
     pub fn new(pool: DbPool, host: H, apply_delay: Duration) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -103,6 +105,21 @@ impl<H: Host + Send + 'static> AppState<H> {
             {
                 Ok(()) => tracing::info!("moved {peer} to host {host} on the hub"),
                 Err(error) => tracing::error!("cannot move {peer} to host {host}: {error}"),
+            }
+            drop(guard);
+        });
+    }
+
+    /// Reloads sing-box once [`APPLY_DELAY`] has passed, holding `guard` until it has. A
+    /// failure is logged; sing-box then runs its old config until it reloads again.
+    pub(super) fn reload_later(&self, guard: OwnedMutexGuard<()>) {
+        let state = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(state.inner.apply_delay).await;
+            match tokio::task::spawn_blocking(move || state.inner.host.reload_sing_box()).await {
+                Ok(Ok(())) => tracing::info!("reloaded sing-box"),
+                Ok(Err(error)) => tracing::error!("cannot reload sing-box: {error}"),
+                Err(join) => tracing::error!("cannot reload sing-box: {join}"),
             }
             drop(guard);
         });

@@ -9,7 +9,12 @@
 pub mod fake;
 mod rooted;
 
-use std::{net::SocketAddrV4, path::Path, time::Duration};
+use std::{
+    net::SocketAddrV4,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use overlay_core::FileMode;
 pub use rooted::RootedHost;
@@ -97,6 +102,63 @@ pub trait Host: Sync {
 
     /// Whether a TCP connection to `address` opens within `timeout`.
     fn tcp_reachable(&self, address: SocketAddrV4, timeout: Duration) -> bool;
+}
+
+/// A [`Host`] that holds back the sing-box reload and passes every other step to `host`, so a
+/// request can be answered before the reload drops the REALITY stream the answer travels on.
+#[derive(Debug)]
+pub struct HeldReload<'a, H> {
+    host: &'a H,
+    owed: AtomicBool,
+}
+
+impl<'a, H: Host> HeldReload<'a, H> {
+    pub fn new(host: &'a H) -> Self {
+        Self {
+            host,
+            owed: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether a step asked sing-box to reload; the caller reloads it later.
+    pub fn owed(&self) -> bool {
+        self.owed.load(Ordering::Relaxed)
+    }
+}
+
+impl<H: Host> Host for HeldReload<'_, H> {
+    fn read_file(&self, path: &Path) -> Result<Option<Vec<u8>>, HostError> {
+        self.host.read_file(path)
+    }
+
+    fn write_file(&self, path: &Path, contents: &[u8], mode: FileMode) -> Result<(), HostError> {
+        self.host.write_file(path, contents, mode)
+    }
+
+    fn wg_latest_handshakes(&self) -> Result<String, HostError> {
+        self.host.wg_latest_handshakes()
+    }
+
+    fn wg_syncconf(&self, config: &str) -> Result<(), HostError> {
+        self.host.wg_syncconf(config)
+    }
+
+    fn set_phone_route(&self, host: HostNumber, mtu: u16) -> Result<(), HostError> {
+        self.host.set_phone_route(host, mtu)
+    }
+
+    fn remove_phone_route(&self, host: HostNumber) -> Result<(), HostError> {
+        self.host.remove_phone_route(host)
+    }
+
+    fn reload_sing_box(&self) -> Result<(), HostError> {
+        self.owed.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn tcp_reachable(&self, address: SocketAddrV4, timeout: Duration) -> bool {
+        self.host.tcp_reachable(address, timeout)
+    }
 }
 
 #[cfg(unix)]

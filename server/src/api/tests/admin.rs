@@ -285,7 +285,9 @@ async fn test_add_and_revoke_a_phone_change_the_hub() {
     assert!(wg_conf.contains("AllowedIPs = 10.66.0.40/32\n"));
     let calls = admin.api.state.host().take_calls();
     assert!(calls.contains(&Call::SetRoute(HostNumber::new(40).unwrap(), 9000)));
-    assert!(calls.contains(&Call::ReloadSingBox));
+    assert!(!calls.contains(&Call::ReloadSingBox));
+    admin.api.state.finish_writes().await;
+    assert_eq!(admin.api.state.host().take_calls(), [Call::ReloadSingBox]);
 
     let revoke = admin
         .signed(json!({"action": "revoke_peer", "name": "phone-05"}))
@@ -296,14 +298,11 @@ async fn test_add_and_revoke_a_phone_change_the_hub() {
     );
     let wg_conf = admin.api.state.host().file(WG_CONF).unwrap();
     assert!(!wg_conf.contains("10.66.0.40/32"));
-    assert!(
-        admin
-            .api
-            .state
-            .host()
-            .take_calls()
-            .contains(&Call::RemoveRoute(HostNumber::new(40).unwrap()))
-    );
+    let calls = admin.api.state.host().take_calls();
+    assert!(calls.contains(&Call::RemoveRoute(HostNumber::new(40).unwrap())));
+    assert!(!calls.contains(&Call::ReloadSingBox));
+    admin.api.state.finish_writes().await;
+    assert_eq!(admin.api.state.host().take_calls(), [Call::ReloadSingBox]);
 }
 
 #[tokio::test]
@@ -351,7 +350,7 @@ async fn test_set_peer_services_replaces_the_peers_services() {
 }
 
 #[tokio::test]
-async fn test_set_reality_sni_reloads_sing_box() {
+async fn test_set_reality_sni_reloads_sing_box_after_the_answer() {
     let admin = admin_api("base");
     let reply = admin
         .signed(json!({"action": "set_reality_sni", "sni": "www.example.org"}))
@@ -360,13 +359,15 @@ async fn test_set_reality_sni_reloads_sing_box() {
     let sing_box = admin.api.state.host().file(SING_BOX).unwrap();
     assert!(sing_box.contains("\"www.example.org\""));
     assert!(
-        admin
+        !admin
             .api
             .state
             .host()
             .take_calls()
             .contains(&Call::ReloadSingBox)
     );
+    admin.api.state.finish_writes().await;
+    assert_eq!(admin.api.state.host().take_calls(), [Call::ReloadSingBox]);
     let exits = admin.api.get(paths::EXITS, DESK).await;
     assert_eq!(exits.body["reality"]["reality_sni"], "www.example.org");
 }

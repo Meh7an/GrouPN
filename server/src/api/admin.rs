@@ -21,7 +21,13 @@ use shared::{
 };
 
 use super::{AppError, AppState, routes::Source};
-use crate::{actions, admin, db::repo, error::Error, host::Host, settings};
+use crate::{
+    actions, admin,
+    db::repo,
+    error::Error,
+    host::{HeldReload, Host},
+    settings,
+};
 
 /// How many audit entries a read returns when it names no limit.
 pub const DEFAULT_AUDIT_LIMIT: u32 = 200;
@@ -49,7 +55,8 @@ pub(super) async fn challenge<H: Host + Send + 'static>(
 }
 
 /// Runs the action of a challenge the caller answered with an admin key's signature, and
-/// audits the attempt.
+/// audits the attempt. A sing-box reload the action needs comes after the answer, even when
+/// the action failed after writing the config.
 pub(super) async fn action<H: Host + Send + 'static>(
     State(state): State<AppState<H>>,
     ConnectInfo(source): Source,
@@ -57,8 +64,9 @@ pub(super) async fn action<H: Host + Send + 'static>(
 ) -> Result<Json<AdminOutcome>, AppError> {
     let Json(signed) = body?;
     let guard = state.lock_writes().await;
-    let ran = state
+    let (ran, reload) = state
         .as_caller(source, move |conn, host, caller| {
+            let host = HeldReload::new(host);
             let now = Timestamp::now();
             let caller = caller.peer.host();
             let attempt =
@@ -72,7 +80,7 @@ pub(super) async fn action<H: Host + Send + 'static>(
             let action = attempt.action.clone();
             let (signer, ran) = match attempt.proof {
                 Ok(signer) => {
-                    let ran = actions::run(conn, host, attempt.action, now);
+                    let ran = actions::run(conn, &host, attempt.action, now);
                     (Some(signer), ran)
                 }
                 Err(refusal) => (None, Err(Error::Refused(refusal))),
@@ -93,17 +101,23 @@ pub(super) async fn action<H: Host + Send + 'static>(
             if let Err(error) = repo::append_audit(conn, Some(caller), &entry) {
                 tracing::error!("cannot write the audit log: {error}");
             }
-            ran
+            Ok((ran, host.owed()))
         })
         .await?;
-    if matches!(ran.outcome, AdminOutcome::PeerServicesSet { .. }) {
-        state.probe_soon();
-    }
-    match ran.readdress {
+    let (ran, readdress) = match ran {
+        Ok(ran) => (Ok(ran.outcome), ran.readdress),
+        Err(error) => (Err(error), None),
+    };
+    match readdress {
         Some(change) => state.apply_later(change, guard),
+        None if reload => state.reload_later(guard),
         None => drop(guard),
     }
-    Ok(Json(ran.outcome))
+    let outcome = ran?;
+    if matches!(outcome, AdminOutcome::PeerServicesSet { .. }) {
+        state.probe_soon();
+    }
+    Ok(Json(outcome))
 }
 
 /// Answers the newest audit entries to a caller that unlocked admin in the last 15 minutes.
