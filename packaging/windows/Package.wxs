@@ -124,11 +124,28 @@
       Execute="deferred"
       Impersonate="no"
       Return="check" />
+    <!-- On an uninstall CloseApplication's messages do not end the app, and its terminate
+         step runs only after RemoveFiles, so the app's folder would stay behind. The app holds
+         nothing of the VPN's, so ending it first is safe. -->
+    <SetProperty
+      Id="EndApp"
+      Value="&quot;[System64Folder]taskkill.exe&quot; /F /IM GrouPN.exe"
+      Before="EndApp"
+      Sequence="execute"
+      Condition="REMOVE ~= &quot;ALL&quot;" />
+    <CustomAction
+      Id="EndApp"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
     <InstallExecuteSequence>
       <Custom
         Action="PurgeKeptFolders"
         After="StopServices"
         Condition="PURGE = &quot;1&quot; AND REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="EndApp" Before="RemoveFiles" Condition="REMOVE ~= &quot;ALL&quot;" />
     </InstallExecuteSequence>
 
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch GrouPN" />

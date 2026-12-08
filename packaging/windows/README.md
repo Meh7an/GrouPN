@@ -78,8 +78,8 @@ Settings > Apps > Installed apps > GrouPN > Uninstall, or elevated:
 msiexec /x GrouPN-0.1.0-x64.msi /qn /norestart
 ```
 
-The service is stopped and removed, then the files, the Start menu entry, the `Run` value and
-the `PATH` entry. `C:\ProgramData\GrouPN` stays: `agent.json` (this device's keys, address,
+A running app is ended first. The service is stopped and removed, then the files, the Start menu
+entry, the `Run` value and the `PATH` entry. `C:\ProgramData\GrouPN` stays: `agent.json` (this device's keys, address,
 rules and services) and the logs, so a reinstall keeps the device as it was. The WireGuardNT and
 wintun drivers stay in the driver store, which the WireGuard app shares.
 
