@@ -26,6 +26,12 @@ public sealed partial class AdminSession : ObservableObject
     /// <summary>How long an Unlock lasts, as the server reads the audit log.</summary>
     public static readonly TimeSpan UnlockLifetime = TimeSpan.FromMinutes(15);
 
+    /// <summary>
+    /// How long the VPN may be out of LAN or Full before admin locks. Every add or revoke reloads
+    /// the hub's sing-box, which drops this device's own stream for a few seconds.
+    /// </summary>
+    public static readonly TimeSpan ReconnectGrace = TimeSpan.FromSeconds(30);
+
     // A security key waits for a touch, and the challenge lives 60 s on the server.
     private static readonly TimeSpan SignTimeout = TimeSpan.FromSeconds(50);
 
@@ -33,6 +39,7 @@ public sealed partial class AdminSession : ObservableObject
     private readonly ISshAgent _agent;
     private readonly TimeProvider _clock;
     private DateTimeOffset _unlockedAt;
+    private DateTimeOffset? _leftAt;
 
     public AdminSession(IAgentGateway gateway, ISshAgent agent, TimeProvider clock)
     {
@@ -67,8 +74,25 @@ public sealed partial class AdminSession : ObservableObject
             Key = key;
             LockReason = null;
             _unlockedAt = _clock.GetUtcNow();
+            _leftAt = null;
         }
         return result;
+    }
+
+    /// <summary>The VPN left LAN or Full; admin stays unlocked for now.</summary>
+    public void Suspend() => _leftAt ??= _clock.GetUtcNow();
+
+    /// <summary>
+    /// The VPN is back in LAN or Full: locks when it was away longer than
+    /// <see cref="ReconnectGrace"/>.
+    /// </summary>
+    public void Resume()
+    {
+        if (IsUnlocked && _leftAt is { } leftAt && _clock.GetUtcNow() - leftAt > ReconnectGrace)
+        {
+            Lock(Strings.AdminLockedDisconnected);
+        }
+        _leftAt = null;
     }
 
     /// <summary>Locks admin mode; <paramref name="reason"/> tells the unlock page why.</summary>

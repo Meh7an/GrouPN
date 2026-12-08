@@ -284,12 +284,13 @@ public final class AdminModel {
         unavailableBody = reason
         guard reachable != self.reachable else { return }
         self.reachable = reachable
-        if !reachable {
-            if session.isUnlocked {
-                session.lock(reason: Strings.adminLockedDisconnected)
-            }
+        guard reachable else {
+            session.suspend()
             section = .unavailable
-        } else if isOpen {
+            return
+        }
+        session.resume()
+        if isOpen {
             Task { await open() }
         }
     }

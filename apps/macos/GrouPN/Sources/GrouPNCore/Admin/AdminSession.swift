@@ -28,10 +28,14 @@ public struct AdminResult: Sendable {
 public final class AdminSession {
     /// How long an Unlock lasts, as the server reads the audit log.
     public static let unlockLifetime: TimeInterval = 15 * 60
+    /// How long the VPN may be out of LAN or Full before admin locks. Every add or revoke reloads
+    /// the hub's sing-box, which drops this device's own stream for a few seconds.
+    public static let reconnectGrace: TimeInterval = 30
 
     @ObservationIgnored private let gateway: any AgentGateway
     @ObservationIgnored private let clock: StatusClock
     @ObservationIgnored private var unlockedAt = Date.distantPast
+    @ObservationIgnored private var leftAt: Date?
     /// Called after the key changes, so the page follows an unlock or a lock.
     @ObservationIgnored var onKeyChanged: (() -> Void)?
 
@@ -65,10 +69,26 @@ public final class AdminSession {
         let result = await signAndRun(key, .with { $0.unlock = AdminAction.Unlock() })
         if result.succeeded {
             unlockedAt = clock.now()
+            leftAt = nil
             lockReason = nil
             self.key = key
         }
         return result
+    }
+
+    /// The VPN left LAN or Full; admin stays unlocked for now.
+    public func suspend() {
+        if leftAt == nil {
+            leftAt = clock.now()
+        }
+    }
+
+    /// The VPN is back in LAN or Full: locks when it was away longer than `reconnectGrace`.
+    public func resume() {
+        if isUnlocked, let leftAt, clock.now().timeIntervalSince(leftAt) > Self.reconnectGrace {
+            lock(reason: Strings.adminLockedDisconnected)
+        }
+        leftAt = nil
     }
 
     /// Locks admin mode; `reason` tells the unlock page why.

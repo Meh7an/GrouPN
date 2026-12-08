@@ -34,6 +34,9 @@ use crate::{CallFailure, names, strings};
 
 /// How long an Unlock lasts, as the server reads the audit log.
 pub const UNLOCK_LIFETIME_SECONDS: i64 = 15 * 60;
+/// How long the VPN may be out of LAN or Full before admin locks. Every add or revoke reloads
+/// the hub's sing-box, which drops this device's own stream for a few seconds.
+pub const RECONNECT_GRACE_SECONDS: i64 = 30;
 /// The most audit lines the page asks for; the server's own default.
 pub const AUDIT_LIMIT: u32 = 200;
 
@@ -176,6 +179,8 @@ pub struct AdminModel {
 
     key: Option<SshKey>,
     unlocked_at: Timestamp,
+    /// When the VPN left LAN or Full, while it is away.
+    left_at: Option<Timestamp>,
     lock_reason: Option<String>,
 
     keys: Vec<SshKey>,
@@ -228,6 +233,7 @@ impl AdminModel {
             reads: Vec::new(),
             key: None,
             unlocked_at: Timestamp::from_unix_seconds(0),
+            left_at: None,
             lock_reason: None,
             keys: Vec::new(),
             selected: 0,
@@ -562,6 +568,7 @@ impl AdminModel {
         match answer {
             Ok(_) => {
                 self.unlocked_at = self.clock.now();
+                self.left_at = None;
                 self.lock_reason = None;
                 self.key = Some(key);
                 if self.section == Section::Unlock {
@@ -1107,17 +1114,28 @@ impl AdminModel {
         }
         self.reachable = reachable;
         if reachable {
+            self.resume();
             if self.open {
                 self.open();
             }
         } else {
-            if self.key.is_some() {
-                self.lock_with(Some(strings::ADMIN_LOCKED_DISCONNECTED.to_owned()));
-            }
+            let now = self.clock.now();
+            self.left_at.get_or_insert(now);
             self.close_dialogs();
             self.busy = false;
             self.unlocking = false;
             self.section = Section::Unavailable;
+        }
+    }
+
+    /// The VPN is back in LAN or Full: admin locks when it was away longer than the grace.
+    fn resume(&mut self) {
+        let away = self
+            .left_at
+            .take()
+            .map(|left_at| self.clock.now().seconds_since(left_at));
+        if self.key.is_some() && away.is_some_and(|seconds| seconds > RECONNECT_GRACE_SECONDS) {
+            self.lock_with(Some(strings::ADMIN_LOCKED_DISCONNECTED.to_owned()));
         }
     }
 }
@@ -1370,14 +1388,29 @@ mod tests {
 
         let mut again = Fixture::unlocked();
         again.admin.apply(&connected_in(Profile::Internet));
-        assert!(!again.admin.is_unlocked());
         assert_eq!(again.admin.section(), Section::Unavailable);
+        again.clock.advance(RECONNECT_GRACE_SECONDS + 1);
         again.admin.apply(&connected_in(Profile::Full));
+        assert!(!again.admin.is_unlocked());
         assert_eq!(again.admin.section(), Section::Unlock);
         assert_eq!(
             again.admin.unlock_error(),
             Some("Admin locked when the VPN left LAN or Full. Unlock it again to go on.")
         );
+    }
+
+    #[test]
+    fn test_admin_back_within_the_grace_stays_unlocked() {
+        let mut fixture = Fixture::unlocked();
+        fixture.admin.apply(&connected_in(Profile::Internet));
+        assert_eq!(fixture.admin.section(), Section::Unavailable);
+        fixture.clock.advance(RECONNECT_GRACE_SECONDS);
+
+        fixture.admin.apply(&connected_in(Profile::Full));
+
+        assert!(fixture.admin.is_unlocked());
+        assert_eq!(fixture.admin.section(), Section::Hub);
+        assert_eq!(fixture.admin.unlock_error(), None);
     }
 
     #[test]

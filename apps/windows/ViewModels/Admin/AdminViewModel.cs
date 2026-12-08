@@ -370,13 +370,12 @@ public sealed partial class AdminViewModel : ObservableObject
         _reachable = reachable;
         if (!reachable)
         {
-            if (Session.IsUnlocked)
-            {
-                Session.Lock(Strings.AdminLockedDisconnected);
-            }
+            Session.Suspend();
             Section = AdminSection.Unavailable;
+            return;
         }
-        else if (_isOpen)
+        Session.Resume();
+        if (_isOpen)
         {
             Open();
         }

@@ -139,11 +139,27 @@ public sealed class AdminTests
 
         var again = await UnlockedAdmin();
         again.Apply(ConnectedIn(Profile.Internet));
-        Assert.IsFalse(again.Session.IsUnlocked);
         Assert.AreEqual(AdminSection.Unavailable, again.Section);
+        _clock.Now += AdminSession.ReconnectGrace + TimeSpan.FromSeconds(1);
         again.Apply(Statuses.Connected());
         await Wait.Until(() => again.Section == AdminSection.Unlock);
+        Assert.IsFalse(again.Session.IsUnlocked);
         Assert.AreEqual(Strings.AdminLockedDisconnected, again.UnlockError);
+    }
+
+    [TestMethod]
+    public async Task Admin_stays_unlocked_when_the_vpn_is_back_within_the_grace()
+    {
+        var admin = await UnlockedAdmin();
+        admin.Apply(ConnectedIn(Profile.Internet));
+        Assert.AreEqual(AdminSection.Unavailable, admin.Section);
+        _clock.Now += AdminSession.ReconnectGrace;
+
+        admin.Apply(Statuses.Connected());
+
+        await Wait.Until(() => admin.Section == AdminSection.Hub);
+        Assert.IsTrue(admin.Session.IsUnlocked);
+        Assert.IsNull(admin.UnlockError);
     }
 
     [TestMethod]

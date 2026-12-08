@@ -142,16 +142,31 @@ struct AdminTests {
         #expect(admin.unlockError == Self.lockedExpired)
         #expect(gateway.challenges.count == 1, "only the Unlock was asked for")
 
-        let again = await AdminFixture().unlockedAdmin()
+        let later = AdminFixture()
+        let again = await later.unlockedAdmin()
         again.apply(connectedIn(.internet))
-        #expect(!again.session.isUnlocked)
         #expect(again.section == .unavailable)
+        later.time.now += AdminSession.reconnectGrace + 1
         again.apply(Statuses.connected())
         await waitUntil { again.section == .unlock }
+        #expect(!again.session.isUnlocked)
         #expect(
             again.unlockError
                 == "Admin locked when the VPN left LAN or Full. Unlock it again to go on."
         )
+    }
+
+    @Test func adminBackWithinTheGraceStaysUnlocked() async {
+        let admin = await fixture.unlockedAdmin()
+        admin.apply(connectedIn(.internet))
+        #expect(admin.section == .unavailable)
+        fixture.time.now += AdminSession.reconnectGrace
+
+        admin.apply(Statuses.connected())
+
+        await waitUntil { admin.section == .hub }
+        #expect(admin.session.isUnlocked)
+        #expect(admin.unlockError == nil)
     }
 
     @Test func addingAPeerSignsItAndOffersItsBundle() async {
