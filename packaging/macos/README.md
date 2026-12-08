@@ -25,8 +25,10 @@ sh packaging/macos/build-pkg.sh
 
 The pkg lands in `target/groupn-pkg/GrouPN-<version>.pkg`; the version comes from
 `agent/Cargo.toml` and must match the app's `Info.plist`. The script refuses a `wireguard-go`
-whose sha256 differs from the pinned one. It reads `~/Files/groupn-m2.5/src/wireguard-go/
-wireguard-go` unless `WIREGUARD_GO` names another path. `CARGO` overrides the cargo command.
+whose sha256 is not one of its two pins: the M2.5 build (Xcode 27.2) and the release workflow's
+build (Xcode 26.6). wireguard-go links with cgo, so the Xcode that links it changes its bytes. It
+reads `~/Files/groupn-m2.5/src/wireguard-go/wireguard-go` unless `WIREGUARD_GO` names another
+path. `CARGO` overrides the cargo command.
 
 The agent, the CLI and the app are ad-hoc signed during the build; `wireguard-go` is already
 ad-hoc signed. The pkg is unsigned: a pkg takes only a Developer ID Installer signature.

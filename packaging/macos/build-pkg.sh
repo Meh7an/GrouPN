@@ -2,7 +2,7 @@
 # Builds GrouPN-<version>.pkg for arm64 Macs in target/groupn-pkg/: the agent, wireguard-go, the
 # CLI and the menu-bar app, every binary ad-hoc signed. The pkg itself stays unsigned: pkgs take
 # only a Developer ID Installer signature, never an ad-hoc one.
-# WIREGUARD_GO overrides the path of the M2.5 wireguard-go build; its sha256 must still match.
+# WIREGUARD_GO overrides the path of the M2.5 wireguard-go build; its sha256 must still be pinned.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -11,7 +11,11 @@ out="$repo/target/groupn-pkg"
 root="$out/root"
 support="$root/Library/Application Support/GrouPN"
 wireguard_go=${WIREGUARD_GO:-"$HOME/Files/groupn-m2.5/src/wireguard-go/wireguard-go"}
-wireguard_go_sha256=001974296cbba65c21cccf80529da6ae383440b3eb14a1333446cbe6c9e8661d
+# Both builds are b3bc704e with Go 1.27.4 and -trimpath, signed groupn.wireguard-go. wireguard-go
+# links with cgo, so Xcode's linker is part of the bytes: M2.5's on royalmac (Xcode 27.2), and the
+# release workflow's on macos-26 (Xcode 26.6).
+wireguard_go_sha256s="001974296cbba65c21cccf80529da6ae383440b3eb14a1333446cbe6c9e8661d
+4a99e4059a3613580821f4b5096044632ad0510ae40c00db33f959aef586960e"
 
 fail() {
     echo "build-pkg: $*" >&2
@@ -27,7 +31,8 @@ app_version=$(plutil -extract CFBundleShortVersionString raw \
 [ "$(uname -m)" = arm64 ] || fail "builds on an arm64 Mac only"
 [ -f "$wireguard_go" ] || fail "no wireguard-go at $wireguard_go"
 actual=$(shasum -a 256 "$wireguard_go" | awk '{ print $1 }')
-[ "$actual" = "$wireguard_go_sha256" ] || fail "wireguard-go sha256 is $actual, not the pinned one"
+echo "$wireguard_go_sha256s" | grep -qx "$actual" ||
+    fail "wireguard-go sha256 is $actual, not a pinned one"
 
 (cd "$repo" && "${CARGO:-cargo}" build --release --locked \
     -p agent -p groupn --bin groupn-agent --bin groupn)

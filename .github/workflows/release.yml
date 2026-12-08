@@ -121,6 +121,9 @@ jobs:
     needs: version
     runs-on: macos-26
     timeout-minutes: 45
+    env:
+      # wireguard-go links with cgo through this Xcode, and build-pkg.sh pins the result.
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,7 +132,7 @@ jobs:
       - name: Install the toolchain
         run: rustup toolchain install
 
-      # The same build as M2.5's, so build-pkg.sh's pinned sha256 must match it.
+      # M2.5's recipe; build-pkg.sh refuses a result whose sha256 it does not pin.
       - name: Build wireguard-go
         run: |
           lab="$RUNNER_TEMP/wireguard-go-build"
@@ -242,7 +245,7 @@ jobs:
           mkdir -p dist
           for binary in groupn-server wgframe; do
               path="target/$TARGET/release/$binary"
-              file "$path" | grep -q 'statically linked' || { file "$path"; exit 1; }
+              file "$path" | grep -qE 'static(-pie|ally) linked' || { file "$path"; exit 1; }
               tar -czf "dist/$binary-$VERSION-x86_64-linux-musl.tar.gz" \
                   -C "target/$TARGET/release" "$binary"
           done
