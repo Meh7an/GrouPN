@@ -19,6 +19,9 @@ members = [
     "spikes/transport/clienthello-dump",
     "spikes/transport/tun-windows",
     "spikes/tray-linux",
+    "spikes/upgrade-gap/adapter-keep",
+    "spikes/upgrade-gap/fdstore-tun",
+    "spikes/upgrade-gap/probe",
     "transport",
     "wgframe",
 ]

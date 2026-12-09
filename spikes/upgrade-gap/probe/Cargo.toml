@@ -1,0 +1,9 @@
+[package]
+name = "upgrade-probe"
+version = "0.1.0"
+edition = "2024"
+description = "Spike tool: measures how long an upgrade cuts the overlay (UDP probes and a held TCP stream)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
