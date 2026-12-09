@@ -110,3 +110,5 @@ sudo groupn-server check
 
 It compares the installed files with the database's rendering, prints the names of any that
 differ, and exits with 1 when one does.
+
+Backups, upgrades and recovery are in [runbook.md](runbook.md).

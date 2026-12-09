@@ -87,7 +87,9 @@ groupn status --watch
 ```
 
 [docs/usage.md](docs/usage.md) explains profiles, exit routes, peers, rules and the full
-command line. [docs/admin.md](docs/admin.md) covers admin mode and running the hub.
+command line. [docs/admin.md](docs/admin.md) covers admin mode and running the hub, and
+[docs/runbook.md](docs/runbook.md) covers backups, upgrades, adding devices, the CDN fallback and
+recovery.
 
 ## Project status
 
