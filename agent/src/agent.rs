@@ -2,6 +2,7 @@
 //! down, reacts to what they report, runs the health checks, and publishes the status stream.
 
 use std::{
+    io,
     net::{Ipv4Addr, SocketAddr},
     time::Duration,
 };
@@ -16,7 +17,7 @@ use shared::{
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
-    time::{Instant, MissedTickBehavior, interval, sleep_until},
+    time::{Instant, MissedTickBehavior, interval, sleep, sleep_until},
 };
 use tracing::{info, warn};
 use wgframe::{Client, ClientConfig, StreamStatus, Upstream};
@@ -48,6 +49,10 @@ pub const HANDSHAKE_STALE_SECS: i64 = 180;
 /// Internet traffic waits while REALITY is down (Locked Decisions, 2026-12-02).
 pub const WHEN_DOWN: WhenDown = WhenDown::Wait;
 const WGFRAME: &str = "wgframe";
+/// How long a new wgframe waits for the one it replaces to let go of the port: dropping the old
+/// one aborts its tasks, and an abort takes effect on the task's next poll, not at once.
+const FRAME_BIND_GRACE: Duration = Duration::from_secs(1);
+const FRAME_BIND_RETRY: Duration = Duration::from_millis(20);
 const COMMAND_QUEUE: usize = 16;
 const SIGNAL_QUEUE: usize = 64;
 
@@ -235,6 +240,24 @@ struct Frame {
     _task: Scoped,
     status: watch::Receiver<StreamStatus>,
     health: watch::Receiver<ProcessHealth>,
+}
+
+impl Frame {
+    /// Supervises wgframe on `listen`, its stream opened through `upstream`.
+    fn start<U: Upstream + Clone>(listen: SocketAddr, stall: Duration, upstream: U) -> Self {
+        let (stream_tx, status) = watch::channel(StreamStatus::default());
+        let (health_tx, health) = watch::channel(ProcessHealth::Stopped);
+        let task = supervise(
+            WGFRAME,
+            move || run_frame(listen, stall, upstream.clone(), stream_tx.clone()),
+            health_tx,
+        );
+        Self {
+            _task: task,
+            status,
+            health,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -999,21 +1022,11 @@ where
     }
 
     fn start_frame(&self) -> Frame {
-        let (stream_tx, status) = watch::channel(StreamStatus::default());
-        let (health_tx, health) = watch::channel(ProcessHealth::Stopped);
-        let listen = self.settings.frame_listen;
-        let stall = self.settings.frame_stall_timeout;
-        let upstream = self.parts.transport.upstream();
-        let task = supervise(
-            WGFRAME,
-            move || run_frame(listen, stall, upstream.clone(), stream_tx.clone()),
-            health_tx,
-        );
-        Frame {
-            _task: task,
-            status,
-            health,
-        }
+        Frame::start(
+            self.settings.frame_listen,
+            self.settings.frame_stall_timeout,
+            self.parts.transport.upstream(),
+        )
     }
 
     async fn apply_router(&mut self) -> Result<(), Error> {
@@ -1146,7 +1159,7 @@ where
 
 /// One run of wgframe's client: binds WireGuard's endpoint and carries it through the transport,
 /// reporting each change of its stream.
-async fn run_frame<U: Upstream>(
+async fn run_frame<U: Upstream + Clone>(
     listen: SocketAddr,
     stall_timeout: Duration,
     upstream: U,
@@ -1154,7 +1167,7 @@ async fn run_frame<U: Upstream>(
 ) -> Result<(), wgframe::Error> {
     let mut config = ClientConfig::new(listen, upstream);
     config.stall_timeout = stall_timeout;
-    let client = Client::bind(config).await?;
+    let client = bind_frame(config).await?;
     let mut status = client.status();
     let forward = async {
         while status.changed().await.is_ok() {
@@ -1164,6 +1177,23 @@ async fn run_frame<U: Upstream>(
     tokio::select! {
         result = client.run() => result.map(|never| match never {}),
         () = forward => Ok(()),
+    }
+}
+
+/// Binds wgframe's endpoint, waiting up to [`FRAME_BIND_GRACE`] while the address is in use.
+async fn bind_frame<U: Upstream + Clone>(
+    config: ClientConfig<U>,
+) -> Result<Client<U>, wgframe::Error> {
+    let deadline = Instant::now() + FRAME_BIND_GRACE;
+    loop {
+        match Client::bind(config.clone()).await {
+            Err(wgframe::Error::BindUdp { source, .. })
+                if source.kind() == io::ErrorKind::AddrInUse && Instant::now() < deadline =>
+            {
+                sleep(FRAME_BIND_RETRY).await;
+            }
+            bound => return bound,
+        }
     }
 }
 
@@ -2059,5 +2089,29 @@ mod tests {
             matches!(stream, StreamHealth::SendOnly { .. }),
             "{stream:?}"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_replaced_frame_binds_its_port_without_a_restart() {
+        let port = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|socket| socket.local_addr())
+            .unwrap()
+            .port();
+        let listen = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let upstream = Arc::new(FakeTransport::default()).upstream();
+        let stall = Duration::from_secs(15);
+        let mut frame = Frame::start(listen, stall, upstream.clone());
+        for replacement in 0..20 {
+            sleep(Duration::from_millis(100)).await;
+            // As the agent replaces a stream: the new frame starts before the old one is dropped.
+            let old = std::mem::replace(&mut frame, Frame::start(listen, stall, upstream.clone()));
+            drop(old);
+            sleep(Duration::from_millis(200)).await;
+            assert_eq!(
+                *frame.health.borrow(),
+                ProcessHealth::Running { restarts_24h: 0 },
+                "replacement {replacement} found the port still held"
+            );
+        }
     }
 }

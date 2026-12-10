@@ -1,6 +1,8 @@
 //! `groupn-agent`: the privileged agent as a service (M3.1). It runs as SYSTEM on Windows and as
 //! root elsewhere, and serves the contract on the local pipe or socket.
 
+#[cfg(unix)]
+mod limits;
 mod purge;
 mod system;
 #[cfg(windows)]
@@ -121,6 +123,8 @@ fn run_foreground(log_file: Option<&Path>, level: LevelFilter) -> ExitCode {
 
 /// Runs the agent on a new runtime until `shutdown` completes; logs and reports a failure.
 fn run(shutdown: impl Future<Output = ()>) -> ExitCode {
+    #[cfg(unix)]
+    limits::raise_open_files();
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {

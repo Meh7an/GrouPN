@@ -456,3 +456,104 @@ impl AsyncWrite for SecureStream {
         Pin::new(self.0.as_mut()).poll_shutdown(cx)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use overlay_core::{reality_keypair, short_id, vless_uuid};
+    use tokio::{io::AsyncReadExt, net::TcpListener};
+
+    use super::*;
+
+    const DIALS: usize = 64;
+    const GIVE_UP: Duration = Duration::from_millis(100);
+    const CLOSE_WAIT: Duration = Duration::from_secs(5);
+
+    /// How a fake exit answers a REALITY dial.
+    #[derive(Debug, Clone, Copy)]
+    enum Answer {
+        /// Takes the connection and never says a word: the dial times out.
+        Silence,
+        /// Answers the hello with what is no TLS record: the handshake fails.
+        Garbage,
+        /// Closes with the hello unread, so the kernel resets: "Connection reset by peer".
+        Reset,
+    }
+
+    /// A fake exit; its port, and the connections it keeps open for the test to watch.
+    async fn fake_exit(answer: Answer) -> (u16, mpsc::UnboundedReceiver<TcpStream>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (kept, keeping) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut first = [0; 1];
+                if stream.read_exact(&mut first).await.is_err() {
+                    continue;
+                }
+                match answer {
+                    Answer::Silence => {}
+                    Answer::Garbage => {
+                        let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+                    }
+                    Answer::Reset => continue,
+                }
+                let _ = kept.send(stream);
+            }
+        });
+        (port, keeping)
+    }
+
+    fn exit_at(port: u16) -> RealityExit {
+        let (_, public_key) = reality_keypair().unwrap();
+        RealityExit {
+            server: Ipv4Addr::LOCALHOST,
+            server_port: port,
+            server_name: "www.microsoft.com".parse().unwrap(),
+            public_key,
+            short_id: short_id().unwrap(),
+            uuid: vless_uuid().unwrap(),
+            flow: "xtls-rprx-vision",
+        }
+    }
+
+    #[cfg(unix)]
+    fn open_descriptors() -> usize {
+        std::fs::read_dir("/dev/fd").unwrap().count()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_failed_dials_close_their_sockets() {
+        #[cfg(unix)]
+        let before = open_descriptors();
+        for answer in [Answer::Silence, Answer::Garbage, Answer::Reset] {
+            let (port, mut kept) = fake_exit(answer).await;
+            let exit = exit_at(port);
+            for _ in 0..DIALS {
+                let dialed = timeout(GIVE_UP, open_reality(&exit)).await;
+                assert!(
+                    !matches!(dialed, Ok(Ok(_))),
+                    "{answer:?} let a dial through"
+                );
+            }
+            kept.close();
+            while let Some(mut server_side) = kept.recv().await {
+                let mut rest = Vec::new();
+                let read = timeout(CLOSE_WAIT, server_side.read_to_end(&mut rest)).await;
+                assert!(
+                    read.is_ok(),
+                    "a dial the exit answered with {answer:?} stayed open"
+                );
+            }
+        }
+        #[cfg(unix)]
+        {
+            let after = open_descriptors();
+            assert!(
+                after < before + DIALS / 4,
+                "{} descriptors stayed open after {} failed dials",
+                after.saturating_sub(before),
+                3 * DIALS
+            );
+        }
+    }
+}
