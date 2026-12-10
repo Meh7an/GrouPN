@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "agent"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1593,7 +1593,7 @@ dependencies = [
 
 [[package]]
 name = "groupn"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1609,7 +1609,7 @@ dependencies = [
 
 [[package]]
 name = "groupn-linux"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "groupn-linux-core",
  "gtk4",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4343,7 +4343,7 @@ dependencies = [
 
 [[package]]
 name = "wgframe"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "socket2",
