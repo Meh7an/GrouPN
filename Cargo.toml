@@ -14,6 +14,7 @@ members = [
     "server",
     "shared",
     "spikes/ipc",
+    "spikes/reality-server",
     "spikes/routing",
     "spikes/sshsig",
     "spikes/transport/clienthello-dump",

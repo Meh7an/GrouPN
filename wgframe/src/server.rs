@@ -3,6 +3,7 @@
 use std::{convert::Infallible, io, mem, net::SocketAddr, sync::Arc, time::Duration};
 
 use tokio::{
+    io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream, UdpSocket},
     sync::mpsc,
     task::JoinSet,
@@ -97,8 +98,27 @@ impl Server {
     }
 }
 
+/// Carries one stream that is already open, such as a proxy's decrypted stream in the same
+/// process, as [`Server::run`] carries each accepted one. `from` names it in the logs.
+pub async fn serve_stream<S>(stream: S, from: SocketAddr, config: &ServerConfig)
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let (read, write) = tokio::io::split(stream);
+    serve_halves(read, write, from, config).await;
+}
+
 async fn serve(stream: TcpStream, from: SocketAddr, config: ServerConfig) {
     tune_tcp(&stream);
+    let (read, write) = stream.into_split();
+    serve_halves(read, write, from, &config).await;
+}
+
+async fn serve_halves<R, W>(read: R, write: W, from: SocketAddr, config: &ServerConfig)
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin,
+{
     let socket = match connect_udp(config.udp_target) {
         Ok(socket) => Arc::new(socket),
         Err(error) => {
@@ -107,12 +127,15 @@ async fn serve(stream: TcpStream, from: SocketAddr, config: ServerConfig) {
         }
     };
     info!(%from, "stream opened");
-    let end = carry(stream, socket, config.udp_idle_timeout).await;
+    let end = carry(read, write, socket, config.udp_idle_timeout).await;
     info!(%from, reason = %end, "stream closed");
 }
 
-async fn carry(stream: TcpStream, socket: Arc<UdpSocket>, idle_timeout: Duration) -> StreamEnd {
-    let (read, write) = stream.into_split();
+async fn carry<R, W>(read: R, write: W, socket: Arc<UdpSocket>, idle_timeout: Duration) -> StreamEnd
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin,
+{
     let pool = Arc::new(BufferPool::default());
     let (queue, mut queued) = mpsc::channel(QUEUE_LEN);
     let mut reader = Scoped::spawn(read_wireguard(

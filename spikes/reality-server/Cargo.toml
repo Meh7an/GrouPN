@@ -1,0 +1,18 @@
+[package]
+name = "reality-server"
+version = "0.1.0"
+edition = "2024"
+description = "Spike (v0.2 M0.2): a REALITY + VLESS + Vision server on the vendored rustls fork"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+aws-lc-rs = "1.19.0"
+rustls = { version = "0.23.46", path = "../../vendor/rustls", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum"] }
+tokio = { version = "1.54.1", features = ["net", "io-util", "rt-multi-thread", "macros", "time", "sync"] }
+wgframe = { version = "0.1.2", path = "../../wgframe" }
+
+[dev-dependencies]
+overlay-core = { path = "../../core" }
+shared = { path = "../../shared" }
+transport = { path = "../../transport" }

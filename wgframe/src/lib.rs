@@ -23,5 +23,5 @@ mod upstream;
 pub use client::{Client, ClientConfig, StreamStatus};
 pub use error::Error;
 pub use frame::MAX_DATAGRAM;
-pub use server::{Server, ServerConfig};
+pub use server::{Server, ServerConfig, serve_stream};
 pub use upstream::Upstream;
