@@ -14,7 +14,7 @@ use rustls::RootCertStore;
 use shared::{Exit, ExitFailure, Host, method::FRAME_PORT};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf, ReadHalf, WriteHalf},
-    net::TcpStream,
+    net::{TcpSocket, TcpStream},
     sync::mpsc,
     time::timeout,
 };
@@ -34,6 +34,10 @@ use crate::{
 
 /// How long one dial may take, from TCP to a finished handshake.
 pub const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Prepares each TCP socket to the exit before it connects, given the address it will dial: an
+/// agent keeps the socket on one network adapter.
+pub type Bind = Arc<dyn Fn(&TcpSocket, SocketAddr) -> io::Result<()> + Send + Sync>;
 
 /// What an exit did by itself, for the agent's health.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +59,7 @@ struct Inner {
     active: Mutex<Option<Active>>,
     events: Option<mpsc::Sender<Event>>,
     cdn_roots: Arc<RootCertStore>,
+    bind: Mutex<Option<Bind>>,
 }
 
 #[derive(Clone)]
@@ -88,8 +93,19 @@ impl Client {
                 active: Mutex::new(None),
                 events,
                 cdn_roots: Arc::new(roots),
+                bind: Mutex::new(None),
             }),
         }
+    }
+
+    /// Runs `bind` on every later dial's socket before it connects; `None` leaves the route to
+    /// the OS. Connections already open keep their adapter.
+    pub fn set_bind(&self, bind: Option<Bind>) {
+        *self
+            .inner
+            .bind
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = bind;
     }
 
     /// Connects `exit`, replacing any other, once its handshake has gone through.
@@ -220,13 +236,15 @@ impl Client {
 
     /// Runs the exit's handshakes without a request.
     async fn open(&self, exit: Exit, config: &TransportConfig) -> Result<Carrier, Error> {
+        let bind = self.bind();
         match exit {
             Exit::Reality => Ok(Carrier::Reality(Box::new(
-                open_reality(&config.reality).await?,
+                open_reality(&config.reality, bind.as_ref()).await?,
             ))),
             Exit::Cdn => match &config.cdn {
                 Some(cdn) => {
-                    let opened = open_cdn(cdn, Arc::clone(&self.inner.cdn_roots)).await?;
+                    let roots = Arc::clone(&self.inner.cdn_roots);
+                    let opened = open_cdn(cdn, roots, bind.as_ref()).await?;
                     Ok(Carrier::Cdn(Box::new(opened)))
                 }
                 None => Err(Error::NotConnected),
@@ -243,6 +261,14 @@ impl Client {
 
     fn active(&self) -> Option<Active> {
         self.active_lock().clone()
+    }
+
+    fn bind(&self) -> Option<Bind> {
+        self.inner
+            .bind
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -262,9 +288,12 @@ fn request(active: &Active, command: Command, target: &Target) -> Result<Vec<u8>
 }
 
 /// TCP to the server, then the REALITY handshake.
-async fn open_reality(exit: &RealityExit) -> Result<VisionStream<TcpStream>, Error> {
+async fn open_reality(
+    exit: &RealityExit,
+    bind: Option<&Bind>,
+) -> Result<VisionStream<TcpStream>, Error> {
     let address = SocketAddr::from((exit.server, exit.server_port));
-    let tcp = connect(address).await?;
+    let tcp = connect(address, bind).await?;
     let settings = RealitySettings {
         server_key: *exit.public_key.as_bytes(),
         short_id: *exit.short_id.expose_bytes(),
@@ -280,10 +309,11 @@ async fn open_reality(exit: &RealityExit) -> Result<VisionStream<TcpStream>, Err
 async fn open_cdn(
     exit: &CdnExit,
     roots: Arc<RootCertStore>,
+    bind: Option<&Bind>,
 ) -> Result<WebSocket<TlsStream<TcpStream>>, Error> {
     let tcp = match &exit.server {
-        Host::Ip(address) => connect(SocketAddr::from((*address, exit.server_port))).await?,
-        Host::Domain(domain) => connect_domain(domain.as_str(), exit.server_port).await?,
+        Host::Ip(address) => connect(SocketAddr::from((*address, exit.server_port)), bind).await?,
+        Host::Domain(domain) => connect_domain(domain.as_str(), exit.server_port, bind).await?,
     };
     let name = exit.server_name.as_str();
     let connection = tls::cdn_connection(name, roots).map_err(Error::Tls)?;
@@ -291,19 +321,28 @@ async fn open_cdn(
     ws::connect(tls, exit.host.as_str(), exit.path.as_str()).await
 }
 
-async fn connect(address: SocketAddr) -> Result<TcpStream, Error> {
-    let tcp = TcpStream::connect(address).await.map_err(Error::Connect)?;
+async fn connect(address: SocketAddr, bind: Option<&Bind>) -> Result<TcpStream, Error> {
+    let socket = if address.is_ipv4() {
+        TcpSocket::new_v4()
+    } else {
+        TcpSocket::new_v6()
+    }
+    .map_err(Error::Connect)?;
+    if let Some(bind) = bind {
+        bind(&socket, address).map_err(Error::Connect)?;
+    }
+    let tcp = socket.connect(address).await.map_err(Error::Connect)?;
     tcp.set_nodelay(true).map_err(Error::Connect)?;
     Ok(tcp)
 }
 
-async fn connect_domain(domain: &str, port: u16) -> Result<TcpStream, Error> {
+async fn connect_domain(domain: &str, port: u16, bind: Option<&Bind>) -> Result<TcpStream, Error> {
     let addresses = tokio::net::lookup_host((domain, port))
         .await
         .map_err(Error::Connect)?;
     let mut last = None;
     for address in addresses {
-        match connect(address).await {
+        match connect(address, bind).await {
             Ok(tcp) => return Ok(tcp),
             Err(error) => last = Some(error),
         }
@@ -529,7 +568,7 @@ mod tests {
             let (port, mut kept) = fake_exit(answer).await;
             let exit = exit_at(port);
             for _ in 0..DIALS {
-                let dialed = timeout(GIVE_UP, open_reality(&exit)).await;
+                let dialed = timeout(GIVE_UP, open_reality(&exit, None)).await;
                 assert!(
                     !matches!(dialed, Ok(Ok(_))),
                     "{answer:?} let a dial through"
@@ -555,5 +594,43 @@ mod tests {
                 3 * DIALS
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_bind_runs_on_the_dialled_socket_before_it_connects() {
+        let (port, mut kept) = fake_exit(Answer::Garbage).await;
+        let exit = exit_at(port);
+        let seen = Arc::new(Mutex::new(None));
+        let record = Arc::clone(&seen);
+        let bind: Bind = Arc::new(move |socket, address| {
+            socket.bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
+            *record.lock().unwrap() = Some((address, socket.local_addr()?));
+            Ok(())
+        });
+
+        let dialed = timeout(GIVE_UP, open_reality(&exit, Some(&bind))).await;
+
+        assert!(!matches!(dialed, Ok(Ok(_))), "the garbage answer passed");
+        let (address, local) = seen.lock().unwrap().expect("bind ran");
+        assert_eq!(address, SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
+        let server_side = kept.recv().await.expect("the exit saw the dial");
+        assert_eq!(server_side.peer_addr().unwrap(), local);
+    }
+
+    #[tokio::test]
+    async fn test_a_failing_bind_fails_the_dial_before_connecting() {
+        let (port, mut kept) = fake_exit(Answer::Garbage).await;
+        let exit = exit_at(port);
+        let bind: Bind = Arc::new(|_, _| Err(io::ErrorKind::AddrNotAvailable.into()));
+
+        let dialed = open_reality(&exit, Some(&bind)).await;
+
+        let kind = match &dialed {
+            Err(Error::Connect(error)) => Some(error.kind()),
+            _ => None,
+        };
+        assert_eq!(kind, Some(io::ErrorKind::AddrNotAvailable));
+        kept.close();
+        assert!(kept.recv().await.is_none(), "the exit saw a connection");
     }
 }

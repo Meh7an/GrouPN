@@ -13,6 +13,7 @@ members = [
     "router",
     "server",
     "shared",
+    "spikes/adapters",
     "spikes/ipc",
     "spikes/per-app",
     "spikes/reality-server",
