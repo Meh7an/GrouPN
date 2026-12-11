@@ -1,0 +1,28 @@
+[package]
+name = "mobile-core"
+version = "0.1.0"
+edition = "2024"
+description = "Research prototype: the Rust core inside Android's VpnService through UniFFI"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+uniffi = { version = "0.33.0", features = ["cli"] }
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+anyhow = "1.0.105"
+gotatun = { version = "0.11.0", features = ["device"] }
+libc = "0.2.191"
+overlay-core = { version = "0.1.0", path = "../../core" }
+router = { version = "0.1.0", path = "../../router" }
+shared = { version = "0.1.0", path = "../../shared" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util"] }
+transport = { version = "0.1.0", path = "../../transport" }
+wgframe = { version = "0.1.2", path = "../../wgframe" }

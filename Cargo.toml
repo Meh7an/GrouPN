@@ -15,6 +15,7 @@ members = [
     "shared",
     "spikes/adapters",
     "spikes/ipc",
+    "spikes/mobile-core",
     "spikes/per-app",
     "spikes/reality-server",
     "spikes/routing",
@@ -50,7 +51,4 @@ strip = true
 # RSA-2048 key generation for the CDN certificate (overlay-core) is slow unoptimized, so its
 # big-integer math is built optimized in debug builds and tests too.
 [profile.dev.package.rsa]
-opt-level = 3
-
-[profile.dev.package.crypto-bigint]
 opt-level = 3
