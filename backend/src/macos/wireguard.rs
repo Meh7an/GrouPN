@@ -5,6 +5,11 @@
 //! wireguard-go stopping on its own is reported as [`Event::TunLost`], whose recovery calls `up`
 //! again: a restarted wireguard-go would come back with no key. A crashed agent leaves
 //! wireguard-go running with the key; [`WireGuard::sweep`] stops it by the pid file.
+//!
+//! An agent restarted for an upgrade leaves wireguard-go running instead
+//! ([`WireGuard::hand_over`]; launchd lets it outlive the agent with `AbandonProcessGroup`), so the
+//! utun keeps its address, routes and peer session, and the next run takes it over
+//! ([`WireGuard::adopt`]).
 
 use std::{
     fs, io,
@@ -36,6 +41,10 @@ use crate::{bsd_routes::Route, uapi};
 /// Where wireguard-go puts its UAPI socket, `<utun>.sock`.
 const UAPI_DIR: &str = "/var/run/wireguard";
 const PID_FILE: &str = "wireguard-go.pid";
+/// What a hand-over leaves for the next run: wireguard-go's pid and its utun.
+const HANDOVER_FILE: &str = "wireguard-go.handover";
+/// How often a wireguard-go taken over, which is no child of this run, is checked.
+const ADOPTED_POLL: Duration = Duration::from_secs(1);
 /// The descriptor number the utun has in wireguard-go.
 const TUN_FD: i32 = 3;
 /// How long wireguard-go may take to open its socket, and to answer on it.
@@ -101,9 +110,20 @@ pub struct WireGuard {
 /// A wireguard-go that is up.
 struct Running {
     name: String,
-    device: SyncDevice,
-    stop: oneshot::Sender<()>,
+    /// This run's copy of the utun; `None` for a wireguard-go taken over from an earlier run.
+    device: Option<SyncDevice>,
+    pid: Option<u32>,
+    stop: oneshot::Sender<Stop>,
     watch: JoinHandle<()>,
+}
+
+/// How the watch of a wireguard-go ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// Stops wireguard-go.
+    Terminate,
+    /// Leaves it running for the next run of the agent.
+    Leave,
 }
 
 impl std::fmt::Debug for Running {
@@ -146,14 +166,16 @@ impl WireGuard {
             .map_err(Error::system("opening the utun"))?;
         let name = device.name().map_err(Error::system("naming the utun"))?;
         let child = self.spawn(&device)?;
-        if let Some(pid) = child.id() {
+        let pid = child.id();
+        if let Some(pid) = pid {
             self.save_pid(pid);
         }
         let (stop, stopped) = oneshot::channel();
         let watch = tokio::spawn(watch(child, stopped, self.events.clone()));
         let started = Running {
             name,
-            device,
+            device: Some(device),
+            pid,
             stop,
             watch,
         };
@@ -179,6 +201,76 @@ impl WireGuard {
             self.stop(running).await;
         }
         Ok(())
+    }
+
+    /// Leaves wireguard-go running with its utun for the next run of the agent, which takes it
+    /// over with [`adopt`](Self::adopt). Returns whether one was left; nothing up is no error.
+    ///
+    /// # Errors
+    /// Returns why the hand-over file could not be written; wireguard-go is stopped then.
+    pub async fn hand_over(&self) -> Result<bool, Error> {
+        let Some(running) = self.running.lock().await.take() else {
+            return Ok(false);
+        };
+        let Some(pid) = running.pid else {
+            self.stop(running).await;
+            return Ok(false);
+        };
+        let written = fs::write(self.handover_path(), format!("{pid} {}\n", running.name));
+        if let Err(error) = written {
+            self.stop(running).await;
+            return Err(Error::system("writing the hand-over file")(error));
+        }
+        let _ = running.stop.send(Stop::Leave);
+        if let Err(error) = running.watch.await {
+            tracing::warn!(%error, "watching wireguard-go failed");
+        }
+        tracing::info!(utun = %running.name, pid, "left WireGuard up for the next run");
+        Ok(true)
+    }
+
+    /// Takes over the wireguard-go an earlier run handed over, when it still runs this program
+    /// with `profile`'s key and peer. Returns whether it was taken over; `up` starts one
+    /// otherwise. The hand-over file is used once.
+    ///
+    /// # Errors
+    /// Returns why the hand-over file could not be read.
+    pub async fn adopt(&self, profile: &ClientProfile) -> Result<bool, Error> {
+        let mut running = self.running.lock().await;
+        let path = self.handover_path();
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(Error::system("reading the hand-over file")(error)),
+        };
+        remove_file(&path);
+        let Some((pid, name)) = handed_over(&text) else {
+            return Ok(false);
+        };
+        let ours = sys::executable(pid).is_some_and(|program| program == self.settings.program);
+        let set = ours
+            && ask(&name, uapi::GET_REQUEST)
+                .await
+                .is_ok_and(|reply| uapi::set_for(profile, &reply));
+        if !set {
+            tracing::info!(utun = %name, pid, "the wireguard-go handed over is gone or changed");
+            // It would hold the overlay address that `up` needs.
+            if ours {
+                stop_pid(pid).await;
+            }
+            return Ok(false);
+        }
+        let (stop, stopped) = oneshot::channel();
+        let watch = tokio::spawn(watch_adopted(pid, stopped, self.events.clone()));
+        tracing::info!(utun = %name, pid, "took over the WireGuard the last run handed over");
+        *running = Some(Running {
+            name,
+            device: None,
+            pid: Some(pid),
+            stop,
+            watch,
+        });
+        Ok(true)
     }
 
     /// Stops the wireguard-go a crashed run left, by its pid file, if that process is still a
@@ -213,7 +305,7 @@ impl WireGuard {
         let Some(running) = running.as_ref() else {
             return Ok(Stats::default());
         };
-        let mtu = running.device.mtu().ok();
+        let mtu = running.device.as_ref().and_then(|device| device.mtu().ok());
         let reply = ask(&running.name, uapi::GET_REQUEST)
             .await
             .map_err(Error::system("asking wireguard-go"))?;
@@ -239,7 +331,9 @@ impl WireGuard {
             .stdin(Stdio::null())
             .stdout(log)
             .stderr(errors)
-            .kill_on_drop(true);
+            // A hand-over leaves it running; a run that ends without `down` leaves it to the
+            // next start's sweep, by the pid file.
+            .kill_on_drop(false);
         // SAFETY: the closure calls only dup2 and fcntl, which are async-signal-safe, and
         // touches no memory of the parent.
         unsafe {
@@ -256,7 +350,7 @@ impl WireGuard {
     }
 
     async fn stop(&self, running: Running) {
-        let _ = running.stop.send(());
+        let _ = running.stop.send(Stop::Terminate);
         if let Err(error) = running.watch.await {
             tracing::warn!(%error, "watching wireguard-go failed");
         }
@@ -267,6 +361,10 @@ impl WireGuard {
 
     fn pid_path(&self) -> PathBuf {
         self.settings.state_dir.join(PID_FILE)
+    }
+
+    fn handover_path(&self) -> PathBuf {
+        self.settings.state_dir.join(HANDOVER_FILE)
     }
 
     fn save_pid(&self, pid: u32) {
@@ -325,10 +423,11 @@ async fn set_up(running: &Running, profile: &ClientProfile) -> Result<(), Error>
             )));
         }
     }
-    running
-        .device
-        .set_mtu(profile.node_mtu)
-        .map_err(Error::system("setting the MTU"))?;
+    if let Some(device) = &running.device {
+        device
+            .set_mtu(profile.node_mtu)
+            .map_err(Error::system("setting the MTU"))?;
+    }
     for route in routes(profile, &running.name) {
         let args = route.args();
         let mut command = vec!["-n", "add"];
@@ -397,8 +496,9 @@ async fn ask(utun: &str, request: &str) -> io::Result<String> {
     .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
 }
 
-/// Runs until wireguard-go stops, reporting it as a lost TUN, or until asked to stop it.
-async fn watch(mut child: Child, stop: oneshot::Receiver<()>, events: mpsc::Sender<Event>) {
+/// Runs until wireguard-go stops, reporting it as a lost TUN, or until asked to stop it or leave
+/// it running.
+async fn watch(mut child: Child, stop: oneshot::Receiver<Stop>, events: mpsc::Sender<Event>) {
     tokio::select! {
         status = child.wait() => {
             match status {
@@ -407,7 +507,10 @@ async fn watch(mut child: Child, stop: oneshot::Receiver<()>, events: mpsc::Send
             }
             let _ = events.try_send(Event::TunLost);
         }
-        _ = stop => {
+        asked = stop => {
+            if asked == Ok(Stop::Leave) {
+                return;
+            }
             if let Some(pid) = child.id() {
                 let _ = sys::signal(pid, libc::SIGTERM);
             }
@@ -417,6 +520,35 @@ async fn watch(mut child: Child, stop: oneshot::Receiver<()>, events: mpsc::Send
             }
         }
     }
+}
+
+/// As [`watch`], for a wireguard-go taken over from an earlier run, which is no child of this
+/// one: it is checked by its pid.
+async fn watch_adopted(pid: u32, mut stop: oneshot::Receiver<Stop>, events: mpsc::Sender<Event>) {
+    loop {
+        tokio::select! {
+            asked = &mut stop => {
+                if asked != Ok(Stop::Leave) {
+                    stop_pid(pid).await;
+                }
+                return;
+            }
+            () = sleep(ADOPTED_POLL) => {
+                if sys::executable(pid).is_none() {
+                    tracing::warn!(pid, "wireguard-go stopped");
+                    let _ = events.try_send(Event::TunLost);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// The pid and utun a hand-over file names.
+fn handed_over(text: &str) -> Option<(u32, String)> {
+    let (pid, name) = text.trim().split_once(' ')?;
+    let valid = name.strip_prefix("utun")?.parse::<u32>().is_ok();
+    Some((pid.parse().ok()?, valid.then(|| name.to_owned())?))
 }
 
 /// Stops a process this run did not start: SIGTERM, then SIGKILL after [`STOP_TIMEOUT`].
@@ -516,6 +648,45 @@ mod tests {
             socket_path("utun7"),
             PathBuf::from("/var/run/wireguard/utun7.sock")
         );
+    }
+
+    #[test]
+    fn test_handed_over_reads_a_pid_and_a_utun() {
+        assert_eq!(handed_over("812 utun6\n"), Some((812, "utun6".to_owned())));
+        assert_eq!(handed_over("812 en0\n"), None);
+        assert_eq!(handed_over("812 utun\n"), None);
+        assert_eq!(handed_over("x utun6\n"), None);
+        assert_eq!(handed_over(""), None);
+    }
+
+    #[tokio::test]
+    async fn test_adopt_without_a_hand_over_takes_nothing_and_hand_over_without_up_is_no_error() {
+        let dir = std::env::temp_dir().join(format!("groupn-wg-adopt-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (events, _received) = mpsc::channel(1);
+        let wireguard = WireGuard::new(
+            Settings {
+                program: PathBuf::from("/nonexistent/wireguard-go"),
+                state_dir: dir.clone(),
+                log_file: dir.join("wireguard-go.log"),
+            },
+            events,
+        );
+        assert!(!wireguard.adopt(&profile()).await.unwrap());
+        assert!(!wireguard.hand_over().await.unwrap());
+        assert!(!dir.join(HANDOVER_FILE).exists());
+
+        fs::write(
+            dir.join(HANDOVER_FILE),
+            format!("{} utun99\n", std::process::id()),
+        )
+        .unwrap();
+        assert!(
+            !wireguard.adopt(&profile()).await.unwrap(),
+            "not this program"
+        );
+        assert!(!dir.join(HANDOVER_FILE).exists(), "used once");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

@@ -8,7 +8,8 @@
 //! the transport.
 //!
 //! [`serve`] runs an agent behind the contract's `Agent` service ([`AgentService`], M3.1) on the
-//! local pipe or socket, with its state saved across restarts ([`store`]). The `groupn-agent`
+//! local pipe or socket, with its state saved across restarts ([`store`]) and its tunnel handed
+//! from one run to the next across an upgrade ([`resume`]). The `groupn-agent`
 //! binary runs it as a service on each OS. Admin calls go to the server companion through
 //! [`companion`]. [`diagnostics`] builds the redacted report the apps export.
 
@@ -27,6 +28,7 @@ mod macos;
 pub mod parts;
 mod process;
 mod restart;
+pub mod resume;
 mod routes;
 mod routing;
 mod rpc;
@@ -43,7 +45,8 @@ mod tests_sync;
 mod windows;
 
 pub use agent::{
-    Agent, AgentHandle, HANDSHAKE_STALE_SECS, HEALTH_EVERY, PROBE_EVERY, Parts, Settings, WHEN_DOWN,
+    Agent, AgentHandle, HANDSHAKE_STALE_SECS, HEALTH_EVERY, PROBE_EVERY, Parts, Resumed, Settings,
+    WHEN_DOWN,
 };
 pub use error::Error;
 pub use exit::{FrameUpstream, relay_events};

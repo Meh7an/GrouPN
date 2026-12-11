@@ -19,6 +19,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Netwo
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-util = "0.3.34"
 genetlink = "0.3.1"
+libc = "0.2.191"
 netlink-packet-generic = "0.5.0"
 netlink-packet-wireguard = "0.5.1"
 router = { version = "0.1.0", path = "../router" }

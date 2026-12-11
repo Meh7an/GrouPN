@@ -23,6 +23,7 @@ use crate::{
     Agent, AgentHandle, Parts, Settings,
     companion::{Companion, stub},
     fake::{FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel, sample_profile},
+    resume::Start,
     rpc::AgentService,
     store::Store,
 };
@@ -54,10 +55,15 @@ fn agent_handle(running: bool) -> AgentHandle {
 async fn service_on(handle: AgentHandle, companion: Companion) -> (AgentService, TempDir) {
     let state = tempfile::tempdir().unwrap();
     let (_stop, stopping) = watch::channel(false);
-    let service = AgentService::restore(handle, Store::in_dir(state.path()), stopping)
-        .await
-        .unwrap()
-        .with_companion(companion);
+    let service = AgentService::restore(
+        handle,
+        Store::in_dir(state.path()),
+        stopping,
+        Start::default(),
+    )
+    .await
+    .unwrap()
+    .with_companion(companion);
     (service, state)
 }
 

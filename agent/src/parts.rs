@@ -62,6 +62,24 @@ pub trait TunnelBackend: Send + Sync + 'static {
     /// Returns why the interface could not be removed.
     fn down(&self) -> impl Future<Output = Result<(), BackendError>> + Send;
 
+    /// Keeps the wg0 an earlier run handed over when it is set for `profile`, its peer session
+    /// and the TCP sessions on its address included. Returns whether it was kept; `up` follows
+    /// otherwise.
+    ///
+    /// # Errors
+    /// Returns why the OS could not be asked.
+    fn adopt(
+        &self,
+        profile: &ClientProfile,
+    ) -> impl Future<Output = Result<bool, BackendError>> + Send;
+
+    /// Leaves wg0 up for the next run of the agent, where the OS lets it outlive this one;
+    /// elsewhere takes it down as [`down`](Self::down) does. Returns whether it was left up.
+    ///
+    /// # Errors
+    /// Returns why it could not be left or taken down.
+    fn hand_over(&self) -> impl Future<Output = Result<bool, BackendError>> + Send;
+
     /// Reads wg0's state and counters.
     ///
     /// # Errors
@@ -100,6 +118,13 @@ pub trait Router: Send + Sync + 'static {
     /// # Errors
     /// Returns why the TUN, its routes or its DNS could not be set.
     fn apply(&self, plan: &RouterPlan) -> impl Future<Output = Result<(), BackendError>> + Send;
+
+    /// Ends the flows for a restart of the agent, leaving the TUN's routes and DNS for the next
+    /// run where the OS keeps the TUN.
+    ///
+    /// # Errors
+    /// Returns what could not be kept or removed.
+    fn hand_over(&self) -> impl Future<Output = Result<(), BackendError>> + Send;
 
     /// Whether the TUN is up; `None` while the plan needs none.
     fn tun_up(&self) -> Option<bool>;

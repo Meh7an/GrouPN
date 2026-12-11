@@ -66,6 +66,8 @@ pub struct Router<P: Platform, E: Exit> {
 #[derive(Default)]
 struct Life {
     swept: bool,
+    /// Whether the platform holds a TUN an earlier run handed over, not yet opened by this one.
+    kept: bool,
     running: Option<Running>,
     /// What the platform has set; `None` when that is nothing or unknown.
     network: Option<NetworkConfig>,
@@ -130,8 +132,8 @@ impl<P: Platform, E: Exit> Router<P, E> {
     }
 
     /// Switches to `plan`: new flows follow it at once, live ones only when a change of mode or
-    /// rules moves them. A plan with no TUN routes takes the TUN down. The first call also removes
-    /// what a crashed run left.
+    /// rules moves them. A plan with no TUN routes takes the TUN down. The first call also takes
+    /// over the TUN an earlier run handed over, or removes what a crashed run left.
     ///
     /// # Errors
     /// Returns why the TUN, its routes or its DNS could not be set; the TUN is closed then.
@@ -139,8 +141,9 @@ impl<P: Platform, E: Exit> Router<P, E> {
         let wanted = network(plan)?;
         let mut life = self.life.lock().await;
         if !life.swept {
-            if let Err(error) = self.core.platform.sweep().await {
-                warn!(%error, "sweeping what a crash left failed");
+            match self.core.platform.resume().await {
+                Ok(kept) => life.kept = kept,
+                Err(error) => warn!(%error, "sweeping what a crash left failed"),
             }
             life.swept = true;
         }
@@ -159,6 +162,7 @@ impl<P: Platform, E: Exit> Router<P, E> {
         }
         if life.running.is_none() {
             let device = self.core.platform.open(&TUN).await.map_err(Error::Open)?;
+            life.kept = false;
             life.running = Some(self.start(device).map_err(Error::Stack)?);
         }
         if life.network.as_ref() != Some(&wanted) {
@@ -249,13 +253,40 @@ impl<P: Platform, E: Exit> Router<P, E> {
         Ok(running)
     }
 
-    /// Takes the routes and DNS back, then ends the flows and closes the TUN.
+    /// Ends the flows and the stack for a restart of the agent. The TUN's routes and DNS stay for
+    /// the next run where the platform keeps the TUN across it, and go elsewhere.
+    ///
+    /// # Errors
+    /// Returns what the platform could not keep or remove.
+    pub async fn hand_over(&self) -> io::Result<()> {
+        let mut life = self.life.lock().await;
+        self.wanted.store(false, Ordering::Release);
+        let Some(running) = life.running.take() else {
+            return Ok(());
+        };
+        life.network = None;
+        let left = self.core.platform.hand_over().await;
+        self.end(running).await;
+        left
+    }
+
+    /// Takes the routes and DNS back, then ends the flows and closes the TUN. A TUN kept from an
+    /// earlier run but never opened by this one has its routes and DNS taken back too.
     async fn close(&self, life: &mut Life) -> io::Result<()> {
-        let Some(mut running) = life.running.take() else {
+        let Some(running) = life.running.take() else {
+            if std::mem::take(&mut life.kept) {
+                return self.core.platform.clear().await;
+            }
             return Ok(());
         };
         life.network = None;
         let cleared = self.core.platform.clear().await;
+        self.end(running).await;
+        cleared
+    }
+
+    /// Ends the flows, then stops the stack's thread, which closes the TUN.
+    async fn end(&self, mut running: Running) {
         self.core.close();
         self.core.doh.forget();
         running.stop();
@@ -263,7 +294,6 @@ impl<P: Platform, E: Exit> Router<P, E> {
             // A panic in the stack has been reported by its guard.
             let _ = spawn_blocking(move || thread.join()).await;
         }
-        cleared
     }
 
     async fn close_logged(&self, life: &mut Life) {

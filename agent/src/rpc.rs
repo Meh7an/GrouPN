@@ -28,9 +28,10 @@ use tonic::{Request, Response, Status};
 use tracing::{error, info, warn};
 
 use crate::{
-    AgentHandle, Error, Scoped,
+    AgentHandle, Error, Resumed, Scoped,
     companion::{Companion, CompanionError},
     diagnostics::{self, DiagnosticsSources},
+    resume::Start,
     store::{Saved, Store},
     sync,
 };
@@ -142,9 +143,10 @@ struct Inner {
 }
 
 impl AgentService {
-    /// Serves `handle`, first giving the agent what `store` saved: the profile and the rules
-    /// at once, then a connect in the background when the user left it connected (an exit
-    /// that does not answer at boot leaves it down and probing, as any connect). Status
+    /// Serves `handle`, first giving the agent what `store` saved and what the run before left
+    /// (`start`): the profile and the rules at once, then a connect in the background when the
+    /// user left it connected (an exit that does not answer at boot leaves it down and probing,
+    /// as any connect). Once that is done the run is marked ready in `start`'s folder. Status
     /// streams end once `stopping` turns true.
     ///
     /// # Errors
@@ -153,31 +155,32 @@ impl AgentService {
         handle: AgentHandle,
         store: Store,
         stopping: watch::Receiver<bool>,
+        start: Start,
     ) -> io::Result<Self> {
         let saved = store.load()?;
-        if let Some(profile) = &saved.profile {
-            let selection = saved.selection.unwrap_or(Selection {
+        let connect = saved.connected && saved.profile.is_some();
+        let resumed = Resumed {
+            profile: saved.profile.clone(),
+            selection: saved.selection.unwrap_or(Selection {
                 profile: Profile::Lan,
                 exit: Exit::Reality,
-            });
-            if let Err(error) = handle.import(profile.clone(), selection).await {
-                warn!(%error, "the saved profile was refused");
+            }),
+            rules: saved.rules.clone(),
+            connect,
+            left: start.left,
+        };
+        if let Err(error) = handle.resume(resumed).await {
+            warn!(%error, "the saved state was refused");
+        }
+        let connecting = handle.clone();
+        tokio::spawn(async move {
+            if connect && let Err(error) = connecting.connect(None).await {
+                warn!(%error, "connecting again failed");
             }
-        }
-        if !saved.rules.is_empty()
-            && let Err(error) = handle.set_rules(saved.rules.clone()).await
-        {
-            warn!(%error, "the saved rules were refused");
-        }
-        if saved.connected && saved.profile.is_some() {
-            let handle = handle.clone();
-            tokio::spawn(async move {
-                info!("connecting again, as the agent was left connected");
-                if let Err(error) = handle.connect(None).await {
-                    warn!(%error, "connecting again failed");
-                }
-            });
-        }
+            if let Some(run_dir) = start.run_dir {
+                run_dir.mark_ready();
+            }
+        });
         Ok(Self {
             inner: Arc::new(Inner {
                 handle,

@@ -7,7 +7,9 @@ use agent::{
     Agent, Parts, Settings as AgentSettings, VpnExit,
     diagnostics::{DiagnosticsSources, LogRing},
     parts::SystemClock,
-    relay_events, relay_network_changes, relay_router_events, serve,
+    relay_events, relay_network_changes, relay_router_events,
+    resume::Start,
+    serve,
     store::Store,
 };
 use anyhow::{Context, Result};
@@ -106,6 +108,8 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
                 log_ring,
                 child_logs: Vec::new(),
             },
+            // M1.2 brings the hand-over to Windows.
+            start: Start::default(),
         },
         incoming,
         shutdown,
@@ -113,7 +117,8 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
     .await
 }
 
-/// Runs the agent until `shutdown` completes, then takes the tunnel down.
+/// Runs the agent until `shutdown` completes, then takes the tunnel down, or hands it over to
+/// the next run when asked.
 ///
 /// # Errors
 /// When the group, a folder, the endpoint or a part cannot be set up, or the server fails.
@@ -124,17 +129,23 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
     let incoming = unix::listen().await?;
     let state = PathBuf::from(STATE_DIR);
     unix::private_folder(&state)?;
+    let run = PathBuf::from("/run/groupn");
+    let run_dir = agent::resume::RunDir::new(&run);
+    let left = run_dir.take_left();
     let platform = TunPlatform::new(Settings {
-        state_file: PathBuf::from("/run/groupn/routes"),
+        state_file: run.join("routes"),
     })
     .await
     .context("cannot set up the router's TUN")?;
     let tunnel = WireGuard::new();
-    // The WireGuard link outlives a crash, so a link left up is swept before anything starts.
-    tunnel
-        .sweep()
-        .await
-        .context("cannot remove a WireGuard link left by an earlier run")?;
+    // The WireGuard link outlives a crash, so a link left up is swept before anything starts;
+    // one handed over is taken over instead.
+    if !left.tunnel {
+        tunnel
+            .sweep()
+            .await
+            .context("cannot remove a WireGuard link left by an earlier run")?;
+    }
     start(
         platform,
         tunnel,
@@ -144,6 +155,10 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
             diagnostics: DiagnosticsSources {
                 log_ring,
                 child_logs: Vec::new(),
+            },
+            start: Start {
+                left,
+                run_dir: Some(run_dir),
             },
         },
         incoming,
@@ -166,6 +181,8 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
     let state = folder.join("state");
     unix::private_folder(&state)?;
     let run = PathBuf::from("/var/run/groupn");
+    let run_dir = agent::resume::RunDir::new(&run);
+    let left = run_dir.take_left();
     let platform = TunPlatform::new(Settings {
         state_file: run.join("routes"),
     })
@@ -181,11 +198,14 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
         },
         router_events.clone(),
     );
-    // A crash leaves wireguard-go running with the key, so it is swept before anything starts.
-    tunnel
-        .sweep()
-        .await
-        .context("cannot stop a wireguard-go left by an earlier run")?;
+    // A crash leaves wireguard-go running with the key, so it is swept before anything starts;
+    // one handed over is taken over instead.
+    if !left.tunnel {
+        tunnel
+            .sweep()
+            .await
+            .context("cannot stop a wireguard-go left by an earlier run")?;
+    }
     start_with_events(
         platform,
         tunnel,
@@ -196,6 +216,10 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
             diagnostics: DiagnosticsSources {
                 log_ring,
                 child_logs: vec![("wireguard-go".to_owned(), wireguard_log)],
+            },
+            start: Start {
+                left,
+                run_dir: Some(run_dir),
             },
         },
         incoming,
@@ -229,10 +253,12 @@ where
     start_with_events(platform, tunnel, probe, events, keep, incoming, shutdown).await
 }
 
-/// Where the agent keeps its state, and the logs its diagnostics export reads.
+/// Where the agent keeps its state, the logs its diagnostics export reads, and what the run
+/// before handed over.
 struct Keep {
     store: Store,
     diagnostics: DiagnosticsSources,
+    start: Start,
 }
 
 /// Builds the transport, the router and the agent over this OS's parts, then serves.
@@ -279,6 +305,7 @@ where
         handle,
         keep.store,
         keep.diagnostics,
+        keep.start,
         incoming,
         shutdown,
     )

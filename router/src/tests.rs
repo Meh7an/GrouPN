@@ -431,6 +431,61 @@ async fn test_plans_configure_the_platform_once_per_change() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_hand_over_leaves_routes_and_reports_no_loss() {
+    let full = plan(&sample(), Mode::Full, TunnelState::Up);
+    let mut rig = Rig::applied(&full).await;
+
+    rig.router.hand_over().await.unwrap();
+    rig.router.hand_over().await.unwrap();
+
+    assert_eq!(rig.router.tun_up(), None);
+    let asked = rig.platform.asked();
+    assert_eq!(asked.last(), Some(&Asked::HandOver));
+    assert!(!asked.contains(&Asked::Clear), "{asked:?}");
+    assert_eq!(
+        asked
+            .iter()
+            .filter(|asked| **asked == Asked::HandOver)
+            .count(),
+        1
+    );
+    assert!(rig.events.try_recv().is_err(), "a hand-over is not a loss");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_kept_tun_is_opened_instead_of_swept() {
+    let rig = Rig::new().await;
+    rig.platform.kept.store(true, Ordering::Relaxed);
+
+    rig.router
+        .apply(&plan(&sample(), Mode::Full, TunnelState::Up))
+        .await
+        .unwrap();
+
+    let asked = rig.platform.asked();
+    assert!(
+        matches!(
+            asked.as_slice(),
+            [Asked::Kept, Asked::Open, Asked::Configure(_)]
+        ),
+        "{asked:?}"
+    );
+    assert_eq!(rig.router.tun_up(), Some(true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_kept_tun_a_plan_does_not_need_is_cleared() {
+    let rig = Rig::new().await;
+    rig.platform.kept.store(true, Ordering::Relaxed);
+    let empty = plan(&RuleLists::new(), Mode::Off, TunnelState::Up);
+
+    rig.router.apply(&empty).await.unwrap();
+    rig.router.apply(&empty).await.unwrap();
+
+    assert_eq!(rig.platform.asked(), [Asked::Kept, Asked::Clear]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_fake_addresses_survive_the_tun() {
     let off = plan(&sample(), Mode::Off, TunnelState::Up);
     let rig = Rig::applied(&off).await;

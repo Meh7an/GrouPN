@@ -128,6 +128,25 @@ pub trait Platform: Send + Sync + 'static {
     /// Returns what could not be removed.
     fn sweep(&self) -> impl Future<Output = io::Result<()>> + Send;
 
+    /// Takes over what an earlier run of the agent handed over, or removes what it left as
+    /// [`sweep`](Self::sweep) does. Returns whether a TUN was kept for this run: its routes and
+    /// DNS are then known to this platform, and the next [`open`](Self::open) returns that TUN.
+    ///
+    /// # Errors
+    /// Returns what could not be removed.
+    fn resume(&self) -> impl Future<Output = io::Result<bool>> + Send {
+        async { self.sweep().await.map(|()| false) }
+    }
+
+    /// Leaves the TUN's routes and DNS for the next run where the OS keeps the TUN across a
+    /// restart; a platform that cannot keep it removes them, as [`clear`](Self::clear) does.
+    ///
+    /// # Errors
+    /// Returns what could not be kept or removed.
+    fn hand_over(&self) -> impl Future<Output = io::Result<()>> + Send {
+        self.clear()
+    }
+
     /// Keeps `socket` of family `domain` on the physical interface, whatever the routes say.
     ///
     /// # Errors

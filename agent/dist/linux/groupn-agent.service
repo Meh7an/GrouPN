@@ -14,6 +14,11 @@ StateDirectory=groupn
 StateDirectoryMode=0700
 # Taking the tunnel down can wait behind a 5 s exit probe; the agent allows itself 30 s.
 TimeoutStopSec=45
+# systemd holds the router's TUN across `systemctl restart`, so an upgrade keeps its routes and
+# DNS; a stop empties the store. FileDescriptorStorePreserve stays unset: M0.1 saw `no` drop the
+# TUN even on a restart.
+FileDescriptorStoreMax=1
+NotifyAccess=main
 
 [Install]
 WantedBy=multi-user.target

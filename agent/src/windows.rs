@@ -22,6 +22,16 @@ impl TunnelBackend for WireGuard {
             .map_err(|error| BackendError::new(described(&error)))
     }
 
+    /// WireGuardNT's adapter goes with the process that made it (M0.1); M1.2's keeper changes
+    /// that.
+    async fn adopt(&self, _profile: &ClientProfile) -> Result<bool, BackendError> {
+        Ok(false)
+    }
+
+    async fn hand_over(&self) -> Result<bool, BackendError> {
+        TunnelBackend::down(self).await.map(|()| false)
+    }
+
     async fn stats(&self) -> Result<WireGuardStats, BackendError> {
         let stats = WireGuard::stats(self)
             .await

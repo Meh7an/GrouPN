@@ -5,7 +5,7 @@ use std::{
     net::Ipv4Addr,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicI64, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering},
     },
 };
 
@@ -147,6 +147,7 @@ pub struct FakeRouter {
     address: Mutex<Option<Ipv4Addr>>,
     lookups: AtomicU32,
     path: Mutex<PhysicalPath>,
+    hand_overs: AtomicU32,
 }
 
 /// A physical path over `link` through gateway `gateway`.
@@ -174,6 +175,10 @@ impl FakeRouter {
         self.lookups.load(Ordering::Relaxed)
     }
 
+    pub fn hand_overs(&self) -> u32 {
+        self.hand_overs.load(Ordering::Relaxed)
+    }
+
     pub fn plans(&self) -> Vec<RouterPlan> {
         lock(&self.plans).clone()
     }
@@ -189,6 +194,11 @@ impl FakeRouter {
 impl Router for Arc<FakeRouter> {
     async fn apply(&self, plan: &RouterPlan) -> Result<(), BackendError> {
         lock(&self.plans).push(plan.clone());
+        Ok(())
+    }
+
+    async fn hand_over(&self) -> Result<(), BackendError> {
+        self.hand_overs.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
@@ -214,11 +224,23 @@ impl Router for Arc<FakeRouter> {
 pub struct FakeTunnel {
     ups: AtomicU32,
     downs: AtomicU32,
+    adopts: AtomicU32,
+    hand_overs: AtomicU32,
+    /// Whether an earlier run left a wg0 that `adopt` keeps.
+    pub left_up: AtomicBool,
     stats: Mutex<WireGuardStats>,
     profile: Mutex<Option<ClientProfile>>,
 }
 
 impl FakeTunnel {
+    pub fn adopts(&self) -> u32 {
+        self.adopts.load(Ordering::Relaxed)
+    }
+
+    pub fn hand_overs(&self) -> u32 {
+        self.hand_overs.load(Ordering::Relaxed)
+    }
+
     pub fn ups(&self) -> u32 {
         self.ups.load(Ordering::Relaxed)
     }
@@ -250,6 +272,21 @@ impl TunnelBackend for Arc<FakeTunnel> {
         lock(&self.stats).up = false;
         *lock(&self.profile) = None;
         Ok(())
+    }
+
+    async fn adopt(&self, profile: &ClientProfile) -> Result<bool, BackendError> {
+        self.adopts.fetch_add(1, Ordering::Relaxed);
+        if !self.left_up.swap(false, Ordering::Relaxed) {
+            return Ok(false);
+        }
+        lock(&self.stats).up = true;
+        *lock(&self.profile) = Some(profile.clone());
+        Ok(true)
+    }
+
+    async fn hand_over(&self) -> Result<bool, BackendError> {
+        self.hand_overs.fetch_add(1, Ordering::Relaxed);
+        Ok(true)
     }
 
     async fn stats(&self) -> Result<WireGuardStats, BackendError> {

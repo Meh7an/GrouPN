@@ -78,9 +78,14 @@ kbuildsycoca6 --noincremental
 ## Upgrade
 
 Install the newer packages the same way. The agent restarts on the new binary and keeps its
-saved profile, rules and keys. A running app keeps the old binary until it is quit (tray menu,
-Quit) and opened again. Reinstalling the same version works the same way, with
-`sudo apt reinstall` or `sudo dnf reinstall` and the same file names.
+saved profile, rules and keys. The old agent leaves the WireGuard link and the router's TUN up
+for the new one, so connections over the overlay ride through the restart. If the new agent is
+not ready within 10 seconds, the install puts the previous agent binary back, starts it, and
+fails: apt leaves `groupn` half-configured and dnf reports the transaction failed, with the new
+version's files installed and the previous agent running; install a fixed package over it. A
+running app keeps the old binary until it is quit (tray menu, Quit) and opened again.
+Reinstalling the same version works the same way, with `sudo apt reinstall` or
+`sudo dnf reinstall` and the same file names.
 
 ## Uninstall
 

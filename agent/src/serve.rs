@@ -14,6 +14,7 @@ use crate::{
     Agent, AgentHandle,
     diagnostics::DiagnosticsSources,
     parts::{Clock, Router, SystemProbe, Transport, TunnelBackend},
+    resume::{RunDir, Start},
     rpc::AgentService,
     store::Store,
 };
@@ -31,11 +32,12 @@ pub enum ServeError {
     Server(#[from] tonic::transport::Error),
 }
 
-/// Runs `agent`, gives it what `store` saved, and serves the contract on `incoming` until
-/// `shutdown` completes. Then the server stops taking calls, open status streams end, and the
-/// agent takes the tunnel down before this returns. The saved state keeps whether the user
-/// left it connected, so the next start connects again. The diagnostics export reads its logs
-/// from `diagnostics`.
+/// Runs `agent`, gives it what `store` saved and what the run before left (`start`), and
+/// serves the contract on `incoming` until `shutdown` completes. Then the server stops taking
+/// calls, open status streams end, and the agent takes the tunnel down before this returns,
+/// unless root asked in `start`'s folder that this stop hand it over to the next run. The saved
+/// state keeps whether the user left it connected, so the next start connects again. The
+/// diagnostics export reads its logs from `diagnostics`.
 ///
 /// # Errors
 /// [`ServeError::State`] when the state file cannot be read, [`ServeError::Server`] when the
@@ -45,6 +47,7 @@ pub async fn serve<T, R, W, S, C, I, IO>(
     handle: AgentHandle,
     store: Store,
     diagnostics: DiagnosticsSources,
+    start: Start,
     incoming: I,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), ServeError>
@@ -60,7 +63,9 @@ where
 {
     let running = tokio::spawn(agent.run());
     let (stop, stopping) = watch::channel(false);
-    let service = AgentService::restore(handle, store, stopping)
+    let run_dir = start.run_dir.clone();
+    let handing = handle.clone();
+    let service = AgentService::restore(handle, store, stopping, start)
         .await?
         .with_diagnostics(diagnostics);
     let sync = service.spawn_sync();
@@ -74,6 +79,17 @@ where
         .serve_with_incoming_shutdown(incoming, signal)
         .await;
     drop(sync);
+    if let Some(run_dir) = run_dir.filter(RunDir::handover_requested) {
+        match handing.hand_over().await {
+            Ok(left) => {
+                if let Err(error) = run_dir.save_left(left) {
+                    warn!(%error, "recording what was left for the next run failed");
+                }
+            }
+            Err(error) => warn!(%error, "handing over failed"),
+        }
+    }
+    drop(handing);
     // The server and the sync task have dropped the service and its handle, so the agent now
     // stops.
     match timeout(STOP_WAIT, running).await {

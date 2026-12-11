@@ -87,6 +87,12 @@ impl<P: router::Platform, E: router::Exit> Router for router::Router<P, E> {
             .map_err(|error| BackendError::new(described(&error)))
     }
 
+    async fn hand_over(&self) -> Result<(), BackendError> {
+        router::Router::hand_over(self)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
+
     fn tun_up(&self) -> Option<bool> {
         router::Router::tun_up(self)
     }

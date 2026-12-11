@@ -22,6 +22,18 @@ impl TunnelBackend for WireGuard {
             .map_err(|error| BackendError::new(described(&error)))
     }
 
+    async fn adopt(&self, profile: &ClientProfile) -> Result<bool, BackendError> {
+        WireGuard::adopt(self, profile)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
+
+    async fn hand_over(&self) -> Result<bool, BackendError> {
+        WireGuard::hand_over(self)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
+
     async fn stats(&self) -> Result<WireGuardStats, BackendError> {
         let stats = WireGuard::stats(self)
             .await

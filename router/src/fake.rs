@@ -359,9 +359,12 @@ pub fn receive_all(socket: &mut tcp::Socket, into: &mut Vec<u8>) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
     Sweep,
+    /// A TUN handed over by an earlier run was taken over instead of swept.
+    Kept,
     Open,
     Configure(NetworkConfig),
     Clear,
+    HandOver,
 }
 
 /// A platform whose TUN is in memory; its direct sockets are ordinary ones.
@@ -372,6 +375,8 @@ pub struct FakePlatform {
     tun: Mutex<Option<(Arc<Wire>, Arc<Wire>)>>,
     pub refuse_configure: AtomicBool,
     pub refuse_open: AtomicBool,
+    /// Whether an earlier run handed a TUN over, for [`Platform::resume`].
+    pub kept: AtomicBool,
     pub binds: AtomicU32,
     pub path: watch::Sender<PhysicalPath>,
 }
@@ -436,6 +441,19 @@ impl Platform for Arc<FakePlatform> {
 
     async fn sweep(&self) -> io::Result<()> {
         self.record(Asked::Sweep);
+        Ok(())
+    }
+
+    async fn resume(&self) -> io::Result<bool> {
+        if self.kept.load(Ordering::Relaxed) {
+            self.record(Asked::Kept);
+            return Ok(true);
+        }
+        self.sweep().await.map(|()| false)
+    }
+
+    async fn hand_over(&self) -> io::Result<()> {
+        self.record(Asked::HandOver);
         Ok(())
     }
 

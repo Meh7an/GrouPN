@@ -1,7 +1,8 @@
 //! wg0 as a kernel WireGuard link set up over netlink: the link, its key and peer, address, MTU
 //! and routes, then what gen.py's PostUp did (app peers' MTU routes, IP forwarding). The key goes
 //! straight to the kernel, never to disk. The link outlives the process, so a crash leaves it up
-//! until [`WireGuard::sweep`] or the next `up`.
+//! until [`WireGuard::sweep`] or the next `up`, and an agent restarted for an upgrade keeps it
+//! ([`WireGuard::adopt`]), with the TCP sessions on its address.
 
 use std::{
     fs, io,
@@ -115,6 +116,50 @@ impl WireGuard {
             tracing::warn!(%error, "removing the half-made link failed");
         }
         set_up
+    }
+
+    /// Keeps the link an earlier run of the agent handed over, with its key, peer session, address
+    /// and routes, when it is up and set for `profile`. Returns whether it was kept; `up` makes
+    /// one otherwise.
+    ///
+    /// # Errors
+    /// Returns why the kernel could not be asked.
+    pub async fn adopt(&self, profile: &ClientProfile) -> Result<bool, Error> {
+        let _changing = self.changing.lock().await;
+        let netlink = Netlink::connect().map_err(Error::kernel("opening netlink"))?;
+        let Some(link) = netlink
+            .link(LINK_NAME)
+            .await
+            .map_err(Error::kernel("reading the link"))?
+        else {
+            return Ok(false);
+        };
+        let holder = netlink
+            .holder_of(IpAddr::V4(profile.peer.address()))
+            .await
+            .map_err(Error::kernel("reading this machine's addresses"))?;
+        if !link.up || holder != Some(link.index) {
+            return Ok(false);
+        }
+        let messages = request(
+            WireguardCmd::GetDevice,
+            vec![WireguardAttribute::IfName(LINK_NAME.to_owned())],
+            NLM_F_REQUEST | NLM_F_DUMP,
+        )
+        .await
+        .map_err(Error::kernel("reading WireGuard's device"))?;
+        let attributes: Vec<WireguardAttribute> = messages
+            .into_iter()
+            .flat_map(|message| message.attributes)
+            .collect();
+        let kept = set_for(profile, &attributes);
+        if kept {
+            tracing::info!(
+                link = LINK_NAME,
+                "kept the WireGuard link the last run handed over"
+            );
+        }
+        Ok(kept)
     }
 
     /// Takes wg0 down; nothing to take down is no error.
@@ -270,6 +315,27 @@ fn device(profile: &ClientProfile) -> Vec<WireguardAttribute> {
     ]
 }
 
+/// Whether a device read from the kernel has `profile`'s key and the hub as its peer at
+/// wgframe's port.
+fn set_for(profile: &ClientProfile, attributes: &[WireguardAttribute]) -> bool {
+    let key = attributes.iter().any(|attribute| {
+        matches!(attribute, WireguardAttribute::PrivateKey(key)
+            if key == profile.wg_private_key.expose_bytes())
+    });
+    let hub = SocketAddr::from((Ipv4Addr::LOCALHOST, LOCAL_FRAME_UDP_PORT));
+    let peer = attributes.iter().any(|attribute| {
+        let WireguardAttribute::Peers(peers) = attribute else {
+            return false;
+        };
+        peers.iter().any(|peer| {
+            peer.0.contains(&WireguardPeerAttribute::PublicKey(
+                *profile.server.wg_public_key.as_bytes(),
+            )) && peer.0.contains(&WireguardPeerAttribute::Endpoint(hub))
+        })
+    });
+    key && peer
+}
+
 async fn configure(profile: &ClientProfile) -> io::Result<()> {
     request(
         WireguardCmd::SetDevice,
@@ -423,5 +489,20 @@ mod tests {
         assert!(attributes.contains(&WireguardAttribute::Flags(
             WireguardDeviceFlags::ReplacePeers
         )));
+    }
+
+    #[test]
+    fn test_set_for_needs_the_key_and_the_hub_at_wgframes_port() {
+        let profile = profile(Vec::new());
+        let read = device(&profile);
+        assert!(set_for(&profile, &read));
+
+        let mut other = profile.clone();
+        other.wg_private_key = WgPrivateKey::from_bytes([8; 32]);
+        assert!(!set_for(&other, &read));
+        let mut other = profile.clone();
+        other.server.wg_public_key = WgPublicKey::from_bytes([4; 32]);
+        assert!(!set_for(&other, &read));
+        assert!(!set_for(&profile, &read[..2]));
     }
 }

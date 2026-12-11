@@ -1,11 +1,17 @@
 //! The router's `Platform` on Linux: a TUN through tun-rs, routes over netlink in the main table,
 //! split DNS through systemd-resolved on the TUN's link, and sockets kept on the physical link by
 //! `SO_BINDTOIFINDEX` (all proven in M0.7).
+//!
+//! Each TUN opened goes into systemd's file descriptor store too, so it outlives a restart of the
+//! agent with its routes and DNS (M1.1); the next run takes it over instead of sweeping it. Where
+//! SELinux keeps systemd from receiving it (Fedora's enforcing policy, M1.1), systemd drops the
+//! message without telling the agent, and the next run opens a new TUN, as after a stop.
 
 use std::{
     fmt, fs, io,
     net::{IpAddr, SocketAddr},
     num::NonZeroU32,
+    os::fd::{AsFd, IntoRawFd},
     path::{Path as FsPath, PathBuf},
     process::Command,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
@@ -26,7 +32,7 @@ use tun_rs::{DeviceBuilder, InterruptEvent, SyncDevice};
 
 use super::{
     netlink::{Netlink, Notices},
-    wireguard,
+    systemd, wireguard,
 };
 use crate::{
     kernel_routes::{self, Path, Route},
@@ -68,6 +74,8 @@ struct Shared {
     physical: Mutex<Snapshot>,
     /// The paths of `physical`, for the agent.
     path: watch::Sender<PhysicalPath>,
+    /// The TUN an earlier run handed over, until the router opens it.
+    kept: Mutex<Option<TunDevice>>,
 }
 
 /// What is set in Linux now.
@@ -78,6 +86,8 @@ struct Applied {
     routes: Vec<Route>,
     /// The capture resolved has for the TUN's link; `Some` also after a part-way failure.
     dns: Option<DnsCapture>,
+    /// Whether the TUN's link may hold a capture an earlier run set, which this run never read.
+    dns_inherited: bool,
     /// The link strict reverse-path filtering was last reported for.
     strict_reported: Option<String>,
 }
@@ -119,6 +129,7 @@ impl TunPlatform {
             network: AsyncMutex::default(),
             path: watch::Sender::new(physical.path()),
             physical: Mutex::new(physical),
+            kept: Mutex::default(),
         });
         let notices = Notices::listen()?;
         let watch = tokio::spawn(follow(Arc::downgrade(&shared), notices));
@@ -238,10 +249,11 @@ impl Shared {
         self.route(&mut applied, wanted).await?;
         applied.wanted = Some(wanted.clone());
         let current = applied.dns.clone().unwrap_or(DnsCapture::None);
-        if current != wanted.dns {
+        if current != wanted.dns || applied.dns_inherited {
             applied.dns = Some(wanted.dns.clone());
             let commands = capture_commands(LINK_NAME, &wanted.dns, TUN.resolver);
             run_resolvectl(commands).await?;
+            applied.dns_inherited = false;
             if wanted.dns == DnsCapture::None {
                 applied.dns = None;
             }
@@ -331,30 +343,70 @@ impl Shared {
             }
         }
         // The settings go with the link, so a closed TUN has none left.
-        if applied.dns.is_some() && link_exists(LINK_NAME) {
+        if (applied.dns.is_some() || applied.dns_inherited) && link_exists(LINK_NAME) {
             match run_resolvectl(capture_commands(LINK_NAME, &DnsCapture::None, TUN.resolver)).await
             {
-                Ok(()) => applied.dns = None,
+                Ok(()) => {
+                    applied.dns = None;
+                    applied.dns_inherited = false;
+                }
                 Err(error) => failure = Some(error),
             }
         } else {
             applied.dns = None;
+            applied.dns_inherited = false;
         }
+        // systemd's copy would keep the TUN after the router closes its own; a kept TUN the
+        // router never opened is closed here.
+        if let Err(error) = systemd::remove(systemd::TUN_NAME) {
+            tracing::warn!(%error, "taking the TUN out of systemd's store failed");
+        }
+        drop(lock(&self.kept).take());
         if failure.is_none() {
             self.remove_state()?;
         }
         failure.map_or(Ok(()), Err)
     }
 
+    /// Takes over the TUN systemd kept across a restart, with the routes the state file lists
+    /// and the DNS capture on its link; without one, sweeps as after a crash. Returns whether a
+    /// TUN was kept.
+    async fn resume(&self) -> io::Result<bool> {
+        let Some(device) = kept_tun() else {
+            self.sweep().await?;
+            return Ok(false);
+        };
+        let routes = self.saved_routes()?;
+        let mut applied = self.network.lock().await;
+        tracing::info!(
+            routes = routes.len(),
+            "took over the TUN the last run handed over"
+        );
+        applied.routes = routes;
+        applied.dns_inherited = true;
+        drop(applied);
+        *lock(&self.kept) = Some(device);
+        Ok(true)
+    }
+
+    /// Leaves the routes and the DNS capture for the next run, which takes the TUN back from
+    /// systemd's store; the state file lists the routes for it, or for the sweep without one.
+    async fn hand_over(&self) -> io::Result<()> {
+        let mut applied = self.network.lock().await;
+        applied.wanted = None;
+        self.save(&applied.routes.iter().collect::<Vec<_>>())?;
+        tracing::info!(
+            routes = applied.routes.len(),
+            "left the TUN's routes and DNS for the next run"
+        );
+        Ok(())
+    }
+
     /// Removes what a crashed run left: the routes in the state file and any other route marked
     /// as the agent's off the WireGuard link. The TUN, its routes and its DNS settings went with
     /// that process.
     async fn sweep(&self) -> io::Result<()> {
-        let left = match fs::read_to_string(&self.settings.state_file) {
-            Ok(text) => text.lines().filter_map(Route::parse).collect(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error),
-        };
+        let left = self.saved_routes()?;
         let netlink = Netlink::connect()?;
         for route in &left {
             match netlink.delete_route(route).await {
@@ -373,6 +425,15 @@ impl Shared {
             tracing::info!(marked, "swept marked routes the state file did not list");
         }
         self.remove_state()
+    }
+
+    /// The routes the state file lists; none without one.
+    fn saved_routes(&self) -> io::Result<Vec<Route>> {
+        match fs::read_to_string(&self.settings.state_file) {
+            Ok(text) => Ok(text.lines().filter_map(Route::parse).collect()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
     }
 
     fn save(&self, routes: &[&Route]) -> io::Result<()> {
@@ -443,6 +504,10 @@ fn open_tun(tun: &TunConfig) -> io::Result<TunDevice> {
         .mtu(tun.mtu)
         .enable(true)
         .build_sync()?;
+    tun_device(device)
+}
+
+fn tun_device(device: SyncDevice) -> io::Result<TunDevice> {
     device.set_nonblocking(true)?;
     Ok(TunDevice {
         device,
@@ -450,14 +515,47 @@ fn open_tun(tun: &TunConfig) -> io::Result<TunDevice> {
     })
 }
 
+/// The router's TUN systemd kept in its store across a restart, if it handed one back. A
+/// descriptor that is not that TUN is closed and taken out of the store.
+fn kept_tun() -> Option<TunDevice> {
+    let fd = systemd::take(systemd::TUN_NAME)?;
+    // SAFETY: the descriptor is owned here and passed on whole. Only `open_tun` stores one, and
+    // it makes a TUN with tun-rs' defaults: IFF_NO_PI framing, no IFF_VNET_HDR.
+    let kept = unsafe { SyncDevice::from_fd(fd.into_raw_fd()) }.and_then(|device| {
+        let name = device.name()?;
+        if name != LINK_NAME {
+            return Err(io::Error::other(format!("{name} is not the router's TUN")));
+        }
+        tun_device(device)
+    });
+    match kept {
+        Ok(device) => Some(device),
+        Err(error) => {
+            tracing::warn!(%error, "the TUN systemd kept cannot be taken over; sweeping instead");
+            if let Err(error) = systemd::remove(systemd::TUN_NAME) {
+                tracing::warn!(%error, "taking the TUN out of systemd's store failed");
+            }
+            None
+        }
+    }
+}
+
 impl Platform for TunPlatform {
     type Device = TunDevice;
 
     async fn open(&self, tun: &TunConfig) -> io::Result<TunDevice> {
+        let kept = lock(&self.shared.kept).take();
+        if let Some(device) = kept {
+            self.shared.network.lock().await.tun_open = true;
+            return Ok(device);
+        }
         let tun = *tun;
         let device = spawn_blocking(move || open_tun(&tun))
             .await
             .map_err(io::Error::other)??;
+        if let Err(error) = systemd::store(systemd::TUN_NAME, device.device.as_fd()) {
+            tracing::warn!(%error, "storing the TUN with systemd failed; a restart will close it");
+        }
         self.shared.network.lock().await.tun_open = true;
         Ok(device)
     }
@@ -472,6 +570,14 @@ impl Platform for TunPlatform {
 
     async fn sweep(&self) -> io::Result<()> {
         self.shared.sweep().await
+    }
+
+    async fn resume(&self) -> io::Result<bool> {
+        self.shared.resume().await
+    }
+
+    async fn hand_over(&self) -> io::Result<()> {
+        self.shared.hand_over().await
     }
 
     fn bind(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
@@ -577,6 +683,7 @@ mod tests {
             network: AsyncMutex::default(),
             physical: Mutex::default(),
             path: watch::Sender::default(),
+            kept: Mutex::default(),
         }
     }
 
@@ -609,6 +716,32 @@ mod tests {
         shared.remove_state().unwrap();
         shared.remove_state().unwrap();
         assert!(!shared.settings.state_file.exists());
+        fs::remove_dir(shared.settings.state_file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn test_hand_over_lists_the_routes_for_the_next_run() {
+        let shared = platform_state("handover");
+        let route = Route::on_link("192.0.2.0/24".parse().unwrap(), LINK_NAME);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut applied = shared.network.lock().await;
+            applied.routes = vec![route.clone()];
+            applied.wanted = Some(NetworkConfig {
+                tun_routes: vec!["192.0.2.0/24".parse().unwrap()],
+                excluded_routes: Vec::new(),
+                dns: DnsCapture::All,
+            });
+            drop(applied);
+            shared.hand_over().await.unwrap();
+            assert!(shared.network.lock().await.wanted.is_none());
+        });
+
+        assert_eq!(shared.saved_routes().unwrap(), [route]);
+        shared.remove_state().unwrap();
+        assert!(shared.saved_routes().unwrap().is_empty());
         fs::remove_dir(shared.settings.state_file.parent().unwrap()).unwrap();
     }
 

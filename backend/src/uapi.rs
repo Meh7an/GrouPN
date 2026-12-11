@@ -70,6 +70,24 @@ pub fn errno(reply: &str) -> Option<i64> {
         .and_then(|value| value.parse().ok())
 }
 
+/// Whether a `get` reply shows `profile`'s key and the hub as a peer at wgframe's UDP port, as
+/// [`set_request`] sets them.
+pub fn set_for(profile: &ClientProfile, reply: &str) -> bool {
+    let key = format!("private_key={}", hex(profile.wg_private_key.expose_bytes()));
+    let hub = format!(
+        "public_key={}",
+        hex(profile.server.wg_public_key.as_bytes())
+    );
+    let endpoint = format!("endpoint=127.0.0.1:{LOCAL_FRAME_UDP_PORT}");
+    let mut lines = reply.lines();
+    let has_key = reply.lines().any(|line| line == key);
+    let peer_at_frame = lines.by_ref().any(|line| line == hub)
+        && lines
+            .take_while(|line| !line.starts_with("public_key="))
+            .any(|line| line == endpoint);
+    has_key && peer_at_frame
+}
+
 /// The first peer's counters from a `get` reply.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PeerCounters {
@@ -182,6 +200,27 @@ mod tests {
                 sent_bytes: 2960,
             }
         );
+    }
+
+    #[test]
+    fn test_set_for_needs_the_key_and_the_hub_at_wgframes_port() {
+        let key = "ab".repeat(32);
+        let hub = "09".repeat(32);
+        let reply = format!(
+            "private_key={key}\nlisten_port=50000\npublic_key={hub}\n\
+             endpoint=127.0.0.1:51821\nrx_bytes=148\nerrno=0\n\n"
+        );
+        assert!(set_for(&profile(), &reply));
+
+        let elsewhere = reply.replace("51821", "51999");
+        assert!(!set_for(&profile(), &elsewhere));
+        let other_key = reply.replace(&key, &"cd".repeat(32));
+        assert!(!set_for(&profile(), &other_key));
+        let other_peer = format!(
+            "private_key={key}\npublic_key={hub}\npublic_key=0a\n\
+             endpoint=127.0.0.1:51821\nerrno=0\n\n"
+        );
+        assert!(!set_for(&profile(), &other_peer));
     }
 
     #[test]

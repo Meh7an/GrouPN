@@ -4,7 +4,7 @@
 use std::{
     io::Write,
     net::{Ipv4Addr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
@@ -22,6 +22,7 @@ use crate::{
     Agent, Parts, ServeError, Settings,
     diagnostics::DiagnosticsSources,
     fake::{FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel, sample_profile},
+    resume::{HANDOVER_FILE, LEFT_FILE, READY_FILE, RunDir, Start},
     serve,
     store::{Saved, Store},
 };
@@ -39,9 +40,11 @@ struct Served {
     served: JoinHandle<Result<(), ServeError>>,
 }
 
-/// The folders one test's agents share: the state folder and the endpoint's.
+/// The folders one test's agents share: the state folder, the runtime folder and the
+/// endpoint's.
 struct Place {
     state: TempDir,
+    run: TempDir,
     #[cfg(unix)]
     socket: TempDir,
     diagnostics: DiagnosticsSources,
@@ -51,6 +54,7 @@ impl Place {
     fn new() -> Self {
         Self {
             state: tempfile::tempdir().unwrap(),
+            run: tempfile::tempdir().unwrap(),
             diagnostics: DiagnosticsSources::default(),
             // macOS's per-user temp path eats into the 104 bytes a socket path may have.
             #[cfg(unix)]
@@ -87,9 +91,18 @@ impl Place {
         ipc::Endpoint::named(&format!("groupn-agent-test-{}-{index}", std::process::id()))
     }
 
+    fn run_dir(&self) -> RunDir {
+        RunDir::new(self.run.path())
+    }
+
     async fn serve(&self) -> Served {
+        self.serve_with(Arc::new(FakeTunnel::default())).await
+    }
+
+    /// Serves an agent over `tunnel`, starting from what the run before left in the runtime
+    /// folder, as the real agent does.
+    async fn serve_with(&self, tunnel: Arc<FakeTunnel>) -> Served {
         let probe = Arc::new(FakeProbe::default());
-        let tunnel = Arc::new(FakeTunnel::default());
         let parts = Parts {
             transport: Arc::new(FakeTransport::default()),
             router: Arc::new(FakeRouter::default()),
@@ -111,11 +124,17 @@ impl Place {
         let shutdown = async {
             let _ = stopped.await;
         };
+        let run_dir = self.run_dir();
+        let start = Start {
+            left: run_dir.take_left(),
+            run_dir: Some(run_dir),
+        };
         let served = tokio::spawn(serve(
             agent,
             handle,
             self.store(),
             self.diagnostics.clone(),
+            start,
             incoming,
             shutdown,
         ));
@@ -513,6 +532,61 @@ async fn test_restart_restores_profile_rules_and_connection() {
         Some(Profile::Lan)
     );
     assert!(second.tunnel.ups() > 0);
+    second.stop().await;
+}
+
+/// Waits until the runtime folder has `name`.
+async fn until_file(place: &Place, name: &str) {
+    let path = place.run.path().join(name);
+    let found = async {
+        while !path.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(WAIT, found).await.expect("the file came in time");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_upgrade_restart_hands_wireguard_over_and_the_next_run_takes_it() {
+    let place = Place::new();
+    let mut first = place.serve().await;
+    first.import(node_bundle(), true).await;
+    first.until(is_connected).await;
+    until_file(&place, READY_FILE).await;
+    std::fs::write(place.run.path().join(HANDOVER_FILE), b"").unwrap();
+    let old = Arc::clone(&first.tunnel);
+    first.stop().await;
+    assert_eq!(old.hand_overs(), 1);
+    assert_eq!(old.downs(), 0, "a hand-over leaves WireGuard up");
+    assert!(place.run.path().join(LEFT_FILE).exists());
+
+    let tunnel = Arc::new(FakeTunnel::default());
+    tunnel.left_up.store(true, Ordering::Relaxed);
+    let mut second = place.serve_with(Arc::clone(&tunnel)).await;
+    second.until(is_connected).await;
+    until_file(&place, READY_FILE).await;
+    assert_eq!((tunnel.adopts(), tunnel.ups()), (1, 0));
+    for name in [LEFT_FILE, HANDOVER_FILE] {
+        assert!(!place.run.path().join(name).exists(), "{name} is used once");
+    }
+
+    second.stop().await;
+    assert_eq!(tunnel.downs(), 1, "a plain stop takes WireGuard down");
+    assert!(!place.run.path().join(LEFT_FILE).exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_hand_over_the_next_run_cannot_take_brings_wireguard_up_anew() {
+    let place = Place::new();
+    let mut first = place.serve().await;
+    first.import(node_bundle(), true).await;
+    first.until(is_connected).await;
+    std::fs::write(place.run.path().join(HANDOVER_FILE), b"").unwrap();
+    first.stop().await;
+
+    let mut second = place.serve().await;
+    second.until(is_connected).await;
+    assert_eq!((second.tunnel.adopts(), second.tunnel.ups()), (1, 1));
     second.stop().await;
 }
 

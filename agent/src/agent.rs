@@ -27,6 +27,7 @@ use crate::{
     error::Error,
     parts::{Clock, Router, Signal, SystemProbe, Transport, TunnelBackend, WireGuardStats},
     restart::{Scoped, supervise},
+    resume::Left,
     routes::routes,
 };
 
@@ -86,8 +87,27 @@ pub struct Parts<T, R, W, S, C> {
 
 type Reply = oneshot::Sender<Result<(), Error>>;
 
+/// What the agent starts from: the saved state, and what the run before handed over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resumed {
+    pub profile: Option<ClientProfile>,
+    pub selection: Selection,
+    pub rules: RuleLists,
+    /// Whether the user left it connected: a connect follows at once, so the rules wait for it
+    /// instead of taking a router pass of their own.
+    pub connect: bool,
+    pub left: Left,
+}
+
 #[derive(Debug)]
 enum Command {
+    Resume {
+        saved: Box<Resumed>,
+        reply: Reply,
+    },
+    HandOver {
+        reply: oneshot::Sender<Left>,
+    },
     Import {
         profile: Box<ClientProfile>,
         selection: Selection,
@@ -126,6 +146,35 @@ pub struct AgentHandle {
 }
 
 impl AgentHandle {
+    /// Takes the saved state: the profile and the rules, and what the run before handed over,
+    /// which the next connect takes over. Left connected, the rules wait for that connect, so the
+    /// router is set once; otherwise they apply now. A saved profile the agent refuses is
+    /// skipped with a warning, as a damaged file is.
+    ///
+    /// # Errors
+    /// [`Error::Backend`] when the router refuses the off plan.
+    pub async fn resume(&self, saved: Resumed) -> Result<(), Error> {
+        self.call(|reply| Command::Resume {
+            saved: Box::new(saved),
+            reply,
+        })
+        .await
+    }
+
+    /// Ends the flows and the connection for a restart of the agent, leaving WireGuard and the
+    /// router's TUN up where the OS keeps them, and returns what was left for the next run.
+    ///
+    /// # Errors
+    /// [`Error::Stopped`] when the agent no longer runs.
+    pub async fn hand_over(&self) -> Result<Left, Error> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::HandOver { reply })
+            .await
+            .map_err(|_| Error::Stopped)?;
+        answer.await.map_err(|_| Error::Stopped)
+    }
+
     /// Takes a device profile and the selection the next connect uses, dropping any tunnel up
     /// for the previous one.
     ///
@@ -274,6 +323,8 @@ struct State {
     /// The mode and exit address of the plan whose TUN is up.
     captured: Option<(Mode, Ipv4Addr)>,
     wireguard_up: bool,
+    /// Whether the next bring-up first tries the wg0 the run before handed over.
+    adopt_tunnel: bool,
     overlay_since: Option<Timestamp>,
     last_stream: StreamStatus,
     last_stats: Option<WireGuardStats>,
@@ -301,6 +352,7 @@ impl Default for State {
             edge: None,
             captured: None,
             wireguard_up: false,
+            adopt_tunnel: false,
             overlay_since: None,
             last_stream: StreamStatus::default(),
             last_stats: None,
@@ -455,19 +507,88 @@ where
 
     async fn handle(&mut self, command: Command) {
         let (result, reply) = match command {
+            Command::Resume { saved, reply } => (self.resume(*saved).await, reply),
+            Command::HandOver { reply } => {
+                let left = self.hand_over().await;
+                let _ = reply.send(left);
+                return;
+            }
             Command::Import {
                 profile,
                 selection,
                 reply,
             } => (self.import(*profile, selection).await, reply),
             Command::SetRules { lists, reply } => (self.set_rules(lists).await, reply),
-            Command::Connect { selection, reply } => (self.connect(selection).await, reply),
+            Command::Connect { selection, reply } => {
+                let connected = self.connect(selection).await;
+                self.drop_unadopted().await;
+                (connected, reply)
+            }
             Command::Disconnect { reply } => (self.disconnect().await, reply),
             Command::Select { selection, reply } => (self.select(selection).await, reply),
             Command::Update { profile, reply } => (self.update(*profile).await, reply),
         };
         self.health_pass().await;
         let _ = reply.send(result);
+    }
+
+    async fn resume(&mut self, saved: Resumed) -> Result<(), Error> {
+        self.state.rules = saved.rules;
+        self.state.edge = saved.left.edge;
+        self.state.adopt_tunnel = saved.left.tunnel;
+        if let Some(profile) = saved.profile {
+            match check_exit(&profile, saved.selection.exit) {
+                Ok(()) => {
+                    self.state.transport_config = Some(TransportConfig::new(&profile));
+                    self.state.profile = Some(profile);
+                    self.state.selection = Some(saved.selection);
+                }
+                Err(error) => warn!(%error, "the saved profile was refused"),
+            }
+        }
+        if saved.connect && self.state.profile.is_some() {
+            return Ok(());
+        }
+        let result = self.sync_off().await;
+        self.drop_unadopted().await;
+        result
+    }
+
+    /// Takes down a wg0 the run before handed over that this run did not take over: it would
+    /// hold the overlay address with no stream behind it.
+    async fn drop_unadopted(&mut self) {
+        if std::mem::take(&mut self.state.adopt_tunnel)
+            && let Err(error) = self.parts.tunnel.down().await
+        {
+            warn!(%error, "removing the WireGuard the last run left failed");
+        }
+    }
+
+    /// Leaves WireGuard and the router's TUN for the next run, then lets the exit go.
+    async fn hand_over(&mut self) -> Left {
+        if let Err(error) = self.parts.router.hand_over().await {
+            warn!(%error, "leaving the router's TUN for the next run failed");
+        }
+        let tunnel = self.state.wireguard_up
+            && self
+                .parts
+                .tunnel
+                .hand_over()
+                .await
+                .inspect_err(|error| warn!(%error, "leaving WireGuard for the next run failed"))
+                .unwrap_or(false);
+        // Left or gone, it is no longer this run's to take down.
+        self.state.wireguard_up = false;
+        self.overlay_down().await;
+        self.release_exit().await;
+        self.state.connection = ConnectionState::Off;
+        self.state.reconnect = None;
+        self.publish();
+        info!(tunnel, "handed over for a restart");
+        Left {
+            tunnel,
+            edge: self.state.edge,
+        }
     }
 
     async fn import(&mut self, profile: ClientProfile, selection: Selection) -> Result<(), Error> {
@@ -1001,7 +1122,17 @@ where
         }
         if !self.state.wireguard_up {
             let profile = self.state.profile.as_ref().ok_or(Error::NoProfile)?;
-            self.parts.tunnel.up(profile).await?;
+            let kept = std::mem::take(&mut self.state.adopt_tunnel)
+                && self
+                    .parts
+                    .tunnel
+                    .adopt(profile)
+                    .await
+                    .inspect_err(|error| warn!(%error, "taking over WireGuard failed"))
+                    .unwrap_or(false);
+            if !kept {
+                self.parts.tunnel.up(profile).await?;
+            }
             self.state.wireguard_up = true;
         }
         Ok(())

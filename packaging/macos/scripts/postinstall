@@ -1,12 +1,19 @@
 #!/bin/sh
 # Runs as root after the payload is in place: creates the agent's socket group, adds the logged-in
-# user to it, links the CLI into the PATH, then starts the agent and the app.
+# user to it, links the CLI into the PATH, then restarts the agent on the new files and starts the
+# app. The agent that stops leaves its tunnel up for the new one. A new agent that is not ready
+# within 10 seconds is replaced by the files the preinstall kept, and the install fails.
 set -eu
 
 group=_groupn
+label=system/groupn.agent
 daemon_plist=/Library/LaunchDaemons/groupn.agent.plist
 login_plist=/Library/LaunchAgents/groupn.app.plist
 support="/Library/Application Support/GrouPN"
+rollback="$support/rollback"
+run=/var/run/groupn
+# Seconds the new agent has to mark itself ready.
+ready_wait=10
 
 # $3 is the target volume; the agent only runs from the boot volume.
 if [ "${3:-/}" != "/" ]; then
@@ -50,11 +57,90 @@ ln -sfh "$support/groupn" /usr/local/bin/groupn
 # launchd does not create the folder of the plist's StandardErrorPath.
 mkdir -p /Library/Logs/GrouPN
 
-launchctl bootout system/groupn.agent 2>/dev/null || true
-launchctl bootstrap system "$daemon_plist"
+# A running agent asked this way leaves wireguard-go and its utun up for the next one as it stops.
+ask_handover() {
+    if launchctl print "$label" >/dev/null 2>&1 && [ -d "$run" ]; then
+        touch "$run/handover"
+    fi
+}
+
+# By the clock: each `sleep` call costs more than its own length.
+wait_ready() {
+    deadline=$(($(date +%s) + ready_wait))
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+        if [ -e "$run/ready" ]; then
+            return 0
+        fi
+        sleep 0.1
+    done
+    [ -e "$run/ready" ]
+}
+
+# bootout returns before the old process has exited, and a bootstrap then fails with 5
+# (Input/output error); the wait covers the agent's ExitTimeOut of 45 s.
+reload_agent() {
+    old=$(launchctl print "$label" 2>/dev/null | awk '$1 == "pid" { print $3; exit }')
+    launchctl bootout "$label" 2>/dev/null || true
+    tries=0
+    while { launchctl print "$label" >/dev/null 2>&1 ||
+        { [ -n "$old" ] && kill -0 "$old" 2>/dev/null; }; } && [ "$tries" -lt 450 ]; do
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+    launchctl bootstrap system "$daemon_plist"
+}
+
+# kickstart restarts the loaded job; a changed plist takes effect only when loaded again.
+restart_agent() {
+    ask_handover
+    rm -f "$run/ready"
+    if launchctl print "$label" >/dev/null 2>&1 &&
+        cmp -s "$1" "$daemon_plist"; then
+        launchctl kickstart -k "$label"
+    else
+        reload_agent
+    fi
+}
+
+# The kept files go back by rename, so a wireguard-go still running keeps its own copy.
+roll_back() {
+    echo "postinstall: the new agent did not come up; putting the previous one back" >&2
+    for file in groupn-agent wireguard-go; do
+        if [ -f "$rollback/$file" ]; then
+            cp -p "$rollback/$file" "$support/$file.rollback"
+            mv -f "$support/$file.rollback" "$support/$file"
+        fi
+    done
+    if [ -f "$rollback/groupn.agent.plist" ]; then
+        cp -p "$rollback/groupn.agent.plist" "$daemon_plist"
+    fi
+    ask_handover
+    rm -f "$run/ready"
+    reload_agent || echo "postinstall: starting the previous agent failed" >&2
+}
+
+rolled_back=false
+# A failed restart must still reach the rollback below, not end the script.
+restart_agent "$rollback/groupn.agent.plist" ||
+    echo "postinstall: restarting the agent failed" >&2
+if ! wait_ready; then
+    if [ -x "$rollback/groupn-agent" ]; then
+        roll_back
+        rolled_back=true
+        echo "postinstall: the previous agent runs again; see /Library/Logs/GrouPN/agent.log" >&2
+    else
+        rm -f "$run/handover"
+        echo "postinstall: the agent is not ready yet; see /Library/Logs/GrouPN/agent.log" >&2
+    fi
+fi
+rm -rf "$rollback"
 
 if [ -n "$console_user" ]; then
     uid=$(id -u "$console_user")
     launchctl bootout "gui/$uid/groupn.app" 2>/dev/null || true
     launchctl bootstrap "gui/$uid" "$login_plist"
+fi
+
+if [ "$rolled_back" = true ]; then
+    exit 1
 fi

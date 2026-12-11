@@ -59,6 +59,7 @@ contents:
       mode: 0644
 
 scripts:
+  preinstall: packaging/linux/groupn/preinstall.sh
   postinstall: packaging/linux/groupn/postinstall.sh
   preremove: packaging/linux/groupn/preremove.sh
   postremove: packaging/linux/groupn/postremove.sh

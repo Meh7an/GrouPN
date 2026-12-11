@@ -4,6 +4,7 @@
 mod netlink;
 mod platform;
 mod probe;
+mod systemd;
 mod wireguard;
 
 pub use platform::{Settings, TunDevice, TunPlatform};

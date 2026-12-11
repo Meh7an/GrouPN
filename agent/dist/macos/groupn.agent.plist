@@ -15,6 +15,9 @@
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <!-- wireguard-go outlives a restart for an upgrade, which the agent hands it over across. -->
+    <key>AbandonProcessGroup</key>
+    <true/>
     <key>ExitTimeOut</key>
     <integer>45</integer>
     <key>StandardErrorPath</key>

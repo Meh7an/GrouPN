@@ -36,6 +36,7 @@ use crate::{
     Agent, Parts, Settings,
     companion::Companion,
     fake::{FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel},
+    resume::Start,
     rpc::AgentService,
     store::{Saved, Store},
 };
@@ -155,7 +156,7 @@ async fn lab(connect: Option<Profile>) -> Lab {
     let agent_dir = tempfile::tempdir().unwrap();
     let store = Store::in_dir(agent_dir.path());
     let (stop, stopping) = watch::channel(false);
-    let service = AgentService::restore(handle, store.clone(), stopping)
+    let service = AgentService::restore(handle, store.clone(), stopping, Start::default())
         .await
         .unwrap()
         .with_companion(Companion::new(address));

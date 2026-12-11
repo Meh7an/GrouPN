@@ -1,9 +1,27 @@
 #!/bin/sh
-# Runs as root before the payload is copied: stops the agent and the app so an upgrade can replace
-# their binaries. The postinstall starts both again.
+# Runs as root before the payload is copied. The agent keeps running through the copy, and the
+# postinstall restarts it once the new files are in place. Its binaries and plist are kept first,
+# so the postinstall can put them back when the new agent does not come up. The app is stopped so
+# its bundle can be replaced; the postinstall starts it again.
 set -u
 
-launchctl bootout system/groupn.agent 2>/dev/null
+support="/Library/Application Support/GrouPN"
+rollback="$support/rollback"
+daemon_plist=/Library/LaunchDaemons/groupn.agent.plist
+
+rm -rf "$rollback"
+if [ -x "$support/groupn-agent" ]; then
+    mkdir -p "$rollback"
+    chmod 0700 "$rollback"
+    for file in groupn-agent wireguard-go; do
+        if [ -f "$support/$file" ]; then
+            cp -p "$support/$file" "$rollback/$file"
+        fi
+    done
+    if [ -f "$daemon_plist" ]; then
+        cp -p "$daemon_plist" "$rollback/groupn.agent.plist"
+    fi
+fi
 
 console_user=$(echo "show State:/Users/ConsoleUser" | scutil | awk '/^  Name : / { print $3 }')
 case "$console_user" in
