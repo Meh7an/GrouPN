@@ -1,0 +1,12 @@
+# The systemd variant: a slice in user 1000's own manager, one rule per user. The slice must
+# exist when the rule loads; systemd reads the dash as nesting (groupn.slice/groupn-never.slice).
+table inet groupn_spike_user {
+    chain out {
+        type route hook output priority mangle; policy accept;
+        socket cgroupv2 level 5 "user.slice/user-1000.slice/user@1000.service/groupn.slice/groupn-never.slice" meta mark set 0x0067726e
+    }
+    chain post {
+        type nat hook postrouting priority srcnat; policy accept;
+        meta mark 0x0067726e oifname != "groupn-router" masquerade
+    }
+}

@@ -1,0 +1,14 @@
+# A *never via VPN* cgroup: its sockets get the mark that `ip rule` sends past the TUN. The
+# path is resolved to the cgroup's id when the rule loads.
+table inet groupn_spike {
+    chain out {
+        type route hook output priority mangle; policy accept;
+        socket cgroupv2 level 1 "groupn-never" meta mark set 0x0067726e
+    }
+    # connect() picked its source address by the routes without the mark (the TUN's), so a
+    # marked packet that leaves another link takes that link's address.
+    chain post {
+        type nat hook postrouting priority srcnat; policy accept;
+        meta mark 0x0067726e oifname != "groupn-router" masquerade
+    }
+}

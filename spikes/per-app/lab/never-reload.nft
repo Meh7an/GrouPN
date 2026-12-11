@@ -1,0 +1,14 @@
+# never.nft again in one transaction: the table is declared (made if missing), deleted and made
+# anew, so no packet sees a moment without the rule.
+table inet groupn_spike
+delete table inet groupn_spike
+table inet groupn_spike {
+    chain out {
+        type route hook output priority mangle; policy accept;
+        socket cgroupv2 level 1 "groupn-never" meta mark set 0x0067726e
+    }
+    chain post {
+        type nat hook postrouting priority srcnat; policy accept;
+        meta mark 0x0067726e oifname != "groupn-router" masquerade
+    }
+}

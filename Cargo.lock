@@ -2655,6 +2655,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "per-app-spike"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "backend",
+ "libc",
+ "overlay-core",
+ "router",
+ "shared",
+ "socket2",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
