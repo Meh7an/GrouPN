@@ -58,20 +58,25 @@ private struct HeroButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = false
 
-    private var size: CGFloat { compact ? 96 : 112 }
+    private var size: CGFloat { compact ? 96 : 160 }
 
     var body: some View {
         Button {
             Task { await status.performHeroAction() }
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: compact ? 6 : 10) {
                 Image(systemName: status.heroAction == .cancel ? "xmark" : "power")
-                    .font(.system(size: compact ? 24 : 28, weight: .medium))
+                    .font(.system(size: compact ? 24 : 38, weight: .medium))
                 Text(status.actionLabel)
-                    .font(.system(size: compact ? 12 : 14, weight: .semibold))
+                    .font(.system(size: compact ? 12 : 17, weight: .semibold))
             }
             .foregroundStyle(look.foreground)
             .frame(width: size, height: size)
+            .background {
+                if status.heroState == .connected {
+                    HeroWaves(size: size)
+                }
+            }
             .background(Circle().fill(look.fill))
             .overlay {
                 if let border = look.border {
@@ -89,6 +94,7 @@ private struct HeroButton: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .padding(compact ? 16 : 26)
         .disabled(!status.isReachable || status.isActing)
         .opacity(status.isReachable ? 1 : 0.5)
         // The name is the action (design, Accessibility); the title beside it holds the state.
@@ -117,6 +123,45 @@ private struct HeroButton: View {
         case .off, .offRules:
             (Tokens.inkFill, Tokens.onInk, nil)
         }
+    }
+}
+
+/// Tunnel-colored rings that spread from the connected hero and fade, one after another.
+/// With Reduce Motion one still halo stands in for them.
+private struct HeroWaves: View {
+    let size: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spreading = false
+
+    private static let rings = 3
+    private static let period = 3.0
+
+    var body: some View {
+        ZStack {
+            if reduceMotion {
+                Circle()
+                    .fill(Tokens.tunnelFill.opacity(0.16))
+                    .frame(width: size + 16, height: size + 16)
+            } else {
+                ForEach(0..<Self.rings, id: \.self) { ring in
+                    Circle()
+                        .fill(Tokens.tunnelFill.opacity(0.28))
+                        .frame(width: size, height: size)
+                        .scaleEffect(spreading ? 1.3 : 1)
+                        .opacity(spreading ? 0 : 1)
+                        .animation(
+                            .easeOut(duration: Self.period)
+                                .repeatForever(autoreverses: false)
+                                .delay(Self.period / Double(Self.rings) * Double(ring)),
+                            value: spreading
+                        )
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear { spreading = true }
     }
 }
 

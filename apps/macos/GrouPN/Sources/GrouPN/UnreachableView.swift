@@ -23,8 +23,7 @@ struct UnreachableView: View {
             Button(Strings.tryAgain) {
                 shell.retry()
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Tokens.tunnelFill)
+            .prominentButton(tint: Tokens.tunnelFill)
             .keyboardShortcut(.defaultAction)
             Text(Strings.retryNote)
                 .font(.callout)

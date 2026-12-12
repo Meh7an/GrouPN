@@ -165,12 +165,13 @@ struct LocalServiceSheet: View {
                 )
             }
             Field(label: Strings.serviceProtocolLabel, error: nil) {
-                Picker(Strings.serviceProtocolLabel, selection: $editor.transport) {
-                    ForEach(LocalServiceEditor.transports, id: \.self) { transport in
-                        Text(LanText.transportName(transport)).tag(transport)
-                    }
-                }
-                .pickerStyle(.segmented)
+                GlassSegmentedPicker(
+                    name: Strings.serviceProtocolLabel,
+                    values: LocalServiceEditor.transports,
+                    label: LanText.transportName,
+                    selection: $editor.transport,
+                    minSegmentWidth: 64
+                )
                 .fixedSize()
             }
             Field(label: Strings.servicePortLabel, error: editor.portError) {
@@ -184,6 +185,7 @@ struct LocalServiceSheet: View {
                     .disabled(editor.isSaving)
                 Button(editor.saveLabel, action: submit)
                     .keyboardShortcut(.defaultAction)
+                    .prominentButton()
                     .disabled(!editor.canSave)
             }
         }

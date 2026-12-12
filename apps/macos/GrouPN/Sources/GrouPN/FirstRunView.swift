@@ -99,14 +99,12 @@ struct FirstRunView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(Strings.startWith)
                 .font(.headline)
-            Picker(Strings.startWith, selection: startProfile) {
-                ForEach(Names.profiles, id: \.self) { profile in
-                    Text(Names.name(of: profile)).tag(profile)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityLabel(Strings.startWith)
+            GlassSegmentedPicker(
+                name: Strings.startWith,
+                values: Names.profiles,
+                label: Names.name(of:),
+                selection: startProfile
+            )
         }
         Label(Strings.keysNotice, systemImage: "lock")
             .font(.callout)
@@ -126,8 +124,7 @@ struct FirstRunView: View {
             Button(Strings.importAndConnect) {
                 Task { await model.importAndConnect() }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Tokens.tunnelFill)
+            .prominentButton(tint: Tokens.tunnelFill)
             .keyboardShortcut(.defaultAction)
         }
         .disabled(!model.canImport)

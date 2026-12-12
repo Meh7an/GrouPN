@@ -46,7 +46,7 @@ struct StatusView: View {
                 StatusHero(status: status)
                     .padding(.vertical, 8)
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(spacing: 8) {
                     if status.isConnectWithVisible {
                         Text(Strings.connectWith)
                             .font(.headline)
@@ -56,8 +56,10 @@ struct StatusView: View {
                         Text(Strings.profileHint)
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                     }
                 }
+                .frame(maxWidth: .infinity)
 
                 if status.isInfoCardVisible {
                     InfoCard(
@@ -85,15 +87,14 @@ struct ProfilePicker: View {
         // Read so the picker is drawn again after every answer, even a refusal that leaves
         // the agent's profile as it was.
         let _ = status.selectionShown
-        Picker(status.profilePickerName, selection: selection) {
-            ForEach(Names.profiles, id: \.self) { profile in
-                Text(Names.name(of: profile)).tag(profile)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .accessibilityLabel(status.profilePickerName)
+        GlassSegmentedPicker(
+            name: status.profilePickerName,
+            values: Names.profiles,
+            label: Names.name(of:),
+            selection: selection
+        )
         .disabled(!status.canSwitch)
+        .frame(maxWidth: .infinity)
     }
 
     private var selection: Binding<Profile> {
@@ -129,10 +130,11 @@ private struct InfoCard: View {
                     }
                 } action: {
                     HStack(spacing: 4) {
-                        IconButton(Strings.copyAddress, systemImage: "doc.on.doc") {
+                        Button(Strings.copyAddress) {
                             Task { await status.copyAddress() }
                         }
-                        IconMenu(name: Strings.addressOptions) {
+                        .capsuleButton()
+                        IconMenu(name: Strings.addressOptions, systemImage: "ellipsis") {
                             Button(status.changeAddressLabel, action: changeAddress)
                                 .disabled(!status.canChangeAddress)
                         }
@@ -145,7 +147,7 @@ private struct InfoCard: View {
                     Text(status.exitName)
                 } action: {
                     Button(Strings.changeExitRoute, action: changeExit)
-                        .buttonStyle(.link)
+                        .capsuleButton()
                         .disabled(!status.canSwitch)
                 }
             }
@@ -155,22 +157,15 @@ private struct InfoCard: View {
                     Text(status.rulesSummary)
                 } action: {
                     Button(Strings.editRules, action: editRules)
-                        .buttonStyle(.link)
+                        .capsuleButton()
                 }
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(Color(nsColor: .separatorColor))
-        )
+        .groupedCard()
     }
 
     private var divider: some View {
-        Divider().padding(.leading, 12)
+        Divider().padding(.leading, 16)
     }
 }
 
@@ -191,9 +186,10 @@ private struct Row<Value: View, Action: View>: View {
             Spacer(minLength: 8)
             action
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
         .padding(.vertical, 8)
-        .frame(minHeight: 56)
+        .frame(minHeight: 58)
         .accessibilityElement(children: .contain)
     }
 }
@@ -223,8 +219,8 @@ struct Banner<Action: View>: View {
             action
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 6).fill(background))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(foreground))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(background))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(foreground))
         .accessibilityElement(children: .combine)
         .announced(text)
     }

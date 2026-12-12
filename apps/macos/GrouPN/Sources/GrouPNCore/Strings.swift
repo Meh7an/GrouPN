@@ -237,6 +237,7 @@ public enum Strings {
     static let lanFailedTitle = "Couldn't load peers"
     static let lanLoading = "Loading peers…"
     public static let searchPeers = "Search peers"
+    public static let clearSearch = "Clear search"
     public static let peersListName = "Peers list"
     static func peersCount(_ peers: String, _ online: String) -> String { "\(peers) · \(online)" }
     static let peersOne = "1 peer"

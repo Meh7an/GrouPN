@@ -15,6 +15,15 @@ extension ShellView {
     var shortcut: KeyEquivalent {
         KeyEquivalent(Character(String(rawValue + 1)))
     }
+
+    var symbol: String {
+        switch self {
+        case .status: "power"
+        case .peers: "person.2"
+        case .services: "server.rack"
+        case .rules: "list.bullet"
+        }
+    }
 }
 
 /// The main window: 400 points wide, as on Windows; only its height changes.
@@ -23,16 +32,18 @@ struct MainWindowView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if shell.isSwitcherVisible {
-                ViewSwitcher(shell: shell)
-                    .padding(.horizontal, Layout.margin)
-                    .padding(.vertical, 8)
-            }
             if shell.isReconnectingToService {
                 ReconnectingNote()
             }
             page
+                .capsuleButton()
                 .disabled(shell.isReconnectingToService)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if shell.isSwitcherVisible {
+                ViewSwitcher(shell: shell)
+                    .padding([.horizontal, .bottom], Layout.margin)
+            }
         }
         .frame(width: Layout.windowWidth)
         .frame(minHeight: Layout.windowMinHeight, maxHeight: .infinity, alignment: .top)
@@ -104,8 +115,9 @@ struct MainWindowView: View {
                         Task { await shell.showAdmin() }
                     }
                 } label: {
-                    Label(Strings.more, systemImage: "ellipsis.circle")
+                    Label(Strings.more, systemImage: "ellipsis")
                 }
+                .menuIndicator(.hidden)
                 .help(Strings.more)
             }
         }
@@ -131,28 +143,59 @@ private struct ReconnectingNote: View {
     }
 }
 
-/// The segmented view switcher, just under the toolbar: in the toolbar's principal slot
-/// (DESIGN.md, macOS navigation) a 400-point window folds it and More behind the overflow
-/// chevron, so it sits in the window as Windows' SelectorBar does (M6.2).
+/// The view switcher (DESIGN.md, macOS navigation): a floating glass bar at the window's
+/// bottom, each view's symbol over its name, the current one in a tunnel-tinted capsule.
+/// Pages scroll under it; macOS 15 draws a material capsule in place of the glass.
 private struct ViewSwitcher: View {
     let shell: ShellModel
 
+    @Namespace private var highlight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bounces: [ShellView: Int] = [:]
+
     var body: some View {
-        Picker(Strings.views, selection: selection) {
+        HStack(spacing: 2) {
             ForEach(ShellView.allCases) { view in
-                Text(view.title).tag(view)
+                tab(view)
             }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .frame(maxWidth: .infinity)
+        .background {
+            Capsule()
+                .fill(Tokens.tunnelForeground.opacity(0.2))
+                .matchedGeometryEffect(id: shell.view, in: highlight, isSource: false)
+        }
+        .padding(4)
+        .glassBar()
+        .animation(reduceMotion ? nil : .snappy(duration: 0.32), value: shell.view)
+        .onChange(of: shell.view) { _, view in
+            bounces[view, default: 0] += 1
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Strings.views)
     }
 
-    private var selection: Binding<ShellView> {
-        Binding {
-            shell.view
-        } set: { view in
+    private func tab(_ view: ShellView) -> some View {
+        let isCurrent = shell.view == view
+        return Button {
             shell.showView(view)
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: view.symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(height: 20)
+                    .symbolEffect(.bounce, value: reduceMotion ? 0 : bounces[view, default: 0])
+                Text(view.title)
+                    .font(.system(size: 11, weight: isCurrent ? .semibold : .regular))
+            }
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .foregroundStyle(
+                isCurrent ? AnyShapeStyle(Tokens.tunnelForeground) : AnyShapeStyle(.primary)
+            )
+            .matchedGeometryEffect(id: view, in: highlight, isSource: true)
+            .contentShape(Capsule())
         }
+        .buttonStyle(GlassSegmentStyle())
+        .accessibilityLabel(view.title)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 }

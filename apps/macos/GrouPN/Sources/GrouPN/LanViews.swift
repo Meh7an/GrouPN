@@ -20,12 +20,7 @@ struct PeersView: View {
         @Bindable var peers = lan.peers
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                TextField(
-                    Strings.searchPeers,
-                    text: $peers.query,
-                    prompt: Text(Strings.searchPeers)
-                )
-                .textFieldStyle(.roundedBorder)
+                GlassSearchField(prompt: Strings.searchPeers, text: $peers.query)
                 HStack {
                     Text(peers.countLine)
                         .font(.caption)
@@ -225,13 +220,13 @@ struct ServicesView: View {
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Picker(Strings.servicesFilterName, selection: $services.filter) {
-                        Text(services.allLabel).tag(ServicesModel.Filter.all)
-                        Text(services.reachableLabel).tag(ServicesModel.Filter.reachable)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .accessibilityLabel(Strings.servicesFilterName)
+                    GlassSegmentedPicker(
+                        name: Strings.servicesFilterName,
+                        values: [ServicesModel.Filter.all, .reachable],
+                        label: { $0 == .all ? services.allLabel : services.reachableLabel },
+                        selection: $services.filter,
+                        minSegmentWidth: 72
+                    )
                     .fixedSize()
                     Spacer()
                     RefreshButton(lan: lan)
@@ -352,8 +347,7 @@ struct LocalServicesLink: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+        .groupedCard()
         .disabled(!shell.canShowLocalServices)
     }
 }
@@ -385,8 +379,7 @@ struct LanMessageView: View {
                 Button(Strings.actionConnect) {
                     Task { await shell.status.performHeroAction() }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Tokens.tunnelFill)
+                .prominentButton(tint: Tokens.tunnelFill)
             }
             if lan.isSwitchToLanVisible {
                 Button(Strings.switchToLan) {
@@ -484,7 +477,6 @@ struct Card<Content: View>: View {
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+        .groupedCard()
     }
 }

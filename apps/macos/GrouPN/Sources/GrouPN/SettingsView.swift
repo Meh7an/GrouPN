@@ -15,6 +15,7 @@ struct SettingsView: View {
             }
         }
         .frame(width: 480)
+        .capsuleButton()
     }
 }
 
@@ -36,6 +37,7 @@ private struct UpdatesTab: View {
                     .frame(maxWidth: .infinity, minHeight: 120)
             }
         }
+        .frame(minHeight: 340)
         .onAppear { updates.setActive(true) }
         .onDisappear { updates.setActive(false) }
     }

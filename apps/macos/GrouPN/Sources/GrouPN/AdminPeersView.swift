@@ -212,6 +212,7 @@ private struct AddPeerSheet: View {
                     .disabled(form.isBusy)
                 Button(Strings.adminAddButton, action: submit)
                     .keyboardShortcut(.defaultAction)
+                    .prominentButton()
                     .disabled(!form.canAdd)
             }
         }
@@ -261,6 +262,7 @@ private struct MovePeerSheet: View {
                     .disabled(isMoving)
                 Button(Strings.adminMoveButton, action: submit)
                     .keyboardShortcut(.defaultAction)
+                    .prominentButton()
                     .disabled(isMoving || !field.isValid)
             }
         }

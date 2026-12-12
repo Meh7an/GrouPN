@@ -42,6 +42,7 @@ struct ExitPickerSheet: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
+                .prominentButton()
                 .disabled(!picker.canUse)
             }
         }
@@ -113,6 +114,7 @@ struct AddressChangeSheet: View {
                     .disabled(change.isChanging)
                 Button(Strings.changeAddress, action: submit)
                     .keyboardShortcut(.defaultAction)
+                    .prominentButton()
                     .disabled(!change.canChange)
             }
         }

@@ -155,8 +155,7 @@ private struct AdminUnlockView: View {
                 Button(Strings.adminUnlockButton) {
                     Task { await admin.unlock() }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Tokens.tunnelFill)
+                .prominentButton(tint: Tokens.tunnelFill)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!admin.canUnlock)
             }

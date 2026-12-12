@@ -76,8 +76,7 @@ struct RulesView: View {
         } label: {
             Label(Strings.addRule, systemImage: "plus")
         }
-        .buttonStyle(.borderedProminent)
-        .tint(Tokens.tunnelFill)
+        .prominentButton(tint: Tokens.tunnelFill)
         .disabled(!rules.canEdit)
         if rules.isFilteredEmpty {
             Text(Strings.rulesFilteredEmpty)
@@ -158,14 +157,13 @@ private struct FilterPicker: View {
     @Bindable var rules: RulesModel
 
     var body: some View {
-        Picker(Strings.rulesFilterName, selection: $rules.filter) {
-            ForEach(RuleFilter.allCases, id: \.self) { filter in
-                Text(rules.label(of: filter)).tag(filter)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .accessibilityLabel(Strings.rulesFilterName)
+        GlassSegmentedPicker(
+            name: Strings.rulesFilterName,
+            values: RuleFilter.allCases,
+            label: rules.label(of:),
+            selection: $rules.filter,
+            minSegmentWidth: 72
+        )
         .fixedSize()
     }
 }
@@ -188,10 +186,11 @@ private struct StateLine: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 6).fill(background))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(background))
         .overlay {
             if isBypassed {
-                RoundedRectangle(cornerRadius: 6).strokeBorder(Tokens.statusBypassedForeground)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Tokens.statusBypassedForeground)
             }
         }
         .accessibilityElement(children: .combine)
@@ -295,6 +294,7 @@ private struct RuleSheet: View {
                     .disabled(editor.isSaving)
                 Button(editor.saveLabel, action: submit)
                     .keyboardShortcut(.defaultAction)
+                    .prominentButton()
                     .disabled(!editor.canSave)
             }
         }
@@ -351,6 +351,7 @@ private struct RuleImportSheet: View {
                     confirm()
                 }
                 .keyboardShortcut(.defaultAction)
+                .prominentButton()
                 .disabled(!preview.canImport)
             }
         }

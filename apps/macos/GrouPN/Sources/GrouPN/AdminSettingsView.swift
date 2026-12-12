@@ -163,8 +163,14 @@ private struct RootStepBar: View {
             IconButton(Strings.dismiss, systemImage: "xmark", action: close)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Tokens.statusBypassedBackground))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Tokens.statusBypassedForeground))
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Tokens.statusBypassedBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Tokens.statusBypassedForeground)
+        )
     }
 }
 
@@ -289,6 +295,7 @@ private struct CancelButton: View {
     var body: some View {
         Button(Strings.cancel, role: .cancel) { dismiss() }
             .keyboardShortcut(.defaultAction)
+            .prominentButton()
             .disabled(isBusy)
             .onExitCommand {
                 if !isBusy {
