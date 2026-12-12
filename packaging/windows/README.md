@@ -7,7 +7,9 @@
 - `C:\Program Files\GrouPN\`: `groupn-agent.exe`, `groupn-keeper.exe`, `groupn.exe`,
   `wireguard.dll` (WireGuardNT 1.1) and `wintun.dll` (0.14.1), with `LICENSE-MIT`,
   `LICENSE-APACHE` and `THIRD-PARTY-NOTICES.txt`. The folder goes on the system `PATH`.
-- `C:\Program Files\GrouPN\app\`: the app, self-contained (.NET and the Windows App SDK inside).
+- `C:\Program Files\GrouPN\app\<version>\`: the app, self-contained (.NET and the Windows App SDK
+  inside). Each version gets a fresh folder, since an upgrade would keep installed files whose
+  version is not older and mix two trimmed builds.
 - The `GrouPNAgent` service: LocalSystem, automatic start, restarted 5 s after a failure (three
   times, counted over a day), as `groupn-agent install` registers it.
 - The `GrouPNKeeper` service, set up the same way: it creates and holds the "GrouPN" and

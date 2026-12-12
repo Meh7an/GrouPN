@@ -88,7 +88,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
             data.display()
         )
     })?;
-    let app = folder.join("app").join(crate::win_apps::APP_EXE);
+    let app = crate::win_apps::program_in(&folder);
     let apps = AppSessions::default();
     let endpoint = Endpoint::agent();
     let (tracked, tracked_app) = (apps.clone(), app.clone());

@@ -35,7 +35,12 @@
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="GrouPN">
-        <Directory Id="AppFolder" Name="app" />
+        <!-- A folder per version, where the agent looks for the app: an upgrade installs over
+             the old files and keeps each one whose version is not older, which would mix two
+             trimmed builds (a WinRT.Runtime from one with the framework of the other). -->
+        <Directory Id="AppParent" Name="app">
+          <Directory Id="AppFolder" Name="$(ProductVersion)" />
+        </Directory>
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
@@ -160,20 +165,29 @@
     </Component>
 
     <Component Directory="AppFolder">
-      <File Id="AppExe" Source="$(StageDir)\app\GrouPN.exe" KeyPath="yes">
-        <Shortcut
-          Id="StartMenuShortcut"
-          Directory="ProgramMenuFolder"
-          Name="GrouPN"
-          WorkingDirectory="AppFolder"
-          Advertise="no" />
-      </File>
+      <File Id="AppExe" Source="$(StageDir)\app\GrouPN.exe" KeyPath="yes" />
+    </Component>
+
+    <!-- The app's entry points outlive every upgrade: the old product leaves after the new one
+         is in and would delete what its components own, and the app's own component changes
+         with the version folder. This one keeps the GUID that 0.1.1 and 0.1.2 gave the app's
+         program, so the upgrade from them keeps these too; their app\GrouPN.exe, which it then
+         no longer removes, goes here. -->
+    <Component Id="AppEntry" Directory="AppParent" Guid="976B7E60-F5F6-5705-9890-C0A3A229BF2F">
       <RegistryValue
         Root="HKLM"
         Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
         Name="GrouPN"
         Type="string"
-        Value="&quot;[#AppExe]&quot;" />
+        Value="&quot;[AppFolder]GrouPN.exe&quot;"
+        KeyPath="yes" />
+      <Shortcut
+        Id="StartMenuShortcut"
+        Directory="ProgramMenuFolder"
+        Name="GrouPN"
+        Target="[AppFolder]GrouPN.exe"
+        WorkingDirectory="AppFolder" />
+      <RemoveFile Id="OldAppExe" Name="GrouPN.exe" On="install" />
     </Component>
 
     <!-- The app hides in the tray on close, and its locked files would otherwise need a

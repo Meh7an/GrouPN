@@ -29,6 +29,15 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
 
+  <!--
+    The Windows SDK projection, and the WinRT.Runtime inside it, would otherwise follow the .NET
+    SDK that builds: the 0.1.1 and 0.1.2 releases got 10.0.26100.86 (WinRT.Runtime 2.3.1) from
+    CI's SDK, and 10.0.405 brings an older 10.0.26100.57 (2.2.0).
+  -->
+  <PropertyGroup>
+    <WindowsSdkPackageVersion>10.0.26100.86</WindowsSdkPackageVersion>
+  </PropertyGroup>
+
   <ItemGroup>
     <Content Include="Assets\SplashScreen.scale-200.png" />
     <Content Include="Assets\LockScreenLogo.scale-200.png" />

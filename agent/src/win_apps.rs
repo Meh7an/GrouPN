@@ -32,8 +32,7 @@ use windows_sys::Win32::{
     },
 };
 
-/// The app's program, in the `app` folder beside the agent.
-pub const APP_EXE: &str = "GrouPN.exe";
+const APP_EXE: &str = "GrouPN.exe";
 /// Windows Installer holds this mutex while an installation runs; files an installer may still
 /// put back must not be in use.
 const INSTALLER_MUTEX: &str = r"Global\_MSIExecute";
@@ -121,6 +120,18 @@ impl<IO: AsyncWrite + Unpin> AsyncWrite for Tracked<IO> {
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.io).poll_shutdown(cx)
     }
+}
+
+/// The app's program that the MSI installs with this agent, in `folder`, the agent's own.
+///
+/// Each version has its own folder so an upgrade never mixes the files of two builds: Windows
+/// Installer keeps an installed file whose version is not older, and a trimmed app breaks when
+/// its framework and its WinRT runtime come from different builds.
+pub fn program_in(folder: &Path) -> PathBuf {
+    folder
+        .join("app")
+        .join(env!("CARGO_PKG_VERSION"))
+        .join(APP_EXE)
 }
 
 /// The session of the process `pid` when it runs `app`.
@@ -275,6 +286,16 @@ mod tests {
             Path::new(r"C:\Program Files\GrouPN\app\GrouPN.exe"),
             Path::new(r"C:\Temp\GrouPN.exe"),
         ));
+    }
+
+    #[test]
+    fn test_program_in_versioned_folder_beside_the_agent() {
+        let folder = Path::new(r"C:\Program Files\GrouPN");
+        let expected = format!(
+            r"C:\Program Files\GrouPN\app\{}\GrouPN.exe",
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(program_in(folder), Path::new(&expected));
     }
 
     #[test]
