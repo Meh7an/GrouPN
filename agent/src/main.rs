@@ -6,6 +6,8 @@ mod limits;
 mod purge;
 mod system;
 #[cfg(windows)]
+mod win_apps;
+#[cfg(windows)]
 mod win_service;
 
 use std::{
@@ -29,6 +31,10 @@ usage: groupn-agent run [--log-file PATH] [--debug]
        groupn-agent service [--debug]          (Windows) started by the service manager
        groupn-agent install | uninstall        (Windows, elevated) registers or removes the
                                                GrouPNAgent service
+       groupn-agent restart                    (Windows, elevated) stops the service, waiting in
+                                               short steps, and starts it (the MSI)
+       groupn-agent await-ready                (Windows, elevated) waits up to 10 s for the
+                                               running service to mark itself ready (the MSI)
        groupn-agent purge                      (elevated, service stopped) deletes the saved
                                                profile, keys and logs an uninstall keeps";
 
@@ -46,6 +52,10 @@ enum Command {
     Install,
     #[cfg(windows)]
     Uninstall,
+    #[cfg(windows)]
+    Restart,
+    #[cfg(windows)]
+    AwaitReady,
     Purge,
     Help,
 }
@@ -75,6 +85,10 @@ fn parse(args: &[String]) -> Result<Command, String> {
         "install" => Ok(Command::Install),
         #[cfg(windows)]
         "uninstall" => Ok(Command::Uninstall),
+        #[cfg(windows)]
+        "restart" => Ok(Command::Restart),
+        #[cfg(windows)]
+        "await-ready" => Ok(Command::AwaitReady),
         "purge" => Ok(Command::Purge),
         "help" | "--help" | "-h" => Ok(Command::Help),
         other => Err(format!("unknown command {other:?}")),
@@ -98,6 +112,10 @@ fn main() -> ExitCode {
         Command::Install => win_service::install(),
         #[cfg(windows)]
         Command::Uninstall => win_service::uninstall(),
+        #[cfg(windows)]
+        Command::Restart => win_service::restart(),
+        #[cfg(windows)]
+        Command::AwaitReady => win_service::await_ready(),
         Command::Purge => purge::purge(),
         Command::Help => {
             println!("{USAGE}");

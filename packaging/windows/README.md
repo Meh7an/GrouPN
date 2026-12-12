@@ -4,12 +4,15 @@
 `GrouPN-<version>-arm64.msi`, with WiX 7 (`WixToolset.Sdk` through NuGet). The version comes from
 `agent/Cargo.toml`. The MSI installs, per machine:
 
-- `C:\Program Files\GrouPN\`: `groupn-agent.exe`, `groupn.exe`, `wireguard.dll` (WireGuardNT
-  1.1) and `wintun.dll` (0.14.1), with `LICENSE-MIT`, `LICENSE-APACHE` and
-  `THIRD-PARTY-NOTICES.txt`. The folder goes on the system `PATH`.
+- `C:\Program Files\GrouPN\`: `groupn-agent.exe`, `groupn-keeper.exe`, `groupn.exe`,
+  `wireguard.dll` (WireGuardNT 1.1) and `wintun.dll` (0.14.1), with `LICENSE-MIT`,
+  `LICENSE-APACHE` and `THIRD-PARTY-NOTICES.txt`. The folder goes on the system `PATH`.
 - `C:\Program Files\GrouPN\app\`: the app, self-contained (.NET and the Windows App SDK inside).
 - The `GrouPNAgent` service: LocalSystem, automatic start, restarted 5 s after a failure (three
   times, counted over a day), as `groupn-agent install` registers it.
+- The `GrouPNKeeper` service, set up the same way: it creates and holds the "GrouPN" and
+  "GrouPN Router" adapters for the agent, so they outlive the agent's restart in an upgrade.
+  Only the agent may talk to it, over a pipe only SYSTEM can open.
 - A Start menu entry, and the app starting at sign-in for every user (HKLM `Run`).
 
 The DLLs install drivers, so the MSI must match the machine: x64 for Intel and AMD, arm64 for
@@ -68,8 +71,28 @@ by itself when it finds files in use.
 ## Upgrading
 
 Run the newer MSI the same way. It replaces the installed version in place, including a rebuild
-of the same version. The service stops and starts again, `agent.json` and the logs stay, and a
-running app is closed; it starts again from the finish page or at the next sign-in.
+of the same version; `agent.json` and the logs stay. The connection stays too (M1.2):
+
+- The old agent keeps running while the files are copied: its program file is moved aside to
+  `groupn-agent.exe.old` first (Windows lets a running program's file be renamed), and deleted
+  once the install commits. Restart Manager is off for the package, so it does not stop the
+  agent for its file. Once the files are in and the keeper runs, `groupn-agent restart` (the new
+  program) writes a marker in `C:\ProgramData\GrouPN\run`, stops the old agent and starts the
+  new one, waiting in 50 ms steps. The marker tells the old agent to hand over: it leaves both adapters,
+  their addresses, routes and name rules with the keeper, and the new agent takes them over, so
+  TCP sessions over the overlay (RDP among them) ride out a gap of a second or two.
+- The new agent must mark itself ready within 10 s (`groupn-agent await-ready`), or the install
+  fails and Windows Installer rolls back to the old version, which takes the adapters back. The
+  old product is removed only after the new one is in (`MajorUpgrade` after `InstallExecute`), so
+  a failure at any point leaves the old version installed and connected.
+- A running app is closed for its files; the new agent starts it again in the tray, in each
+  signed-in session that had it, once the installer is done.
+- The keeper is not restarted: `groupn-keeper.exe` carries its own file version
+  (`keeper/Cargo.toml`), and Windows Installer replaces it only when that version rises. Raise
+  it with any change to the keeper or to the DLLs. That upgrade stops the keeper first, so it has
+  the old gap once (TCP sessions over the overlay drop), and its release notes say so.
+
+An upgrade from 0.1.x has the old gap once as well: those agents know no hand-over.
 
 ## Uninstalling
 
@@ -79,7 +102,7 @@ Settings > Apps > Installed apps > GrouPN > Uninstall, or elevated:
 msiexec /x GrouPN-0.1.0-x64.msi /qn /norestart
 ```
 
-A running app is ended first. The service is stopped and removed, then the files, the Start menu
+A running app is ended first. The services are stopped and removed, then the files, the Start menu
 entry, the `Run` value and the `PATH` entry. `C:\ProgramData\GrouPN` stays: `agent.json` (this device's keys, address,
 rules and services) and the logs, so a reinstall keeps the device as it was. The WireGuardNT and
 wintun drivers stay in the driver store, which the WireGuard app shares.
@@ -97,5 +120,6 @@ apps cannot pass it. Without the MSI file, purge first, then uninstall from Sett
 
 ```powershell
 sc.exe stop GrouPNAgent
+sc.exe stop GrouPNKeeper
 & 'C:\Program Files\GrouPN\groupn-agent.exe' purge
 ```

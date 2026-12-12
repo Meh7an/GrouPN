@@ -138,6 +138,7 @@ async fn backend_platform() -> Result<backend::windows::TunPlatform> {
         backend::windows::Settings {
             wintun: folder.join("wintun.dll"),
             state_file: std::env::temp_dir().join("per-app-spike-routes"),
+            keeper: None,
         },
     )?)
 }

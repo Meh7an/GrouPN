@@ -7,8 +7,12 @@
     Version="$(ProductVersion)"
     UpgradeCode="D7221F87-4A5E-4662-9609-6A3C5B0AF5A7"
     Scope="perMachine">
-    <!-- Two builds of one version carry different product codes; the later replaces the other. -->
+    <!-- Two builds of one version carry different product codes; the later replaces the other.
+         The old product goes after the new one is in, inside the same transaction, so a failed
+         upgrade rolls back to the old version, connected, and shared components (the keeper,
+         the DLLs) are never removed in between (M0.1, M1.2). -->
     <MajorUpgrade
+      Schedule="afterInstallExecute"
       AllowSameVersionUpgrades="yes"
       DowngradeErrorMessage="A newer version of GrouPN is already installed." />
     <MediaTemplate EmbedCab="yes" />
@@ -16,6 +20,18 @@
     <Icon Id="GrouPN.ico" SourceFile="$(StageDir)\AppIcon.ico" />
     <Property Id="ARPPRODUCTICON" Value="GrouPN.ico" />
     <Property Id="PURGE" Secure="yes" />
+    <!-- Restart Manager would stop the running agent for the file it holds, before the
+         hand-over marker exists and with the tunnel. The agent's file is moved aside instead
+         (MoveAgentAside), and the app has CloseApplication and EndApp. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <!-- Set when the installed keeper's file version is at least this package's: the keeper
+         then stays running through the upgrade. MinVersion acts as a strict lower bound, so
+         build.ps1 passes the version just below the keeper's. -->
+    <Property Id="KEEPER_CURRENT" Secure="yes">
+      <DirectorySearch Id="InstalledFolder" Path="[ProgramFiles64Folder]GrouPN" Depth="0">
+        <FileSearch Name="groupn-keeper.exe" MinVersion="$(KeeperBelow)" />
+      </DirectorySearch>
+    </Property>
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="GrouPN">
@@ -50,9 +66,65 @@
       <ServiceControl
         Id="AgentControl"
         Name="GrouPNAgent"
-        Start="install"
-        Stop="both"
+        Stop="uninstall"
         Remove="uninstall"
+        Wait="yes" />
+      <!-- MoveAgentAside's leftover, when its commit action could not delete it. -->
+      <RemoveFile Id="AgentAside" Name="groupn-agent.exe.old" On="uninstall" />
+    </Component>
+
+    <!-- The keeper holds the agent's adapters across the agent's restarts. Its file has its own
+         version, so an upgrade replaces it only when that version rises, and only uninstall
+         stops it; KeeperRestart below stops it for an upgrade that replaces it. -->
+    <Component Directory="INSTALLFOLDER">
+      <File Id="KeeperExe" Source="$(StageDir)\groupn-keeper.exe" KeyPath="yes" />
+      <ServiceInstall
+        Name="GrouPNKeeper"
+        DisplayName="GrouPN Keeper"
+        Description="Holds the GrouPN network adapters so that updates keep the connection."
+        Type="ownProcess"
+        Start="auto"
+        ErrorControl="normal"
+        Account="LocalSystem"
+        Vital="yes">
+        <ServiceConfig
+          FailureActionsWhen="failedToStopOrReturnedError"
+          OnInstall="yes"
+          OnReinstall="yes" />
+        <util:ServiceConfig
+          FirstFailureActionType="restart"
+          SecondFailureActionType="restart"
+          ThirdFailureActionType="restart"
+          RestartServiceDelayInSeconds="5"
+          ResetPeriodInDays="1" />
+      </ServiceInstall>
+      <ServiceControl
+        Id="KeeperControl"
+        Name="GrouPNKeeper"
+        Start="install"
+        Stop="uninstall"
+        Remove="uninstall"
+        Wait="yes" />
+    </Component>
+    <Component Id="KeeperRestart" Directory="INSTALLFOLDER" Condition="NOT KEEPER_CURRENT">
+      <RegistryValue
+        Root="HKLM"
+        Key="SOFTWARE\GrouPN\Installer"
+        Name="KeeperReplaced"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+      <ServiceControl
+        Id="KeeperRestartControl"
+        Name="GrouPNKeeper"
+        Start="install"
+        Stop="install"
+        Wait="yes" />
+      <!-- The agent loads the same DLLs, which such an upgrade may replace. -->
+      <ServiceControl
+        Id="KeeperRestartAgentControl"
+        Name="GrouPNAgent"
+        Stop="install"
         Wait="yes" />
     </Component>
 
@@ -150,12 +222,165 @@
       Execute="deferred"
       Impersonate="no"
       Return="ignore" />
+    <!-- The old agent keeps the tunnel while the files are copied (M1.2). A running program's
+         file may be renamed, so its file moves aside before InstallFiles; the new program then
+         restarts the service right after, waiting in short steps where Windows Installer's own
+         ServiceControl waits in whole seconds. A rollback stops the new agent, puts the old file
+         back and starts the old agent; a commit deletes the old file. -->
+    <SetProperty
+      Id="MoveAgentAside"
+      Value="&quot;[System64Folder]cmd.exe&quot; /d /c move /y &quot;[INSTALLFOLDER]groupn-agent.exe&quot; &quot;[INSTALLFOLDER]groupn-agent.exe.old&quot;"
+      Before="MoveAgentAside"
+      Sequence="execute"
+      Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+    <CustomAction
+      Id="MoveAgentAside"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+    <SetProperty
+      Id="MoveAgentBack"
+      Value="&quot;[System64Folder]cmd.exe&quot; /d /c if exist &quot;[INSTALLFOLDER]groupn-agent.exe.old&quot; move /y &quot;[INSTALLFOLDER]groupn-agent.exe.old&quot; &quot;[INSTALLFOLDER]groupn-agent.exe&quot;"
+      Before="MoveAgentBack"
+      Sequence="execute"
+      Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+    <CustomAction
+      Id="MoveAgentBack"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="rollback"
+      Impersonate="no"
+      Return="ignore" />
+    <SetProperty
+      Id="DeleteAgentAside"
+      Value="&quot;[System64Folder]cmd.exe&quot; /d /c if exist &quot;[INSTALLFOLDER]groupn-agent.exe.old&quot; del /f /q &quot;[INSTALLFOLDER]groupn-agent.exe.old&quot;"
+      Before="DeleteAgentAside"
+      Sequence="execute"
+      Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+    <CustomAction
+      Id="DeleteAgentAside"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="commit"
+      Impersonate="no"
+      Return="ignore" />
+    <SetProperty
+      Id="StartAgentBack"
+      Value="&quot;[System64Folder]net.exe&quot; start GrouPNAgent"
+      Before="StartAgentBack"
+      Sequence="execute"
+      Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+    <CustomAction
+      Id="StartAgentBack"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="rollback"
+      Impersonate="no"
+      Return="ignore" />
+    <SetProperty
+      Id="StopAgentBack"
+      Value="&quot;[System64Folder]net.exe&quot; stop GrouPNAgent"
+      Before="StopAgentBack"
+      Sequence="execute"
+      Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+    <CustomAction
+      Id="StopAgentBack"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="rollback"
+      Impersonate="no"
+      Return="ignore" />
+    <SetProperty
+      Id="RestartAgent"
+      Value="&quot;[INSTALLFOLDER]groupn-agent.exe&quot; restart"
+      Before="RestartAgent"
+      Sequence="execute"
+      Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+    <CustomAction
+      Id="RestartAgent"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="deferred"
+      Impersonate="no"
+      Return="check" />
+    <!-- An upgrade hands the tunnel over (M1.1, M1.2): the agent that stops finds the marker,
+         leaves the adapters with the keeper and records what it left; the new agent takes them
+         over. The rollback copy marks the new agent's stop too, when a failed upgrade puts the
+         old one back. -->
+    <SetProperty
+      Id="HandoverCommand"
+      Value="&quot;[System64Folder]cmd.exe&quot; /d /c (if not exist &quot;[CommonAppDataFolder]GrouPN\run&quot; mkdir &quot;[CommonAppDataFolder]GrouPN\run&quot;) &amp; type nul &gt; &quot;[CommonAppDataFolder]GrouPN\run\handover&quot;"
+      Before="InstallInitialize"
+      Sequence="execute"
+      Condition="WIX_UPGRADE_DETECTED AND NOT REMOVE ~= &quot;ALL&quot;" />
+    <SetProperty
+      Id="MarkHandover"
+      Value="[HandoverCommand]"
+      Before="MarkHandover"
+      Sequence="execute"
+      Condition="WIX_UPGRADE_DETECTED AND NOT REMOVE ~= &quot;ALL&quot;" />
+    <CustomAction
+      Id="MarkHandover"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+    <SetProperty
+      Id="MarkHandoverBack"
+      Value="[HandoverCommand]"
+      Before="MarkHandoverBack"
+      Sequence="execute"
+      Condition="WIX_UPGRADE_DETECTED AND NOT REMOVE ~= &quot;ALL&quot;" />
+    <CustomAction
+      Id="MarkHandoverBack"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="rollback"
+      Impersonate="no"
+      Return="ignore" />
+    <!-- The new agent must mark itself ready within 10 s, or the install fails and rolls back
+         to the old version, as the package scripts do on Linux and macOS. -->
+    <SetProperty
+      Id="AwaitReady"
+      Value="&quot;[INSTALLFOLDER]groupn-agent.exe&quot; await-ready"
+      Before="AwaitReady"
+      Sequence="execute"
+      Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+    <CustomAction
+      Id="AwaitReady"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="deferred"
+      Impersonate="no"
+      Return="check" />
     <InstallExecuteSequence>
       <Custom
         Action="PurgeKeptFolders"
         After="StopServices"
         Condition="PURGE = &quot;1&quot; AND REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="EndApp" Before="RemoveFiles" Condition="REMOVE ~= &quot;ALL&quot;" />
+      <!-- Rollback actions run in reverse order: the new agent stops, the new files go, the old
+           file comes back, then the old agent starts. -->
+      <Custom Action="StartAgentBack" Before="MoveAgentBack" Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+      <Custom Action="MoveAgentBack" Before="MoveAgentAside" Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+      <Custom Action="MoveAgentAside" Before="InstallFiles" Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+      <Custom Action="DeleteAgentAside" After="MoveAgentAside" Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+      <!-- StartServices starts only the keeper, so the agent the restart starts finds it. -->
+      <Custom Action="StopAgentBack" After="StartServices" Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+      <Custom
+        Action="MarkHandover"
+        After="StopAgentBack"
+        Condition="WIX_UPGRADE_DETECTED AND NOT REMOVE ~= &quot;ALL&quot;" />
+      <Custom Action="RestartAgent" After="MarkHandover" Condition="NOT REMOVE ~= &quot;ALL&quot;" />
+      <!-- After the restart, so in a rollback it runs before the new agent is stopped. -->
+      <Custom
+        Action="MarkHandoverBack"
+        After="RestartAgent"
+        Condition="WIX_UPGRADE_DETECTED AND NOT REMOVE ~= &quot;ALL&quot;" />
+      <Custom Action="AwaitReady" After="MarkHandoverBack" Condition="NOT REMOVE ~= &quot;ALL&quot;" />
     </InstallExecuteSequence>
 
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch GrouPN" />

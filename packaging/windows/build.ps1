@@ -3,8 +3,9 @@
 Builds the GrouPN MSI for one architecture.
 
 .DESCRIPTION
-Builds groupn-agent.exe and groupn.exe (static CRT), publishes the self-contained app, checks
-the WireGuardNT and wintun DLLs against their pinned SHA-256s, and builds the MSI with WiX.
+Builds groupn-agent.exe, groupn-keeper.exe and groupn.exe (static CRT), publishes the
+self-contained app, checks the WireGuardNT and wintun DLLs against their pinned SHA-256s, and
+builds the MSI with WiX.
 It downloads nothing but the NuGet packages dotnet restores.
 
 .PARAMETER Arch
@@ -60,16 +61,33 @@ function Invoke-Native {
     }
 }
 
-function Get-AgentVersion {
+function Get-CrateVersion {
+    param([string] $Crate)
     $section = ''
-    foreach ($line in Get-Content (Join-Path $Root 'agent\Cargo.toml')) {
+    foreach ($line in Get-Content (Join-Path $Root "$Crate\Cargo.toml")) {
         if ($line -match '^\s*\[(.+)\]\s*$') {
             $section = $Matches[1]
         } elseif ($section -eq 'package' -and $line -match '^\s*version\s*=\s*"([^"]+)"') {
             return $Matches[1]
         }
     }
-    throw 'agent\Cargo.toml has no [package] version'
+    throw "$Crate\Cargo.toml has no [package] version"
+}
+
+# A four-part file version one below `Version`, each part 16 bits: 0.1.0.0 gives 0.0.65535.65535.
+function Get-VersionBelow {
+    param([string] $Version)
+    $parts = [int[]]($Version -split '\.')
+    $index = $parts.Count - 1
+    while ($index -ge 0 -and $parts[$index] -eq 0) {
+        $parts[$index] = 65535
+        $index--
+    }
+    if ($index -lt 0) {
+        throw "no version is below $Version"
+    }
+    $parts[$index]--
+    return $parts -join '.'
 }
 
 function Find-Dotnet {
@@ -205,7 +223,10 @@ function Write-Notices {
 }
 
 $target = $Targets[$Arch]
-$version = Get-AgentVersion
+$version = Get-CrateVersion 'agent'
+# The keeper's file version as its build script embeds it, and the one just below, which the
+# MSI's file search needs to keep a keeper at least this new.
+$keeperBelow = Get-VersionBelow "$(Get-CrateVersion 'keeper').0"
 $dotnet = Find-Dotnet
 $stage = Join-Path $OutDir "stage-$Arch"
 $name = "GrouPN-$version-$Arch"
@@ -229,13 +250,15 @@ try {
     }
     Add-ClangToPath
     Invoke-Native cargo @(
-        'build', '--release', '--locked', '--target', $target.Triple, '-p', 'agent', '-p', 'groupn'
+        'build', '--release', '--locked', '--target', $target.Triple,
+        '-p', 'agent', '-p', 'groupn', '-p', 'keeper'
     )
 } finally {
     Pop-Location
 }
 $cargoOut = Join-Path $Root "target\$($target.Triple)\release"
-Copy-Item (Join-Path $cargoOut 'groupn-agent.exe'), (Join-Path $cargoOut 'groupn.exe') $stage
+Copy-Item (Join-Path $cargoOut 'groupn-agent.exe'), (Join-Path $cargoOut 'groupn.exe'),
+    (Join-Path $cargoOut 'groupn-keeper.exe') $stage
 
 Invoke-Native $dotnet @(
     'publish', (Join-Path $Root 'apps\windows\App\GrouPN.csproj'),
@@ -249,7 +272,8 @@ Write-Notices (Join-Path $stage 'THIRD-PARTY-NOTICES.txt')
 Invoke-Native $dotnet @(
     'build', (Join-Path $PSScriptRoot 'GrouPN.wixproj'),
     '-c', 'Release', "-p:Platform=$($target.Platform)",
-    "-p:ProductVersion=$version", "-p:StageDir=$stage", "-p:OutputName=$name",
+    "-p:ProductVersion=$version", "-p:KeeperBelow=$keeperBelow",
+    "-p:StageDir=$stage", "-p:OutputName=$name",
     '-o', $OutDir
 )
 

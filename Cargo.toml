@@ -10,6 +10,7 @@ members = [
     "core",
     "fake-agent",
     "ipc",
+    "keeper",
     "router",
     "server",
     "shared",

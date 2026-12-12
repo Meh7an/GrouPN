@@ -8,7 +8,7 @@ use agent::{
     diagnostics::{DiagnosticsSources, LogRing},
     parts::SystemClock,
     relay_events, relay_network_changes, relay_router_events,
-    resume::Start,
+    resume::{AppSessions, Start},
     serve,
     store::Store,
 };
@@ -78,6 +78,7 @@ fn program_folder() -> Result<PathBuf> {
 pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Result<()> {
     use backend::windows::{Settings, TunPlatform, WindowsProbe, WireGuard};
     use ipc::Endpoint;
+    use tokio_stream::StreamExt;
 
     let folder = program_folder()?;
     let data = windows::data_folder()?;
@@ -87,17 +88,34 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
             data.display()
         )
     })?;
+    let app = folder.join("app").join(crate::win_apps::APP_EXE);
+    let apps = AppSessions::default();
     let endpoint = Endpoint::agent();
+    let (tracked, tracked_app) = (apps.clone(), app.clone());
     let incoming = ipc::pipe::incoming(endpoint.pipe())
-        .with_context(|| format!("cannot listen on {endpoint}"))?;
+        .with_context(|| format!("cannot listen on {endpoint}"))?
+        .map(move |io| io.map(|io| crate::win_apps::Tracked::new(io, &tracked_app, &tracked)));
     tracing::info!("listening on {endpoint}");
 
+    let run_dir = agent::resume::RunDir::new(data.join("run"));
+    let left = run_dir.take_left();
+    apps.ask_reopen(&left.apps);
+    crate::win_apps::reopen_when_installed(app, apps.clone());
+    let keeper = backend::windows::connect_keeper();
     let platform = TunPlatform::new(Settings {
         wintun: folder.join("wintun.dll"),
         state_file: data.join("routes"),
+        keeper: keeper.clone(),
     })
     .context("cannot set up the router's TUN")?;
-    let tunnel = WireGuard::new(folder.join("wireguard.dll"));
+    let tunnel = WireGuard::new(folder.join("wireguard.dll"), keeper);
+    // The keeper holds a WireGuard adapter for 120 s after a hand-over; one this run was not
+    // handed is removed before anything starts.
+    if !left.tunnel
+        && let Err(error) = tunnel.sweep().await
+    {
+        tracing::warn!(%error, "removing a WireGuard adapter an earlier run left failed");
+    }
     start(
         platform,
         tunnel,
@@ -108,8 +126,11 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
                 log_ring,
                 child_logs: Vec::new(),
             },
-            // M1.2 brings the hand-over to Windows.
-            start: Start::default(),
+            start: Start {
+                left,
+                run_dir: Some(run_dir),
+                apps,
+            },
         },
         incoming,
         shutdown,
@@ -159,6 +180,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
             start: Start {
                 left,
                 run_dir: Some(run_dir),
+                apps: AppSessions::default(),
             },
         },
         incoming,
@@ -220,6 +242,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
             start: Start {
                 left,
                 run_dir: Some(run_dir),
+                apps: AppSessions::default(),
             },
         },
         incoming,

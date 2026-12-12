@@ -588,6 +588,7 @@ where
         Left {
             tunnel,
             edge: self.state.edge,
+            apps: Vec::new(),
         }
     }
 
@@ -1063,7 +1064,14 @@ where
             cdn.server = Host::Ip(address);
         }
         self.keep_exit_out().await;
+        let dialed = std::time::Instant::now();
         let outcome = self.parts.transport.connect(&config, exit).await;
+        info!(
+            ?exit,
+            ms = dialed.elapsed().as_millis(),
+            up = outcome.is_ok(),
+            "the exit answered"
+        );
         self.record_exit(outcome)
     }
 

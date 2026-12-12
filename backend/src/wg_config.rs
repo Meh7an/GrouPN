@@ -138,6 +138,26 @@ pub fn peer_stats(config: &[u8]) -> Option<PeerStats> {
     })
 }
 
+/// Whether a configuration read from the driver has `profile`'s key and the hub as its first
+/// peer at wgframe's port, as [`Config::for_profile`] sets them.
+pub fn set_for(profile: &ClientProfile, config: &[u8]) -> bool {
+    let (Some(interface), Some(peer)) = (
+        config.get(..INTERFACE_SIZE),
+        config.get(INTERFACE_SIZE..INTERFACE_SIZE + PEER_SIZE),
+    ) else {
+        return false;
+    };
+    let has_key =
+        u32_at(interface, INTERFACE_FLAGS).is_some_and(|flags| flags & HAS_PRIVATE_KEY != 0);
+    let key =
+        has_key && interface[INTERFACE_PRIVATE_KEY] == profile.wg_private_key.expose_bytes()[..];
+    let hub = u32_at(interface, INTERFACE_PEERS_COUNT).is_some_and(|count| count > 0)
+        && peer[PEER_PUBLIC_KEY] == profile.server.wg_public_key.as_bytes()[..]
+        && peer[PEER_ENDPOINT]
+            == endpoint(SocketAddrV4::new(Ipv4Addr::LOCALHOST, LOCAL_FRAME_UDP_PORT));
+    key && hub
+}
+
 fn handshake(ticks: u64) -> Timestamp {
     let seconds = i64::try_from(ticks / FILETIME_TICKS_PER_SEC).unwrap_or(i64::MAX);
     Timestamp::from_unix_seconds(seconds.saturating_sub(FILETIME_TO_UNIX_SECS))
@@ -230,6 +250,28 @@ mod tests {
         let second = &peer[PEER_SIZE + ALLOWED_IP_SIZE..];
         assert_eq!(second[ALLOWED_IP_ADDRESS], [192, 168, 40, 0]);
         assert_eq!(second[ALLOWED_IP_PREFIX_LEN], 24);
+    }
+
+    #[test]
+    fn test_set_for_knows_its_own_profile_only() {
+        let profile = profile();
+        let config = Config::for_profile(&profile);
+        assert!(set_for(&profile, config.as_bytes()));
+
+        let mut other = profile.clone();
+        other.wg_private_key = WgPrivateKey::from_bytes([8; 32]);
+        assert!(!set_for(&other, config.as_bytes()));
+        let mut other = profile.clone();
+        other.server.wg_public_key = WgPublicKey::from_bytes([4; 32]);
+        assert!(!set_for(&other, config.as_bytes()));
+
+        let mut without_key = config.as_bytes().to_vec();
+        without_key[INTERFACE_FLAGS].copy_from_slice(&REPLACE_PEERS.to_le_bytes());
+        assert!(!set_for(&profile, &without_key));
+        let mut moved = config.as_bytes().to_vec();
+        moved[INTERFACE_SIZE..][PEER_ENDPOINT][2..4].copy_from_slice(&1u16.to_be_bytes());
+        assert!(!set_for(&profile, &moved));
+        assert!(!set_for(&profile, &config.as_bytes()[..INTERFACE_SIZE]));
     }
 
     #[test]

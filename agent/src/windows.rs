@@ -22,14 +22,18 @@ impl TunnelBackend for WireGuard {
             .map_err(|error| BackendError::new(described(&error)))
     }
 
-    /// WireGuardNT's adapter goes with the process that made it (M0.1); M1.2's keeper changes
-    /// that.
-    async fn adopt(&self, _profile: &ClientProfile) -> Result<bool, BackendError> {
-        Ok(false)
+    async fn adopt(&self, profile: &ClientProfile) -> Result<bool, BackendError> {
+        WireGuard::adopt(self, profile)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
     }
 
+    /// The keeper holds the adapter, so it outlives this process (M1.2); without a keeper it
+    /// goes down.
     async fn hand_over(&self) -> Result<bool, BackendError> {
-        TunnelBackend::down(self).await.map(|()| false)
+        WireGuard::hand_over(self)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
     }
 
     async fn stats(&self) -> Result<WireGuardStats, BackendError> {
@@ -60,7 +64,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_wireguard_that_is_not_up_has_no_stats() {
-        let wireguard = WireGuard::new(PathBuf::from(r"C:\none\wireguard.dll"));
+        let wireguard = WireGuard::new(PathBuf::from(r"C:\none\wireguard.dll"), None);
         let stats = TunnelBackend::stats(&wireguard).await.unwrap();
         assert_eq!(stats, WireGuardStats::default());
     }

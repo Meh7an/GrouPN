@@ -1,15 +1,20 @@
 //! The router's `Platform` on Windows: a wintun adapter, routes through IP Helper, NRPT rules for
-//! DNS, and sockets kept on the physical interface by `IP_UNICAST_IF`.
+//! DNS, and sockets kept on the physical interface by `IP_UNICAST_IF`. The keeper holds the
+//! adapter, so a hand-over leaves it with its address, routes and rules for the next run.
 
 use std::{
     fmt, fs, io,
     net::{IpAddr, SocketAddr},
     os::windows::io::AsRawSocket,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
+use keeper::Adapter as Kept;
 use router::{
     Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TUN, TunConfig,
     Wake,
@@ -22,6 +27,7 @@ use windows_sys::Win32::Networking::WinSock::{
 };
 
 use super::{
+    Keeper,
     network::{self, AdapterSetup, Family, Snapshot, Watch},
     registry,
 };
@@ -30,10 +36,6 @@ use crate::{
     routes::{self, Route},
 };
 
-/// wintun takes the adapter's alias from the description.
-const ADAPTER_NAME: &str = "GrouPN Router";
-/// Fixed, so a run after a crash finds the same adapter instead of adding another.
-const ADAPTER_GUID: u128 = 0x8d0f_31b6_42c7_4e5a_b9d1_6e73_05ac_28f4;
 /// The TUN's IPv6 address (RFC 4193), so IPv6 routes can enter the TUN; the router rejects them.
 const IPV6_ADDRESS: &str = "fd5e:9a3c:71d4::1";
 const IPV6_PREFIX_LEN: u8 = 126;
@@ -43,8 +45,11 @@ const IPV6_PREFIX_LEN: u8 = 126;
 pub struct Settings {
     /// `wintun.dll`, loaded by this path only.
     pub wintun: PathBuf,
-    /// The file that lists the routes in place, for the sweep after a crash.
+    /// The file that lists the routes in place, for the sweep after a crash and for the next run
+    /// after a hand-over.
     pub state_file: PathBuf,
+    /// Holds the adapter across this process' restarts; without one the adapter goes with it.
+    pub keeper: Option<Arc<Keeper>>,
 }
 
 /// The router's TUN, routes and DNS on Windows.
@@ -61,6 +66,10 @@ struct Shared {
     physical: Mutex<Snapshot>,
     /// The paths of `physical`, for the agent.
     path: watch::Sender<PhysicalPath>,
+    /// The LUID of the adapter the last run handed over, until this run opens or clears it.
+    claimed: Mutex<Option<u64>>,
+    /// Set once this run hands the adapter over, so closing the TUN leaves it with the keeper.
+    handing_over: Arc<AtomicBool>,
 }
 
 /// What is set in Windows now.
@@ -85,6 +94,8 @@ impl TunPlatform {
             network: Mutex::default(),
             path: watch::Sender::new(physical_path(&physical)),
             physical: Mutex::new(physical),
+            claimed: Mutex::new(None),
+            handing_over: Arc::new(AtomicBool::new(false)),
         });
         let seen = Arc::downgrade(&shared);
         let watch = Watch::start(move || {
@@ -244,20 +255,75 @@ impl Shared {
         } else {
             applied.dns = false;
         }
+        // A handed-over adapter this run never opened; an open one goes when its TUN closes.
+        if lock(&self.claimed).take().is_some()
+            && let Err(error) = self.release()
+        {
+            failure = Some(error);
+        }
         if failure.is_none() {
             self.remove_state()?;
         }
         failure.map_or(Ok(()), Err)
     }
 
-    /// Removes what a crashed run left. Adapters go with the process that made them.
-    fn sweep(&self) -> io::Result<()> {
-        let left = match fs::read_to_string(&self.settings.state_file) {
-            Ok(text) => text.lines().filter_map(Route::parse).collect(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error),
+    /// Takes over the adapter the last run handed over to the keeper, with the routes the state
+    /// file lists and the name rules, or sweeps when none was handed over.
+    fn resume(&self) -> io::Result<bool> {
+        let Some(keeper) = &self.settings.keeper else {
+            self.sweep()?;
+            return Ok(false);
         };
-        for route in &left {
+        let Some(luid) = keeper.claim(Kept::Router)? else {
+            self.sweep()?;
+            return Ok(false);
+        };
+        let routes = self.saved_routes()?;
+        tracing::info!(
+            routes = routes.len(),
+            "took over the TUN the last run handed over"
+        );
+        let mut applied = lock(&self.network);
+        applied.routes = routes;
+        applied.dns = true;
+        drop(applied);
+        *lock(&self.claimed) = Some(luid);
+        Ok(true)
+    }
+
+    /// Leaves the adapter with the keeper, and its routes and name rules in place; the state
+    /// file lists the routes for the next run, or for the sweep without one. Without a keeper the
+    /// adapter goes with this process, so everything is cleared.
+    fn hand_over(&self) -> io::Result<()> {
+        let Some(keeper) = &self.settings.keeper else {
+            return self.clear();
+        };
+        self.handing_over.store(true, Ordering::Release);
+        let mut applied = lock(&self.network);
+        applied.wanted = None;
+        self.save(&applied.routes.iter().collect::<Vec<_>>())?;
+        let routes = applied.routes.len();
+        drop(applied);
+        let kept = keeper.keep(Kept::Router)?;
+        tracing::info!(
+            routes,
+            kept,
+            "left the TUN's routes and DNS for the next run"
+        );
+        Ok(())
+    }
+
+    /// Has the keeper remove its adapter; without a keeper there is none outside this process.
+    fn release(&self) -> io::Result<()> {
+        match &self.settings.keeper {
+            Some(keeper) => keeper.remove(Kept::Router),
+            None => Ok(()),
+        }
+    }
+
+    /// Removes what a crashed run left: its routes, its name rules and the keeper's adapter.
+    fn sweep(&self) -> io::Result<()> {
+        for route in &self.saved_routes()? {
             match network::remove_route(route) {
                 Ok(()) => tracing::info!(%route, "swept a route"),
                 Err(error) => tracing::warn!(%error, %route, "sweeping a route failed"),
@@ -266,7 +332,17 @@ impl Shared {
         if registry::clear_rules()? {
             tracing::info!("swept the name resolution rules");
         }
+        self.release()?;
         self.remove_state()
+    }
+
+    /// The routes the state file lists; none without one.
+    fn saved_routes(&self) -> io::Result<Vec<Route>> {
+        match fs::read_to_string(&self.settings.state_file) {
+            Ok(text) => Ok(text.lines().filter_map(Route::parse).collect()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
     }
 
     fn save(&self, routes: &[&Route]) -> io::Result<()> {
@@ -288,9 +364,30 @@ impl Shared {
         }
     }
 
+    /// Opens the TUN: the adapter the last run handed over as it is, else a new one, from the
+    /// keeper when there is one.
     fn open(&self, tun: &TunConfig) -> io::Result<TunDevice> {
-        let device = open_adapter(&self.settings.wintun, tun)?;
+        let release = self.settings.keeper.as_ref().map(|keeper| Release {
+            keeper: Arc::clone(keeper),
+            handing_over: Arc::clone(&self.handing_over),
+        });
+        let claimed = lock(&self.claimed).take();
+        let (device, expected) = match (&self.settings.keeper, claimed) {
+            (Some(_), Some(luid)) => (open_adapter(&self.settings.wintun, None)?, Some(luid)),
+            (Some(keeper), None) => {
+                let made = keeper.make(Kept::Router)?;
+                // From here on a failure removes the keeper's adapter as `release` drops.
+                let device = open_adapter(&self.settings.wintun, Some(tun))?;
+                (device, Some(made.luid))
+            }
+            (None, _) => (open_adapter(&self.settings.wintun, Some(tun))?, None),
+        };
         let luid = network::luid_of_index(device.if_index()?)?;
+        if expected.is_some_and(|expected| expected != luid) {
+            return Err(io::Error::other(
+                "the TUN opened by name is not the keeper's adapter",
+            ));
+        }
         for family in [Family::V4, Family::V6] {
             network::set_up_interface(AdapterSetup {
                 luid,
@@ -303,25 +400,49 @@ impl Shared {
         Ok(TunDevice {
             device,
             event: Arc::new(InterruptEvent::new()?),
+            _release: release,
         })
     }
 }
 
-fn open_adapter(wintun: &Path, tun: &TunConfig) -> io::Result<SyncDevice> {
+/// Opens the wintun adapter by its name, creating it when it is missing. `tun` sets its MTU and
+/// addresses; `None` opens a kept adapter as it is.
+fn open_adapter(wintun: &Path, tun: Option<&TunConfig>) -> io::Result<SyncDevice> {
     let wintun = wintun
         .to_str()
         .ok_or_else(|| io::Error::other("the path of wintun.dll is not valid UTF-8"))?;
-    DeviceBuilder::new()
-        .name(ADAPTER_NAME)
-        .description(ADAPTER_NAME)
-        .device_guid(ADAPTER_GUID)
-        .wintun_file(wintun.to_owned())
-        .mtu(tun.mtu)
-        // No destination: tun-rs turns one into a default route.
-        .ipv4(tun.address, tun.prefix_len, None)
-        .ipv6(IPV6_ADDRESS, IPV6_PREFIX_LEN)
-        .enable(true)
-        .build_sync()
+    let builder = DeviceBuilder::new()
+        .name(Kept::Router.name())
+        .description(Kept::Router.name())
+        .device_guid(Kept::Router.guid())
+        .wintun_file(wintun.to_owned());
+    let builder = match tun {
+        Some(tun) => builder
+            .mtu(tun.mtu)
+            // No destination: tun-rs turns one into a default route.
+            .ipv4(tun.address, tun.prefix_len, None)
+            .ipv6(IPV6_ADDRESS, IPV6_PREFIX_LEN),
+        None => builder,
+    };
+    builder.enable(true).build_sync()
+}
+
+/// Has the keeper remove its adapter once this run's TUN on it closes, unless it is being handed
+/// over.
+struct Release {
+    keeper: Arc<Keeper>,
+    handing_over: Arc<AtomicBool>,
+}
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        if self.handing_over.load(Ordering::Acquire) {
+            return;
+        }
+        if let Err(error) = self.keeper.remove(Kept::Router) {
+            tracing::warn!(%error, "removing the TUN's adapter failed");
+        }
+    }
 }
 
 impl Platform for TunPlatform {
@@ -343,6 +464,14 @@ impl Platform for TunPlatform {
 
     async fn sweep(&self) -> io::Result<()> {
         self.blocking(Shared::sweep).await
+    }
+
+    async fn resume(&self) -> io::Result<bool> {
+        self.blocking(Shared::resume).await
+    }
+
+    async fn hand_over(&self) -> io::Result<()> {
+        self.blocking(Shared::hand_over).await
     }
 
     fn bind(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
@@ -390,8 +519,10 @@ fn bind_interface(socket: &Socket, v6: bool, index: u32) -> io::Result<()> {
 
 /// The open wintun adapter.
 pub struct TunDevice {
+    // Fields drop in order: the session on the adapter ends before the keeper is told.
     device: SyncDevice,
     event: Arc<InterruptEvent>,
+    _release: Option<Release>,
 }
 
 // No Debug: tun-rs' types have none.
@@ -454,6 +585,7 @@ mod tests {
             state_file: std::env::temp_dir()
                 .join(format!("groupn-{dir}-{}", std::process::id()))
                 .join("routes"),
+            keeper: None,
         })
         .unwrap()
     }

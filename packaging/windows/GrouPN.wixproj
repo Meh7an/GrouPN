@@ -1,7 +1,7 @@
 <Project Sdk="WixToolset.Sdk/7.0.1">
   <PropertyGroup>
     <AcceptEula>wix7</AcceptEula>
-    <DefineConstants>ProductVersion=$(ProductVersion);StageDir=$(StageDir)</DefineConstants>
+    <DefineConstants>ProductVersion=$(ProductVersion);KeeperBelow=$(KeeperBelow);StageDir=$(StageDir)</DefineConstants>
     <!-- ICE03: Windows App SDK files list several languages in their version resource.
          ICE43, ICE57: the package is per-machine (ALLUSERS=1), so the Start menu shortcut is
          per-machine too; these ICEs assume it could be per-user. -->

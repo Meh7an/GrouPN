@@ -64,6 +64,7 @@ where
     let running = tokio::spawn(agent.run());
     let (stop, stopping) = watch::channel(false);
     let run_dir = start.run_dir.clone();
+    let apps = start.apps.clone();
     let handing = handle.clone();
     let service = AgentService::restore(handle, store, stopping, start)
         .await?
@@ -81,7 +82,8 @@ where
     drop(sync);
     if let Some(run_dir) = run_dir.filter(RunDir::handover_requested) {
         match handing.hand_over().await {
-            Ok(left) => {
+            Ok(mut left) => {
+                left.apps = apps.for_next_run(std::time::Instant::now());
                 if let Err(error) = run_dir.save_left(left) {
                     warn!(%error, "recording what was left for the next run failed");
                 }

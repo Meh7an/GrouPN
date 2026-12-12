@@ -156,10 +156,11 @@ mod console {
         let platform = TunPlatform::new(Settings {
             wintun: args.wintun.clone(),
             state_file: PathBuf::from(data).join("GrouPN").join("routes"),
+            keeper: None,
         })?;
         Ok((
             platform,
-            WireGuard::new(args.wireguard.clone()),
+            WireGuard::new(args.wireguard.clone(), None),
             WindowsProbe::new(),
         ))
     }

@@ -29,6 +29,12 @@ const SERVICE_TYPE: ServiceType = ServiceType::OWN_PROCESS;
 /// How long uninstall waits for the service to stop and go.
 const GONE_WAIT: Duration = Duration::from_secs(40);
 const POLL: Duration = Duration::from_millis(500);
+/// How long the MSI waits for the new agent to mark itself ready before it rolls the upgrade
+/// back, as the package scripts do (M1.1).
+const READY_WAIT: Duration = Duration::from_secs(10);
+const READY_POLL: Duration = Duration::from_millis(100);
+/// Windows Installer's own stop waits in whole seconds; the restart for an upgrade does not.
+const RESTART_POLL: Duration = Duration::from_millis(50);
 
 /// The log level `service` was started with, for the service's main function.
 static LEVEL: OnceLock<LevelFilter> = OnceLock::new();
@@ -214,6 +220,105 @@ fn try_uninstall() -> windows_service::Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// Stops the service, waiting in short steps, and starts it again. The MSI runs the new
+/// program's copy of this right after copying the files (M1.2): the old agent kept the tunnel
+/// until then, and hands it over as it stops.
+pub fn restart() -> ExitCode {
+    match try_restart() {
+        Ok(stopped) => {
+            println!(
+                "{SERVICE_NAME} stopped in {} ms and started",
+                stopped.as_millis()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("cannot restart {SERVICE_NAME}: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn try_restart() -> Result<Duration, String> {
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+        .map_err(|error| error.to_string())?;
+    let access = ServiceAccess::QUERY_STATUS | ServiceAccess::STOP | ServiceAccess::START;
+    let service = manager
+        .open_service(SERVICE_NAME, access)
+        .map_err(|error| error.to_string())?;
+    let began = std::time::Instant::now();
+    if service
+        .query_status()
+        .map_err(|error| error.to_string())?
+        .current_state
+        != ServiceState::Stopped
+    {
+        // A service already stopping refuses the request; the wait below covers it.
+        let _ = service.stop();
+        let deadline = began + STOP_WAIT + GONE_WAIT;
+        while service
+            .query_status()
+            .map_err(|error| error.to_string())?
+            .current_state
+            != ServiceState::Stopped
+        {
+            if std::time::Instant::now() >= deadline {
+                return Err(format!(
+                    "it did not stop within {:?}",
+                    STOP_WAIT + GONE_WAIT
+                ));
+            }
+            thread::sleep(RESTART_POLL);
+        }
+    }
+    let stopped = began.elapsed();
+    service
+        .start(&[] as &[&str])
+        .map_err(|error| error.to_string())?;
+    Ok(stopped)
+}
+
+/// Waits for the running service to mark itself ready: its `ready` file holds the service's own
+/// pid. The MSI runs this after starting the new agent and rolls back when it fails.
+pub fn await_ready() -> ExitCode {
+    match wait_ready() {
+        Ok(pid) => {
+            println!("{SERVICE_NAME} (pid {pid}) is ready");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{SERVICE_NAME} is not ready: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn wait_ready() -> Result<u32, String> {
+    let ready = system::windows::data_folder()
+        .map_err(|error| error.to_string())?
+        .join("run")
+        .join(agent::resume::READY_FILE);
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+        .map_err(|error| error.to_string())?;
+    let service = manager
+        .open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS)
+        .map_err(|error| error.to_string())?;
+    let deadline = std::time::Instant::now() + READY_WAIT;
+    loop {
+        let status = service.query_status().map_err(|error| error.to_string())?;
+        let marked = std::fs::read_to_string(&ready)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok());
+        match (status.current_state, status.process_id) {
+            (ServiceState::Running, Some(pid)) if marked == Some(pid) => return Ok(pid),
+            (state, _) if std::time::Instant::now() >= deadline => {
+                return Err(format!("{state:?} and no ready mark after {READY_WAIT:?}"));
+            }
+            _ => thread::sleep(READY_POLL),
+        }
+    }
 }
 
 fn elevation_hint(error: &windows_service::Error) -> &'static str {

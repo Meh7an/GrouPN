@@ -1,19 +1,23 @@
-//! What carries the agent across a restart for an upgrade (M1.1), in its runtime folder, which a
-//! reboot empties. The package scripts use it now, the auto-update (M1.3) and Windows (M1.2)
-//! next:
+//! What carries the agent across a restart for an upgrade (M1.1), in its runtime folder. The
+//! package scripts and the MSI (M1.2) use it, the auto-update (M1.3) next:
 //!
-//! - `handover`: root writes it just before restarting the agent. The agent that stops then
-//!   leaves WireGuard and the router's TUN up, with their routes and DNS where the OS can keep
-//!   them, instead of taking them down. Without it a stop takes everything down, as before.
+//! - `handover`: root or SYSTEM writes it just before restarting the agent. The agent that stops
+//!   then leaves WireGuard and the router's TUN up, with their routes and DNS where the OS can
+//!   keep them, instead of taking them down. Without it a stop takes everything down, as before.
 //! - `resume.json`: what that agent left, which the next start takes over before anything else.
 //! - `ready`: written once the new agent serves its socket and has applied its saved state. The
-//!   scripts put the old agent back when it does not come.
+//!   scripts and the MSI put the old agent back when it does not come.
+//!
+//! A reboot empties the folder on Linux and macOS; on Windows, where it is in ProgramData, the
+//! age limit does the same.
 
 use std::{
+    collections::{BTreeSet, HashMap},
     fs, io,
     net::Ipv4Addr,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
@@ -29,23 +33,30 @@ pub const READY_FILE: &str = "ready";
 pub const LEFT_FORMAT: &str = "groupn-agent-resume/1";
 /// A request or a record older than this belongs to an upgrade whose restart never came.
 pub const HANDOVER_MAX_AGE: Duration = Duration::from_secs(120);
+/// An app that disconnected this recently was most likely closed by the installer, so the next
+/// run reopens it.
+pub const APP_RECENT: Duration = Duration::from_secs(60);
 
 /// What an agent handed over to the next run.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Left {
     /// Whether WireGuard was left up, for the next run to take over.
     pub tunnel: bool,
     /// The CDN edge's address last looked up. The next run dials it without a lookup; a failed
     /// connect looks the name up again, so a stale address costs one dial.
     pub edge: Option<Ipv4Addr>,
+    /// The signed-in sessions (Windows) whose app the next run reopens once the installer is
+    /// done.
+    pub apps: Vec<u32>,
 }
 
-/// What a start gives the agent's service: what the run before left, and where this run marks
-/// itself ready. The default is a start with neither, as in tests.
+/// What a start gives the agent's service: what the run before left, where this run marks
+/// itself ready, and the sessions with an app. The default is a start with none, as in tests.
 #[derive(Debug, Clone, Default)]
 pub struct Start {
     pub left: Left,
     pub run_dir: Option<RunDir>,
+    pub apps: AppSessions,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -56,9 +67,94 @@ struct LeftRecord {
     written_at: u64,
     tunnel: bool,
     edge: Option<Ipv4Addr>,
+    #[serde(default)]
+    apps: Vec<u32>,
 }
 
-/// The agent's runtime folder: `/run/groupn` on Linux, `/var/run/groupn` on macOS.
+/// The sessions whose app is connected or was lately, and those an earlier run asked this one to
+/// reopen it in, for the next run after a hand-over.
+#[derive(Debug, Clone, Default)]
+pub struct AppSessions {
+    inner: Arc<Mutex<Sessions>>,
+}
+
+#[derive(Debug, Default)]
+struct Sessions {
+    /// Live app connections per session.
+    open: HashMap<u32, usize>,
+    /// When each session's last app connection closed.
+    closed: HashMap<u32, Instant>,
+    /// Sessions to reopen the app in, not yet done.
+    pending: BTreeSet<u32>,
+}
+
+impl AppSessions {
+    /// An app in `session` connected.
+    pub fn opened(&self, session: u32) {
+        let mut sessions = self.lock();
+        *sessions.open.entry(session).or_default() += 1;
+        sessions.pending.remove(&session);
+    }
+
+    /// An app connection in `session` closed at `now`.
+    pub fn closed(&self, session: u32, now: Instant) {
+        let mut sessions = self.lock();
+        if let Some(count) = sessions.open.get_mut(&session) {
+            *count -= 1;
+            if *count == 0 {
+                sessions.open.remove(&session);
+                sessions.closed.insert(session, now);
+            }
+        }
+    }
+
+    /// Records the sessions the last run asked this one to reopen the app in.
+    pub fn ask_reopen(&self, sessions: &[u32]) {
+        self.lock().pending.extend(sessions);
+    }
+
+    /// The sessions to reopen the app in now: asked for and with no app connected since.
+    pub fn to_reopen(&self) -> Vec<u32> {
+        let sessions = self.lock();
+        sessions
+            .pending
+            .iter()
+            .filter(|session| !sessions.open.contains_key(session))
+            .copied()
+            .collect()
+    }
+
+    /// The app was started in `session`.
+    pub fn reopened(&self, session: u32) {
+        self.lock().pending.remove(&session);
+    }
+
+    /// The sessions the next run should reopen the app in, as of `now`: with an app connected,
+    /// with one closed within [`APP_RECENT`], or still waiting to be reopened by this run.
+    pub fn for_next_run(&self, now: Instant) -> Vec<u32> {
+        let sessions = self.lock();
+        let recent = sessions
+            .closed
+            .iter()
+            .filter(|(_, at)| now.saturating_duration_since(**at) <= APP_RECENT)
+            .map(|(session, _)| *session);
+        let all: BTreeSet<u32> = sessions
+            .open
+            .keys()
+            .copied()
+            .chain(recent)
+            .chain(sessions.pending.iter().copied())
+            .collect();
+        all.into_iter().collect()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Sessions> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The agent's runtime folder: `/run/groupn` on Linux, `/var/run/groupn` on macOS,
+/// `%ProgramData%\GrouPN\run` on Windows.
 #[derive(Debug, Clone)]
 pub struct RunDir {
     path: PathBuf,
@@ -86,6 +182,7 @@ impl RunDir {
             written_at: unix_seconds(SystemTime::now()),
             tunnel: left.tunnel,
             edge: left.edge,
+            apps: left.apps,
         };
         let mut text = serde_json::to_vec(&record).map_err(io::Error::other)?;
         text.push(b'\n');
@@ -107,6 +204,7 @@ impl RunDir {
             .map(|record| Left {
                 tunnel: record.tunnel,
                 edge: record.edge,
+                apps: record.apps,
             })
             .unwrap_or_default();
         for name in [LEFT_FILE, HANDOVER_FILE, READY_FILE] {
@@ -115,6 +213,7 @@ impl RunDir {
         if left != Left::default() {
             info!(
                 tunnel = left.tunnel,
+                apps = left.apps.len(),
                 "taking over what the last run handed over"
             );
         }
@@ -171,10 +270,11 @@ mod tests {
         let left = Left {
             tunnel: true,
             edge: Some(Ipv4Addr::new(104, 16, 0, 1)),
+            apps: vec![1, 3],
         };
         fs::write(dir.path().join(HANDOVER_FILE), b"").unwrap();
         fs::write(dir.path().join(READY_FILE), b"1\n").unwrap();
-        run.save_left(left).unwrap();
+        run.save_left(left.clone()).unwrap();
 
         assert_eq!(run.take_left(), left);
 
@@ -192,6 +292,7 @@ mod tests {
             written_at: unix_seconds(SystemTime::now()) - HANDOVER_MAX_AGE.as_secs() - 10,
             tunnel: true,
             edge: None,
+            apps: Vec::new(),
         };
         fs::write(
             dir.path().join(LEFT_FILE),
@@ -233,6 +334,50 @@ mod tests {
             .set_modified(old)
             .unwrap();
         assert!(!run.handover_requested());
+    }
+
+    #[test]
+    fn test_a_record_without_apps_reads_as_none() {
+        let (dir, run) = run_dir();
+        let written_at = unix_seconds(SystemTime::now());
+        let text = format!(
+            r#"{{"format":"{LEFT_FORMAT}","written_at":{written_at},"tunnel":true,"edge":null}}"#
+        );
+        fs::write(dir.path().join(LEFT_FILE), text).unwrap();
+        let left = run.take_left();
+        assert!(left.tunnel);
+        assert!(left.apps.is_empty());
+    }
+
+    #[test]
+    fn test_apps_open_or_lately_closed_go_to_the_next_run() {
+        let apps = AppSessions::default();
+        let now = Instant::now();
+        apps.opened(1);
+        apps.opened(2);
+        apps.opened(2);
+        apps.closed(2, now);
+        apps.opened(3);
+        apps.closed(3, now);
+
+        assert_eq!(apps.for_next_run(now), vec![1, 2, 3]);
+        assert_eq!(
+            apps.for_next_run(now + APP_RECENT + Duration::from_secs(1)),
+            vec![1, 2]
+        );
+    }
+
+    #[test]
+    fn test_reopen_skips_sessions_whose_app_is_back_and_carries_the_rest() {
+        let apps = AppSessions::default();
+        apps.ask_reopen(&[4, 5, 6]);
+        apps.opened(5);
+        assert_eq!(apps.to_reopen(), vec![4, 6]);
+
+        apps.reopened(4);
+        assert_eq!(apps.to_reopen(), vec![6]);
+        let later = Instant::now() + APP_RECENT * 10;
+        assert_eq!(apps.for_next_run(later), vec![5, 6]);
     }
 
     #[test]

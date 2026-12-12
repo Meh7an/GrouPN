@@ -21,6 +21,8 @@ namespace GrouPN;
 /// </summary>
 public partial class App : Application
 {
+    private const string TrayOption = "--tray";
+
     private readonly CancellationTokenSource _stop = new();
     private PipeAgentGateway? _gateway;
     private MainWindow? _main;
@@ -100,7 +102,11 @@ public partial class App : Application
 
         Program.LaunchedAgain += (_, _) => dispatcher.TryEnqueue(OpenMain);
         _ = RunShellAsync(shell);
-        OpenMain();
+        // The agent reopens the app after an upgrade with --tray: back in the tray, no window.
+        if (!Environment.GetCommandLineArgs().Contains(TrayOption))
+        {
+            OpenMain();
+        }
     }
 
     private async Task RunShellAsync(ShellViewModel shell)

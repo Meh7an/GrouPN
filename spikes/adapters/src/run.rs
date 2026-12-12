@@ -639,7 +639,7 @@ fn wireguard(_dlls: &Path) -> WireGuard {
 
 #[cfg(windows)]
 fn wireguard(dlls: &Path) -> WireGuard {
-    WireGuard::new(dlls.join("wireguard.dll"))
+    WireGuard::new(dlls.join("wireguard.dll"), None)
 }
 
 #[cfg(target_os = "linux")]
@@ -653,6 +653,7 @@ async fn backend_platform(dlls: &Path) -> Result<Backend> {
     Ok(Backend::new(backend::windows::Settings {
         wintun: dlls.join("wintun.dll"),
         state_file: std::env::temp_dir().join("adapter-spike-routes"),
+        keeper: None,
     })?)
 }
 

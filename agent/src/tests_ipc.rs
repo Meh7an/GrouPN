@@ -22,7 +22,7 @@ use crate::{
     Agent, Parts, ServeError, Settings,
     diagnostics::DiagnosticsSources,
     fake::{FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel, sample_profile},
-    resume::{HANDOVER_FILE, LEFT_FILE, READY_FILE, RunDir, Start},
+    resume::{AppSessions, HANDOVER_FILE, LEFT_FILE, READY_FILE, RunDir, Start},
     serve,
     store::{Saved, Store},
 };
@@ -128,6 +128,7 @@ impl Place {
         let start = Start {
             left: run_dir.take_left(),
             run_dir: Some(run_dir),
+            apps: AppSessions::default(),
         };
         let served = tokio::spawn(serve(
             agent,

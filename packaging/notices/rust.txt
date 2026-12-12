@@ -1,5 +1,5 @@
 Third-party Rust crates in GrouPN
-Cargo.lock stamp: 537e081d0a7335578b25a8277b43e48e64966c288941f7c9ef27caaff101f22d
+Cargo.lock stamp: b3bc454f941f24bbc513983ca7014a706cd92b18ef6d1da2ccdffaa2bb1446e2
 
 The Rust crates linked into groupn-agent, groupn, groupn-linux, groupn-server and wgframe, by
 license. Each license's text follows the crates that use it.

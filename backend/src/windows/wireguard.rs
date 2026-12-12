@@ -1,6 +1,7 @@
-//! wg0 through WireGuardNT: the agent loads the official `wireguard.dll`, makes the adapter, and
-//! sets its address, MTU and routes. The adapter goes with the process, so no key is on disk and
-//! nothing outlives a crash.
+//! wg0 through WireGuardNT: the agent loads the official `wireguard.dll` and sets the adapter's
+//! address, MTU and routes. The keeper service creates and holds the adapter (M1.2), so it can
+//! outlive the agent across an upgrade; without a keeper the agent creates it itself, and it goes
+//! with the process. Either way no key is on disk.
 
 use std::{
     ffi::c_void,
@@ -11,6 +12,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+use keeper::Adapter as Kept;
 use libloading::os::windows::{Library, Symbol};
 use router::Network;
 use shared::{
@@ -24,6 +26,7 @@ use windows_sys::{
 };
 
 use super::{
+    Keeper,
     network::{self, AdapterSetup, Family},
     sys::is,
 };
@@ -32,15 +35,6 @@ use crate::{
     wg_config::{self, Config},
 };
 
-/// The adapter's name and tunnel type. Never `wg0`: the old app's tunnel has that name.
-const ADAPTER_NAME: &str = "GrouPN";
-/// Fixed, so Windows treats each run as the same network.
-const ADAPTER_GUID: GUID = GUID {
-    data1: 0x5f2b_9c10,
-    data2: 0x7e34,
-    data3: 0x4d86,
-    data4: [0xa1, 0x0b, 0x3c, 0x95, 0xd8, 0x47, 0xe2, 0x6f],
-};
 /// `WIREGUARD_ADAPTER_STATE_UP`.
 const STATE_UP: i32 = 1;
 const STATE_DOWN: i32 = 0;
@@ -87,7 +81,7 @@ pub struct Stats {
     pub sent_bytes: u64,
 }
 
-/// wg0 on Windows. Dropping it removes the adapter.
+/// wg0 on Windows.
 #[derive(Debug)]
 pub struct WireGuard {
     shared: Arc<Shared>,
@@ -96,15 +90,18 @@ pub struct WireGuard {
 #[derive(Debug)]
 struct Shared {
     dll: PathBuf,
+    keeper: Option<Arc<Keeper>>,
     adapter: Mutex<Option<Adapter>>,
 }
 
 impl WireGuard {
-    /// wg0 through `dll`, the official `wireguard.dll`, loaded by this path only.
-    pub fn new(dll: PathBuf) -> Self {
+    /// wg0 through `dll`, the official `wireguard.dll`, loaded by this path only; its adapter
+    /// comes from `keeper` when there is one.
+    pub fn new(dll: PathBuf, keeper: Option<Arc<Keeper>>) -> Self {
         Self {
             shared: Arc::new(Shared {
                 dll,
+                keeper,
                 adapter: Mutex::new(None),
             }),
         }
@@ -115,24 +112,44 @@ impl WireGuard {
     /// # Errors
     /// Returns why the adapter could not be made or set up; nothing of it is left then.
     pub async fn up(&self, profile: &ClientProfile) -> Result<(), Error> {
-        let shared = Arc::clone(&self.shared);
         let profile = profile.clone();
-        spawn_blocking(move || shared.up(&profile))
-            .await
-            .map_err(|_| Error::Stopped)?
+        self.blocking(move |shared| shared.up(&profile)).await
     }
 
-    /// Takes wg0 down; nothing to take down is no error.
+    /// Takes wg0 down, also one an earlier run left with the keeper; nothing to take down is no
+    /// error.
     ///
     /// # Errors
     /// Returns why the adapter could not be removed.
     pub async fn down(&self) -> Result<(), Error> {
-        let shared = Arc::clone(&self.shared);
-        spawn_blocking(move || {
-            *shared.lock() = None;
-        })
-        .await
-        .map_err(|_| Error::Stopped)
+        self.blocking(Shared::down).await
+    }
+
+    /// Takes over the wg0 an earlier run handed over when it is set for `profile`: the hub as
+    /// its peer, this device's key and its overlay address. Returns whether it was kept.
+    ///
+    /// # Errors
+    /// Returns why the keeper or the driver could not be asked.
+    pub async fn adopt(&self, profile: &ClientProfile) -> Result<bool, Error> {
+        let profile = profile.clone();
+        self.blocking(move |shared| shared.adopt(&profile)).await
+    }
+
+    /// Leaves wg0 up with the keeper for the next run. Without a keeper it goes down. Returns
+    /// whether it was left up.
+    ///
+    /// # Errors
+    /// Returns why the keeper could not be asked, or the adapter removed.
+    pub async fn hand_over(&self) -> Result<bool, Error> {
+        self.blocking(Shared::hand_over).await
+    }
+
+    /// Removes a wg0 an earlier run left with the keeper that this run will not take over.
+    ///
+    /// # Errors
+    /// Returns why the keeper could not be asked.
+    pub async fn sweep(&self) -> Result<(), Error> {
+        self.blocking(Shared::release).await
     }
 
     /// Reads wg0's state and counters.
@@ -140,13 +157,22 @@ impl WireGuard {
     /// # Errors
     /// Returns why the driver could not be asked.
     pub async fn stats(&self) -> Result<Stats, Error> {
-        let shared = Arc::clone(&self.shared);
-        spawn_blocking(move || match &*shared.lock() {
+        self.blocking(|shared| match &*shared.lock() {
             Some(adapter) => adapter.stats(),
             None => Ok(Stats::default()),
         })
         .await
-        .map_err(|_| Error::Stopped)?
+    }
+
+    /// Runs `work` on the blocking pool: the driver and the keeper may take their time.
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Shared) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        let shared = Arc::clone(&self.shared);
+        spawn_blocking(move || work(&shared))
+            .await
+            .map_err(|_| Error::Stopped)?
     }
 }
 
@@ -158,6 +184,7 @@ impl Shared {
     fn up(&self, profile: &ClientProfile) -> Result<(), Error> {
         let mut adapter = self.lock();
         *adapter = None;
+        self.release()?;
         let address = IpAddr::V4(profile.peer.address());
         if let Some(holder) = network::holder_of(address, None)
             .map_err(Error::windows("reading this machine's addresses"))?
@@ -168,14 +195,91 @@ impl Shared {
             });
         }
         let api = Arc::new(Api::load(&self.dll)?);
-        let made = Adapter::create(api)?;
-        made.set_up(profile)?;
-        *adapter = Some(made);
-        Ok(())
+        let made = match &self.keeper {
+            Some(keeper) => {
+                let made = keeper
+                    .make(Kept::WireGuard)
+                    .map_err(Error::windows("asking the keeper for the adapter"))?;
+                Adapter::open(api, made.luid)
+            }
+            None => Adapter::create(api),
+        };
+        let set_up = made.and_then(|made| made.set_up(profile).map(|()| made));
+        match set_up {
+            Ok(made) => {
+                *adapter = Some(made);
+                Ok(())
+            }
+            Err(error) => {
+                if let Err(release) = self.release() {
+                    tracing::warn!(error = %release, "removing the half-made adapter failed");
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn down(&self) -> Result<(), Error> {
+        if let Some(adapter) = self.lock().take() {
+            // Down first: an adapter the keeper holds stays until the keeper removes it.
+            if let Err(error) = adapter.set_state(STATE_DOWN) {
+                tracing::warn!(%error, "setting wg0 down failed");
+            }
+        }
+        self.release()
+    }
+
+    fn adopt(&self, profile: &ClientProfile) -> Result<bool, Error> {
+        let Some(keeper) = &self.keeper else {
+            return Ok(false);
+        };
+        let Some(luid) = keeper
+            .claim(Kept::WireGuard)
+            .map_err(Error::windows("asking the keeper for the kept adapter"))?
+        else {
+            return Ok(false);
+        };
+        let adapter = Adapter::open(Arc::new(Api::load(&self.dll)?), luid)?;
+        let address = IpAddr::V4(profile.peer.address());
+        let holder = network::holder_of(address, None)
+            .map_err(Error::windows("reading this machine's addresses"))?;
+        let set = adapter.state()? == STATE_UP
+            && holder == Some(luid)
+            && wg_config::set_for(profile, adapter.configuration()?.as_bytes());
+        if set {
+            tracing::info!("kept the WireGuard adapter the last run handed over");
+            *self.lock() = Some(adapter);
+        }
+        Ok(set)
+    }
+
+    fn hand_over(&self) -> Result<bool, Error> {
+        let Some(keeper) = &self.keeper else {
+            self.down()?;
+            return Ok(false);
+        };
+        // Closing this run's handle leaves the keeper's adapter up, configured.
+        if self.lock().take().is_none() {
+            return Ok(false);
+        }
+        keeper
+            .keep(Kept::WireGuard)
+            .map_err(Error::windows("asking the keeper to keep the adapter"))
+    }
+
+    /// Has the keeper remove its adapter; without a keeper there is none outside this process.
+    fn release(&self) -> Result<(), Error> {
+        match &self.keeper {
+            Some(keeper) => keeper
+                .remove(Kept::WireGuard)
+                .map_err(Error::windows("asking the keeper to remove the adapter")),
+            None => Ok(()),
+        }
     }
 }
 
 type CreateAdapter = unsafe extern "system" fn(*const u16, *const u16, *const GUID) -> *mut c_void;
+type OpenAdapter = unsafe extern "system" fn(*const u16) -> *mut c_void;
 type CloseAdapter = unsafe extern "system" fn(*mut c_void);
 type GetAdapterLuid = unsafe extern "system" fn(*mut c_void, *mut NET_LUID_LH);
 type SetAdapterState = unsafe extern "system" fn(*mut c_void, i32) -> i32;
@@ -188,6 +292,7 @@ struct Api {
     // Holds the DLL in memory for the pointers below.
     _library: Library,
     create: CreateAdapter,
+    open: OpenAdapter,
     close: CloseAdapter,
     luid: GetAdapterLuid,
     set_state: SetAdapterState,
@@ -224,6 +329,7 @@ impl Api {
         unsafe {
             Ok(Self {
                 create: function(&library, b"WireGuardCreateAdapter\0").map_err(failed)?,
+                open: function(&library, b"WireGuardOpenAdapter\0").map_err(failed)?,
                 close: function(&library, b"WireGuardCloseAdapter\0").map_err(failed)?,
                 luid: function(&library, b"WireGuardGetAdapterLUID\0").map_err(failed)?,
                 set_state: function(&library, b"WireGuardSetAdapterState\0").map_err(failed)?,
@@ -246,7 +352,8 @@ unsafe fn function<F: Copy>(library: &Library, name: &[u8]) -> Result<F, libload
     Ok(*symbol)
 }
 
-/// A WireGuardNT adapter, removed when dropped.
+/// This run's handle on the WireGuardNT adapter. Closing it removes an adapter this process
+/// created; the keeper's stays.
 struct Adapter {
     api: Arc<Api>,
     handle: *mut c_void,
@@ -266,13 +373,30 @@ impl fmt::Debug for Adapter {
 
 impl Adapter {
     fn create(api: Arc<Api>) -> Result<Self, Error> {
-        let name = super::sys::wide(ADAPTER_NAME);
+        let name = super::sys::wide(Kept::WireGuard.name());
+        let guid = GUID::from_u128(Kept::WireGuard.guid());
         // SAFETY: both strings are NUL-terminated and the GUID outlives the call.
-        let handle = unsafe { (api.create)(name.as_ptr(), name.as_ptr(), &ADAPTER_GUID) };
-        if handle.is_null() {
-            return Err(Error::windows("making the adapter")(
-                io::Error::last_os_error(),
+        let handle = unsafe { (api.create)(name.as_ptr(), name.as_ptr(), &guid) };
+        Self::from_handle(api, handle, "making the adapter")
+    }
+
+    /// Opens the keeper's adapter by name, and checks that it is the one with `luid`.
+    fn open(api: Arc<Api>, luid: u64) -> Result<Self, Error> {
+        let name = super::sys::wide(Kept::WireGuard.name());
+        // SAFETY: the name is NUL-terminated and outlives the call.
+        let handle = unsafe { (api.open)(name.as_ptr()) };
+        let adapter = Self::from_handle(api, handle, "opening the keeper's adapter")?;
+        if adapter.luid != luid {
+            return Err(Error::windows("opening the keeper's adapter")(
+                io::Error::other("the adapter by that name is another one"),
             ));
+        }
+        Ok(adapter)
+    }
+
+    fn from_handle(api: Arc<Api>, handle: *mut c_void, what: &'static str) -> Result<Self, Error> {
+        if handle.is_null() {
+            return Err(Error::windows(what)(io::Error::last_os_error()));
         }
         let mut luid = NET_LUID_LH::default();
         // SAFETY: `handle` is an open adapter and `luid` a valid out pointer.
@@ -336,13 +460,18 @@ impl Adapter {
         )
     }
 
-    fn stats(&self) -> Result<Stats, Error> {
+    fn state(&self) -> Result<i32, Error> {
         let mut state = STATE_DOWN;
         // SAFETY: `handle` is an open adapter and `state` a valid out pointer.
         ok(
             unsafe { (self.api.get_state)(self.handle, &mut state) },
             "reading wg0's state",
         )?;
+        Ok(state)
+    }
+
+    fn stats(&self) -> Result<Stats, Error> {
+        let state = self.state()?;
         let config = self.configuration()?;
         let peer = wg_config::peer_stats(config.as_bytes()).unwrap_or_default();
         let mtu = network::interface_mtu(self.luid).map_err(Error::windows("reading wg0's MTU"))?;
@@ -378,11 +507,8 @@ impl Adapter {
 
 impl Drop for Adapter {
     fn drop(&mut self) {
-        // SAFETY: the adapter is ours, open, and closed once; closing removes it.
-        unsafe {
-            (self.api.set_state)(self.handle, STATE_DOWN);
-            (self.api.close)(self.handle);
-        }
+        // SAFETY: the handle is open and closed once.
+        unsafe { (self.api.close)(self.handle) };
         self.handle = ptr::null_mut();
     }
 }
@@ -422,9 +548,21 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let wireguard = WireGuard::new(PathBuf::from(r"C:\none\wireguard.dll"));
+            let wireguard = WireGuard::new(PathBuf::from(r"C:\none\wireguard.dll"), None);
             wireguard.down().await.unwrap();
             assert_eq!(wireguard.stats().await.unwrap(), Stats::default());
+        });
+    }
+
+    #[test]
+    fn test_without_a_keeper_nothing_is_handed_over_or_swept() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let wireguard = WireGuard::new(PathBuf::from(r"C:\none\wireguard.dll"), None);
+            assert!(!wireguard.hand_over().await.unwrap());
+            wireguard.sweep().await.unwrap();
         });
     }
 }
