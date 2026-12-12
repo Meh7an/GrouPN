@@ -151,6 +151,7 @@ public sealed class ShellViewModelTests
 
         await Wait.Until(() => shell.Status.IsServiceReconnecting);
         Assert.AreEqual(ShellPage.Main, shell.Page);
+        await Wait.Until(() => _delay.PendingDurations.Contains(ShellViewModel.GraceTime));
         _delay.Release(ShellViewModel.GraceTime);
         await Wait.Until(() => shell.Page == ShellPage.Unreachable);
         Assert.IsFalse(shell.Status.IsReachable);
@@ -203,6 +204,7 @@ public sealed class ShellViewModelTests
         _gateway.EndStream();
         await Wait.Until(() => shell.Status.IsServiceReconnecting);
         _gateway.Push(Statuses.Off());
+        await Wait.Until(() => _delay.PendingDurations.Contains(TimeSpan.FromSeconds(0.5)));
         _delay.Release(TimeSpan.FromSeconds(0.5));
 
         await Wait.Until(() => shell.Status.HeroState == HeroState.Off);
@@ -462,7 +464,7 @@ public sealed class ShellViewModelTests
         _gateway.Push(Statuses.Off());
         await Wait.Until(() => shell.Page == ShellPage.Main);
         _gateway.EndStream();
-        await Wait.Until(() => shell.Status.IsServiceReconnecting);
+        await Wait.Until(() => _delay.PendingDurations.Contains(ShellViewModel.GraceTime));
         _delay.Release(ShellViewModel.GraceTime);
         await Wait.Until(() => shell.Page == ShellPage.Unreachable);
 
