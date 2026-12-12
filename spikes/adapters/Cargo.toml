@@ -25,4 +25,4 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Netwo
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 backend = { version = "0.1.0", path = "../../backend" }
 transport = { version = "0.1.0", path = "../../transport" }
-wgframe = { version = "0.1.2", path = "../../wgframe" }
+wgframe = { version = "0.2.0", path = "../../wgframe" }

@@ -25,4 +25,4 @@ router = { version = "0.1.0", path = "../../router" }
 shared = { version = "0.1.0", path = "../../shared" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util"] }
 transport = { version = "0.1.0", path = "../../transport" }
-wgframe = { version = "0.1.2", path = "../../wgframe" }
+wgframe = { version = "0.2.0", path = "../../wgframe" }

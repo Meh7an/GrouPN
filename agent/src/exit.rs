@@ -9,6 +9,7 @@ use tokio::{
     io::{ReadHalf, WriteHalf},
     sync::mpsc,
 };
+use tracing::warn;
 use transport::{Client, Event, Stream};
 
 use crate::parts::{Signal, Transport};
@@ -36,9 +37,10 @@ impl Transport for Client {
     type Upstream = FrameUpstream;
 
     async fn connect(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
-        Client::connect(self, config, exit)
-            .await
-            .map_err(|error| error.failure())
+        Client::connect(self, config, exit).await.map_err(|error| {
+            warn!(?exit, ?error, "the exit failed");
+            error.failure()
+        })
     }
 
     async fn disconnect(&self) {

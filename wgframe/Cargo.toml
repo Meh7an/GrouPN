@@ -1,6 +1,6 @@
 [package]
 name = "wgframe"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 description = "WireGuard's UDP carried as one framed TCP stream, as a library and a binary"
 license = "MIT OR Apache-2.0"
