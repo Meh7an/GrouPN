@@ -474,8 +474,8 @@ impl Window {
 }
 
 /// The primary menu (DESIGN.md, Linux): Import Bundle…, Diagnostics, Admin, Preferences,
-/// Keyboard Shortcuts, About GrouPN, Quit. Preferences and Keyboard Shortcuts exist with their
-/// actions disabled until their milestones.
+/// Keyboard Shortcuts, About GrouPN, Quit. Keyboard Shortcuts exists with its action disabled
+/// until its milestone.
 fn primary_menu(quit_section: &gio::Menu) -> gio::Menu {
     let menu = gio::Menu::new();
     let import = gio::Menu::new();

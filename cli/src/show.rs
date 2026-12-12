@@ -59,6 +59,41 @@ pub fn rule_import(report: &RuleImport, dry_run: bool) -> String {
     text
 }
 
+/// The automatic updates: on or off, the versions, and how the last check and install ended.
+pub fn updates(updates: &v1::Updates, now: Timestamp) -> String {
+    let outcome = |outcome: &Option<v1::UpdateOutcome>| {
+        outcome.as_ref().map_or_else(
+            || "none yet".to_owned(),
+            |outcome| {
+                let at = outcome.at.as_ref().map_or_else(
+                    || "at an unknown time".to_owned(),
+                    |at| format!("{} ago", ago(Timestamp::from_unix_seconds(at.seconds), now)),
+                );
+                format!("{at}: {}", outcome.detail)
+            },
+        )
+    };
+    let mut text = String::new();
+    let _ = writeln!(
+        text,
+        "automatic updates  {}",
+        if updates.enabled { "on" } else { "off" }
+    );
+    let _ = writeln!(text, "installed          {}", updates.installed_version);
+    let _ = writeln!(
+        text,
+        "newest release     {}",
+        updates.latest_version.as_deref().unwrap_or("not known yet")
+    );
+    let _ = writeln!(text, "last check         {}", outcome(&updates.last_check));
+    let _ = writeln!(
+        text,
+        "last install       {}",
+        outcome(&updates.last_install)
+    );
+    text
+}
+
 /// The audit log, newest first: when, the action, who signed it, and how it ended.
 pub fn audit(log: &AuditLog, now: Timestamp) -> Result<String> {
     let mut text = String::new();

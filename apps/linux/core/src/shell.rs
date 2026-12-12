@@ -11,6 +11,7 @@ use crate::{
     local::LocalServices,
     rules::RulesModel,
     status::{ExitPicker, Link, StatusModel},
+    updates::UpdatesModel,
 };
 
 /// What the main window shows.
@@ -91,6 +92,8 @@ pub struct Shell {
     pub exit_picker: Option<ExitPicker>,
     /// The Change My Address dialog while it is open.
     pub address_change: Option<AddressChange>,
+    /// The Preferences dialog while it is open.
+    pub preferences: Option<UpdatesModel>,
     page: Page,
     view: View,
 }
@@ -112,6 +115,7 @@ impl Shell {
             diagnostics,
             exit_picker: None,
             address_change: None,
+            preferences: None,
             page: Page::Starting,
             view: View::Status,
         }

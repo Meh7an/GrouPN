@@ -96,6 +96,23 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Automatic updates: how they stand, on or off for this device, or a check now.
+    Update {
+        #[command(subcommand)]
+        action: Option<UpdateCommand>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum UpdateCommand {
+    /// The installed version, the newest release, and the last check and install (the default).
+    Status,
+    /// Installs new releases by themselves (the default).
+    On,
+    /// Never installs a release by itself; checks still show a newer one.
+    Off,
+    /// Checks now, and installs a newer release when updates are on; `update` shows the result.
+    Check,
 }
 
 #[derive(Debug, Subcommand)]
@@ -248,7 +265,42 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Address(command) => overlay::address(&mut client, command).await,
         Command::Admin(args) => admin::run(&mut client, args).await,
         Command::Diagnostics { out } => diagnostics(&mut client, out).await,
+        Command::Update { action } => update(&mut client, action).await,
     }
+}
+
+async fn update(client: &mut Client, action: Option<UpdateCommand>) -> Result<()> {
+    let enabled = match action.unwrap_or(UpdateCommand::Status) {
+        UpdateCommand::Status => {
+            let answer = client.get_updates(v1::GetUpdatesRequest {}).await?;
+            return match answer.into_inner().result {
+                Some(v1::get_updates_response::Result::Updates(updates)) => {
+                    print!("{}", show::updates(&updates, shared::Timestamp::now()));
+                    Ok(())
+                }
+                Some(v1::get_updates_response::Result::Error(error)) => Err(refused(error)),
+                None => bail!("the agent sent an empty answer"),
+            };
+        }
+        UpdateCommand::Check => {
+            let answer = client
+                .check_for_updates(v1::CheckForUpdatesRequest {})
+                .await?;
+            return done(answer.into_inner().result.map(|result| match result {
+                v1::check_for_updates_response::Result::Done(_) => Ok(()),
+                v1::check_for_updates_response::Result::Error(error) => Err(error),
+            }));
+        }
+        UpdateCommand::On => true,
+        UpdateCommand::Off => false,
+    };
+    let answer = client
+        .set_auto_update(v1::SetAutoUpdateRequest { enabled })
+        .await?;
+    done(answer.into_inner().result.map(|result| match result {
+        v1::set_auto_update_response::Result::Done(_) => Ok(()),
+        v1::set_auto_update_response::Result::Error(error) => Err(error),
+    }))
 }
 
 /// Reads a unary answer that is either done or refused.

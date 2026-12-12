@@ -24,8 +24,16 @@ sha256sum -c --ignore-missing SHA256SUMS            # Linux
 shasum -a 256 -c --ignore-missing SHA256SUMS        # macOS
 ```
 
-On Windows, compare `Get-FileHash <file>` with its line in `SHA256SUMS`. Every file also has a
-build provenance attestation from this repository's release workflow:
+On Windows, compare `Get-FileHash <file>` with its line in `SHA256SUMS`. `SHA256SUMS.minisig`
+signs `SHA256SUMS` with the GrouPN release key, the one devices check before they install a
+release by themselves; with [minisign](https://jedisct1.github.io/minisign/) and
+[the public key](https://github.com/meh7an/GrouPN/blob/{tag}/packaging/release/minisign.pub):
+
+```sh
+minisign -V -p minisign.pub -m SHA256SUMS
+```
+
+Every file also has a build provenance attestation from this repository's release workflow:
 
 ```sh
 gh attestation verify <file> --repo meh7an/GrouPN

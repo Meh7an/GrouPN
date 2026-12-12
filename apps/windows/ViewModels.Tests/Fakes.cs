@@ -145,6 +145,30 @@ internal sealed class FakeGateway : IAgentGateway
     /// <summary>The client named in each ExportDiagnostics, in order.</summary>
     public List<string> DiagnosticsClients { get; } = [];
 
+    /// <summary>
+    /// What GetUpdates answers. As fake-agent: on, never checked; SetAutoUpdate stores the flag
+    /// and CheckForUpdates finds this version the newest, now.
+    /// </summary>
+    public Updates AgentUpdates { get; set; } = UpdateSamples.NeverChecked();
+
+    /// <summary>While set, the update calls fail as on an agent before revision 10.</summary>
+    public bool UpdatesOutdated { get; set; }
+
+    /// <summary>While set, the update calls fail as with no agent on the pipe.</summary>
+    public bool UpdatesUnavailable { get; set; }
+
+    /// <summary>Answers SetAutoUpdate and CheckForUpdates instead of making the change.</summary>
+    public Error? UpdateRefusal { get; set; }
+
+    public int UpdateReads { get; private set; }
+
+    public int UpdateChecks { get; private set; }
+
+    /// <summary>Each SetAutoUpdate's flag, in order.</summary>
+    public List<bool> AutoUpdatesSet { get; } = [];
+
+    public AgentInfo AgentInfo { get; set; } = new() { Version = "0.1.2", ContractRevision = 9 };
+
     /// <summary>Every challenge asked for, in order.</summary>
     public List<AdminAction> Challenges { get; } = [];
 
@@ -394,6 +418,96 @@ internal sealed class FakeGateway : IAgentGateway
             throw new AgentUnavailableException("no agent", null);
         }
         return Task.FromResult(DiagnosticsReply());
+    }
+
+    public Task<GetAgentInfoResponse> GetAgentInfoAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(new GetAgentInfoResponse { Info = AgentInfo.Clone() });
+
+    public Task<GetUpdatesResponse> GetUpdatesAsync(CancellationToken cancellationToken)
+    {
+        UpdateReads++;
+        return UpdateFault() is { } fault
+            ? Task.FromException<GetUpdatesResponse>(fault)
+            : Task.FromResult(new GetUpdatesResponse { Updates = AgentUpdates.Clone() });
+    }
+
+    public Task<SetAutoUpdateResponse> SetAutoUpdateAsync(
+        bool enabled,
+        CancellationToken cancellationToken)
+    {
+        AutoUpdatesSet.Add(enabled);
+        if (UpdateFault() is { } fault)
+        {
+            return Task.FromException<SetAutoUpdateResponse>(fault);
+        }
+        if (UpdateRefusal is { } refusal)
+        {
+            return Task.FromResult(new SetAutoUpdateResponse { Error = refusal });
+        }
+        AgentUpdates.Enabled = enabled;
+        return Task.FromResult(new SetAutoUpdateResponse { Done = new Done() });
+    }
+
+    public Task<CheckForUpdatesResponse> CheckForUpdatesAsync(CancellationToken cancellationToken)
+    {
+        UpdateChecks++;
+        if (UpdateFault() is { } fault)
+        {
+            return Task.FromException<CheckForUpdatesResponse>(fault);
+        }
+        if (UpdateRefusal is { } refusal)
+        {
+            return Task.FromResult(new CheckForUpdatesResponse { Error = refusal });
+        }
+        AgentUpdates.LatestVersion = AgentUpdates.InstalledVersion;
+        AgentUpdates.LastCheck = UpdateSamples.Outcome(UpdateResult.UpToDate, minutesAgo: 0);
+        return Task.FromResult(new CheckForUpdatesResponse { Done = new Done() });
+    }
+
+    private Exception? UpdateFault() =>
+        UpdatesOutdated ? new AgentOutdatedException("unimplemented", null)
+            : UpdatesUnavailable ? new AgentUnavailableException("no agent", null)
+            : null;
+}
+
+/// <summary>Automatic updates as the agent answers them, at <see cref="FixedTime"/>.</summary>
+internal static class UpdateSamples
+{
+    public const string Installed = "0.2.0";
+
+    /// <summary>On, this version, and no check yet.</summary>
+    public static Updates NeverChecked() =>
+        new() { Enabled = true, InstalledVersion = Installed };
+
+    /// <summary>The last check, 12 minutes ago, ended with <paramref name="result"/>.</summary>
+    public static Updates Checked(UpdateResult result, string? version = null)
+    {
+        var updates = NeverChecked();
+        updates.LastCheck = Outcome(result, minutesAgo: 12, version);
+        if (version is not null)
+        {
+            updates.LatestVersion = version;
+        }
+        return updates;
+    }
+
+    /// <summary>An outcome with the agent's own sentence, which the app never shows.</summary>
+    public static UpdateOutcome Outcome(
+        UpdateResult result,
+        int minutesAgo,
+        string? version = null)
+    {
+        var outcome = new UpdateOutcome
+        {
+            At = Timestamp.FromDateTimeOffset(FixedTime.Now.AddMinutes(-minutesAgo)),
+            Result = result,
+            Detail = "The agent's own words.",
+        };
+        if (version is not null)
+        {
+            outcome.Version = version;
+        }
+        return outcome;
     }
 }
 

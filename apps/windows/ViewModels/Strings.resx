@@ -616,4 +616,27 @@
   <data name="DiagnosticsSaved" xml:space="preserve"><value>Diagnostics saved.</value></data>
   <data name="ErrorDiagnosticsNotSaved" xml:space="preserve"><value>The diagnostics file couldn't be saved. Pick another place.</value></data>
   <data name="DiagnosticsClient" xml:space="preserve"><value>{0} for Windows {1}</value><comment>product; the app's version. Sent to the service for the report's header.</comment></data>
+
+  <!-- Settings (More, then Settings): Updates and About -->
+  <data name="UpdatesHeading" xml:space="preserve"><value>Updates</value></data>
+  <data name="AutoUpdate" xml:space="preserve"><value>Install updates automatically</value></data>
+  <data name="AutoUpdateNote" xml:space="preserve"><value>New releases install in the background. Your connection stays up.</value></data>
+  <data name="UpdatesInstalled" xml:space="preserve"><value>Installed</value></data>
+  <data name="UpdatesLastChecked" xml:space="preserve"><value>Last checked</value></data>
+  <data name="UpdatesNever" xml:space="preserve"><value>Never</value></data>
+  <data name="UpdatesResult" xml:space="preserve"><value>Result</value></data>
+  <data name="CheckNow" xml:space="preserve"><value>Check now</value></data>
+  <data name="UpdatesNote" xml:space="preserve"><value>Only releases signed by {0} install. If a new version can't reach your hub, the one you had comes back.</value><comment>product</comment></data>
+  <data name="UpdatesNeedNewerService" xml:space="preserve"><value>Automatic updates need a newer {0} service.</value><comment>product</comment></data>
+  <data name="UpdateUpToDate" xml:space="preserve"><value>You have the newest release.</value></data>
+  <data name="UpdateAvailable" xml:space="preserve"><value>{0} {1} is out. Turn on automatic updates to install it.</value><comment>product; the release's version</comment></data>
+  <data name="UpdateInstalling" xml:space="preserve"><value>Installing {0} {1}. Your connection stays up.</value><comment>product; the release's version</comment></data>
+  <data name="UpdateInstalled" xml:space="preserve"><value>{0} {1} was installed {2}.</value><comment>product; the release's version; how long ago, as "12 min ago"</comment></data>
+  <data name="UpdateRolledBack" xml:space="preserve"><value>{0} {1} couldn't reach your hub, so {2} came back. This device skips {1}.</value><comment>product; the skipped release's version; the version that came back</comment></data>
+  <data name="UpdateFailed" xml:space="preserve"><value>Couldn't check or install the update. {0} tries again later.</value><comment>product</comment></data>
+  <data name="UpdateRefused" xml:space="preserve"><value>The newest release isn't signed by {0}, so nothing was installed.</value><comment>product</comment></data>
+  <data name="UpdateNoBuild" xml:space="preserve"><value>This copy of {0} wasn't installed from a release package, so it doesn't update itself.</value><comment>product</comment></data>
+  <data name="AboutHeading" xml:space="preserve"><value>About</value></data>
+  <data name="ProductVersion" xml:space="preserve"><value>{0} {1}</value><comment>product; a version, as "0.2.0"</comment></data>
+  <data name="AboutLine" xml:space="preserve"><value>{0} {1} · service {2}</value><comment>product; the app's version; the service's version</comment></data>
 </root>

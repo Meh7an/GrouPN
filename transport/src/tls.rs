@@ -67,6 +67,21 @@ pub(crate) fn cdn_connection(
     ClientConnection::new_with_hello(Arc::new(config), server, Box::new(hook))
 }
 
+/// Builds a connection for the agent's own HTTPS fetches: rustls's own hello with its usual
+/// key-exchange groups (P-256 and P-384 too, which some servers need), the certificate checked
+/// against `roots`, HTTP/1.1 only. Nothing here has to look like Chrome.
+pub(crate) fn web_connection(
+    name: &str,
+    roots: Arc<RootCertStore>,
+) -> Result<ClientConnection, TlsError> {
+    let mut config = ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    ClientConnection::new(Arc::new(config), server_name(name)?)
+}
+
 /// Builds a connection with rustls' own hello, for TLS inside a stream through the exit: the
 /// certificate checked against `roots`, HTTP/1.1 only.
 pub(crate) fn plain_connection(

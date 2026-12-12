@@ -17,10 +17,12 @@ http-body-util = "0.1.5"
 hyper = { version = "1.13.0", features = ["client", "http1"] }
 hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
 ipc = { version = "0.1.0", path = "../ipc" }
+minisign-verify = "0.3.2"
 overlay-core = { version = "0.1.0", path = "../core" }
 router = { version = "0.1.0", path = "../router" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.11.3"
 shared = { version = "0.1.0", path = "../shared" }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "sync", "time", "macros", "io-util", "rt-multi-thread", "net", "signal", "io-std"] }
@@ -33,6 +35,8 @@ wgframe = { version = "0.1.0", path = "../wgframe" }
 
 [dev-dependencies]
 axum = "0.8.9"
+blake2 = "0.11.0"
+ed25519-dalek = "2.2.0"
 server = { path = "../server", features = ["test-support"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["test-util", "rt", "macros"] }

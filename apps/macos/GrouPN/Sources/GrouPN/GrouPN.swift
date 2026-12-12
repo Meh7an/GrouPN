@@ -3,8 +3,8 @@ import GrouPNCore
 import MenuBarExtraAccess
 import SwiftUI
 
-/// The menu-bar app: a MenuBarExtra holding the Status content, and a main window opened from
-/// it. The agent's status stream runs for as long as the app does.
+/// The menu-bar app: a MenuBarExtra holding the Status content, a main window opened from it,
+/// and the Settings scene. The agent's status stream runs for as long as the app does.
 @main
 struct GrouPNApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -29,6 +29,10 @@ struct GrouPNApp: App {
         .commands {
             AppCommands(shell: AppState.shared.shell)
         }
+
+        Settings {
+            SettingsView(updates: AppState.shared.updates)
+        }
     }
 }
 
@@ -38,10 +42,12 @@ final class AppState {
     static let shared = AppState()
 
     let shell: ShellModel
+    let updates: UpdatesModel
     private var running: Task<Void, Never>?
 
     private init() {
         let gateway = SocketAgentGateway(socketPath: AgentSocket.forThisProcess())
+        updates = UpdatesModel(gateway: gateway)
         shell = ShellModel(
             gateway: gateway,
             status: StatusModel(gateway: gateway, clipboard: Pasteboard()),

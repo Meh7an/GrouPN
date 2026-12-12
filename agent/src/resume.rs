@@ -7,6 +7,9 @@
 //! - `resume.json`: what that agent left, which the next start takes over before anything else.
 //! - `ready`: written once the new agent serves its socket and has applied its saved state. The
 //!   scripts and the MSI put the old agent back when it does not come.
+//! - `need-connected`: the auto-update (M1.3) writes it before installing on a device connected
+//!   to the hub. The scripts and the MSI then wait for `connected` instead of `ready`.
+//! - `connected`: written once the new agent has reached the hub after its start.
 //!
 //! A reboot empties the folder on Linux and macOS; on Windows, where it is in ProgramData, the
 //! age limit does the same.
@@ -23,12 +26,18 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use crate::update::Updates;
+
 /// The hand-over request's name in the runtime folder.
 pub const HANDOVER_FILE: &str = "handover";
 /// What a hand-over left, for the next start.
 pub const LEFT_FILE: &str = "resume.json";
 /// Written by an agent that serves and has applied its saved state.
 pub const READY_FILE: &str = "ready";
+/// Written by an agent once it reached the hub after its start.
+pub const CONNECTED_FILE: &str = "connected";
+/// Asks the upgrade's wait for [`CONNECTED_FILE`] instead of [`READY_FILE`].
+pub const NEED_CONNECTED_FILE: &str = "need-connected";
 /// The `format` of [`LEFT_FILE`] this build writes; another is ignored.
 pub const LEFT_FORMAT: &str = "groupn-agent-resume/1";
 /// A request or a record older than this belongs to an upgrade whose restart never came.
@@ -51,12 +60,14 @@ pub struct Left {
 }
 
 /// What a start gives the agent's service: what the run before left, where this run marks
-/// itself ready, and the sessions with an app. The default is a start with none, as in tests.
+/// itself ready, the sessions with an app, and the updater, which judges an install the run
+/// before started. The default is a start with none, as in tests.
 #[derive(Debug, Clone, Default)]
 pub struct Start {
     pub left: Left,
     pub run_dir: Option<RunDir>,
     pub apps: AppSessions,
+    pub updates: Option<Updates>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -207,7 +218,7 @@ impl RunDir {
                 apps: record.apps,
             })
             .unwrap_or_default();
-        for name in [LEFT_FILE, HANDOVER_FILE, READY_FILE] {
+        for name in [LEFT_FILE, HANDOVER_FILE, READY_FILE, CONNECTED_FILE] {
             remove(&self.file(name));
         }
         if left != Left::default() {
@@ -222,16 +233,46 @@ impl RunDir {
 
     /// Marks this run ready for the upgrade scripts, with its pid.
     pub fn mark_ready(&self) {
-        let written = fs::create_dir_all(&self.path)
-            .and_then(|()| fs::write(self.file(READY_FILE), format!("{}\n", std::process::id())));
-        match written {
-            Ok(()) => info!("ready"),
-            Err(error) => warn!(%error, "writing the ready mark failed"),
-        }
+        self.mark(READY_FILE, "ready");
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    /// Marks that this run reached the hub, with its pid.
+    pub fn mark_connected(&self) {
+        self.mark(CONNECTED_FILE, "reached the hub after the start");
+    }
+
+    /// Asks the next upgrade's wait to require that the new agent reach the hub.
+    ///
+    /// # Errors
+    /// Returns why the request could not be written.
+    pub fn require_connected(&self) -> io::Result<()> {
+        fs::create_dir_all(&self.path)?;
+        fs::write(self.file(NEED_CONNECTED_FILE), b"")
+    }
+
+    /// The mark an upgrade waits for: [`CONNECTED_FILE`] when asked recently enough, else
+    /// [`READY_FILE`]. The request is used once.
+    pub fn take_awaited_mark(&self) -> &'static str {
+        let path = self.file(NEED_CONNECTED_FILE);
+        let asked = fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(recent);
+        remove(&path);
+        if asked { CONNECTED_FILE } else { READY_FILE }
+    }
+
+    /// The path of `name` in this folder.
+    pub fn file(&self, name: &str) -> PathBuf {
         self.path.join(name)
+    }
+
+    fn mark(&self, name: &str, what: &str) {
+        let written = fs::create_dir_all(&self.path)
+            .and_then(|()| fs::write(self.file(name), format!("{}\n", std::process::id())));
+        match written {
+            Ok(()) => info!("{what}"),
+            Err(error) => warn!(%error, "writing the {name} mark failed"),
+        }
     }
 }
 
@@ -388,5 +429,25 @@ mod tests {
             fs::read_to_string(dir.path().join(READY_FILE)).unwrap(),
             format!("{}\n", std::process::id())
         );
+    }
+
+    #[test]
+    fn test_awaited_mark_is_connected_only_when_asked_and_once() {
+        let (dir, run) = run_dir();
+        assert_eq!(run.take_awaited_mark(), READY_FILE);
+        run.require_connected().unwrap();
+        assert_eq!(run.take_awaited_mark(), CONNECTED_FILE);
+        assert!(!dir.path().join(NEED_CONNECTED_FILE).exists());
+        assert_eq!(run.take_awaited_mark(), READY_FILE);
+    }
+
+    #[test]
+    fn test_a_start_removes_a_stale_connected_mark_but_keeps_the_request() {
+        let (dir, run) = run_dir();
+        run.mark_connected();
+        run.require_connected().unwrap();
+        run.take_left();
+        assert!(!dir.path().join(CONNECTED_FILE).exists());
+        assert!(dir.path().join(NEED_CONNECTED_FILE).exists());
     }
 }

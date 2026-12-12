@@ -142,6 +142,26 @@ public interface IAgentGateway
     Task<ExportDiagnosticsResponse> ExportDiagnosticsAsync(
         string client,
         CancellationToken cancellationToken);
+
+    /// <summary>Returns the agent's version and the contract revision it serves.</summary>
+    Task<GetAgentInfoResponse> GetAgentInfoAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads the automatic updates: on or off, the agent's version, the newest release seen, and
+    /// how the last check and the last install ended.
+    /// </summary>
+    Task<GetUpdatesResponse> GetUpdatesAsync(CancellationToken cancellationToken);
+
+    /// <summary>Turns automatic updates on or off for this device.</summary>
+    Task<SetAutoUpdateResponse> SetAutoUpdateAsync(
+        bool enabled,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Asks for a check now. The agent answers at once; <see cref="GetUpdatesAsync"/> shows how
+    /// it went.
+    /// </summary>
+    Task<CheckForUpdatesResponse> CheckForUpdatesAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>A call that failed below the contract.</summary>
@@ -152,5 +172,12 @@ public sealed class AgentUnavailableException(string message, Exception? inner)
     : AgentException(message, inner);
 
 /// <summary>The agent answered with a fault, such as a call it does not have.</summary>
-public sealed class AgentFaultException(string message, Exception? inner)
+public class AgentFaultException(string message, Exception? inner)
     : AgentException(message, inner);
+
+/// <summary>
+/// The agent does not have the call: it serves a contract revision older than the one that
+/// added it.
+/// </summary>
+public sealed class AgentOutdatedException(string message, Exception? inner)
+    : AgentFaultException(message, inner);

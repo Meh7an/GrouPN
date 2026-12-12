@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use contract::{AgentError, Error};
+use contract::{AgentError, Error, v1::UpdateResult};
 use fake_agent::{
     FakeAgent, Options, Scenario, Timings,
     transport::{self, Endpoint},
@@ -21,6 +21,7 @@ use groupn_linux_core::{
     },
     agent::{GRACE, Gateway, StatusEvent, follow_status},
     rules::RuleChange,
+    updates,
 };
 use shared::{
     AdminAction, AuditOutcome, CdnPort, CdnSettings, ConnectionState, DeviceKind, DomainMatch,
@@ -607,4 +608,23 @@ async fn test_export_diagnostics_names_the_client_in_the_report() {
 
     assert!(report.file_name.ends_with(".txt"), "{}", report.file_name);
     assert!(report.text.contains("GrouPN for Linux 0.1.0"));
+}
+
+#[tokio::test]
+async fn test_updates_read_switch_and_check_now() {
+    let (gateway, _socket) = start(Scenario::Ready, Duration::from_millis(50));
+
+    let read = gateway.read_updates().await.unwrap();
+    assert!(updates::serves_updates(read.info.contract_revision));
+    let first = read.updates.unwrap().unwrap();
+    assert!(first.enabled);
+    assert_eq!(first.last_check, None);
+    assert!(!first.installed_version.is_empty());
+
+    gateway.set_auto_update(false).await.unwrap();
+    gateway.check_for_updates().await.unwrap();
+    let after = gateway.get_updates().await.unwrap();
+    assert!(!after.enabled);
+    let check = after.last_check.unwrap();
+    assert_eq!(check.result, i32::from(UpdateResult::UpToDate));
 }

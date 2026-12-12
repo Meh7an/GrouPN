@@ -39,16 +39,28 @@ ask_handover() {
     fi
 }
 
+# The mark the new agent must write: `connected` when the agent's automatic update asked that the
+# new agent reach the hub too (a device that was connected), else `ready`. The request counts
+# once, and only within two minutes of being made.
+awaited_mark() {
+    if [ -n "$(find "$RUN/need-connected" -mmin -2 2>/dev/null)" ]; then
+        echo connected
+    else
+        echo ready
+    fi
+    rm -f "$RUN/need-connected"
+}
+
 # By the clock: each `sleep` call costs more than its own length.
 wait_ready() {
     deadline=$(($(date +%s) + READY_WAIT))
     while [ "$(date +%s)" -lt "$deadline" ]; do
-        if [ -e "$RUN/ready" ]; then
+        if [ -e "$RUN/$1" ]; then
             return 0
         fi
         sleep 0.1
     done
-    [ -e "$RUN/ready" ]
+    [ -e "$RUN/$1" ]
 }
 
 # The kept binary goes back; an older agent never marks itself ready, so only its start is
@@ -79,9 +91,10 @@ start_agent() {
     systemctl daemon-reload
     systemctl enable "$UNIT"
     ask_handover
-    rm -f "$RUN/ready"
+    awaited=$(awaited_mark)
+    rm -f "$RUN/ready" "$RUN/connected"
     systemctl reset-failed "$UNIT" 2>/dev/null || true
-    if systemctl restart "$UNIT" && wait_ready; then
+    if systemctl restart "$UNIT" && wait_ready "$awaited"; then
         rm -f "$ROLLBACK/groupn-agent"
         rmdir "$ROLLBACK" 2>/dev/null || true
         return 0

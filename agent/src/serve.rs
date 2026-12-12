@@ -17,6 +17,7 @@ use crate::{
     resume::{RunDir, Start},
     rpc::AgentService,
     store::Store,
+    update::Updates,
 };
 
 /// How long the agent may take to take the tunnel down once the server has stopped.
@@ -37,7 +38,8 @@ pub enum ServeError {
 /// calls, open status streams end, and the agent takes the tunnel down before this returns,
 /// unless root asked in `start`'s folder that this stop hand it over to the next run. The saved
 /// state keeps whether the user left it connected, so the next start connects again. The
-/// diagnostics export reads its logs from `diagnostics`.
+/// diagnostics export reads its logs from `diagnostics`. The updater in `start`, when given,
+/// runs while the server does and answers the update calls.
 ///
 /// # Errors
 /// [`ServeError::State`] when the state file cannot be read, [`ServeError::Server`] when the
@@ -66,9 +68,12 @@ where
     let run_dir = start.run_dir.clone();
     let apps = start.apps.clone();
     let handing = handle.clone();
+    let updates = start.updates.clone();
+    let updating = updates.as_ref().map(Updates::spawn);
     let service = AgentService::restore(handle, store, stopping, start)
         .await?
-        .with_diagnostics(diagnostics);
+        .with_diagnostics(diagnostics)
+        .with_updates(updates);
     let sync = service.spawn_sync();
     let signal = async {
         shutdown.await;
@@ -80,6 +85,7 @@ where
         .serve_with_incoming_shutdown(incoming, signal)
         .await;
     drop(sync);
+    drop(updating);
     if let Some(run_dir) = run_dir.filter(RunDir::handover_requested) {
         match handing.hand_over().await {
             Ok(mut left) => {

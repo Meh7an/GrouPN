@@ -34,7 +34,8 @@ usage: groupn-agent run [--log-file PATH] [--debug]
        groupn-agent restart                    (Windows, elevated) stops the service, waiting in
                                                short steps, and starts it (the MSI)
        groupn-agent await-ready                (Windows, elevated) waits up to 10 s for the
-                                               running service to mark itself ready (the MSI)
+                                               running service to mark itself ready, or
+                                               connected after an automatic update (the MSI)
        groupn-agent purge                      (elevated, service stopped) deletes the saved
                                                profile, keys and logs an uninstall keeps";
 

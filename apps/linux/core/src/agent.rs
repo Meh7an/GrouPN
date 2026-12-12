@@ -35,6 +35,7 @@ use crate::{
         ssh::{self, SshAgentClient},
     },
     rules::{ChangeAnswer, RuleChange},
+    updates::{self, UpdatesRead},
 };
 
 /// How long opening the socket may take before the agent counts as not there.
@@ -502,6 +503,83 @@ impl Gateway {
         answer(response.result.map(|result| match result {
             v1::export_diagnostics_response::Result::Report(report) => Ok(report),
             v1::export_diagnostics_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Reads the agent's version and the contract revision it serves.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn agent_info(&self) -> Result<v1::AgentInfo, CallFailure> {
+        let response = self
+            .unary(
+                |mut agent| async move { agent.get_agent_info(v1::GetAgentInfoRequest {}).await },
+            )
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::get_agent_info_response::Result::Info(info) => Ok(info),
+            v1::get_agent_info_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Reads the agent's version, then its update state when it serves
+    /// [`updates::UPDATES_REVISION`]; an older agent is not asked.
+    ///
+    /// # Errors
+    /// Why the agent did not answer the version.
+    pub async fn read_updates(&self) -> Result<UpdatesRead, CallFailure> {
+        let info = self.agent_info().await?;
+        let updates = if updates::serves_updates(info.contract_revision) {
+            Some(self.get_updates().await)
+        } else {
+            None
+        };
+        Ok(UpdatesRead { info, updates })
+    }
+
+    /// Reads whether automatic updates are on and how the last check and install went.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn get_updates(&self) -> Result<v1::Updates, CallFailure> {
+        let response = self
+            .unary(|mut agent| async move { agent.get_updates(v1::GetUpdatesRequest {}).await })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::get_updates_response::Result::Updates(updates) => Ok(updates),
+            v1::get_updates_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Turns automatic updates on or off for this device.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn set_auto_update(&self, enabled: bool) -> Result<(), CallFailure> {
+        let request = v1::SetAutoUpdateRequest { enabled };
+        let response = self
+            .unary(|mut agent| async move { agent.set_auto_update(request).await })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::set_auto_update_response::Result::Done(_) => Ok(()),
+            v1::set_auto_update_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Starts a check for a new release. It answers at once; [`Self::get_updates`] shows how
+    /// the check went.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn check_for_updates(&self) -> Result<(), CallFailure> {
+        let response = self
+            .unary(|mut agent| async move {
+                agent.check_for_updates(v1::CheckForUpdatesRequest {}).await
+            })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::check_for_updates_response::Result::Done(_) => Ok(()),
+            v1::check_for_updates_response::Result::Error(error) => Err(error),
         }))
     }
 

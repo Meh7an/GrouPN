@@ -98,7 +98,7 @@ public enum Names {
     public static func describe(_ error: AgentCallError) -> String {
         switch error {
         case .unavailable: Strings.errorUnavailable
-        case .fault: Strings.errorAgentFailure
+        case .fault, .unimplemented: Strings.errorAgentFailure
         }
     }
 }

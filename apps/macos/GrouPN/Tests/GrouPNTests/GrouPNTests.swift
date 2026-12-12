@@ -111,6 +111,20 @@ final class FakeGateway: AgentGateway {
                 $0.report.text = "GrouPN diagnostics\n"
             }
         }
+        var agentInfo = Groupn_Agent_V1_AgentInfo.with {
+            $0.version = "0.1.0"
+            $0.contractRevision = 9
+        }
+        /// The state GetUpdates answers; SetAutoUpdate changes it as the agent would.
+        var updates = SampleUpdates.upToDate()
+        /// While set, the update calls fail with it, such as UNIMPLEMENTED from an older agent.
+        var updatesFault: AgentCallError?
+        var updatesReads = 0
+        var autoUpdatesSet: [Bool] = []
+        var updateChecks = 0
+        /// What Check Now finds, and how many reads after it still answer the old state.
+        var checkFinds: (lag: Int, updates: Updates)?
+        var pendingCheck: (lag: Int, updates: Updates)?
     }
 
     typealias Reply<Response> = @Sendable () async throws(AgentCallError) -> Response
@@ -186,6 +200,9 @@ final class FakeGateway: AgentGateway {
     var runs: [(nonce: String, signature: String)] { state.withLock { $0.runs } }
     var settingsReads: Int { state.withLock { $0.settingsReads } }
     var diagnosticsClients: [String] { state.withLock { $0.diagnosticsClients } }
+    var updatesReads: Int { state.withLock { $0.updatesReads } }
+    var autoUpdatesSet: [Bool] { state.withLock { $0.autoUpdatesSet } }
+    var updateChecks: Int { state.withLock { $0.updateChecks } }
 
     /// Changes the fake's state, such as a reply, under its lock.
     func set(_ change: (inout State) -> Void) {
@@ -428,6 +445,58 @@ final class FakeGateway: AgentGateway {
             return $0.diagnosticsReply
         }
         return try await reply()
+    }
+
+    func getAgentInfo() async throws(AgentCallError) -> Groupn_Agent_V1_GetAgentInfoResponse {
+        let info = state.withLock { $0.agentInfo }
+        return .with { $0.info = info }
+    }
+
+    func getUpdates() async throws(AgentCallError) -> Groupn_Agent_V1_GetUpdatesResponse {
+        let (updates, fault) = state.withLock {
+            $0.updatesReads += 1
+            if let pending = $0.pendingCheck {
+                if pending.lag == 0 {
+                    $0.updates = pending.updates
+                    $0.pendingCheck = nil
+                } else {
+                    $0.pendingCheck = (pending.lag - 1, pending.updates)
+                }
+            }
+            return ($0.updates, $0.updatesFault)
+        }
+        if let fault {
+            throw fault
+        }
+        return .with { $0.updates = updates }
+    }
+
+    func setAutoUpdate(_ enabled: Bool) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetAutoUpdateResponse
+    {
+        let fault = state.withLock {
+            $0.autoUpdatesSet.append(enabled)
+            if $0.updatesFault == nil {
+                $0.updates.enabled = enabled
+            }
+            return $0.updatesFault
+        }
+        if let fault {
+            throw fault
+        }
+        return .with { $0.done = Groupn_Agent_V1_Done() }
+    }
+
+    func checkForUpdates() async throws(AgentCallError) -> Groupn_Agent_V1_CheckForUpdatesResponse {
+        let fault = state.withLock {
+            $0.updateChecks += 1
+            $0.pendingCheck = $0.checkFinds
+            return $0.updatesFault
+        }
+        if let fault {
+            throw fault
+        }
+        return .with { $0.done = Groupn_Agent_V1_Done() }
     }
 }
 

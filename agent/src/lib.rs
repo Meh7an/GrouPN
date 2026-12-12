@@ -41,6 +41,7 @@ mod tests_admin;
 mod tests_ipc;
 #[cfg(test)]
 mod tests_sync;
+pub mod update;
 #[cfg(windows)]
 mod windows;
 

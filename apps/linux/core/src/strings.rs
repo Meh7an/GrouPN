@@ -1317,3 +1317,110 @@ fn restarts_24h(restarts: u32) -> String {
 pub fn diag_transfer(received: &str, sent: &str) -> String {
     format!("{received} received, {sent} sent")
 }
+
+// Preferences: automatic updates and versions
+pub const PREFERENCES_TITLE: &str = "Preferences";
+pub const UPDATES_TITLE: &str = "Updates";
+pub const CHECK_NOW: &str = "Check Now";
+pub const AUTO_UPDATE_TITLE: &str = "Install updates automatically";
+pub const AUTO_UPDATE_SUBTITLE: &str = "New releases install in the background, the desktop \
+                                        app's package too. Your connection stays up.";
+pub const INSTALLED_TITLE: &str = "Installed";
+pub const NEVER_CHECKED: &str = "Never checked";
+pub const UPDATES_ROLLBACK_NOTE: &str =
+    "If a new version can't reach your hub, the one you had comes back.";
+pub const UPDATE_UP_TO_DATE: &str = "You have the newest release.";
+pub const TONE_DONE: &str = "Done";
+pub const TONE_INFO: &str = "Information";
+pub const TONE_PROGRESS: &str = "In progress";
+pub const TONE_WARNING: &str = "Warning";
+pub const TONE_ERROR: &str = "Error";
+pub const ABOUT_TITLE: &str = "About";
+pub const VERSIONS_TITLE: &str = "Versions";
+
+/// "Only releases signed by GrouPN install."
+pub fn updates_description() -> String {
+    format!("Only releases signed by {PRODUCT_NAME} install.")
+}
+
+/// An agent before contract revision 10, which has no automatic updates.
+pub fn updates_need_newer_service() -> String {
+    format!("Automatic updates need a newer {PRODUCT_NAME} service.")
+}
+
+/// "GrouPN 0.2.0".
+pub fn product_version(version: &str) -> String {
+    format!("{PRODUCT_NAME} {version}")
+}
+
+pub fn last_checked(when: &str) -> String {
+    format!("Last checked {when}")
+}
+
+/// A day or more ago: "on December 3".
+pub fn on_date(date: &str) -> String {
+    format!("on {date}")
+}
+
+pub fn update_available(latest: Option<&str>) -> String {
+    match latest {
+        Some(latest) => {
+            format!("{PRODUCT_NAME} {latest} is out. Turn on automatic updates to install it.")
+        }
+        None => {
+            format!("A new {PRODUCT_NAME} release is out. Turn on automatic updates to install it.")
+        }
+    }
+}
+
+pub fn update_installing(version: Option<&str>) -> String {
+    match version {
+        Some(version) => {
+            format!("Installing {PRODUCT_NAME} {version}. Your connection stays up.")
+        }
+        None => format!("Installing a new {PRODUCT_NAME} release. Your connection stays up."),
+    }
+}
+
+pub fn update_installed(version: &str, when: Option<&str>) -> String {
+    match when {
+        Some(when) => format!("{PRODUCT_NAME} {version} was installed {when}."),
+        None => format!("{PRODUCT_NAME} {version} was installed."),
+    }
+}
+
+pub fn update_rolled_back(version: Option<&str>, installed: &str) -> String {
+    match version {
+        Some(version) => format!(
+            "{PRODUCT_NAME} {version} couldn't reach your hub, so {installed} came back. This \
+             device skips {version}."
+        ),
+        None => format!(
+            "The new release couldn't reach your hub, so {installed} came back. This device \
+             skips it."
+        ),
+    }
+}
+
+pub fn update_failed() -> String {
+    format!("Couldn't check or install the update. {PRODUCT_NAME} tries again later.")
+}
+
+pub fn update_refused() -> String {
+    format!("The newest release isn't signed by {PRODUCT_NAME}, so nothing was installed.")
+}
+
+pub fn update_no_build() -> String {
+    format!(
+        "This copy of {PRODUCT_NAME} wasn't installed from a release package, so it doesn't \
+         update itself."
+    )
+}
+
+/// "app 0.1.2 · service 0.2.0"; the app's alone before the agent answers.
+pub fn versions(app: &str, service: Option<&str>) -> String {
+    match service {
+        Some(service) => format!("app {app} · service {service}"),
+        None => format!("app {app}"),
+    }
+}

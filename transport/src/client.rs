@@ -10,7 +10,10 @@ use std::{
 };
 
 use overlay_core::{CdnExit, RealityExit, TransportConfig};
-use rustls::RootCertStore;
+use rustls::{
+    RootCertStore,
+    pki_types::{CertificateDer, pem::PemObject},
+};
 use shared::{Exit, ExitFailure, Host, method::FRAME_PORT};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf, ReadHalf, WriteHalf},
@@ -24,7 +27,7 @@ use crate::{
     error::Error,
     guard::{Kill, Killed},
     reality::{self, RealitySettings},
-    target::Target,
+    target::{Target, TargetHost},
     tls::{self, TlsStream},
     vision::VisionStream,
     vless::{self, Command, Response},
@@ -47,6 +50,51 @@ pub enum Event {
     ExitFailed(ExitFailure),
     /// The CDN closed wgframe's stream, as Cloudflare does on its idle timeout or a deploy.
     ExitClosed,
+}
+
+/// Which way [`Client::connect_web`] leaves the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Route {
+    /// Over the network the OS routes to.
+    Direct,
+    /// Through the connected exit.
+    Exit,
+}
+
+/// The certificate authorities [`Client::connect_web`] trusts.
+#[derive(Debug, Clone)]
+pub struct WebRoots(Arc<RootCertStore>);
+
+impl WebRoots {
+    /// The public web's (Mozilla's list, built in).
+    pub fn public() -> Self {
+        let mut roots = RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        Self(Arc::new(roots))
+    }
+
+    /// Only the certificates in `pem`, as for a lab server.
+    ///
+    /// # Errors
+    /// [`Error::Tls`] when `pem` holds no usable certificate.
+    pub fn from_pem(pem: &str) -> Result<Self, Error> {
+        let mut roots = RootCertStore::empty();
+        for certificate in CertificateDer::pem_slice_iter(pem.as_bytes()) {
+            let certificate = certificate.map_err(|error| {
+                Error::Tls(rustls::Error::General(format!(
+                    "a lab certificate: {error}"
+                )))
+            })?;
+            roots.add(certificate).map_err(Error::Tls)?;
+        }
+        if roots.is_empty() {
+            return Err(Error::Tls(rustls::Error::General(
+                "no certificate in the lab roots".to_owned(),
+            )));
+        }
+        Ok(Self(Arc::new(roots)))
+    }
 }
 
 /// The node's way out: one exit at a time, REALITY or the CDN.
@@ -80,9 +128,8 @@ impl std::fmt::Debug for Client {
 impl Client {
     /// Makes a client with no exit. `events` receives what happens to the exit by itself.
     pub fn new(events: Option<mpsc::Sender<Event>>) -> Self {
-        let mut roots = RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        Self::with_cdn_roots(events, roots)
+        let WebRoots(roots) = WebRoots::public();
+        Self::with_cdn_roots(events, Arc::unwrap_or_clone(roots))
     }
 
     /// As [`Client::new`], trusting only `roots` for the CDN edge and
@@ -191,6 +238,75 @@ impl Client {
             .await
             .unwrap_or(Err(Error::Timeout))
             .map(|tls| SecureStream(Box::new(tls)))
+    }
+
+    /// Opens TLS to `host` on `port` for the agent's own HTTPS fetches, the certificate checked
+    /// against `roots`: straight over TCP the way the OS routes it (through any bind set with
+    /// [`set_bind`](Self::set_bind)), or through the exit, which must be connected.
+    ///
+    /// # Errors
+    /// Returns why the dial or the handshake failed; a name that resolves to nothing is
+    /// [`Error::Connect`].
+    pub async fn connect_web(
+        &self,
+        route: Route,
+        host: &str,
+        port: u16,
+        roots: &WebRoots,
+    ) -> Result<SecureStream, Error> {
+        let connection = tls::web_connection(host, Arc::clone(&roots.0)).map_err(Error::Tls)?;
+        match route {
+            Route::Exit => {
+                let target = Target {
+                    host: TargetHost::Domain(host.to_owned()),
+                    port,
+                };
+                let stream = self.connect_tcp(&target).await?;
+                let handshake = TlsStream::handshake(stream, connection, false);
+                timeout(DIAL_TIMEOUT, handshake)
+                    .await
+                    .unwrap_or(Err(Error::Timeout))
+                    .map(|tls| SecureStream(Box::new(tls)))
+            }
+            Route::Direct => {
+                let dial = async {
+                    let stream = self.dial_direct(host, port).await?;
+                    TlsStream::handshake(stream, connection, false).await
+                };
+                timeout(DIAL_TIMEOUT, dial)
+                    .await
+                    .unwrap_or(Err(Error::Timeout))
+                    .map(|tls| SecureStream(Box::new(tls)))
+            }
+        }
+    }
+
+    async fn dial_direct(&self, host: &str, port: u16) -> Result<TcpStream, Error> {
+        let addresses = tokio::net::lookup_host((host, port))
+            .await
+            .map_err(Error::Connect)?;
+        let bind = self
+            .inner
+            .bind
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut last = io::Error::new(io::ErrorKind::NotFound, format!("{host} has no address"));
+        for address in addresses {
+            let socket = match address {
+                SocketAddr::V4(_) => TcpSocket::new_v4(),
+                SocketAddr::V6(_) => TcpSocket::new_v6(),
+            }
+            .map_err(Error::Connect)?;
+            if let Some(bind) = &bind {
+                bind(&socket, address).map_err(Error::Connect)?;
+            }
+            match socket.connect(address).await {
+                Ok(stream) => return Ok(stream),
+                Err(error) => last = error,
+            }
+        }
+        Err(Error::Connect(last))
     }
 
     async fn dial(&self, target: &Target, command: Command, frame: bool) -> Result<Stream, Error> {
@@ -465,8 +581,13 @@ impl AsyncWrite for Stream {
     }
 }
 
-/// TLS to a target, inside a stream through the exit.
-pub struct SecureStream(Box<TlsStream<Stream>>);
+/// TLS to a target, inside a stream through the exit or straight over TCP.
+pub struct SecureStream(pub(crate) Box<dyn SecureIo>);
+
+/// What a [`SecureStream`] carries.
+pub(crate) trait SecureIo: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> SecureIo for T {}
 
 impl AsyncRead for SecureStream {
     fn poll_read(

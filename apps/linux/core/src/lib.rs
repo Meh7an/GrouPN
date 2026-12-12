@@ -11,6 +11,7 @@
 //! - [`rules::RulesModel`]: the Rules view, its rule dialog and the rules-file import preview.
 //! - [`admin::AdminModel`]: the Admin page, its dialogs and the SSH agent that signs.
 //! - [`diagnostics::DiagnosticsModel`]: the Diagnostics page and its export.
+//! - [`updates::UpdatesModel`]: the Preferences dialog's automatic updates and versions.
 //! - [`agent`]: the agent's Unix socket, the calls the app makes, and the status stream with
 //!   its retry loop (Linux and macOS only, like `ipc::uds`).
 //! - [`tokens`]: the design tokens as colors and as a GTK CSS block.
@@ -36,5 +37,6 @@ pub mod shell;
 pub mod status;
 pub mod strings;
 pub mod tokens;
+pub mod updates;
 
 pub use call::CallFailure;

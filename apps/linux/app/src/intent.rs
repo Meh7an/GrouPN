@@ -28,6 +28,7 @@ pub enum DialogKind {
     Sni,
     Cdn,
     TurnOffCdn,
+    Preferences,
 }
 
 #[derive(Debug, Clone)]
@@ -121,6 +122,10 @@ pub enum Intent {
     /// The crash-loop banner's Open Diagnostics.
     ShowDiagnostics,
     ExportDiagnostics,
+    /// Preferences' automatic updates switch.
+    SetAutoUpdate(bool),
+    /// Preferences' Check Now.
+    CheckForUpdates,
     DialogClosed(DialogKind),
 }
 

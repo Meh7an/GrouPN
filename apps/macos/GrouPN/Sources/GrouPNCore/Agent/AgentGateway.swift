@@ -118,12 +118,29 @@ public protocol AgentGateway: Sendable {
     /// its version in the report's header.
     func exportDiagnostics(client: String) async throws(AgentCallError)
         -> Groupn_Agent_V1_ExportDiagnosticsResponse
+
+    /// The agent's version and the contract revision it serves.
+    func getAgentInfo() async throws(AgentCallError) -> Groupn_Agent_V1_GetAgentInfoResponse
+
+    /// Whether automatic updates are on, the installed version, and how the last check and the
+    /// last install ended (revision 10).
+    func getUpdates() async throws(AgentCallError) -> Groupn_Agent_V1_GetUpdatesResponse
+
+    /// Turns automatic updates on or off for this device (revision 10).
+    func setAutoUpdate(_ enabled: Bool) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetAutoUpdateResponse
+
+    /// Checks for a newer release now; it returns at once and `getUpdates` shows how it went
+    /// (revision 10).
+    func checkForUpdates() async throws(AgentCallError) -> Groupn_Agent_V1_CheckForUpdatesResponse
 }
 
 /// A call that failed below the contract.
 public enum AgentCallError: Error, Equatable {
     /// The agent does not answer: it is stopped, still starting, or went away.
     case unavailable(String)
-    /// The agent answered with a fault, such as a call it does not have.
+    /// The agent is older than the call: it answered UNIMPLEMENTED.
+    case unimplemented(String)
+    /// The agent answered with any other fault.
     case fault(String)
 }

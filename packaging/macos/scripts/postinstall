@@ -2,7 +2,8 @@
 # Runs as root after the payload is in place: creates the agent's socket group, adds the logged-in
 # user to it, links the CLI into the PATH, then restarts the agent on the new files and starts the
 # app. The agent that stops leaves its tunnel up for the new one. A new agent that is not ready
-# within 10 seconds is replaced by the files the preinstall kept, and the install fails.
+# within 10 seconds (or, after an automatic update of a connected device, has not reached the hub)
+# is replaced by the files the preinstall kept, and the install fails.
 set -eu
 
 group=_groupn
@@ -64,16 +65,28 @@ ask_handover() {
     fi
 }
 
+# The mark the new agent must write: `connected` when the agent's automatic update asked that the
+# new agent reach the hub too (a device that was connected), else `ready`. The request counts
+# once, and only within two minutes of being made.
+awaited_mark() {
+    if [ -n "$(find "$run/need-connected" -mmin -2 2>/dev/null)" ]; then
+        echo connected
+    else
+        echo ready
+    fi
+    rm -f "$run/need-connected"
+}
+
 # By the clock: each `sleep` call costs more than its own length.
 wait_ready() {
     deadline=$(($(date +%s) + ready_wait))
     while [ "$(date +%s)" -lt "$deadline" ]; do
-        if [ -e "$run/ready" ]; then
+        if [ -e "$run/$1" ]; then
             return 0
         fi
         sleep 0.1
     done
-    [ -e "$run/ready" ]
+    [ -e "$run/$1" ]
 }
 
 # bootout returns before the old process has exited, and a bootstrap then fails with 5
@@ -93,7 +106,7 @@ reload_agent() {
 # kickstart restarts the loaded job; a changed plist takes effect only when loaded again.
 restart_agent() {
     ask_handover
-    rm -f "$run/ready"
+    rm -f "$run/ready" "$run/connected"
     if launchctl print "$label" >/dev/null 2>&1 &&
         cmp -s "$1" "$daemon_plist"; then
         launchctl kickstart -k "$label"
@@ -120,10 +133,11 @@ roll_back() {
 }
 
 rolled_back=false
+awaited=$(awaited_mark)
 # A failed restart must still reach the rollback below, not end the script.
 restart_agent "$rollback/groupn.agent.plist" ||
     echo "postinstall: restarting the agent failed" >&2
-if ! wait_ready; then
+if ! wait_ready "$awaited"; then
     if [ -x "$rollback/groupn-agent" ]; then
         roll_back
         rolled_back=true

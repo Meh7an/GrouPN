@@ -257,6 +257,41 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
+    public func getAgentInfo() async throws(AgentCallError)
+        -> Groupn_Agent_V1_GetAgentInfoResponse
+    {
+        try await unary { agent, options in
+            try await agent.getAgentInfo(Groupn_Agent_V1_GetAgentInfoRequest(), options: options)
+        }
+    }
+
+    public func getUpdates() async throws(AgentCallError) -> Groupn_Agent_V1_GetUpdatesResponse {
+        try await unary { agent, options in
+            try await agent.getUpdates(Groupn_Agent_V1_GetUpdatesRequest(), options: options)
+        }
+    }
+
+    public func setAutoUpdate(_ enabled: Bool) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetAutoUpdateResponse
+    {
+        var request = Groupn_Agent_V1_SetAutoUpdateRequest()
+        request.enabled = enabled
+        return try await unary { [request] agent, options in
+            try await agent.setAutoUpdate(request, options: options)
+        }
+    }
+
+    public func checkForUpdates() async throws(AgentCallError)
+        -> Groupn_Agent_V1_CheckForUpdatesResponse
+    {
+        try await unary { agent, options in
+            try await agent.checkForUpdates(
+                Groupn_Agent_V1_CheckForUpdatesRequest(),
+                options: options
+            )
+        }
+    }
+
     private typealias Agent = Groupn_Agent_V1_Agent.Client<HTTP2ClientTransport.Posix>
 
     private func unary<Response: Sendable>(
@@ -289,12 +324,14 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
-    /// Unavailable, a missed deadline and a cancelled call mean the agent is away; any other
-    /// code is a fault.
+    /// Unavailable, a missed deadline and a cancelled call mean the agent is away; unimplemented
+    /// means an agent older than the call; any other code is a fault.
     static func translate(_ error: RPCError) -> AgentCallError {
         switch error.code {
         case .unavailable, .deadlineExceeded, .cancelled:
             .unavailable(error.message)
+        case .unimplemented:
+            .unimplemented(error.message)
         default:
             .fault(error.message)
         }

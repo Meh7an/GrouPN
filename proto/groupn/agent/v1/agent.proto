@@ -93,6 +93,16 @@ service Agent {
   // and logs, with keys, UUIDs, tokens, admin material and the server's address removed
   // (revision 8).
   rpc ExportDiagnostics(ExportDiagnosticsRequest) returns (ExportDiagnosticsResponse);
+
+  // Returns the automatic updates: on or off, this agent's version, the newest release seen,
+  // and how the last check and the last install ended (revision 10).
+  rpc GetUpdates(GetUpdatesRequest) returns (GetUpdatesResponse);
+  // Turns automatic updates on or off for this device. Checks go on while off, so GetUpdates
+  // still shows a newer release (revision 10).
+  rpc SetAutoUpdate(SetAutoUpdateRequest) returns (SetAutoUpdateResponse);
+  // Checks for a newer release now, and installs it when automatic updates are on. It returns
+  // at once; GetUpdates shows how it went (revision 10).
+  rpc CheckForUpdates(CheckForUpdatesRequest) returns (CheckForUpdatesResponse);
 }
 
 // The result of a call that returns nothing else.
@@ -1282,6 +1292,84 @@ message DiagnosticsReport {
 message ExportDiagnosticsResponse {
   oneof result {
     DiagnosticsReport report = 1;
+    Error error = 2;
+  }
+}
+
+// ----------------------------------------------------------------------------------------------
+// Automatic updates (revision 10)
+// ----------------------------------------------------------------------------------------------
+
+// How a check for a release, or an install, ended.
+enum UpdateResult {
+  UPDATE_RESULT_UNSPECIFIED = 0;
+  // No release is newer than this agent.
+  UPDATE_RESULT_UP_TO_DATE = 1;
+  // A newer release is out, and automatic updates are off.
+  UPDATE_RESULT_AVAILABLE = 2;
+  // A newer release is being downloaded or installed.
+  UPDATE_RESULT_INSTALLING = 3;
+  // The newer release is installed.
+  UPDATE_RESULT_INSTALLED = 4;
+  // The new version did not start or reach the hub, so the old one came back; that version is
+  // skipped from now on.
+  UPDATE_RESULT_ROLLED_BACK = 5;
+  // The check, download or install failed; a later check tries again.
+  UPDATE_RESULT_FAILED = 6;
+  // The release's signature or a checksum did not match; nothing was installed.
+  UPDATE_RESULT_REFUSED = 7;
+  // The release has no build for this device, or GrouPN was not installed from a release
+  // package here.
+  UPDATE_RESULT_NO_BUILD = 8;
+}
+
+message UpdateOutcome {
+  google.protobuf.Timestamp at = 1;
+  UpdateResult result = 2;
+  // The release it concerns, as "0.2.1", when one was read.
+  optional string version = 3;
+  // Why, in one English sentence, for display only.
+  string detail = 4;
+}
+
+message Updates {
+  // Whether this device installs new releases by itself.
+  bool enabled = 1;
+  // This agent's version, as "0.2.0".
+  string installed_version = 2;
+  // The newest release the last good check found; unset before one.
+  optional string latest_version = 3;
+  // Unset before the first check.
+  UpdateOutcome last_check = 4;
+  // Unset before the first install.
+  UpdateOutcome last_install = 5;
+}
+
+message GetUpdatesRequest {}
+
+message GetUpdatesResponse {
+  oneof result {
+    Updates updates = 1;
+    Error error = 2;
+  }
+}
+
+message SetAutoUpdateRequest {
+  bool enabled = 1;
+}
+
+message SetAutoUpdateResponse {
+  oneof result {
+    Done done = 1;
+    Error error = 2;
+  }
+}
+
+message CheckForUpdatesRequest {}
+
+message CheckForUpdatesResponse {
+  oneof result {
+    Done done = 1;
     Error error = 2;
   }
 }

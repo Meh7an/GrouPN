@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Settings (design/screens/ScreenSystem.dc.html), a secondary page with Back: the Updates group
+  with its switch, definition rows, Check now and note, then About. With a service older than
+  automatic updates, the group says so instead.
+-->
+<UserControl
+    x:Class="GrouPN.Views.SettingsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:vm="using:GrouPN.ViewModels">
+
+    <ScrollViewer>
+        <StackPanel Padding="16,12,16,16" Spacing="12">
+            <TextBlock
+                AutomationProperties.HeadingLevel="Level1"
+                Style="{StaticResource SubtitleTextBlockStyle}"
+                Text="{x:Bind vm:Strings.MoreSettings}" />
+
+            <StackPanel Spacing="8">
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.UpdatesHeading}" />
+
+                <Border Style="{StaticResource GrouPNCardStyle}">
+                    <StackPanel>
+                        <TextBlock
+                            Padding="0,12"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="{x:Bind vm:ProductText.UpdatesNeedNewerService}"
+                            TextWrapping="WrapWholeWords"
+                            Visibility="{x:Bind Settings.NeedsNewerService, Mode=OneWay}" />
+
+                        <StackPanel Visibility="{x:Bind Settings.ShowsUpdates, Mode=OneWay}">
+                            <Grid
+                                MinHeight="64"
+                                Padding="0,6"
+                                Style="{StaticResource GrouPNRowStyle}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock
+                                        Style="{StaticResource BodyTextBlockStyle}"
+                                        Text="{x:Bind vm:Strings.AutoUpdate}"
+                                        TextWrapping="WrapWholeWords" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind vm:Strings.AutoUpdateNote}"
+                                        TextWrapping="WrapWholeWords" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    x:Name="AutoUpdateSwitch"
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.HelpText="{x:Bind vm:Strings.AutoUpdateNote}"
+                                    AutomationProperties.Name="{x:Bind vm:Strings.AutoUpdate}"
+                                    IsEnabled="{x:Bind Settings.CanToggle, Mode=OneWay}"
+                                    IsOn="{x:Bind Settings.AutoUpdate, Mode=OneWay}"
+                                    OffContent=""
+                                    OnContent=""
+                                    Toggled="OnAutoUpdateToggled" />
+                            </Grid>
+
+                            <Grid Padding="0,8" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="128" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Text="{x:Bind vm:Strings.UpdatesInstalled}"
+                                    TextWrapping="WrapWholeWords" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    IsTextSelectionEnabled="True"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Text="{x:Bind Settings.Installed, Mode=OneWay}"
+                                    TextWrapping="Wrap" />
+                            </Grid>
+
+                            <Grid Padding="0,8" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="128" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Text="{x:Bind vm:Strings.UpdatesLastChecked}"
+                                    TextWrapping="WrapWholeWords" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Text="{x:Bind Settings.LastChecked, Mode=OneWay}"
+                                    TextWrapping="Wrap" />
+                            </Grid>
+
+                            <!-- The icon repeats what the sentence says; color is never alone. -->
+                            <Grid
+                                Padding="0,8"
+                                ColumnSpacing="12"
+                                Visibility="{x:Bind Settings.HasResult, Mode=OneWay}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="128" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Text="{x:Bind vm:Strings.UpdatesResult}"
+                                    TextWrapping="WrapWholeWords" />
+                                <Grid Grid.Column="1" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Margin="0,2,0,0" VerticalAlignment="Top">
+                                        <FontIcon
+                                            AutomationProperties.AccessibilityView="Raw"
+                                            FontSize="16"
+                                            Foreground="{ThemeResource GrouPNTunnelForegroundBrush}"
+                                            Glyph="&#xE73E;"
+                                            Visibility="{x:Bind local:SettingsView.Shows(Settings.ResultTone, 1), Mode=OneWay}" />
+                                        <FontIcon
+                                            AutomationProperties.AccessibilityView="Raw"
+                                            FontSize="16"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Glyph="&#xE946;"
+                                            Visibility="{x:Bind local:SettingsView.Shows(Settings.ResultTone, 2), Mode=OneWay}" />
+                                        <ProgressRing
+                                            Width="16"
+                                            Height="16"
+                                            AutomationProperties.AccessibilityView="Raw"
+                                            IsActive="{x:Bind local:SettingsView.Spins(Settings.ResultTone), Mode=OneWay}"
+                                            Visibility="{x:Bind local:SettingsView.Shows(Settings.ResultTone, 3), Mode=OneWay}" />
+                                        <FontIcon
+                                            AutomationProperties.AccessibilityView="Raw"
+                                            FontSize="16"
+                                            Foreground="{ThemeResource GrouPNStatusBypassedForegroundBrush}"
+                                            Glyph="&#xE7BA;"
+                                            Visibility="{x:Bind local:SettingsView.Shows(Settings.ResultTone, 4), Mode=OneWay}" />
+                                        <FontIcon
+                                            AutomationProperties.AccessibilityView="Raw"
+                                            FontSize="16"
+                                            Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                                            Glyph="&#xE7BA;"
+                                            Visibility="{x:Bind local:SettingsView.Shows(Settings.ResultTone, 5), Mode=OneWay}" />
+                                    </Grid>
+                                    <TextBlock
+                                        x:Name="ResultText"
+                                        Grid.Column="1"
+                                        Style="{StaticResource BodyTextBlockStyle}"
+                                        Text="{x:Bind Settings.Result, Mode=OneWay}"
+                                        TextWrapping="WrapWholeWords" />
+                                </Grid>
+                            </Grid>
+
+                            <Button
+                                Margin="0,4,0,12"
+                                Command="{x:Bind Settings.CheckNowCommand, Mode=OneWay}"
+                                Content="{x:Bind vm:Strings.CheckNow}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:ProductText.UpdatesNote}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Settings.ShowsUpdates, Mode=OneWay}" />
+            </StackPanel>
+
+            <InfoBar
+                local:Live.Setting="Assertive"
+                IsClosable="False"
+                IsOpen="{x:Bind Settings.HasError, Mode=OneWay}"
+                Message="{x:Bind Settings.Error, Mode=OneWay}"
+                Severity="Error" />
+
+            <StackPanel Spacing="8">
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AboutHeading}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    IsTextSelectionEnabled="True"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind Settings.About, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

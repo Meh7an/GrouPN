@@ -37,6 +37,8 @@ pub struct ReportInput<'a> {
     pub status: &'a AgentStatus,
     pub events: &'a [Event],
     pub path: &'a PhysicalPath,
+    /// The updater's state as lines, when it runs.
+    pub updates: Option<&'a str>,
     pub agent_log: &'a [String],
     pub child_logs: &'a [ChildLog],
 }
@@ -71,6 +73,10 @@ pub fn build(input: &ReportInput<'_>, redactor: &Redactor) -> Report {
     head.push_str(&status_text::status(input.status, input.now));
     section(&mut head, "Network");
     let _ = writeln!(head, "physical    {}", describe_path(input.path));
+    if let Some(updates) = input.updates {
+        section(&mut head, "Updates");
+        head.push_str(updates);
+    }
     section(&mut head, "Events, oldest first (last 24 h)");
     for event in input.events {
         let _ = writeln!(head, "{} UTC  {}", utc(event.at), event.text);
@@ -253,6 +259,7 @@ mod tests {
             status: &off(),
             events: &events,
             path: &path_over("en0", [192, 168, 1, 1]),
+            updates: Some("automatic  on\ninstalled  0.2.0\n"),
             agent_log: &agent_log,
             child_logs: &child_logs,
         };
@@ -262,6 +269,8 @@ mod tests {
         for title in [
             "Status and health",
             "Network",
+            "Updates",
+            "installed  0.2.0",
             "Events",
             "Agent log",
             "wireguard-go log",
@@ -302,6 +311,7 @@ mod tests {
             status: &off(),
             events: &[],
             path: &PhysicalPath::default(),
+            updates: None,
             agent_log: &agent_log,
             child_logs: &[],
         };

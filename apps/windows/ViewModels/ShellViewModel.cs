@@ -7,6 +7,7 @@ using GrouPN.ViewModels.Diagnostics;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Local;
 using GrouPN.ViewModels.Rules;
+using GrouPN.ViewModels.Settings;
 using GrouPN.ViewModels.Status;
 
 namespace GrouPN.ViewModels;
@@ -41,6 +42,8 @@ public enum ShellPage
     Admin,
     /// <summary>More, then Diagnostics, or Open diagnostics on Status, with Back.</summary>
     Diagnostics,
+    /// <summary>More, then Settings: updates and About, with Back.</summary>
+    Settings,
 }
 
 /// <summary>
@@ -75,6 +78,7 @@ public sealed partial class ShellViewModel : ObservableObject
         RulesViewModel rules,
         AdminViewModel admin,
         DiagnosticsViewModel diagnostics,
+        SettingsViewModel settings,
         Delay delay)
     {
         _gateway = gateway;
@@ -85,6 +89,7 @@ public sealed partial class ShellViewModel : ObservableObject
         Rules = rules;
         Admin = admin;
         Diagnostics = diagnostics;
+        Settings = settings;
         Local = new LocalServicesViewModel(gateway);
         FirstRun.Imported += (_, _) =>
         {
@@ -122,11 +127,14 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public DiagnosticsViewModel Diagnostics { get; }
 
+    public SettingsViewModel Settings { get; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSwitcherVisible), nameof(IsBackVisible), nameof(Heading))]
     [NotifyPropertyChangedFor(nameof(IsServicesViewShown))]
     [NotifyCanExecuteChangedFor(nameof(ShowImportCommand), nameof(ShowLocalServicesCommand))]
     [NotifyCanExecuteChangedFor(nameof(ShowAdminCommand), nameof(ShowDiagnosticsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ShowSettingsCommand))]
     public partial ShellPage Page { get; private set; }
 
     /// <summary>The view the switcher shows while <see cref="Page"/> is the main page.</summary>
@@ -147,7 +155,7 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public bool IsBackVisible =>
         Page is ShellPage.Import or ShellPage.PeerDetail or ShellPage.LocalServices
-            or ShellPage.Admin or ShellPage.Diagnostics;
+            or ShellPage.Admin or ShellPage.Diagnostics or ShellPage.Settings;
 
     /// <summary>
     /// What to announce when the page changes from <paramref name="from"/> to
@@ -194,6 +202,14 @@ public sealed partial class ShellViewModel : ObservableObject
         if (newValue == ShellPage.Diagnostics)
         {
             Diagnostics.Open();
+        }
+        if (newValue == ShellPage.Settings)
+        {
+            Settings.Open();
+        }
+        else if (oldValue == ShellPage.Settings)
+        {
+            Settings.Close();
         }
     }
 
@@ -389,6 +405,12 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>Opens Diagnostics from More, or from a Status banner's Open diagnostics.</summary>
     [RelayCommand(CanExecute = nameof(CanShowDiagnostics))]
     private void ShowDiagnostics() => Page = ShellPage.Diagnostics;
+
+    private bool CanShowSettings() => Page == ShellPage.Main;
+
+    /// <summary>Opens Settings from More.</summary>
+    [RelayCommand(CanExecute = nameof(CanShowSettings))]
+    private void ShowSettings() => Page = ShellPage.Settings;
 
     /// <summary>
     /// Back: an admin area goes to the admin hub first, any other page to the views.

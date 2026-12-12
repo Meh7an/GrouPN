@@ -137,6 +137,9 @@ struct World {
     lan: Lan,
     local: Vec<LocalService>,
     health: HealthMode,
+    /// Automatic updates: on or off, and when the last check ran.
+    auto_update: bool,
+    last_check: Option<Timestamp>,
 }
 
 impl World {
@@ -268,6 +271,8 @@ impl FakeAgent {
             lan: Lan::sample(Timestamp::now()),
             local,
             health,
+            auto_update: true,
+            last_check: None,
         };
         world.place_device();
         let (status, _) = watch::channel(world.status());
@@ -1198,6 +1203,70 @@ impl v1::agent_server::Agent for FakeAgent {
             ExportDiagnosticsResponse,
             export_diagnostics_response,
             Report,
+            result
+        )))
+    }
+
+    /// The fake is always the newest release: a check finds nothing to install.
+    async fn get_updates(
+        &self,
+        _request: Request<v1::GetUpdatesRequest>,
+    ) -> Result<Response<v1::GetUpdatesResponse>, Status> {
+        let result = self.begin().map(|world| {
+            let version = env!("CARGO_PKG_VERSION").to_owned();
+            v1::Updates {
+                enabled: world.auto_update,
+                installed_version: version.clone(),
+                latest_version: world.last_check.map(|_| version.clone()),
+                last_check: world.last_check.map(|at| v1::UpdateOutcome {
+                    at: Some(contract::timestamp_to_proto(at)),
+                    result: v1::UpdateResult::UpToDate.into(),
+                    version: Some(version.clone()),
+                    detail: format!("GrouPN {version} is the newest release"),
+                }),
+                last_install: None,
+            }
+        });
+        self.log("GetUpdates", &result);
+        Ok(Response::new(reply!(
+            GetUpdatesResponse,
+            get_updates_response,
+            Updates,
+            result
+        )))
+    }
+
+    async fn set_auto_update(
+        &self,
+        request: Request<v1::SetAutoUpdateRequest>,
+    ) -> Result<Response<v1::SetAutoUpdateResponse>, Status> {
+        let enabled = request.into_inner().enabled;
+        let result = self.begin().map(|mut world| {
+            world.auto_update = enabled;
+            v1::Done {}
+        });
+        self.log("SetAutoUpdate", &result);
+        Ok(Response::new(reply!(
+            SetAutoUpdateResponse,
+            set_auto_update_response,
+            Done,
+            result
+        )))
+    }
+
+    async fn check_for_updates(
+        &self,
+        _request: Request<v1::CheckForUpdatesRequest>,
+    ) -> Result<Response<v1::CheckForUpdatesResponse>, Status> {
+        let result = self.begin().map(|mut world| {
+            world.last_check = Some(Timestamp::now());
+            v1::Done {}
+        });
+        self.log("CheckForUpdates", &result);
+        Ok(Response::new(reply!(
+            CheckForUpdatesResponse,
+            check_for_updates_response,
+            Done,
             result
         )))
     }

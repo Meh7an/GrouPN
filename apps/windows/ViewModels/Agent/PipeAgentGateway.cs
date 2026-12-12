@@ -255,6 +255,30 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
             cancellationToken);
     }
 
+    public Task<GetAgentInfoResponse> GetAgentInfoAsync(CancellationToken cancellationToken) =>
+        Invoke(
+            options => _client.GetAgentInfoAsync(new GetAgentInfoRequest(), options),
+            cancellationToken);
+
+    public Task<GetUpdatesResponse> GetUpdatesAsync(CancellationToken cancellationToken) =>
+        Invoke(
+            options => _client.GetUpdatesAsync(new GetUpdatesRequest(), options),
+            cancellationToken);
+
+    public Task<SetAutoUpdateResponse> SetAutoUpdateAsync(
+        bool enabled,
+        CancellationToken cancellationToken)
+    {
+        var request = new SetAutoUpdateRequest { Enabled = enabled };
+        return Invoke(options => _client.SetAutoUpdateAsync(request, options), cancellationToken);
+    }
+
+    public Task<CheckForUpdatesResponse> CheckForUpdatesAsync(
+        CancellationToken cancellationToken) =>
+        Invoke(
+            options => _client.CheckForUpdatesAsync(new CheckForUpdatesRequest(), options),
+            cancellationToken);
+
     private static async ValueTask<Stream> OpenPipeAsync(
         string pipeName,
         CancellationToken cancellationToken)
@@ -301,6 +325,7 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
         {
             StatusCode.Unavailable or StatusCode.DeadlineExceeded or StatusCode.Cancelled =>
                 new AgentUnavailableException(error.Status.Detail, error),
-            _ => new AgentFaultException(error.Status.Detail, error),
+            StatusCode.Unimplemented => new AgentOutdatedException(error.Status.Detail, error),
+            _ =>new AgentFaultException(error.Status.Detail, error),
         };
 }

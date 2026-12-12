@@ -106,13 +106,22 @@ impl Store {
     pub fn save(&self, saved: &Saved) -> io::Result<()> {
         let mut text = serde_json::to_vec_pretty(saved).map_err(io::Error::other)?;
         text.push(b'\n');
-        let temporary = self.path.with_extension("json.new");
-        let mut file = private_file(&temporary)?;
-        file.write_all(&text)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary, &self.path)
+        replace_private(&self.path, &text)
     }
+}
+
+/// Replaces the JSON file at `path` with `text`, readable by root or SYSTEM only: written to a
+/// temporary file beside it, flushed to disk, then renamed over it.
+///
+/// # Errors
+/// Returns the OS error from writing or renaming.
+pub(crate) fn replace_private(path: &Path, text: &[u8]) -> io::Result<()> {
+    let temporary = path.with_extension("json.new");
+    let mut file = private_file(&temporary)?;
+    file.write_all(text)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, path)
 }
 
 #[cfg(unix)]

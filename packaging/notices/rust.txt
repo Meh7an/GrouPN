@@ -1,11 +1,11 @@
 Third-party Rust crates in GrouPN
-Cargo.lock stamp: b3bc454f941f24bbc513983ca7014a706cd92b18ef6d1da2ccdffaa2bb1446e2
+Cargo.lock stamp: 4747cd0008d6d1983f967181044523d21b8492f2cbff4ceda49cb25113a752ed
 
 The Rust crates linked into groupn-agent, groupn, groupn-linux, groupn-server and wgframe, by
 license. Each license's text follows the crates that use it.
 
   Apache License 2.0: 288 crates
-  MIT License: 116 crates
+  MIT License: 117 crates
   ISC License: 27 crates
   BSD 3-Clause "New" or "Revised" License: 13 crates
   Mozilla Public License 2.0: 13 crates
@@ -11560,6 +11560,7 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
+  minisign-verify 0.3.2 https://github.com/jedisct1/rust-minisign-verify
   netlink-packet-core 0.9.0 https://github.com/rust-netlink/netlink-packet-core
   netlink-packet-generic 0.5.0 https://github.com/rust-netlink/netlink-packet-generic
   netlink-sys 0.9.0 https://github.com/rust-netlink/netlink-sys

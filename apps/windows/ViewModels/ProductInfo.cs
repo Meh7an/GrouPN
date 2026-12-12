@@ -42,4 +42,9 @@ public static class ProductText
     public static string ServiceReconnecting => ProductInfo.Fill(Strings.ServiceReconnecting);
 
     public static string CrashLoop => ProductInfo.Fill(Strings.CrashLoop);
+
+    public static string UpdatesNote => ProductInfo.Fill(Strings.UpdatesNote);
+
+    public static string UpdatesNeedNewerService =>
+        ProductInfo.Fill(Strings.UpdatesNeedNewerService);
 }

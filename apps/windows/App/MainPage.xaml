@@ -62,14 +62,15 @@
                         <MenuFlyoutItem
                             Command="{x:Bind Shell.ShowImportCommand}"
                             Text="{x:Bind vm:Strings.MoreImportBundle}" />
-                        <!-- Settings is a later milestone. -->
                         <MenuFlyoutItem
                             Command="{x:Bind Shell.ShowDiagnosticsCommand}"
                             Text="{x:Bind vm:Strings.MoreDiagnostics}" />
                         <MenuFlyoutItem
                             Command="{x:Bind Shell.ShowAdminCommand}"
                             Text="{x:Bind vm:Strings.MoreAdmin}" />
-                        <MenuFlyoutItem IsEnabled="False" Text="{x:Bind vm:Strings.MoreSettings}" />
+                        <MenuFlyoutItem
+                            Command="{x:Bind Shell.ShowSettingsCommand}"
+                            Text="{x:Bind vm:Strings.MoreSettings}" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem
                             Command="{x:Bind Quit}"
@@ -141,6 +142,9 @@
                 <views:DiagnosticsView
                     Diagnostics="{x:Bind Shell.Diagnostics}"
                     Visibility="{x:Bind local:MainPage.Is(Shell.Page, 8), Mode=OneWay}" />
+                <views:SettingsView
+                    Settings="{x:Bind Shell.Settings}"
+                    Visibility="{x:Bind local:MainPage.Is(Shell.Page, 9), Mode=OneWay}" />
             </Grid>
         </ContentControl>
     </Grid>

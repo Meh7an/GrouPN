@@ -163,6 +163,11 @@ fn number<T: TryFrom<u32>>(value: u32, field: &'static str) -> Result<T, Mapping
     })
 }
 
+/// Turns a time into its message, in whole seconds, for messages built outside this crate.
+pub fn timestamp_to_proto(value: Timestamp) -> prost_types::Timestamp {
+    timestamp(value)
+}
+
 /// Turns a time into its message, in whole seconds.
 fn timestamp(value: Timestamp) -> prost_types::Timestamp {
     prost_types::Timestamp {

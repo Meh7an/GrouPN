@@ -33,6 +33,7 @@ use groupn_linux_core::{
     shell::{Page, Read, Shell, View},
     status::{HeroAction, StatusModel, Switch, TrayMark, TrayView},
     strings,
+    updates::{self, UpdatesModel},
 };
 use gtk::{gio, glib};
 use ksni::TrayMethods;
@@ -50,6 +51,7 @@ use crate::{
     },
     first_run_view::FirstRunView,
     intent::{DialogKind, Intent},
+    preferences_view::PreferencesDialog,
     status_view::profile_from_key,
     style,
     time::LocalTime,
@@ -59,6 +61,8 @@ use crate::{
 
 /// The application id; GNOME finds the app's `.desktop` file by it.
 pub const APP_ID: &str = "groupn.app";
+/// The app's version, which Diagnostics and Preferences name.
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How long quitting waits for the tray and the open calls to wind down.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
 const RUNTIME_THREADS: usize = 2;
@@ -159,6 +163,7 @@ struct Dialogs {
     sni: Option<SniDialog>,
     cdn: Option<CdnDialog>,
     turn_off: Option<adw::AlertDialog>,
+    preferences: Option<PreferencesDialog>,
 }
 
 /// The running app. No `Debug`: ksni's `Handle` has none.
@@ -174,6 +179,8 @@ pub struct App {
     dialogs: RefCell<Dialogs>,
     lan_timer: RefCell<Option<glib::SourceId>>,
     stale_timer: RefCell<Option<glib::SourceId>>,
+    updates_timer: RefCell<Option<glib::SourceId>>,
+    check_timer: RefCell<Option<glib::SourceId>>,
     marks: HashMap<TrayMark, Vec<ksni::Icon>>,
     tray: RefCell<Option<ksni::Handle<Tray>>>,
     tray_updates: watch::Sender<(TrayView, Vec<ksni::Icon>)>,
@@ -219,6 +226,8 @@ impl App {
             dialogs: RefCell::default(),
             lan_timer: RefCell::new(None),
             stale_timer: RefCell::new(None),
+            updates_timer: RefCell::new(None),
+            check_timer: RefCell::new(None),
             marks,
             tray: RefCell::new(None),
             tray_updates,
@@ -473,6 +482,9 @@ impl App {
             && !settings.is_turning_off()
         {
             dialog.close();
+        }
+        if let (Some(dialog), Some(model)) = (&dialogs.preferences, &shell.preferences) {
+            dialog.render(model, APP_VERSION);
         }
     }
 
@@ -909,6 +921,8 @@ impl App {
                 self.render();
             }
             Intent::ExportDiagnostics => self.export_diagnostics(),
+            Intent::SetAutoUpdate(enabled) => self.set_auto_update(enabled),
+            Intent::CheckForUpdates => self.check_for_updates(),
             Intent::DialogClosed(kind) => self.dialog_closed(kind),
             other => self.act_admin(other),
         }
@@ -1347,6 +1361,15 @@ impl App {
                 dialogs.turn_off = None;
                 shell.admin.settings.close_turn_off();
             }
+            DialogKind::Preferences => {
+                dialogs.preferences = None;
+                shell.preferences = None;
+                for timer in [&self.updates_timer, &self.check_timer] {
+                    if let Some(timer) = timer.borrow_mut().take() {
+                        timer.remove();
+                    }
+                }
+            }
         }
         drop(shell);
         drop(dialogs);
@@ -1554,7 +1577,7 @@ impl App {
         }
         self.render();
         let gateway = self.gateway.clone();
-        let client = strings::diagnostics_client(env!("CARGO_PKG_VERSION"));
+        let client = strings::diagnostics_client(APP_VERSION);
         self.call(
             async move { gateway.export_diagnostics(client).await },
             |app, answer| {
@@ -1609,6 +1632,131 @@ impl App {
                 app.render();
             }
         });
+    }
+
+    // Preferences
+
+    /// Opens Preferences, or brings it forward, and reads the agent now and every 30 s while
+    /// it is open.
+    fn show_preferences(self: &Rc<Self>) {
+        if let Some(dialog) = &self.dialogs.borrow().preferences {
+            dialog.dialog.present(Some(&self.window.window));
+            return;
+        }
+        self.shell.borrow_mut().preferences = Some(UpdatesModel::new(Box::new(LocalTime)));
+        let dialog = PreferencesDialog::new(&self.events);
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().preferences = Some(dialog);
+        let app = Rc::downgrade(self);
+        let timer = glib::timeout_add_local(updates::REFRESH_INTERVAL, move || {
+            let Some(app) = app.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            app.read_updates();
+            glib::ControlFlow::Continue
+        });
+        *self.updates_timer.borrow_mut() = Some(timer);
+        self.render();
+        self.read_updates();
+    }
+
+    fn read_updates(self: &Rc<Self>) {
+        let reads = self
+            .shell
+            .borrow_mut()
+            .preferences
+            .as_mut()
+            .is_some_and(UpdatesModel::begin_read);
+        if !reads {
+            return;
+        }
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.read_updates().await },
+            |app, answer| {
+                if let Some(model) = &mut app.shell.borrow_mut().preferences {
+                    model.finish_read(answer);
+                }
+                app.render();
+            },
+        );
+    }
+
+    fn set_auto_update(self: &Rc<Self>, enabled: bool) {
+        let sent = self
+            .shell
+            .borrow_mut()
+            .preferences
+            .as_mut()
+            .and_then(|model| model.begin_set_auto(enabled));
+        self.render();
+        let Some(enabled) = sent else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.set_auto_update(enabled).await },
+            |app, answer| {
+                if let Some(model) = &mut app.shell.borrow_mut().preferences {
+                    model.finish_set_auto(answer);
+                }
+                app.render();
+                app.read_updates();
+            },
+        );
+    }
+
+    /// Asks the agent to check now, then reads every 3 s until the result changes or about
+    /// 30 s have passed.
+    fn check_for_updates(self: &Rc<Self>) {
+        let began = self
+            .shell
+            .borrow_mut()
+            .preferences
+            .as_mut()
+            .is_some_and(UpdatesModel::begin_check);
+        if !began {
+            return;
+        }
+        self.render();
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.check_for_updates().await },
+            |app, answer| {
+                if let Some(model) = &mut app.shell.borrow_mut().preferences {
+                    model.finish_check(answer);
+                }
+                app.render();
+                app.watch_check();
+            },
+        );
+    }
+
+    fn watch_check(self: &Rc<Self>) {
+        let watching = |app: &Rc<Self>| {
+            app.shell
+                .borrow()
+                .preferences
+                .as_ref()
+                .is_some_and(UpdatesModel::is_watching)
+        };
+        if !watching(self) || self.check_timer.borrow().is_some() {
+            return;
+        }
+        self.read_updates();
+        let app = Rc::downgrade(self);
+        let timer = glib::timeout_add_local(updates::CHECK_INTERVAL, move || {
+            let Some(app) = app.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if !watching(&app) {
+                app.check_timer.borrow_mut().take();
+                return glib::ControlFlow::Break;
+            }
+            app.read_updates();
+            glib::ControlFlow::Continue
+        });
+        *self.check_timer.borrow_mut() = Some(timer);
     }
 
     /// Draws Status again when a connected stream that sends only turns stale, since no new
@@ -1924,6 +2072,7 @@ impl App {
             app.shell.borrow_mut().show_diagnostics();
             app.render();
         });
+        self.add_action("preferences", &[], Self::show_preferences);
         self.add_action("import-rules", &[], Self::choose_rules_file);
         self.add_action("export-rules", &[], Self::export_rules);
         self.add_action("quit", &["<Control>q"], |app| app.quit());
@@ -1934,7 +2083,7 @@ impl App {
             adw::AboutDialog::builder()
                 .application_name(PRODUCT_NAME)
                 .application_icon(APP_ID)
-                .version(env!("CARGO_PKG_VERSION"))
+                .version(APP_VERSION)
                 .build()
                 .present(Some(&app.window.window));
         });
@@ -1950,12 +2099,10 @@ impl App {
                 },
             );
         }
-        // Each arrives with its own milestone: shown in the menu, never enabled yet.
-        for name in ["preferences", "shortcuts"] {
-            let action = gio::SimpleAction::new(name, None);
-            action.set_enabled(false);
-            self.application.add_action(&action);
-        }
+        // Keyboard Shortcuts arrives with its own milestone: shown in the menu, never enabled yet.
+        let shortcuts = gio::SimpleAction::new("shortcuts", None);
+        shortcuts.set_enabled(false);
+        self.application.add_action(&shortcuts);
     }
 
     fn add_action(

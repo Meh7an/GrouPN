@@ -519,6 +519,46 @@ public enum Strings {
     static let diagnosticsSaved = "Diagnostics saved"
     static let errorDiagnosticsNotSaved = "The diagnostics file couldn't be saved. Pick another place."
 
+    // Settings
+    public static let settingsUpdates = "Updates"
+    public static let settingsAbout = "About"
+    public static let updatesAutomatic = "Install updates automatically"
+    public static let updatesAutomaticNote =
+        "New releases install in the background. Your connection stays up."
+    public static let updatesInstalled = "Installed"
+    public static let updatesLastChecked = "Last checked"
+    public static let updatesResult = "Result"
+    static let updatesNever = "Never"
+    static func updatesRelease(_ version: String) -> String { "\(product) \(version)" }
+    public static let updatesFooter = """
+        Only releases signed by \(product) install. If a new version can't reach your hub, the \
+        one you had comes back. Installing needs no password: the \(product) service does it.
+        """
+    public static let updatesCheckNow = "Check Now"
+    static let updatesNeedNewerService = "Updates need a newer \(product) service."
+    static let updatesUpToDate = "You have the newest release."
+    static func updatesAvailable(_ latest: String) -> String {
+        "\(product) \(latest) is out. Turn on automatic updates to install it."
+    }
+    static func updatesInstalling(_ version: String) -> String {
+        "Installing \(product) \(version). Your connection stays up."
+    }
+    static func updatesInstalledAt(_ version: String, _ ago: String) -> String {
+        "\(product) \(version) was installed \(ago)."
+    }
+    static func updatesRolledBack(_ version: String, _ installed: String) -> String {
+        "\(product) \(version) couldn't reach your hub, so \(installed) came back. This device skips \(version)."
+    }
+    static let updatesFailed = "Couldn't check or install the update. \(product) tries again later."
+    static let updatesRefused =
+        "The newest release isn't signed by \(product), so nothing was installed."
+    static let updatesNoBuild =
+        "This copy of \(product) wasn't installed from a release package, so it doesn't update itself."
+    static func aboutVersions(_ app: String, _ service: String) -> String {
+        "Versions: app \(app) · service \(service)"
+    }
+    static func aboutAppVersion(_ app: String) -> String { "Version: app \(app)" }
+
     // The unreachable page
     public static let unreachableTitle = "Can't reach the \(product) service"
     public static let unreachableBody = """

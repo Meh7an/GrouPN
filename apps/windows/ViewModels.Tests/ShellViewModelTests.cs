@@ -4,6 +4,7 @@ using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Diagnostics;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Rules;
+using GrouPN.ViewModels.Settings;
 using GrouPN.ViewModels.Status;
 
 namespace GrouPN.ViewModels.Tests;
@@ -43,6 +44,11 @@ public sealed class ShellViewModelTests
             new FakeSaver(),
             new FixedTime(),
             CultureInfo.InvariantCulture);
+        var settings = new SettingsViewModel(
+            _gateway,
+            new FixedTime(),
+            CultureInfo.InvariantCulture,
+            _delay.Wait);
         var shell = new ShellViewModel(
             _gateway,
             status,
@@ -51,6 +57,7 @@ public sealed class ShellViewModelTests
             rules,
             admin,
             diagnostics,
+            settings,
             _delay.Wait);
         return (shell, shell.RunAsync(_stop.Token));
     }
@@ -245,6 +252,30 @@ public sealed class ShellViewModelTests
 
         shell.BackCommand.Execute(null);
         Assert.AreEqual(ShellPage.Main, shell.Page);
+    }
+
+    [TestMethod]
+    public async Task Settings_opens_from_more_reads_the_updates_and_back_stops_the_reads()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Off());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        Assert.AreEqual(0, _gateway.UpdateReads);
+
+        shell.ShowSettingsCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Settings, shell.Page);
+        Assert.IsTrue(shell.IsBackVisible);
+        Assert.IsFalse(shell.IsSwitcherVisible);
+        Assert.IsFalse(shell.ShowSettingsCommand.CanExecute(null));
+        await Wait.Until(() => shell.Settings.IsLoaded);
+        Assert.AreEqual(1, _gateway.UpdateReads);
+        Assert.IsTrue(
+            _delay.PendingDurations.Contains(SettingsViewModel.RefreshInterval));
+
+        shell.BackCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+        Assert.IsFalse(
+            _delay.PendingDurations.Contains(SettingsViewModel.RefreshInterval));
     }
 
     [TestMethod]

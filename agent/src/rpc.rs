@@ -34,6 +34,10 @@ use crate::{
     resume::Start,
     store::{Saved, Store},
     sync,
+    update::{
+        UpdateView, Updates,
+        state::{Outcome, Verdict},
+    },
 };
 
 /// How many status messages wait for a slow watcher before the stream waits for it.
@@ -128,6 +132,7 @@ pub struct AgentService {
     inner: Arc<Inner>,
     companion: Companion,
     diagnostics: DiagnosticsSources,
+    updates: Option<Updates>,
 }
 
 #[derive(Debug)]
@@ -191,6 +196,22 @@ impl AgentService {
             }),
             companion: Companion::default(),
             diagnostics: DiagnosticsSources::default(),
+            updates: None,
+        })
+    }
+
+    /// Answers the update calls with `updates`; without it they are unavailable.
+    #[must_use]
+    pub fn with_updates(mut self, updates: Option<Updates>) -> Self {
+        self.updates = updates;
+        self
+    }
+
+    fn updates(&self) -> Result<&Updates, Fault> {
+        self.updates.as_ref().ok_or_else(|| {
+            Fault::Status(Status::unavailable(
+                "automatic updates do not run in this agent",
+            ))
         })
     }
 
@@ -469,6 +490,10 @@ impl AgentService {
         let status = handle.status().borrow().clone();
         let sources = &self.diagnostics;
         let child_logs = sources.read_child_logs();
+        let updates = self
+            .updates
+            .as_ref()
+            .map(|updates| updates.view().describe());
         let input = diagnostics::ReportInput {
             client,
             now: Timestamp::now(),
@@ -476,6 +501,7 @@ impl AgentService {
             status: &status,
             events: &handle.events().snapshot(),
             path: &handle.physical(),
+            updates: updates.as_deref(),
             agent_log: &sources.log_ring.lines(),
             child_logs: &child_logs,
         };
@@ -1006,5 +1032,79 @@ impl v1::agent_server::Agent for AgentService {
             Report,
             Ok::<_, Fault>(report)
         )
+    }
+
+    async fn get_updates(
+        &self,
+        _request: Request<v1::GetUpdatesRequest>,
+    ) -> Result<Response<v1::GetUpdatesResponse>, Status> {
+        let result = self
+            .updates()
+            .map(|updates| updates_to_proto(&updates.view()));
+        reply!(GetUpdatesResponse, get_updates_response, Updates, result)
+    }
+
+    async fn set_auto_update(
+        &self,
+        request: Request<v1::SetAutoUpdateRequest>,
+    ) -> Result<Response<v1::SetAutoUpdateResponse>, Status> {
+        let enabled = request.into_inner().enabled;
+        let result = self.updates().map(|updates| {
+            updates.set_enabled(enabled);
+            v1::Done {}
+        });
+        reply!(
+            SetAutoUpdateResponse,
+            set_auto_update_response,
+            Done,
+            result
+        )
+    }
+
+    async fn check_for_updates(
+        &self,
+        _request: Request<v1::CheckForUpdatesRequest>,
+    ) -> Result<Response<v1::CheckForUpdatesResponse>, Status> {
+        let result = self.updates().map(|updates| {
+            updates.check_now();
+            v1::Done {}
+        });
+        reply!(
+            CheckForUpdatesResponse,
+            check_for_updates_response,
+            Done,
+            result
+        )
+    }
+}
+
+fn updates_to_proto(view: &UpdateView) -> v1::Updates {
+    let outcome = |outcome: &Option<Outcome>| {
+        outcome.as_ref().map(|outcome| v1::UpdateOutcome {
+            at: Some(contract::timestamp_to_proto(outcome.at)),
+            result: update_result(outcome.result) as i32,
+            version: outcome.version.clone(),
+            detail: outcome.detail.clone(),
+        })
+    };
+    v1::Updates {
+        enabled: view.enabled,
+        installed_version: view.installed.clone(),
+        latest_version: view.latest.clone(),
+        last_check: outcome(&view.last_check),
+        last_install: outcome(&view.last_install),
+    }
+}
+
+fn update_result(verdict: Verdict) -> v1::UpdateResult {
+    match verdict {
+        Verdict::UpToDate => v1::UpdateResult::UpToDate,
+        Verdict::Available => v1::UpdateResult::Available,
+        Verdict::Installing => v1::UpdateResult::Installing,
+        Verdict::Installed => v1::UpdateResult::Installed,
+        Verdict::RolledBack => v1::UpdateResult::RolledBack,
+        Verdict::Failed => v1::UpdateResult::Failed,
+        Verdict::Refused => v1::UpdateResult::Refused,
+        Verdict::NoBuild => v1::UpdateResult::NoBuild,
     }
 }

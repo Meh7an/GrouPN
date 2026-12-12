@@ -25,6 +25,7 @@ use crate::{
     resume::{AppSessions, HANDOVER_FILE, LEFT_FILE, READY_FILE, RunDir, Start},
     serve,
     store::{Saved, Store},
+    update::{Config as UpdateConfig, Updates, state::UPDATE_FILE},
 };
 
 type Client = v1::agent_client::AgentClient<Channel>;
@@ -125,10 +126,20 @@ impl Place {
             let _ = stopped.await;
         };
         let run_dir = self.run_dir();
+        // No run folder for the updater: these tests never install, and its marks are the
+        // resume tests'.
+        let updates = Updates::new(UpdateConfig {
+            state_dir: self.state.path().to_owned(),
+            run_dir: None,
+            client: transport::Client::new(None),
+            status: handle.status(),
+            events: handle.events().clone(),
+        });
         let start = Start {
             left: run_dir.take_left(),
             run_dir: Some(run_dir),
             apps: AppSessions::default(),
+            updates: Some(updates),
         };
         let served = tokio::spawn(serve(
             agent,
@@ -151,6 +162,20 @@ impl Place {
 }
 
 impl Served {
+    /// The automatic updates as the apps read them.
+    async fn updates(&mut self) -> v1::Updates {
+        let answer = self
+            .client
+            .get_updates(v1::GetUpdatesRequest {})
+            .await
+            .unwrap()
+            .into_inner();
+        let Some(v1::get_updates_response::Result::Updates(updates)) = answer.result else {
+            panic!("GetUpdates is refused");
+        };
+        updates
+    }
+
     /// Stops the server and waits until the agent has taken everything down.
     async fn stop(mut self) {
         let _ = self.stop.take().unwrap().send(());
@@ -675,11 +700,42 @@ async fn test_diagnostics_export_holds_status_and_logs_but_no_secret() {
     );
     assert!(report.text.contains("connected (lan via reality)\n"));
     assert!(report.text.contains("a line that leaks [server]"));
+    assert!(report.text.contains("automatic  on\n"));
     for secret in &secrets {
         assert!(
             !report.text.contains(secret.as_str()),
             "{secret} left in the export"
         );
     }
+    served.stop().await;
+}
+
+#[tokio::test]
+async fn test_auto_update_starts_on_and_its_switch_is_saved() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+
+    let updates = served.updates().await;
+    assert!(updates.enabled);
+    assert_eq!(updates.installed_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(updates.last_check, None);
+
+    let answer = served
+        .client
+        .set_auto_update(v1::SetAutoUpdateRequest { enabled: false })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(matches!(
+        answer.result,
+        Some(v1::set_auto_update_response::Result::Done(_))
+    ));
+    assert!(!served.updates().await.enabled);
+    let saved = std::fs::read_to_string(place.state.path().join(UPDATE_FILE)).unwrap();
+    assert!(saved.contains("\"enabled\": false"), "{saved}");
+    served.stop().await;
+
+    let mut served = place.serve().await;
+    assert!(!served.updates().await.enabled);
     served.stop().await;
 }

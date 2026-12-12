@@ -281,6 +281,34 @@ async fn test_cdn_exit_carries_tls_to_a_target() {
     assert!(matches!(refused, Err(Error::Tls(_))));
 }
 
+#[tokio::test]
+async fn test_web_fetch_goes_direct_to_a_server_with_only_p256() {
+    let (key, certificate) = cdn_certificate(&"localhost".parse().unwrap()).unwrap();
+    let pem = certificate.as_str().to_owned();
+    let certificate = CertificateDer::from_pem_slice(pem.as_bytes()).unwrap();
+    let key = PrivateKeyDer::from_pem_slice(key.expose_text().as_bytes()).unwrap();
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::SECP256R1];
+    let config = ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate], key)
+        .unwrap();
+    let port = serve_echo(Arc::new(config));
+    let client = Client::new(None);
+    let roots = crate::WebRoots::from_pem(&pem).unwrap();
+    let stream = client
+        .connect_web(crate::Route::Direct, "localhost", port, &roots)
+        .await
+        .unwrap();
+    echoes(stream).await;
+    let refused = client
+        .connect_web(crate::Route::Exit, "localhost", port, &roots)
+        .await;
+    assert!(matches!(refused, Err(Error::NotConnected)));
+}
+
 /// A blocking TLS 1.3 echo server on loopback; its port.
 fn tls_echo(certificate: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> u16 {
     let config = ServerConfig::builder_with_provider(Arc::new(tls::provider()))
@@ -289,7 +317,11 @@ fn tls_echo(certificate: CertificateDer<'static>, key: PrivateKeyDer<'static>) -
         .with_no_client_auth()
         .with_single_cert(vec![certificate], key)
         .unwrap();
-    let config = Arc::new(config);
+    serve_echo(Arc::new(config))
+}
+
+/// A blocking TLS echo server on loopback with `config`; its port.
+fn serve_echo(config: Arc<ServerConfig>) -> u16 {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     thread::spawn(move || {

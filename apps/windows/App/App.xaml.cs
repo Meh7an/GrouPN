@@ -7,6 +7,7 @@ using GrouPN.ViewModels.Agent;
 using GrouPN.ViewModels.Diagnostics;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Rules;
+using GrouPN.ViewModels.Settings;
 using GrouPN.ViewModels.Status;
 using GrouPN.Views;
 using Microsoft.UI.Dispatching;
@@ -80,6 +81,11 @@ public partial class App : Application
             saver,
             TimeProvider.System,
             CultureInfo.CurrentCulture);
+        var settings = new SettingsViewModel(
+            _gateway,
+            TimeProvider.System,
+            CultureInfo.CurrentCulture,
+            delay);
         var shell = new ShellViewModel(
             _gateway,
             status,
@@ -88,6 +94,7 @@ public partial class App : Application
             rules,
             admin,
             diagnostics,
+            settings,
             delay);
 
         var quit = new RelayCommand(Quit);

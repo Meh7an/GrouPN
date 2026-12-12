@@ -219,6 +219,12 @@ public sealed partial class MainPage : Page
             args.Handled = true;
             return;
         }
+        if (Shell.Page == ShellPage.Settings)
+        {
+            Shell.Settings.RefreshCommand.Execute(null);
+            args.Handled = true;
+            return;
+        }
         if (Shell.Page == ShellPage.Main && Shell.View == ShellView.Rules)
         {
             Shell.Rules.LoadCommand.Execute(null);

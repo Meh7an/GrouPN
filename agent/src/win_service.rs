@@ -296,10 +296,14 @@ pub fn await_ready() -> ExitCode {
 }
 
 fn wait_ready() -> Result<u32, String> {
-    let ready = system::windows::data_folder()
-        .map_err(|error| error.to_string())?
-        .join("run")
-        .join(agent::resume::READY_FILE);
+    let run = agent::resume::RunDir::new(
+        system::windows::data_folder()
+            .map_err(|error| error.to_string())?
+            .join("run"),
+    );
+    // An automatic update of a connected device waits for the hub, not only the start.
+    let awaited = run.take_awaited_mark();
+    let ready = run.file(awaited);
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .map_err(|error| error.to_string())?;
     let service = manager
@@ -314,7 +318,9 @@ fn wait_ready() -> Result<u32, String> {
         match (status.current_state, status.process_id) {
             (ServiceState::Running, Some(pid)) if marked == Some(pid) => return Ok(pid),
             (state, _) if std::time::Instant::now() >= deadline => {
-                return Err(format!("{state:?} and no ready mark after {READY_WAIT:?}"));
+                return Err(format!(
+                    "{state:?} and no {awaited} mark after {READY_WAIT:?}"
+                ));
             }
             _ => thread::sleep(READY_POLL),
         }

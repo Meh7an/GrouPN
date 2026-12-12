@@ -17,7 +17,7 @@ mod mapping;
 mod types;
 
 pub use error::{AgentError, Error, MappingError};
-pub use mapping::admin_outcome_to_proto;
+pub use mapping::{admin_outcome_to_proto, timestamp_to_proto};
 pub use shared::{RuleImport, SkipReason, SkippedLine};
 pub use types::BundleSummary;
 
@@ -35,7 +35,8 @@ pub use types::BundleSummary;
 /// lines an import skips (M5.5).
 /// Revision 8 adds `ConnectionState.Reconnecting.cause` and `ExportDiagnostics` (M6.1).
 /// Revision 9 removes `HealthCheck.legacy_services` and reserves its number.
-pub const CONTRACT_REVISION: u32 = 9;
+/// Revision 10 adds `GetUpdates`, `SetAutoUpdate` and `CheckForUpdates` (v0.2 M1.3).
+pub const CONTRACT_REVISION: u32 = 10;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

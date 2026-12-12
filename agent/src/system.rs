@@ -11,6 +11,7 @@ use agent::{
     resume::{AppSessions, Start},
     serve,
     store::Store,
+    update::{Config as UpdateConfig, Updates},
 };
 use anyhow::{Context, Result};
 use tokio::sync::mpsc;
@@ -130,6 +131,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
                 left,
                 run_dir: Some(run_dir),
                 apps,
+                updates: None,
             },
         },
         incoming,
@@ -181,6 +183,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
                 left,
                 run_dir: Some(run_dir),
                 apps: AppSessions::default(),
+                updates: None,
             },
         },
         incoming,
@@ -243,6 +246,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
                 left,
                 run_dir: Some(run_dir),
                 apps: AppSessions::default(),
+                updates: None,
             },
         },
         incoming,
@@ -308,6 +312,7 @@ where
 {
     let (transport_events, transport_received) = mpsc::channel(EVENT_QUEUE);
     let client = Client::new(Some(transport_events));
+    let updater_client = client.clone();
     let router = router::Router::new(platform, VpnExit::new(client.clone()), router_events);
     let network_changes = router.physical_changes();
     let (agent, handle) = Agent::new(
@@ -323,12 +328,22 @@ where
     tokio::spawn(relay_events(transport_received, handle.signals()));
     tokio::spawn(relay_router_events(router_received, handle.signals()));
     tokio::spawn(relay_network_changes(network_changes, handle.signals()));
+    let mut start = keep.start;
+    start.updates = keep.store.path().parent().map(|state_dir| {
+        Updates::new(UpdateConfig {
+            state_dir: state_dir.to_owned(),
+            run_dir: start.run_dir.clone(),
+            client: updater_client,
+            status: handle.status(),
+            events: handle.events().clone(),
+        })
+    });
     serve(
         agent,
         handle,
         keep.store,
         keep.diagnostics,
-        keep.start,
+        start,
         incoming,
         shutdown,
     )
