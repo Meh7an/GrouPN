@@ -10,6 +10,8 @@
 //! - [`bundle`]: what an admin hands a new device; [`admin`]: the signed challenge;
 //!   [`actions`]: what a signed action checks and changes; [`settings`]: REALITY's SNI and
 //!   the CDN fallback.
+//! - [`engine`] and [`switch`]: which server runs the hub, sing-box or `groupn-hub`, as the
+//!   marker file says, and the command that moves the hub from one to the other.
 //! - [`api`]: the HTTP API on `10.66.0.1`, which runs the rest on blocking threads.
 //!
 //! The logic is synchronous and reaches the hub through [`host::Host`].
@@ -20,6 +22,7 @@ pub mod api;
 pub mod apply;
 pub mod bundle;
 pub mod db;
+pub mod engine;
 mod error;
 pub mod host;
 pub mod identity;
@@ -30,6 +33,7 @@ pub mod presence;
 pub mod probe;
 pub mod render;
 pub mod settings;
+pub mod switch;
 #[cfg(test)]
 mod testing;
 

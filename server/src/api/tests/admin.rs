@@ -373,6 +373,29 @@ async fn test_set_reality_sni_reloads_sing_box_after_the_answer() {
 }
 
 #[tokio::test]
+async fn test_set_reality_sni_signals_the_hub_server_after_the_answer() {
+    let admin = admin_with("base", |_| {
+        let (mut db, _) = imported("base");
+        hub_engine_host("base", &mut db.conn)
+    });
+    let reply = admin
+        .signed(json!({"action": "set_reality_sni", "sni": "www.example.org"}))
+        .await;
+    assert_eq!(reply.body, json!({"outcome": "settings_changed"}));
+    let host = admin.api.state.host();
+    assert!(
+        host.file("/etc/groupn/hub.json")
+            .unwrap()
+            .contains("\"www.example.org\"")
+    );
+    let calls = host.take_calls();
+    assert!(!calls.contains(&Call::ReloadHub));
+    assert!(!calls.contains(&Call::ReloadSingBox));
+    admin.api.state.finish_writes().await;
+    assert_eq!(admin.api.state.host().take_calls(), [Call::ReloadHub]);
+}
+
+#[tokio::test]
 async fn test_drift_refuses_a_hub_change_before_its_signature() {
     let admin = admin_with("base", |hub| hub.with_file(WG_CONF, "[Interface]\n"));
     let revoke = json!({"action": "revoke_peer", "name": "laptop-02"});

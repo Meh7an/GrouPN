@@ -1,5 +1,6 @@
 //! What the companion does on the hub outside its database: the installed files, WireGuard,
-//! the phones' MTU routes, sing-box and the service probes.
+//! the phones' MTU routes, the engine's systemd units (sing-box or `groupn-hub`) and the
+//! service probes.
 //!
 //! The logic only talks to the hub through [`Host`], so every test runs on a recording fake.
 //! [`SystemHost`] is the real one, on std; [`RootedHost`] reads a local copy of the hub's
@@ -10,9 +11,10 @@ pub mod fake;
 mod rooted;
 
 use std::{
+    fmt,
     net::SocketAddrV4,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{Mutex, PoisonError},
     time::Duration,
 };
 
@@ -20,11 +22,81 @@ use overlay_core::FileMode;
 pub use rooted::RootedHost;
 use shared::HostNumber;
 
+use crate::engine::Engine;
+
 /// The hub's WireGuard interface.
 pub const WG_INTERFACE: &str = "wg0";
 
 /// The systemd unit that runs the server's sing-box.
 pub const SING_BOX_UNIT: &str = "sing-box.service";
+
+/// The systemd unit that runs wgframe beside sing-box.
+pub const WGFRAME_UNIT: &str = "wgframe.service";
+
+/// The systemd unit that runs the hub server, in sing-box's place.
+pub const HUB_UNIT: &str = "groupn-hub.service";
+
+/// The hub server's binary, installed by hand from a release.
+pub const HUB_BINARY: &str = "/usr/local/bin/groupn-hub";
+
+/// What `systemctl` does to one unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnitAction {
+    Start,
+    Stop,
+    Enable,
+    Disable,
+}
+
+impl UnitAction {
+    /// The `systemctl` subcommand.
+    pub const fn verb(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Enable => "enable",
+            Self::Disable => "disable",
+        }
+    }
+}
+
+/// What `systemctl is-active` says about one unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitState {
+    Active,
+    /// Starting, or, for a unit with `Restart=always` that was started, waiting to restart
+    /// after it exited.
+    Activating,
+    Failed,
+    Inactive,
+    /// Any other word, or none: `deactivating`, `reloading`, `unknown`.
+    Other,
+}
+
+impl UnitState {
+    /// Reads the output of `systemctl is-active`.
+    pub fn parse(output: &str) -> Self {
+        match output.trim() {
+            "active" => Self::Active,
+            "activating" => Self::Activating,
+            "failed" => Self::Failed,
+            "inactive" => Self::Inactive,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl fmt::Display for UnitState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Active => "active",
+            Self::Activating => "activating",
+            Self::Failed => "failed",
+            Self::Inactive => "inactive",
+            Self::Other => "in an unknown state",
+        })
+    }
+}
 
 /// Why a step on the hub failed. Command output is kept only from stderr, which never holds
 /// a key for the commands run here.
@@ -100,29 +172,81 @@ pub trait Host: Sync {
     /// [`HostError::Spawn`] or [`HostError::Command`].
     fn reload_sing_box(&self) -> Result<(), HostError>;
 
+    /// Makes the hub server read `hub.json` and the CDN certificate again with a SIGHUP to its
+    /// main process; live connections stay up.
+    ///
+    /// # Errors
+    /// [`HostError::Spawn`] or [`HostError::Command`].
+    fn reload_hub(&self) -> Result<(), HostError>;
+
+    /// Whether a file exists.
+    ///
+    /// # Errors
+    /// [`HostError::File`] for a failure other than the file being absent.
+    fn file_exists(&self, path: &Path) -> Result<bool, HostError>;
+
+    /// Starts, stops, enables or disables a systemd unit.
+    ///
+    /// # Errors
+    /// [`HostError::Spawn`] or [`HostError::Command`].
+    fn unit_action(&self, action: UnitAction, unit: &str) -> Result<(), HostError>;
+
+    /// Makes systemd read the unit files again.
+    ///
+    /// # Errors
+    /// [`HostError::Spawn`] or [`HostError::Command`].
+    fn daemon_reload(&self) -> Result<(), HostError>;
+
+    /// A unit's state (`systemctl is-active`); a unit that is not active, or does not exist,
+    /// is not an error.
+    ///
+    /// # Errors
+    /// [`HostError::Spawn`].
+    fn unit_state(&self, unit: &str) -> Result<UnitState, HostError>;
+
+    /// Whether a unit is active.
+    ///
+    /// # Errors
+    /// As [`Host::unit_state`].
+    fn unit_active(&self, unit: &str) -> Result<bool, HostError> {
+        Ok(self.unit_state(unit)? == UnitState::Active)
+    }
+
+    /// Runs `groupn-hub check --config /etc/groupn/hub.json`.
+    ///
+    /// # Errors
+    /// [`HostError::Spawn`] when the binary cannot run; [`HostError::Command`], with its
+    /// stderr, when it rejects the config.
+    fn check_hub_config(&self) -> Result<(), HostError>;
+
     /// Whether a TCP connection to `address` opens within `timeout`.
     fn tcp_reachable(&self, address: SocketAddrV4, timeout: Duration) -> bool;
 }
 
-/// A [`Host`] that holds back the sing-box reload and passes every other step to `host`, so a
-/// request can be answered before the reload drops the REALITY stream the answer travels on.
+/// A [`Host`] that holds back the engine's reload, sing-box's or the hub server's, and passes
+/// every other step to `host`, so a request can be answered before the reload drops the REALITY
+/// stream the answer travels on.
 #[derive(Debug)]
 pub struct HeldReload<'a, H> {
     host: &'a H,
-    owed: AtomicBool,
+    owed: Mutex<Option<Engine>>,
 }
 
 impl<'a, H: Host> HeldReload<'a, H> {
     pub fn new(host: &'a H) -> Self {
         Self {
             host,
-            owed: AtomicBool::new(false),
+            owed: Mutex::new(None),
         }
     }
 
-    /// Whether a step asked sing-box to reload; the caller reloads it later.
-    pub fn owed(&self) -> bool {
-        self.owed.load(Ordering::Relaxed)
+    /// The engine a step asked to reload, if any; the caller reloads it later.
+    pub fn owed(&self) -> Option<Engine> {
+        *self.owed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn hold(&self, engine: Engine) {
+        *self.owed.lock().unwrap_or_else(PoisonError::into_inner) = Some(engine);
     }
 }
 
@@ -152,12 +276,100 @@ impl<H: Host> Host for HeldReload<'_, H> {
     }
 
     fn reload_sing_box(&self) -> Result<(), HostError> {
-        self.owed.store(true, Ordering::Relaxed);
+        self.hold(Engine::SingBox);
         Ok(())
+    }
+
+    fn reload_hub(&self) -> Result<(), HostError> {
+        self.hold(Engine::Hub);
+        Ok(())
+    }
+
+    fn file_exists(&self, path: &Path) -> Result<bool, HostError> {
+        self.host.file_exists(path)
+    }
+
+    fn unit_action(&self, action: UnitAction, unit: &str) -> Result<(), HostError> {
+        self.host.unit_action(action, unit)
+    }
+
+    fn daemon_reload(&self) -> Result<(), HostError> {
+        self.host.daemon_reload()
+    }
+
+    fn unit_state(&self, unit: &str) -> Result<UnitState, HostError> {
+        self.host.unit_state(unit)
+    }
+
+    fn check_hub_config(&self) -> Result<(), HostError> {
+        self.host.check_hub_config()
     }
 
     fn tcp_reachable(&self, address: SocketAddrV4, timeout: Duration) -> bool {
         self.host.tcp_reachable(address, timeout)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fake::{Call, FakeHost};
+
+    #[test]
+    fn test_unit_state_reads_the_word_systemctl_prints() {
+        for (output, state) in [
+            ("active\n", UnitState::Active),
+            ("activating\n", UnitState::Activating),
+            ("failed\n", UnitState::Failed),
+            ("inactive\n", UnitState::Inactive),
+            ("deactivating\n", UnitState::Other),
+            ("unknown\n", UnitState::Other),
+            ("", UnitState::Other),
+        ] {
+            assert_eq!(UnitState::parse(output), state, "{output:?}");
+        }
+        assert_eq!(UnitState::Failed.to_string(), "failed");
+    }
+
+    #[test]
+    fn test_fake_unit_state_follows_the_script_then_keeps_its_last_state() {
+        let fake = FakeHost::default()
+            .with_active_unit("a.service")
+            .with_unit_states("b.service", &[UnitState::Inactive, UnitState::Failed]);
+        assert_eq!(fake.unit_state("a.service").unwrap(), UnitState::Active);
+        assert!(fake.unit_active("a.service").unwrap());
+        assert_eq!(fake.unit_state("c.service").unwrap(), UnitState::Inactive);
+        for expected in [UnitState::Inactive, UnitState::Failed, UnitState::Failed] {
+            assert_eq!(fake.unit_state("b.service").unwrap(), expected);
+        }
+        assert_eq!(fake.state_reads("b.service"), 3);
+    }
+
+    #[test]
+    fn test_failed_hub_check_error_carries_the_hosts_stderr() {
+        let fake = FakeHost::default().failing_hub_check("parsing hub.json: unknown field");
+        let error = fake.check_hub_config().unwrap_err();
+        assert!(matches!(error, HostError::Command { .. }));
+        assert!(
+            error
+                .to_string()
+                .contains("parsing hub.json: unknown field")
+        );
+    }
+
+    #[test]
+    fn test_held_reload_holds_either_engines_reload_and_passes_the_rest() {
+        let fake = FakeHost::default();
+        let held = HeldReload::new(&fake);
+        assert_eq!(held.owed(), None);
+        held.daemon_reload().unwrap();
+        held.reload_hub().unwrap();
+        assert_eq!(held.owed(), Some(Engine::Hub));
+
+        let held = HeldReload::new(&fake);
+        held.reload_sing_box().unwrap();
+        assert_eq!(held.owed(), Some(Engine::SingBox));
+        assert_eq!(fake.take_calls(), [Call::DaemonReload]);
     }
 }
 
@@ -177,9 +389,11 @@ mod system {
     };
 
     use overlay_core::FileMode;
-    use shared::HostNumber;
+    use shared::{HostNumber, hub::HUB_CONFIG_PATH};
 
-    use super::{Host, HostError, SING_BOX_UNIT, WG_INTERFACE};
+    use super::{
+        HUB_BINARY, HUB_UNIT, Host, HostError, SING_BOX_UNIT, UnitAction, UnitState, WG_INTERFACE,
+    };
 
     /// The hub itself: files through std, commands through `wg`, `ip` and `systemctl`.
     #[derive(Debug, Default, Clone, Copy)]
@@ -267,6 +481,65 @@ mod system {
                 "systemctl kill",
                 "systemctl",
                 &["kill", "--kill-whom=main", "--signal=HUP", SING_BOX_UNIT],
+                None,
+            )
+            .map(drop)
+        }
+
+        fn reload_hub(&self) -> Result<(), HostError> {
+            run(
+                "systemctl kill",
+                "systemctl",
+                &["kill", "--kill-whom=main", "--signal=HUP", HUB_UNIT],
+                None,
+            )
+            .map(drop)
+        }
+
+        fn file_exists(&self, path: &Path) -> Result<bool, HostError> {
+            path.try_exists()
+                .map_err(|source| file_error("look for", path, source))
+        }
+
+        fn unit_action(&self, action: UnitAction, unit: &str) -> Result<(), HostError> {
+            let command = match action {
+                UnitAction::Start => "systemctl start",
+                UnitAction::Stop => "systemctl stop",
+                UnitAction::Enable => "systemctl enable",
+                UnitAction::Disable => "systemctl disable",
+            };
+            run(command, "systemctl", &[action.verb(), unit], None).map(drop)
+        }
+
+        fn daemon_reload(&self) -> Result<(), HostError> {
+            run(
+                "systemctl daemon-reload",
+                "systemctl",
+                &["daemon-reload"],
+                None,
+            )
+            .map(drop)
+        }
+
+        fn unit_state(&self, unit: &str) -> Result<UnitState, HostError> {
+            // The exit status is non-zero for every state but `active`, so only stdout counts.
+            let output = Command::new("systemctl")
+                .args(["is-active", unit])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .map_err(|source| HostError::Spawn {
+                    command: "systemctl is-active",
+                    source,
+                })?;
+            Ok(UnitState::parse(&String::from_utf8_lossy(&output.stdout)))
+        }
+
+        fn check_hub_config(&self) -> Result<(), HostError> {
+            run(
+                "groupn-hub check",
+                HUB_BINARY,
+                &["check", "--config", HUB_CONFIG_PATH],
                 None,
             )
             .map(drop)

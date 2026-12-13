@@ -242,12 +242,12 @@ jobs:
       - name: Build
         run: >-
           cargo build --release --locked --target "$TARGET"
-          -p server --bin groupn-server -p wgframe --bin wgframe
+          -p server --bin groupn-server -p wgframe --bin wgframe -p hub --bin groupn-hub
 
       - name: Pack
         run: |
           mkdir -p dist
-          for binary in groupn-server wgframe; do
+          for binary in groupn-server wgframe groupn-hub; do
               path="target/$TARGET/release/$binary"
               file "$path" | grep -qE 'static(-pie|ally) linked' || { file "$path"; exit 1; }
               pack="$RUNNER_TEMP/pack-$binary"

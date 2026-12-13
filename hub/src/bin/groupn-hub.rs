@@ -165,6 +165,7 @@ fn main() -> ExitCode {
             tracing::Level::INFO
         })
         .with_ansi(false)
+        .with_writer(std::io::stderr)
         .without_time()
         .with_target(false)
         .init();

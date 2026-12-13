@@ -27,7 +27,7 @@ check() {
     [ "$2" = "$version" ] || fail "$1 says '$2', agent/Cargo.toml says $version"
 }
 
-for crate in cli server wgframe apps/linux/app; do
+for crate in cli server wgframe hub apps/linux/app; do
     check "$crate/Cargo.toml" "$(cargo_version "$crate")"
 done
 check apps/macos/GrouPN/bundle/Info.plist "$(awk '

@@ -13,8 +13,12 @@ use shared::{
 use crate::{
     error::Error,
     file::{FileMode, GeneratedFile},
-    server::{CDN_CERT_PATH, CDN_KEY_PATH},
+    scripts,
+    server::{self, CDN_CERT_PATH, CDN_KEY_PATH},
 };
+
+/// The `out/` path of the CDN fallback's firewall unit, the same under both engines.
+const CDN_FIREWALL_UNIT: &str = "server/cdn-firewall.service";
 
 /// The `out/` path of the hub server's config.
 pub const HUB_CONF: &str = "server/hub.json";
@@ -85,9 +89,55 @@ pub(crate) fn hub_files(
     ])
 }
 
+/// The files of gen.py's `server/` the hub server keeps: the WireGuard config and the CDN
+/// origin's certificate, key, firewall script and firewall unit.
+const KEPT_FROM_GEN_PY: [&str; 5] = [
+    "server/wg0.conf",
+    "server/cdn.crt",
+    "server/cdn.key",
+    "server/cdn-firewall.sh",
+    "server/cdn-firewall.service",
+];
+
+/// Renders the whole `server/` set of a hub that runs `groupn-hub` in sing-box's place: gen.py's
+/// files it keeps, with the firewall unit ordered before `groupn-hub.service`, then `hub.json`
+/// and its unit. It has no `sing-box.json`, `sing-box.service` or `wgframe.service`, since the
+/// hub server carries the WireGuard frames itself.
+pub(crate) fn hub_server_files(
+    settings: &ServerSettings,
+    keys: &ServerKeys,
+    cdn: Option<(&CdnSettings, &CdnKeys)>,
+    peers: &[(&Peer, &ClientKeys)],
+) -> Result<Vec<GeneratedFile>, Error> {
+    let mut files: Vec<GeneratedFile> = server::server_files(settings, keys, cdn, peers)?
+        .into_iter()
+        .filter(|file| KEPT_FROM_GEN_PY.contains(&file.path.as_str()))
+        .map(|file| {
+            if file.path == CDN_FIREWALL_UNIT {
+                GeneratedFile::new(file.path, scripts::hub_cdn_firewall_unit(), file.mode)
+            } else {
+                file
+            }
+        })
+        .collect();
+    files.extend(hub_files(settings, keys, cdn, peers)?);
+    Ok(files)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_hub_firewall_unit_is_gen_py_ordered_before_the_hub() {
+        let unit = scripts::hub_cdn_firewall_unit();
+        assert!(unit.contains("Before=groupn-hub.service\n"));
+        assert!(!unit.contains("sing-box"));
+        assert_eq!(
+            unit.replace("groupn-hub", "sing-box"),
+            scripts::CDN_FIREWALL_UNIT
+        );
+    }
 
     #[test]
     fn test_hub_unit_runs_the_config_and_reloads_on_hangup() {

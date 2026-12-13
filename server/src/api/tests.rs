@@ -19,8 +19,9 @@ use tower::ServiceExt;
 use super::{AppState, MAX_SERVICES, error::status, router, serve};
 use crate::{
     db,
+    engine::ENGINE_MARKER,
     host::fake::{Call, FakeHost},
-    testing::{TestDb, imported, installed_host},
+    testing::{CASES, TestDb, hub_engine_host, imported, installed_host},
 };
 
 mod admin;
@@ -326,6 +327,33 @@ async fn test_drift_refuses_address_changes_and_keeps_reads() {
     assert_eq!(api.state.host().take_calls(), []);
     assert_eq!(api.state.host().file(WG_CONF).unwrap(), "[Interface]\n");
     assert!(api.state.check_installed().await.is_err());
+}
+
+/// The API over a golden case's database, on a hub that runs the hub server, with `edit` applied
+/// to its files.
+fn hub_engine_api(case: &'static str, edit: impl FnOnce(FakeHost) -> FakeHost) -> Api {
+    api_with(case, |_| {
+        let (mut db, _) = imported(case);
+        edit(hub_engine_host(case, &mut db.conn))
+    })
+}
+
+#[tokio::test]
+async fn test_startup_check_follows_the_engine() {
+    for case in CASES {
+        api(case).state.check_installed().await.unwrap();
+        hub_engine_api(case, |hub| hub)
+            .state
+            .check_installed()
+            .await
+            .unwrap();
+    }
+    let stale = hub_engine_api("base", |hub| hub.with_file("/etc/groupn/hub.json", "{}"));
+    assert!(stale.state.check_installed().await.is_err());
+    let sing_box_files_only = api_with("base", |hub| hub.with_file(ENGINE_MARKER, "hub\n"));
+    assert!(sing_box_files_only.state.check_installed().await.is_err());
+    let bad_marker = api_with("base", |hub| hub.with_file(ENGINE_MARKER, "both\n"));
+    assert!(bad_marker.state.check_installed().await.is_err());
 }
 
 #[tokio::test]

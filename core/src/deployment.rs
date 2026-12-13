@@ -127,13 +127,12 @@ impl Deployment {
     /// # Errors
     /// [`Error::Json`] or [`Error::State`] if a file cannot be encoded.
     pub fn files(&self) -> Result<Vec<GeneratedFile>, Error> {
-        let peers = self
-            .peers
-            .iter()
-            .map(|peer| Ok((peer, self.client_keys(peer)?)))
-            .collect::<Result<Vec<_>, Error>>()?;
-        let mut files =
-            server::server_files(&self.settings, &self.state.server, self.cdn_keys(), &peers)?;
+        let mut files = server::server_files(
+            &self.settings,
+            &self.state.server,
+            self.cdn_keys(),
+            &self.peer_keys()?,
+        )?;
         let no_rules = RuleLists::new();
         for peer in &self.peers {
             files.extend(client::client_files(
@@ -155,12 +154,36 @@ impl Deployment {
     /// # Errors
     /// [`Error::Json`] if the config cannot be encoded.
     pub fn hub_files(&self) -> Result<Vec<GeneratedFile>, Error> {
-        let peers = self
-            .peers
+        hub::hub_files(
+            &self.settings,
+            &self.state.server,
+            self.cdn_keys(),
+            &self.peer_keys()?,
+        )
+    }
+
+    /// Renders every `server/` file of a hub that runs `groupn-hub` in sing-box's place:
+    /// `wg0.conf`, `hub.json` and its unit, and with the CDN on its certificate, key, firewall
+    /// script and firewall unit (gen.py's, ordered before `groupn-hub.service`). It has no
+    /// `sing-box.json`, `sing-box.service` or `wgframe.service`.
+    ///
+    /// # Errors
+    /// [`Error::Json`] if a config cannot be encoded.
+    pub fn hub_server_files(&self) -> Result<Vec<GeneratedFile>, Error> {
+        hub::hub_server_files(
+            &self.settings,
+            &self.state.server,
+            self.cdn_keys(),
+            &self.peer_keys()?,
+        )
+    }
+
+    /// Each peer with its keys, in the peers' order.
+    fn peer_keys(&self) -> Result<Vec<(&Peer, &ClientKeys)>, Error> {
+        self.peers
             .iter()
             .map(|peer| Ok((peer, self.client_keys(peer)?)))
-            .collect::<Result<Vec<_>, Error>>()?;
-        hub::hub_files(&self.settings, &self.state.server, self.cdn_keys(), &peers)
+            .collect()
     }
 
     /// The CDN's settings and keys, when it is on.

@@ -214,6 +214,55 @@ fn test_hub_config_carries_sing_box_cdn_inbound_for_every_case() {
     assert_eq!(with_cdn, 2, "the golden cases with the CDN on");
 }
 
+/// The hub engine's `server/` set: gen.py's WireGuard config and CDN files unchanged but for the
+/// firewall unit, which is ordered before the hub, plus the hub's own two; no sing-box files and
+/// no firewall unit with the CDN off.
+#[test]
+fn test_hub_server_files_keep_gen_py_files_and_order_the_firewall_before_the_hub() {
+    const FIREWALL: &str = "server/cdn-firewall.service";
+    for case in CASES {
+        let dir = case_dir(case);
+        let gen_py = expected(&dir);
+        let files = deployment(&dir).hub_server_files().unwrap();
+        let mut paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+        paths.sort_unstable();
+        let mut want = vec![
+            "server/wg0.conf",
+            "server/hub.json",
+            "server/groupn-hub.service",
+        ];
+        let has_cdn = gen_py.contains_key(FIREWALL);
+        if has_cdn {
+            want.extend([
+                "server/cdn.crt",
+                "server/cdn.key",
+                "server/cdn-firewall.sh",
+                FIREWALL,
+            ]);
+        }
+        want.sort_unstable();
+        assert_eq!(paths, want, "{case}");
+        for file in &files {
+            let Some((contents, mode)) = gen_py.get(&file.path) else {
+                continue;
+            };
+            let contents = if file.path == FIREWALL {
+                assert_ne!(&file.contents, contents, "{case}: {FIREWALL}");
+                contents.replace("Before=sing-box.service", "Before=groupn-hub.service")
+            } else {
+                contents.clone()
+            };
+            assert_eq!(file.contents, contents, "{case}: {}", file.path);
+            assert_eq!(
+                file.mode.unix_mode(),
+                *mode,
+                "{case}: mode of {}",
+                file.path
+            );
+        }
+    }
+}
+
 #[test]
 fn test_state_json_is_written_back_unchanged() {
     for case in CASES {

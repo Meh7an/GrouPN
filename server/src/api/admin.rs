@@ -55,7 +55,7 @@ pub(super) async fn challenge<H: Host + Send + 'static>(
 }
 
 /// Runs the action of a challenge the caller answered with an admin key's signature, and
-/// audits the attempt. A sing-box reload the action needs comes after the answer, even when
+/// audits the attempt. An engine reload the action needs comes after the answer, even when
 /// the action failed after writing the config.
 pub(super) async fn action<H: Host + Send + 'static>(
     State(state): State<AppState<H>>,
@@ -108,10 +108,10 @@ pub(super) async fn action<H: Host + Send + 'static>(
         Ok(ran) => (Ok(ran.outcome), ran.readdress),
         Err(error) => (Err(error), None),
     };
-    match readdress {
-        Some(change) => state.apply_later(change, guard),
-        None if reload => state.reload_later(guard),
-        None => drop(guard),
+    match (readdress, reload) {
+        (Some(change), _) => state.apply_later(change, guard),
+        (None, Some(engine)) => state.reload_later(engine, guard),
+        (None, None) => drop(guard),
     }
     let outcome = ran?;
     if matches!(outcome, AdminOutcome::PeerServicesSet { .. }) {

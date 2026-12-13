@@ -10,6 +10,7 @@ use tokio::{
 use super::AppError;
 use crate::{
     db::{DbError, DbPool, repo, repo::StoredPeer},
+    engine::Engine,
     error::Error,
     host::Host,
     identity::identify,
@@ -19,7 +20,8 @@ use crate::{
 
 /// How long a change that would cut the caller off waits after its answer, so the answer
 /// arrives first: an address change, which moves the peer away from the address the answer
-/// goes to, and a sing-box reload, which drops every REALITY stream.
+/// goes to, and a sing-box reload, which drops every REALITY stream (the hub server's reload
+/// keeps them, but waits just the same).
 pub const APPLY_DELAY: Duration = Duration::from_secs(2);
 
 /// How often every TCP service is probed.
@@ -51,7 +53,7 @@ impl<H> Clone for AppState<H> {
 }
 
 impl<H: Host + Send + 'static> AppState<H> {
-    /// Shares `pool` and `host`; address changes and sing-box reloads reach the hub
+    /// Shares `pool` and `host`; address changes and engine reloads reach the hub
     /// `apply_delay` after their answer.
     pub fn new(pool: DbPool, host: H, apply_delay: Duration) -> Self {
         Self {
@@ -110,16 +112,16 @@ impl<H: Host + Send + 'static> AppState<H> {
         });
     }
 
-    /// Reloads sing-box once [`APPLY_DELAY`] has passed, holding `guard` until it has. A
-    /// failure is logged; sing-box then runs its old config until it reloads again.
-    pub(super) fn reload_later(&self, guard: OwnedMutexGuard<()>) {
+    /// Reloads `engine` once [`APPLY_DELAY`] has passed, holding `guard` until it has. A
+    /// failure is logged; the engine then runs its old config until it reloads again.
+    pub(super) fn reload_later(&self, engine: Engine, guard: OwnedMutexGuard<()>) {
         let state = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(state.inner.apply_delay).await;
-            match tokio::task::spawn_blocking(move || state.inner.host.reload_sing_box()).await {
-                Ok(Ok(())) => tracing::info!("reloaded sing-box"),
-                Ok(Err(error)) => tracing::error!("cannot reload sing-box: {error}"),
-                Err(join) => tracing::error!("cannot reload sing-box: {join}"),
+            match tokio::task::spawn_blocking(move || engine.reload(&state.inner.host)).await {
+                Ok(Ok(())) => tracing::info!("reloaded {engine}"),
+                Ok(Err(error)) => tracing::error!("cannot reload {engine}: {error}"),
+                Err(join) => tracing::error!("cannot reload {engine}: {join}"),
             }
             drop(guard);
         });

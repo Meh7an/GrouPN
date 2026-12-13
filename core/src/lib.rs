@@ -3,7 +3,8 @@
 //!
 //! [`Deployment`] renders gen.py's whole `out/` tree from the server settings, the peer list and
 //! `state.json`; [`client_files`] renders one device's bundle with its routing rules on top.
-//! [`Deployment::hub_files`] renders the hub's own server config, which replaces sing-box's.
+//! [`Deployment::hub_files`] renders the hub's own server config, which replaces sing-box's, and
+//! [`Deployment::hub_server_files`] the whole `server/` set of a hub that runs it.
 
 mod cert;
 mod client;

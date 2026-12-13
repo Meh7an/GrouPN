@@ -1,6 +1,7 @@
 //! `groupn-server`: the companion on the hub, its one-time import of gen.py's state, the
 //! check that the installed server files are what the database renders, the admin key list,
-//! the CDN fallback's root-only unit, and the hub server's own files for a local copy.
+//! the CDN fallback's root-only unit, the hub server's own files for a local copy, and the
+//! switch between the two engines (sing-box and `groupn-hub`).
 
 use std::{
     fs,
@@ -14,8 +15,9 @@ use clap::{Parser, Subcommand};
 use server::{
     admin,
     db::{self, repo},
+    engine::Engine,
     host::{Host, RootedHost},
-    import, render, settings,
+    import, render, settings, switch,
 };
 use shared::{KeyFingerprint, Timestamp, api::SERVER_SOCKET};
 
@@ -52,8 +54,8 @@ enum Command {
         #[arg(long)]
         root: Option<PathBuf>,
     },
-    /// Compares the installed server files with the database's rendering; exits 1 when any
-    /// differs. Prints file names only.
+    /// Compares the installed server files with the database's rendering for the engine the
+    /// marker names, and says which; exits 1 when any differs. Prints file names only.
     Check {
         #[arg(long, default_value = DEFAULT_DB)]
         db: PathBuf,
@@ -76,6 +78,19 @@ enum Command {
         db: PathBuf,
         #[arg(long)]
         root: PathBuf,
+    },
+    /// Moves the hub to the other engine, sing-box or the hub server (`groupn-hub`), and back:
+    /// the one way to change engine. Run as root on the hub. Everything is checked before
+    /// anything is stopped; if the new engine does not come up, the old one is restored.
+    Switch {
+        /// The engine to run: `hub` or `sing-box`.
+        #[arg(long)]
+        to: Engine,
+        #[arg(long, default_value = DEFAULT_DB)]
+        db: PathBuf,
+        /// Prints the steps and what must hold, and changes nothing; needs no root.
+        #[arg(long)]
+        plan: bool,
     },
     /// Installs the CDN fallback's firewall unit, which the companion cannot write itself,
     /// once the CDN fallback is on. Then: systemctl daemon-reload and enable --now.
@@ -128,6 +143,7 @@ fn main() -> Result<ExitCode> {
         }
         Command::AdminKey { command, db } => admin_key(command, &existing(&db)?),
         Command::RenderHub { db, root } => render_hub(&root, &existing(&db)?),
+        Command::Switch { to, db, plan } => switch_engine(&hub()?, to, &db, plan),
         Command::InstallCdnUnit { db, root } => {
             let db = existing(&db)?;
             match root {
@@ -171,9 +187,25 @@ fn admin_key(command: AdminKeyCommand, db: &Path) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn switch_engine(host: &impl Host, to: Engine, db: &Path, plan: bool) -> Result<ExitCode> {
+    if plan {
+        for line in switch::plan(Engine::read(host)?, to) {
+            println!("{line}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let db = existing(db)?;
+    let mut conn = db::open(&db).with_context(|| format!("cannot open {}", db.display()))?;
+    switch::switch(&mut conn, host, to, switch::Patience::ready(), &|line| {
+        println!("{line}")
+    })?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn install_cdn_unit(host: &impl Host, db: &Path) -> Result<ExitCode> {
     let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
-    let files = render::server_files(&render::deployment(&mut conn)?)?;
+    let engine = Engine::read(host)?;
+    let files = render::server_files(&render::deployment(&mut conn)?, engine)?;
     let Some(unit) = files.iter().find(|file| file.path == settings::CDN_UNIT) else {
         bail!("the CDN fallback is off, so there is no unit to install");
     };
@@ -230,8 +262,10 @@ fn import_on(host: &impl Host, input: &Path, state: &Path, db: &Path) -> Result<
 
 fn check_on(host: &impl Host, db: &Path) -> Result<ExitCode> {
     let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
-    let files = render::server_files(&render::deployment(&mut conn)?)?;
+    let engine = Engine::read(host)?;
+    let files = render::server_files(&render::deployment(&mut conn)?, engine)?;
     let mismatches = render::compare_installed(host, &files)?;
+    println!("comparing against the {engine} engine");
     for mismatch in &mismatches {
         println!("{:?}\t{}", mismatch.drift, mismatch.path);
     }

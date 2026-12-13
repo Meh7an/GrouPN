@@ -9,7 +9,7 @@ use std::{
 use overlay_core::FileMode;
 use shared::HostNumber;
 
-use super::{Host, HostError};
+use super::{Host, HostError, UnitAction, UnitState};
 
 /// A copy of the hub's installed files in a local folder, read-only: `/etc/wireguard/wg0.conf`
 /// is read from `<root>/etc/wireguard/wg0.conf`. The import and the installed-files check run
@@ -77,6 +77,45 @@ impl Host for RootedHost {
     fn reload_sing_box(&self) -> Result<(), HostError> {
         Err(HostError::ReadOnly {
             action: "reload sing-box",
+        })
+    }
+
+    fn reload_hub(&self) -> Result<(), HostError> {
+        Err(HostError::ReadOnly {
+            action: "reload the hub server",
+        })
+    }
+
+    fn file_exists(&self, path: &Path) -> Result<bool, HostError> {
+        let local = self.local_path(path);
+        local.try_exists().map_err(|source| HostError::File {
+            action: "look for",
+            path: local.display().to_string(),
+            source,
+        })
+    }
+
+    fn unit_action(&self, _action: UnitAction, _unit: &str) -> Result<(), HostError> {
+        Err(HostError::ReadOnly {
+            action: "change a unit",
+        })
+    }
+
+    fn daemon_reload(&self) -> Result<(), HostError> {
+        Err(HostError::ReadOnly {
+            action: "reload systemd",
+        })
+    }
+
+    fn unit_state(&self, _unit: &str) -> Result<UnitState, HostError> {
+        Err(HostError::ReadOnly {
+            action: "ask systemd about a unit",
+        })
+    }
+
+    fn check_hub_config(&self) -> Result<(), HostError> {
+        Err(HostError::ReadOnly {
+            action: "run groupn-hub check",
         })
     }
 

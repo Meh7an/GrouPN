@@ -1,6 +1,7 @@
 //! The server-wide settings an admin changes: the site REALITY borrows and the CDN fallback.
 //!
-//! Both rewrite `sing-box.json` and reload sing-box. The companion never touches the firewall
+//! Both rewrite the engine's config (`sing-box.json` or `hub.json`) and reload the engine, which
+//! [`apply`] does. The companion never touches the firewall
 //! (Mehran, 2026-12-04), and its hardened unit cannot write `/etc/systemd/system`, so the CDN
 //! fallback's unit is installed and started by a root step:
 //! [`CDN_ON_STEP`](shared::api::CDN_ON_STEP).
@@ -11,19 +12,10 @@ use shared::{
     api::{cdn_root_step, check_cdn},
 };
 
-use crate::{
-    apply::{apply, write_if_changed},
-    db::repo,
-    error::Error,
-    host::Host,
-    render,
-};
+use crate::{apply::apply, db::repo, error::Error, host::Host};
 
 /// The `out/` path of the CDN fallback's firewall unit, which only root installs.
 pub const CDN_UNIT: &str = "server/cdn-firewall.service";
-
-/// The CDN files the companion writes itself, under `/etc/groupn`.
-const CDN_FILES: [&str; 3] = ["server/cdn.key", "server/cdn.crt", "server/cdn-firewall.sh"];
 
 /// Returns the stored settings.
 ///
@@ -73,22 +65,8 @@ pub fn set_cdn(
         repo::save_settings(conn, &settings)?;
         Ok::<_, Error>(())
     })?;
-    write_cdn_files(conn, host)?;
     apply(conn, host, &[])?;
     Ok(root_step)
-}
-
-/// Writes the rendered CDN files under `/etc/groupn` that differ, before sing-box
-/// reloads with a config that names them.
-fn write_cdn_files(conn: &mut SqliteConnection, host: &impl Host) -> Result<(), Error> {
-    let files = render::server_files(&render::deployment(conn)?)?;
-    for file in files
-        .iter()
-        .filter(|file| CDN_FILES.contains(&file.path.as_str()))
-    {
-        write_if_changed(host, file)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -100,8 +78,10 @@ mod tests {
 
     use super::*;
     use crate::{
+        engine::Engine,
         host::fake::{Call, FakeHost},
-        testing::{case_file, imported},
+        render,
+        testing::{case_file, hub_engine_host, imported},
     };
 
     const SING_BOX: &str = "/etc/groupn/sing-box.json";
@@ -128,6 +108,61 @@ mod tests {
             current(&mut db.conn).unwrap().reality_sni.as_str(),
             "www.example.org"
         );
+    }
+
+    #[test]
+    fn test_set_reality_sni_on_the_hub_engine_rewrites_hub_json_and_signals_the_hub() {
+        let (mut db, _) = imported("base");
+        let host = hub_engine_host("base", &mut db.conn);
+        set_reality_sni(&mut db.conn, &host, "www.example.org".parse().unwrap()).unwrap();
+        assert!(file(&host, "/etc/groupn/hub.json").contains("\"www.example.org\""));
+        assert!(!file(&host, SING_BOX).contains("www.example.org"));
+        let calls = host.take_calls();
+        assert!(calls.contains(&Call::ReloadHub));
+        assert!(!calls.contains(&Call::ReloadSingBox));
+        render::check_installed(&mut db.conn, &host).unwrap();
+        assert_eq!(Engine::read(&host).unwrap(), Engine::Hub);
+    }
+
+    #[test]
+    fn test_set_cdn_on_the_hub_engine_writes_its_files_before_signaling_the_hub() {
+        let (mut db, _) = imported("base");
+        let host = hub_engine_host("base", &mut db.conn);
+        let step = set_cdn(&mut db.conn, &host, Some(cdn("cdn.example.net", 8443))).unwrap();
+        assert_eq!(step, Some(CDN_ON_STEP));
+        let calls = host.take_calls();
+        let position = |wanted: &Call| calls.iter().position(|call| call == wanted).unwrap();
+        let signal = position(&Call::ReloadHub);
+        for path in [
+            "/etc/groupn/cdn.crt",
+            "/etc/groupn/cdn.key",
+            "/etc/groupn/hub.json",
+        ] {
+            assert!(position(&Call::Write(path.into())) < signal, "{path}");
+        }
+        assert!(file(&host, "/etc/groupn/hub.json").contains("8443"));
+        assert!(
+            host.file("/etc/systemd/system/cdn-firewall.service")
+                .is_none()
+        );
+        assert!(!calls.contains(&Call::ReloadSingBox));
+    }
+
+    #[test]
+    fn test_set_cdn_new_domain_on_the_hub_engine_signals_the_hub_for_the_new_certificate() {
+        let (mut db, _) = imported("cdn-no-edge-no-apps");
+        let host = hub_engine_host("cdn-no-edge-no-apps", &mut db.conn);
+        let port = current(&mut db.conn)
+            .unwrap()
+            .cdn
+            .unwrap()
+            .origin_port
+            .get();
+        set_cdn(&mut db.conn, &host, Some(cdn("cdn2.example.net", port))).unwrap();
+        let calls = host.take_calls();
+        assert!(calls.contains(&Call::Write("/etc/groupn/cdn.crt".into())));
+        assert!(!calls.contains(&Call::Write("/etc/groupn/hub.json".into())));
+        assert!(calls.contains(&Call::ReloadHub));
     }
 
     #[test]

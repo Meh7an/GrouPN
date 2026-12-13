@@ -13,6 +13,7 @@ use crate::{
         DbError,
         repo::{self, PeerKeys},
     },
+    engine::Engine,
     error::Error,
     host::Host,
     pool,
@@ -109,7 +110,8 @@ pub fn import(
             repo::insert_peer(conn, peer, &keys, now)?;
         }
         let deployment = render::deployment(conn)?;
-        let drift = render::compare_installed(host, &render::server_files(&deployment)?)?;
+        let engine = Engine::read(host)?;
+        let drift = render::compare_installed(host, &render::server_files(&deployment, engine)?)?;
         if !drift.is_empty() {
             return Err(ImportError::Drift(drift));
         }

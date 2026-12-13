@@ -11,7 +11,12 @@ use diesel::SqliteConnection;
 use shared::Timestamp;
 use tempfile::TempDir;
 
-use crate::{db, host::fake::FakeHost, import, render};
+use crate::{
+    db,
+    engine::{ENGINE_MARKER, Engine},
+    host::fake::FakeHost,
+    import, render,
+};
 
 pub(crate) const CASES: [&str; 3] = ["base", "cdn-edge-subnets", "cdn-no-edge-no-apps"];
 
@@ -64,6 +69,18 @@ pub(crate) fn installed_host(case: &str) -> FakeHost {
             let installed = render::installed_path(path).unwrap();
             host.with_file(installed, &case_file(case, path))
         })
+}
+
+/// A hub that has switched to the hub server: gen.py's files still installed as the switch
+/// leaves them, the hub engine's rendering of `conn` on top, and the marker.
+pub(crate) fn hub_engine_host(case: &str, conn: &mut SqliteConnection) -> FakeHost {
+    let files = render::server_files(&render::deployment(conn).unwrap(), Engine::Hub).unwrap();
+    files
+        .iter()
+        .fold(installed_host(case), |host, file| {
+            host.with_file(render::installed_path(&file.path).unwrap(), &file.contents)
+        })
+        .with_file(ENGINE_MARKER, Engine::Hub.marker())
 }
 
 /// A database imported from a golden case, and its hub.

@@ -28,7 +28,7 @@ musl C tools (`musl-tools` on Ubuntu) installed:
 ```sh
 rustup target add x86_64-unknown-linux-musl
 cargo build --release --locked --target x86_64-unknown-linux-musl \
-    -p server --bin groupn-server -p wgframe --bin wgframe
+    -p server --bin groupn-server -p wgframe --bin wgframe -p hub --bin groupn-hub
 ```
 
 The companion's schema lives in `server/migrations/`. CI checks that `server/src/db/schema.rs`

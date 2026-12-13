@@ -97,6 +97,11 @@ pub(crate) const CDN_FIREWALL_UNIT: &str = "[Unit]\n\
     ExecStop=/etc/groupn/cdn-firewall.sh down\n\n\
     [Install]\nWantedBy=multi-user.target\n";
 
+/// gen.py's firewall unit ordered before the hub server instead of sing-box.
+pub(crate) fn hub_cdn_firewall_unit() -> String {
+    CDN_FIREWALL_UNIT.replace("Before=sing-box.service", "Before=groupn-hub.service")
+}
+
 /// A launchd daemon that keeps one command running from boot.
 fn plist(label: &str, arguments: &[&str]) -> String {
     let arguments: String = arguments

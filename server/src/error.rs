@@ -25,6 +25,13 @@ pub enum Error {
     /// match again (Mehran, 2026-12-04).
     #[error("the installed server files differ from the database's rendering: {0:?}")]
     Drift(Vec<Mismatch>),
+    /// The engine marker holds something else than `hub` or `sing-box`. `preview` is the start
+    /// of what it holds, cut short, so a wrong file never lands whole in a log.
+    #[error(
+        "{} must hold `hub` or `sing-box` and a newline, not {preview:?}",
+        crate::engine::ENGINE_MARKER
+    )]
+    EngineMarker { preview: String },
     #[error("the system random source failed")]
     Random,
 }

@@ -1,5 +1,5 @@
-//! The database rendered as gen.py's `out/server/` tree, and its check against the files
-//! installed on the hub.
+//! The database rendered as gen.py's `out/server/` tree, or as the hub server's own, and its
+//! check against the files installed on the hub.
 
 use std::path::Path;
 
@@ -9,12 +9,14 @@ use shared::{ClientKeys, Peer, ServerState, hub::HUB_CONFIG_PATH};
 
 use crate::{
     db::{DbError, repo},
+    engine::Engine,
     error::Error,
     host::Host,
 };
 
-/// Where gen.py's README installs each file of `out/server/` on the hub.
-const INSTALLED: [(&str, &str); 8] = [
+/// Where gen.py's README installs each file of `out/server/` on the hub, and where the hub
+/// server's two files go.
+const INSTALLED: [(&str, &str); 10] = [
     ("server/wg0.conf", "/etc/wireguard/wg0.conf"),
     ("server/sing-box.json", "/etc/groupn/sing-box.json"),
     (
@@ -32,6 +34,8 @@ const INSTALLED: [(&str, &str); 8] = [
         "server/cdn-firewall.service",
         "/etc/systemd/system/cdn-firewall.service",
     ),
+    (HUB_CONF, HUB_CONFIG_PATH),
+    (HUB_UNIT, "/etc/systemd/system/groupn-hub.service"),
 ];
 
 /// The `out/` path of the server's WireGuard config.
@@ -69,26 +73,23 @@ pub fn deployment(conn: &mut SqliteConnection) -> Result<Deployment, Error> {
     Ok(Deployment::new(settings, peers, state)?)
 }
 
-/// Renders `out/server/`, the files the hub runs.
+/// Renders the files the hub runs under `engine`. With sing-box that is gen.py's `out/server/`,
+/// byte for byte; with the hub server it is [`Deployment::hub_server_files`].
 ///
 /// # Errors
 /// [`Error::Render`].
-pub fn server_files(deployment: &Deployment) -> Result<Vec<GeneratedFile>, Error> {
-    Ok(deployment
-        .files()?
-        .into_iter()
-        .filter(|file| file.path.starts_with("server/"))
-        .collect())
+pub fn server_files(deployment: &Deployment, engine: Engine) -> Result<Vec<GeneratedFile>, Error> {
+    match engine {
+        Engine::SingBox => Ok(deployment
+            .files()?
+            .into_iter()
+            .filter(|file| file.path.starts_with("server/"))
+            .collect()),
+        Engine::Hub => Ok(deployment.hub_server_files()?),
+    }
 }
 
-/// Where the hub server's own files go once it replaces sing-box. They are not in [`INSTALLED`]
-/// yet, so [`check_installed`] keeps comparing the files the hub runs today.
-const HUB_INSTALLED: [(&str, &str); 2] = [
-    (HUB_CONF, HUB_CONFIG_PATH),
-    (HUB_UNIT, "/etc/systemd/system/groupn-hub.service"),
-];
-
-/// Renders the hub server's files, each with the path it is installed at.
+/// Renders only the hub server's config and unit, each with the path it is installed at.
 ///
 /// # Errors
 /// [`Error::Render`].
@@ -97,10 +98,7 @@ pub fn hub_files(deployment: &Deployment) -> Result<Vec<(GeneratedFile, &'static
         .hub_files()?
         .into_iter()
         .map(|file| {
-            HUB_INSTALLED
-                .iter()
-                .find(|(rendered, _)| *rendered == file.path)
-                .map(|(_, installed)| *installed)
+            installed_path(&file.path)
                 .ok_or_else(|| Error::NotInstallable(file.path.clone()))
                 .map(|installed| (file, installed))
         })
@@ -166,13 +164,15 @@ pub fn compare_installed(
     Ok(mismatches)
 }
 
-/// Renders the database and compares it with the installed files.
+/// Renders the database for the engine the hub's marker names and compares it with the
+/// installed files.
 ///
 /// # Errors
-/// [`Error::Drift`] naming each file that differs; otherwise as [`deployment`],
-/// [`server_files`] and [`compare_installed`].
+/// [`Error::Drift`] naming each file that differs; [`Error::EngineMarker`] for a marker that
+/// names no engine; otherwise as [`deployment`], [`server_files`] and [`compare_installed`].
 pub fn check_installed(conn: &mut SqliteConnection, host: &impl Host) -> Result<(), Error> {
-    let mismatches = compare_installed(host, &server_files(&deployment(conn)?)?)?;
+    let engine = Engine::read(host)?;
+    let mismatches = compare_installed(host, &server_files(&deployment(conn)?, engine)?)?;
     if mismatches.is_empty() {
         Ok(())
     } else {
@@ -183,20 +183,185 @@ pub fn check_installed(conn: &mut SqliteConnection, host: &impl Host) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{CASES, imported, server_paths};
+    use crate::{
+        engine::ENGINE_MARKER,
+        host::fake::FakeHost,
+        testing::{CASES, case_file, hub_engine_host, imported, server_paths},
+    };
+
+    const FIREWALL_UNIT: &str = "server/cdn-firewall.service";
+
+    fn sorted(mut paths: Vec<String>) -> Vec<String> {
+        paths.sort_unstable();
+        paths
+    }
+
+    fn paths(files: &[GeneratedFile]) -> Vec<String> {
+        sorted(files.iter().map(|file| file.path.clone()).collect())
+    }
 
     #[test]
     fn test_render_from_database_equals_installed_for_every_case() {
         for case in CASES {
             let (mut db, host) = imported(case);
-            let files = server_files(&deployment(&mut db.conn).unwrap()).unwrap();
-            let mut paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
-            paths.sort_unstable();
-            let mut expected = server_paths(case);
-            expected.sort_unstable();
-            assert_eq!(paths, expected, "{case}: file list");
+            let files = server_files(&deployment(&mut db.conn).unwrap(), Engine::SingBox).unwrap();
+            assert_eq!(
+                paths(&files),
+                sorted(server_paths(case)),
+                "{case}: file list"
+            );
+            for file in &files {
+                assert_eq!(file.contents, case_file(case, &file.path), "{case}");
+            }
             assert_eq!(compare_installed(&host, &files).unwrap(), [], "{case}");
         }
+    }
+
+    #[test]
+    fn test_hub_engine_renders_its_own_set_for_every_case() {
+        for case in CASES {
+            let (mut db, _) = imported(case);
+            let deployment = deployment(&mut db.conn).unwrap();
+            let sing_box = server_files(&deployment, Engine::SingBox).unwrap();
+            let files = server_files(&deployment, Engine::Hub).unwrap();
+            let has_cdn = sing_box.iter().any(|file| file.path == FIREWALL_UNIT);
+            let mut expected = vec![
+                "server/wg0.conf",
+                "server/hub.json",
+                "server/groupn-hub.service",
+            ];
+            if has_cdn {
+                expected.extend([
+                    "server/cdn.crt",
+                    "server/cdn.key",
+                    "server/cdn-firewall.sh",
+                    FIREWALL_UNIT,
+                ]);
+            }
+            assert_eq!(
+                paths(&files),
+                sorted(expected.into_iter().map(str::to_owned).collect()),
+                "{case}"
+            );
+            for file in &files {
+                assert!(
+                    installed_path(&file.path).is_some(),
+                    "{case}: {}",
+                    file.path
+                );
+            }
+            let wg_conf = files.iter().find(|file| file.path == WG_CONF).unwrap();
+            assert_eq!(wg_conf.contents, case_file(case, WG_CONF), "{case}");
+        }
+    }
+
+    #[test]
+    fn test_firewall_unit_is_ordered_before_the_hub_only_on_the_hub_engine() {
+        let mut installs_a_unit = 0;
+        for case in CASES {
+            let (mut db, _) = imported(case);
+            let deployment = deployment(&mut db.conn).unwrap();
+            let unit = |engine| {
+                server_files(&deployment, engine)
+                    .unwrap()
+                    .into_iter()
+                    .find(|file| file.path == FIREWALL_UNIT)
+            };
+            let (Some(sing_box), Some(hub)) = (unit(Engine::SingBox), unit(Engine::Hub)) else {
+                assert!(unit(Engine::SingBox).is_none(), "{case}");
+                assert!(
+                    unit(Engine::Hub).is_none(),
+                    "{case}: no unit with the CDN off"
+                );
+                continue;
+            };
+            installs_a_unit += 1;
+            assert_eq!(sing_box.contents, case_file(case, FIREWALL_UNIT), "{case}");
+            assert!(
+                sing_box.contents.contains("Before=sing-box.service\n"),
+                "{case}"
+            );
+            assert!(
+                hub.contents.contains("Before=groupn-hub.service\n"),
+                "{case}"
+            );
+            assert!(!hub.contents.contains("sing-box"), "{case}");
+            assert_eq!(hub.mode, sing_box.mode, "{case}");
+        }
+        assert_eq!(installs_a_unit, 2, "the golden cases with the CDN on");
+    }
+
+    #[test]
+    fn test_check_installed_follows_the_marker() {
+        for case in CASES {
+            let (mut db, sing_box_hub) = imported(case);
+            assert!(
+                check_installed(&mut db.conn, &sing_box_hub).is_ok(),
+                "{case}"
+            );
+
+            let marked = sing_box_hub.with_file(ENGINE_MARKER, "sing-box\n");
+            assert!(check_installed(&mut db.conn, &marked).is_ok(), "{case}");
+
+            let hub = hub_engine_host(case, &mut db.conn);
+            assert!(check_installed(&mut db.conn, &hub).is_ok(), "{case}");
+        }
+    }
+
+    #[test]
+    fn test_check_installed_on_the_hub_engine_flags_a_stale_config_and_firewall_unit() {
+        let case = "cdn-edge-subnets";
+        let (mut db, _) = imported(case);
+        let gen_py_unit = case_file(case, FIREWALL_UNIT);
+        let hub = hub_engine_host(case, &mut db.conn)
+            .with_file("/etc/groupn/hub.json", "{}")
+            .with_file("/etc/systemd/system/cdn-firewall.service", &gen_py_unit);
+        let Err(Error::Drift(mismatches)) = check_installed(&mut db.conn, &hub) else {
+            panic!("expected drift");
+        };
+        let found: Vec<(&str, Drift)> = mismatches
+            .iter()
+            .map(|mismatch| (mismatch.path.as_str(), mismatch.drift))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("/etc/systemd/system/cdn-firewall.service", Drift::Differs),
+                ("/etc/groupn/hub.json", Drift::Differs),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_check_installed_on_the_hub_engine_misses_files_a_sing_box_hub_has() {
+        let (mut db, host) = imported("base");
+        let marked = host.with_file(ENGINE_MARKER, "hub\n");
+        let Err(Error::Drift(mismatches)) = check_installed(&mut db.conn, &marked) else {
+            panic!("expected drift");
+        };
+        let missing: Vec<&str> = mismatches
+            .iter()
+            .filter(|mismatch| mismatch.drift == Drift::Missing)
+            .map(|mismatch| mismatch.path.as_str())
+            .collect();
+        assert_eq!(
+            missing,
+            [
+                "/etc/groupn/hub.json",
+                "/etc/systemd/system/groupn-hub.service"
+            ]
+        );
+        assert_eq!(mismatches.len(), 2);
+    }
+
+    #[test]
+    fn test_check_installed_refuses_a_marker_that_names_no_engine() {
+        let (mut db, host) = imported("base");
+        let marked = host.with_file(ENGINE_MARKER, "both\n");
+        assert!(matches!(
+            check_installed(&mut db.conn, &marked),
+            Err(Error::EngineMarker { .. })
+        ));
     }
 
     #[test]
@@ -215,11 +380,6 @@ mod tests {
                 "{case}"
             );
             assert_eq!(files[0].0.mode, overlay_core::FileMode::Secret, "{case}");
-            assert!(
-                installed
-                    .iter()
-                    .all(|path| !INSTALLED.iter().any(|(_, i)| i == path))
-            );
             assert!(check_installed(&mut db.conn, &host).is_ok(), "{case}");
         }
     }
@@ -233,9 +393,8 @@ mod tests {
     #[test]
     fn test_compare_installed_names_missing_and_changed_files() {
         let (mut db, _) = imported("base");
-        let files = server_files(&deployment(&mut db.conn).unwrap()).unwrap();
-        let host = crate::host::fake::FakeHost::default()
-            .with_file("/etc/wireguard/wg0.conf", "[Interface]\n");
+        let files = server_files(&deployment(&mut db.conn).unwrap(), Engine::SingBox).unwrap();
+        let host = FakeHost::default().with_file("/etc/wireguard/wg0.conf", "[Interface]\n");
         let mismatches = compare_installed(&host, &files).unwrap();
         assert_eq!(mismatches.len(), files.len());
         for mismatch in mismatches {
