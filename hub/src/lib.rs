@@ -14,6 +14,7 @@
 //! [`shared::hub::HubConfig`].
 
 mod auth;
+mod cache;
 mod cdn;
 mod cert;
 mod hello;

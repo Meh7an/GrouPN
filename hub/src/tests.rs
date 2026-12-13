@@ -39,9 +39,11 @@ use shared::{
     hub::{HubCdn, HubConfig, HubTarget, HubUser},
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional},
     net::{TcpListener, TcpStream, UdpSocket},
     sync::mpsc,
+    task::JoinHandle,
+    time::{sleep, timeout},
 };
 use transport::Client;
 
@@ -50,6 +52,7 @@ use crate::{
     cdn::Origin,
     hello,
     server::{Accepted, Error, Fallback, Server, Settings},
+    target::{HUNG, Health, Target, Tuning},
 };
 
 const SERVER_NAME: &str = "www.example.com";
@@ -323,6 +326,11 @@ async fn settings(config: &HubConfig, refuse_local: bool) -> Settings {
 }
 
 async fn lab_with(target: SocketAddr, wireguard: SocketAddr, mode: Mode) -> Lab {
+    lab_tuned(target, wireguard, mode, Tuning::default()).await
+}
+
+/// A lab whose target runs by `tuning`.
+async fn lab_tuned(target: SocketAddr, wireguard: SocketAddr, mode: Mode, tuning: Tuning) -> Lab {
     let mut private_key = [0; 32];
     rand::fill(&mut private_key).unwrap();
     let public = PrivateKey::from_private_key(&X25519, &private_key)
@@ -330,7 +338,12 @@ async fn lab_with(target: SocketAddr, wireguard: SocketAddr, mode: Mode) -> Lab 
         .compute_public_key()
         .unwrap();
     let config = hub_config(target, private_key, wireguard);
-    let settings = settings(&config, mode == Mode::ServeRefusingLocal).await;
+    let mut settings = settings(&config, mode == Mode::ServeRefusingLocal).await;
+    settings.target = Arc::new(
+        Target::with_tuning(&config.target.host, config.target.port, tuning)
+            .await
+            .unwrap(),
+    );
     let server = Arc::new(Server::new(settings).unwrap());
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -1684,4 +1697,447 @@ async fn test_sing_box_client_carries_tcp_and_xudp_through_the_cdn_origin() {
     socks_udp_echoes(&udp, "127.0.0.1", datagram_echo.port(), 100).await;
     socks_udp_echoes(&udp, "localhost", datagram_echo.port(), 10).await;
     assert_eq!(taken.load(Ordering::Relaxed), 110);
+}
+
+/// Probes every 100 ms, so a target that comes back is noticed within a test's patience.
+const FAST: Tuning = Tuning {
+    probe_interval: Duration::from_millis(100),
+    max_age: crate::cache::MAX_AGE,
+};
+/// What a client may wait once the target is known to be down: far under the 3 s dial timeout.
+const PROMPT: Duration = Duration::from_millis(1500);
+
+/// A TCP front for `backend` on loopback that can be stopped, after which its port refuses
+/// connections, and started again on the same port.
+struct Gate {
+    address: SocketAddr,
+    backend: SocketAddr,
+    task: Option<JoinHandle<()>>,
+}
+
+impl Gate {
+    async fn new(backend: SocketAddr) -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let mut gate = Self {
+            address: listener.local_addr().unwrap(),
+            backend,
+            task: None,
+        };
+        gate.task = Some(gate.serve(listener));
+        gate
+    }
+
+    fn serve(&self, listener: TcpListener) -> JoinHandle<()> {
+        let backend = self.backend;
+        tokio::spawn(async move {
+            while let Ok((mut client, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    if let Ok(mut upstream) = TcpStream::connect(backend).await {
+                        let _ = copy_bidirectional(&mut client, &mut upstream).await;
+                    }
+                });
+            }
+        })
+    }
+
+    async fn stop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+
+    async fn start(&mut self) {
+        let listener = TcpListener::bind(self.address).await.unwrap();
+        self.task = Some(self.serve(listener));
+    }
+}
+
+/// A loopback address the target's dials get no answer from. Its port stays bound, so no other
+/// test gets it.
+struct Blackhole {
+    address: SocketAddr,
+    _listener: TcpListener,
+}
+
+impl Blackhole {
+    async fn new() -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        HUNG.lock().unwrap().push(address);
+        Self {
+            address,
+            _listener: listener,
+        }
+    }
+}
+
+impl Drop for Blackhole {
+    fn drop(&mut self) {
+        HUNG.lock().unwrap().retain(|hung| *hung != self.address);
+    }
+}
+
+/// Waits until the lab's target is marked up.
+async fn becomes_up(server: &Server) {
+    timeout(Duration::from_secs(5), async {
+        while server.target().health() != Health::Up {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the target was marked up");
+}
+
+fn is_down(server: &Server) -> bool {
+    matches!(server.target().health(), Health::Down { .. })
+}
+
+/// Connects a new authenticated client and reports how long it took.
+async fn connect_timed(lab: &Lab) -> (Result<(), transport::Error>, Duration) {
+    let started = Instant::now();
+    let connected = Client::new(None)
+        .connect(&client_config(lab, SHORT_ID), Exit::Reality)
+        .await;
+    (connected, started.elapsed())
+}
+
+/// A lab over a gated target, a live client served and then the target stopped and a second
+/// connection's dial failed: the cache holds one entry and the target is down.
+async fn primed_down_lab(mode: Mode) -> (Gate, Lab) {
+    let mut gate = Gate::new(rustls_target()).await;
+    let lab = lab_tuned(
+        gate.address,
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+        mode,
+        FAST,
+    )
+    .await;
+    connected(&lab, Client::new(None)).await;
+    assert_eq!(lab.server.target().cache().len(), 1);
+    gate.stop().await;
+    let (cached, _) = connect_timed(&lab).await;
+    cached.unwrap();
+    assert!(is_down(&lab.server));
+    (gate, lab)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_dead_target_still_serves_authenticated_clients_from_the_cache() {
+    let mut gate = Gate::new(rustls_target()).await;
+    let lab = lab_tuned(gate.address, udp_echo().await, Mode::Serve, FAST).await;
+    let live = connected(&lab, Client::new(None)).await;
+    assert_eq!(lab.server.target().cache().len(), 1);
+    drop(live);
+
+    gate.stop().await;
+    let (first, waited) = connect_timed(&lab).await;
+    first.unwrap();
+    assert!(is_down(&lab.server));
+    assert!(waited < PROMPT, "the first client waited {waited:?}");
+
+    let client = Client::new(None);
+    let started = Instant::now();
+    client
+        .connect(&client_config(&lab, SHORT_ID), Exit::Reality)
+        .await
+        .unwrap();
+    assert!(started.elapsed() < PROMPT);
+    let (echo, _) = echo_tcp().await;
+    echoes(
+        client
+            .connect_tcp(&transport::Target::from(echo))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let frames = connected(&lab, Client::new(None)).await;
+    let mut stream = frames.open_frame().await.unwrap();
+    for size in [1_usize, 148, 1420] {
+        frame_round_trip(&mut stream, size).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_down_hub_closes_other_clients_at_once_and_relays_again_when_the_target_returns() {
+    let mut gate = Gate::new(rustls_target()).await;
+    let mut lab = lab_tuned(
+        gate.address,
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+        Mode::Report,
+        FAST,
+    )
+    .await;
+    connected(&lab, Client::new(None)).await;
+    let outcome = lab.outcomes.recv().await.unwrap();
+    assert!(
+        matches!(outcome, Ok(Accepted::Reality { .. })),
+        "{outcome:?}"
+    );
+
+    gate.stop().await;
+    connected(&lab, Client::new(None)).await;
+    let outcome = lab.outcomes.recv().await.unwrap();
+    assert!(
+        matches!(outcome, Ok(Accepted::Reality { .. })),
+        "{outcome:?}"
+    );
+    assert!(is_down(&lab.server));
+
+    let started = Instant::now();
+    let mut plain = TcpStream::connect(lab.address).await.unwrap();
+    plain
+        .write_all(b"GET / HTTP/1.1\r\nHost: www.example.com\r\n\r\n")
+        .await
+        .unwrap();
+    assert!(ends(&mut plain, PROMPT).await);
+    let outcome = lab.outcomes.recv().await.unwrap();
+    assert!(
+        matches!(outcome, Ok(Accepted::Closed(Fallback::NotTls))),
+        "{outcome:?}"
+    );
+
+    let mut other = SHORT_ID;
+    other[0] ^= 1;
+    let wrong = Client::new(None)
+        .connect(&client_config(&lab, other), Exit::Reality)
+        .await;
+    assert!(wrong.is_err());
+    let outcome = lab.outcomes.recv().await.unwrap();
+    assert!(
+        matches!(
+            outcome,
+            Ok(Accepted::Closed(Fallback::Rejected(Rejection::ShortId)))
+        ),
+        "{outcome:?}"
+    );
+    assert!(browse(lab.address).await.is_err());
+    let outcome = lab.outcomes.recv().await.unwrap();
+    assert!(matches!(outcome, Ok(Accepted::Closed(_))), "{outcome:?}");
+    assert!(started.elapsed() < 2 * PROMPT);
+
+    gate.start().await;
+    becomes_up(&lab.server).await;
+    let direct = browse(lab.target).await;
+    assert_eq!(browse(lab.address).await, direct);
+    assert_eq!(direct, Ok(target_certificate()));
+    let outcome = lab.outcomes.recv().await.unwrap();
+    assert!(
+        matches!(outcome, Ok(Accepted::Relayed(Fallback::Rejected(_)))),
+        "{outcome:?}"
+    );
+    let hello = tls12_client_hello();
+    let relayed = exchange(lab.address, &hello).await;
+    assert!(!relayed.is_empty());
+    assert_eq!(relayed, exchange(lab.target, &hello).await);
+    let outcome = lab.outcomes.recv().await.unwrap();
+    assert!(
+        matches!(
+            outcome,
+            Ok(Accepted::Relayed(Fallback::Rejected(Rejection::NoTls13)))
+        ),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_with_no_cache_entry_authenticated_clients_fail_fast_until_a_live_handshake() {
+    let mut gate = Gate::new(rustls_target()).await;
+    gate.stop().await;
+    let mut lab = lab_tuned(
+        gate.address,
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+        Mode::Report,
+        FAST,
+    )
+    .await;
+    for _ in 0..2 {
+        let (connected, waited) = connect_timed(&lab).await;
+        assert!(connected.is_err());
+        assert!(waited < PROMPT, "the client waited {waited:?}");
+        let outcome = lab.outcomes.recv().await.unwrap();
+        assert!(matches!(outcome, Err(Error::NoCachedHello)), "{outcome:?}");
+    }
+    assert!(is_down(&lab.server));
+    assert_eq!(lab.server.target().cache().len(), 0);
+
+    gate.start().await;
+    becomes_up(&lab.server).await;
+    let (connected, _) = connect_timed(&lab).await;
+    connected.unwrap();
+    let outcome = lab.outcomes.recv().await.unwrap();
+    assert!(
+        matches!(
+            outcome,
+            Ok(Accepted::Reality {
+                flight: Some(_),
+                ..
+            })
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(lab.server.target().cache().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_target_that_never_answers_costs_one_connection_the_dial_timeout() {
+    let hole = Blackhole::new().await;
+    let lab = lab_tuned(
+        hole.address,
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+        Mode::Report,
+        FAST,
+    )
+    .await;
+    // What a live handshake would have left: a ServerHello of the X25519 script.
+    let cached = server_hello(&[0; 32], Script::Tls13(&[]));
+    lab.server.target().cache().store(
+        rustls::CipherSuite::TLS13_AES_128_GCM_SHA256,
+        rustls::NamedGroup::X25519,
+        &cached,
+        Some(&[28, 2_000, 286, 58]),
+    );
+    let (first, waited) = connect_timed(&lab).await;
+    first.unwrap();
+    assert!(is_down(&lab.server));
+    assert!(
+        waited > Duration::from_secs(2),
+        "the dial gave up early: {waited:?}"
+    );
+    let (second, waited) = connect_timed(&lab).await;
+    second.unwrap();
+    assert!(waited < PROMPT, "the second client waited {waited:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_dial_does_not_let_a_dead_first_address_spend_the_budget() {
+    let hole = Blackhole::new().await;
+    let live = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let live_address = live.local_addr().unwrap();
+    let target = Target::with_addresses(vec![hole.address, live_address], Tuning::default());
+    let started = Instant::now();
+    let stream = target.dial().await;
+    let waited = started.elapsed();
+    assert!(stream.is_some());
+    assert!(
+        waited >= Duration::from_millis(200) && waited < Duration::from_secs(1),
+        "{waited:?}"
+    );
+    assert_eq!(target.health(), Health::Up);
+
+    // The address that answered goes first now, so the dead one costs nothing.
+    let started = Instant::now();
+    assert!(target.dial().await.is_some());
+    assert!(started.elapsed() < Duration::from_millis(150));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_dial_tries_the_next_address_at_once_when_one_is_refused() {
+    let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let closed_address = closed.local_addr().unwrap();
+    drop(closed);
+    let live = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let target = Target::with_addresses(
+        vec![closed_address, live.local_addr().unwrap()],
+        Tuning::default(),
+    );
+    let started = Instant::now();
+    assert!(target.dial().await.is_some());
+    assert!(started.elapsed() < Duration::from_millis(150));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_failed_dial_marks_the_target_down_and_later_dials_do_not_wait() {
+    let hole = Blackhole::new().await;
+    let target = Target::with_addresses(vec![hole.address], Tuning::default());
+    let started = Instant::now();
+    assert!(target.dial().await.is_none());
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(2_500) && waited < Duration::from_secs(4),
+        "{waited:?}"
+    );
+    assert!(matches!(target.health(), Health::Down { .. }));
+    let started = Instant::now();
+    assert!(target.dial().await.is_none());
+    assert!(started.elapsed() < Duration::from_millis(50));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_the_probe_marks_the_target_up_when_it_answers_again() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let target = Target::with_addresses(vec![address], FAST);
+    assert!(target.dial().await.is_none());
+    assert!(matches!(target.health(), Health::Down { .. }));
+    sleep(Duration::from_millis(350)).await;
+    assert!(matches!(target.health(), Health::Down { .. }));
+
+    let listener = TcpListener::bind(address).await.unwrap();
+    timeout(Duration::from_secs(5), async {
+        while target.health() != Health::Up {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the probe saw the target");
+    assert!(target.dial().await.is_some());
+    drop(listener);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_reload_keeps_the_target_state_when_it_is_the_same_and_drops_it_when_not() {
+    let (_gate, lab) = primed_down_lab(Mode::Serve).await;
+    let before = lab.server.target();
+    lab.server.reload(settings(&lab.config, false).await);
+    let same = lab.server.target();
+    assert!(Arc::ptr_eq(&before, &same));
+    assert_eq!(same.cache().len(), 1);
+    assert!(matches!(same.health(), Health::Down { .. }));
+
+    let mut renamed = lab.config.clone();
+    renamed.server_name = "other.example.com".parse().unwrap();
+    lab.server.reload(settings(&renamed, false).await);
+    let reset = lab.server.target();
+    assert!(!Arc::ptr_eq(&before, &reset));
+    assert_eq!(reset.cache().len(), 0);
+    assert_eq!(reset.health(), Health::Up);
+
+    let (_gate, lab) = primed_down_lab(Mode::Serve).await;
+    let mut moved = lab.config.clone();
+    moved.target.port = rustls_target().port();
+    lab.server.reload(settings(&moved, false).await);
+    let reset = lab.server.target();
+    assert_eq!(reset.cache().len(), 0);
+    assert_eq!(reset.health(), Health::Up);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs SING_BOX_BIN (sing-box 1.14.4)"]
+async fn test_sing_box_client_connects_through_the_cached_hello_when_the_target_is_gone() {
+    let mut gate = Gate::new(rustls_target()).await;
+    let lab = lab_tuned(
+        gate.address,
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+        Mode::Serve,
+        FAST,
+    )
+    .await;
+    let (echo, _) = echo_tcp().await;
+    let sing_box = sing_box_client(&lab, echo);
+    let mut live = TcpStream::connect((Ipv4Addr::LOCALHOST, sing_box.port))
+        .await
+        .unwrap();
+    echo_through(&mut live).await;
+    assert_eq!(lab.server.target().health(), Health::Up);
+
+    gate.stop().await;
+    for _ in 0..2 {
+        let mut cached = TcpStream::connect((Ipv4Addr::LOCALHOST, sing_box.port))
+            .await
+            .unwrap();
+        echo_through(&mut cached).await;
+    }
+    assert!(is_down(&lab.server));
 }

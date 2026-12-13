@@ -3,6 +3,10 @@
 //! target's record sizes, or relay the client to the target unchanged. Authenticated clients then
 //! speak VLESS + Vision, to wgframe in this process or out to their destination.
 //!
+//! While the target does not answer there is nothing to dial or relay to: an authenticated client
+//! gets the target's last ServerHello and record sizes from the cache, and any other client is
+//! closed.
+//!
 //! The CDN origin is a second listener: TLS with the origin certificate, a WebSocket on the secret
 //! path, then the same VLESS request without Vision, served by the same code.
 
@@ -21,7 +25,7 @@ use rustls::{
     reality::{FlightPlan, PreparedServerHello},
     version::TLS13,
 };
-use shared::{PeerName, hub::HubConfig};
+use shared::{Host, PeerName, hub::HubConfig};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt, copy_bidirectional, copy_bidirectional_with_sizes},
     net::{TcpListener, TcpStream},
@@ -34,7 +38,7 @@ use transport::server::{
 };
 
 use crate::{
-    auth::{Keys, Rejection, SHORT_ID_LEN},
+    auth::{Authenticated, Keys, Rejection, SHORT_ID_LEN},
     cdn::Origin,
     cert::Identity,
     outbound::{self, FRAME_DESTINATION, Refused, Route},
@@ -76,6 +80,8 @@ pub enum Error {
     Timeout,
     #[error("an unknown user")]
     UnknownUser,
+    #[error("the target does not answer and no cached ServerHello fits the client")]
+    NoCachedHello,
     #[error("a flow this listener does not take")]
     Flow,
     #[error("reading the CDN {what} file")]
@@ -110,13 +116,22 @@ pub enum Fallback {
     TargetUnsupported(rustls::Error),
 }
 
+/// What a target's cached answers depend on: where it is and the name clients ask it for.
+#[derive(Debug, PartialEq, Eq)]
+struct TargetKey {
+    host: Host,
+    port: u16,
+    server_name: String,
+}
+
 /// What one config gives the server: the keys, the users, the target, wgframe's settings and the
 /// CDN origin when there is one.
 pub struct Settings {
     listen: SocketAddr,
     keys: Keys,
     users: HashMap<[u8; 16], PeerName>,
-    target: Target,
+    pub(crate) target: Arc<Target>,
+    target_key: TargetKey,
     frame: wgframe::ServerConfig,
     /// The hub's WireGuard, the one loopback destination XUDP may reach.
     wireguard: SocketAddr,
@@ -156,7 +171,12 @@ impl Settings {
             listen: config.listen,
             keys,
             users,
-            target,
+            target: Arc::new(target),
+            target_key: TargetKey {
+                host: config.target.host.clone(),
+                port: config.target.port,
+                server_name: config.server_name.to_string(),
+            },
             frame: wgframe::ServerConfig::new(FRAME_DESTINATION, config.wireguard),
             wireguard: config.wireguard,
             cdn,
@@ -235,6 +255,17 @@ pub(crate) enum Accepted {
     },
     /// The relay to the target has ended.
     Relayed(Fallback),
+    /// The target does not answer, so a client that is not an authenticated one was closed.
+    Closed(Fallback),
+}
+
+/// A client whose ClientHello is read and authenticated, before any ServerHello is chosen.
+struct Admitted {
+    stream: TcpStream,
+    /// Every byte read from the client, for the handshake to replay.
+    raw: Vec<u8>,
+    hello: Vec<u8>,
+    authenticated: Authenticated,
 }
 
 /// The hub's REALITY server: its settings, which a reload replaces, and its Ed25519 identity.
@@ -268,9 +299,20 @@ impl Server {
     }
 
     /// Serves new connections with `settings` from now on. Live connections keep going, except
-    /// those of users `settings` no longer has, which close.
-    pub fn reload(&self, settings: Settings) {
+    /// those of users `settings` no longer has, which close. The same target and server name
+    /// keep what the hub knows of the target (its health and cached ServerHellos); another one
+    /// starts with none.
+    pub fn reload(&self, mut settings: Settings) {
+        let current = Arc::clone(&self.settings.borrow());
+        if current.target_key == settings.target_key {
+            settings.target = Arc::clone(&current.target);
+        }
         self.settings.send_replace(Arc::new(settings));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn target(&self) -> Arc<Target> {
+        Arc::clone(&self.settings.borrow().target)
     }
 
     /// Accepts REALITY connections on `listener` until the task is dropped.
@@ -305,7 +347,9 @@ impl Server {
                 warn!(%from, %error, "the target's ServerHello cannot carry REALITY; relayed");
             }
             Ok(Accepted::Relayed(fallback)) => debug!(%from, ?fallback, "relayed to the target"),
-            Err(error @ Error::Target(_)) => warn!(%from, %error, "the target failed"),
+            Ok(Accepted::Closed(fallback)) => {
+                debug!(%from, ?fallback, "closed: the target is not answering");
+            }
             Err(error) => debug!(%from, %error, "the connection failed"),
         }
     }
@@ -342,9 +386,21 @@ impl Server {
     /// Runs the handshake or the relay for one client connection, with the settings of now.
     pub(crate) async fn accept(&self, client: TcpStream) -> Result<Accepted, Error> {
         let settings = Arc::clone(&self.settings.borrow());
-        let mut client = client;
         let _ = client.set_nodelay(true);
-        let mut target = settings.target.dial().await.map_err(Error::Target)?;
+        match settings.target.dial().await {
+            Some(target) => self.accept_live(&settings, client, target).await,
+            None => self.accept_without_target(&settings, client).await,
+        }
+    }
+
+    /// The target answered the dial: the hello goes to it as it arrives, and its ServerHello and
+    /// first flight shape ours, which the cache keeps for the time it does not answer.
+    async fn accept_live(
+        &self,
+        settings: &Settings,
+        mut client: TcpStream,
+        mut target: TcpStream,
+    ) -> Result<Accepted, Error> {
         let mut raw = Vec::new();
         let hello = match read_hello_forwarding(&mut client, &mut target, &mut raw).await? {
             Hello::Message(hello) => hello,
@@ -359,29 +415,120 @@ impl Server {
                 return relay(client, target, &[], Fallback::Rejected(rejection)).await;
             }
         };
+        let admitted = Admitted {
+            stream: client,
+            raw,
+            hello,
+            authenticated,
+        };
         let mut target_raw = Vec::new();
-        let server_hello = timeout(
+        let read = timeout(
             DIAL_TIMEOUT,
             read_handshake_message(&mut target, &mut target_raw),
         )
-        .await
-        .map_err(|_| Error::Target(io::ErrorKind::TimedOut.into()))??;
-        let Some(server_hello) = server_hello else {
-            return relay(client, target, &target_raw, Fallback::TargetHello).await;
-        };
-        let prepared = match PreparedServerHello::new(&hello, &server_hello, &self.provider) {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                let fallback = Fallback::TargetUnsupported(error);
-                return relay(client, target, &target_raw, fallback).await;
+        .await;
+        let server_hello = match read {
+            Ok(Ok(server_hello)) => server_hello,
+            Ok(Err(error)) => return self.accept_stalled(settings, admitted, &error).await,
+            Err(_) => {
+                let error = io::Error::new(io::ErrorKind::TimedOut, "no ServerHello came");
+                return self.accept_stalled(settings, admitted, &error).await;
             }
         };
+        let Some(server_hello) = server_hello else {
+            return relay(admitted.stream, target, &target_raw, Fallback::TargetHello).await;
+        };
+        let prepared =
+            match PreparedServerHello::new(&admitted.hello, &server_hello, &self.provider) {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    let fallback = Fallback::TargetUnsupported(error);
+                    return relay(admitted.stream, target, &target_raw, fallback).await;
+                }
+            };
         let lengths = match timeout(FLIGHT_TIMEOUT, read_flight(&mut target, &mut target_raw)).await
         {
             Ok(Ok(lengths)) => lengths,
             Ok(Err(_)) | Err(_) => None,
         };
         drop(target);
+        settings.target.cache().store(
+            prepared.cipher_suite(),
+            prepared.group(),
+            &server_hello,
+            lengths.as_deref(),
+        );
+        self.handshake(admitted, prepared, lengths).await
+    }
+
+    /// The target is down: no dial, no relay. Only an authenticated client is served, from the
+    /// cache; the others are closed.
+    async fn accept_without_target(
+        &self,
+        settings: &Settings,
+        mut client: TcpStream,
+    ) -> Result<Accepted, Error> {
+        let mut raw = Vec::new();
+        let read = timeout(
+            CLIENT_TIMEOUT,
+            read_handshake_message(&mut client, &mut raw),
+        )
+        .await
+        .map_err(|_| Error::Timeout)??;
+        let Some(hello) = read else {
+            return Ok(Accepted::Closed(Fallback::NotTls));
+        };
+        let authenticated = match settings.keys.authenticate(&hello, SystemTime::now()) {
+            Ok(authenticated) => authenticated,
+            Err(rejection) => return Ok(Accepted::Closed(Fallback::Rejected(rejection))),
+        };
+        let admitted = Admitted {
+            stream: client,
+            raw,
+            hello,
+            authenticated,
+        };
+        self.accept_cached(settings, admitted).await
+    }
+
+    /// The target took the connection but sent no ServerHello: it is marked down, and the client
+    /// is served from the cache as if it had been.
+    async fn accept_stalled(
+        &self,
+        settings: &Settings,
+        admitted: Admitted,
+        error: &io::Error,
+    ) -> Result<Accepted, Error> {
+        settings.target.mark_down(error);
+        self.accept_cached(settings, admitted).await
+    }
+
+    /// Finishes the handshake of an authenticated client with the newest cached ServerHello that
+    /// fits its hello.
+    ///
+    /// # Errors
+    /// [`Error::NoCachedHello`] when none does.
+    async fn accept_cached(
+        &self,
+        settings: &Settings,
+        admitted: Admitted,
+    ) -> Result<Accepted, Error> {
+        let (prepared, lengths) = settings
+            .target
+            .cache()
+            .prepare(&admitted.hello, &self.provider)
+            .ok_or(Error::NoCachedHello)?;
+        self.handshake(admitted, prepared, lengths).await
+    }
+
+    /// Runs the REALITY handshake with the client of `admitted`, shaping our first flight like the
+    /// target's when `lengths` fit it.
+    async fn handshake(
+        &self,
+        admitted: Admitted,
+        prepared: PreparedServerHello,
+        lengths: Option<Vec<usize>>,
+    ) -> Result<Accepted, Error> {
         let flight = lengths.filter(|lengths| self.fits(lengths, prepared.cipher_suite()));
         let prepared = match flight
             .as_deref()
@@ -391,11 +538,11 @@ impl Server {
             Some(Err(_)) | None => prepared,
         };
         let mut tls = self.tls.clone();
-        tls.cert_resolver = self.identity.resolver(&authenticated.auth_key);
+        tls.cert_resolver = self.identity.resolver(&admitted.authenticated.auth_key);
         let connection = ServerConnection::new_reality(Arc::new(tls), prepared)?;
         let stream = timeout(
             CLIENT_TIMEOUT,
-            ServerTls::handshake(client, connection, raw),
+            ServerTls::handshake(admitted.stream, connection, admitted.raw),
         )
         .await
         .map_err(|_| Error::Timeout)??;
