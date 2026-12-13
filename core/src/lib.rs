@@ -3,12 +3,14 @@
 //!
 //! [`Deployment`] renders gen.py's whole `out/` tree from the server settings, the peer list and
 //! `state.json`; [`client_files`] renders one device's bundle with its routing rules on top.
+//! [`Deployment::hub_files`] renders the hub's own server config, which replaces sing-box's.
 
 mod cert;
 mod client;
 mod deployment;
 mod error;
 mod file;
+mod hub;
 mod keygen;
 mod router;
 mod rules;
@@ -23,6 +25,7 @@ pub use client::{client_files, sing_box_profile};
 pub use deployment::{Deployment, OverlayRoutes, overlay_routes};
 pub use error::Error;
 pub use file::{FileMode, GeneratedFile};
+pub use hub::{HUB_CONF, HUB_UNIT};
 pub use keygen::{
     cdn_path, clamp_private_key, ensure_keys, reality_keypair, short_id, vless_uuid, wg_keypair,
     x25519_public_key,

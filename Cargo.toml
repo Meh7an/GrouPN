@@ -9,6 +9,7 @@ members = [
     "contract",
     "core",
     "fake-agent",
+    "hub",
     "ipc",
     "keeper",
     "router",

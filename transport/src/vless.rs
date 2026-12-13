@@ -1,4 +1,5 @@
-//! VLESS requests, and the response header in front of a stream with no Vision.
+//! VLESS requests, and the response header in front of a stream with no Vision. The client
+//! writes requests; the hub's server reads them.
 
 use std::{
     io,
@@ -11,19 +12,120 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use crate::{error::Error, target::Target};
 
 /// The flow that names Vision in a request's addons.
-#[cfg(test)]
-pub(crate) const VISION: &str = "xtls-rprx-vision";
+#[cfg(any(test, feature = "server"))]
+pub const VISION: &str = "xtls-rprx-vision";
+
+/// The server's response header: the version and no addons.
+#[cfg(feature = "server")]
+pub(crate) const RESPONSE_HEADER: [u8; 2] = [VERSION, 0];
 
 const VERSION: u8 = 0;
 const FLOW_FIELD: u8 = 0x0a;
 const ADDON_HEADER: usize = 2;
+#[cfg(any(test, feature = "server"))]
+const UUID_LEN: usize = 16;
 
 /// What a VLESS request asks the server to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Command {
+#[non_exhaustive]
+pub enum Command {
+    /// One TCP stream to the request's target.
     Tcp = 1,
     /// XUDP's carrier: the destinations are in the mux frames.
     Mux = 3,
+}
+
+/// One request as the server reads it.
+#[cfg(any(test, feature = "server"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    /// The user's UUID, a secret: never logged.
+    pub uuid: [u8; UUID_LEN],
+    /// The flow from the addons, [`VISION`] for our clients.
+    pub flow: Option<String>,
+    pub command: Command,
+    /// Where a TCP request goes; a Mux request carries none.
+    pub target: Option<Target>,
+}
+
+/// Why bytes are not a VLESS request.
+#[cfg(any(test, feature = "server"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Invalid {
+    #[error("another VLESS version")]
+    Version,
+    #[error("addons other than a flow")]
+    Addons,
+    #[error("a command other than TCP or Mux")]
+    Command,
+    #[error("an address that cannot be read")]
+    Address,
+}
+
+/// Reads the request at the front of `bytes`. `Ok(None)` when more bytes are needed; otherwise
+/// the request and how many bytes it took.
+///
+/// # Errors
+/// When the bytes cannot be a VLESS request.
+#[cfg(any(test, feature = "server"))]
+pub fn parse_request(bytes: &[u8]) -> Result<Option<(Request, usize)>, Invalid> {
+    let Some(&version) = bytes.first() else {
+        return Ok(None);
+    };
+    if version != VERSION {
+        return Err(Invalid::Version);
+    }
+    let Some(uuid) = bytes.get(1..1 + UUID_LEN) else {
+        return Ok(None);
+    };
+    let mut at = 1 + UUID_LEN;
+    let Some(&addons_len) = bytes.get(at) else {
+        return Ok(None);
+    };
+    let Some(addons) = bytes.get(at + 1..at + 1 + usize::from(addons_len)) else {
+        return Ok(None);
+    };
+    let flow = flow(addons)?;
+    at += 1 + usize::from(addons_len);
+    let Some(&command) = bytes.get(at) else {
+        return Ok(None);
+    };
+    at += 1;
+    let (command, target) = match command {
+        1 => match Target::decode(&bytes[at..]).map_err(|_| Invalid::Address)? {
+            Some((target, len)) => {
+                at += len;
+                (Command::Tcp, Some(target))
+            }
+            None => return Ok(None),
+        },
+        3 => (Command::Mux, None),
+        _ => return Err(Invalid::Command),
+    };
+    let mut user = [0; UUID_LEN];
+    user.copy_from_slice(uuid);
+    let request = Request {
+        uuid: user,
+        flow,
+        command,
+        target,
+    };
+    Ok(Some((request, at)))
+}
+
+/// The flow from the addons, a protobuf message whose field 1 is the flow string.
+#[cfg(any(test, feature = "server"))]
+fn flow(addons: &[u8]) -> Result<Option<String>, Invalid> {
+    match addons {
+        [] => Ok(None),
+        [FLOW_FIELD, len, rest @ ..] if usize::from(*len) == rest.len() && *len < 0x80 => {
+            String::from_utf8(rest.to_vec())
+                .map(Some)
+                .map_err(|_| Invalid::Addons)
+        }
+        _ => Err(Invalid::Addons),
+    }
 }
 
 /// Encodes a request; a Mux request carries no target.
@@ -206,6 +308,45 @@ mod tests {
         let request = request(&[1; 16], None, Command::Mux, None).unwrap();
         assert_eq!(request.len(), 1 + 16 + 1 + 1);
         assert_eq!(request[17..], [0, 3]);
+    }
+
+    #[test]
+    fn test_parse_request_reads_what_request_writes_and_waits_for_the_rest() {
+        let mut bytes = request(&[7; 16], Some(VISION), Command::Tcp, Some(&target())).unwrap();
+        let len = bytes.len();
+        for cut in 0..len {
+            assert_eq!(parse_request(&bytes[..cut]), Ok(None), "cut at {cut}");
+        }
+        bytes.extend(b"rest");
+        let (parsed, taken) = parse_request(&bytes).unwrap().unwrap();
+        assert_eq!(taken, len);
+        assert_eq!(parsed.uuid, [7; 16]);
+        assert_eq!(parsed.flow.as_deref(), Some(VISION));
+        assert_eq!(parsed.command, Command::Tcp);
+        assert_eq!(parsed.target, Some(target()));
+        let mux = request(&[1; 16], None, Command::Mux, None).unwrap();
+        let (parsed, taken) = parse_request(&mux).unwrap().unwrap();
+        assert_eq!(
+            (parsed.command, parsed.target, parsed.flow, taken),
+            (Command::Mux, None, None, mux.len())
+        );
+    }
+
+    #[test]
+    fn test_parse_request_refuses_bad_version_addons_command_and_address() {
+        assert_eq!(parse_request(&[1]), Err(Invalid::Version));
+        let mut bad_addons = vec![0];
+        bad_addons.extend([7; 16]);
+        bad_addons.extend([2, 0x12, 0]);
+        assert_eq!(parse_request(&bad_addons), Err(Invalid::Addons));
+        let mut udp = vec![0];
+        udp.extend([7; 16]);
+        udp.extend([0, 2]);
+        assert_eq!(parse_request(&udp), Err(Invalid::Command));
+        let mut address = vec![0];
+        address.extend([7; 16]);
+        address.extend([0, 1, 0, 80, 9]);
+        assert_eq!(parse_request(&address), Err(Invalid::Address));
     }
 
     #[test]

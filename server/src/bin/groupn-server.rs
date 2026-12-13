@@ -1,6 +1,6 @@
 //! `groupn-server`: the companion on the hub, its one-time import of gen.py's state, the
 //! check that the installed server files are what the database renders, the admin key list,
-//! and the CDN fallback's root-only unit.
+//! the CDN fallback's root-only unit, and the hub server's own files for a local copy.
 
 use std::{
     fs,
@@ -68,6 +68,15 @@ enum Command {
         #[arg(long, default_value = DEFAULT_DB, global = true)]
         db: PathBuf,
     },
+    /// Writes the hub server's own config and unit (`groupn-hub`, which replaces sing-box) into
+    /// a local copy of the hub (`<root>/etc/...`), for a lab hub or a review. The live hub keeps
+    /// sing-box until the switch-over.
+    RenderHub {
+        #[arg(long, default_value = DEFAULT_DB)]
+        db: PathBuf,
+        #[arg(long)]
+        root: PathBuf,
+    },
     /// Installs the CDN fallback's firewall unit, which the companion cannot write itself,
     /// once the CDN fallback is on. Then: systemctl daemon-reload and enable --now.
     InstallCdnUnit {
@@ -118,6 +127,7 @@ fn main() -> Result<ExitCode> {
             }
         }
         Command::AdminKey { command, db } => admin_key(command, &existing(&db)?),
+        Command::RenderHub { db, root } => render_hub(&root, &existing(&db)?),
         Command::InstallCdnUnit { db, root } => {
             let db = existing(&db)?;
             match root {
@@ -173,6 +183,20 @@ fn install_cdn_unit(host: &impl Host, db: &Path) -> Result<ExitCode> {
     println!(
         "installed {installed}; now run: systemctl daemon-reload && systemctl enable --now cdn-firewall.service"
     );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn render_hub(root: &Path, db: &Path) -> Result<ExitCode> {
+    let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
+    let host = RootedHost::new(root.to_owned());
+    for (file, installed) in render::hub_files(&render::deployment(&mut conn)?)? {
+        if let Some(parent) = root.join(installed.trim_start_matches('/')).parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("cannot create {}", parent.display()))?;
+        }
+        host.write_file(Path::new(installed), file.contents.as_bytes(), file.mode)?;
+        println!("wrote {installed}");
+    }
     Ok(ExitCode::SUCCESS)
 }
 

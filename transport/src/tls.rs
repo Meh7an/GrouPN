@@ -1,16 +1,17 @@
 //! TLS on the vendored rustls fork: the crypto provider, the CDN's connection with Chrome's
 //! `wss://` hello, and an async stream that keeps records apart so Vision can hand a connection
-//! over to raw TCP at a record boundary.
+//! over to raw TCP at a record boundary. The stream serves the client and the hub's server alike.
 
 use std::{
     io::{self, Read, Write},
+    ops::{Deref, DerefMut},
     pin::Pin,
     sync::Arc,
     task::{Context, Poll, ready},
 };
 
 use rustls::{
-    ClientConfig, ClientConnection, Error as TlsError, RootCertStore,
+    ClientConfig, ClientConnection, ConnectionCommon, Error as TlsError, RootCertStore, SideData,
     client::{EchGreaseConfig, EchMode},
     crypto::{
         ActiveKeyExchange, CryptoProvider, SupportedKxGroup,
@@ -128,12 +129,12 @@ impl HelloHook for WssHook {
     }
 }
 
-/// A TLS connection over `io`. In framed mode rustls is fed one whole record at a time, so
-/// nothing past a record is decrypted before its plaintext is taken; Vision needs that to switch
-/// to raw bytes at a record boundary.
-pub(crate) struct TlsStream<IO> {
+/// A TLS connection over `io`, a client's by default. In framed mode rustls is fed one whole
+/// record at a time, so nothing past a record is decrypted before its plaintext is taken; Vision
+/// needs that to switch to raw bytes at a record boundary.
+pub(crate) struct TlsStream<IO, C = ClientConnection> {
     io: IO,
-    conn: ClientConnection,
+    conn: C,
     /// Ciphertext read from `io` and not yet given to rustls, from `consumed` on.
     incoming: Vec<u8>,
     consumed: usize,
@@ -142,25 +143,41 @@ pub(crate) struct TlsStream<IO> {
     raw_read: bool,
     raw_write: bool,
     sent_close: bool,
+    /// Whether a failed handshake still sends rustls's alert, as a server does.
+    alert_on_failure: bool,
 }
 
-impl<IO: AsyncRead + AsyncWrite + Unpin> TlsStream<IO> {
+impl<IO, C, S> TlsStream<IO, C>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+    C: DerefMut + Deref<Target = ConnectionCommon<S>> + Unpin,
+    S: SideData,
+{
     /// Runs the handshake on `io`.
-    pub(crate) async fn handshake(
+    pub(crate) async fn handshake(io: IO, conn: C, framed: bool) -> Result<Self, Error> {
+        Self::handshake_after(io, conn, framed, Vec::new(), false).await
+    }
+
+    /// Runs the handshake on `io`, starting with `pending`, bytes already read from it. With
+    /// `alert_on_failure`, rustls's alert goes out before a handshake error is returned.
+    pub(crate) async fn handshake_after(
         io: IO,
-        conn: ClientConnection,
+        conn: C,
         framed: bool,
+        pending: Vec<u8>,
+        alert_on_failure: bool,
     ) -> Result<Self, Error> {
         let mut stream = Self {
             io,
             conn,
-            incoming: Vec::new(),
+            incoming: pending,
             consumed: 0,
             framed,
             eof: false,
             raw_read: false,
             raw_write: false,
             sent_close: false,
+            alert_on_failure,
         };
         std::future::poll_fn(|cx| stream.poll_handshake(cx)).await?;
         Ok(stream)
@@ -175,8 +192,16 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> TlsStream<IO> {
             if !self.conn.is_handshaking() {
                 return Poll::Ready(Ok(()));
             }
-            if self.feed()? {
-                continue;
+            match self.feed() {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(error) => {
+                    if self.alert_on_failure {
+                        // The alert is a courtesy: the error stands whether it goes out or not.
+                        let _ = self.poll_write_tls(cx);
+                    }
+                    return Poll::Ready(Err(error));
+                }
             }
             if self.eof {
                 let error = io::Error::new(io::ErrorKind::UnexpectedEof, "closed in the handshake");
@@ -316,7 +341,12 @@ fn record_len(bytes: &[u8]) -> Option<usize> {
     (bytes.len() >= len).then_some(len)
 }
 
-impl<IO: AsyncRead + AsyncWrite + Unpin> AsyncRead for TlsStream<IO> {
+impl<IO, C, S> AsyncRead for TlsStream<IO, C>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+    C: DerefMut + Deref<Target = ConnectionCommon<S>> + Unpin,
+    S: SideData,
+{
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -358,7 +388,12 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> AsyncRead for TlsStream<IO> {
     }
 }
 
-impl<IO: AsyncRead + AsyncWrite + Unpin> AsyncWrite for TlsStream<IO> {
+impl<IO, C, S> AsyncWrite for TlsStream<IO, C>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+    C: DerefMut + Deref<Target = ConnectionCommon<S>> + Unpin,
+    S: SideData,
+{
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,

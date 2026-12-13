@@ -9,7 +9,7 @@ use crate::{
     client,
     error::Error,
     file::{FileMode, GeneratedFile},
-    server,
+    hub, server,
 };
 
 /// The overlay as gen.py sees it: the edit block's settings, its `CLIENTS` list in order, and
@@ -151,6 +151,20 @@ impl Deployment {
             FileMode::Secret,
         ));
         Ok(files)
+    }
+
+    /// Renders the hub server's own files, `server/hub.json` and `server/groupn-hub.service`,
+    /// which take sing-box's place on the hub (v0.2). They are not in [`Deployment::files`].
+    ///
+    /// # Errors
+    /// [`Error::Json`] if the config cannot be encoded.
+    pub fn hub_files(&self) -> Result<Vec<GeneratedFile>, Error> {
+        let peers = self
+            .peers
+            .iter()
+            .map(|peer| Ok((peer, self.client_keys(peer)?)))
+            .collect::<Result<Vec<_>, Error>>()?;
+        hub::hub_files(&self.settings, &self.state.server, &peers)
     }
 }
 

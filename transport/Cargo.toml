@@ -21,6 +21,10 @@ tracing = "0.1.44"
 webpki-roots = "1.0.12"
 zeroize = "1.9.2"
 
+[features]
+# The server half of VLESS and Vision, for the hub (`groupn-hub`); nodes build without it.
+server = []
+
 [dev-dependencies]
 clienthello-dump = { path = "../spikes/transport/clienthello-dump" }
 tempfile = "3.27.0"

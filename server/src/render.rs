@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use diesel::SqliteConnection;
-use overlay_core::{Deployment, GeneratedFile};
-use shared::{ClientKeys, Peer, ServerState};
+use overlay_core::{Deployment, GeneratedFile, HUB_CONF, HUB_UNIT};
+use shared::{ClientKeys, Peer, ServerState, hub::HUB_CONFIG_PATH};
 
 use crate::{
     db::{DbError, repo},
@@ -79,6 +79,32 @@ pub fn server_files(deployment: &Deployment) -> Result<Vec<GeneratedFile>, Error
         .into_iter()
         .filter(|file| file.path.starts_with("server/"))
         .collect())
+}
+
+/// Where the hub server's own files go once it replaces sing-box. They are not in [`INSTALLED`]
+/// yet, so [`check_installed`] keeps comparing the files the hub runs today.
+const HUB_INSTALLED: [(&str, &str); 2] = [
+    (HUB_CONF, HUB_CONFIG_PATH),
+    (HUB_UNIT, "/etc/systemd/system/groupn-hub.service"),
+];
+
+/// Renders the hub server's files, each with the path it is installed at.
+///
+/// # Errors
+/// [`Error::Render`].
+pub fn hub_files(deployment: &Deployment) -> Result<Vec<(GeneratedFile, &'static str)>, Error> {
+    deployment
+        .hub_files()?
+        .into_iter()
+        .map(|file| {
+            HUB_INSTALLED
+                .iter()
+                .find(|(rendered, _)| *rendered == file.path)
+                .map(|(_, installed)| *installed)
+                .ok_or_else(|| Error::NotInstallable(file.path.clone()))
+                .map(|installed| (file, installed))
+        })
+        .collect()
 }
 
 /// Returns where a file of `out/server/` is installed on the hub.
@@ -170,6 +196,31 @@ mod tests {
             expected.sort_unstable();
             assert_eq!(paths, expected, "{case}: file list");
             assert_eq!(compare_installed(&host, &files).unwrap(), [], "{case}");
+        }
+    }
+
+    #[test]
+    fn test_hub_files_render_from_the_database_with_their_installed_paths() {
+        for case in CASES {
+            let (mut db, host) = imported(case);
+            let deployment = deployment(&mut db.conn).unwrap();
+            let files = hub_files(&deployment).unwrap();
+            let installed: Vec<&str> = files.iter().map(|(_, path)| *path).collect();
+            assert_eq!(
+                installed,
+                [
+                    "/etc/groupn/hub.json",
+                    "/etc/systemd/system/groupn-hub.service"
+                ],
+                "{case}"
+            );
+            assert_eq!(files[0].0.mode, overlay_core::FileMode::Secret, "{case}");
+            assert!(
+                installed
+                    .iter()
+                    .all(|path| !INSTALLED.iter().any(|(_, i)| i == path))
+            );
+            assert!(check_installed(&mut db.conn, &host).is_ok(), "{case}");
         }
     }
 

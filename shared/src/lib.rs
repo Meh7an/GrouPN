@@ -8,6 +8,7 @@
 //! - [`ServerState`], the exact contents of gen.py's `out/state.json`.
 //! - [`api`]: the messages between the agent and the server companion.
 //! - [`bundle`]: the `.groupn` file that carries a node's profile from the server to the agent.
+//! - [`hub`]: the hub server's config file, which the companion renders for `groupn-hub`.
 //!
 //! Secret values (private keys, the short_id, VLESS UUIDs, the CDN's TLS key) have their own
 //! types: `Debug` and `Display` print [`REDACTED`], memory is wiped on drop, and only their
@@ -20,6 +21,7 @@ pub mod api;
 pub mod bundle;
 mod encoding;
 mod error;
+pub mod hub;
 mod keys;
 pub mod method;
 mod net;

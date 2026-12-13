@@ -57,6 +57,52 @@ impl Target {
     }
 }
 
+/// Bytes that cannot be a VLESS or XUDP address.
+#[cfg(any(test, feature = "server"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BadAddress;
+
+#[cfg(any(test, feature = "server"))]
+impl Target {
+    /// Reads a port and address at the front of `bytes`, as [`Target::encode`] writes them.
+    /// `Ok(None)` when more bytes are needed; otherwise the target and how many bytes it took.
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Option<(Self, usize)>, BadAddress> {
+        let (Some(port), Some(&kind)) = (bytes.get(..2), bytes.get(2)) else {
+            return Ok(None);
+        };
+        let port = u16::from_be_bytes([port[0], port[1]]);
+        let rest = &bytes[3..];
+        let (host, len) = match kind {
+            IPV4 => match rest.get(..4) {
+                Some(ip) => (
+                    TargetHost::Ipv4(Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3])),
+                    4,
+                ),
+                None => return Ok(None),
+            },
+            IPV6 => match rest.get(..16).and_then(|ip| <[u8; 16]>::try_from(ip).ok()) {
+                Some(ip) => (TargetHost::Ipv6(Ipv6Addr::from(ip)), 16),
+                None => return Ok(None),
+            },
+            DOMAIN => {
+                let Some(&len) = rest.first() else {
+                    return Ok(None);
+                };
+                let Some(name) = rest.get(1..1 + usize::from(len)) else {
+                    return Ok(None);
+                };
+                let name = std::str::from_utf8(name).map_err(|_| BadAddress)?;
+                if name.is_empty() {
+                    return Err(BadAddress);
+                }
+                (TargetHost::Domain(name.to_owned()), 1 + usize::from(len))
+            }
+            _ => return Err(BadAddress),
+        };
+        Ok(Some((Self { host, port }, 3 + len)))
+    }
+}
+
 impl From<SocketAddr> for Target {
     fn from(address: SocketAddr) -> Self {
         let host = match address.ip() {
@@ -102,6 +148,41 @@ mod tests {
         let v6 = Target::from(SocketAddr::from((Ipv6Addr::LOCALHOST, 53)));
         assert_eq!(encoded(&v6)[..3], [0, 53, 3]);
         assert_eq!(encoded(&v6).len(), 19);
+    }
+
+    #[test]
+    fn test_decode_reads_what_encode_writes_and_waits_for_the_rest() {
+        let targets = [
+            Target::from(SocketAddr::from(([10, 66, 0, 1], 7001))),
+            Target::from(SocketAddr::from((Ipv6Addr::LOCALHOST, 53))),
+            Target {
+                host: TargetHost::Domain("www.example.com".into()),
+                port: 443,
+            },
+        ];
+        for target in targets {
+            let mut bytes = encoded(&target);
+            let len = bytes.len();
+            for cut in 0..len {
+                assert_eq!(
+                    Target::decode(&bytes[..cut]),
+                    Ok(None),
+                    "{target} cut at {cut}"
+                );
+            }
+            bytes.extend(b"next");
+            assert_eq!(Target::decode(&bytes), Ok(Some((target, len))));
+        }
+    }
+
+    #[test]
+    fn test_decode_refuses_unknown_kinds_and_empty_domains() {
+        assert_eq!(Target::decode(&[0, 80, 9, 1, 2, 3, 4]), Err(BadAddress));
+        assert_eq!(Target::decode(&[0, 80, DOMAIN, 0]), Err(BadAddress));
+        assert_eq!(
+            Target::decode(&[0, 80, DOMAIN, 2, 0xff, 0xfe]),
+            Err(BadAddress)
+        );
     }
 
     #[test]

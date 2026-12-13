@@ -1,15 +1,19 @@
-//! XTLS Vision, client side: the padded frames both ends exchange while they work out whether the
-//! inner traffic is TLS 1.3, and the raw switch when it is. The rules are Xray's
-//! (`proxy/proxy.go`), as sing-box's server also follows them.
+//! XTLS Vision: the padded frames both ends exchange while they work out whether the inner
+//! traffic is TLS 1.3, and the raw switch when it is. The rules are Xray's (`proxy/proxy.go`),
+//! as sing-box's server also follows them; the client and the hub's server run the same code.
 
 use std::{
     io,
+    ops::{Deref, DerefMut},
     pin::Pin,
     task::{Context, Poll, ready},
 };
 
+use rustls::{ClientConnection, ConnectionCommon, SideData};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 
+#[cfg(feature = "server")]
+use crate::vless::RESPONSE_HEADER;
 use crate::{random, tls::TlsStream, vless::ResponseHeader};
 
 const UUID_LEN: usize = 16;
@@ -255,15 +259,18 @@ pub(crate) mod switches {
     pub(crate) static RAW_WRITES: AtomicUsize = AtomicUsize::new(0);
 }
 
-/// A Vision stream over TLS, as the client speaks it.
-pub(crate) struct VisionStream<IO> {
-    tls: TlsStream<IO>,
+/// A Vision stream over TLS: a client's by default, or the server's half.
+pub(crate) struct VisionStream<IO, C = ClientConnection> {
+    tls: TlsStream<IO, C>,
     uuid: [u8; UUID_LEN],
     filter: Filter,
     read_mode: Mode,
     write_mode: Mode,
-    /// The VLESS response header, in front of the first frame.
+    /// The server's VLESS response header, read in front of the first frame (client only).
     header: Option<ResponseHeader>,
+    /// Whether the VLESS response header goes out in front of the first frame (server only).
+    #[cfg(feature = "server")]
+    response_owed: bool,
     unpadder: Unpadder,
     /// Content unpadded and not read yet.
     pending: Vec<u8>,
@@ -276,8 +283,14 @@ pub(crate) struct VisionStream<IO> {
     uuid_sent: bool,
 }
 
-impl<IO: AsyncRead + AsyncWrite + Unpin> VisionStream<IO> {
-    pub(crate) fn new(tls: TlsStream<IO>, uuid: [u8; UUID_LEN]) -> Self {
+impl<IO, C, S> VisionStream<IO, C>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+    C: DerefMut + Deref<Target = ConnectionCommon<S>> + Unpin,
+    S: SideData,
+{
+    /// The client's stream, before its VLESS request is written.
+    pub(crate) fn new(tls: TlsStream<IO, C>, uuid: [u8; UUID_LEN]) -> Self {
         Self {
             tls,
             uuid,
@@ -285,6 +298,8 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> VisionStream<IO> {
             read_mode: Mode::Padded,
             write_mode: Mode::Padded,
             header: Some(ResponseHeader::default()),
+            #[cfg(feature = "server")]
+            response_owed: false,
             unpadder: Unpadder::new(uuid),
             pending: Vec::new(),
             taken: 0,
@@ -294,6 +309,26 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> VisionStream<IO> {
             switch: None,
             uuid_sent: false,
         }
+    }
+
+    /// The server's stream once the client's request is read; `leftover` is what followed the
+    /// request in the same reads.
+    ///
+    /// # Errors
+    /// When `leftover` already carries a frame that cannot be followed.
+    #[cfg(feature = "server")]
+    pub(crate) fn server(
+        tls: TlsStream<IO, C>,
+        uuid: [u8; UUID_LEN],
+        leftover: &[u8],
+    ) -> io::Result<Self> {
+        let mut stream = Self::new(tls, uuid);
+        stream.header = None;
+        stream.response_owed = true;
+        if !leftover.is_empty() {
+            stream.on_decrypted(leftover)?;
+        }
+        Ok(stream)
     }
 
     /// Writes the VLESS request, which goes out before padding starts.
@@ -416,6 +451,11 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> VisionStream<IO> {
         } else {
             (Command::Continue, self.filter.is_tls, None)
         };
+        #[cfg(feature = "server")]
+        if self.response_owed {
+            self.out.extend_from_slice(&RESPONSE_HEADER);
+            self.response_owed = false;
+        }
         let uuid = (!self.uuid_sent).then_some(&self.uuid);
         pad(&mut self.out, data, uuid, command, long);
         self.uuid_sent = true;
@@ -423,7 +463,12 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> VisionStream<IO> {
     }
 }
 
-impl<IO: AsyncRead + AsyncWrite + Unpin> AsyncRead for VisionStream<IO> {
+impl<IO, C, S> AsyncRead for VisionStream<IO, C>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+    C: DerefMut + Deref<Target = ConnectionCommon<S>> + Unpin,
+    S: SideData,
+{
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -445,7 +490,12 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> AsyncRead for VisionStream<IO> {
     }
 }
 
-impl<IO: AsyncRead + AsyncWrite + Unpin> AsyncWrite for VisionStream<IO> {
+impl<IO, C, S> AsyncWrite for VisionStream<IO, C>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+    C: DerefMut + Deref<Target = ConnectionCommon<S>> + Unpin,
+    S: SideData,
+{
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
