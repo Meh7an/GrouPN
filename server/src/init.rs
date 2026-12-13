@@ -1166,7 +1166,7 @@ mod tests {
         }
 
         fn bundle_path(&self, name: &str) -> String {
-            format!("{}/{name}", self.bundles())
+            self.options.bundles.join(name).display().to_string()
         }
 
         fn run(&self, host: &FakeHost) -> (Result<Initialized, InitError>, Vec<String>) {
