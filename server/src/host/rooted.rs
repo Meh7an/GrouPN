@@ -9,7 +9,7 @@ use std::{
 use overlay_core::FileMode;
 use shared::HostNumber;
 
-use super::{Host, HostError, UnitAction, UnitState};
+use super::{DirMode, Host, HostError, UnitAction, UnitState};
 
 /// A copy of the hub's installed files in a local folder, read-only: `/etc/wireguard/wg0.conf`
 /// is read from `<root>/etc/wireguard/wg0.conf`. The import and the installed-files check run
@@ -113,10 +113,20 @@ impl Host for RootedHost {
         })
     }
 
-    fn check_hub_config(&self) -> Result<(), HostError> {
+    fn check_hub_config(&self, _binary: &str) -> Result<(), HostError> {
         Err(HostError::ReadOnly {
             action: "run groupn-hub check",
         })
+    }
+
+    fn ensure_dir(&self, _path: &Path, _mode: DirMode) -> Result<(), HostError> {
+        Err(HostError::ReadOnly {
+            action: "create a directory",
+        })
+    }
+
+    fn wg_available(&self) -> Result<(), HostError> {
+        Err(HostError::ReadOnly { action: "run wg" })
     }
 
     fn tcp_reachable(&self, _address: SocketAddrV4, _timeout: Duration) -> bool {

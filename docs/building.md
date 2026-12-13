@@ -31,6 +31,19 @@ cargo build --release --locked --target x86_64-unknown-linux-musl \
     -p server --bin groupn-server -p wgframe --bin wgframe -p hub --bin groupn-hub
 ```
 
+The release also builds the `groupn-server` `.deb` and `.rpm` (the companion, the hub and the
+unit) for x86_64 and aarch64. On Linux of the architecture you package for, with the musl tools,
+the musl target and [nFPM](https://nfpm.goreleaser.com) 2.49 or newer:
+
+```sh
+CC_x86_64_unknown_linux_musl=musl-gcc sh packaging/linux/build-server.sh
+```
+
+It builds the two static binaries, checks them, and writes the packages to `target/packages`.
+`--no-build` packages binaries already built, `--bin-dir DIR` packages a set built elsewhere (a
+cross build, say), and `--out DIR` puts the packages elsewhere. On aarch64 the variable is
+`CC_aarch64_unknown_linux_musl`.
+
 The companion's schema lives in `server/migrations/`. CI checks that `server/src/db/schema.rs`
 is exactly what `diesel_cli` generates from them.
 

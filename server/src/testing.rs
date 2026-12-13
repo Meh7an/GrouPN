@@ -74,7 +74,8 @@ pub(crate) fn installed_host(case: &str) -> FakeHost {
 /// A hub that has switched to the hub server: gen.py's files still installed as the switch
 /// leaves them, the hub engine's rendering of `conn` on top, and the marker.
 pub(crate) fn hub_engine_host(case: &str, conn: &mut SqliteConnection) -> FakeHost {
-    let files = render::server_files(&render::deployment(conn).unwrap(), Engine::Hub).unwrap();
+    let deployment = render::deployment(conn).unwrap();
+    let files = render::server_files(&FakeHost::default(), &deployment, Engine::Hub).unwrap();
     files
         .iter()
         .fold(installed_host(case), |host, file| {

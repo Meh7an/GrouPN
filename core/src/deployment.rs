@@ -150,31 +150,35 @@ impl Deployment {
 
     /// Renders the hub server's own files, `server/hub.json` and `server/groupn-hub.service`,
     /// which take sing-box's place on the hub (v0.2). They are not in [`Deployment::files`].
+    /// The unit runs `hub_binary`, an absolute path.
     ///
     /// # Errors
     /// [`Error::Json`] if the config cannot be encoded.
-    pub fn hub_files(&self) -> Result<Vec<GeneratedFile>, Error> {
+    pub fn hub_files(&self, hub_binary: &str) -> Result<Vec<GeneratedFile>, Error> {
         hub::hub_files(
             &self.settings,
             &self.state.server,
             self.cdn_keys(),
             &self.peer_keys()?,
+            hub_binary,
         )
     }
 
     /// Renders every `server/` file of a hub that runs `groupn-hub` in sing-box's place:
     /// `wg0.conf`, `hub.json` and its unit, and with the CDN on its certificate, key, firewall
     /// script and firewall unit (gen.py's, ordered before `groupn-hub.service`). It has no
-    /// `sing-box.json`, `sing-box.service` or `wgframe.service`.
+    /// `sing-box.json`, `sing-box.service` or `wgframe.service`. The hub's unit runs
+    /// `hub_binary`, an absolute path.
     ///
     /// # Errors
     /// [`Error::Json`] if a config cannot be encoded.
-    pub fn hub_server_files(&self) -> Result<Vec<GeneratedFile>, Error> {
+    pub fn hub_server_files(&self, hub_binary: &str) -> Result<Vec<GeneratedFile>, Error> {
         hub::hub_server_files(
             &self.settings,
             &self.state.server,
             self.cdn_keys(),
             &self.peer_keys()?,
+            hub_binary,
         )
     }
 

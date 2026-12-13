@@ -93,8 +93,9 @@ sudo systemctl enable --now cdn-firewall.service
 
 ### Taking over a hub
 
-There is no setup for a new hub yet. The companion takes over a hub that already runs this
-layout, once, into an empty database:
+A new hub is set up from the server package with `groupn-server init`
+([new-hub.md](new-hub.md)). The companion also takes over a hub made by the earlier generator
+that already runs the sing-box layout, once, into an empty database:
 
 ```sh
 sudo groupn-server import --state state.json --input input.json
@@ -110,5 +111,23 @@ sudo groupn-server check
 
 It compares the installed files with the database's rendering, prints the names of any that
 differ, and exits with 1 when one does.
+
+### Switching from sing-box to groupn-hub
+
+A hub that runs sing-box and `wgframe` can run GrouPN's own server instead. The companion keeps
+the engine in `/etc/groupn/engine` (`sing-box` when the file is absent, `hub` after a switch),
+and `check` and every change follow it. Install `groupn-hub` (the package, or the tarball into
+`/usr/local/bin`), take a backup ([runbook.md](runbook.md)), stop the companion, then:
+
+```sh
+sudo groupn-server switch --to hub --plan
+sudo groupn-server switch --to hub
+```
+
+The switch checks the hub's configuration before it stops anything, starts the hub on TCP 443
+(devices redial within about a second), and stops and disables sing-box and `wgframe`, leaving
+their files. If a step fails before it finishes, it puts sing-box back and says what state the
+hub is in. `sudo groupn-server switch --to sing-box` goes back at any time; it renders
+sing-box's files from the database first.
 
 Backups, upgrades and recovery are in [runbook.md](runbook.md).

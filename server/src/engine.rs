@@ -7,7 +7,7 @@ use overlay_core::FileMode;
 
 use crate::{
     error::Error,
-    host::{HUB_BINARY, HUB_UNIT, Host, HostError, SING_BOX_UNIT, WGFRAME_UNIT},
+    host::{HUB_UNIT, Host, HostError, SING_BOX_UNIT, WGFRAME_UNIT},
 };
 
 /// Where the hub records its engine: `hub\n` or `sing-box\n`.
@@ -69,11 +69,12 @@ impl Engine {
         }
     }
 
-    /// The binaries the engine's units run, which the companion never installs.
+    /// The binaries the engine's units run from a fixed path, which the companion never
+    /// installs. The hub server's is not listed: [`crate::hub_binary::resolve`] finds it.
     pub const fn binaries(self) -> &'static [&'static str] {
         match self {
             Self::SingBox => &[WGFRAME_BINARY, SING_BOX_BINARY],
-            Self::Hub => &[HUB_BINARY],
+            Self::Hub => &[],
         }
     }
 

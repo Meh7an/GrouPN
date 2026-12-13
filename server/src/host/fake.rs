@@ -9,13 +9,15 @@ use std::{
 use overlay_core::FileMode;
 use shared::HostNumber;
 
-use super::{Host, HostError, UnitAction, UnitState};
+use super::{DirMode, Host, HostError, UnitAction, UnitState};
 
 /// One step the companion took on the fake hub, in order. Questions (a unit's state, a file's
 /// existence, a port) are not steps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
     Write(PathBuf),
+    /// A directory that did not exist was made.
+    EnsureDir(PathBuf),
     SyncConf(String),
     SetRoute(HostNumber, u16),
     RemoveRoute(HostNumber),
@@ -23,7 +25,8 @@ pub enum Call {
     ReloadHub,
     Unit(UnitAction, String),
     DaemonReload,
-    CheckHubConfig,
+    /// `groupn-hub check` ran, with this binary.
+    CheckHubConfig(String),
 }
 
 impl Call {
@@ -38,6 +41,7 @@ impl Call {
 #[derive(Debug, Default)]
 pub struct FakeHost {
     files: Mutex<BTreeMap<PathBuf, (Vec<u8>, FileMode)>>,
+    dirs: Mutex<BTreeMap<PathBuf, DirMode>>,
     calls: Mutex<Vec<Call>>,
     handshakes: Mutex<String>,
     reachable: HashSet<SocketAddrV4>,
@@ -49,6 +53,8 @@ pub struct FakeHost {
     failing_units: HashSet<(UnitAction, String)>,
     inert_units: HashSet<String>,
     hub_check_stderr: Option<String>,
+    wg_missing: bool,
+    unreadable: HashSet<PathBuf>,
 }
 
 impl FakeHost {
@@ -102,8 +108,38 @@ impl FakeHost {
         self
     }
 
+    /// A hub where `wg` does not run.
+    pub fn without_wg(mut self) -> Self {
+        self.wg_missing = true;
+        self
+    }
+
+    /// A path that cannot be read or looked for: the access is denied.
+    pub fn with_unreadable(mut self, path: &str) -> Self {
+        self.unreadable.insert(PathBuf::from(path));
+        self
+    }
+
+    /// A directory that exists from the start.
+    pub fn with_dir(self, path: &str) -> Self {
+        self.dirs
+            .lock()
+            .unwrap()
+            .insert(PathBuf::from(path), DirMode::Public);
+        self
+    }
+
+    pub fn without_dir(self, path: &str) -> Self {
+        self.dirs.lock().unwrap().remove(Path::new(path));
+        self
+    }
+
     pub fn is_active(&self, unit: &str) -> bool {
         self.active.lock().unwrap().contains(unit)
+    }
+
+    pub fn dir_mode(&self, path: &str) -> Option<DirMode> {
+        self.dirs.lock().unwrap().get(Path::new(path)).copied()
     }
 
     pub fn with_file(self, path: &str, contents: &str) -> Self {
@@ -157,10 +193,22 @@ impl FakeHost {
     fn record(&self, call: Call) {
         self.calls.lock().unwrap().push(call);
     }
+
+    fn check_access(&self, action: &'static str, path: &Path) -> Result<(), HostError> {
+        if self.unreadable.contains(path) {
+            return Err(HostError::File {
+                action,
+                path: path.display().to_string(),
+                source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            });
+        }
+        Ok(())
+    }
 }
 
 impl Host for FakeHost {
     fn read_file(&self, path: &Path) -> Result<Option<Vec<u8>>, HostError> {
+        self.check_access("read", path)?;
         Ok(self
             .files
             .lock()
@@ -215,7 +263,9 @@ impl Host for FakeHost {
     }
 
     fn file_exists(&self, path: &Path) -> Result<bool, HostError> {
-        Ok(self.files.lock().unwrap().contains_key(path))
+        self.check_access("look for", path)?;
+        Ok(self.files.lock().unwrap().contains_key(path)
+            || self.dirs.lock().unwrap().contains_key(path))
     }
 
     fn unit_action(&self, action: UnitAction, unit: &str) -> Result<(), HostError> {
@@ -267,8 +317,27 @@ impl Host for FakeHost {
         })
     }
 
-    fn check_hub_config(&self) -> Result<(), HostError> {
-        self.record(Call::CheckHubConfig);
+    fn ensure_dir(&self, path: &Path, mode: DirMode) -> Result<(), HostError> {
+        let mut dirs = self.dirs.lock().unwrap();
+        if !dirs.contains_key(path) {
+            dirs.insert(path.to_owned(), mode);
+            self.record(Call::EnsureDir(path.to_owned()));
+        }
+        Ok(())
+    }
+
+    fn wg_available(&self) -> Result<(), HostError> {
+        if self.wg_missing {
+            return Err(HostError::Spawn {
+                command: "wg --version",
+                source: std::io::Error::from(std::io::ErrorKind::NotFound),
+            });
+        }
+        Ok(())
+    }
+
+    fn check_hub_config(&self, binary: &str) -> Result<(), HostError> {
+        self.record(Call::CheckHubConfig(binary.to_owned()));
         match &self.hub_check_stderr {
             Some(stderr) => Err(HostError::Command {
                 command: "groupn-hub check",

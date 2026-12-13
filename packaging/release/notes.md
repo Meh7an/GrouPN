@@ -7,7 +7,9 @@
 | macOS 15 or later, Apple silicon | `GrouPN-{version}.pkg` |
 | Ubuntu 26.04 and Debian 13 | `groupn_{version}-1_amd64.deb` or `_arm64.deb`, plus `groupn-desktop` for the app |
 | Fedora 44 and 45 | `groupn-{version}-1.x86_64.rpm` or `.aarch64.rpm`, plus `groupn-desktop` for the app |
-| The server, Linux x86_64 | `groupn-server-{version}-x86_64-linux-musl.tar.gz`, `groupn-hub-{version}-x86_64-linux-musl.tar.gz` and `wgframe-{version}-x86_64-linux-musl.tar.gz` |
+| A new hub, Ubuntu 26.04 and Debian 13 | `groupn-server_{version}-1_amd64.deb` or `_arm64.deb`: install, then `sudo groupn-server init` |
+| A new hub, Fedora 44 and 45 | `groupn-server-{version}-1.x86_64.rpm` or `.aarch64.rpm`: install, then `sudo groupn-server init` |
+| The server binaries, Linux x86_64 and aarch64 | `groupn-server-{version}-x86_64-linux-musl.tar.gz`, `groupn-hub-{version}-x86_64-linux-musl.tar.gz` and `wgframe-{version}-x86_64-linux-musl.tar.gz`; the same three with `aarch64` in place of `x86_64` |
 
 The installers are not signed by a publisher, so Windows and macOS ask once before they run.
 Each installer's README gives that step and how to upgrade, uninstall and purge:

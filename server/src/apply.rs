@@ -75,7 +75,7 @@ pub fn apply(
 ) -> Result<Applied, Error> {
     let engine = Engine::read(host)?;
     let deployment = render::deployment(conn)?;
-    let files = render::server_files(&deployment, engine)?;
+    let files = render::server_files(host, &deployment, engine)?;
     let wg_conf = rendered(&files, WG_CONF)?;
     let engine_conf = rendered(&files, config_path(engine))?;
     let wg_conf_written = write_if_changed(host, wg_conf)?;

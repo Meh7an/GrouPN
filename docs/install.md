@@ -11,7 +11,9 @@ Releases are tagged `vX.Y.Z`.
 | macOS 15 or later, Apple silicon | `GrouPN-<version>.pkg` |
 | Ubuntu 26.04, Debian 13 | `groupn_<version>-1_<amd64 or arm64>.deb`, plus `groupn-desktop` for the app |
 | Fedora 44 and 45 | `groupn-<version>-1.<x86_64 or aarch64>.rpm`, plus `groupn-desktop` for the app |
-| The hub, Linux x86_64 | `groupn-server-<version>-x86_64-linux-musl.tar.gz`, `wgframe-<version>-x86_64-linux-musl.tar.gz` |
+| A new hub, Debian and Ubuntu | `groupn-server_<version>-1_<amd64 or arm64>.deb` ([new-hub.md](new-hub.md)) |
+| A new hub, Fedora | `groupn-server-<version>-1.<x86_64 or aarch64>.rpm` ([new-hub.md](new-hub.md)) |
+| The hub's binaries, Linux | `groupn-server-<version>-<x86_64 or aarch64>-linux-musl.tar.gz`, `groupn-hub-<version>-<x86_64 or aarch64>-linux-musl.tar.gz`, `wgframe-<version>-<x86_64 or aarch64>-linux-musl.tar.gz` |
 
 Every installer puts the agent service, the `groupn` command and the app on the device. After
 installing, import the bundle your admin made for this device ([usage.md](usage.md)).
@@ -116,6 +118,8 @@ Full details: [packaging/linux/README.md](../packaging/linux/README.md).
 
 ## The hub
 
-The hub runs Linux with WireGuard and sing-box, plus two GrouPN binaries: `groupn-server`, the
-companion, and `wgframe`. Both are static x86_64 builds. [admin.md](admin.md) covers installing
-and running the companion.
+The hub runs Linux with WireGuard and two GrouPN binaries: `groupn-server`, the companion, and
+`groupn-hub`, the server devices connect to. Both are static builds for x86_64 and arm64, and
+the server package installs them. [new-hub.md](new-hub.md) sets up a new hub; hubs made earlier
+that still run sing-box and `wgframe` switch with `groupn-server switch --to hub`
+([admin.md](admin.md)).

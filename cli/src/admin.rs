@@ -5,7 +5,7 @@
 //! keys ask for a touch), a private key file signs directly, asking for its passphrase.
 
 use std::{
-    fs::OpenOptions,
+    fs::{DirBuilder, OpenOptions},
     io::{self, BufRead, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -325,6 +325,7 @@ fn report(outcome: v1::AdminOutcome, out: Option<&Path>) -> Result<()> {
         }
         Outcome::BundleExported(bundle) => {
             let folder = out.unwrap_or(Path::new("."));
+            create_folder(folder)?;
             for file in bundle.files {
                 println!("wrote {}", write_new(folder, &file)?.display());
             }
@@ -338,6 +339,18 @@ fn report(outcome: v1::AdminOutcome, out: Option<&Path>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Makes the folder the bundle goes into, with its parents, readable by its owner only when it
+/// is new.
+fn create_folder(folder: &Path) -> Result<()> {
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(folder)
+        .with_context(|| format!("cannot create {}", folder.display()))
 }
 
 /// Writes an exported file into `folder`, readable by its owner only, and never over a file
@@ -390,5 +403,20 @@ mod tests {
         let written = write_new(folder.path(), &file("desk-01.groupn")).unwrap();
         assert_eq!(std::fs::read(&written).unwrap(), b"{}");
         assert!(write_new(folder.path(), &file("desk-01.groupn")).is_err());
+    }
+
+    #[test]
+    fn test_create_folder_makes_missing_parents_and_accepts_an_existing_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("bundles").join("node-2");
+        create_folder(&folder).unwrap();
+        assert!(folder.is_dir());
+        create_folder(&folder).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
     }
 }

@@ -1,11 +1,11 @@
 //! `groupn-server`: the companion on the hub, its one-time import of gen.py's state, the
 //! check that the installed server files are what the database renders, the admin key list,
-//! the CDN fallback's root-only unit, the hub server's own files for a local copy, and the
-//! switch between the two engines (sing-box and `groupn-hub`).
+//! the CDN fallback's root-only unit, the hub server's own files for a local copy, the
+//! switch between the two engines (sing-box and `groupn-hub`), and the first setup of a new hub.
 
 use std::{
     fs,
-    net::SocketAddr,
+    net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -17,9 +17,11 @@ use server::{
     db::{self, repo},
     engine::Engine,
     host::{Host, RootedHost},
-    import, render, settings, switch,
+    import,
+    init::{self, PeerSpec},
+    render, settings, switch,
 };
-use shared::{KeyFingerprint, Timestamp, api::SERVER_SOCKET};
+use shared::{DomainName, KeyFingerprint, Timestamp, api::SERVER_SOCKET};
 
 const DEFAULT_DB: &str = "/var/lib/groupn/server.db";
 
@@ -92,6 +94,44 @@ enum Command {
         #[arg(long)]
         plan: bool,
     },
+    /// Sets up a new hub from the release package, with the hub server as its engine, and
+    /// starts it. Run as root on a machine with the package installed and no hub yet; it
+    /// refuses to touch a hub that exists. Needs at least one --peer.
+    Init {
+        /// The hub's public IPv4 address, which every device dials.
+        #[arg(long)]
+        address: Ipv4Addr,
+        /// The real TLS 1.3 site REALITY borrows.
+        #[arg(long, default_value = "www.microsoft.com")]
+        sni: DomainName,
+        #[arg(long, default_value_t = 60000)]
+        node_mtu: u16,
+        #[arg(long, default_value_t = 9000)]
+        app_mtu: u16,
+        /// A device to add, with its overlay host number (2-254): `lab-01:node:2` or
+        /// `phone-03:app:3`. Repeat for each device.
+        #[arg(long = "peer", value_name = "NAME:node|app:HOST")]
+        peers: Vec<PeerSpec>,
+        /// A file holding an OpenSSH public key (ssh-ed25519 or sk-ssh-ed25519@openssh.com)
+        /// that may sign admin actions. Repeat for each key.
+        #[arg(long = "admin-key", value_name = "FILE")]
+        admin_keys: Vec<PathBuf>,
+        /// Where the devices' bundles go; it must not exist yet, and is made readable by root
+        /// only.
+        #[arg(long, default_value = "./groupn-bundles")]
+        bundles: PathBuf,
+        #[arg(long, default_value = DEFAULT_DB)]
+        db: PathBuf,
+        /// Sets everything up but does not enable or start the units.
+        #[arg(long)]
+        no_start: bool,
+        /// Validates the options, runs the checks that only read the hub, and prints what they
+        /// found with the steps; changes nothing. Exits 1, and prints no plan, for an invalid
+        /// option; exits 1 after the plan when a check failed. Needs root only where a read
+        /// does.
+        #[arg(long)]
+        plan: bool,
+    },
     /// Installs the CDN fallback's firewall unit, which the companion cannot write itself,
     /// once the CDN fallback is on. Then: systemctl daemon-reload and enable --now.
     InstallCdnUnit {
@@ -144,6 +184,37 @@ fn main() -> Result<ExitCode> {
         Command::AdminKey { command, db } => admin_key(command, &existing(&db)?),
         Command::RenderHub { db, root } => render_hub(&root, &existing(&db)?),
         Command::Switch { to, db, plan } => switch_engine(&hub()?, to, &db, plan),
+        Command::Init {
+            address,
+            sni,
+            node_mtu,
+            app_mtu,
+            peers,
+            admin_keys,
+            bundles,
+            db,
+            no_start,
+            plan,
+        } => {
+            let admin_keys = admin_keys
+                .iter()
+                .map(|file| {
+                    fs::read_to_string(file)
+                        .with_context(|| format!("cannot read the admin key {}", file.display()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let options = init::Options {
+                address,
+                sni,
+                node_mtu,
+                app_mtu,
+                peers,
+                admin_keys,
+                bundles,
+                start: !no_start,
+            };
+            init_hub(&options, &db, plan)
+        }
         Command::InstallCdnUnit { db, root } => {
             let db = existing(&db)?;
             match root {
@@ -202,10 +273,33 @@ fn switch_engine(host: &impl Host, to: Engine, db: &Path, plan: bool) -> Result<
     Ok(ExitCode::SUCCESS)
 }
 
+fn init_hub(options: &init::Options, db: &Path, plan: bool) -> Result<ExitCode> {
+    if plan {
+        let plan = init::plan(db, &hub()?, options)?;
+        for line in &plan.lines {
+            println!("{line}");
+        }
+        return Ok(if plan.refused {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        });
+    }
+    init::init(
+        db,
+        &hub()?,
+        options,
+        Timestamp::now(),
+        switch::Patience::ready(),
+        &|line| println!("{line}"),
+    )?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn install_cdn_unit(host: &impl Host, db: &Path) -> Result<ExitCode> {
     let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
     let engine = Engine::read(host)?;
-    let files = render::server_files(&render::deployment(&mut conn)?, engine)?;
+    let files = render::server_files(host, &render::deployment(&mut conn)?, engine)?;
     let Some(unit) = files.iter().find(|file| file.path == settings::CDN_UNIT) else {
         bail!("the CDN fallback is off, so there is no unit to install");
     };
@@ -221,7 +315,7 @@ fn install_cdn_unit(host: &impl Host, db: &Path) -> Result<ExitCode> {
 fn render_hub(root: &Path, db: &Path) -> Result<ExitCode> {
     let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
     let host = RootedHost::new(root.to_owned());
-    for (file, installed) in render::hub_files(&render::deployment(&mut conn)?)? {
+    for (file, installed) in render::hub_files(&host, &render::deployment(&mut conn)?)? {
         if let Some(parent) = root.join(installed.trim_start_matches('/')).parent() {
             fs::create_dir_all(parent)
                 .with_context(|| format!("cannot create {}", parent.display()))?;
@@ -263,7 +357,7 @@ fn import_on(host: &impl Host, input: &Path, state: &Path, db: &Path) -> Result<
 fn check_on(host: &impl Host, db: &Path) -> Result<ExitCode> {
     let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
     let engine = Engine::read(host)?;
-    let files = render::server_files(&render::deployment(&mut conn)?, engine)?;
+    let files = render::server_files(host, &render::deployment(&mut conn)?, engine)?;
     let mismatches = render::compare_installed(host, &files)?;
     println!("comparing against the {engine} engine");
     for mismatch in &mismatches {

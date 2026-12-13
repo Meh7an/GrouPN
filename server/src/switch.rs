@@ -6,51 +6,23 @@
 //! and `check` flags the drift. The old engine's binary, units and config stay installed, only
 //! stopped and disabled, so the way back is the same command.
 
-use std::{
-    fmt,
-    net::{Ipv4Addr, SocketAddrV4},
-    path::Path,
-    thread,
-    time::Duration,
-};
+use std::{fmt, path::Path};
 
 use diesel::SqliteConnection;
 use overlay_core::GeneratedFile;
 use shared::{hub::HUB_CONFIG_PATH, method::REALITY_PORT};
 
+/// How long [`switch`] waits for the new engine.
+pub use crate::wait::Patience;
 use crate::{
     apply::write_if_changed,
     engine::{ENGINE_MARKER, Engine},
     error::Error,
-    host::{HUB_BINARY, Host, HostError, UnitAction, UnitState},
+    host::{Host, HostError, UnitAction},
+    hub_binary::{self, MANUAL, PACKAGED},
     render::{self, WG_CONF},
+    wait::{READY_SECONDS, WaitError, wait_ready},
 };
-
-/// How long a started engine has to come up.
-const READY_SECONDS: u64 = 10;
-
-/// How often a starting engine is looked at.
-const POLL_MILLIS: u64 = 500;
-
-/// How long one connection attempt to the engine's port waits.
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
-
-/// How long [`switch`] waits for the new engine: `tries` looks, `interval` apart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Patience {
-    pub tries: u64,
-    pub interval: Duration,
-}
-
-impl Patience {
-    /// 10 s, looking twice a second.
-    pub const fn ready() -> Self {
-        Self {
-            tries: READY_SECONDS * 1000 / POLL_MILLIS,
-            interval: Duration::from_millis(POLL_MILLIS),
-        }
-    }
-}
 
 /// The stage of a switch a step belongs to, which decides what a failure leaves behind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +52,8 @@ impl Phase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     BinaryExists(&'static str),
+    /// The hub binary is installed at one of the two paths [`hub_binary::resolve`] knows.
+    HubBinaryExists,
     /// Writes the engine's config and the CDN files where they differ: they are inert until a
     /// unit starts. `wg0.conf` is not among them; the switch leaves WireGuard alone.
     WriteData(Engine),
@@ -96,13 +70,17 @@ impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::BinaryExists(path) => write!(f, "check that {path} exists"),
+            Self::HubBinaryExists => write!(f, "check that {PACKAGED} or {MANUAL} exists"),
             Self::WriteData(engine) => {
                 write!(
                     f,
                     "write the {engine} engine's config and CDN files that differ"
                 )
             }
-            Self::CheckHubConfig => write!(f, "run {HUB_BINARY} check --config {HUB_CONFIG_PATH}"),
+            Self::CheckHubConfig => write!(
+                f,
+                "run the hub binary found above with: check --config {HUB_CONFIG_PATH}"
+            ),
             Self::WriteUnits(engine) => write!(
                 f,
                 "write the {engine} engine's unit files that differ, the CDN firewall unit \
@@ -134,6 +112,9 @@ pub fn steps(from: Engine, to: Engine) -> Vec<Planned> {
     let mut add = |phase, step| steps.push(Planned { phase, step });
     for binary in to.binaries().iter().copied() {
         add(Phase::Preflight, Step::BinaryExists(binary));
+    }
+    if to == Engine::Hub {
+        add(Phase::Preflight, Step::HubBinaryExists);
     }
     add(Phase::Preflight, Step::WriteData(to));
     if to == Engine::Hub {
@@ -234,8 +215,22 @@ pub enum StepError {
     Host(#[from] HostError),
     #[error("{0} is not installed; install it from a release first")]
     MissingBinary(&'static str),
+    #[error(
+        "groupn-hub is installed at neither {PACKAGED} nor {MANUAL}; install the groupn-server \
+         package or a release first"
+    )]
+    MissingHubBinary,
     #[error("it did not come up: {waiting_for}")]
     NotReady { waiting_for: String },
+}
+
+impl From<WaitError> for StepError {
+    fn from(error: WaitError) -> Self {
+        match error {
+            WaitError::Host(error) => Self::Host(error),
+            WaitError::NotReady { waiting_for } => Self::NotReady { waiting_for },
+        }
+    }
 }
 
 /// The state a failed switch left the hub in.
@@ -300,14 +295,6 @@ pub enum SwitchError {
     },
 }
 
-/// Why an engine is not ready yet.
-enum Pending {
-    /// Worth polling again.
-    Waiting(String),
-    /// A unit crashed or is restarting; polling again only prolongs the outage.
-    Crashed(String),
-}
-
 /// The hub and what a switch has rendered for it, to run steps against.
 struct Switch<'a, H> {
     host: &'a H,
@@ -332,11 +319,17 @@ impl<H: Host> Switch<'_, H> {
             Step::WriteData(engine) => {
                 self.write(engine, |file| !is_unit(file) && file.path != WG_CONF)
             }
-            Step::CheckHubConfig => Ok(self.host.check_hub_config()?),
+            Step::HubBinaryExists => hub_binary::resolve(self.host)?
+                .map(drop)
+                .ok_or(StepError::MissingHubBinary),
+            Step::CheckHubConfig => {
+                let binary = hub_binary::resolve(self.host)?.ok_or(StepError::MissingHubBinary)?;
+                Ok(self.host.check_hub_config(binary)?)
+            }
             Step::WriteUnits(engine) => self.write(engine, is_unit),
             Step::DaemonReload => Ok(self.host.daemon_reload()?),
             Step::Unit(action, unit) => Ok(self.host.unit_action(action, unit)?),
-            Step::WaitReady(engine) => self.wait_ready(engine),
+            Step::WaitReady(engine) => Ok(wait_ready(self.host, engine.units(), self.patience)?),
             Step::WriteMarker(engine) => Ok(engine.write(self.host)?),
         }
     }
@@ -354,59 +347,6 @@ impl<H: Host> Switch<'_, H> {
             }
         }
         Ok(())
-    }
-
-    fn wait_ready(&self, engine: Engine) -> Result<(), StepError> {
-        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, REALITY_PORT);
-        let mut waiting_for = String::new();
-        for attempt in 0..self.patience.tries.max(1) {
-            if attempt > 0 {
-                thread::sleep(self.patience.interval);
-            }
-            match self.not_ready(engine, address)? {
-                None => return Ok(()),
-                Some(Pending::Waiting(reason)) => waiting_for = reason,
-                Some(Pending::Crashed(waiting_for)) => {
-                    return Err(StepError::NotReady { waiting_for });
-                }
-            }
-        }
-        Err(StepError::NotReady { waiting_for })
-    }
-
-    /// What the engine still lacks. A unit that was started and is `failed` or `activating`
-    /// crashed or waits to restart, so waiting longer cannot help; a unit that is `inactive` may
-    /// not have registered yet.
-    fn not_ready(
-        &self,
-        engine: Engine,
-        address: SocketAddrV4,
-    ) -> Result<Option<Pending>, HostError> {
-        let mut waiting = None;
-        for unit in engine.units() {
-            match self.host.unit_state(unit)? {
-                UnitState::Active => {}
-                state @ (UnitState::Failed | UnitState::Activating) => {
-                    return Ok(Some(Pending::Crashed(format!("{unit} is {state}"))));
-                }
-                UnitState::Inactive => {
-                    waiting.get_or_insert_with(|| format!("{unit} is not active"));
-                }
-                UnitState::Other => {
-                    waiting.get_or_insert_with(|| format!("{unit} is {}", UnitState::Other));
-                }
-            }
-        }
-        if let Some(reason) = waiting {
-            return Ok(Some(Pending::Waiting(reason)));
-        }
-        if self.host.tcp_reachable(address, CONNECT_TIMEOUT) {
-            Ok(None)
-        } else {
-            Ok(Some(Pending::Waiting(format!(
-                "{address} does not accept connections"
-            ))))
-        }
     }
 
     /// Runs every restore step, whatever one of them does, and reports what is left.
@@ -461,8 +401,8 @@ pub fn switch(
         host,
         from,
         to,
-        from_files: render::server_files(&deployment, from)?,
-        to_files: render::server_files(&deployment, to)?,
+        from_files: render::server_files(host, &deployment, from)?,
+        to_files: render::server_files(host, &deployment, to)?,
         patience,
         say,
     };
@@ -518,7 +458,11 @@ fn already_on(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::{
+        cell::RefCell,
+        net::{Ipv4Addr, SocketAddrV4},
+        time::Duration,
+    };
 
     use shared::{DeviceKind, HostNumber, Peer};
 
@@ -526,13 +470,15 @@ mod tests {
     use crate::{
         engine::{SING_BOX_BINARY, WGFRAME_BINARY},
         host::{
-            HUB_UNIT, SING_BOX_UNIT, WGFRAME_UNIT,
+            HUB_UNIT, SING_BOX_UNIT, UnitState, WGFRAME_UNIT,
             fake::{Call, FakeHost},
         },
         peers,
         testing::{CASES, NOW, TestDb, case_file, hub_engine_host, imported, test_db},
     };
 
+    /// Where the golden units run the hub binary from.
+    const HUB_BINARY: &str = MANUAL;
     const PATIENCE: Patience = Patience {
         tries: 3,
         interval: Duration::ZERO,
@@ -552,6 +498,10 @@ mod tests {
 
     fn unit(action: UnitAction, unit: &str) -> Call {
         Call::unit(action, unit)
+    }
+
+    fn check_hub(binary: &str) -> Call {
+        Call::CheckHubConfig(binary.to_owned())
     }
 
     fn has_cdn(case: &str) -> bool {
@@ -639,7 +589,7 @@ mod tests {
                 },
                 "{case}"
             );
-            let mut expected = vec![write(HUB_JSON), Call::CheckHubConfig];
+            let mut expected = vec![write(HUB_JSON), check_hub(HUB_BINARY)];
             if has_cdn(case) {
                 expected.push(write(FIREWALL));
             }
@@ -667,7 +617,8 @@ mod tests {
 
             assert_eq!(lines.len(), 13 + 1 + expected_writes(&expected), "{case}");
             assert_eq!(
-                lines[0], "[1/13] check that /usr/local/bin/groupn-hub exists",
+                lines[0],
+                "[1/13] check that /usr/bin/groupn-hub or /usr/local/bin/groupn-hub exists",
                 "{case}"
             );
             assert!(
@@ -715,12 +666,70 @@ mod tests {
         let host = host.without_file(HUB_BINARY);
         let (result, _) = run(&mut db, &host, Engine::Hub);
         let (step, source, left) = failed(result);
-        assert_eq!(step, Step::BinaryExists(HUB_BINARY));
-        assert!(matches!(source, StepError::MissingBinary(HUB_BINARY)));
+        assert_eq!(step, Step::HubBinaryExists);
+        assert!(matches!(source, StepError::MissingHubBinary));
+        let message = source.to_string();
+        assert!(
+            message.contains("/usr/bin/groupn-hub")
+                && message.contains("/usr/local/bin/groupn-hub"),
+            "{message}"
+        );
         assert_eq!(left, Left::Untouched(Engine::SingBox));
         assert_eq!(host.take_calls(), []);
         assert_eq!(host.file(ENGINE_MARKER), None);
         assert!(host.is_active(SING_BOX_UNIT));
+    }
+
+    #[test]
+    fn test_switch_to_hub_runs_and_renders_the_binary_that_is_installed() {
+        for (binary, unit_binary) in [(PACKAGED, PACKAGED), (MANUAL, MANUAL)] {
+            let (mut db, host) = sing_box_engine("base");
+            let host = host.without_file(MANUAL).with_file(binary, "");
+            run(&mut db, &host, Engine::Hub).0.unwrap();
+            assert!(host.take_calls().contains(&check_hub(binary)), "{binary}");
+            let installed = host.file(HUB_SERVICE).unwrap();
+            assert!(
+                installed.contains(&format!("ExecStart={unit_binary} run --config ")),
+                "{binary}"
+            );
+            render::check_installed(&mut db.conn, &host).unwrap();
+        }
+    }
+
+    #[test]
+    fn test_switch_to_hub_with_both_binaries_prefers_the_packaged_one() {
+        let (mut db, host) = sing_box_engine("base");
+        let host = host.with_file(PACKAGED, "");
+        run(&mut db, &host, Engine::Hub).0.unwrap();
+        assert!(host.take_calls().contains(&check_hub(PACKAGED)));
+        assert!(
+            host.file(HUB_SERVICE)
+                .unwrap()
+                .contains("ExecStart=/usr/bin/groupn-hub run")
+        );
+    }
+
+    #[test]
+    fn test_switch_to_hub_with_both_binaries_keeps_the_path_the_installed_unit_names() {
+        let (mut db, host) = hub_engine("base");
+        let host = host.with_file(PACKAGED, "");
+        assert!(
+            host.file(HUB_SERVICE)
+                .unwrap()
+                .contains("ExecStart=/usr/local/bin/groupn-hub")
+        );
+        run(&mut db, &host, Engine::SingBox).0.unwrap();
+        host.take_calls();
+        run(&mut db, &host, Engine::Hub).0.unwrap();
+        let calls = host.take_calls();
+        assert!(calls.contains(&check_hub(MANUAL)));
+        assert!(!calls.contains(&write(HUB_SERVICE)));
+        assert!(
+            host.file(HUB_SERVICE)
+                .unwrap()
+                .contains("ExecStart=/usr/local/bin/groupn-hub")
+        );
+        render::check_installed(&mut db.conn, &host).unwrap();
     }
 
     #[test]
@@ -734,7 +743,7 @@ mod tests {
         let (step, _, left) = failed(result);
         assert_eq!(step, Step::CheckHubConfig);
         assert_eq!(left, Left::Untouched(Engine::SingBox));
-        assert_eq!(host.take_calls(), [write(HUB_JSON), Call::CheckHubConfig]);
+        assert_eq!(host.take_calls(), [write(HUB_JSON), check_hub(HUB_BINARY)]);
         assert_eq!(host.file(ENGINE_MARKER), None);
         assert_eq!(host.file(HUB_SERVICE), None);
         assert!(host.is_active(SING_BOX_UNIT) && host.is_active(WGFRAME_UNIT));
@@ -779,7 +788,7 @@ mod tests {
             host.take_calls(),
             [
                 write(HUB_JSON),
-                Call::CheckHubConfig,
+                check_hub(HUB_BINARY),
                 write(HUB_SERVICE),
                 Call::DaemonReload,
                 unit(UnitAction::Stop, SING_BOX_UNIT),
@@ -1080,8 +1089,8 @@ mod tests {
         let to_hub = plan(Engine::SingBox, Engine::Hub);
         assert!(to_hub[0].starts_with("switch from sing-box to hub"));
         for line in [
-            "  1. check that /usr/local/bin/groupn-hub exists",
-            "  3. run /usr/local/bin/groupn-hub check --config /etc/groupn/hub.json",
+            "  1. check that /usr/bin/groupn-hub or /usr/local/bin/groupn-hub exists",
+            "  3. run the hub binary found above with: check --config /etc/groupn/hub.json",
             "  6. systemctl stop sing-box.service",
             "  10. write /etc/groupn/engine as hub",
             "  13. systemctl disable sing-box.service",

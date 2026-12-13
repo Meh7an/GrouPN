@@ -111,7 +111,8 @@ pub fn import(
         }
         let deployment = render::deployment(conn)?;
         let engine = Engine::read(host)?;
-        let drift = render::compare_installed(host, &render::server_files(&deployment, engine)?)?;
+        let files = render::server_files(host, &deployment, engine)?;
+        let drift = render::compare_installed(host, &files)?;
         if !drift.is_empty() {
             return Err(ImportError::Drift(drift));
         }

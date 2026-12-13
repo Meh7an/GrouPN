@@ -12,12 +12,19 @@ use crate::{
     engine::Engine,
     error::Error,
     host::Host,
+    hub_binary,
 };
+
+/// Where the hub server's unit is installed.
+pub const HUB_UNIT_PATH: &str = "/etc/systemd/system/groupn-hub.service";
+
+/// Where the server's WireGuard config is installed.
+pub const WG_CONF_PATH: &str = "/etc/wireguard/wg0.conf";
 
 /// Where gen.py's README installs each file of `out/server/` on the hub, and where the hub
 /// server's two files go.
 const INSTALLED: [(&str, &str); 10] = [
-    ("server/wg0.conf", "/etc/wireguard/wg0.conf"),
+    (WG_CONF, WG_CONF_PATH),
     ("server/sing-box.json", "/etc/groupn/sing-box.json"),
     (
         "server/wgframe.service",
@@ -35,7 +42,7 @@ const INSTALLED: [(&str, &str); 10] = [
         "/etc/systemd/system/cdn-firewall.service",
     ),
     (HUB_CONF, HUB_CONFIG_PATH),
-    (HUB_UNIT, "/etc/systemd/system/groupn-hub.service"),
+    (HUB_UNIT, HUB_UNIT_PATH),
 ];
 
 /// The `out/` path of the server's WireGuard config.
@@ -74,28 +81,36 @@ pub fn deployment(conn: &mut SqliteConnection) -> Result<Deployment, Error> {
 }
 
 /// Renders the files the hub runs under `engine`. With sing-box that is gen.py's `out/server/`,
-/// byte for byte; with the hub server it is [`Deployment::hub_server_files`].
+/// byte for byte; with the hub server it is [`Deployment::hub_server_files`], whose unit runs
+/// the binary [`hub_binary::for_rendering`] finds on `host`.
 ///
 /// # Errors
-/// [`Error::Render`].
-pub fn server_files(deployment: &Deployment, engine: Engine) -> Result<Vec<GeneratedFile>, Error> {
+/// [`Error::Render`], or [`Error::Host`] when the hub binary's place cannot be looked up.
+pub fn server_files(
+    host: &impl Host,
+    deployment: &Deployment,
+    engine: Engine,
+) -> Result<Vec<GeneratedFile>, Error> {
     match engine {
         Engine::SingBox => Ok(deployment
             .files()?
             .into_iter()
             .filter(|file| file.path.starts_with("server/"))
             .collect()),
-        Engine::Hub => Ok(deployment.hub_server_files()?),
+        Engine::Hub => Ok(deployment.hub_server_files(hub_binary::for_rendering(host)?)?),
     }
 }
 
 /// Renders only the hub server's config and unit, each with the path it is installed at.
 ///
 /// # Errors
-/// [`Error::Render`].
-pub fn hub_files(deployment: &Deployment) -> Result<Vec<(GeneratedFile, &'static str)>, Error> {
+/// As [`server_files`].
+pub fn hub_files(
+    host: &impl Host,
+    deployment: &Deployment,
+) -> Result<Vec<(GeneratedFile, &'static str)>, Error> {
     deployment
-        .hub_files()?
+        .hub_files(hub_binary::for_rendering(host)?)?
         .into_iter()
         .map(|file| {
             installed_path(&file.path)
@@ -172,7 +187,7 @@ pub fn compare_installed(
 /// names no engine; otherwise as [`deployment`], [`server_files`] and [`compare_installed`].
 pub fn check_installed(conn: &mut SqliteConnection, host: &impl Host) -> Result<(), Error> {
     let engine = Engine::read(host)?;
-    let mismatches = compare_installed(host, &server_files(&deployment(conn)?, engine)?)?;
+    let mismatches = compare_installed(host, &server_files(host, &deployment(conn)?, engine)?)?;
     if mismatches.is_empty() {
         Ok(())
     } else {
@@ -204,7 +219,8 @@ mod tests {
     fn test_render_from_database_equals_installed_for_every_case() {
         for case in CASES {
             let (mut db, host) = imported(case);
-            let files = server_files(&deployment(&mut db.conn).unwrap(), Engine::SingBox).unwrap();
+            let deployment = deployment(&mut db.conn).unwrap();
+            let files = server_files(&host, &deployment, Engine::SingBox).unwrap();
             assert_eq!(
                 paths(&files),
                 sorted(server_paths(case)),
@@ -220,10 +236,10 @@ mod tests {
     #[test]
     fn test_hub_engine_renders_its_own_set_for_every_case() {
         for case in CASES {
-            let (mut db, _) = imported(case);
+            let (mut db, host) = imported(case);
             let deployment = deployment(&mut db.conn).unwrap();
-            let sing_box = server_files(&deployment, Engine::SingBox).unwrap();
-            let files = server_files(&deployment, Engine::Hub).unwrap();
+            let sing_box = server_files(&host, &deployment, Engine::SingBox).unwrap();
+            let files = server_files(&host, &deployment, Engine::Hub).unwrap();
             let has_cdn = sing_box.iter().any(|file| file.path == FIREWALL_UNIT);
             let mut expected = vec![
                 "server/wg0.conf",
@@ -259,10 +275,10 @@ mod tests {
     fn test_firewall_unit_is_ordered_before_the_hub_only_on_the_hub_engine() {
         let mut installs_a_unit = 0;
         for case in CASES {
-            let (mut db, _) = imported(case);
+            let (mut db, host) = imported(case);
             let deployment = deployment(&mut db.conn).unwrap();
             let unit = |engine| {
-                server_files(&deployment, engine)
+                server_files(&host, &deployment, engine)
                     .unwrap()
                     .into_iter()
                     .find(|file| file.path == FIREWALL_UNIT)
@@ -369,7 +385,7 @@ mod tests {
         for case in CASES {
             let (mut db, host) = imported(case);
             let deployment = deployment(&mut db.conn).unwrap();
-            let files = hub_files(&deployment).unwrap();
+            let files = hub_files(&host, &deployment).unwrap();
             let installed: Vec<&str> = files.iter().map(|(_, path)| *path).collect();
             assert_eq!(
                 installed,
@@ -385,6 +401,53 @@ mod tests {
     }
 
     #[test]
+    fn test_hub_unit_runs_the_binary_found_on_the_host() {
+        let (mut db, host) = imported("base");
+        let deployment = deployment(&mut db.conn).unwrap();
+        let exec_start = |host: &FakeHost| {
+            let files = server_files(host, &deployment, Engine::Hub).unwrap();
+            let unit = files.iter().find(|file| file.path == HUB_UNIT).unwrap();
+            unit.contents
+                .lines()
+                .find(|line| line.starts_with("ExecStart="))
+                .map(str::to_owned)
+                .unwrap()
+        };
+        let config = "run --config /etc/groupn/hub.json";
+        assert_eq!(
+            exec_start(&host),
+            format!("ExecStart=/usr/local/bin/groupn-hub {config}")
+        );
+        let packaged = FakeHost::default().with_file(hub_binary::PACKAGED, "");
+        assert_eq!(
+            exec_start(&packaged),
+            format!("ExecStart=/usr/bin/groupn-hub {config}")
+        );
+    }
+
+    #[test]
+    fn test_check_installed_follows_the_binary_the_installed_unit_names() {
+        let case = "base";
+        let (mut db, _) = imported(case);
+        let both = hub_engine_host(case, &mut db.conn)
+            .with_file(hub_binary::PACKAGED, "")
+            .with_file(hub_binary::MANUAL, "");
+        assert!(check_installed(&mut db.conn, &both).is_ok());
+
+        let unit = both.file(HUB_UNIT_PATH).unwrap();
+        let packaged_unit = unit.replace(hub_binary::MANUAL, hub_binary::PACKAGED);
+        let packaged = both.with_file(HUB_UNIT_PATH, &packaged_unit);
+        assert!(check_installed(&mut db.conn, &packaged).is_ok());
+
+        let changed = packaged.with_file(HUB_UNIT_PATH, &unit.replace("run", "serve"));
+        let Err(Error::Drift(mismatches)) = check_installed(&mut db.conn, &changed) else {
+            panic!("expected drift");
+        };
+        assert_eq!(mismatches.len(), 1);
+        assert_eq!(mismatches[0].path, HUB_UNIT_PATH);
+    }
+
+    #[test]
     fn test_render_before_import_is_not_imported() {
         let mut db = crate::testing::test_db();
         assert!(matches!(deployment(&mut db.conn), Err(Error::NotImported)));
@@ -393,8 +456,9 @@ mod tests {
     #[test]
     fn test_compare_installed_names_missing_and_changed_files() {
         let (mut db, _) = imported("base");
-        let files = server_files(&deployment(&mut db.conn).unwrap(), Engine::SingBox).unwrap();
         let host = FakeHost::default().with_file("/etc/wireguard/wg0.conf", "[Interface]\n");
+        let deployment = deployment(&mut db.conn).unwrap();
+        let files = server_files(&host, &deployment, Engine::SingBox).unwrap();
         let mismatches = compare_installed(&host, &files).unwrap();
         assert_eq!(mismatches.len(), files.len());
         for mismatch in mismatches {

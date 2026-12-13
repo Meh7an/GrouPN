@@ -13,6 +13,9 @@ use shared::{Peer, ServerSettings, ServerState, hub::HubConfig};
 
 const CASES: [&str; 3] = ["base", "cdn-edge-subnets", "cdn-no-edge-no-apps"];
 
+/// Where the hub binary was installed by hand, which the golden units name.
+const HUB_BINARY: &str = "/usr/local/bin/groupn-hub";
+
 /// gen.py's edit block for one case, in the shared types.
 #[derive(Deserialize)]
 struct Input {
@@ -87,7 +90,7 @@ fn test_hub_config_carries_sing_box_inbound_for_every_case() {
                 .unwrap();
         let inbound = &sing_box["inbounds"][0];
         let reality = &inbound["tls"]["reality"];
-        let files = deployment(&dir).hub_files().unwrap();
+        let files = deployment(&dir).hub_files(HUB_BINARY).unwrap();
         let paths: Vec<_> = files.iter().map(|file| file.path.as_str()).collect();
         assert_eq!(
             paths,
@@ -166,7 +169,7 @@ fn test_hub_config_carries_sing_box_cdn_inbound_for_every_case() {
                 .unwrap();
         let inbounds = sing_box["inbounds"].as_array().unwrap();
         let cdn_in = inbounds.iter().find(|inbound| inbound["tag"] == "cdn-in");
-        let files = deployment(&dir).hub_files().unwrap();
+        let files = deployment(&dir).hub_files(HUB_BINARY).unwrap();
         let hub = HubConfig::from_json(&files[0].contents).unwrap();
         let (Some(cdn), Some(inbound)) = (&hub.cdn, cdn_in) else {
             assert!(hub.cdn.is_none() && cdn_in.is_none(), "{case}");
@@ -223,7 +226,7 @@ fn test_hub_server_files_keep_gen_py_files_and_order_the_firewall_before_the_hub
     for case in CASES {
         let dir = case_dir(case);
         let gen_py = expected(&dir);
-        let files = deployment(&dir).hub_server_files().unwrap();
+        let files = deployment(&dir).hub_server_files(HUB_BINARY).unwrap();
         let mut paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
         paths.sort_unstable();
         let mut want = vec![

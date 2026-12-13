@@ -1,6 +1,7 @@
 # Linux packages
 
-Two packages, each as a `.deb` (Ubuntu 26.04, Debian 13) and an `.rpm` (Fedora 44 and 45):
+Two packages for devices, each as a `.deb` (Ubuntu 26.04, Debian 13) and an `.rpm` (Fedora 44
+and 45); the one for hubs, `groupn-server`, is [below](#server-packages):
 
 | Package          | Holds                                                                     |
 | ---------------- | ------------------------------------------------------------------------- |
@@ -122,3 +123,36 @@ sudo groupdel groupn
 ```
 
 `/run/groupn`, the agent's runtime folder, goes at the next boot.
+
+## Server packages
+
+`groupn-server` is a third package, for a hub: `/usr/bin/groupn-server` (the companion),
+`/usr/bin/groupn-hub`, and the `groupn-server.service` unit. It is a static build with no libc
+dependency; it needs `wireguard-tools`, `iproute2` and `iptables` (Fedora: `iproute` and
+`iptables-nft`), which the package manager pulls in. `sh packaging/linux/build-server.sh` builds
+it (see [docs/building.md](../../docs/building.md)).
+
+```sh
+sudo apt install ./groupn-server_<version>-1_amd64.deb    # Ubuntu, Debian
+sudo dnf install ./groupn-server-<version>-1.x86_64.rpm   # Fedora
+sudo groupn-server init ...                               # sets the hub up and starts it
+```
+
+The install enables and starts nothing: `groupn-server init` does, on a new hub. Installing a
+newer version over an old one restarts `groupn-server` and `groupn-hub` if they run. The hub's
+streams redial in about a second and the WireGuard sessions survive.
+
+`apt remove groupn-server` (or `dnf remove`) stops `groupn-server` and `groupn-hub` and removes
+the binaries and the unit. It keeps `/etc/groupn`, `/etc/wireguard` and `/var/lib/groupn`, which
+hold the hub's keys and database, and it leaves `wg-quick@wg0` and any enabled unit links as they
+are. `apt purge` does not delete them either. To retire a hub for good, by hand and only once
+nothing needs its keys, disable the units before removing the package:
+
+```sh
+sudo systemctl disable --now groupn-server groupn-hub wg-quick@wg0
+sudo rm -r /etc/groupn /var/lib/groupn /etc/wireguard/wg0.conf /etc/systemd/system/groupn-hub.service
+sudo systemctl daemon-reload
+```
+
+`groupn-hub.service` is written by `groupn-server init`, not by the package, so removing the
+package leaves it.

@@ -11,7 +11,9 @@
 //!   [`actions`]: what a signed action checks and changes; [`settings`]: REALITY's SNI and
 //!   the CDN fallback.
 //! - [`engine`] and [`switch`]: which server runs the hub, sing-box or `groupn-hub`, as the
-//!   marker file says, and the command that moves the hub from one to the other.
+//!   marker file says, and the command that moves the hub from one to the other;
+//!   [`hub_binary`] finds the hub server's binary and [`wait`] waits for it to come up.
+//! - [`init`]: the first setup of a new hub from a release package.
 //! - [`api`]: the HTTP API on `10.66.0.1`, which runs the rest on blocking threads.
 //!
 //! The logic is synchronous and reaches the hub through [`host::Host`].
@@ -25,8 +27,10 @@ pub mod db;
 pub mod engine;
 mod error;
 pub mod host;
+pub mod hub_binary;
 pub mod identity;
 pub mod import;
+pub mod init;
 pub mod peers;
 pub mod pool;
 pub mod presence;
@@ -36,5 +40,6 @@ pub mod settings;
 pub mod switch;
 #[cfg(test)]
 mod testing;
+pub mod wait;
 
 pub use error::Error;

@@ -63,29 +63,30 @@ pub(crate) fn hub_config(
     }
 }
 
-/// The unit, in the shape of gen.py's others, with a reload that rereads `hub.json` without
-/// dropping live connections.
-pub(crate) fn hub_unit() -> String {
+/// The unit, in the shape of gen.py's others, running the binary at `binary` (an absolute path),
+/// with a reload that rereads `hub.json` without dropping live connections.
+pub(crate) fn hub_unit(binary: &str) -> String {
     format!(
         "[Unit]\nDescription=GrouPN hub (REALITY server)\nAfter=network-online.target\n\
          Wants=network-online.target\n\n[Service]\n\
-         ExecStart=/usr/local/bin/groupn-hub run --config {HUB_CONFIG_PATH}\n\
+         ExecStart={binary} run --config {HUB_CONFIG_PATH}\n\
          ExecReload=/bin/kill -HUP $MAINPID\nRestart=always\nRestartSec=2\nLimitNOFILE=65535\n\n\
          [Install]\nWantedBy=multi-user.target\n"
     )
 }
 
-/// Renders `server/hub.json` (0600) and `server/groupn-hub.service`.
+/// Renders `server/hub.json` (0600) and `server/groupn-hub.service`, which runs `binary`.
 pub(crate) fn hub_files(
     settings: &ServerSettings,
     keys: &ServerKeys,
     cdn: Option<(&CdnSettings, &CdnKeys)>,
     peers: &[(&Peer, &ClientKeys)],
+    binary: &str,
 ) -> Result<Vec<GeneratedFile>, Error> {
     let config = hub_config(settings, keys, cdn, peers).to_json()?;
     Ok(vec![
         GeneratedFile::new(HUB_CONF, config, FileMode::Secret),
-        GeneratedFile::new(HUB_UNIT, hub_unit(), FileMode::Public),
+        GeneratedFile::new(HUB_UNIT, hub_unit(binary), FileMode::Public),
     ])
 }
 
@@ -102,12 +103,13 @@ const KEPT_FROM_GEN_PY: [&str; 5] = [
 /// Renders the whole `server/` set of a hub that runs `groupn-hub` in sing-box's place: gen.py's
 /// files it keeps, with the firewall unit ordered before `groupn-hub.service`, then `hub.json`
 /// and its unit. It has no `sing-box.json`, `sing-box.service` or `wgframe.service`, since the
-/// hub server carries the WireGuard frames itself.
+/// hub server carries the WireGuard frames itself. The unit runs `binary`.
 pub(crate) fn hub_server_files(
     settings: &ServerSettings,
     keys: &ServerKeys,
     cdn: Option<(&CdnSettings, &CdnKeys)>,
     peers: &[(&Peer, &ClientKeys)],
+    binary: &str,
 ) -> Result<Vec<GeneratedFile>, Error> {
     let mut files: Vec<GeneratedFile> = server::server_files(settings, keys, cdn, peers)?
         .into_iter()
@@ -120,7 +122,7 @@ pub(crate) fn hub_server_files(
             }
         })
         .collect();
-    files.extend(hub_files(settings, keys, cdn, peers)?);
+    files.extend(hub_files(settings, keys, cdn, peers, binary)?);
     Ok(files)
 }
 
@@ -141,7 +143,7 @@ mod tests {
 
     #[test]
     fn test_hub_unit_runs_the_config_and_reloads_on_hangup() {
-        let unit = hub_unit();
+        let unit = hub_unit("/usr/local/bin/groupn-hub");
         assert!(
             unit.contains(
                 "ExecStart=/usr/local/bin/groupn-hub run --config /etc/groupn/hub.json\n"
@@ -149,5 +151,17 @@ mod tests {
         );
         assert!(unit.contains("ExecReload=/bin/kill -HUP $MAINPID\n"));
         assert!(unit.ends_with("WantedBy=multi-user.target\n"));
+    }
+
+    #[test]
+    fn test_hub_unit_runs_the_binary_it_is_given_and_changes_nothing_else() {
+        let local = hub_unit("/usr/local/bin/groupn-hub");
+        let packaged = hub_unit("/usr/bin/groupn-hub");
+        assert!(packaged.contains("ExecStart=/usr/bin/groupn-hub run --config "));
+        assert!(!packaged.contains("/usr/local"));
+        assert_eq!(
+            packaged.replace("/usr/bin/groupn-hub", "/usr/local/bin/groupn-hub"),
+            local
+        );
     }
 }

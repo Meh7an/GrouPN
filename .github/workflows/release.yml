@@ -1,6 +1,6 @@
 name: Release
 
-# A tag vX.Y.Z builds every installer and the server binaries and attaches them, with
+# A tag vX.Y.Z builds every installer and the server packages and binaries and attaches them, with
 # SHA256SUMS, its minisign signature and provenance attestations, to a draft release that Mehran
 # publishes by hand.
 # vX.Y.Z-test.N gives a draft prerelease for a dry run. A manual run builds the same files as
@@ -215,14 +215,29 @@ jobs:
           if-no-files-found: error
 
   server:
-    name: Server binaries (x86_64 musl)
+    name: Server (${{ matrix.arch }} musl)
     needs: version
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-unknown-linux-musl
+            nfpm: Linux_x86_64
+            nfpm-sha256: 2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7
+            runner: ubuntu-26.04
+          - arch: aarch64
+            target: aarch64-unknown-linux-musl
+            nfpm: Linux_arm64
+            nfpm-sha256: d4eee71839e92c68cbd3b101640bad32d2856fc551acae0635be9118e48c9d9c
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      TARGET: x86_64-unknown-linux-musl
+      TARGET: ${{ matrix.target }}
       # The bundled SQLite is C; rust-lld links the result.
       CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -254,13 +269,26 @@ jobs:
               mkdir -p "$pack"
               cp "$path" LICENSE-MIT LICENSE-APACHE "$pack/"
               sh packaging/notices/notices.sh common "$pack/THIRD-PARTY-NOTICES.txt"
-              tar -czf "dist/$binary-$VERSION-x86_64-linux-musl.tar.gz" -C "$pack" \
+              tar -czf "dist/$binary-$VERSION-${{ matrix.arch }}-linux-musl.tar.gz" -C "$pack" \
                   "$binary" LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt
           done
 
+      - name: Install nFPM
+        run: |
+          archive="nfpm_${NFPM_VERSION}_${{ matrix.nfpm }}.tar.gz"
+          url="https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/$archive"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "$url"
+          echo "${{ matrix.nfpm-sha256 }}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/nfpm"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/nfpm" nfpm
+          echo "NFPM=$RUNNER_TEMP/nfpm/nfpm" >> "$GITHUB_ENV"
+
+      - name: Build the packages
+        run: sh packaging/linux/build-server.sh --no-build --out dist
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: server-x86_64
+          name: server-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
 

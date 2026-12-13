@@ -36,8 +36,30 @@ pub const WGFRAME_UNIT: &str = "wgframe.service";
 /// The systemd unit that runs the hub server, in sing-box's place.
 pub const HUB_UNIT: &str = "groupn-hub.service";
 
-/// The hub server's binary, installed by hand from a release.
-pub const HUB_BINARY: &str = "/usr/local/bin/groupn-hub";
+/// The systemd unit that runs the companion itself.
+pub const COMPANION_UNIT: &str = "groupn-server.service";
+
+/// The systemd unit that brings the hub's WireGuard interface up.
+pub const WG_QUICK_UNIT: &str = "wg-quick@wg0.service";
+
+/// Who may use a directory the companion creates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirMode {
+    /// 0700: keys and bundles live in it.
+    Private,
+    /// 0755: configuration that is not secret by itself.
+    Public,
+}
+
+impl DirMode {
+    /// Returns the Unix permission bits.
+    pub const fn unix_mode(self) -> u32 {
+        match self {
+            Self::Private => 0o700,
+            Self::Public => 0o755,
+        }
+    }
+}
 
 /// What `systemctl` does to one unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -212,12 +234,26 @@ pub trait Host: Sync {
         Ok(self.unit_state(unit)? == UnitState::Active)
     }
 
-    /// Runs `groupn-hub check --config /etc/groupn/hub.json`.
+    /// Runs `<binary> check --config /etc/groupn/hub.json`, with the hub binary found by
+    /// [`crate::hub_binary::resolve`].
     ///
     /// # Errors
     /// [`HostError::Spawn`] when the binary cannot run; [`HostError::Command`], with its
     /// stderr, when it rejects the config.
-    fn check_hub_config(&self) -> Result<(), HostError>;
+    fn check_hub_config(&self, binary: &str) -> Result<(), HostError>;
+
+    /// Makes the directory, and any missing parents, with `mode`. A directory that exists is
+    /// left as it is.
+    ///
+    /// # Errors
+    /// [`HostError::File`].
+    fn ensure_dir(&self, path: &Path, mode: DirMode) -> Result<(), HostError>;
+
+    /// Checks that `wg` runs (`wg --version`).
+    ///
+    /// # Errors
+    /// [`HostError::Spawn`] or [`HostError::Command`].
+    fn wg_available(&self) -> Result<(), HostError>;
 
     /// Whether a TCP connection to `address` opens within `timeout`.
     fn tcp_reachable(&self, address: SocketAddrV4, timeout: Duration) -> bool;
@@ -301,8 +337,16 @@ impl<H: Host> Host for HeldReload<'_, H> {
         self.host.unit_state(unit)
     }
 
-    fn check_hub_config(&self) -> Result<(), HostError> {
-        self.host.check_hub_config()
+    fn check_hub_config(&self, binary: &str) -> Result<(), HostError> {
+        self.host.check_hub_config(binary)
+    }
+
+    fn ensure_dir(&self, path: &Path, mode: DirMode) -> Result<(), HostError> {
+        self.host.ensure_dir(path, mode)
+    }
+
+    fn wg_available(&self) -> Result<(), HostError> {
+        self.host.wg_available()
     }
 
     fn tcp_reachable(&self, address: SocketAddrV4, timeout: Duration) -> bool {
@@ -349,7 +393,7 @@ mod tests {
     #[test]
     fn test_failed_hub_check_error_carries_the_hosts_stderr() {
         let fake = FakeHost::default().failing_hub_check("parsing hub.json: unknown field");
-        let error = fake.check_hub_config().unwrap_err();
+        let error = fake.check_hub_config("/usr/bin/groupn-hub").unwrap_err();
         assert!(matches!(error, HostError::Command { .. }));
         assert!(
             error
@@ -380,10 +424,10 @@ pub use system::SystemHost;
 #[cfg(unix)]
 mod system {
     use std::{
-        fs::{self, OpenOptions, Permissions},
+        fs::{self, DirBuilder, OpenOptions, Permissions},
         io::{ErrorKind, Write},
         net::{SocketAddrV4, TcpStream},
-        os::unix::fs::{OpenOptionsExt, PermissionsExt},
+        os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
         path::{Path, PathBuf},
         process::{Command, Stdio},
         time::Duration,
@@ -393,7 +437,7 @@ mod system {
     use shared::{HostNumber, hub::HUB_CONFIG_PATH};
 
     use super::{
-        HUB_BINARY, HUB_UNIT, Host, HostError, SING_BOX_UNIT, UnitAction, UnitState, WG_INTERFACE,
+        DirMode, HUB_UNIT, Host, HostError, SING_BOX_UNIT, UnitAction, UnitState, WG_INTERFACE,
     };
 
     /// The hub itself: files through std, commands through `wg`, `ip` and `systemctl`.
@@ -536,14 +580,35 @@ mod system {
             Ok(UnitState::parse(&String::from_utf8_lossy(&output.stdout)))
         }
 
-        fn check_hub_config(&self) -> Result<(), HostError> {
+        fn check_hub_config(&self, binary: &str) -> Result<(), HostError> {
             run(
                 "groupn-hub check",
-                HUB_BINARY,
+                binary,
                 &["check", "--config", HUB_CONFIG_PATH],
                 None,
             )
             .map(drop)
+        }
+
+        fn ensure_dir(&self, path: &Path, mode: DirMode) -> Result<(), HostError> {
+            let exists = path
+                .try_exists()
+                .map_err(|source| file_error("look for", path, source))?;
+            if exists {
+                return Ok(());
+            }
+            let create = || -> std::io::Result<()> {
+                DirBuilder::new()
+                    .recursive(true)
+                    .mode(mode.unix_mode())
+                    .create(path)?;
+                fs::set_permissions(path, Permissions::from_mode(mode.unix_mode()))
+            };
+            create().map_err(|source| file_error("create", path, source))
+        }
+
+        fn wg_available(&self) -> Result<(), HostError> {
+            run("wg --version", "wg", &["--version"], None).map(drop)
         }
 
         fn tcp_reachable(&self, address: SocketAddrV4, timeout: Duration) -> bool {
