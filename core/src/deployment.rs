@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use shared::{
-    CdnEndpoint, ClientKeys, ClientProfile, DeviceKind, HostNumber, Ipv4Network, Peer, RuleLists,
-    ServerEndpoint, ServerSettings, ServerState, method,
+    CdnEndpoint, CdnKeys, CdnSettings, ClientKeys, ClientProfile, DeviceKind, HostNumber,
+    Ipv4Network, Peer, RuleLists, ServerEndpoint, ServerSettings, ServerState, method,
 };
 
 use crate::{
@@ -132,12 +132,8 @@ impl Deployment {
             .iter()
             .map(|peer| Ok((peer, self.client_keys(peer)?)))
             .collect::<Result<Vec<_>, Error>>()?;
-        let cdn = self
-            .settings
-            .cdn
-            .as_ref()
-            .zip(self.state.server.cdn.as_ref());
-        let mut files = server::server_files(&self.settings, &self.state.server, cdn, &peers)?;
+        let mut files =
+            server::server_files(&self.settings, &self.state.server, self.cdn_keys(), &peers)?;
         let no_rules = RuleLists::new();
         for peer in &self.peers {
             files.extend(client::client_files(
@@ -164,7 +160,15 @@ impl Deployment {
             .iter()
             .map(|peer| Ok((peer, self.client_keys(peer)?)))
             .collect::<Result<Vec<_>, Error>>()?;
-        hub::hub_files(&self.settings, &self.state.server, &peers)
+        hub::hub_files(&self.settings, &self.state.server, self.cdn_keys(), &peers)
+    }
+
+    /// The CDN's settings and keys, when it is on.
+    fn cdn_keys(&self) -> Option<(&CdnSettings, &CdnKeys)> {
+        self.settings
+            .cdn
+            .as_ref()
+            .zip(self.state.server.cdn.as_ref())
     }
 }
 

@@ -5,14 +5,15 @@
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use shared::{
-    ClientKeys, Host, Peer, ServerKeys, ServerSettings,
-    hub::{HUB_CONFIG_PATH, HubConfig, HubTarget, HubUser},
+    CdnKeys, CdnSettings, ClientKeys, Host, Peer, ServerKeys, ServerSettings,
+    hub::{HUB_CONFIG_PATH, HubCdn, HubConfig, HubTarget, HubUser},
     method::{REALITY_PORT, WG_PORT},
 };
 
 use crate::{
     error::Error,
     file::{FileMode, GeneratedFile},
+    server::{CDN_CERT_PATH, CDN_KEY_PATH},
 };
 
 /// The `out/` path of the hub server's config.
@@ -22,10 +23,13 @@ pub const HUB_CONF: &str = "server/hub.json";
 pub const HUB_UNIT: &str = "server/groupn-hub.service";
 
 /// The hub server's config: REALITY on `[::]:443` as sing-box listens, the target and server name
-/// from `REALITY_SNI`, the server's key and short id, and one user per active peer.
+/// from `REALITY_SNI`, the server's key and short id, and one user per active peer. With the CDN
+/// on, the origin listens as sing-box's `cdn-in` does: `0.0.0.0` on the origin port, with the
+/// secret path and the installed certificate and key, for the same users.
 pub(crate) fn hub_config(
     settings: &ServerSettings,
     keys: &ServerKeys,
+    cdn: Option<(&CdnSettings, &CdnKeys)>,
     peers: &[(&Peer, &ClientKeys)],
 ) -> HubConfig {
     HubConfig {
@@ -46,6 +50,12 @@ pub(crate) fn hub_config(
                 uuid: client.vless_uuid.clone(),
             })
             .collect(),
+        cdn: cdn.map(|(cdn, cdn_keys)| HubCdn {
+            listen: SocketAddr::from((Ipv4Addr::UNSPECIFIED, cdn.origin_port.get())),
+            path: cdn_keys.path.clone(),
+            certificate: CDN_CERT_PATH.into(),
+            key: CDN_KEY_PATH.into(),
+        }),
     }
 }
 
@@ -65,9 +75,10 @@ pub(crate) fn hub_unit() -> String {
 pub(crate) fn hub_files(
     settings: &ServerSettings,
     keys: &ServerKeys,
+    cdn: Option<(&CdnSettings, &CdnKeys)>,
     peers: &[(&Peer, &ClientKeys)],
 ) -> Result<Vec<GeneratedFile>, Error> {
-    let config = hub_config(settings, keys, peers).to_json()?;
+    let config = hub_config(settings, keys, cdn, peers).to_json()?;
     Ok(vec![
         GeneratedFile::new(HUB_CONF, config, FileMode::Secret),
         GeneratedFile::new(HUB_UNIT, hub_unit(), FileMode::Public),

@@ -2,6 +2,9 @@
 //! either finish the REALITY handshake with the target's own ServerHello, our key share and the
 //! target's record sizes, or relay the client to the target unchanged. Authenticated clients then
 //! speak VLESS + Vision, to wgframe in this process or out to their destination.
+//!
+//! The CDN origin is a second listener: TLS with the origin certificate, a WebSocket on the secret
+//! path, then the same VLESS request without Vision, served by the same code.
 
 use std::{
     collections::HashMap,
@@ -20,20 +23,24 @@ use rustls::{
 };
 use shared::{PeerName, hub::HubConfig};
 use tokio::{
-    io::{AsyncWriteExt, copy_bidirectional, copy_bidirectional_with_sizes},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt, copy_bidirectional, copy_bidirectional_with_sizes},
     net::{TcpListener, TcpStream},
     sync::watch,
     time::{sleep, timeout},
 };
 use tracing::{debug, info, warn};
-use transport::server::{Command, ServerTls, VISION};
+use transport::server::{
+    Command, Request, ServerTls, VISION, VlessStream, WebSocket, accept_websocket, read_request,
+};
 
 use crate::{
     auth::{Keys, Rejection, SHORT_ID_LEN},
+    cdn::Origin,
     cert::Identity,
     outbound::{self, FRAME_DESTINATION, Refused, Route},
     record::{Hello, read_flight, read_handshake_message, read_hello_forwarding},
     target::{DIAL_TIMEOUT, Target},
+    udp,
 };
 
 /// The target sends its whole first flight at once; a layout it has not finished by then is
@@ -69,10 +76,16 @@ pub enum Error {
     Timeout,
     #[error("an unknown user")]
     UnknownUser,
-    #[error("a flow other than Vision")]
+    #[error("a flow this listener does not take")]
     Flow,
-    #[error("XUDP, which this server does not carry yet")]
-    Mux,
+    #[error("reading the CDN {what} file")]
+    CdnFile {
+        what: &'static str,
+        #[source]
+        source: io::Error,
+    },
+    #[error("the CDN {0} file holds no usable PEM")]
+    CdnPem(&'static str),
     #[error(transparent)]
     Refused(#[from] Refused),
     #[error("the user was removed")]
@@ -97,13 +110,17 @@ pub enum Fallback {
     TargetUnsupported(rustls::Error),
 }
 
-/// What one config gives the server: the keys, the users, the target and wgframe's settings.
+/// What one config gives the server: the keys, the users, the target, wgframe's settings and the
+/// CDN origin when there is one.
 pub struct Settings {
     listen: SocketAddr,
     keys: Keys,
     users: HashMap<[u8; 16], PeerName>,
     target: Target,
     frame: wgframe::ServerConfig,
+    /// The hub's WireGuard, the one loopback destination XUDP may reach.
+    wireguard: SocketAddr,
+    cdn: Option<Origin>,
     /// On, except in tests and `hub/bench/bench.sh`'s build (feature `bench`), whose peers
     /// all listen on loopback.
     pub(crate) refuse_local: bool,
@@ -117,18 +134,21 @@ impl std::fmt::Debug for Settings {
             .field("users", &self.users.values().collect::<Vec<_>>())
             .field("target", &self.target)
             .field("frame", &self.frame)
+            .field("cdn", &self.cdn)
             .finish()
     }
 }
 
 impl Settings {
-    /// Builds the settings and resolves the target.
+    /// Builds the settings, reading the CDN origin's certificate and key files, and resolves the
+    /// target.
     ///
     /// # Errors
     /// [`Error::Config`] for a config that cannot serve (see [`check`]); [`Error::Target`] when
-    /// the target's name has no IPv4 address.
+    /// the target's name has no IPv4 address; the CDN errors of [`check`].
     pub async fn new(config: &HubConfig) -> Result<Self, Error> {
         let (keys, users) = keys_and_users(config)?;
+        let cdn = config.cdn.as_ref().map(Origin::load).transpose()?;
         let target = Target::new(&config.target.host, config.target.port)
             .await
             .map_err(Error::Target)?;
@@ -138,13 +158,20 @@ impl Settings {
             users,
             target,
             frame: wgframe::ServerConfig::new(FRAME_DESTINATION, config.wireguard),
+            wireguard: config.wireguard,
+            cdn,
             refuse_local: !cfg!(feature = "bench"),
         })
     }
 
-    /// The address the listener binds.
+    /// The address the REALITY listener binds.
     pub fn listen(&self) -> SocketAddr {
         self.listen
+    }
+
+    /// The address the CDN origin's listener binds; none when the config has no CDN section.
+    pub fn cdn_listen(&self) -> Option<SocketAddr> {
+        self.cdn.as_ref().map(|origin| origin.listen)
     }
 
     /// How many users the settings accept.
@@ -153,13 +180,17 @@ impl Settings {
     }
 }
 
-/// Checks a config as the server would load it, without resolving the target.
+/// Checks a config as the server would load it, without resolving the target or binding.
 ///
 /// # Errors
-/// [`Error::Config`] when the private key is not an X25519 key, there is no short id, or two
-/// users share a name or a UUID.
+/// [`Error::Config`] when the private key is not an X25519 key, there is no short id, two users
+/// share a name or a UUID, or the CDN section's port is 0; [`Error::CdnFile`] when the CDN's
+/// certificate or key file cannot be read, [`Error::CdnPem`] when one holds no usable PEM, and
+/// [`Error::Tls`] when rustls refuses the pair.
 pub fn check(config: &HubConfig) -> Result<(), Error> {
-    keys_and_users(config).map(|_| ())
+    keys_and_users(config)?;
+    config.cdn.as_ref().map(Origin::load).transpose()?;
+    Ok(())
 }
 
 fn keys_and_users(config: &HubConfig) -> Result<(Keys, HashMap<[u8; 16], PeerName>), Error> {
@@ -242,19 +273,21 @@ impl Server {
         self.settings.send_replace(Arc::new(settings));
     }
 
-    /// Accepts connections on `listener` until the task is dropped.
+    /// Accepts REALITY connections on `listener` until the task is dropped.
     pub async fn run(self: Arc<Self>, listener: TcpListener) {
-        loop {
-            match listener.accept().await {
-                Ok((stream, from)) => {
-                    tokio::spawn(Arc::clone(&self).handle(stream, from));
-                }
-                Err(error) => {
-                    warn!(%error, "accept failed");
-                    sleep(ACCEPT_PAUSE).await;
-                }
-            }
-        }
+        accept_loop(listener, |stream, from| {
+            Arc::clone(&self).handle(stream, from)
+        })
+        .await;
+    }
+
+    /// Accepts CDN connections on `listener` until the task is dropped. Settings with no CDN
+    /// section close every connection at once.
+    pub async fn run_cdn(self: Arc<Self>, listener: TcpListener) {
+        accept_loop(listener, |stream, from| {
+            Arc::clone(&self).handle_cdn(stream, from)
+        })
+        .await;
     }
 
     /// Runs one connection to its end and logs how it went.
@@ -275,6 +308,35 @@ impl Server {
             Err(error @ Error::Target(_)) => warn!(%from, %error, "the target failed"),
             Err(error) => debug!(%from, %error, "the connection failed"),
         }
+    }
+
+    /// Runs one CDN connection to its end and logs how it went. Failures before the VLESS request
+    /// are what any scanner of the origin port causes, so they are logged for debugging only.
+    pub async fn handle_cdn(self: Arc<Self>, client: TcpStream, from: SocketAddr) {
+        match self.accept_cdn(client).await {
+            Ok(socket) => self.serve_cdn(socket, from).await,
+            Err(error) => debug!(%from, %error, "a CDN connection failed"),
+        }
+    }
+
+    /// Runs TLS and the WebSocket upgrade for one CDN connection, with the settings of now.
+    pub(crate) async fn accept_cdn(
+        &self,
+        client: TcpStream,
+    ) -> Result<WebSocket<ServerTls<TcpStream>>, Error> {
+        let settings = Arc::clone(&self.settings.borrow());
+        let Some(origin) = &settings.cdn else {
+            return Err(Error::Config("the CDN origin is off"));
+        };
+        let _ = client.set_nodelay(true);
+        let connection = ServerConnection::new(Arc::clone(&origin.tls))?;
+        let upgraded = async {
+            let tls = ServerTls::accept(client, connection).await?;
+            Ok::<_, Error>(accept_websocket(tls, &origin.path).await?)
+        };
+        timeout(CLIENT_TIMEOUT, upgraded)
+            .await
+            .map_err(|_| Error::Timeout)?
     }
 
     /// Runs the handshake or the relay for one client connection, with the settings of now.
@@ -366,72 +428,138 @@ impl Server {
         }
     }
 
-    /// Serves an authenticated client's VLESS request until either side ends, and logs it.
+    /// Serves an authenticated REALITY client's VLESS request, which must carry the Vision flow,
+    /// until either side ends, and logs it.
     async fn serve(&self, mut stream: ServerTls<TcpStream>, from: SocketAddr) {
-        let request = match timeout(CLIENT_TIMEOUT, stream.read_request()).await {
-            Ok(Ok(request)) => request,
-            Ok(Err(error)) => {
-                info!(%from, %error, "an authenticated client sent no request");
-                return;
-            }
-            Err(_) => {
-                info!(%from, error = %Error::Timeout, "an authenticated client sent no request");
-                return;
-            }
+        let Some((request, leftover)) = read_vless(stream.read_request(), from).await else {
+            return;
         };
-        let (request, leftover) = request;
-        let settings = Arc::clone(&self.settings.borrow());
-        let Some(peer) = settings.users.get(&request.uuid).cloned() else {
-            info!(%from, error = %Error::UnknownUser, "an authenticated client was refused");
+        let Some((settings, peer)) = self.user(&request, from) else {
             return;
         };
         let result = async {
             if request.flow.as_deref() != Some(VISION) {
                 return Err(Error::Flow);
             }
-            let (Command::Tcp, Some(destination)) = (request.command, &request.target) else {
-                return Err(Error::Mux);
-            };
-            let route = outbound::route(destination, settings.refuse_local).await?;
             let vision = stream.into_vision(request.uuid, &leftover)?;
-            match route {
-                Route::Frame => {
-                    info!(%peer, %from, "frame stream opened");
-                    let frame = settings.frame.clone();
-                    let work = async move {
-                        wgframe::serve_stream(vision, from, &frame).await;
-                        Ok(())
-                    };
-                    self.until_removed(request.uuid, work).await?;
-                    info!(%peer, %from, "frame stream closed");
-                }
-                Route::Dial(addresses) => {
-                    debug!(%peer, %destination, "exit stream");
-                    let work = async move {
-                        let mut vision = vision;
-                        let mut upstream = outbound::dial(&addresses).await?;
-                        copy_bidirectional_with_sizes(
-                            &mut vision,
-                            &mut upstream,
-                            COPY_BUFFER,
-                            COPY_BUFFER,
-                        )
-                        .await?;
-                        Ok(())
-                    };
-                    self.until_removed(request.uuid, work).await?;
-                }
-            }
-            Ok(())
+            self.carry(vision, &request, &peer, from, &settings).await
         }
         .await;
-        match result {
-            Ok(()) => {}
-            Err(error @ (Error::Refused(_) | Error::Flow | Error::Mux | Error::Removed)) => {
-                info!(%peer, %from, %error, "a request was refused or closed");
+        log_outcome(result, &peer, from);
+    }
+
+    /// Serves a CDN client's VLESS request, which carries no flow, until either side ends, and
+    /// logs it. What the WebSocket carries is the stream itself, with no Vision on it.
+    async fn serve_cdn(&self, mut socket: WebSocket<ServerTls<TcpStream>>, from: SocketAddr) {
+        let Some((request, leftover)) = read_vless(read_request(&mut socket), from).await else {
+            return;
+        };
+        let Some((settings, peer)) = self.user(&request, from) else {
+            return;
+        };
+        let result = async {
+            if request.flow.is_some() {
+                return Err(Error::Flow);
             }
-            Err(error) => debug!(%peer, %from, %error, "a stream ended with an error"),
+            let stream = VlessStream::new(socket, leftover);
+            self.carry(stream, &request, &peer, from, &settings).await
         }
+        .await;
+        log_outcome(result, &peer, from);
+    }
+
+    /// The user a request names, with the settings that knew them; logs a refusal.
+    fn user(&self, request: &Request, from: SocketAddr) -> Option<(Arc<Settings>, PeerName)> {
+        let settings = Arc::clone(&self.settings.borrow());
+        let peer = settings.users.get(&request.uuid).cloned();
+        if peer.is_none() {
+            info!(%from, error = %Error::UnknownUser, "a client was refused");
+        }
+        peer.map(|peer| (settings, peer))
+    }
+
+    /// Carries one user's request over `stream`, whatever listener it came in on: the TCP
+    /// stream to its destination, or XUDP's.
+    async fn carry<S>(
+        &self,
+        stream: S,
+        request: &Request,
+        peer: &PeerName,
+        from: SocketAddr,
+        settings: &Settings,
+    ) -> Result<(), Error>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        match (request.command, &request.target) {
+            (Command::Tcp, Some(destination)) => {
+                self.carry_tcp(stream, request.uuid, destination, peer, from, settings)
+                    .await
+            }
+            _ => self.carry_mux(stream, request.uuid, settings).await,
+        }
+    }
+
+    /// Carries a TCP request: wgframe in this process, or out to its destination.
+    async fn carry_tcp<S>(
+        &self,
+        stream: S,
+        uuid: [u8; 16],
+        destination: &transport::Target,
+        peer: &PeerName,
+        from: SocketAddr,
+        settings: &Settings,
+    ) -> Result<(), Error>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        match outbound::route(destination, settings.refuse_local).await? {
+            Route::Frame => {
+                info!(%peer, %from, "frame stream opened");
+                let frame = settings.frame.clone();
+                let work = async move {
+                    wgframe::serve_stream(stream, from, &frame).await;
+                    Ok(())
+                };
+                self.until_removed(uuid, work).await?;
+                info!(%peer, %from, "frame stream closed");
+            }
+            Route::Dial(addresses) => {
+                debug!(%peer, %destination, "exit stream");
+                let work = async move {
+                    let mut stream = stream;
+                    let mut upstream = outbound::dial(&addresses).await?;
+                    copy_bidirectional_with_sizes(
+                        &mut stream,
+                        &mut upstream,
+                        COPY_BUFFER,
+                        COPY_BUFFER,
+                    )
+                    .await?;
+                    Ok(())
+                };
+                self.until_removed(uuid, work).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Carries XUDP, the Mux command, under [`Server::until_removed`] like the TCP streams.
+    async fn carry_mux<S>(
+        &self,
+        stream: S,
+        uuid: [u8; 16],
+        settings: &Settings,
+    ) -> Result<(), Error>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let work = async {
+            udp::serve(stream, settings.refuse_local, settings.wireguard)
+                .await
+                .map_err(Error::from)
+        };
+        self.until_removed(uuid, work).await
     }
 
     /// Runs `work` until it ends or the user `uuid` is removed by a reload.
@@ -440,13 +568,15 @@ impl Server {
         F: Future<Output = Result<(), Error>>,
     {
         let mut settings = self.settings.subscribe();
+        // The current settings are checked first: a reload between the user's lookup and this
+        // subscription is not a change the subscriber would ever see.
         let removed = async move {
             loop {
-                if settings.changed().await.is_err() {
-                    future::pending::<()>().await;
-                }
                 if !settings.borrow_and_update().users.contains_key(&uuid) {
                     return;
+                }
+                if settings.changed().await.is_err() {
+                    future::pending::<()>().await;
                 }
             }
         };
@@ -454,6 +584,54 @@ impl Server {
             result = work => result,
             () = removed => Err(Error::Removed),
         }
+    }
+}
+
+/// Spawns `handle` for every connection `listener` accepts.
+async fn accept_loop<F, H>(listener: TcpListener, handle: F)
+where
+    F: Fn(TcpStream, SocketAddr) -> H,
+    H: Future<Output = ()> + Send + 'static,
+{
+    loop {
+        match listener.accept().await {
+            Ok((stream, from)) => {
+                tokio::spawn(handle(stream, from));
+            }
+            Err(error) => {
+                warn!(%error, "accept failed");
+                sleep(ACCEPT_PAUSE).await;
+            }
+        }
+    }
+}
+
+/// Reads a client's VLESS request within [`CLIENT_TIMEOUT`]; logs why there is none.
+async fn read_vless<F>(read: F, from: SocketAddr) -> Option<(Request, Vec<u8>)>
+where
+    F: Future<Output = io::Result<(Request, Vec<u8>)>>,
+{
+    match timeout(CLIENT_TIMEOUT, read).await {
+        Ok(Ok(request)) => Some(request),
+        Ok(Err(error)) => {
+            info!(%from, %error, "an authenticated client sent no request");
+            None
+        }
+        Err(_) => {
+            info!(%from, error = %Error::Timeout, "an authenticated client sent no request");
+            None
+        }
+    }
+}
+
+/// Logs how one user's stream ended: refusals and removals plainly, the rest for debugging.
+fn log_outcome(result: Result<(), Error>, peer: &PeerName, from: SocketAddr) {
+    match result {
+        Ok(()) => {}
+        Err(error @ (Error::Refused(_) | Error::Flow | Error::Removed)) => {
+            info!(%peer, %from, %error, "a request was refused or closed");
+        }
+        Err(error) => debug!(%peer, %from, %error, "a stream ended with an error"),
     }
 }
 
@@ -496,6 +674,7 @@ mod tests {
                     uuid: "0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9".parse().unwrap(),
                 },
             ],
+            cdn: None,
         }
     }
 

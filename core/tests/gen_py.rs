@@ -133,21 +133,85 @@ fn test_hub_config_carries_sing_box_inbound_for_every_case() {
             .iter()
             .map(|user| (user.name.to_string(), user.uuid.expose_text().to_string()))
             .collect();
-        let expected: Vec<(String, String)> = inbound["users"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|user| {
-                (
-                    user["name"].as_str().unwrap().to_owned(),
-                    user["uuid"].as_str().unwrap().to_owned(),
-                )
-            })
-            .collect();
-        assert_eq!(users, expected, "{case}");
+        assert_eq!(users, sing_box_users(inbound), "{case}");
         assert_eq!(hub.max_time_difference_secs, None, "{case}");
         assert_eq!(hub.wireguard, "127.0.0.1:51820".parse().unwrap(), "{case}");
     }
+}
+
+/// The users of a sing-box VLESS inbound: name and UUID, in order.
+fn sing_box_users(inbound: &serde_json::Value) -> Vec<(String, String)> {
+    inbound["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|user| {
+            (
+                user["name"].as_str().unwrap().to_owned(),
+                user["uuid"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The hub's CDN origin is sing-box's `cdn-in`: the same address and port, secret path and
+/// certificate and key paths, for the same users with no flow, and absent when sing-box has none.
+#[test]
+fn test_hub_config_carries_sing_box_cdn_inbound_for_every_case() {
+    let mut with_cdn = 0;
+    for case in CASES {
+        let dir = case_dir(case);
+        let sing_box: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("server/sing-box.json")).unwrap())
+                .unwrap();
+        let inbounds = sing_box["inbounds"].as_array().unwrap();
+        let cdn_in = inbounds.iter().find(|inbound| inbound["tag"] == "cdn-in");
+        let files = deployment(&dir).hub_files().unwrap();
+        let hub = HubConfig::from_json(&files[0].contents).unwrap();
+        let (Some(cdn), Some(inbound)) = (&hub.cdn, cdn_in) else {
+            assert!(hub.cdn.is_none() && cdn_in.is_none(), "{case}");
+            assert!(!files[0].contents.contains("\"cdn\""), "{case}");
+            continue;
+        };
+        with_cdn += 1;
+        assert_eq!(cdn.listen.ip().to_string(), inbound["listen"], "{case}");
+        assert!(cdn.listen.is_ipv4(), "{case}");
+        assert_eq!(cdn.listen.port(), inbound["listen_port"], "{case}");
+        assert!(
+            shared::CdnPort::ALLOWED.contains(&cdn.listen.port()),
+            "{case}"
+        );
+        assert_eq!(inbound["transport"]["type"], "ws", "{case}");
+        assert_eq!(cdn.path.as_str(), inbound["transport"]["path"], "{case}");
+        assert_eq!(
+            cdn.certificate.to_str().unwrap(),
+            inbound["tls"]["certificate_path"],
+            "{case}"
+        );
+        assert_eq!(
+            cdn.key.to_str().unwrap(),
+            inbound["tls"]["key_path"],
+            "{case}"
+        );
+        assert!(inbound["tls"].get("reality").is_none(), "{case}");
+        let users = sing_box_users(inbound);
+        assert_eq!(users, sing_box_users(&inbounds[0]), "{case}");
+        assert!(
+            inbound["users"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|user| user.get("flow").is_none()),
+            "{case}"
+        );
+        let hub_users: Vec<(String, String)> = hub
+            .users
+            .iter()
+            .map(|user| (user.name.to_string(), user.uuid.expose_text().to_string()))
+            .collect();
+        assert_eq!(hub_users, users, "{case}");
+    }
+    assert_eq!(with_cdn, 2, "the golden cases with the CDN on");
 }
 
 #[test]

@@ -49,9 +49,43 @@ pub enum Refused {
 /// # Errors
 /// [`Refused`] for a local destination, a domain with no IPv4 address or a failed lookup.
 pub(crate) async fn route(target: &Target, refuse_local: bool) -> Result<Route, Refused> {
-    let addresses = match &target.host {
-        TargetHost::Ipv4(ip) => vec![SocketAddr::from((*ip, target.port))],
-        TargetHost::Ipv6(ip) => vec![SocketAddr::from((*ip, target.port))],
+    let addresses = resolve(target).await?;
+    if addresses.contains(&FRAME_DESTINATION) {
+        return Ok(Route::Frame);
+    }
+    if refuse_local && addresses.iter().any(|address| is_local(address.ip())) {
+        return Err(Refused::Local);
+    }
+    Ok(Route::Dial(addresses))
+}
+
+/// Decides where a UDP datagram for `target` goes, the first address it has. The rules are the
+/// same as [`route`]'s, except that the hub's WireGuard at `wireguard` is reachable (the phones'
+/// sing-box app sends its WireGuard there as XUDP) and wgframe's TCP port is not special.
+///
+/// # Errors
+/// [`Refused`] for a local destination other than `wireguard`, a domain with no IPv4 address or a
+/// failed lookup.
+pub(crate) async fn route_udp(
+    target: &Target,
+    refuse_local: bool,
+    wireguard: SocketAddr,
+) -> Result<SocketAddr, Refused> {
+    let addresses = resolve(target).await?;
+    if addresses.contains(&wireguard) {
+        return Ok(wireguard);
+    }
+    if refuse_local && addresses.iter().any(|address| is_local(address.ip())) {
+        return Err(Refused::Local);
+    }
+    addresses.first().copied().ok_or(Refused::NoAddress)
+}
+
+/// The addresses of `target`: itself, or a domain's IPv4 addresses.
+async fn resolve(target: &Target) -> Result<Vec<SocketAddr>, Refused> {
+    match &target.host {
+        TargetHost::Ipv4(ip) => Ok(vec![SocketAddr::from((*ip, target.port))]),
+        TargetHost::Ipv6(ip) => Ok(vec![SocketAddr::from((*ip, target.port))]),
         TargetHost::Domain(name) => {
             let found = timeout(LOOKUP_TIMEOUT, lookup_host((name.as_str(), target.port)))
                 .await
@@ -61,17 +95,10 @@ pub(crate) async fn route(target: &Target, refuse_local: bool) -> Result<Route, 
             if found.is_empty() {
                 return Err(Refused::NoAddress);
             }
-            found
+            Ok(found)
         }
-        _ => return Err(Refused::NoAddress),
-    };
-    if addresses.contains(&FRAME_DESTINATION) {
-        return Ok(Route::Frame);
+        _ => Err(Refused::NoAddress),
     }
-    if refuse_local && addresses.iter().any(|address| is_local(address.ip())) {
-        return Err(Refused::Local);
-    }
-    Ok(Route::Dial(addresses))
 }
 
 fn is_local(ip: IpAddr) -> bool {
@@ -164,6 +191,47 @@ mod tests {
         assert_eq!(
             route(&target("127.0.0.1:22"), false).await.unwrap(),
             Route::Dial(vec!["127.0.0.1:22".parse().unwrap()])
+        );
+    }
+
+    #[tokio::test]
+    async fn test_route_udp_reaches_only_the_hubs_wireguard_on_loopback() {
+        let wireguard: SocketAddr = "127.0.0.1:51820".parse().unwrap();
+        for address in ["127.0.0.1:51820", "10.66.0.1:443", "198.51.100.2:51820"] {
+            let expected = address.parse().unwrap();
+            assert_eq!(
+                route_udp(&target(address), true, wireguard).await.unwrap(),
+                expected,
+                "{address}"
+            );
+        }
+        let by_name = Target {
+            host: TargetHost::Domain("localhost".into()),
+            port: 51820,
+        };
+        assert_eq!(
+            route_udp(&by_name, true, wireguard).await.unwrap(),
+            wireguard
+        );
+        for address in [
+            "127.0.0.1:22",
+            "127.0.0.1:7001",
+            "127.0.0.2:51820",
+            "0.0.0.0:51820",
+            "[::1]:51820",
+        ] {
+            assert!(
+                matches!(
+                    route_udp(&target(address), true, wireguard).await,
+                    Err(Refused::Local)
+                ),
+                "{address}"
+            );
+        }
+        assert!(
+            route_udp(&target("127.0.0.1:22"), false, wireguard)
+                .await
+                .is_ok()
         );
     }
 }

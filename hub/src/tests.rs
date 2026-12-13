@@ -7,6 +7,7 @@ use std::{
     env, fs,
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddr},
+    path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
         Arc,
@@ -22,7 +23,7 @@ use aws_lc_rs::{
     rand,
     rsa::{KeyPair as RsaKeyPair, KeySize},
 };
-use overlay_core::{RealityExit, TransportConfig, cdn_certificate};
+use overlay_core::{CdnExit, RealityExit, TransportConfig, cdn_certificate};
 use rustls::{
     ClientConfig, ClientConnection, DigitallySignedStruct, RootCertStore, ServerConfig,
     ServerConnection, SignatureScheme, StreamOwned,
@@ -34,8 +35,8 @@ use rustls::{
     version::TLS13,
 };
 use shared::{
-    Exit, RealityPrivateKey, RealityPublicKey, ShortId, VlessUuid,
-    hub::{HubConfig, HubTarget, HubUser},
+    DomainName, Exit, Host, RealityPrivateKey, RealityPublicKey, ShortId, VlessUuid,
+    hub::{HubCdn, HubConfig, HubTarget, HubUser},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -46,6 +47,7 @@ use transport::Client;
 
 use crate::{
     auth::Rejection,
+    cdn::Origin,
     hello,
     server::{Accepted, Error, Fallback, Server, Settings},
 };
@@ -306,6 +308,7 @@ fn hub_config(target: SocketAddr, private_key: [u8; 32], wireguard: SocketAddr) 
         short_ids: vec![ShortId::from_bytes(SHORT_ID)],
         max_time_difference_secs: None,
         wireguard,
+        cdn: None,
         users: vec![HubUser {
             name: "desk-01".parse().unwrap(),
             uuid: VlessUuid::from_bytes(USER),
@@ -839,10 +842,465 @@ async fn test_hello_retry_and_tls12_targets_relay_even_authenticated_clients() {
     }
 }
 
-/// A sing-box client process, killed when dropped, and its config file, removed then.
+const CDN_NAME: &str = "cdn.groupn.test";
+const CDN_PATH: &str = "/fedcba9876543210";
+
+/// A CDN origin's certificate and key files in a directory of their own, removed on drop.
+struct CdnFiles {
+    dir: PathBuf,
+    certificate: PathBuf,
+    key: PathBuf,
+}
+
+impl CdnFiles {
+    /// Writes a new self-signed pair for `name`.
+    fn new(name: &str) -> Self {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let dir = env::temp_dir().join(format!(
+            "groupn-hub-cdn-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let files = Self {
+            certificate: dir.join("cdn.crt"),
+            key: dir.join("cdn.key"),
+            dir,
+        };
+        files.write(name);
+        files
+    }
+
+    /// Replaces the pair with a new one, as the companion does when it renews the certificate.
+    fn write(&self, name: &str) {
+        let (key, certificate) = cdn_certificate(&name.parse().unwrap()).unwrap();
+        fs::write(&self.certificate, certificate.as_str()).unwrap();
+        fs::write(&self.key, key.expose_text()).unwrap();
+    }
+
+    /// The roots that trust the certificate in the file now.
+    fn roots(&self) -> RootCertStore {
+        let certificate = fs::read(&self.certificate).unwrap();
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_slice(&certificate).unwrap())
+            .unwrap();
+        roots
+    }
+
+    fn config(&self, listen: &str) -> HubCdn {
+        HubCdn {
+            listen: listen.parse().unwrap(),
+            path: CDN_PATH.parse().unwrap(),
+            certificate: self.certificate.clone(),
+            key: self.key.clone(),
+        }
+    }
+}
+
+impl Drop for CdnFiles {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn test_origin_load_builds_a_tls_server_for_http_1_1_from_the_files() {
+    let files = CdnFiles::new(CDN_NAME);
+    let origin = Origin::load(&files.config("0.0.0.0:2053")).unwrap();
+    assert_eq!(origin.listen, "0.0.0.0:2053".parse().unwrap());
+    assert_eq!(origin.path, CDN_PATH);
+    assert_eq!(origin.tls.alpn_protocols, [b"http/1.1".to_vec()]);
+    let debug = format!("{origin:?}");
+    assert!(!debug.contains(&CDN_PATH[1..]), "{debug}");
+}
+
+#[test]
+fn test_origin_load_refuses_missing_files_bad_pem_a_mismatched_pair_and_port_0() {
+    let files = CdnFiles::new(CDN_NAME);
+    let listen = "0.0.0.0:2053";
+
+    let mut missing = files.config(listen);
+    missing.key = files.dir.join("nothing.key");
+    assert!(matches!(
+        Origin::load(&missing),
+        Err(Error::CdnFile { what: "key", .. })
+    ));
+
+    let mut swapped = files.config(listen);
+    (swapped.certificate, swapped.key) = (files.key.clone(), files.certificate.clone());
+    assert!(matches!(
+        Origin::load(&swapped),
+        Err(Error::CdnPem("certificate"))
+    ));
+
+    let garbage = files.dir.join("garbage.pem");
+    fs::write(&garbage, "not a certificate").unwrap();
+    let mut bad_key = files.config(listen);
+    bad_key.key = garbage;
+    assert!(matches!(Origin::load(&bad_key), Err(Error::CdnPem("key"))));
+
+    let other = CdnFiles::new("other.groupn.test");
+    let mut mismatched = files.config(listen);
+    mismatched.key = other.key.clone();
+    let error = Origin::load(&mismatched).unwrap_err();
+    assert!(matches!(error, Error::Tls(_)), "{error}");
+
+    assert!(matches!(
+        Origin::load(&files.config("0.0.0.0:0")),
+        Err(Error::Config(_))
+    ));
+}
+
+#[tokio::test]
+async fn test_check_validates_the_cdn_section_without_binding() {
+    let files = CdnFiles::new(CDN_NAME);
+    let mut config = hub_config(
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+        [3; 32],
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+    );
+    crate::check(&config).unwrap();
+    // A port in use would fail a bind; check never tries one.
+    let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    config.cdn = Some(files.config(&taken.local_addr().unwrap().to_string()));
+    crate::check(&config).unwrap();
+    let settings = Settings::new(&config).await.unwrap();
+    assert_eq!(settings.cdn_listen(), Some(taken.local_addr().unwrap()));
+    assert!(format!("{settings:?}").contains("cdn"));
+    assert!(!format!("{settings:?}").contains(&CDN_PATH[1..]));
+
+    fs::remove_file(&files.key).unwrap();
+    assert!(matches!(
+        crate::check(&config),
+        Err(Error::CdnFile { what: "key", .. })
+    ));
+    config.cdn = None;
+    crate::check(&config).unwrap();
+    let settings = Settings::new(&config).await.unwrap();
+    assert_eq!(settings.cdn_listen(), None);
+}
+
+/// A CDN origin on loopback with a throwaway certificate, and what a client needs to reach it.
+struct CdnLab {
+    address: SocketAddr,
+    config: HubConfig,
+    server: Arc<Server>,
+    exit: TransportConfig,
+    roots: RootCertStore,
+    files: CdnFiles,
+}
+
+async fn cdn_lab(wireguard: SocketAddr, refuse_local: bool) -> CdnLab {
+    let files = CdnFiles::new(CDN_NAME);
+    let mut config = hub_config(
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+        [3; 32],
+        wireguard,
+    );
+    // The lab binds its own listener; the section's port only has to be set.
+    config.cdn = Some(files.config("127.0.0.1:8443"));
+    let server = Arc::new(Server::new(settings(&config, refuse_local).await).unwrap());
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(Arc::clone(&server).run_cdn(listener));
+    let domain: DomainName = CDN_NAME.parse().unwrap();
+    let exit = TransportConfig {
+        reality: RealityExit {
+            server: Ipv4Addr::LOCALHOST,
+            server_port: 1,
+            server_name: SERVER_NAME.parse().unwrap(),
+            public_key: RealityPublicKey::from_bytes([1; 32]),
+            short_id: ShortId::from_bytes(SHORT_ID),
+            uuid: VlessUuid::from_bytes(USER),
+            flow: "xtls-rprx-vision",
+        },
+        cdn: Some(CdnExit {
+            server: Host::Ip(Ipv4Addr::LOCALHOST),
+            server_port: address.port(),
+            server_name: domain.clone(),
+            path: CDN_PATH.parse().unwrap(),
+            host: domain,
+            uuid: VlessUuid::from_bytes(USER),
+        }),
+    };
+    CdnLab {
+        address,
+        config,
+        server,
+        exit,
+        roots: files.roots(),
+        files,
+    }
+}
+
+async fn cdn_client(lab: &CdnLab) -> Client {
+    let client = Client::with_cdn_roots(None, lab.roots.clone());
+    client.connect(&lab.exit, Exit::Cdn).await.unwrap();
+    client
+}
+
+/// Sends `request` over TLS to the lab's origin and reads the answer to the end.
+async fn https(lab: &CdnLab, request: String) -> String {
+    let (address, roots) = (lab.address, lab.roots.clone());
+    tokio::task::spawn_blocking(move || {
+        let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+            .with_protocol_versions(&[&TLS13])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let connection =
+            ClientConnection::new(Arc::new(config), CDN_NAME.try_into().unwrap()).unwrap();
+        let socket = std::net::TcpStream::connect(address).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut stream = StreamOwned::new(connection, socket);
+        stream.write_all(request.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        let mut answer = Vec::new();
+        // An end without close_notify is an error, but the bytes read before it stay.
+        let _ = stream.read_to_end(&mut answer);
+        String::from_utf8(answer).unwrap()
+    })
+    .await
+    .unwrap()
+}
+
+/// A UDP echo server standing in for the hub's WireGuard; its address.
+async fn udp_echo() -> SocketAddr {
+    let wireguard = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = wireguard.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut buffer = [0; 2048];
+        while let Ok((len, from)) = wireguard.recv_from(&mut buffer).await {
+            let _ = wireguard.send_to(&buffer[..len], from).await;
+        }
+    });
+    address
+}
+
+/// Sends one framed datagram of `size` bytes through `stream` and expects it back.
+async fn frame_round_trip(stream: &mut transport::Stream, size: usize) {
+    let datagram = vec![size as u8; size];
+    let mut framed = (size as u16).to_be_bytes().to_vec();
+    framed.extend(&datagram);
+    stream.write_all(&framed).await.unwrap();
+    stream.flush().await.unwrap();
+    let mut back = vec![0; framed.len()];
+    stream.read_exact(&mut back).await.unwrap();
+    assert_eq!(back, framed, "datagram of {size} bytes");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_cdn_origin_carries_wgframe_datagrams_in_process() {
+    let lab = cdn_lab(udp_echo().await, true).await;
+    let client = cdn_client(&lab).await;
+    let mut stream = client.open_frame().await.unwrap();
+    for size in [1_usize, 148, 1420] {
+        frame_round_trip(&mut stream, size).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_cdn_origin_carries_a_tcp_stream_both_ways() {
+    let lab = cdn_lab(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)), false).await;
+    let client = cdn_client(&lab).await;
+    let (echo, accepted) = echo_tcp().await;
+    let stream = client
+        .connect_tcp(&transport::Target::from(echo))
+        .await
+        .unwrap();
+    echoes(stream).await;
+    assert_eq!(accepted.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_cdn_origin_refuses_loopback_destinations_like_reality() {
+    let lab = cdn_lab(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)), true).await;
+    let client = cdn_client(&lab).await;
+    let (echo, accepted) = echo_tcp().await;
+    let mut stream = client
+        .connect_tcp(&transport::Target::from(echo))
+        .await
+        .unwrap();
+    let _ = stream.write_all(b"hello").await;
+    let _ = stream.flush().await;
+    assert!(ends(&mut stream, Duration::from_secs(5)).await);
+    assert_eq!(accepted.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_cdn_origin_gives_the_wrong_path_a_plain_answer_and_no_stream() {
+    let lab = cdn_lab(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)), false).await;
+    let mut exit = lab.exit.clone();
+    if let Some(cdn) = &mut exit.cdn {
+        cdn.path = "/0123456789abcdef".parse().unwrap();
+    }
+    let client = Client::with_cdn_roots(None, lab.roots.clone());
+    let error = client.connect(&exit, Exit::Cdn).await.unwrap_err();
+    assert!(
+        matches!(&error, transport::Error::WebSocket(answer) if answer.contains("404")),
+        "{error}"
+    );
+
+    let plain = |status: &str| {
+        format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    };
+    let upgrade = |path: &str| {
+        format!(
+            "GET {path} HTTP/1.1\r\nHost: {CDN_NAME}\r\nConnection: Upgrade\r\n\
+             Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+        )
+    };
+    assert_eq!(
+        https(&lab, upgrade("/0123456789abcdef")).await,
+        plain("404 Not Found")
+    );
+    assert_eq!(https(&lab, upgrade("/")).await, plain("404 Not Found"));
+    let post = upgrade(CDN_PATH).replacen("GET", "POST", 1);
+    assert_eq!(https(&lab, post).await, plain("405 Method Not Allowed"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_cdn_origin_answers_a_browser_get_without_an_upgrade_plainly() {
+    let lab = cdn_lab(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)), false).await;
+    let browser = |path: &str| {
+        format!(
+            "GET {path} HTTP/1.1\r\nHost: {CDN_NAME}\r\nUser-Agent: Mozilla/5.0\r\n\
+             Accept: text/html\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\n\r\n"
+        )
+    };
+    let not_found = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    assert_eq!(https(&lab, browser("/")).await, not_found);
+    assert_eq!(https(&lab, browser("/favicon.ico")).await, not_found);
+    let bad = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    assert_eq!(https(&lab, browser(CDN_PATH)).await, bad);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_cdn_origin_drops_plain_tcp_and_garbage_and_keeps_serving() {
+    let lab = cdn_lab(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)), false).await;
+    for bytes in [
+        &b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"[..],
+        &[0xff; 64][..],
+        &[0x16, 3, 1, 0, 4, 1, 0, 0, 0][..],
+    ] {
+        let mut stream = TcpStream::connect(lab.address).await.unwrap();
+        let _ = stream.write_all(bytes).await;
+        assert!(ends(&mut stream, Duration::from_secs(5)).await);
+    }
+    let mut silent = TcpStream::connect(lab.address).await.unwrap();
+    let closed = TcpStream::connect(lab.address).await.unwrap();
+    drop(closed);
+    let client = cdn_client(&lab).await;
+    let (echo, _) = echo_tcp().await;
+    let mut stream = client
+        .connect_tcp(&transport::Target::from(echo))
+        .await
+        .unwrap();
+    round_trip(&mut stream).await;
+    assert!(!ends(&mut silent, Duration::from_millis(100)).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_cdn_origin_refuses_an_unknown_user() {
+    let lab = cdn_lab(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)), false).await;
+    let mut exit = lab.exit.clone();
+    if let Some(cdn) = &mut exit.cdn {
+        cdn.uuid = VlessUuid::from_bytes([8; 16]);
+    }
+    let client = Client::with_cdn_roots(None, lab.roots.clone());
+    client.connect(&exit, Exit::Cdn).await.unwrap();
+    let (echo, accepted) = echo_tcp().await;
+    let mut stream = client
+        .connect_tcp(&transport::Target::from(echo))
+        .await
+        .unwrap();
+    let _ = stream.write_all(b"hello").await;
+    let _ = stream.flush().await;
+    assert!(ends(&mut stream, Duration::from_secs(5)).await);
+    assert_eq!(accepted.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_cdn_reload_keeps_live_streams_and_closes_a_removed_users() {
+    let lab = cdn_lab(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)), false).await;
+    let client = cdn_client(&lab).await;
+    let (echo, accepted) = echo_tcp().await;
+    let echo = transport::Target::from(echo);
+    let mut stream = client.connect_tcp(&echo).await.unwrap();
+    round_trip(&mut stream).await;
+    lab.server.reload(settings(&lab.config, false).await);
+    round_trip(&mut stream).await;
+    let mut removed = lab.config.clone();
+    removed.users.clear();
+    lab.server.reload(settings(&removed, false).await);
+    assert!(ends(&mut stream, Duration::from_secs(5)).await);
+    if let Ok(mut again) = client.connect_tcp(&echo).await {
+        let _ = again.write_all(b"x").await;
+        let _ = again.flush().await;
+        assert!(ends(&mut again, Duration::from_secs(5)).await);
+    }
+    assert_eq!(accepted.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_cdn_reload_closes_a_removed_users_frame_stream() {
+    let lab = cdn_lab(udp_echo().await, true).await;
+    let client = cdn_client(&lab).await;
+    let mut stream = client.open_frame().await.unwrap();
+    frame_round_trip(&mut stream, 148).await;
+    let mut removed = lab.config.clone();
+    removed.users.clear();
+    lab.server.reload(settings(&removed, true).await);
+    assert!(ends(&mut stream, Duration::from_secs(5)).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_cdn_reload_rereads_the_certificate_files_for_new_connections() {
+    let lab = cdn_lab(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)), false).await;
+    let client = cdn_client(&lab).await;
+    let (echo, _) = echo_tcp().await;
+    let echo = transport::Target::from(echo);
+    let mut live = client.connect_tcp(&echo).await.unwrap();
+    round_trip(&mut live).await;
+
+    lab.files.write(CDN_NAME);
+    let renewed = lab.files.roots();
+    // The files changed, but the server has not reread them.
+    cdn_client(&lab).await;
+    lab.server.reload(settings(&lab.config, false).await);
+
+    let old = Client::with_cdn_roots(None, lab.roots.clone());
+    let refused = old.connect(&lab.exit, Exit::Cdn).await.unwrap_err();
+    assert!(matches!(refused, transport::Error::Tls(_)), "{refused}");
+    let fresh = Client::with_cdn_roots(None, renewed);
+    fresh.connect(&lab.exit, Exit::Cdn).await.unwrap();
+    let mut stream = fresh.connect_tcp(&echo).await.unwrap();
+    round_trip(&mut stream).await;
+    round_trip(&mut live).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_cdn_listener_closes_connections_when_the_section_is_gone() {
+    let lab = cdn_lab(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)), false).await;
+    let mut without = lab.config.clone();
+    without.cdn = None;
+    lab.server.reload(settings(&without, false).await);
+    let mut stream = TcpStream::connect(lab.address).await.unwrap();
+    assert!(ends(&mut stream, Duration::from_secs(5)).await);
+    let client = Client::with_cdn_roots(None, lab.roots.clone());
+    assert!(client.connect(&lab.exit, Exit::Cdn).await.is_err());
+}
+
+/// A sing-box client process, killed when dropped, and its config and log files, removed then.
+/// A failing test prints the log.
 struct SingBox {
     child: Child,
     config: std::path::PathBuf,
+    log: std::path::PathBuf,
     port: u16,
 }
 
@@ -850,8 +1308,93 @@ impl Drop for SingBox {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if thread::panicking() {
+            eprintln!(
+                "sing-box log:\n{}",
+                fs::read_to_string(&self.log).unwrap_or_default()
+            );
+        }
         let _ = fs::remove_file(&self.config);
+        let _ = fs::remove_file(&self.log);
     }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// Runs sing-box 1.14.4 with `inbound`, which listens on TCP `port`, and `outbound` as the only
+/// outbound, and waits until the port accepts.
+fn start_sing_box(port: u16, inbound: serde_json::Value, outbound: serde_json::Value) -> SingBox {
+    let bin = env::var("SING_BOX_BIN").expect("SING_BOX_BIN names a sing-box 1.14.4 binary");
+    let config = serde_json::json!({
+        "log": {"level": "warn"},
+        "inbounds": [inbound],
+        "outbounds": [outbound],
+    });
+    let stem = format!("groupn-hub-test-{}-{port}", std::process::id());
+    let path = env::temp_dir().join(format!("{stem}.json"));
+    let log = env::temp_dir().join(format!("{stem}.log"));
+    fs::write(&path, config.to_string()).unwrap();
+    let child = Command::new(bin)
+        .args(["run", "-c"])
+        .arg(&path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&log).unwrap())
+        .spawn()
+        .expect("sing-box starts");
+    let started = SingBox {
+        child,
+        config: path,
+        log,
+        port,
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err() {
+        assert!(Instant::now() < deadline, "sing-box did not listen");
+        thread::sleep(Duration::from_millis(50));
+    }
+    started
+}
+
+/// The vless outbound of a node's REALITY exit (uTLS chrome, Vision) to the lab's hub.
+fn reality_outbound(lab: &Lab) -> serde_json::Value {
+    serde_json::json!({
+        "type": "vless", "server": lab.address.ip().to_string(),
+        "server_port": lab.address.port(),
+        "uuid": VlessUuid::from_bytes(USER).expose_text().as_str(),
+        "flow": "xtls-rprx-vision",
+        "tls": {
+            "enabled": true, "server_name": SERVER_NAME,
+            "utls": {"enabled": true, "fingerprint": "chrome"},
+            "reality": {
+                "enabled": true,
+                "public_key": RealityPublicKey::from_bytes(lab.public_key).to_text(),
+                "short_id": ShortId::from_bytes(SHORT_ID).expose_text().as_str(),
+            },
+        },
+    })
+}
+
+/// The vless outbound of a node's CDN exit as the phones' profiles have it (uTLS chrome, no flow,
+/// WebSocket with the origin's path and Host), trusting the origin's certificate file.
+fn cdn_outbound(lab: &CdnLab) -> serde_json::Value {
+    serde_json::json!({
+        "type": "vless", "server": lab.address.ip().to_string(),
+        "server_port": lab.address.port(),
+        "uuid": VlessUuid::from_bytes(USER).expose_text().as_str(),
+        "tls": {
+            "enabled": true, "server_name": CDN_NAME,
+            "certificate_path": lab.files.certificate,
+            "utls": {"enabled": true, "fingerprint": "chrome"},
+        },
+        "transport": {"type": "ws", "path": CDN_PATH, "headers": {"Host": CDN_NAME}},
+    })
 }
 
 /// sing-box 1.14.4 as a node runs it (uTLS chrome, Vision): a direct inbound on loopback whose
@@ -859,58 +1402,124 @@ impl Drop for SingBox {
 /// when the inbound's upload ends, sing-box closes the whole stream, so the exchanges here read
 /// everything before they end.
 fn sing_box_client(lab: &Lab, destination: SocketAddr) -> SingBox {
-    let bin = env::var("SING_BOX_BIN").expect("SING_BOX_BIN names a sing-box 1.14.4 binary");
-    let port = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let config = serde_json::json!({
-        "log": {"disabled": true},
-        "inbounds": [{
-            "type": "direct", "listen": "127.0.0.1", "listen_port": port, "network": "tcp",
-            "override_address": destination.ip().to_string(),
-            "override_port": destination.port(),
-        }],
-        "outbounds": [{
-            "type": "vless", "server": lab.address.ip().to_string(),
-            "server_port": lab.address.port(),
-            "uuid": VlessUuid::from_bytes(USER).expose_text().as_str(),
-            "flow": "xtls-rprx-vision",
-            "tls": {
-                "enabled": true, "server_name": SERVER_NAME,
-                "utls": {"enabled": true, "fingerprint": "chrome"},
-                "reality": {
-                    "enabled": true,
-                    "public_key": RealityPublicKey::from_bytes(lab.public_key).to_text(),
-                    "short_id": ShortId::from_bytes(SHORT_ID).expose_text().as_str(),
-                },
-            },
-        }],
+    let port = free_port();
+    let inbound = serde_json::json!({
+        "type": "direct", "listen": "127.0.0.1", "listen_port": port, "network": "tcp",
+        "override_address": destination.ip().to_string(),
+        "override_port": destination.port(),
     });
-    let path = env::temp_dir().join(format!(
-        "groupn-hub-test-{}-{port}.json",
-        std::process::id()
-    ));
-    fs::write(&path, config.to_string()).unwrap();
-    let child = Command::new(bin)
-        .args(["run", "-c"])
-        .arg(&path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("sing-box starts");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err() {
-        assert!(Instant::now() < deadline, "sing-box did not listen");
-        thread::sleep(Duration::from_millis(50));
+    start_sing_box(port, inbound, reality_outbound(lab))
+}
+
+/// sing-box with a SOCKS inbound on loopback, whose TCP and UDP (as XUDP, as the phones send it:
+/// no `packet_encoding`) go out through `outbound`.
+fn sing_box_socks(outbound: serde_json::Value) -> SingBox {
+    let port = free_port();
+    let inbound = serde_json::json!({
+        "type": "socks", "listen": "127.0.0.1", "listen_port": port,
+    });
+    start_sing_box(port, inbound, outbound)
+}
+
+/// A SOCKS5 address: an IPv4 one when `host` is, else a domain.
+fn socks_address(host: &str, port: u16) -> Vec<u8> {
+    let mut out = match host.parse::<Ipv4Addr>() {
+        Ok(ip) => [&[1][..], &ip.octets()].concat(),
+        Err(_) => [&[3, host.len() as u8][..], host.as_bytes()].concat(),
+    };
+    out.extend(port.to_be_bytes());
+    out
+}
+
+/// The bytes after the type byte of a SOCKS5 address of `kind`, given the byte after the type.
+fn socks_address_len(kind: u8, next: u8) -> usize {
+    2 + match kind {
+        1 => 4,
+        4 => 16,
+        _ => 1 + usize::from(next),
     }
-    SingBox {
-        child,
-        config: path,
-        port,
+}
+
+/// Runs a SOCKS5 `command` (1 CONNECT, 3 UDP ASSOCIATE) to `host:port` without authentication;
+/// the control connection and the port of the reply's address.
+async fn socks_request(sing_box: &SingBox, command: u8, host: &str, port: u16) -> (TcpStream, u16) {
+    let mut control = TcpStream::connect((Ipv4Addr::LOCALHOST, sing_box.port))
+        .await
+        .unwrap();
+    control.write_all(&[5, 1, 0]).await.unwrap();
+    let mut method = [0; 2];
+    control.read_exact(&mut method).await.unwrap();
+    assert_eq!(method, [5, 0]);
+    let request = [&[5, command, 0][..], &socks_address(host, port)].concat();
+    control.write_all(&request).await.unwrap();
+    let mut head = [0; 5];
+    control.read_exact(&mut head).await.unwrap();
+    assert_eq!(head[..2], [5, 0], "the SOCKS request was refused");
+    let mut rest = vec![0; socks_address_len(head[3], head[4]) - 1];
+    control.read_exact(&mut rest).await.unwrap();
+    let bound = u16::from_be_bytes([rest[rest.len() - 2], rest[rest.len() - 1]]);
+    (control, bound)
+}
+
+/// A SOCKS5 UDP association with a sing-box inbound.
+struct SocksUdp {
+    _control: TcpStream,
+    socket: UdpSocket,
+}
+
+impl SocksUdp {
+    async fn open(sing_box: &SingBox) -> Self {
+        let (control, relay) = socks_request(sing_box, 3, "0.0.0.0", 0).await;
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        socket.connect((Ipv4Addr::LOCALHOST, relay)).await.unwrap();
+        Self {
+            _control: control,
+            socket,
+        }
     }
+
+    async fn send(&self, host: &str, port: u16, payload: &[u8]) {
+        let datagram = [&[0, 0, 0][..], &socks_address(host, port), payload].concat();
+        self.socket.send(&datagram).await.unwrap();
+    }
+
+    /// The payload of the next datagram, or `None` when none comes within `within`.
+    async fn receive(&self, within: Duration) -> Option<Vec<u8>> {
+        let mut buffer = vec![0; 65_535];
+        let len = tokio::time::timeout(within, self.socket.recv(&mut buffer))
+            .await
+            .ok()?
+            .unwrap();
+        let payload = 4 + socks_address_len(buffer[3], buffer[4]);
+        Some(buffer[payload..len].to_vec())
+    }
+}
+
+/// Sends `count` datagrams of many sizes to `host:port` through the association and expects each
+/// one back.
+async fn socks_udp_echoes(udp: &SocksUdp, host: &str, port: u16, count: usize) {
+    for i in 0..count {
+        let len = 1 + i * 23 % 1400;
+        let sent: Vec<u8> = (0..len).map(|byte| (byte + i) as u8).collect();
+        udp.send(host, port, &sent).await;
+        let got = udp.receive(Duration::from_secs(10)).await;
+        assert!(
+            got.as_deref() == Some(&sent[..]),
+            "datagram {i} of {len} bytes to {host}"
+        );
+    }
+}
+
+/// Sends `ECHO_SIZE` patterned bytes through `stream` and reads the same number back, both at
+/// once and without ending the upload.
+async fn echo_through(stream: &mut TcpStream) {
+    let sent: Vec<u8> = (0..ECHO_SIZE).map(|i| (i * 31 + i / 7) as u8).collect();
+    let (mut reader, mut writer) = stream.split();
+    let mut got = vec![0; ECHO_SIZE];
+    let (written, read) = tokio::join!(writer.write_all(&sent), reader.read_exact(&mut got));
+    written.unwrap();
+    read.unwrap();
+    assert!(got == sent, "the echo differed");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -922,13 +1531,7 @@ async fn test_sing_box_client_carries_tcp_and_inner_tls_through_the_hub() {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, plain.port))
         .await
         .unwrap();
-    let sent: Vec<u8> = (0..ECHO_SIZE).map(|i| (i * 31 + i / 7) as u8).collect();
-    let (mut reader, mut writer) = stream.split();
-    let mut got = vec![0; ECHO_SIZE];
-    let (written, read) = tokio::join!(writer.write_all(&sent), reader.read_exact(&mut got));
-    written.unwrap();
-    read.unwrap();
-    assert!(got == sent, "the echo differed");
+    echo_through(&mut stream).await;
 
     let (tls_echo, roots) = tls_echo();
     let inner = sing_box_client(&lab, tls_echo);
@@ -953,4 +1556,132 @@ async fn test_sing_box_client_carries_tcp_and_inner_tls_through_the_hub() {
     .await
     .unwrap();
     assert!(echoed, "the inner TLS echo differed");
+}
+
+/// A UDP echo server on loopback, and how many datagrams it has taken.
+async fn echo_udp() -> (SocketAddr, Arc<AtomicUsize>) {
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let taken = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&taken);
+    tokio::spawn(async move {
+        let mut buffer = vec![0; 65_535];
+        while let Ok((len, from)) = socket.recv_from(&mut buffer).await {
+            counter.fetch_add(1, Ordering::Relaxed);
+            let _ = socket.send_to(&buffer[..len], from).await;
+        }
+    });
+    (address, taken)
+}
+
+/// Sends `count` datagrams of many sizes through the association and expects each one back.
+async fn udp_echoes(target: transport::Target, count: usize) {
+    let lab = lab(rustls_target(), Mode::Serve).await;
+    let client = connected(&lab, Client::new(None)).await;
+    let (mut sender, mut receiver) = client.connect_udp(target).await.unwrap();
+    let mut buffer = vec![0; transport::MAX_DATAGRAM];
+    for i in 0..count {
+        let len = 1 + i * 23 % transport::MAX_DATAGRAM;
+        let sent: Vec<u8> = (0..len).map(|byte| (byte + i) as u8).collect();
+        sender.send(&sent).await.unwrap();
+        let received = tokio::time::timeout(Duration::from_secs(10), receiver.recv(&mut buffer))
+            .await
+            .expect("a datagram came back in time")
+            .unwrap();
+        assert_eq!(received, Some(len), "datagram {i}");
+        assert_eq!(&buffer[..len], &sent[..], "datagram {i}");
+    }
+    sender.shutdown().await.unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), receiver.recv(&mut buffer)).await;
+    assert!(matches!(ended, Ok(Ok(None))), "{ended:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_xudp_carries_many_datagrams_to_an_address_through_the_hub() {
+    let (echo, _) = echo_udp().await;
+    udp_echoes(transport::Target::from(echo), 300).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_xudp_carries_datagrams_to_a_domain_through_the_hub() {
+    let (echo, _) = echo_udp().await;
+    let target = transport::Target {
+        host: transport::TargetHost::Domain("localhost".into()),
+        port: echo.port(),
+    };
+    udp_echoes(target, 20).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_xudp_to_a_loopback_destination_is_refused() {
+    let lab = lab(rustls_target(), Mode::ServeRefusingLocal).await;
+    let client = connected(&lab, Client::new(None)).await;
+    let (echo, taken) = echo_udp().await;
+    let (mut sender, mut receiver) = client
+        .connect_udp(transport::Target::from(echo))
+        .await
+        .unwrap();
+    let _ = sender.send(b"hello").await;
+    let mut buffer = [0; 64];
+    let ended = tokio::time::timeout(Duration::from_secs(5), receiver.recv(&mut buffer)).await;
+    assert!(matches!(ended, Ok(Ok(None) | Err(_))), "{ended:?}");
+    assert_eq!(taken.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs SING_BOX_BIN (sing-box 1.14.4)"]
+async fn test_sing_box_client_carries_xudp_over_reality_through_the_hub() {
+    let lab = lab(rustls_target(), Mode::Serve).await;
+    let (echo, taken) = echo_udp().await;
+    let sing_box = sing_box_socks(reality_outbound(&lab));
+    let udp = SocksUdp::open(&sing_box).await;
+    socks_udp_echoes(&udp, "127.0.0.1", echo.port(), 300).await;
+    socks_udp_echoes(&udp, "localhost", echo.port(), 20).await;
+    assert_eq!(taken.load(Ordering::Relaxed), 320);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs SING_BOX_BIN (sing-box 1.14.4)"]
+async fn test_sing_box_xudp_reaches_the_hubs_wireguard_and_no_other_loopback_port() {
+    let wireguard = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let wireguard_address = wireguard.local_addr().unwrap();
+    let lab = lab_with(rustls_target(), wireguard_address, Mode::ServeRefusingLocal).await;
+    let (other, taken) = echo_udp().await;
+    let sing_box = sing_box_socks(reality_outbound(&lab));
+
+    let udp = SocksUdp::open(&sing_box).await;
+    udp.send("127.0.0.1", wireguard_address.port(), b"handshake")
+        .await;
+    let mut buffer = [0; 64];
+    let (len, from) =
+        tokio::time::timeout(Duration::from_secs(10), wireguard.recv_from(&mut buffer))
+            .await
+            .expect("the datagram reached the WireGuard socket")
+            .unwrap();
+    assert_eq!(&buffer[..len], b"handshake");
+    wireguard.send_to(b"reply", from).await.unwrap();
+    let reply = udp.receive(Duration::from_secs(10)).await;
+    assert_eq!(reply.as_deref(), Some(&b"reply"[..]));
+
+    let refused = SocksUdp::open(&sing_box).await;
+    refused.send("127.0.0.1", other.port(), b"hello").await;
+    assert_eq!(refused.receive(Duration::from_secs(3)).await, None);
+    assert_eq!(taken.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs SING_BOX_BIN (sing-box 1.14.4)"]
+async fn test_sing_box_client_carries_tcp_and_xudp_through_the_cdn_origin() {
+    let lab = cdn_lab(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)), false).await;
+    let (echo, _) = echo_tcp().await;
+    let (datagram_echo, taken) = echo_udp().await;
+    let sing_box = sing_box_socks(cdn_outbound(&lab));
+
+    let (mut stream, _) = socks_request(&sing_box, 1, "127.0.0.1", echo.port()).await;
+    echo_through(&mut stream).await;
+
+    let udp = SocksUdp::open(&sing_box).await;
+    socks_udp_echoes(&udp, "127.0.0.1", datagram_echo.port(), 100).await;
+    socks_udp_echoes(&udp, "localhost", datagram_echo.port(), 10).await;
+    assert_eq!(taken.load(Ordering::Relaxed), 110);
 }
