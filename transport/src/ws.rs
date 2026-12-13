@@ -11,12 +11,11 @@ use std::{
 
 use aws_lc_rs::digest;
 use base64::{Engine, engine::general_purpose::STANDARD};
+#[cfg(any(test, feature = "server"))]
+pub use origin::accept;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
 use crate::{error::Error, random};
-
-#[cfg(any(test, feature = "server"))]
-pub use origin::accept;
 
 const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 /// The longest HTTP head either side reads.

@@ -312,8 +312,9 @@ impl<H: Host> Host for HeldReload<'_, H> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use fake::{Call, FakeHost};
+
+    use super::*;
 
     #[test]
     fn test_unit_state_reads_the_word_systemctl_prints() {

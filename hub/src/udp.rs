@@ -283,12 +283,11 @@ async fn receive(key: Key, peer: SocketAddr, socket: Arc<UdpSocket>, events: mps
 
 #[cfg(test)]
 mod tests {
+    use shared::method::WG_PORT;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
         time::{sleep, timeout},
     };
-
-    use shared::method::WG_PORT;
 
     use super::*;
 
