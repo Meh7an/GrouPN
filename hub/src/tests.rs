@@ -1823,6 +1823,7 @@ async fn primed_down_lab(mode: Mode) -> (Gate, Lab) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(windows, ignore = "a refused loopback connect takes 2 s on Windows")]
 async fn test_a_dead_target_still_serves_authenticated_clients_from_the_cache() {
     let mut gate = Gate::new(rustls_target()).await;
     let lab = lab_tuned(gate.address, udp_echo().await, Mode::Serve, FAST).await;
@@ -1941,6 +1942,7 @@ async fn test_a_down_hub_closes_other_clients_at_once_and_relays_again_when_the_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(windows, ignore = "a refused loopback connect takes 2 s on Windows")]
 async fn test_with_no_cache_entry_authenticated_clients_fail_fast_until_a_live_handshake() {
     let mut gate = Gate::new(rustls_target()).await;
     gate.stop().await;
@@ -2032,6 +2034,7 @@ async fn test_dial_does_not_let_a_dead_first_address_spend_the_budget() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(windows, ignore = "a refused loopback connect takes 2 s on Windows")]
 async fn test_dial_tries_the_next_address_at_once_when_one_is_refused() {
     let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let closed_address = closed.local_addr().unwrap();
