@@ -120,7 +120,8 @@ enum UpdateCommand {
 enum RulesCommand {
     /// Both lists, in the order the rules were added.
     List,
-    /// Adds an address, a range or a domain to the end of a list.
+    /// Adds an address, a range, a domain or an application (`app:/usr/bin/firefox`) to the end
+    /// of a list.
     Add {
         list: ListArg,
         value: String,
@@ -144,7 +145,7 @@ enum RulesCommand {
     },
     /// Removes a rule from whichever list holds it.
     Remove { rule: String },
-    /// Adds the rules of a rules file (groupn-rules/1) to the end of their lists.
+    /// Adds the rules of a rules file (groupn-rules/1 or 2) to the end of their lists.
     Import {
         file: PathBuf,
         /// Shows what the import would do and changes nothing.
@@ -438,7 +439,13 @@ async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
                 Some(v1::list_rules_response::Result::Rules(rules)) => {
                     let rules = shared::RuleLists::try_from(rules)
                         .context("the agent sent rules this build cannot read")?;
-                    print!("{}", show::rules(&rules));
+                    let has_apps = rules.app_counts().total() > 0;
+                    let enforcement = if has_apps {
+                        app_enforcement(client).await
+                    } else {
+                        None
+                    };
+                    print!("{}", show::rules(&rules, enforcement));
                     Ok(())
                 }
                 Some(v1::list_rules_response::Result::Error(error)) => Err(refused(error)),
@@ -450,6 +457,7 @@ async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
                 list: v1::RuleList::from(list).into(),
                 value,
                 domain_match: domain_match(exact).into(),
+                profile: None,
             };
             let answer = client.add_rule(request).await?;
             stored(answer.into_inner().result.map(|result| match result {
@@ -469,6 +477,7 @@ async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
                 value: to.unwrap_or(rule),
                 domain_match: domain_match(exact).into(),
                 rule: Some(old),
+                profile: None,
             };
             let answer = client.update_rule(request).await?;
             stored(answer.into_inner().result.map(|result| match result {
@@ -559,6 +568,19 @@ async fn diagnostics(client: &mut Client, out: Option<PathBuf>) -> Result<()> {
     write_new(&path, report.text.as_bytes())?;
     println!("saved to {}", path.display());
     Ok(())
+}
+
+/// How far the agent enforces application rules, from its status; `None` when it cannot be read.
+async fn app_enforcement(client: &mut Client) -> Option<shared::AppEnforcement> {
+    let mut stream = client
+        .watch_status(v1::WatchStatusRequest {})
+        .await
+        .ok()?
+        .into_inner();
+    let status = stream.message().await.ok()??.status?;
+    AgentStatus::try_from(status)
+        .ok()
+        .map(|status| status.app_rules.enforcement)
 }
 
 fn domain_match(exact: bool) -> v1::DomainMatch {

@@ -649,6 +649,7 @@ pub const RULE_KIND_SUFFIX: &str = "And subdomains";
 pub const RULE_KIND_DOMAIN: &str = "This domain only";
 pub const RULE_KIND_ADDRESS: &str = "One address";
 pub const RULE_KIND_RANGE: &str = "Address range";
+pub const RULE_KIND_APP: &str = "Application";
 pub const RULE_EDIT: &str = "Edit…";
 pub const RULE_VALUE_LABEL: &str = "Domain, address or range";
 pub const RULE_MATCH_LABEL: &str = "Match";

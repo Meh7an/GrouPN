@@ -180,6 +180,8 @@ fn client_config(
     outbound: VlessOutbound,
     lists: &RuleLists,
 ) -> ClientConfig {
+    // These files are for sing-box, which gets no per-application rules from them.
+    let lists = &lists.without_apps();
     let tag = exit.as_str();
     let node = profile.peer.kind() == DeviceKind::Node;
     let want_lan = kind.uses_overlay();

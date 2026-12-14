@@ -1,6 +1,6 @@
 //! What the agent reports: the connection state, where each kind of traffic goes, and health.
 
-use std::net::Ipv4Addr;
+use std::{fmt, net::Ipv4Addr};
 
 use serde::{Deserialize, Serialize};
 
@@ -209,6 +209,51 @@ pub struct HealthCheck {
     pub router_tun_up: Option<bool>,
 }
 
+/// How far this device's agent enforces application rules, which depends on how the OS lets it
+/// find the application that owns a flow.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppEnforcement {
+    /// Every flow's application is found: a rule holds for all of its application's flows.
+    Exact,
+    /// The application is found by a lookup that can miss, so a flow may escape its rule; the
+    /// apps say so next to the setting.
+    BestEffort,
+    /// Rules are stored and listed, but this agent does not enforce them yet.
+    #[default]
+    NotYet,
+}
+
+impl AppEnforcement {
+    /// Whether the agent acts on application rules at all.
+    pub const fn is_enforced(self) -> bool {
+        !matches!(self, Self::NotYet)
+    }
+}
+
+impl fmt::Display for AppEnforcement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Exact => "exact",
+            Self::BestEffort => "best-effort",
+            Self::NotYet => "not yet",
+        })
+    }
+}
+
+/// The application rules, as the status shows them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppRuleStatus {
+    /// How many application rules are stored, in both lists.
+    pub stored: u32,
+    /// How many of them the agent acts on in this state: none while it does not enforce them;
+    /// otherwise the *always* ones while off or in the LAN profile, where a *never* rule has
+    /// nothing to keep direct, and all of them in the Internet and Full profiles. Off with some
+    /// is "off, N app rules active".
+    pub active: u32,
+    pub enforcement: AppEnforcement,
+}
+
 /// Everything the status stream carries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentStatus {
@@ -227,6 +272,9 @@ pub struct AgentStatus {
     /// some is "off, N services kept".
     #[serde(default)]
     pub services_kept: u32,
+    /// The application rules, which `rules` counts too.
+    #[serde(default)]
+    pub app_rules: AppRuleStatus,
     /// This device's overlay address; `None` until a profile is imported.
     pub address: Option<Ipv4Addr>,
     /// The latest health check; `None` before the first one.
@@ -296,6 +344,11 @@ mod tests {
                 never: 2,
             },
             services_kept: 2,
+            app_rules: AppRuleStatus {
+                stored: 2,
+                active: 1,
+                enforcement: AppEnforcement::BestEffort,
+            },
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(HealthCheck {
                 checked_at: Timestamp::from_unix_seconds(1_764_320_160),
@@ -339,6 +392,22 @@ mod tests {
         let status: AgentStatus = serde_json::from_str(json).unwrap();
         assert!(status.exits.is_empty());
         assert_eq!(status.services_kept, 0);
+        assert_eq!(status.app_rules, AppRuleStatus::default());
         assert_eq!(status.selection, None);
+    }
+
+    #[test]
+    fn test_app_enforcement_names_and_default() {
+        assert_eq!(AppEnforcement::default(), AppEnforcement::NotYet);
+        assert_eq!(AppEnforcement::Exact.to_string(), "exact");
+        assert_eq!(AppEnforcement::BestEffort.to_string(), "best-effort");
+        assert_eq!(AppEnforcement::NotYet.to_string(), "not yet");
+        assert!(AppEnforcement::Exact.is_enforced());
+        assert!(AppEnforcement::BestEffort.is_enforced());
+        assert!(!AppEnforcement::NotYet.is_enforced());
+        assert_eq!(
+            serde_json::to_string(&AppEnforcement::BestEffort).unwrap(),
+            r#""best_effort""#
+        );
     }
 }

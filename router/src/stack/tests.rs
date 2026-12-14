@@ -33,7 +33,7 @@ struct ToTarget {
 }
 
 impl Dispatch for ToTarget {
-    fn tcp(&self, target: SocketAddr, ends: Ends) {
+    fn tcp(&self, _client: SocketAddr, target: SocketAddr, ends: Ends) {
         self.seen.lock().unwrap().push(target);
         let Some(address) = self.target.filter(|_| target.port() == PORT) else {
             ends.refuse();
@@ -245,7 +245,7 @@ fn test_stack_refused_flow_is_reset_after_dispatch_sees_destination() {
 struct Keep(Mutex<Option<Ends>>);
 
 impl Dispatch for Keep {
-    fn tcp(&self, _target: SocketAddr, ends: Ends) {
+    fn tcp(&self, _client: SocketAddr, _target: SocketAddr, ends: Ends) {
         *self.0.lock().unwrap() = Some(ends);
     }
 

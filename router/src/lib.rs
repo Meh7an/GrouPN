@@ -11,6 +11,12 @@
 //! and a failed bind or dial resets the flow at once. Every other flow to a pinned address is
 //! refused, so it cannot reach the physical network. Each pinned address's `/32` is in
 //! [`NetworkConfig::overlay_routes`] for the platforms that need a route for the bound socket.
+//!
+//! A flow's application decides next (M3.2), before its name and its address: the platform's
+//! [`Platform::owners`] finds the owner, once per new flow and only while the plan holds an
+//! application rule. A flow whose owner is not found gets no application rule. While the plan
+//! captures all traffic only for such rules (`RouterPlan::app_capture`), every flow no rule
+//! claims goes straight back out.
 
 mod core;
 mod direct;
@@ -22,6 +28,7 @@ mod exit;
 mod fake;
 mod fakeip;
 mod net;
+mod owner;
 mod packet;
 mod platform;
 mod router;
@@ -36,6 +43,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub use error::Error;
 pub use exit::{DatagramReceiver, DatagramSender, Exit};
 pub use net::{Network, Target};
+pub use owner::{FlowKey, FlowOwners, NoOwners};
 pub use platform::{
     Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TunConfig, Wake,
 };

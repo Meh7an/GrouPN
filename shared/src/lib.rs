@@ -18,6 +18,7 @@
 
 mod admin;
 pub mod api;
+mod app;
 pub mod bundle;
 mod encoding;
 mod error;
@@ -42,6 +43,7 @@ pub use admin::{
     AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry, AuditOutcome,
     KeyFingerprint,
 };
+pub use app::{AppId, AppPlatform, AppRule, MAX_APP_ID_CHARS};
 pub use error::{DomainProblem, EncodedKind, LabelProblem, TextProblem, ValidationError};
 pub use keys::{
     CertificatePem, RealityPrivateKey, RealityPublicKey, ShortId, TlsPrivateKeyPem, VlessUuid,
@@ -56,9 +58,12 @@ pub use profile::{
     ServerSettings,
 };
 pub use rules::{
-    DomainMatch, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, most_specific_first,
+    APP_RULE_PREFIX, DomainMatch, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists,
+    most_specific_first,
 };
-pub use rules_file::{RULES_FILE_FORMAT, RULES_FILE_NAME, RuleImport, SkipReason, SkippedLine};
+pub use rules_file::{
+    RULES_FILE_FORMAT, RULES_FILE_FORMAT_V1, RULES_FILE_NAME, RuleImport, SkipReason, SkippedLine,
+};
 pub use secret::REDACTED;
 pub use service::{
     AccessLevel, LocalService, Protocol, Reachability, ServiceEntry, ServiceLevelOverride,
@@ -66,8 +71,9 @@ pub use service::{
 };
 pub use state_json::{CdnKeys, ClientKeys, ServerKeys, ServerState, StateError};
 pub use status::{
-    AgentStatus, ConnectionState, ExitFailure, ExitHealth, HealthCheck, PortHealth, ProcessEntry,
-    ProcessHealth, ReconnectCause, RouteState, Routes, Selection, StreamHealth, TunnelHealth,
+    AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, ExitFailure, ExitHealth,
+    HealthCheck, PortHealth, ProcessEntry, ProcessHealth, ReconnectCause, RouteState, Routes,
+    Selection, StreamHealth, TunnelHealth,
 };
 pub use time::Timestamp;
 

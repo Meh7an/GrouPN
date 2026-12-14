@@ -2,6 +2,7 @@
 //! down, reacts to what they report, runs the health checks, and publishes the status stream.
 
 use std::{
+    borrow::Cow,
     io,
     net::{Ipv4Addr, SocketAddr},
     time::Duration,
@@ -9,11 +10,12 @@ use std::{
 
 use overlay_core::{
     Mode, RouterInput, RouterPlan, ServicePin, TransportConfig, TunnelState, WhenDown,
+    active_app_rules,
 };
 use router::PhysicalPath;
 use shared::{
-    AgentStatus, CdnEndpoint, ClientProfile, ConnectionState, DomainName, Exit, ExitFailure,
-    ExitHealth, HealthCheck, Host, PortHealth, ProcessEntry, ProcessHealth, Profile,
+    AgentStatus, AppRuleStatus, CdnEndpoint, ClientProfile, ConnectionState, DomainName, Exit,
+    ExitFailure, ExitHealth, HealthCheck, Host, PortHealth, ProcessEntry, ProcessHealth, Profile,
     ReconnectCause as Cause, RuleLists, Selection, StreamHealth, Timestamp, TunnelHealth,
     method::LOCAL_FRAME_UDP_PORT,
 };
@@ -25,6 +27,7 @@ use tracing::{info, warn};
 use wgframe::{Client, ClientConfig, StreamStatus, Upstream};
 
 use crate::{
+    apps::AppRuleSupport,
     diagnostics::EventLog,
     error::Error,
     parts::{
@@ -69,6 +72,8 @@ pub struct Settings {
     pub frame_listen: SocketAddr,
     /// How long wgframe lets a handshake go unanswered before it replaces its stream.
     pub frame_stall_timeout: Duration,
+    /// What this OS does with application rules; a test sets what it needs.
+    pub apps: AppRuleSupport,
 }
 
 impl Default for Settings {
@@ -76,6 +81,7 @@ impl Default for Settings {
         Self {
             frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, LOCAL_FRAME_UDP_PORT)),
             frame_stall_timeout: Duration::from_secs(15),
+            apps: AppRuleSupport::current(),
         }
     }
 }
@@ -449,6 +455,10 @@ where
             routes: shared::Routes::default(),
             rules: state.rules.counts(),
             services_kept: 0,
+            app_rules: AppRuleStatus {
+                enforcement: settings.apps.enforcement,
+                ..AppRuleStatus::default()
+            },
             address: None,
             health: None,
         });
@@ -758,7 +768,7 @@ where
         let exit = self.state.selection.map(|selection| selection.exit);
         match exit {
             Some(exit)
-                if (self.state.rules.counts().always > 0 || kept)
+                if (self.enforced_rules().counts().always > 0 || kept)
                     && self.state.profile.is_some() =>
             {
                 self.ensure_exit(exit).await;
@@ -1307,7 +1317,7 @@ where
         let server_address = self.server_address(profile);
         let pins = pins::plan_pins(mode, self.pins(mode));
         let plan = RouterPlan::new(RouterInput {
-            lists: &self.state.rules,
+            lists: &self.enforced_rules(),
             mode,
             tunnel: if self.state.exit.up {
                 TunnelState::Up
@@ -1317,6 +1327,7 @@ where
             when_down: WHEN_DOWN,
             server_address,
             pins: &pins,
+            apps_capture_all: self.settings.apps.captures_all(),
         });
         self.state.captured = None;
         self.parts.router.apply(&plan).await?;
@@ -1324,6 +1335,33 @@ where
             self.state.captured = Some((mode, server_address));
         }
         Ok(())
+    }
+
+    /// The rules the agent acts on: the stored ones, without the application rules while this
+    /// OS's agent does not enforce them yet, so that they neither keep the exit up nor change
+    /// the router's plan.
+    fn enforced_rules(&self) -> Cow<'_, RuleLists> {
+        if self.settings.apps.enforcement.is_enforced() {
+            Cow::Borrowed(&self.state.rules)
+        } else {
+            Cow::Owned(self.state.rules.without_apps())
+        }
+    }
+
+    /// The application rules as the status shows them. Without a profile there is no router
+    /// plan, so none of them acts.
+    fn app_rule_status(&self) -> AppRuleStatus {
+        let enforcement = self.settings.apps.enforcement;
+        let active = if enforcement.is_enforced() && self.state.profile.is_some() {
+            active_app_rules(&self.state.rules, self.current_mode())
+        } else {
+            0
+        };
+        AppRuleStatus {
+            stored: self.state.rules.app_counts().total(),
+            active,
+            enforcement,
+        }
     }
 
     /// The exit's own address, which the router keeps out of its capture.
@@ -1391,11 +1429,12 @@ where
             routes: routes(
                 state.connection,
                 state.selection,
-                state.rules.counts(),
+                self.enforced_rules().counts(),
                 state.exit.up,
             ),
             rules: state.rules.counts(),
             services_kept: u32::try_from(self.pins(self.current_mode()).len()).unwrap_or(u32::MAX),
+            app_rules: self.app_rule_status(),
             address: state.profile.as_ref().map(|profile| profile.peer.address()),
             health: state.health.clone(),
         };
@@ -2210,6 +2249,151 @@ mod tests {
         assert_eq!(agent.transport.disconnects(), 1);
         assert!(agent.router.last_plan().tun_routes.is_empty());
         assert_eq!(agent.status().routes.always, None);
+    }
+
+    fn app_rules(always: &[&str], never: &[&str]) -> RuleLists {
+        let mut lists = RuleLists::new();
+        for (kind, ids) in [(RuleListKind::Always, always), (RuleListKind::Never, never)] {
+            for id in ids {
+                let rule = RoutingRule::parse(&format!("app:{id}"), DomainMatch::default());
+                lists.add(kind, rule.unwrap()).unwrap();
+            }
+        }
+        lists
+    }
+
+    /// An agent on an OS that enforces application rules as `enforcement` says, and whose router
+    /// needs the TUN to take everything for them when `needs_capture`.
+    async fn with_app_support(enforcement: shared::AppEnforcement, needs_capture: bool) -> Harness {
+        let agent = Harness::start(Settings {
+            frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            apps: AppRuleSupport {
+                enforcement,
+                needs_capture,
+            },
+            ..Settings::default()
+        });
+        agent
+            .handle
+            .import(sample_profile(), selection(Profile::Full, Exit::Reality))
+            .await
+            .unwrap();
+        agent
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_app_rules_not_enforced_yet_are_stored_and_reported_but_change_nothing() {
+        let agent = with_app_support(shared::AppEnforcement::NotYet, true).await;
+
+        agent
+            .handle
+            .set_rules(app_rules(&["/usr/bin/a"], &["/usr/bin/b"]))
+            .await
+            .unwrap();
+
+        let status = agent.status();
+        assert_eq!(status.rules.always, 1);
+        assert_eq!(status.rules.never, 1);
+        assert_eq!(status.app_rules.stored, 2);
+        assert_eq!(status.app_rules.active, 0);
+        assert_eq!(status.app_rules.enforcement, shared::AppEnforcement::NotYet);
+        assert_eq!(status.routes.always, None, "no rule that acts");
+        let plan = agent.router.last_plan();
+        assert!(plan.tun_routes.is_empty());
+        assert!(plan.entries.is_empty());
+        assert!(!plan.app_capture, "even where the OS needs the capture");
+        assert!(
+            agent.transport.connects().is_empty(),
+            "the exit is not kept up"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_always_app_rule_makes_the_tun_take_everything_while_off_where_the_os_needs_it() {
+        let agent = with_app_support(shared::AppEnforcement::Exact, true).await;
+
+        agent
+            .handle
+            .set_rules(app_rules(&["/usr/bin/a"], &[]))
+            .await
+            .unwrap();
+
+        let status = agent.status();
+        assert_eq!(status.connection, ConnectionState::Off);
+        assert_eq!(status.app_rules.active, 1);
+        assert_eq!(status.routes.always, Some(RouteState::Through));
+        let plan = agent.router.last_plan();
+        assert_eq!(plan.mode, Mode::Off);
+        assert!(plan.app_capture);
+        assert_eq!(
+            plan.tun_routes,
+            ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]
+        );
+        assert_eq!(
+            plan.unmatched,
+            Route::Direct,
+            "everything else goes straight back out"
+        );
+        assert_eq!(agent.transport.connects(), [Exit::Reality]);
+        assert_eq!(agent.tunnel.ups(), 0, "WireGuard stays off");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_app_rule_needs_no_capture_where_the_os_marks_the_traffic_itself() {
+        let agent = with_app_support(shared::AppEnforcement::Exact, false).await;
+
+        agent
+            .handle
+            .set_rules(app_rules(&["/usr/bin/a"], &[]))
+            .await
+            .unwrap();
+
+        let plan = agent.router.last_plan();
+        assert!(!plan.app_capture);
+        assert!(plan.tun_routes.is_empty());
+        assert_eq!(plan.entries.len(), 1, "the rule is in the plan");
+        assert_eq!(agent.status().app_rules.active, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_never_app_rule_alone_changes_nothing_while_off() {
+        let agent = with_app_support(shared::AppEnforcement::BestEffort, true).await;
+
+        agent
+            .handle
+            .set_rules(app_rules(&[], &["/usr/bin/b"]))
+            .await
+            .unwrap();
+
+        let status = agent.status();
+        assert_eq!(status.app_rules.stored, 1);
+        assert_eq!(
+            status.app_rules.active, 0,
+            "nothing to keep direct while off"
+        );
+        let plan = agent.router.last_plan();
+        assert!(!plan.app_capture);
+        assert!(plan.tun_routes.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_connected_in_full_every_app_rule_acts() {
+        let agent = with_app_support(shared::AppEnforcement::Exact, true).await;
+        agent
+            .handle
+            .set_rules(app_rules(&["/usr/bin/a"], &["/usr/bin/b"]))
+            .await
+            .unwrap();
+
+        agent.handle.connect(None).await.unwrap();
+
+        let status = agent.until(is_connected).await;
+        assert_eq!(status.app_rules.active, 2);
+        let plan = agent.router.last_plan();
+        assert_eq!(plan.mode, Mode::Full);
+        assert_eq!(plan.entries.len(), 2);
+        assert_eq!(plan.entries[0].route, Route::Vpn);
+        assert_eq!(plan.entries[1].route, Route::Direct);
     }
 
     #[tokio::test(start_paused = true)]
@@ -3060,6 +3244,7 @@ mod tests {
         let agent = Harness::start(Settings {
             frame_listen: frame,
             frame_stall_timeout: Duration::from_millis(200),
+            ..Settings::default()
         });
         agent
             .handle

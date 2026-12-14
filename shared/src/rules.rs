@@ -3,15 +3,23 @@
 //! This module checks entries, keeps the lists consistent, and orders them the way the router
 //! decides, which the apps show too. Matching names and addresses against that order and
 //! rendering rules into sing-box configs belong to `core` (M2.1).
+//!
+//! An application rule (M3.2) is a rule of the same lists, written `app:` before the
+//! application's identifier, such as `app:/usr/bin/firefox`. A domain never holds a colon, so the
+//! prefix is unambiguous. Application rules decide before every domain and address rule.
 
 use std::{cmp::Reverse, fmt, net::Ipv4Addr};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    app::AppRule,
     error::ValidationError,
     net::{DomainName, Ipv4Network, looks_like_ipv4},
 };
+
+/// What an application rule's value starts with.
+pub const APP_RULE_PREFIX: &str = "app:";
 
 /// One routing rule. Each kind matches one sing-box rule field.
 ///
@@ -28,6 +36,8 @@ pub enum RoutingRule {
     Ip(Ipv4Addr),
     /// An IPv4 range (sing-box `ip_cidr`).
     Cidr(Ipv4Network),
+    /// Every flow of one application.
+    App(AppRule),
 }
 
 /// How a domain rule matches, as the add form's Match choice sets it.
@@ -43,13 +53,18 @@ pub enum DomainMatch {
 
 impl RoutingRule {
     /// Parses one value as the add form takes it: an IPv4 address (`203.0.113.7`), an IPv4
-    /// range (`203.0.113.0/24`) or a domain. `domain_match` applies to domains only.
+    /// range (`203.0.113.0/24`), an application (`app:/usr/bin/firefox`) or a domain.
+    /// `domain_match` applies to domains only. An application rule is for the current profile.
     ///
     /// # Errors
     /// [`ValidationError::Address`] for a malformed address or range (such as `300.1.1.1`),
-    /// [`ValidationError::HostBitsSet`], [`ValidationError::ZeroPrefix`], or
-    /// [`ValidationError::Domain`].
+    /// [`ValidationError::HostBitsSet`], [`ValidationError::ZeroPrefix`],
+    /// [`ValidationError::AppId`], or [`ValidationError::Domain`].
     pub fn parse(input: &str, domain_match: DomainMatch) -> Result<Self, ValidationError> {
+        if let Some(app) = input.strip_prefix(APP_RULE_PREFIX) {
+            let id = app.parse()?;
+            return Ok(Self::App(AppRule::new(id, None)));
+        }
         if input.contains('/') {
             return input.parse::<Ipv4Network>().and_then(Self::from_network);
         }
@@ -73,9 +88,14 @@ impl RoutingRule {
         matches!(self, Self::Domain(_) | Self::DomainSuffix(_))
     }
 
+    /// Whether the rule names an application.
+    pub fn is_app(&self) -> bool {
+        matches!(self, Self::App(_))
+    }
+
     /// How specific the rule is among rules of its kind, domains or addresses; where two
     /// overlap, the more specific wins. A domain counts its labels twice, plus one when exact;
-    /// an address counts its prefix length.
+    /// an address counts its prefix length. Applications never overlap, so they count zero.
     pub fn specificity(&self) -> usize {
         let labels = |name: &DomainName| name.as_str().split('.').count();
         match self {
@@ -83,6 +103,7 @@ impl RoutingRule {
             Self::DomainSuffix(name) => labels(name) * 2,
             Self::Ip(_) => 32,
             Self::Cidr(network) => usize::from(network.prefix_len()),
+            Self::App(_) => 0,
         }
     }
 
@@ -97,12 +118,14 @@ impl RoutingRule {
 }
 
 impl fmt::Display for RoutingRule {
-    /// Writes the rule's value, without its match kind.
+    /// Writes the rule's value, without its match kind or profile. An application is written as
+    /// [`RoutingRule::parse`] reads it, with its `app:` prefix.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Domain(name) | Self::DomainSuffix(name) => write!(f, "{name}"),
             Self::Ip(address) => write!(f, "{address}"),
             Self::Cidr(network) => write!(f, "{network}"),
+            Self::App(rule) => write!(f, "{APP_RULE_PREFIX}{}", rule.id()),
         }
     }
 }
@@ -114,6 +137,7 @@ enum UncheckedRule {
     DomainSuffix(DomainName),
     Ip(Ipv4Addr),
     Cidr(Ipv4Network),
+    App(AppRule),
 }
 
 impl TryFrom<UncheckedRule> for RoutingRule {
@@ -125,6 +149,7 @@ impl TryFrom<UncheckedRule> for RoutingRule {
             UncheckedRule::DomainSuffix(name) => Ok(Self::DomainSuffix(name)),
             UncheckedRule::Ip(address) => Ok(Self::Ip(address)),
             UncheckedRule::Cidr(network) => Self::from_network(network),
+            UncheckedRule::App(rule) => Ok(Self::App(rule)),
         }
     }
 }
@@ -210,6 +235,35 @@ impl RuleLists {
         }
     }
 
+    /// Returns how many application rules each list holds; they are counted in
+    /// [`counts`](Self::counts) too.
+    pub fn app_counts(&self) -> RuleCounts {
+        let count = |rules: &[RoutingRule]| {
+            let apps = rules.iter().filter(|rule| rule.is_app()).count();
+            u32::try_from(apps).unwrap_or(u32::MAX)
+        };
+        RuleCounts {
+            always: count(&self.always),
+            never: count(&self.never),
+        }
+    }
+
+    /// Returns the lists without their application rules, for an agent that does not enforce
+    /// them.
+    pub fn without_apps(&self) -> Self {
+        let kept = |rules: &[RoutingRule]| {
+            rules
+                .iter()
+                .filter(|rule| !rule.is_app())
+                .cloned()
+                .collect()
+        };
+        Self {
+            always: kept(&self.always),
+            never: kept(&self.never),
+        }
+    }
+
     /// Returns the list that holds `rule`, if any.
     pub fn find(&self, rule: &RoutingRule) -> Option<RuleListKind> {
         if self.always.contains(rule) {
@@ -284,15 +338,22 @@ impl RuleLists {
     }
 }
 
-/// Every entry of both lists with its list, most specific first: domains by label count, an
-/// exact entry before a suffix entry of the same length, then addresses by prefix length.
-/// Entries of equal rank keep the lists' order, *always* before *never*.
+/// Every entry of both lists with its list, in the order the router decides: applications first,
+/// then domains by label count, an exact entry before a suffix entry of the same length, then
+/// addresses by prefix length. Entries of equal rank keep the lists' order, *always* before
+/// *never*.
 pub fn most_specific_first(lists: &RuleLists) -> Vec<(&RoutingRule, RuleListKind)> {
     let mut entries: Vec<_> = [RuleListKind::Always, RuleListKind::Never]
         .into_iter()
         .flat_map(|kind| lists.list(kind).iter().map(move |rule| (rule, kind)))
         .collect();
-    entries.sort_by_key(|(rule, _)| (!rule.is_domain(), Reverse(rule.specificity())));
+    entries.sort_by_key(|(rule, _)| {
+        (
+            !rule.is_app(),
+            !rule.is_domain(),
+            Reverse(rule.specificity()),
+        )
+    });
     entries
 }
 
@@ -551,5 +612,175 @@ mod tests {
     fn test_rule_lists_serde_refuses_a_rule_in_both_lists() {
         let json = r#"{"always":[{"ip":"1.2.3.4"}],"never":[{"cidr":"1.2.3.4/32"}]}"#;
         assert!(serde_json::from_str::<RuleLists>(json).is_err());
+    }
+
+    #[test]
+    fn test_routing_rule_parse_app_takes_everything_after_the_prefix() {
+        for (input, id) in [
+            ("app:/usr/bin/firefox", "/usr/bin/firefox"),
+            (
+                r"app:C:\Program Files\Foo\foo.exe",
+                r"C:\Program Files\Foo\foo.exe",
+            ),
+            ("app:com.apple.Safari", "com.apple.Safari"),
+            ("app:firefox", "firefox"),
+        ] {
+            let parsed = rule(input);
+            assert!(parsed.is_app(), "{input}");
+            assert_eq!(
+                parsed,
+                RoutingRule::App(AppRule::new(id.parse().unwrap(), None))
+            );
+            assert_eq!(parsed.to_string(), input);
+        }
+    }
+
+    #[test]
+    fn test_routing_rule_parse_app_refuses_what_an_identifier_refuses() {
+        for input in [
+            "app:",
+            "app: /usr/bin/x",
+            "app:/usr/bin/x ",
+            "app:/usr/\tbin",
+        ] {
+            assert!(
+                matches!(
+                    RoutingRule::parse(input, DomainMatch::WithSubdomains),
+                    Err(ValidationError::AppId(_))
+                ),
+                "{input:?}"
+            );
+        }
+        let long = format!("app:{}", "a".repeat(2000));
+        assert!(RoutingRule::parse(&long, DomainMatch::Exact).is_err());
+    }
+
+    #[test]
+    fn test_routing_rule_app_prefix_is_not_a_domain_or_an_address() {
+        assert!(RoutingRule::parse("App:/usr/bin/x", DomainMatch::Exact).is_err());
+        assert!(RoutingRule::parse("app.example.com", DomainMatch::Exact).is_ok());
+        assert!(!rule("app.example.com").is_app());
+        assert!(!rule("203.0.113.0/24").is_app());
+    }
+
+    #[test]
+    fn test_rule_lists_app_rule_is_in_one_list_once() {
+        let mut lists = RuleLists::new();
+        lists
+            .add(RuleListKind::Always, rule("app:/usr/bin/firefox"))
+            .unwrap();
+
+        assert_eq!(
+            lists.add(RuleListKind::Never, rule("app:/usr/bin/firefox")),
+            Err(RuleError::AlreadyInList {
+                rule: rule("app:/usr/bin/firefox"),
+                list: RuleListKind::Always
+            })
+        );
+        assert!(
+            lists
+                .add(RuleListKind::Never, rule("app:/usr/bin/firefox-esr"))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn test_rule_lists_windows_path_typed_two_ways_is_one_rule() {
+        let mut lists = RuleLists::new();
+        lists
+            .add(
+                RuleListKind::Always,
+                rule(r"app:C:\Program Files\Foo\foo.exe"),
+            )
+            .unwrap();
+
+        let same = rule("app:c:/program files/foo/FOO.EXE");
+
+        assert!(lists.add(RuleListKind::Never, same.clone()).is_err());
+        assert_eq!(lists.find(&same), Some(RuleListKind::Always));
+        assert_eq!(lists.remove(&same), Some(RuleListKind::Always));
+        assert!(lists.is_empty());
+    }
+
+    #[test]
+    fn test_rule_lists_app_rule_replaces_and_counts_like_any_rule() {
+        let mut lists = lists(&["app:/usr/bin/a", "a.example"], &["app:/usr/bin/b"]);
+        assert_eq!(
+            lists.counts(),
+            RuleCounts {
+                always: 2,
+                never: 1
+            }
+        );
+        assert_eq!(
+            lists.app_counts(),
+            RuleCounts {
+                always: 1,
+                never: 1
+            }
+        );
+
+        let done = lists.replace(
+            &rule("app:/usr/bin/a"),
+            RuleListKind::Never,
+            rule("app:/usr/bin/c"),
+        );
+
+        assert_eq!(done, Some(Ok(())));
+        assert_eq!(
+            lists.list(RuleListKind::Never),
+            [rule("app:/usr/bin/b"), rule("app:/usr/bin/c")]
+        );
+    }
+
+    #[test]
+    fn test_rule_lists_without_apps_keeps_the_rest_in_order() {
+        let both = lists(
+            &["a.example", "app:/usr/bin/a", "203.0.113.0/24"],
+            &["app:/usr/bin/b", "b.example"],
+        );
+
+        assert_eq!(
+            both.without_apps(),
+            lists(&["a.example", "203.0.113.0/24"], &["b.example"])
+        );
+        assert_eq!(RuleLists::new().without_apps(), RuleLists::new());
+    }
+
+    #[test]
+    fn test_most_specific_first_puts_applications_before_every_domain_and_address() {
+        let lists = lists(
+            &["deep.cdn.example.com", "203.0.113.7", "app:/usr/bin/a"],
+            &["app:/usr/bin/b", "cdn.example.com"],
+        );
+
+        let order: Vec<String> = most_specific_first(&lists)
+            .into_iter()
+            .map(|(rule, kind)| format!("{kind:?} {rule}"))
+            .collect();
+
+        assert_eq!(
+            order,
+            [
+                "Always app:/usr/bin/a",
+                "Never app:/usr/bin/b",
+                "Always deep.cdn.example.com",
+                "Never cdn.example.com",
+                "Always 203.0.113.7",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_routing_rule_serde_names_an_app_and_reads_a_list_saved_before_apps() {
+        let app = rule("app:/usr/bin/firefox");
+        let json = serde_json::to_string(&app).unwrap();
+        assert_eq!(json, r#"{"app":{"id":"/usr/bin/firefox"}}"#);
+        assert_eq!(serde_json::from_str::<RoutingRule>(&json).unwrap(), app);
+
+        let before = r#"{"always":[{"domain_suffix":"example.com"},{"ip":"1.2.3.4"}],"never":[]}"#;
+        let lists: RuleLists = serde_json::from_str(before).unwrap();
+        assert_eq!(lists.counts().total(), 2);
+        assert!(serde_json::from_str::<RoutingRule>(r#"{"app":{"id":""}}"#).is_err());
     }
 }

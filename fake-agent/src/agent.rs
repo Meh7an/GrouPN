@@ -15,10 +15,10 @@ use std::{
 
 use contract::{AgentError, BundleSummary, CONTRACT_REVISION, ServiceLevelChange, ServiceView, v1};
 use shared::{
-    AccessLevel, AddressLease, AdminAction, AgentStatus, ConnectionState, DomainMatch, Exit,
-    HostNumber, LocalService, Peer, PeerName, Profile, RULES_FILE_NAME, RouteState, Routes,
-    RoutingRule, RuleCounts, RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec,
-    Timestamp,
+    AccessLevel, AddressLease, AdminAction, AgentStatus, AppEnforcement, AppRuleStatus,
+    ConnectionState, DomainMatch, Exit, HostNumber, LocalService, Peer, PeerName, Profile,
+    RULES_FILE_NAME, RouteState, Routes, RoutingRule, RuleCounts, RuleListKind, RuleLists,
+    Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
         SignedAdminAction, check_services,
@@ -141,6 +141,9 @@ struct World {
     level_overrides: Vec<ServiceLevelOverride>,
     /// Whether the status counts the services kept by pin.
     counts_services_kept: bool,
+    /// How far the agent enforces application rules; like the real one's on an OS whose lookup
+    /// is not there yet, it starts as "not yet".
+    app_enforcement: AppEnforcement,
     /// When the services were last listed live: the time of the saved list.
     services_synced_at: Option<Timestamp>,
     health: HealthMode,
@@ -210,8 +213,30 @@ impl World {
             routes: routes(self.connection, self.selection, self.rules.counts()),
             rules: self.rules.counts(),
             services_kept: self.services_kept(),
+            app_rules: self.app_rules(),
             address: self.device.as_ref().map(|device| device.peer.address()),
             health: health::check(self.health, self.connection, Timestamp::now()),
+        }
+    }
+
+    /// The application rules as the real agent counts them: the *always* ones act while off and
+    /// in the LAN profile, all of them in the Internet and Full profiles, and none while
+    /// the rules are not enforced.
+    fn app_rules(&self) -> AppRuleStatus {
+        let apps = self.rules.app_counts();
+        let everything = self
+            .connection
+            .selection()
+            .is_some_and(|selection| selection.profile.uses_internet());
+        let active = match (self.app_enforcement.is_enforced(), self.device.is_some()) {
+            (true, true) if everything => apps.total(),
+            (true, true) => apps.always,
+            _ => 0,
+        };
+        AppRuleStatus {
+            stored: apps.total(),
+            active,
+            enforcement: self.app_enforcement,
         }
     }
 
@@ -314,6 +339,7 @@ impl FakeAgent {
             local,
             level_overrides: Vec::new(),
             counts_services_kept: scenario.counts_services_kept(),
+            app_enforcement: AppEnforcement::default(),
             services_synced_at,
             health,
             auto_update: true,
@@ -400,6 +426,13 @@ impl FakeAgent {
         world.device = None;
         world.selection = None;
         world.connection = ConnectionState::Off;
+        self.publish(&world);
+    }
+
+    /// Sets how far the agent says it enforces application rules.
+    pub fn set_app_enforcement(&self, enforcement: AppEnforcement) {
+        let mut world = self.world();
+        world.app_enforcement = enforcement;
         self.publish(&world);
     }
 
@@ -822,6 +855,16 @@ impl FakeAgent {
     }
 }
 
+/// Refuses a rule for a named profile, as the real agent does: this version has one profile.
+fn refuse_profile(profile: Option<&str>) -> Result<(), Status> {
+    match profile {
+        Some(name) if !name.is_empty() => Err(Status::invalid_argument(
+            "rules are for the current profile in this version: leave profile unset",
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Where each kind of traffic goes in a state: the fake's stand-in for M2.2's policy.
 fn routes(connection: ConnectionState, selection: Option<Selection>, rules: RuleCounts) -> Routes {
     use RouteState::{Bypassed, Direct, Through, Unreachable, Waiting};
@@ -1084,6 +1127,7 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::AddRuleRequest>,
     ) -> Result<Response<v1::AddRuleResponse>, Status> {
         let request = request.into_inner();
+        refuse_profile(request.profile.as_deref())?;
         let list = RuleListKind::try_from(request.list())?;
         let domain_match = DomainMatch::try_from(request.domain_match()).unwrap_or_default();
         let result = self.change_rules(|rules| {
@@ -1105,6 +1149,7 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::UpdateRuleRequest>,
     ) -> Result<Response<v1::UpdateRuleResponse>, Status> {
         let request = request.into_inner();
+        refuse_profile(request.profile.as_deref())?;
         let list = RuleListKind::try_from(request.list())?;
         let domain_match = DomainMatch::try_from(request.domain_match()).unwrap_or_default();
         let old = RoutingRule::try_from(request.rule.ok_or(contract::MappingError::Missing {
@@ -2048,6 +2093,7 @@ mod tests {
             list: list.into(),
             value: value.to_owned(),
             domain_match: v1::DomainMatch::WithSubdomains.into(),
+            profile: None,
         });
         agent.add_rule(request).await.unwrap().into_inner()
     }
@@ -2076,6 +2122,7 @@ mod tests {
                 list: v1::RuleList::Never.into(),
                 value: "example.com".to_owned(),
                 domain_match: v1::DomainMatch::WithSubdomains.into(),
+                profile: None,
             }))
             .await
             .unwrap()
@@ -2164,5 +2211,93 @@ mod tests {
     fn test_routes_without_profile_are_empty() {
         let routes = routes(ConnectionState::Off, None, RuleCounts::default());
         assert_eq!(routes, Routes::default());
+    }
+
+    async fn add_rule_in_profile(
+        agent: &FakeAgent,
+        value: &str,
+        profile: Option<&str>,
+    ) -> Result<v1::AddRuleResponse, Status> {
+        let request = v1::AddRuleRequest {
+            list: v1::RuleList::Always.into(),
+            value: value.to_owned(),
+            domain_match: v1::DomainMatch::WithSubdomains.into(),
+            profile: profile.map(str::to_owned),
+        };
+        agent
+            .add_rule(Request::new(request))
+            .await
+            .map(Response::into_inner)
+    }
+
+    #[tokio::test]
+    async fn test_application_rules_are_stored_listed_and_counted_but_not_enforced() {
+        let agent = agent(Scenario::Ready, false);
+
+        let added = add_rule(&agent, v1::RuleList::Always, "app:/usr/bin/firefox").await;
+        let Some(v1::add_rule_response::Result::Rule(rule)) = added.result else {
+            panic!("{added:?}");
+        };
+        assert!(matches!(rule.rule, Some(v1::routing_rule::Rule::App(_))));
+        add_rule(&agent, v1::RuleList::Never, "app:com.apple.Safari").await;
+
+        let status = agent.status();
+        assert_eq!(
+            status.rules,
+            RuleCounts {
+                always: 1,
+                never: 1
+            }
+        );
+        assert_eq!(status.app_rules.stored, 2);
+        assert_eq!(status.app_rules.active, 0);
+        assert_eq!(status.app_rules.enforcement, AppEnforcement::NotYet);
+        assert_eq!(agent.world().rules.list(RuleListKind::Always).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_application_rules_act_as_the_enforcement_says() {
+        let agent = agent(Scenario::Ready, false);
+        add_rule(&agent, v1::RuleList::Always, "app:/a").await;
+        add_rule(&agent, v1::RuleList::Never, "app:/b").await;
+
+        agent.set_app_enforcement(AppEnforcement::BestEffort);
+        let off = agent.status().app_rules;
+        assert_eq!(
+            (off.stored, off.active),
+            (2, 1),
+            "only the always one acts while off"
+        );
+
+        agent.enter(Phase::Connected).unwrap();
+        let connected = agent.status().app_rules;
+        assert_eq!(connected.enforcement, AppEnforcement::BestEffort);
+        assert_eq!(connected.active, 2, "in Full the never rule acts too");
+    }
+
+    #[tokio::test]
+    async fn test_a_rule_for_a_named_profile_is_refused_and_an_empty_name_is_not() {
+        let agent = agent(Scenario::Ready, false);
+
+        let refused = add_rule_in_profile(&agent, "app:/a", Some("work")).await;
+        assert_eq!(refused.unwrap_err().code(), tonic::Code::InvalidArgument);
+        assert!(
+            add_rule_in_profile(&agent, "app:/a", Some(""))
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_an_application_rule_with_a_bad_id_is_refused_with_the_validation_error() {
+        let agent = agent(Scenario::Ready, false);
+
+        let answer = add_rule(&agent, v1::RuleList::Always, "app:").await;
+
+        assert!(matches!(
+            answer.result,
+            Some(v1::add_rule_response::Result::Error(_))
+        ));
+        assert_eq!(agent.status().app_rules.stored, 0);
     }
 }

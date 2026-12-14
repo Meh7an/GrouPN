@@ -6,8 +6,8 @@ use anyhow::{Context, Result};
 use contract::{BundleSummary, ServiceView, v1};
 pub use shared::status_text::status;
 use shared::{
-    AuditOutcome, DeviceKind, LocalService, Presence, Protocol, Reachability, RoutingRule,
-    RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
+    AppEnforcement, AuditOutcome, DeviceKind, LocalService, Presence, Protocol, Reachability,
+    RoutingRule, RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
     api::{AuditLog, PeerList},
     status_text::ago,
 };
@@ -17,8 +17,19 @@ pub fn rule(rule: &RoutingRule) -> String {
     rule.to_string()
 }
 
-/// Both lists, one rule per line, exact domains marked.
-pub fn rules(rules: &RuleLists) -> String {
+/// How an application rule is marked in the lists, by how far this device's agent enforces
+/// them; `None` when that is not known.
+fn app_mark(enforcement: Option<AppEnforcement>) -> &'static str {
+    match enforcement {
+        None | Some(AppEnforcement::Exact) => "  (app)",
+        Some(AppEnforcement::BestEffort) => "  (app, best-effort)",
+        Some(AppEnforcement::NotYet) => "  (app, not enforced on this device yet)",
+    }
+}
+
+/// Both lists, one rule per line, exact domains and applications marked. An application rule
+/// says how far this device's agent enforces it, `enforcement` being its status's.
+pub fn rules(rules: &RuleLists, enforcement: Option<AppEnforcement>) -> String {
     let mut text = String::new();
     for kind in [RuleListKind::Always, RuleListKind::Never] {
         let _ = writeln!(text, "{kind}:");
@@ -27,12 +38,12 @@ pub fn rules(rules: &RuleLists) -> String {
             text.push_str("  (none)\n");
         }
         for entry in list {
-            let exact = if matches!(entry, RoutingRule::Domain(_)) {
-                "  (exact)"
-            } else {
-                ""
+            let mark = match entry {
+                RoutingRule::Domain(_) => "  (exact)",
+                RoutingRule::App(_) => app_mark(enforcement),
+                RoutingRule::DomainSuffix(_) | RoutingRule::Ip(_) | RoutingRule::Cidr(_) => "",
             };
-            let _ = writeln!(text, "  {}{exact}", rule(entry));
+            let _ = writeln!(text, "  {}{mark}", rule(entry));
         }
     }
     text
@@ -306,6 +317,42 @@ mod tests {
                 reachability: Reachability::NotChecked,
             },
             local_level,
+        }
+    }
+
+    fn app_lists() -> RuleLists {
+        let mut lists = RuleLists::new();
+        for (kind, value) in [
+            (RuleListKind::Always, "example.com"),
+            (RuleListKind::Always, "app:/usr/bin/firefox"),
+            (RuleListKind::Never, "app:com.apple.Safari"),
+        ] {
+            let rule = RoutingRule::parse(value, shared::DomainMatch::WithSubdomains).unwrap();
+            lists.add(kind, rule).unwrap();
+        }
+        lists
+    }
+
+    #[test]
+    fn test_rules_mark_each_application_by_how_far_it_is_enforced() {
+        let lists = app_lists();
+
+        let not_yet = rules(&lists, Some(AppEnforcement::NotYet));
+        assert!(
+            not_yet.contains("  app:/usr/bin/firefox  (app, not enforced on this device yet)\n"),
+            "{not_yet}"
+        );
+        assert!(not_yet.contains("  example.com\n"), "{not_yet}");
+
+        let best = rules(&lists, Some(AppEnforcement::BestEffort));
+        assert!(
+            best.contains("  app:com.apple.Safari  (app, best-effort)\n"),
+            "{best}"
+        );
+
+        for known in [None, Some(AppEnforcement::Exact)] {
+            let plain = rules(&lists, known);
+            assert!(plain.contains("  app:/usr/bin/firefox  (app)\n"), "{plain}");
         }
     }
 

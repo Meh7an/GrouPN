@@ -9,13 +9,14 @@ use contract::{
 use prost::Message;
 use shared::{
     AccessLevel, AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome,
-    AgentStatus, AuditEntry, AuditOutcome, CdnPort, CdnSettings, ClientProfile, ConnectionState,
-    DeviceKind, DomainMatch, DomainProblem, EncodedKind, Exit, ExitFailure, ExitHealth,
-    HealthCheck, HostNumber, LabelProblem, LocalService, Peer, PeerName, PeerStatus, PortHealth,
-    Presence, ProcessEntry, ProcessHealth, Profile, Protocol, Reachability, RealityPublicKey,
-    RouteState, Routes, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, Selection,
-    ServerEndpoint, ServiceEntry, ServiceSpec, ShortId, StreamHealth, TextProblem, Timestamp,
-    TunnelHealth, ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
+    AgentStatus, AppEnforcement, AppRule, AppRuleStatus, AuditEntry, AuditOutcome, CdnPort,
+    CdnSettings, ClientProfile, ConnectionState, DeviceKind, DomainMatch, DomainProblem,
+    EncodedKind, Exit, ExitFailure, ExitHealth, HealthCheck, HostNumber, LabelProblem,
+    LocalService, Peer, PeerName, PeerStatus, PortHealth, Presence, ProcessEntry, ProcessHealth,
+    Profile, Protocol, Reachability, RealityPublicKey, RouteState, Routes, RoutingRule, RuleCounts,
+    RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint, ServiceEntry, ServiceSpec,
+    ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth, ValidationError, VlessUuid,
+    WgPrivateKey, WgPublicKey,
     api::{
         AddressChangeRequest, AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError,
         AuditLog, CDN_ON_STEP, FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction,
@@ -161,6 +162,11 @@ fn test_agent_status_round_trips_in_every_connection_state() {
                 never: 2,
             },
             services_kept: 4,
+            app_rules: AppRuleStatus {
+                stored: 3,
+                active: 2,
+                enforcement: AppEnforcement::BestEffort,
+            },
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(healthy_check(StreamHealth::Flowing, PortHealth::Listening)),
         });
@@ -181,9 +187,58 @@ fn test_agent_status_without_a_profile_round_trips() {
         },
         rules: RuleCounts::default(),
         services_kept: 0,
+        app_rules: AppRuleStatus::default(),
         address: None,
         health: None,
     });
+}
+
+#[test]
+fn test_every_app_enforcement_round_trips_in_the_status() {
+    for enforcement in [
+        AppEnforcement::Exact,
+        AppEnforcement::BestEffort,
+        AppEnforcement::NotYet,
+    ] {
+        round_trip::<_, v1::AppRuleStatus>(AppRuleStatus {
+            stored: 5,
+            active: 1,
+            enforcement,
+        });
+    }
+}
+
+#[test]
+fn test_status_from_an_agent_before_revision_14_reads_no_app_rules() {
+    let status = v1::AgentStatus {
+        connection: Some(ConnectionState::Off.into()),
+        routes: Some(Routes::default().into()),
+        rules: Some(RuleCounts::default().into()),
+        ..v1::AgentStatus::default()
+    };
+
+    let read = AgentStatus::try_from(status).unwrap();
+
+    assert_eq!(read.app_rules, AppRuleStatus::default());
+    assert_eq!(read.app_rules.enforcement, AppEnforcement::NotYet);
+}
+
+#[test]
+fn test_app_enforcement_not_reported_reads_as_not_yet_and_an_unknown_one_is_refused() {
+    let with = |enforcement| v1::AppRuleStatus {
+        stored: 1,
+        active: 0,
+        enforcement,
+    };
+
+    let unspecified = AppRuleStatus::try_from(with(0)).unwrap();
+    let unknown = AppRuleStatus::try_from(with(99));
+
+    assert_eq!(unspecified.enforcement, AppEnforcement::NotYet);
+    assert!(matches!(
+        unknown,
+        Err(MappingError::UnknownValue { value: 99, .. })
+    ));
 }
 
 #[test]
@@ -459,6 +514,66 @@ fn test_rule_lists_round_trip_in_order() {
 }
 
 #[test]
+fn test_app_rules_round_trip_in_a_list_and_alone() {
+    let mut lists = RuleLists::new();
+    for (kind, value) in [
+        (RuleListKind::Always, "example.com"),
+        (RuleListKind::Always, "app:/usr/bin/firefox"),
+        (RuleListKind::Never, r"app:C:\Program Files\Foo\foo.exe"),
+        (RuleListKind::Never, "app:com.apple.Safari"),
+    ] {
+        lists.add(kind, rule(value)).unwrap();
+    }
+    round_trip::<_, v1::RuleLists>(lists);
+
+    round_trip::<_, v1::RoutingRule>(rule("app:/opt/C#/run"));
+    let scoped = RoutingRule::App(AppRule::new(
+        "/usr/bin/work".parse().unwrap(),
+        Some("work".to_owned()),
+    ));
+    round_trip::<_, v1::RoutingRule>(scoped);
+}
+
+#[test]
+fn test_app_rule_with_an_empty_profile_name_reads_as_the_current_profile() {
+    let message = v1::RoutingRule {
+        rule: Some(v1::routing_rule::Rule::App(v1::AppRule {
+            id: "/usr/bin/firefox".to_owned(),
+            profile: Some(String::new()),
+        })),
+    };
+
+    let read = RoutingRule::try_from(message).unwrap();
+
+    assert_eq!(read, rule("app:/usr/bin/firefox"));
+}
+
+#[test]
+fn test_app_rule_with_a_bad_id_is_refused_with_the_field() {
+    for id in ["", " /usr/bin/x", "a\nb"] {
+        let message = v1::RoutingRule {
+            rule: Some(v1::routing_rule::Rule::App(v1::AppRule {
+                id: id.to_owned(),
+                profile: None,
+            })),
+        };
+
+        let error = RoutingRule::try_from(message).unwrap_err();
+
+        assert!(
+            matches!(
+                error,
+                MappingError::Invalid {
+                    field: "RoutingRule.app.id",
+                    source: ValidationError::AppId(_)
+                }
+            ),
+            "{id:?}"
+        );
+    }
+}
+
+#[test]
 fn test_rule_import_round_trips() {
     round_trip::<_, v1::RuleImport>(RuleImport {
         added: RuleCounts {
@@ -699,6 +814,7 @@ fn every_validation_error() -> Vec<ValidationError> {
         problem,
     }));
     errors.extend(texts.into_iter().map(ValidationError::ServiceName));
+    errors.extend(texts.into_iter().map(ValidationError::AppId));
     errors.extend([
         ValidationError::HostNumber(255),
         ValidationError::NotInOverlay(Ipv4Addr::new(10, 67, 0, 3)),

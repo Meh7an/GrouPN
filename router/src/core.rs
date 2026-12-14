@@ -13,7 +13,7 @@ use std::{
 };
 
 use overlay_core::Route;
-use shared::Protocol;
+use shared::{AppId, Protocol};
 use tokio::{
     sync::mpsc,
     time::{Instant, sleep_until, timeout},
@@ -28,6 +28,7 @@ use crate::{
     fakeip::FakePool,
     lock,
     net::Target,
+    owner::FlowKey,
     packet::{self, Datagram},
     platform::{Platform, Wake},
     sniff::{self, QuicSniffer, STREAM_LIMIT, Sniff},
@@ -203,7 +204,7 @@ impl<P: Platform, E: Exit> Dispatcher<P, E> {
 }
 
 impl<P: Platform, E: Exit> Dispatch for Dispatcher<P, E> {
-    fn tcp(&self, target: SocketAddr, ends: Ends) {
+    fn tcp(&self, client: SocketAddr, target: SocketAddr, ends: Ends) {
         let Some(table) = self.core.flows.table() else {
             return ends.refuse();
         };
@@ -213,10 +214,10 @@ impl<P: Platform, E: Exit> Dispatch for Dispatcher<P, E> {
                 .spawn(async move { core.serve_dns(ends).await });
             return;
         }
-        match target {
-            SocketAddr::V4(target) if !self.link.is_own(*target.ip()) => {
+        match (client, target) {
+            (SocketAddr::V4(client), SocketAddr::V4(target)) if !self.link.is_own(*target.ip()) => {
                 self.runtime
-                    .spawn(async move { core.tcp(target, ends).await });
+                    .spawn(async move { core.tcp(client, target, ends).await });
             }
             _ => ends.refuse(),
         }
@@ -286,29 +287,50 @@ impl<P: Platform, E: Exit> Core<P, E> {
         lock(&self.sessions).clear();
     }
 
-    /// The flow as rules see it; `None` for a FakeIP that stands for no name any more.
+    /// The flow as rules see it, from the socket at `client`; `None` for a FakeIP that stands
+    /// for no name any more.
     fn subject(
         &self,
         protocol: Protocol,
+        client: SocketAddrV4,
         destination: SocketAddrV4,
         sniffed: Option<String>,
     ) -> Option<Subject> {
-        let pool = lock(&self.pool);
-        let fake = pool.contains(*destination.ip());
-        let domain = if fake {
-            Some(pool.lookup(*destination.ip())?.to_owned())
-        } else {
-            sniffed
+        let (fake, domain) = {
+            let pool = lock(&self.pool);
+            let fake = pool.contains(*destination.ip());
+            let domain = if fake {
+                Some(pool.lookup(*destination.ip())?.to_owned())
+            } else {
+                sniffed
+            };
+            (fake, domain)
+        };
+        let key = FlowKey {
+            protocol,
+            local: client,
+            remote: destination,
         };
         Some(Subject {
             protocol,
             destination,
             domain,
             fake,
+            owner: self.owner(&key),
         })
     }
 
-    async fn tcp(&self, destination: SocketAddrV4, mut ends: Ends) {
+    /// The application a flow came from, found only while some application has a rule, and
+    /// never for a pinned address, which no rule decides.
+    fn owner(&self, flow: &FlowKey) -> Option<AppId> {
+        let table = self.flows.table()?;
+        if !table.has_app_rules() || table.is_pinned_address(*flow.remote.ip()) {
+            return None;
+        }
+        self.platform.owners().owner(flow)
+    }
+
+    async fn tcp(&self, client: SocketAddrV4, destination: SocketAddrV4, mut ends: Ends) {
         let fake = lock(&self.pool).contains(*destination.ip());
         // A pinned address is decided by the address alone, so its first bytes are not waited for.
         let pinned = self
@@ -321,7 +343,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
             sniff_stream(&mut ends).await
         };
         let flow = self
-            .subject(Protocol::Tcp, destination, sniffed)
+            .subject(Protocol::Tcp, client, destination, sniffed)
             .and_then(|subject| self.flows.start(subject));
         let Some((mut flow, ended)) = flow else {
             return ends.refuse();
@@ -534,7 +556,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
             ));
         };
         let flow = self
-            .subject(Protocol::Udp, destination, sniffed)
+            .subject(Protocol::Udp, client, destination, sniffed)
             .and_then(|subject| self.flows.start(subject));
         let Some((mut flow, ended)) = flow else {
             return refuse();

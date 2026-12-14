@@ -4,6 +4,10 @@
 //! server, so that services kept while off are kept again after a restart. One JSON file,
 //! readable by root or SYSTEM only (the folder is locked down at start), replaced whole on every
 //! change.
+//!
+//! Application rules (M3.2) are rules of the same lists, so the format is the same: a file saved
+//! before them loads unchanged. A build from before them cannot read a file that holds one, and
+//! sets it aside as damaged.
 
 use std::{
     fs::{self, OpenOptions},
@@ -297,6 +301,44 @@ mod tests {
 
         assert_eq!(loaded.services.len(), 1);
         assert_eq!(loaded.services[0].service.level, shared::AccessLevel::Lan);
+    }
+
+    #[test]
+    fn test_a_file_saved_before_application_rules_loads_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        let before = serde_json::to_vec(&saved()).unwrap();
+        assert!(!String::from_utf8_lossy(&before).contains("\"app\""));
+        fs::write(store.path(), &before).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded, saved());
+        assert_eq!(loaded.format, STATE_FORMAT);
+        assert_eq!(loaded.rules.app_counts().total(), 0);
+        assert!(!dir.path().join("agent.json.bad").exists());
+    }
+
+    #[test]
+    fn test_application_rules_survive_a_save_in_the_same_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        let mut state = saved();
+        for (kind, value) in [
+            (RuleListKind::Always, "app:/usr/bin/firefox"),
+            (RuleListKind::Never, r"app:C:\Program Files\Foo\foo.exe"),
+        ] {
+            let rule = RoutingRule::parse(value, DomainMatch::Exact).unwrap();
+            state.rules.add(kind, rule).unwrap();
+        }
+
+        store.save(&state).unwrap();
+
+        let text = fs::read_to_string(store.path()).unwrap();
+        assert!(text.contains("groupn-agent-state/2"));
+        assert!(text.contains(r#""id": "/usr/bin/firefox""#), "{text}");
+        assert!(!text.contains("profile\": null"), "{text}");
+        assert_eq!(store.load().unwrap(), state);
     }
 
     #[test]

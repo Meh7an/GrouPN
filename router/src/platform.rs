@@ -11,7 +11,10 @@ use std::{
 use socket2::{Domain, Socket};
 use tokio::sync::watch;
 
-use crate::net::Network;
+use crate::{
+    net::Network,
+    owner::{FlowOwners, NoOwners},
+};
 
 /// The packet side of a TUN, as the stack thread uses it.
 pub trait PacketIo {
@@ -168,6 +171,12 @@ pub trait Platform: Send + Sync + 'static {
     fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
         let _ = (socket, domain);
         Err(io::ErrorKind::Unsupported.into())
+    }
+
+    /// Finds the application that owns a flow, for the per-app rules. A platform that cannot yet
+    /// returns [`NoOwners`], under which no flow has an application rule.
+    fn owners(&self) -> &dyn FlowOwners {
+        &NoOwners
     }
 
     /// The physical network's own DNS servers, never the router's resolver. Asked at each lookup,

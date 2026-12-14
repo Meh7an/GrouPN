@@ -118,6 +118,66 @@ async fn test_status_and_diagnostics_show_a_crash_loop() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_application_rules_are_added_listed_exported_imported_and_removed() {
+    let fake = Fake::start(Scenario::Ready);
+
+    let add = fake.groupn(&["rules", "add", "always", "app:/usr/bin/firefox"]);
+    assert!(add.status.success(), "{}", stderr(&add));
+    assert_eq!(stdout(&add), "stored app:/usr/bin/firefox\n");
+    let never = fake.groupn(&["rules", "add", "never", "app:com.apple.Safari"]);
+    assert!(never.status.success(), "{}", stderr(&never));
+
+    let list = fake.groupn(&["rules", "list"]);
+    let text = stdout(&list);
+    assert!(
+        text.contains("  app:/usr/bin/firefox  (app, not enforced on this device yet)\n"),
+        "{text}"
+    );
+    let status = stdout(&fake.groupn(&["status"]));
+    assert!(
+        status.contains("app rules   2 stored, not enforced on this device yet\n"),
+        "{status}"
+    );
+
+    let exported = fake.groupn(&["rules", "export"]);
+    let file = stdout(&exported);
+    assert!(file.contains("(groupn-rules/2)"), "{file}");
+    assert!(
+        file.contains("\n[always]\napp:/usr/bin/firefox\n"),
+        "{file}"
+    );
+
+    let remove = fake.groupn(&["rules", "remove", "app:/usr/bin/firefox"]);
+    assert!(remove.status.success(), "{}", stderr(&remove));
+    assert!(!stdout(&fake.groupn(&["rules", "list"])).contains("firefox"));
+
+    let folder = TempDir::new().unwrap();
+    let path = folder.path().join("rules.txt");
+    std::fs::write(&path, "[always]\napp:/usr/bin/firefox\napp:\n").unwrap();
+    let import = fake.groupn(&["rules", "import", path.to_str().unwrap()]);
+    let text = stdout(&import);
+    assert!(text.starts_with("added 1 always and 0 never\n"), "{text}");
+    assert!(
+        text.contains("skipped line 3: app:, application is not valid"),
+        "{text}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_bad_application_rule_is_refused() {
+    let fake = Fake::start(Scenario::Ready);
+
+    let add = fake.groupn(&["rules", "add", "always", "app:"]);
+
+    assert!(!add.status.success());
+    assert!(
+        stderr(&add).contains("application is not valid"),
+        "{}",
+        stderr(&add)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_connect_then_disconnect() {
     let fake = Fake::start(Scenario::Ready);
     let connect = fake.groupn(&["connect", "full", "reality"]);

@@ -60,6 +60,8 @@ public enum RuleText {
         switch rule.rule {
         case .domain(let value), .domainSuffix(let value), .ip(let value), .cidr(let value):
             value
+        case .app(let app):
+            "app:" + app.id
         case nil:
             ""
         }
@@ -71,6 +73,7 @@ public enum RuleText {
         case .domain: Strings.ruleKindDomain
         case .domainSuffix: Strings.ruleKindSuffix
         case .ip: Strings.ruleKindAddress
+        case .app: Strings.ruleKindApp
         case .cidr, nil: Strings.ruleKindRange
         }
     }
@@ -86,8 +89,15 @@ public enum RuleText {
     public static func isDomain(_ rule: RoutingRule) -> Bool {
         switch rule.rule {
         case .domain, .domainSuffix: true
-        case .ip, .cidr, nil: false
+        case .ip, .cidr, .app, nil: false
         }
+    }
+
+    public static func isApp(_ rule: RoutingRule) -> Bool {
+        if case .app = rule.rule {
+            return true
+        }
+        return false
     }
 
     /// The list's name: "Always via VPN".
@@ -107,6 +117,11 @@ public enum RuleText {
             + lists.never.map { ListedRule(rule: $0, list: .never) }
         // Swift's sort is stable, so equal ranks keep the order above.
         return listed.sorted { first, second in
+            // Applications decide before every domain and address rule.
+            let firstApp = isApp(first.rule)
+            if firstApp != isApp(second.rule) {
+                return firstApp
+            }
             let firstDomain = isDomain(first.rule)
             if firstDomain != isDomain(second.rule) {
                 return firstDomain
@@ -138,6 +153,7 @@ public enum RuleText {
         case .domain(let name): labels(name) * 2 + 1
         case .domainSuffix(let name): labels(name) * 2
         case .cidr: network(of: rule)?.prefix ?? 0
+        case .app: 0
         case .ip, nil: addressBits
         }
     }
@@ -158,7 +174,7 @@ public enum RuleText {
                 return nil
             }
             return (address, Int(prefix))
-        case .domain, .domainSuffix, nil:
+        case .domain, .domainSuffix, .app, nil:
             return nil
         }
     }

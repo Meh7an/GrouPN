@@ -7,9 +7,9 @@ use std::{
 };
 
 use overlay_core::{
-    Matcher, PlanEntry, PlanMatch, Policy, Route, RouterPlan, ServicePin, TunnelState,
+    AppMatcher, Matcher, PlanEntry, PlanMatch, Policy, Route, RouterPlan, ServicePin, TunnelState,
 };
-use shared::{Protocol, RuleListKind};
+use shared::{AppId, AppPlatform, Protocol, RuleListKind};
 use tokio::sync::oneshot;
 
 use crate::lock;
@@ -22,7 +22,11 @@ const PUBLIC: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 pub struct Table {
     policy: Policy,
     up: bool,
+    /// Whether the TUN takes all traffic, which the mode alone does not say.
+    captures_all: bool,
     matcher: Matcher,
+    /// The application rules; they decide after the pins and before `matcher`.
+    apps: AppMatcher,
     entries: Vec<PlanEntry>,
     /// The plan's pinned services; they decide before every rule.
     pins: Vec<ServicePin>,
@@ -39,10 +43,18 @@ pub struct Subject {
     pub domain: Option<String>,
     /// Whether the destination is a FakeIP, standing for the name alone.
     pub fake: bool,
+    /// The application the flow came from; `None` while it is not known.
+    pub owner: Option<AppId>,
 }
 
 impl Table {
+    /// The plan's rules, with applications compared as this OS compares them.
     pub fn new(plan: &RouterPlan) -> Self {
+        Self::for_platform(plan, AppPlatform::current())
+    }
+
+    /// The plan's rules, with applications compared as `platform` compares them.
+    pub fn for_platform(plan: &RouterPlan, platform: AppPlatform) -> Self {
         let mut pins = Vec::new();
         let mut pinned_addresses = Vec::new();
         for entry in &plan.entries {
@@ -55,7 +67,9 @@ impl Table {
         Self {
             policy: plan.policy(),
             up: plan.tunnel == TunnelState::Up,
+            captures_all: plan.captures_all(),
             matcher: plan.matcher(),
+            apps: plan.app_matcher(platform),
             entries: plan.entries.clone(),
             pins,
             pinned_addresses,
@@ -80,9 +94,15 @@ impl Table {
         self.pinned_addresses.contains(&address)
     }
 
-    /// Whether the TUN takes all internet traffic.
+    /// Whether the TUN takes all internet traffic: in the profiles that route it, and while an
+    /// *always* application rule needs the router to see every flow.
     pub fn captures_all(&self) -> bool {
-        self.policy.mode.captures_all()
+        self.captures_all
+    }
+
+    /// Whether any application has a rule, so that a flow's owner is worth finding.
+    pub fn has_app_rules(&self) -> bool {
+        !self.apps.is_empty()
     }
 
     pub fn is_up(&self) -> bool {
@@ -94,10 +114,12 @@ impl Table {
         self.matcher.domain(name)
     }
 
-    /// The flow's list: its name's, else its address's.
+    /// The flow's list: its application's, else its name's, else its address's. A flow whose
+    /// owner is not known has no application rule.
     fn verdict(&self, subject: &Subject) -> Option<RuleListKind> {
-        let by_name = subject.domain.as_deref().and_then(|name| self.list(name));
-        by_name.or_else(|| {
+        let by_app = subject.owner.as_ref().and_then(|app| self.apps.list(app));
+        let by_name = || subject.domain.as_deref().and_then(|name| self.list(name));
+        by_app.or_else(by_name).or_else(|| {
             (!subject.fake)
                 .then(|| self.matcher.ip(*subject.destination.ip()))
                 .flatten()
@@ -130,6 +152,7 @@ impl Table {
     fn same_rules(&self, other: &Self) -> bool {
         self.policy.mode == other.policy.mode
             && self.policy.when_down == other.policy.when_down
+            && self.captures_all == other.captures_all
             && self.entries.len() == other.entries.len()
             && self
                 .entries
@@ -276,6 +299,26 @@ mod tests {
         tunnel: TunnelState,
         pins: &[ServicePin],
     ) -> Table {
+        platform_table(
+            always,
+            never,
+            mode,
+            tunnel,
+            pins,
+            (AppPlatform::current(), false),
+        )
+    }
+
+    /// A table whose rules may be application rules (`app:...`), compared as `platform`
+    /// compares them; `capture` is the plan's `apps_capture_all`.
+    fn platform_table(
+        always: &[&str],
+        never: &[&str],
+        mode: Mode,
+        tunnel: TunnelState,
+        pins: &[ServicePin],
+        (platform, capture): (AppPlatform, bool),
+    ) -> Table {
         let mut lists = RuleLists::new();
         for (kind, entries) in [(RuleListKind::Always, always), (RuleListKind::Never, never)] {
             for entry in entries {
@@ -283,14 +326,18 @@ mod tests {
                 lists.add(kind, rule).unwrap();
             }
         }
-        Table::new(&RouterPlan::new(RouterInput {
-            lists: &lists,
-            mode,
-            tunnel,
-            when_down: WhenDown::Wait,
-            server_address: Ipv4Addr::new(203, 0, 113, 10),
-            pins,
-        }))
+        Table::for_platform(
+            &RouterPlan::new(RouterInput {
+                lists: &lists,
+                mode,
+                tunnel,
+                when_down: WhenDown::Wait,
+                server_address: Ipv4Addr::new(203, 0, 113, 10),
+                pins,
+                apps_capture_all: capture,
+            }),
+            platform,
+        )
     }
 
     fn pin(protocol: Protocol, port: u16) -> ServicePin {
@@ -307,6 +354,14 @@ mod tests {
             destination: SocketAddrV4::new(address.into(), 443),
             domain: domain.map(str::to_owned),
             fake,
+            owner: None,
+        }
+    }
+
+    fn owned_by(subject: Subject, owner: Option<&str>) -> Subject {
+        Subject {
+            owner: owner.map(|id| id.parse().unwrap()),
+            ..subject
         }
     }
 
@@ -347,6 +402,251 @@ mod tests {
             route(&subject([198, 18, 0, 2], Some("c.example"), true)),
             Route::Direct
         );
+    }
+
+    const LINUX_CAPTURING: (AppPlatform, bool) = (AppPlatform::Linux, true);
+
+    /// An application rule on each list, and a name on each list too.
+    fn app_table(mode: Mode, tunnel: TunnelState) -> Table {
+        platform_table(
+            &["app:/apps/always", "always.example"],
+            &["app:/apps/never", "never.example"],
+            mode,
+            tunnel,
+            &[],
+            LINUX_CAPTURING,
+        )
+    }
+
+    fn app_flow(owner: Option<&str>, domain: Option<&str>) -> Subject {
+        owned_by(subject([203, 0, 113, 7], domain, false), owner)
+    }
+
+    #[test]
+    fn test_route_always_app_goes_through_the_vpn_in_every_mode() {
+        for mode in Mode::ALL {
+            let table = app_table(mode, TunnelState::Up);
+
+            let route = table.route(&app_flow(Some("/apps/always"), None));
+
+            assert_eq!(route, Route::Vpn, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn test_route_never_app_stays_direct_in_every_mode() {
+        for mode in Mode::ALL {
+            let table = app_table(mode, TunnelState::Up);
+
+            let route = table.route(&app_flow(Some("/apps/never"), None));
+
+            assert_eq!(route, Route::Direct, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn test_route_unknown_owner_and_other_apps_follow_the_rest_in_every_mode() {
+        for mode in Mode::ALL {
+            let table = app_table(mode, TunnelState::Up);
+            let rest = if mode.captures_all() {
+                Route::Vpn
+            } else {
+                Route::Direct
+            };
+
+            for owner in [None, Some("/apps/other")] {
+                let plain = table.route(&app_flow(owner, None));
+                let always = table.route(&app_flow(owner, Some("always.example")));
+                let never = table.route(&app_flow(owner, Some("never.example")));
+
+                assert_eq!(plain, rest, "{mode:?} {owner:?}");
+                assert_eq!(always, Route::Vpn, "{mode:?} {owner:?}");
+                assert_eq!(never, Route::Direct, "{mode:?} {owner:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_route_app_rule_beats_a_domain_rule_that_disagrees() {
+        for mode in Mode::ALL {
+            let table = app_table(mode, TunnelState::Up);
+
+            let never_app = app_flow(Some("/apps/never"), Some("always.example"));
+            let always_app = app_flow(Some("/apps/always"), Some("never.example"));
+
+            assert_eq!(table.route(&never_app), Route::Direct, "{mode:?}");
+            assert_eq!(table.route(&always_app), Route::Vpn, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn test_route_app_rule_beats_an_address_rule_that_disagrees() {
+        for mode in Mode::ALL {
+            let table = platform_table(
+                &["app:/apps/always", "198.51.100.0/24"],
+                &["app:/apps/never", "203.0.113.0/24"],
+                mode,
+                TunnelState::Up,
+                &[],
+                LINUX_CAPTURING,
+            );
+            let to = |address, owner| owned_by(subject(address, None, false), Some(owner));
+
+            assert_eq!(
+                table.route(&to([198, 51, 100, 7], "/apps/never")),
+                Route::Direct,
+                "{mode:?}"
+            );
+            assert_eq!(
+                table.route(&to([203, 0, 113, 7], "/apps/always")),
+                Route::Vpn,
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_route_app_rule_decides_for_a_fake_address_by_its_name_too() {
+        let table = app_table(Mode::Off, TunnelState::Up);
+
+        let never_app = owned_by(
+            subject([198, 18, 0, 1], Some("always.example"), true),
+            Some("/apps/never"),
+        );
+        let always_app = owned_by(
+            subject([198, 18, 0, 2], Some("never.example"), true),
+            Some("/apps/always"),
+        );
+
+        assert_eq!(table.route(&never_app), Route::Direct);
+        assert_eq!(table.route(&always_app), Route::Vpn);
+    }
+
+    #[test]
+    fn test_route_pin_overrides_an_app_rule_in_every_mode() {
+        let pins = [pin(Protocol::Tcp, 443)];
+        for mode in Mode::ALL {
+            let table = platform_table(
+                &["app:/apps/always"],
+                &["app:/apps/never"],
+                mode,
+                TunnelState::Up,
+                &pins,
+                LINUX_CAPTURING,
+            );
+            for owner in ["/apps/always", "/apps/never"] {
+                let tcp = owned_by(subject([10, 66, 0, 1], None, false), Some(owner));
+                let port = Subject {
+                    destination: SocketAddrV4::new(Ipv4Addr::new(10, 66, 0, 1), 80),
+                    ..tcp.clone()
+                };
+
+                assert_eq!(table.route(&tcp), Route::Pinned, "{mode:?} {owner}");
+                assert_eq!(table.route(&port), Route::Refuse, "{mode:?} {owner}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_route_app_rules_fail_open_while_the_tunnel_is_down() {
+        for mode in Mode::ALL {
+            let table = app_table(mode, TunnelState::Down);
+
+            let always = table.route(&app_flow(Some("/apps/always"), None));
+            let never = table.route(&app_flow(Some("/apps/never"), None));
+            let unknown = table.route(&app_flow(None, None));
+
+            assert_eq!(always, Route::Direct, "{mode:?}");
+            assert_eq!(never, Route::Direct, "{mode:?}");
+            let waits = if mode.captures_all() {
+                Route::Refuse
+            } else {
+                Route::Direct
+            };
+            assert_eq!(unknown, waits, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn test_route_app_rules_decide_by_the_platforms_comparison() {
+        let windows = platform_table(
+            &[r"app:C:\Apps\Foo.exe"],
+            &[],
+            Mode::Off,
+            TunnelState::Up,
+            &[],
+            (AppPlatform::Windows, true),
+        );
+        let linux = platform_table(
+            &[r"app:C:\Apps\Foo.exe"],
+            &[],
+            Mode::Off,
+            TunnelState::Up,
+            &[],
+            LINUX_CAPTURING,
+        );
+        let flow = app_flow(Some("c:/apps/FOO.EXE"), None);
+
+        assert_eq!(windows.route(&flow), Route::Vpn);
+        assert_eq!(linux.route(&flow), Route::Direct);
+    }
+
+    #[test]
+    fn test_captures_all_follows_the_mode_or_an_always_app_rule_the_platform_needs() {
+        for mode in Mode::ALL {
+            let with = |always: &[&str], capture| {
+                platform_table(
+                    always,
+                    &[],
+                    mode,
+                    TunnelState::Up,
+                    &[],
+                    (AppPlatform::Windows, capture),
+                )
+                .captures_all()
+            };
+
+            assert!(with(&["app:/a"], true), "{mode:?}");
+            assert_eq!(with(&["app:/a"], false), mode.captures_all(), "{mode:?}");
+            assert_eq!(with(&["a.example"], true), mode.captures_all(), "{mode:?}");
+        }
+        assert!(app_table(Mode::Off, TunnelState::Up).has_app_rules());
+        assert!(!table(&["a.example"], &[], Mode::Off, TunnelState::Up).has_app_rules());
+    }
+
+    #[test]
+    fn test_switch_on_a_new_app_rule_ends_the_flows_it_moves() {
+        let flows = opened(table(&[], &[], Mode::Off, TunnelState::Up));
+        let owned = app_flow(Some("/apps/never"), None);
+        let (_flow, mut ended) = flows.start(owned.clone()).unwrap();
+
+        flows.switch(platform_table(
+            &[],
+            &["app:/apps/never"],
+            Mode::Full,
+            TunnelState::Up,
+            &[],
+            LINUX_CAPTURING,
+        ));
+
+        assert!(
+            !is_ended(&mut ended),
+            "its route is direct before and after"
+        );
+        let (_other, mut moved) = flows.start(app_flow(Some("/apps/x"), None)).unwrap();
+        flows.switch(platform_table(
+            &[],
+            &["app:/apps/never", "app:/apps/x"],
+            Mode::Full,
+            TunnelState::Up,
+            &[],
+            LINUX_CAPTURING,
+        ));
+        assert!(
+            is_ended(&mut moved),
+            "the flow was through the VPN and went direct"
+        );
+        assert_eq!(flows.table().unwrap().route(&owned), Route::Direct);
     }
 
     #[test]

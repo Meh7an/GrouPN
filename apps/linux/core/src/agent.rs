@@ -362,6 +362,7 @@ impl Gateway {
             list: v1::RuleList::from(list).into(),
             value: value.to_owned(),
             domain_match: v1::DomainMatch::from(domain_match).into(),
+            profile: None,
         };
         let response = self
             .unary(|mut agent| async move { agent.add_rule(request).await })
@@ -390,6 +391,7 @@ impl Gateway {
             list: v1::RuleList::from(list).into(),
             value: value.to_owned(),
             domain_match: v1::DomainMatch::from(domain_match).into(),
+            profile: None,
         };
         let response = self
             .unary(|mut agent| async move { agent.update_rule(request).await })

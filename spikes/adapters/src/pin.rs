@@ -57,6 +57,7 @@ pub fn plan(mode: Mode, pins: &[Pin], server: Ipv4Addr, tunnel_up: bool) -> Rout
         when_down: WhenDown::Wait,
         server_address: server,
         pins: &[],
+        apps_capture_all: false,
     });
     let mut addresses: Vec<Ipv4Addr> = pins.iter().map(|pin| pin.address).collect();
     addresses.dedup();

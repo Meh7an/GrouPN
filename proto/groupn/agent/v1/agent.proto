@@ -60,18 +60,20 @@ service Agent {
 
   // Returns both rule lists, each in the order its rules were added.
   rpc ListRules(ListRulesRequest) returns (ListRulesResponse);
-  // Parses one value and adds it to the end of a list.
+  // Parses one value and adds it to the end of a list. An application rule is `app:` and the
+  // application's identifier (revision 14).
   rpc AddRule(AddRuleRequest) returns (AddRuleResponse);
   // Replaces a rule in one step: a new value, the other list, or both.
   rpc UpdateRule(UpdateRuleRequest) returns (UpdateRuleResponse);
   // Removes a rule from whichever list holds it.
   rpc RemoveRule(RemoveRuleRequest) returns (RemoveRuleResponse);
-  // Adds the rules of a rules file (groupn-rules/1: UTF-8 text with [always] and [never]
-  // headers, one value per line, "=" before a domain for that domain only, "#" comments) to
-  // the end of their lists; it never removes or moves a rule. With dry_run set it changes
-  // nothing and returns the preview.
+  // Adds the rules of a rules file (groupn-rules/2: UTF-8 text with [always] and [never]
+  // headers, one value per line, "=" before a domain for that domain only, "app:" before an
+  // application's identifier, "#" comments; a file of groupn-rules/1 has no application lines
+  // and imports as before) to the end of their lists; it never removes or moves a rule. With
+  // dry_run set it changes nothing and returns the preview.
   rpc ImportRules(ImportRulesRequest) returns (ImportRulesResponse);
-  // Returns both lists as a rules file (groupn-rules/1).
+  // Returns both lists as a rules file (groupn-rules/2).
   rpc ExportRules(ExportRulesRequest) returns (ExportRulesResponse);
 
   // Reads a bundle file and describes it, without importing it.
@@ -225,10 +227,36 @@ message Routes {
   optional RouteState never = 4;
 }
 
-// How many rules each list holds.
+// How many rules each list holds, application rules included.
 message RuleCounts {
   uint32 always = 1;
   uint32 never = 2;
+}
+
+// How far this device's agent enforces application rules, which depends on how the OS lets it
+// find the application that owns a flow (revision 14).
+enum AppEnforcement {
+  // Not reported, as by an agent before revision 14, which has no application rules: read as
+  // not yet.
+  APP_ENFORCEMENT_UNSPECIFIED = 0;
+  // Every flow's application is found: a rule holds for all of its application's flows.
+  APP_ENFORCEMENT_EXACT = 1;
+  // The application is found by a lookup that can miss, so a flow may escape its rule; the apps
+  // say so next to the setting.
+  APP_ENFORCEMENT_BEST_EFFORT = 2;
+  // Rules are stored and listed, but this agent does not enforce them yet.
+  APP_ENFORCEMENT_NOT_YET = 3;
+}
+
+// The application rules, as the status shows them (revision 14).
+message AppRuleStatus {
+  // How many application rules are stored, in both lists; RuleCounts counts them too.
+  uint32 stored = 1;
+  // How many of them the agent acts on in this state: none while it does not enforce them;
+  // otherwise the always ones while off or in the LAN profile, and all of them in the Internet
+  // and Full profiles. Off with some is shown as "off, N app rules active".
+  uint32 active = 2;
+  AppEnforcement enforcement = 3;
 }
 
 // Whether the local wgframe stream carries traffic both ways.
@@ -371,6 +399,8 @@ message AgentStatus {
   // while off (revision 12). Off with some is shown as "off, N services kept". Zero in an agent
   // that does not send it, and in the lan and full profiles.
   uint32 services_kept = 8;
+  // The application rules (revision 14); unset in an agent that does not send it.
+  AppRuleStatus app_rules = 9;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -548,7 +578,22 @@ message RoutingRule {
     string ip = 3;
     // An IPv4 range.
     string cidr = 4;
+    // Every flow of one application (revision 14). It decides before every domain and address
+    // rule, and after a pinned service.
+    AppRule app = 5;
   }
+}
+
+// An application rule. The application is named as the OS names it, and nothing else is stored.
+message AppRule {
+  // 1 to 1024 characters, no control characters, no space at either end: on Linux the
+  // executable's path; on Windows the executable's path, compared without regard to case or to
+  // "/" against "\"; on macOS the bundle id or the executable's path. Two ids are the same rule
+  // when they compare equal that way, whichever OS the agent runs on.
+  string id = 1;
+  // Reserved for several profiles. Unset in this version: the rule is for the current profile.
+  // An empty name is the same as unset.
+  optional string profile = 2;
 }
 
 // Which of the two lists a rule is in.
@@ -952,6 +997,11 @@ message ValidationError {
   message AccessLevel {
     string input = 1;
   }
+  // An application rule's identifier that is empty, too long, or has a control character or a
+  // space at either end (revision 14).
+  message AppId {
+    TextProblem problem = 1;
+  }
 
   oneof problem {
     Encoding encoding = 1;
@@ -970,6 +1020,7 @@ message ValidationError {
     RuleListHeader rule_list_header = 14;
     RuleOutsideList rule_outside_list = 15;
     AccessLevel access_level = 16;
+    AppId app_id = 17;
   }
 }
 
@@ -1186,10 +1237,14 @@ message ListRulesResponse {
 
 message AddRuleRequest {
   RuleList list = 1;
-  // An IPv4 address ("203.0.113.7"), an IPv4 range ("203.0.113.0/24") or a domain.
+  // An IPv4 address ("203.0.113.7"), an IPv4 range ("203.0.113.0/24"), an application
+  // ("app:/usr/bin/firefox", revision 14) or a domain.
   string value = 2;
-  // How a domain matches; the agent ignores it for addresses and ranges.
+  // How a domain matches; the agent ignores it for addresses, ranges and applications.
   DomainMatch domain_match = 3;
+  // Reserved for several profiles (revision 14). Leave it unset: the rule is for the current
+  // profile. A name is refused with the gRPC status INVALID_ARGUMENT.
+  optional string profile = 4;
 }
 
 message AddRuleResponse {
@@ -1208,6 +1263,8 @@ message UpdateRuleRequest {
   // Its new value and match, as AddRuleRequest takes them.
   string value = 3;
   DomainMatch domain_match = 4;
+  // Reserved for several profiles (revision 14), as in AddRuleRequest.
+  optional string profile = 5;
 }
 
 message UpdateRuleResponse {

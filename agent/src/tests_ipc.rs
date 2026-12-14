@@ -226,6 +226,7 @@ impl Served {
                 list: list.into(),
                 value: value.to_owned(),
                 domain_match: v1::DomainMatch::WithSubdomains.into(),
+                profile: None,
             })
             .await
             .unwrap()
@@ -428,6 +429,7 @@ async fn test_rules_added_updated_removed_and_saved() {
             list: v1::RuleList::Never.into(),
             value: "example.org".to_owned(),
             domain_match: v1::DomainMatch::WithSubdomains.into(),
+            profile: None,
         })
         .await
         .unwrap()
@@ -538,6 +540,63 @@ async fn test_rules_import_previews_then_adds_and_export_writes_the_file() {
     assert_eq!(exported.name, shared::RULES_FILE_NAME);
     let text = String::from_utf8(exported.content).unwrap();
     assert!(text.ends_with("[always]\nexample.com\n\n[never]\n198.51.100.7\n=media.example.com\n"));
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_application_rules_are_stored_and_listed_and_the_status_says_they_wait() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    served.import(node_bundle(), false).await;
+
+    for (list, value) in [
+        (v1::RuleList::Always, "app:/usr/bin/firefox"),
+        (v1::RuleList::Never, "app:com.apple.Safari"),
+    ] {
+        let added = served.add_rule(list, value).await;
+        assert!(matches!(
+            added.result,
+            Some(v1::add_rule_response::Result::Rule(v1::RoutingRule {
+                rule: Some(v1::routing_rule::Rule::App(_))
+            }))
+        ));
+    }
+    let bad = served.add_rule(v1::RuleList::Always, "app:").await;
+    let Some(v1::add_rule_response::Result::Error(error)) = bad.result else {
+        panic!("an empty application is refused");
+    };
+    assert!(matches!(
+        contract::Error::try_from(error).unwrap(),
+        contract::Error::Invalid(shared::ValidationError::AppId(_))
+    ));
+
+    let status = served.until(|status| status.app_rules.stored == 2).await;
+    assert_eq!(status.rules.total(), 2);
+    assert_eq!(status.app_rules.active, 0, "not enforced on this OS yet");
+    assert_eq!(status.app_rules.enforcement, shared::AppEnforcement::NotYet);
+    let saved = place.saved().rules;
+    assert_eq!(saved.app_counts().total(), 2);
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_rule_for_a_named_profile_is_refused_by_the_agent() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+
+    let status = served
+        .client
+        .add_rule(v1::AddRuleRequest {
+            list: v1::RuleList::Always.into(),
+            value: "app:/usr/bin/firefox".to_owned(),
+            domain_match: v1::DomainMatch::WithSubdomains.into(),
+            profile: Some("work".to_owned()),
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    assert!(place.saved().rules.is_empty());
     served.stop().await;
 }
 

@@ -41,6 +41,7 @@ impl Matcher {
                 self.networks
                     .push((u32::from(network.network()), network.prefix_len(), kind))
             }
+            RoutingRule::App(_) => {}
         }
     }
 

@@ -1,6 +1,8 @@
 //! Routing rules, the two lists, and rules-file imports.
 
-use shared::{DomainMatch, RoutingRule, RuleCounts, RuleListKind, RuleLists, ValidationError};
+use shared::{
+    AppRule, DomainMatch, RoutingRule, RuleCounts, RuleListKind, RuleLists, ValidationError,
+};
 
 use super::{EnumField, convert_all, encode_all, parse, parse_address, required};
 use crate::{
@@ -27,6 +29,10 @@ impl From<RoutingRule> for v1::RoutingRule {
             RoutingRule::DomainSuffix(name) => Rule::DomainSuffix(name.to_string()),
             RoutingRule::Ip(address) => Rule::Ip(address.to_string()),
             RoutingRule::Cidr(network) => Rule::Cidr(network.to_string()),
+            RoutingRule::App(rule) => Rule::App(v1::AppRule {
+                id: rule.id().to_string(),
+                profile: rule.profile().map(str::to_owned),
+            }),
         };
         Self { rule: Some(rule) }
     }
@@ -46,6 +52,10 @@ impl TryFrom<v1::RoutingRule> for RoutingRule {
             }
             Rule::Ip(address) => Self::Ip(parse_address(&address, "RoutingRule.ip")?),
             Rule::Cidr(range) => read_range(&range)?,
+            Rule::App(rule) => Self::App(AppRule::new(
+                parse(&rule.id, "RoutingRule.app.id")?,
+                rule.profile,
+            )),
         })
     }
 }

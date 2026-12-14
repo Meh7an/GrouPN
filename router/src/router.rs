@@ -319,7 +319,7 @@ fn network(plan: &RouterPlan) -> Result<NetworkConfig, Error> {
     let mut names = plan.fake_ip_domains.clone();
     names.sort();
     names.dedup();
-    let dns = if plan.mode.captures_all() {
+    let dns = if plan.captures_all() {
         DnsCapture::All
     } else if names.is_empty() {
         DnsCapture::None

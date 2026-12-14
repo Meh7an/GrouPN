@@ -191,6 +191,9 @@ impl From<ValidationError> for v1::ValidationError {
             ValidationError::ServiceName(problem) => Problem::ServiceName(invalid::ServiceName {
                 problem: problem.encode(),
             }),
+            ValidationError::AppId(problem) => Problem::AppId(invalid::AppId {
+                problem: problem.encode(),
+            }),
             ValidationError::AccessLevel { input } => {
                 Problem::AccessLevel(invalid::AccessLevel { input })
             }
@@ -254,6 +257,10 @@ impl TryFrom<v1::ValidationError> for ValidationError {
             Problem::ServiceName(error) => Self::ServiceName(TextProblem::decode(
                 error.problem,
                 "ValidationError.ServiceName.problem",
+            )?),
+            Problem::AppId(error) => Self::AppId(TextProblem::decode(
+                error.problem,
+                "ValidationError.AppId.problem",
             )?),
             Problem::AccessLevel(error) => Self::AccessLevel { input: error.input },
             Problem::RuleListHeader(error) => Self::RuleListHeader { input: error.input },

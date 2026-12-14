@@ -12,13 +12,21 @@
 //! the tunnel: it uses WireGuard directly, so it is [`Route::Pinned`] whether the exit is up or
 //! down, and its dial fails, and the flow is reset, when WireGuard itself is down. A pin on the
 //! exit's own address is dropped, as that address is never captured.
+//!
+//! Application rules (M3.2) come next in the order of decision: pins, then application rules,
+//! then domain and address rules, then the profile. An application set *never* stays direct even
+//! to a name on the *always* list; a flow whose owner is not known gets no application rule. Where
+//! the OS cannot mark an application's traffic itself (Windows, macOS), the caller sets
+//! [`RouterInput::apps_capture_all`], and while an *always* application rule exists the TUN
+//! takes all traffic in every mode ([`RouterPlan::app_capture`]); the router sends what no rule
+//! claims straight back out.
 
 use std::{fmt, net::Ipv4Addr, num::NonZeroU16, str::FromStr};
 
 use serde::Serialize;
-use shared::{Protocol, RoutingRule, RuleListKind, RuleLists};
+use shared::{AppPlatform, Protocol, RoutingRule, RuleListKind, RuleLists};
 
-use crate::rules::{self, Matcher, cidr_text};
+use crate::rules::{self, AppMatcher, Matcher, cidr_text};
 
 /// The FakeIP range the agent's DNS answers the rules' names from (M0.7).
 pub const ROUTER_FAKE_IP_RANGE: &str = "198.18.0.0/16";
@@ -170,6 +178,10 @@ pub struct RouterInput<'a> {
     /// The pinned services that apply in this state, already chosen by the caller: none where the
     /// overlay is routed anyway.
     pub pins: &'a [ServicePin],
+    /// Whether this platform can only tell applications apart inside the router, so that the TUN
+    /// must take all traffic, in every mode, while an *always* application rule exists (Windows
+    /// and macOS). False where the OS marks an application's traffic itself (Linux).
+    pub apps_capture_all: bool,
 }
 
 /// What an entry of the plan matches. A rule list entry serializes as it always has, with `rule`
@@ -226,7 +238,13 @@ pub struct RouterPlan {
     /// The pinned services, sorted and without duplicates.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<ServicePin>,
-    /// Every entry, most specific first; the first one that matches decides.
+    /// Whether the TUN takes all traffic only because an *always* application rule needs the
+    /// router to see every flow's owner. Then every flow no pin or rule claims goes direct,
+    /// whatever the mode.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub app_capture: bool,
+    /// Every entry, in the order that decides: pins, then application rules, then the rest most
+    /// specific first. The first one that matches decides.
     pub entries: Vec<PlanEntry>,
     /// Where a flow that matches no entry goes, for a public address.
     pub unmatched: Route,
@@ -244,18 +262,23 @@ impl RouterPlan {
             when_down,
             server_address,
             pins,
+            apps_capture_all,
         } = input;
         let policy = Policy { mode, when_down };
         let up = tunnel == TunnelState::Up;
         let public = Ipv4Addr::new(192, 0, 2, 1);
         let private = Ipv4Addr::new(192, 168, 0, 1);
 
+        let always_app = rules::current_apps(lists).any(|(_, list)| list == RuleListKind::Always);
+        let app_capture = apps_capture_all && always_app;
         let server = (server_address, 32);
         let mut fake_ip_domains = rules::domain_names(lists, RuleListKind::Always);
-        let (mut tun_routes, excluded_routes) = if mode.captures_all() {
+        let (mut tun_routes, excluded_routes) = if mode.captures_all() || app_capture {
+            // An *always* application rule decides before an address rule, so no *never* range
+            // may leave the capture while the router has to tell applications apart.
             let never = rules::excludable_never_networks(lists)
                 .into_iter()
-                .filter(|&network| !rules::holds(FAKE_IP_NETWORK, network));
+                .filter(|&network| !app_capture && !rules::holds(FAKE_IP_NETWORK, network));
             let excluded = std::iter::once(server)
                 .chain(never)
                 .map(cidr_text)
@@ -319,10 +342,25 @@ impl RouterPlan {
             fake_ip_range: (!fake_ip_domains.is_empty()).then_some(ROUTER_FAKE_IP_RANGE),
             fake_ip_domains,
             pins,
+            app_capture,
             entries,
             unmatched: policy.route(None, public, up),
             unmatched_private: policy.route(None, private, up),
         }
+    }
+
+    /// Whether the TUN takes all internet traffic: in `internet` and `full`, and while an
+    /// *always* application rule needs the router to see every flow.
+    pub fn captures_all(&self) -> bool {
+        self.mode.captures_all() || self.app_capture
+    }
+
+    /// The lookup for the plan's application rules, compared as `platform` compares them.
+    pub fn app_matcher(&self, platform: AppPlatform) -> AppMatcher {
+        AppMatcher::from_entries(
+            platform,
+            self.entries.iter().filter_map(PlanEntry::list_entry),
+        )
     }
 
     /// The policy that decides each flow, also one whose dial has just failed.
@@ -384,7 +422,31 @@ mod tests {
             when_down: WhenDown::Wait,
             server_address: SERVER,
             pins,
+            apps_capture_all: false,
         })
+    }
+
+    fn app_plan(lists: &RuleLists, mode: Mode, apps_capture_all: bool) -> RouterPlan {
+        RouterPlan::new(RouterInput {
+            lists,
+            mode,
+            tunnel: TunnelState::Up,
+            when_down: WhenDown::Wait,
+            server_address: SERVER,
+            pins: &[],
+            apps_capture_all,
+        })
+    }
+
+    fn app_lists(always: &[&str], never: &[&str], others: &[&str]) -> RuleLists {
+        let mut lists = lists(others, &[]);
+        for (kind, ids) in [(RuleListKind::Always, always), (RuleListKind::Never, never)] {
+            for id in ids {
+                let rule = RoutingRule::parse(&format!("app:{id}"), DomainMatch::Exact).unwrap();
+                lists.add(kind, rule).unwrap();
+            }
+        }
+        lists
     }
 
     fn pin(last: u8, protocol: Protocol, port: u16) -> ServicePin {
@@ -701,6 +763,7 @@ mod tests {
                     when_down,
                     server_address: SERVER,
                     pins: &pins,
+                    apps_capture_all: false,
                 });
                 assert_eq!(plan.entries[0].route, Route::Pinned);
                 assert_eq!(plan.entries[1].route, Route::Refuse);
@@ -764,11 +827,177 @@ mod tests {
     }
 
     #[test]
+    fn test_plan_app_capture_takes_everything_in_every_mode_while_an_always_app_rule_exists() {
+        let lists = app_lists(&["/usr/bin/a"], &[], &[]);
+
+        for mode in Mode::ALL {
+            let plan = app_plan(&lists, mode, true);
+
+            assert!(plan.app_capture, "{mode:?}");
+            assert!(plan.captures_all());
+            assert_eq!(
+                plan.tun_routes,
+                ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]
+            );
+            assert_eq!(plan.excluded_routes, ["203.0.113.10/32"]);
+            assert_eq!(plan.policy().mode, mode);
+        }
+    }
+
+    #[test]
+    fn test_plan_app_capture_sends_whatever_no_rule_claims_direct_in_off_and_lan() {
+        let lists = app_lists(&["/usr/bin/a"], &[], &[]);
+
+        for mode in [Mode::Off, Mode::Lan] {
+            let plan = app_plan(&lists, mode, true);
+
+            assert_eq!(plan.unmatched, Route::Direct, "{mode:?}");
+            assert_eq!(plan.unmatched_private, Route::Direct);
+        }
+        assert_eq!(app_plan(&lists, Mode::Full, true).unmatched, Route::Vpn);
+    }
+
+    #[test]
+    fn test_plan_app_capture_needs_the_platform_flag_and_an_always_app_rule() {
+        let never_only = app_lists(&[], &["/usr/bin/a"], &[]);
+        let domains_only = lists(&["a.example"], &[]);
+        let always = app_lists(&["/usr/bin/a"], &[], &[]);
+
+        for mode in [Mode::Off, Mode::Lan] {
+            assert!(!app_plan(&never_only, mode, true).app_capture);
+            assert!(app_plan(&never_only, mode, true).tun_routes.is_empty());
+            assert!(!app_plan(&domains_only, mode, true).app_capture);
+            assert!(!app_plan(&always, mode, false).app_capture);
+            assert!(app_plan(&always, mode, false).tun_routes.is_empty());
+        }
+        assert!(!app_plan(&always, Mode::Full, false).app_capture);
+        assert!(!app_plan(&RuleLists::new(), Mode::Full, true).app_capture);
+    }
+
+    #[test]
+    fn test_plan_app_capture_ignores_a_rule_for_another_profile() {
+        let mut lists = RuleLists::new();
+        let scoped = RoutingRule::App(shared::AppRule::new(
+            "/usr/bin/w".parse().unwrap(),
+            Some("work".to_owned()),
+        ));
+        lists.add(RuleListKind::Always, scoped).unwrap();
+
+        assert!(!app_plan(&lists, Mode::Off, true).app_capture);
+    }
+
+    #[test]
+    fn test_plan_app_capture_keeps_never_ranges_in_the_capture() {
+        let mut lists = app_lists(&["/usr/bin/a"], &[], &[]);
+        let range = RoutingRule::parse("198.51.100.0/24", DomainMatch::Exact).unwrap();
+        lists.add(RuleListKind::Never, range).unwrap();
+
+        for mode in Mode::ALL {
+            let captured = app_plan(&lists, mode, true);
+            let plain = app_plan(&lists, mode, false);
+
+            assert_eq!(captured.excluded_routes, ["203.0.113.10/32"], "{mode:?}");
+            if mode.captures_all() {
+                assert_eq!(
+                    plain.excluded_routes,
+                    ["203.0.113.10/32", "198.51.100.0/24"]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_plan_app_capture_gives_listed_names_fake_ips_in_off() {
+        let lists = app_lists(&["/usr/bin/a"], &[], &["a.example"]);
+
+        let plan = app_plan(&lists, Mode::Off, true);
+
+        assert_eq!(plan.fake_ip_domains, ["a.example"]);
+        assert!(plan.tun_routes.iter().any(|r| r == ROUTER_FAKE_IP_RANGE));
+    }
+
+    #[test]
+    fn test_plan_orders_pins_then_apps_then_domains_and_addresses() {
+        let lists = app_lists(
+            &["/usr/bin/a"],
+            &["/usr/bin/b"],
+            &["deep.example.com", "10.9.0.0/16"],
+        );
+        let pins = [pin(1, Protocol::Tcp, 7070)];
+
+        let plan = pinned_plan(&lists, Mode::Internet, TunnelState::Up, &pins);
+
+        let order: Vec<String> = plan
+            .entries
+            .iter()
+            .map(|entry| match &entry.matches {
+                PlanMatch::Pin(_) => "pin".to_owned(),
+                PlanMatch::Address { .. } => "address".to_owned(),
+                PlanMatch::List { rule, .. } => rule.to_string(),
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "pin",
+                "address",
+                "app:/usr/bin/a",
+                "app:/usr/bin/b",
+                "deep.example.com",
+                "10.9.0.0/16"
+            ]
+        );
+        assert_eq!(plan.entries[2].route, Route::Vpn);
+        assert_eq!(plan.entries[3].route, Route::Direct);
+    }
+
+    #[test]
+    fn test_plan_app_entries_fail_open_while_the_tunnel_is_down() {
+        let lists = app_lists(&["/usr/bin/a"], &["/usr/bin/b"], &[]);
+
+        let plan = plan(&lists, Mode::Full, TunnelState::Down);
+
+        assert_eq!(plan.entries[0].route, Route::Direct);
+        assert_eq!(plan.entries[1].route, Route::Direct);
+    }
+
+    #[test]
+    fn test_plan_app_matcher_agrees_with_the_lists() {
+        let lists = app_lists(&["/usr/bin/a"], &["/usr/bin/b"], &["example.com"]);
+        let plan = plan(&lists, Mode::Off, TunnelState::Up);
+        let matcher = plan.app_matcher(AppPlatform::Linux);
+
+        assert_eq!(
+            matcher.list(&"/usr/bin/a".parse().unwrap()),
+            Some(RuleListKind::Always)
+        );
+        assert_eq!(
+            matcher.list(&"/usr/bin/b".parse().unwrap()),
+            Some(RuleListKind::Never)
+        );
+        assert_eq!(plan.matcher().domain("example.com"), ALWAYS);
+    }
+
+    #[test]
+    fn test_plan_with_app_rules_serializes_them_and_the_capture_only_when_set() {
+        let lists = app_lists(&["/usr/bin/a"], &[], &[]);
+
+        let json = serde_json::to_value(app_plan(&lists, Mode::Off, true)).unwrap();
+        assert_eq!(json["app_capture"], true);
+        assert_eq!(json["entries"][0]["rule"]["app"]["id"], "/usr/bin/a");
+        assert_eq!(json["entries"][0]["list"], "always");
+
+        let json = serde_json::to_value(app_plan(&lists, Mode::Off, false)).unwrap();
+        assert!(json.get("app_capture").is_none());
+    }
+
+    #[test]
     fn test_plan_without_pins_serializes_as_before() {
         let plan = plan(&lists(&["a.example"], &[]), Mode::Off, TunnelState::Up);
         let json = serde_json::to_value(&plan).unwrap();
 
         assert!(json.get("pins").is_none());
+        assert!(json.get("app_capture").is_none());
         assert_eq!(json["entries"][0]["rule"]["domain_suffix"], "a.example");
         assert_eq!(json["entries"][0]["list"], "always");
     }

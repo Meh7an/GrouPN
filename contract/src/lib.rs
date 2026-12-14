@@ -45,7 +45,10 @@ pub use types::{BundleSummary, ServiceLevelChange, ServiceView};
 /// services kept" (v0.2 M3.1).
 /// Revision 13 adds `ServiceList.as_of`: set when `ListServices` answers from the list saved at
 /// the last sync, which is what it does while off and in the internet profile (v0.2 M3.1).
-pub const CONTRACT_REVISION: u32 = 13;
+/// Revision 14 adds application rules (v0.2 M3.2): `RoutingRule.app` with its optional
+/// `profile`, `AppRuleStatus` and `AgentStatus.app_rules`, `ValidationError.AppId`, the optional
+/// `profile` of `AddRuleRequest` and `UpdateRuleRequest`, and the rules file `groupn-rules/2`.
+pub const CONTRACT_REVISION: u32 = 14;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

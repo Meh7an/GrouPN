@@ -1,9 +1,9 @@
 //! The status stream: connection state, routes and health.
 
 use shared::{
-    AgentStatus, ConnectionState, Exit, ExitFailure, ExitHealth, HealthCheck, PortHealth,
-    ProcessEntry, ProcessHealth, Profile, ReconnectCause, RouteState, Routes, Selection,
-    StreamHealth, TunnelHealth,
+    AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, Exit, ExitFailure, ExitHealth,
+    HealthCheck, PortHealth, ProcessEntry, ProcessHealth, Profile, ReconnectCause, RouteState,
+    Routes, Selection, StreamHealth, TunnelHealth,
 };
 
 use super::{
@@ -365,6 +365,52 @@ impl TryFrom<v1::HealthCheck> for HealthCheck {
     }
 }
 
+impl From<AppEnforcement> for v1::AppEnforcement {
+    fn from(enforcement: AppEnforcement) -> Self {
+        match enforcement {
+            AppEnforcement::Exact => Self::Exact,
+            AppEnforcement::BestEffort => Self::BestEffort,
+            AppEnforcement::NotYet => Self::NotYet,
+        }
+    }
+}
+
+impl From<AppRuleStatus> for v1::AppRuleStatus {
+    fn from(status: AppRuleStatus) -> Self {
+        Self {
+            stored: status.stored,
+            active: status.active,
+            enforcement: v1::AppEnforcement::from(status.enforcement).into(),
+        }
+    }
+}
+
+/// Reads the status of the application rules; an enforcement that is not reported reads as not
+/// yet, since an agent that does not report it enforces nothing.
+impl TryFrom<v1::AppRuleStatus> for AppRuleStatus {
+    type Error = MappingError;
+
+    fn try_from(status: v1::AppRuleStatus) -> Result<Self, Self::Error> {
+        let enforcement = v1::AppEnforcement::try_from(status.enforcement).map_err(|_| {
+            MappingError::UnknownValue {
+                field: "AppRuleStatus.enforcement",
+                value: status.enforcement,
+            }
+        })?;
+        Ok(Self {
+            stored: status.stored,
+            active: status.active,
+            enforcement: match enforcement {
+                v1::AppEnforcement::Unspecified | v1::AppEnforcement::NotYet => {
+                    AppEnforcement::NotYet
+                }
+                v1::AppEnforcement::Exact => AppEnforcement::Exact,
+                v1::AppEnforcement::BestEffort => AppEnforcement::BestEffort,
+            },
+        })
+    }
+}
+
 impl From<AgentStatus> for v1::AgentStatus {
     fn from(status: AgentStatus) -> Self {
         Self {
@@ -376,6 +422,7 @@ impl From<AgentStatus> for v1::AgentStatus {
             address: status.address.map(|address| address.to_string()),
             health: status.health.map(Into::into),
             services_kept: status.services_kept,
+            app_rules: Some(status.app_rules.into()),
         }
     }
 }
@@ -391,6 +438,7 @@ impl TryFrom<v1::AgentStatus> for AgentStatus {
             routes: convert(status.routes, "AgentStatus.routes")?,
             rules: required(status.rules, "AgentStatus.rules")?.into(),
             services_kept: status.services_kept,
+            app_rules: convert_optional(status.app_rules)?.unwrap_or_default(),
             address: status
                 .address
                 .map(|address| parse_address(&address, "AgentStatus.address"))

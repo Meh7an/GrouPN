@@ -14,6 +14,7 @@
 //! [`companion`]. [`diagnostics`] builds the redacted report the apps export.
 
 mod agent;
+pub mod apps;
 pub mod companion;
 pub mod diagnostics;
 mod error;

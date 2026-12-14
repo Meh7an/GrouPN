@@ -196,6 +196,7 @@ mod tests {
             routes: Default::default(),
             rules: Default::default(),
             services_kept,
+            app_rules: Default::default(),
             address: None,
             health: None,
         }

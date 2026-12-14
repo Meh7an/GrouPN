@@ -70,27 +70,92 @@ name, and choose whether the other peers see it (announced) or not (hidden).
 - **Always via VPN:** these go through the hub even while GrouPN is off, and in the LAN profile.
 - **Never via VPN:** these go direct even while connected.
 
-A rule is a domain, an IPv4 address such as `203.0.113.7`, or an IPv4 range such as
-`203.0.113.0/24`. A domain covers its subdomains too, unless you mark it exact. When two rules
-overlap, the more specific one wins, and the same rule cannot be in both lists.
+A rule is a domain, an IPv4 address such as `203.0.113.7`, an IPv4 range such as
+`203.0.113.0/24`, or an application (see below). A domain covers its subdomains too, unless you
+mark it exact. When two domain or address rules overlap, the more specific one wins, and the same
+rule cannot be in both lists.
 
 When GrouPN is off but has always rules, it says so ("Off · 3 rules active"). When the hub cannot
 be reached, always rules go direct until it is back ("VPN down, rules bypassed").
 
+### Application rules
+
+An application rule sends everything one application does through the VPN (always) or keeps it
+direct (never). Write it as `app:` and the application's identifier, which is how the OS names the
+program:
+
+| OS | Identifier | Example |
+| --- | --- | --- |
+| Linux | The executable's path | `app:/usr/bin/firefox` |
+| Windows | The executable's path | `app:C:\Program Files\Mozilla Firefox\firefox.exe` |
+| macOS | The bundle ID, or the executable's path | `app:org.mozilla.firefox` |
+
+```text
+groupn rules add always app:/usr/bin/firefox
+groupn rules add never app:com.apple.Safari
+```
+
+An identifier is 1 to 1024 characters, with no control characters and no space at either end. It
+is compared as it is written: exactly on Linux and macOS, and on Windows without regard to case,
+and with `/` and `\` taken as the same. So `C:\Apps\Foo.exe` and `c:/apps/foo.exe` are one rule
+on any device, and the same application cannot be in both lists. Nothing else is kept about the
+application: no name, no icon.
+
+Application rules decide in this order, first match wins:
+
+1. Pinned services (services kept at the Internet or Full level).
+2. Application rules.
+3. Domain and address rules, the more specific first.
+4. The profile.
+
+So an application set to *never* stays direct even when it visits a domain on the *always* list,
+and an *always* application goes through the VPN in the LAN profile and while GrouPN is off. A
+flow whose application cannot be found gets no application rule: the domain and address rules and
+the profile decide for it.
+
+On Windows and macOS the agent can only tell applications apart inside its own router. While at
+least one *always* application rule exists, it therefore takes all of this device's traffic, even
+while GrouPN is off or in the LAN profile, and sends everything no rule claims straight back out.
+IPv6 is not used meanwhile, as in the Internet and Full profiles. The status says what it does:
+"off, 2 app rules active". macOS has no way to find every application's flows without a network
+extension, so there the setting is best-effort and the apps say so next to it. On Linux, the
+agent marks an application's traffic by control group instead, and takes nothing else.
+
+In this version the agent stores and lists application rules on every OS, but does not enforce
+them yet: `groupn status` shows "app rules 2 stored, not enforced on this device yet", and
+`groupn rules list` marks each one "(app, not enforced on this device yet)". The agent leaves them
+out of what it routes until an update turns enforcement on for the OS, so they change nothing
+now.
+
+### Rules files
+
 Rules can be exported to a file and imported on another device. The file is plain text:
 
 ```text
-groupn-rules/1
+# GrouPN routing rules (groupn-rules/2)
 [always]
 example.com
 =intranet.example.org
 203.0.113.0/24
+app:/usr/bin/firefox
 [never]
 198.51.100.7
+app:C:\Program Files\Foo\foo.exe
 ```
 
-`=` before a domain makes it exact. `#` starts a comment, and blank lines are ignored. An import
-adds new rules to the end of their lists and shows the lines it skips.
+`=` before a domain makes it exact. `app:` before a value makes it an application. `#` starts a
+comment, and blank lines are ignored. An application line has no comment at its end, because a
+path may hold `#`; put a comment on a line of its own. An import adds new rules to the end of
+their lists and shows the lines it skips, each with its reason. A CRLF line end and a byte-order
+mark are accepted.
+
+`groupn-rules/2` is `groupn-rules/1` with the `app:` lines added, so a version 1 file imports as
+it always did, and an import reads both alike. A device that only knows version 1 skips the `app:`
+lines as invalid values and imports the rest.
+
+A header may carry a profile for later versions, as in `[always profile=work]`. This version has
+one profile: a header with no profile, or an empty one, is for it, and a section for a named
+profile is skipped.
 
 ## Diagnostics
 
@@ -122,8 +187,8 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn services remove\|announce\|hide tcp/445` | Removes, shows or hides a service |
 | `groupn address free` | The free host numbers |
 | `groupn address request N [--yes]` | Moves this device to `10.66.0.N` |
-| `groupn rules list` | Both rule lists |
-| `groupn rules add always\|never VALUE [--exact]` | Adds a rule |
+| `groupn rules list` | Both rule lists; an application rule says how far this device enforces it |
+| `groupn rules add always\|never VALUE [--exact]` | Adds a rule; `app:PATH` adds an application |
 | `groupn rules update RULE [--to VALUE] [--list L] [--exact]` | Changes a rule's value or list |
 | `groupn rules remove RULE` | Removes a rule |
 | `groupn rules import FILE [--dry-run]` | Adds the rules from a rules file |

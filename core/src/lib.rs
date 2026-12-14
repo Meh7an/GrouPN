@@ -35,5 +35,5 @@ pub use router::{
     Mode, PlanEntry, PlanMatch, Policy, ROUTER_FAKE_IP_RANGE, Route, RouterInput, RouterPlan,
     ServicePin, TunnelState, WhenDown,
 };
-pub use rules::{Matcher, most_specific_first};
+pub use rules::{AppMatcher, Matcher, active_app_rules, most_specific_first};
 pub use transport::{CdnExit, RealityExit, TransportConfig};

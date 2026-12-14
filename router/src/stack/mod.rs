@@ -47,8 +47,9 @@ const LISTEN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Where the stack hands its flows. Both calls run on the stack thread and must not block.
 pub trait Dispatch: Send + Sync {
-    /// A client's TCP connection to `target` is established; `ends` carries its bytes.
-    fn tcp(&self, target: SocketAddr, ends: Ends);
+    /// A client's TCP connection from `client` to `target` is established; `ends` carries its
+    /// bytes.
+    fn tcp(&self, client: SocketAddr, target: SocketAddr, ends: Ends);
 
     /// Offers a packet before the stack sees it; `true` when the router took it.
     fn packet(&self, packet: &[u8]) -> bool;
@@ -283,7 +284,7 @@ impl Engine {
                 stats.flows_opened += 1;
                 let (bridge, ends) = flow::pair(waker);
                 flow.bridge = Some(bridge);
-                dispatch.tcp(flow.tuple.local, ends);
+                dispatch.tcp(flow.tuple.remote, flow.tuple.local, ends);
             }
             let Some(bridge) = flow.bridge.as_mut() else {
                 continue;

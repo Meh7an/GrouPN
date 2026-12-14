@@ -2,7 +2,7 @@
 //! exit that answers for itself.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     io,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     sync::{
@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use shared::{AppId, Protocol};
 use simple_dns::TYPE;
 use smoltcp::{
     iface::{Config as IfaceConfig, Interface, SocketHandle, SocketSet},
@@ -28,6 +29,7 @@ use crate::{
     dns,
     exit::{DatagramReceiver, DatagramSender, Exit},
     net::Target,
+    owner::{FlowKey, FlowOwners},
     packet,
     platform::{Device, NetworkConfig, PacketIo, PhysicalPath, Platform, TunConfig, Wake},
     router::TUN,
@@ -182,6 +184,11 @@ impl Host {
             to_host,
             next_port: CLIENT_PORT,
         }
+    }
+
+    /// The port the next TCP connection uses on the client side.
+    pub fn next_client_port(&self) -> u16 {
+        self.next_port
     }
 
     pub fn connect(&mut self, target: SocketAddrV4) -> SocketHandle {
@@ -367,9 +374,45 @@ pub enum Asked {
     HandOver,
 }
 
+/// Owners that a test names by the client's port, in place of an OS table.
+#[derive(Debug, Default)]
+pub struct FakeOwners {
+    known: Mutex<HashMap<(Protocol, u16), AppId>>,
+    asked: AtomicU32,
+}
+
+impl FakeOwners {
+    /// Makes the flows from `client_port` belong to `app`.
+    pub fn set(&self, protocol: Protocol, client_port: u16, app: &str) {
+        let app = app.parse().expect("a valid application identifier");
+        self.known
+            .lock()
+            .unwrap()
+            .insert((protocol, client_port), app);
+    }
+
+    /// How many flows were looked up.
+    pub fn lookups(&self) -> u32 {
+        self.asked.load(Ordering::Relaxed)
+    }
+}
+
+impl FlowOwners for FakeOwners {
+    fn owners(&self, flows: &[FlowKey]) -> Vec<Option<AppId>> {
+        let known = self.known.lock().unwrap();
+        self.asked
+            .fetch_add(u32::try_from(flows.len()).unwrap(), Ordering::Relaxed);
+        flows
+            .iter()
+            .map(|flow| known.get(&(flow.protocol, flow.local.port())).cloned())
+            .collect()
+    }
+}
+
 /// A platform whose TUN is in memory; its direct sockets are ordinary ones.
 #[derive(Debug, Default)]
 pub struct FakePlatform {
+    pub owners: FakeOwners,
     asked: Mutex<Vec<Asked>>,
     resolvers: Mutex<Vec<SocketAddr>>,
     tun: Mutex<Option<(Arc<Wire>, Arc<Wire>)>>,
@@ -470,6 +513,10 @@ impl Platform for Arc<FakePlatform> {
         assert_eq!(domain, Domain::IPV4, "pins are IPv4");
         self.overlay_binds.fetch_add(1, Ordering::Relaxed);
         refusal(&self.refuse_overlay)
+    }
+
+    fn owners(&self) -> &dyn FlowOwners {
+        &self.owners
     }
 
     fn resolvers(&self) -> Vec<SocketAddr> {

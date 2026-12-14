@@ -711,6 +711,7 @@ impl AgentService {
     }
 
     async fn add_rule_now(&self, request: v1::AddRuleRequest) -> Result<v1::RoutingRule, Fault> {
+        refuse_profile(request.profile.as_deref())?;
         let list = RuleListKind::try_from(request.list())?;
         let rule = parse_rule(&request.value, request.domain_match())?;
         let mut saved = self.saved().await;
@@ -724,6 +725,7 @@ impl AgentService {
         &self,
         request: v1::UpdateRuleRequest,
     ) -> Result<v1::RoutingRule, Fault> {
+        refuse_profile(request.profile.as_deref())?;
         let list = RuleListKind::try_from(request.list())?;
         let new = parse_rule(&request.value, request.domain_match())?;
         let old = required_rule(request.rule, "UpdateRuleRequest.rule")?;
@@ -775,6 +777,16 @@ fn read_bundle(bytes: &[u8]) -> Result<(ClientProfile, BundleSummary), Fault> {
         exits: profile.exits(),
     };
     Ok((profile, summary))
+}
+
+/// Refuses a rule for a named profile: this version has one, and a rule is for it.
+fn refuse_profile(profile: Option<&str>) -> Result<(), Fault> {
+    match profile {
+        Some(name) if !name.is_empty() => Err(Fault::Status(Status::invalid_argument(
+            "rules are for the current profile in this version: leave profile unset",
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Parses a rule as the add form sends it. The match matters for domains only, so an address

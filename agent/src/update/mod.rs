@@ -703,6 +703,7 @@ mod tests {
             routes: Routes::default(),
             rules: RuleCounts::default(),
             services_kept: 0,
+            app_rules: Default::default(),
             address: None,
             health: None,
         }

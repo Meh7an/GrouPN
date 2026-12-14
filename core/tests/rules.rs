@@ -156,6 +156,28 @@ fn test_sing_box_profiles_with_rules_match_goldens() {
 }
 
 #[test]
+fn test_application_rules_do_not_change_the_sing_box_profiles() {
+    let deployment = deployment("cdn-edge-subnets");
+    let profile = deployment
+        .client_profile(peer(&deployment, "desk-01"))
+        .unwrap();
+    let mut with_apps = sample_lists();
+    for (kind, value) in [
+        (RuleListKind::Always, "app:/usr/bin/firefox"),
+        (RuleListKind::Never, "app:com.apple.Safari"),
+    ] {
+        let rule = RoutingRule::parse(value, DomainMatch::Exact).unwrap();
+        with_apps.add(kind, rule).unwrap();
+    }
+
+    for kind in Profile::ALL {
+        let plain = sing_box_profile(&profile, kind, Exit::Reality, &sample_lists()).unwrap();
+        let apps = sing_box_profile(&profile, kind, Exit::Reality, &with_apps).unwrap();
+        assert_eq!(apps, plain, "{kind}");
+    }
+}
+
+#[test]
 fn test_router_plans_match_goldens() {
     let lists = sample_lists();
     let cases = [
@@ -178,6 +200,7 @@ fn test_router_plans_match_goldens() {
             when_down,
             server_address: Ipv4Addr::new(203, 0, 113, 10),
             pins: &[],
+            apps_capture_all: false,
         });
         let tunnel_name = match (tunnel, mode.captures_all(), when_down) {
             (TunnelState::Up, _, _) => "up",

@@ -5,8 +5,9 @@ use std::fmt::Write;
 
 use crate::{
     status::{
-        AgentStatus, ConnectionState, ExitHealth, HealthCheck, PortHealth, ProcessHealth,
-        ReconnectCause, RouteState, Selection, StreamHealth, TunnelHealth,
+        AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, ExitHealth, HealthCheck,
+        PortHealth, ProcessHealth, ReconnectCause, RouteState, Selection, StreamHealth,
+        TunnelHealth,
     },
     time::Timestamp,
 };
@@ -19,7 +20,12 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
     };
     line(
         "connection",
-        connection(&status.connection, status.services_kept, now),
+        connection(
+            &status.connection,
+            status.services_kept,
+            status.app_rules.active,
+            now,
+        ),
     );
     if let Some(selection) = status.selection {
         line("selection", selection_text(selection));
@@ -51,6 +57,9 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
             status.rules.always, status.rules.never
         ),
     );
+    if status.app_rules.stored > 0 {
+        line("app rules", app_rules_text(&status.app_rules));
+    }
     if status.services_kept > 0 && status.connection != ConnectionState::Off {
         line("services", format!("{} kept", status.services_kept));
     }
@@ -68,10 +77,49 @@ fn kept_text(count: u32) -> String {
     format!("{count} {noun} kept")
 }
 
-fn connection(state: &ConnectionState, services_kept: u32, now: Timestamp) -> String {
+/// "1 app rule active" or "3 app rules active".
+fn active_text(count: u32) -> String {
+    let noun = if count == 1 { "app rule" } else { "app rules" };
+    format!("{count} {noun} active")
+}
+
+/// What the app rules line says: the rules the agent acts on, or that it only keeps them.
+fn app_rules_text(app_rules: &AppRuleStatus) -> String {
+    match app_rules.enforcement {
+        AppEnforcement::NotYet => format!(
+            "{} stored, not enforced on this device yet",
+            app_rules.stored
+        ),
+        AppEnforcement::Exact => {
+            format!("{} stored, {} active", app_rules.stored, app_rules.active)
+        }
+        AppEnforcement::BestEffort => format!(
+            "{} stored, {} active (best-effort)",
+            app_rules.stored, app_rules.active
+        ),
+    }
+}
+
+/// The state while off: "off", "off, 2 services kept", "off, 1 app rule active" or both.
+fn off_text(services_kept: u32, app_rules_active: u32) -> String {
+    let mut text = "off".to_owned();
+    if services_kept > 0 {
+        text.push_str(&format!(", {}", kept_text(services_kept)));
+    }
+    if app_rules_active > 0 {
+        text.push_str(&format!(", {}", active_text(app_rules_active)));
+    }
+    text
+}
+
+fn connection(
+    state: &ConnectionState,
+    services_kept: u32,
+    app_rules_active: u32,
+    now: Timestamp,
+) -> String {
     match *state {
-        ConnectionState::Off if services_kept > 0 => format!("off, {}", kept_text(services_kept)),
-        ConnectionState::Off => "off".to_owned(),
+        ConnectionState::Off => off_text(services_kept, app_rules_active),
         ConnectionState::Connecting { selection } => {
             format!("connecting ({})", selection_text(selection))
         }
@@ -272,6 +320,7 @@ mod tests {
                 never: 0,
             },
             services_kept: 0,
+            app_rules: AppRuleStatus::default(),
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
         };
@@ -304,6 +353,7 @@ mod tests {
             routes: Routes::default(),
             rules: RuleCounts::default(),
             services_kept: 0,
+            app_rules: AppRuleStatus::default(),
             address: None,
             health: None,
         };
@@ -324,9 +374,72 @@ mod tests {
             routes: Routes::default(),
             rules: RuleCounts::default(),
             services_kept,
+            app_rules: AppRuleStatus::default(),
             address: None,
             health: None,
         }
+    }
+
+    fn off_with_app_rules(
+        services_kept: u32,
+        stored: u32,
+        active: u32,
+        enforcement: AppEnforcement,
+    ) -> AgentStatus {
+        AgentStatus {
+            app_rules: AppRuleStatus {
+                stored,
+                active,
+                enforcement,
+            },
+            ..off_keeping(services_kept)
+        }
+    }
+
+    #[test]
+    fn test_status_off_says_how_many_app_rules_are_active() {
+        let one = self::status(&off_with_app_rules(0, 1, 1, AppEnforcement::Exact), at(0));
+        assert!(
+            one.contains("connection  off, 1 app rule active\n"),
+            "{one}"
+        );
+
+        let both = self::status(
+            &off_with_app_rules(2, 4, 3, AppEnforcement::BestEffort),
+            at(0),
+        );
+        assert!(
+            both.contains("connection  off, 2 services kept, 3 app rules active\n"),
+            "{both}"
+        );
+    }
+
+    #[test]
+    fn test_status_app_rules_line_says_what_is_enforced() {
+        let exact = self::status(&off_with_app_rules(0, 2, 2, AppEnforcement::Exact), at(0));
+        assert!(
+            exact.contains("app rules   2 stored, 2 active\n"),
+            "{exact}"
+        );
+
+        let best = self::status(
+            &off_with_app_rules(0, 2, 1, AppEnforcement::BestEffort),
+            at(0),
+        );
+        assert!(
+            best.contains("app rules   2 stored, 1 active (best-effort)\n"),
+            "{best}"
+        );
+
+        let not_yet = self::status(&off_with_app_rules(0, 2, 0, AppEnforcement::NotYet), at(0));
+        assert!(
+            not_yet.contains("app rules   2 stored, not enforced on this device yet\n"),
+            "{not_yet}"
+        );
+        assert!(not_yet.contains("connection  off\n"), "{not_yet}");
+
+        let none = self::status(&off_with_app_rules(0, 0, 0, AppEnforcement::NotYet), at(0));
+        assert!(!none.contains("app rules"), "{none}");
     }
 
     #[test]

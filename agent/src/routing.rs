@@ -244,6 +244,7 @@ mod tests {
             when_down: WhenDown::Wait,
             server_address: Ipv4Addr::new(203, 0, 113, 10),
             pins: &[],
+            apps_capture_all: false,
         })
     }
 

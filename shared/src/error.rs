@@ -136,6 +136,8 @@ pub enum ValidationError {
     CdnPort(u16),
     #[error("service name is not valid: {0}")]
     ServiceName(TextProblem),
+    #[error("application is not valid: {0}")]
+    AppId(TextProblem),
     #[error("{input:?} is not lan, internet or full")]
     AccessLevel { input: String },
     #[error("{input:?} is not [always] or [never]")]

@@ -495,6 +495,7 @@
   <data name="RuleKindDomain" xml:space="preserve"><value>This domain only</value></data>
   <data name="RuleKindAddress" xml:space="preserve"><value>One address</value></data>
   <data name="RuleKindRange" xml:space="preserve"><value>Address range</value></data>
+  <data name="RuleKindApp" xml:space="preserve"><value>Application</value></data>
   <data name="RuleOverrides" xml:space="preserve"><value>overrides {0}</value></data>
   <data name="RuleOptions" xml:space="preserve"><value>More options for {0}</value></data>
   <data name="RuleEdit" xml:space="preserve"><value>Edit</value></data>

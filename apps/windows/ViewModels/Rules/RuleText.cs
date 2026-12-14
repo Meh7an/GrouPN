@@ -59,6 +59,7 @@ public static class RuleText
             RoutingRule.RuleOneofCase.DomainSuffix => rule.DomainSuffix,
             RoutingRule.RuleOneofCase.Ip => rule.Ip,
             RoutingRule.RuleOneofCase.Cidr => rule.Cidr,
+            RoutingRule.RuleOneofCase.App => "app:" + rule.App.Id,
             _ => "",
         };
 
@@ -69,6 +70,7 @@ public static class RuleText
             RoutingRule.RuleOneofCase.Domain => Strings.RuleKindDomain,
             RoutingRule.RuleOneofCase.DomainSuffix => Strings.RuleKindSuffix,
             RoutingRule.RuleOneofCase.Ip => Strings.RuleKindAddress,
+            RoutingRule.RuleOneofCase.App => Strings.RuleKindApp,
             _ => Strings.RuleKindRange,
         };
 
@@ -98,7 +100,9 @@ public static class RuleText
         [
             .. lists.Always.Select(rule => (rule, RuleList.Always))
                 .Concat(lists.Never.Select(rule => (rule, RuleList.Never)))
-                .OrderBy(entry => IsDomain(entry.rule) ? 0 : 1)
+                // Applications decide before every domain and address rule.
+                .OrderBy(entry => entry.rule.RuleCase == RoutingRule.RuleOneofCase.App ? 0 : 1)
+                .ThenBy(entry => IsDomain(entry.rule) ? 0 : 1)
                 .ThenByDescending(entry => Specificity(entry.rule)),
         ];
 
@@ -136,6 +140,7 @@ public static class RuleText
             RoutingRule.RuleOneofCase.DomainSuffix => Labels(rule.DomainSuffix) * 2,
             RoutingRule.RuleOneofCase.Cidr =>
                 TryNetwork(rule, out _, out var prefix) ? prefix : 0,
+            RoutingRule.RuleOneofCase.App => 0,
             _ => AddressBits,
         };
 

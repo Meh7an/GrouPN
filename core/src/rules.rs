@@ -3,11 +3,16 @@
 //! domain over its parents, an exact domain over a suffix of the same name, a longer prefix over
 //! a shorter one. Domain entries are decided before address entries. The order itself is
 //! `shared`'s, so the apps list the rules as the router decides them.
+//!
+//! Application rules (M3.2) decide before both. They never overlap, so they have a lookup of
+//! their own, [`AppMatcher`], and no entry of the other tables.
 
 use std::{cmp::Reverse, collections::HashMap, net::Ipv4Addr};
 
 pub use shared::most_specific_first;
-use shared::{RoutingRule, RuleListKind, RuleLists};
+use shared::{AppId, AppPlatform, AppRule, RoutingRule, RuleListKind, RuleLists};
+
+use crate::router::Mode;
 
 /// Consecutive entries of one list and one kind (domains or addresses), which a first-match
 /// engine can take as a single rule.
@@ -48,8 +53,32 @@ pub(crate) fn network(rule: &RoutingRule) -> Option<(Ipv4Addr, u8)> {
     match rule {
         RoutingRule::Ip(address) => Some((*address, 32)),
         RoutingRule::Cidr(network) => Some((network.network(), network.prefix_len())),
-        RoutingRule::Domain(_) | RoutingRule::DomainSuffix(_) => None,
+        RoutingRule::Domain(_) | RoutingRule::DomainSuffix(_) | RoutingRule::App(_) => None,
     }
+}
+
+/// The application rules that apply to the current profile, each with its list, in the lists'
+/// order. A rule for a named profile waits for the profile it is for.
+pub(crate) fn current_apps(lists: &RuleLists) -> impl Iterator<Item = (&AppRule, RuleListKind)> {
+    [RuleListKind::Always, RuleListKind::Never]
+        .into_iter()
+        .flat_map(move |kind| {
+            lists.list(kind).iter().filter_map(move |rule| match rule {
+                RoutingRule::App(app) if app.profile().is_none() => Some((app, kind)),
+                _ => None,
+            })
+        })
+}
+
+/// How many application rules act in `mode`: the *always* ones, which send an application
+/// through the VPN whatever the profile says, and in the Internet and Full profiles the *never*
+/// ones too, which keep an application out of what the profile sends through it. In `off` and
+/// `lan` a *never* rule has nothing to keep direct.
+pub fn active_app_rules(lists: &RuleLists, mode: Mode) -> u32 {
+    let active = current_apps(lists)
+        .filter(|&(_, list)| list == RuleListKind::Always || mode.captures_all())
+        .count();
+    u32::try_from(active).unwrap_or(u32::MAX)
 }
 
 pub(crate) fn cidr_text((address, prefix): (Ipv4Addr, u8)) -> String {
@@ -80,7 +109,7 @@ pub(crate) fn domain_names(lists: &RuleLists, kind: RuleListKind) -> Vec<String>
             RoutingRule::Domain(name) | RoutingRule::DomainSuffix(name) => {
                 Some(name.as_str().to_owned())
             }
-            RoutingRule::Ip(_) | RoutingRule::Cidr(_) => None,
+            RoutingRule::Ip(_) | RoutingRule::Cidr(_) | RoutingRule::App(_) => None,
         })
         .collect()
 }
@@ -136,6 +165,7 @@ impl Matcher {
                     self.networks.push((u32::from(network), prefix, kind));
                 }
             }
+            RoutingRule::App(_) => {}
         }
     }
 
@@ -161,6 +191,53 @@ impl Matcher {
             .iter()
             .find(|&&(network, prefix, _)| address & mask(prefix) == network)
             .map(|&(_, _, kind)| kind)
+    }
+}
+
+/// Looks up which list an application falls in, for the agent's router. Applications are
+/// compared as `platform` compares them: see [`AppId::match_key`].
+#[derive(Debug)]
+pub struct AppMatcher {
+    platform: AppPlatform,
+    lists: HashMap<String, RuleListKind>,
+}
+
+impl AppMatcher {
+    /// Builds the lookup from entries in any order, as a `RouterPlan` carries them. Only an
+    /// application rule for the current profile counts. Where two rules name the same
+    /// application on `platform`, which only a case-insensitive OS lets two spellings do, the
+    /// *never* rule decides.
+    pub fn from_entries<'a>(
+        platform: AppPlatform,
+        entries: impl IntoIterator<Item = (&'a RoutingRule, RuleListKind)>,
+    ) -> Self {
+        let mut lists: HashMap<String, RuleListKind> = HashMap::new();
+        for (rule, kind) in entries {
+            let RoutingRule::App(app) = rule else {
+                continue;
+            };
+            if app.profile().is_some() {
+                continue;
+            }
+            let key = app.id().match_key(platform).into_owned();
+            let held = lists.entry(key).or_insert(kind);
+            if kind == RuleListKind::Never {
+                *held = kind;
+            }
+        }
+        Self { platform, lists }
+    }
+
+    /// Whether no application has a rule.
+    pub fn is_empty(&self) -> bool {
+        self.lists.is_empty()
+    }
+
+    /// Returns the list an application falls in.
+    pub fn list(&self, app: &AppId) -> Option<RuleListKind> {
+        self.lists
+            .get(app.match_key(self.platform).as_ref())
+            .copied()
     }
 }
 
@@ -200,7 +277,7 @@ mod tests {
                     let hit = name == entry || name.ends_with(&format!(".{entry}"));
                     hit.then_some(kind)
                 }
-                RoutingRule::Ip(_) | RoutingRule::Cidr(_) => None,
+                RoutingRule::Ip(_) | RoutingRule::Cidr(_) | RoutingRule::App(_) => None,
             })
         });
         by_name.or_else(|| {
@@ -366,6 +443,115 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn app(text: &str) -> AppId {
+        text.parse().unwrap()
+    }
+
+    fn app_lists(always: &[&str], never: &[&str]) -> RuleLists {
+        let mut lists = RuleLists::new();
+        for (kind, ids) in [(RuleListKind::Always, always), (RuleListKind::Never, never)] {
+            for id in ids {
+                let rule = RoutingRule::App(AppRule::new(app(id), None));
+                lists.add(kind, rule).unwrap();
+            }
+        }
+        lists
+    }
+
+    fn app_matcher(platform: AppPlatform, lists: &RuleLists) -> AppMatcher {
+        AppMatcher::from_entries(platform, most_specific_first(lists))
+    }
+
+    #[test]
+    fn test_app_matcher_finds_the_list_of_each_application() {
+        let lists = app_lists(&["/usr/bin/a"], &["/usr/bin/b"]);
+        let matcher = app_matcher(AppPlatform::Linux, &lists);
+
+        assert_eq!(matcher.list(&app("/usr/bin/a")), Some(RuleListKind::Always));
+        assert_eq!(matcher.list(&app("/usr/bin/b")), Some(RuleListKind::Never));
+        assert_eq!(matcher.list(&app("/usr/bin/c")), None);
+        assert_eq!(matcher.list(&app("/usr/bin/A")), None);
+        assert!(!matcher.is_empty());
+    }
+
+    #[test]
+    fn test_app_matcher_ignores_domains_addresses_and_other_profiles() {
+        let mut lists = lists(&[("example.com", SUFFIX), ("203.0.113.0/24", SUFFIX)], &[]);
+        let scoped = RoutingRule::App(AppRule::new(app("/usr/bin/w"), Some("work".to_owned())));
+        lists.add(RuleListKind::Always, scoped).unwrap();
+
+        let matcher = app_matcher(AppPlatform::Linux, &lists);
+
+        assert!(matcher.is_empty());
+        assert_eq!(matcher.list(&app("/usr/bin/w")), None);
+        assert_eq!(active_app_rules(&lists, Mode::Full), 0);
+    }
+
+    #[test]
+    fn test_app_matcher_on_windows_ignores_case_and_separators() {
+        let lists = app_lists(&[r"C:\Apps\Foo.exe"], &["bar.exe"]);
+        let matcher = app_matcher(AppPlatform::Windows, &lists);
+
+        assert_eq!(
+            matcher.list(&app("c:/apps/FOO.EXE")),
+            Some(RuleListKind::Always)
+        );
+        assert_eq!(matcher.list(&app("BAR.exe")), Some(RuleListKind::Never));
+        assert_eq!(matcher.list(&app(r"C:\Apps\Other.exe")), None);
+    }
+
+    #[test]
+    fn test_app_matcher_on_unix_is_exact_for_the_same_rules() {
+        let lists = app_lists(&[r"C:\Apps\Foo.exe"], &["bar.exe"]);
+
+        for platform in [AppPlatform::Linux, AppPlatform::MacOs] {
+            let matcher = app_matcher(platform, &lists);
+
+            assert_eq!(matcher.list(&app(r"c:\apps\foo.exe")), None);
+            assert_eq!(matcher.list(&app("BAR.exe")), None);
+            assert_eq!(matcher.list(&app("bar.exe")), Some(RuleListKind::Never));
+        }
+    }
+
+    #[test]
+    fn test_app_matcher_never_decides_when_two_spellings_meet_on_windows() {
+        let lists = app_lists(&["Foo.exe"], &["foo.EXE"]);
+
+        let windows = app_matcher(AppPlatform::Windows, &lists);
+        let linux = app_matcher(AppPlatform::Linux, &lists);
+
+        assert_eq!(windows.list(&app("FOO.exe")), Some(RuleListKind::Never));
+        assert_eq!(linux.list(&app("Foo.exe")), Some(RuleListKind::Always));
+        assert_eq!(linux.list(&app("foo.EXE")), Some(RuleListKind::Never));
+    }
+
+    #[test]
+    fn test_active_app_rules_count_the_never_ones_only_where_the_tun_takes_everything() {
+        let lists = app_lists(&["/usr/bin/a", "/usr/bin/b"], &["/usr/bin/c"]);
+
+        assert_eq!(active_app_rules(&lists, Mode::Off), 2);
+        assert_eq!(active_app_rules(&lists, Mode::Lan), 2);
+        assert_eq!(active_app_rules(&lists, Mode::Internet), 3);
+        assert_eq!(active_app_rules(&lists, Mode::Full), 3);
+        assert_eq!(active_app_rules(&RuleLists::new(), Mode::Full), 0);
+    }
+
+    #[test]
+    fn test_other_tables_leave_application_rules_out() {
+        let mut lists = lists(&[("example.com", SUFFIX)], &[("203.0.113.7", SUFFIX)]);
+        let rule = RoutingRule::App(AppRule::new(app("/usr/bin/a"), None));
+        lists.add(RuleListKind::Always, rule).unwrap();
+
+        assert_eq!(domain_names(&lists, RuleListKind::Always), ["example.com"]);
+        assert_eq!(networks(&lists, RuleListKind::Always), []);
+        let matcher = Matcher::new(&lists);
+        assert_eq!(matcher.domain("example.com"), Some(RuleListKind::Always));
+        assert_eq!(
+            matcher.ip(Ipv4Addr::new(203, 0, 113, 7)),
+            Some(RuleListKind::Never)
+        );
     }
 
     #[test]

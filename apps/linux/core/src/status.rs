@@ -886,6 +886,7 @@ pub(crate) mod tests {
             routes,
             rules: RuleCounts::default(),
             services_kept: 0,
+            app_rules: Default::default(),
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: None,
         }
@@ -899,6 +900,7 @@ pub(crate) mod tests {
             routes: Routes::default(),
             rules: RuleCounts::default(),
             services_kept: 0,
+            app_rules: Default::default(),
             address: None,
             health: None,
         }

@@ -71,6 +71,7 @@ fn pinned_plan(
         when_down: WhenDown::Wait,
         server_address: Ipv4Addr::new(203, 0, 113, 10),
         pins,
+        apps_capture_all: false,
     })
 }
 
@@ -852,6 +853,155 @@ async fn test_router_lends_the_platform_it_was_made_with() {
         .refuse_overlay
         .store(true, Ordering::Relaxed);
     assert!(rig.platform.refuse_overlay.load(Ordering::Relaxed));
+}
+
+const ALWAYS_APP: &str = "/apps/always";
+const NEVER_APP: &str = "/apps/never";
+
+/// An application rule on each list, a name on each, and a platform that needs the capture.
+fn app_rules() -> RuleLists {
+    lists(
+        &["app:/apps/always", "always.example"],
+        &["app:/apps/never", "never.example"],
+    )
+}
+
+fn app_plan(lists: &RuleLists, mode: Mode) -> RouterPlan {
+    RouterPlan::new(RouterInput {
+        lists,
+        mode,
+        tunnel: TunnelState::Up,
+        when_down: WhenDown::Wait,
+        server_address: Ipv4Addr::new(203, 0, 113, 10),
+        pins: &[],
+        apps_capture_all: true,
+    })
+}
+
+/// Starts a TCP request from `owner`, whose client port is told to the fake lookup first.
+fn from_app(rig: &Rig, host: &mut Host, owner: Option<&str>) {
+    if let Some(owner) = owner {
+        rig.platform
+            .owners
+            .set(Protocol::Tcp, host.next_client_port(), owner);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_always_app_goes_through_the_exit_in_every_mode() {
+    for mode in Mode::ALL {
+        let rig = Rig::applied(&app_plan(&app_rules(), mode)).await;
+        let mut host = rig.platform.host();
+
+        from_app(&rig, &mut host, Some(ALWAYS_APP));
+
+        rig.through_exit(
+            &mut host,
+            Ipv4Addr::LOCALHOST,
+            rig.address(Ipv4Addr::LOCALHOST),
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_never_app_stays_direct_even_to_an_always_name_in_every_mode() {
+    for mode in Mode::ALL {
+        let rig = Rig::applied(&app_plan(&app_rules(), mode)).await;
+        let mut host = rig.platform.host();
+        let name = host.address("www.always.example");
+
+        from_app(&rig, &mut host, Some(NEVER_APP));
+
+        rig.direct(&mut host, name);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_flow_without_a_known_owner_gets_the_name_rules_and_the_profile() {
+    for mode in Mode::ALL {
+        let rig = Rig::applied(&app_plan(&app_rules(), mode)).await;
+        let mut host = rig.platform.host();
+        let always = host.address("www.always.example");
+        let never = host.address("never.example");
+
+        rig.through_exit(&mut host, always, rig.name("www.always.example"));
+        rig.direct(&mut host, never);
+        from_app(&rig, &mut host, Some("/apps/other"));
+        rig.direct(&mut host, Ipv4Addr::LOCALHOST);
+        if mode.captures_all() {
+            rig.through_exit(&mut host, PUBLIC, rig.address(PUBLIC));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_app_rules_take_everything_into_the_tun_in_off_and_lan() {
+    for mode in [Mode::Off, Mode::Lan] {
+        let rig = Rig::applied(&app_plan(&app_rules(), mode)).await;
+
+        let asked = rig.platform.asked();
+        let Some(Asked::Configure(wanted)) =
+            asked.iter().find(|a| matches!(a, Asked::Configure(_)))
+        else {
+            panic!("{asked:?}");
+        };
+
+        assert_eq!(wanted.dns, DnsCapture::All, "{mode:?}");
+        assert!(wanted.tun_routes.len() >= 4, "{mode:?}");
+        assert_eq!(rig.router.tun_up(), Some(true));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_without_the_platform_flag_an_always_app_rule_needs_no_tun_in_off() {
+    let lists = lists(&["app:/apps/always"], &[]);
+    let rig = Rig::new().await;
+
+    rig.router
+        .apply(&plan(&lists, Mode::Off, TunnelState::Up))
+        .await
+        .unwrap();
+
+    assert_eq!(rig.router.tun_up(), None);
+    assert_eq!(rig.opens(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_owners_are_looked_up_only_while_an_application_has_a_rule() {
+    let without = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    let mut host = without.platform.host();
+    without.through_exit(&mut host, PUBLIC, without.address(PUBLIC));
+    assert_eq!(without.platform.owners.lookups(), 0);
+
+    let with = Rig::applied(&app_plan(&app_rules(), Mode::Full)).await;
+    let mut host = with.platform.host();
+    with.through_exit(&mut host, PUBLIC, with.address(PUBLIC));
+    assert_eq!(with.platform.owners.lookups(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_udp_follows_the_owner_too() {
+    for mode in Mode::ALL {
+        let rig = Rig::applied(&app_plan(&app_rules(), mode)).await;
+        let host = rig.platform.host();
+        rig.platform.owners.set(Protocol::Udp, 4001, ALWAYS_APP);
+        rig.platform.owners.set(Protocol::Udp, 4002, NEVER_APP);
+        let never_name = SocketAddrV4::new(host.address("never.example"), rig.port);
+        let always_name = SocketAddrV4::new(host.address("always.example"), rig.port);
+
+        let through = Some(Rig::vpn_reply(b"ping"));
+        let direct = Some(DIRECT.to_vec());
+        assert_eq!(
+            host.datagram(4001, never_name, b"ping"),
+            through,
+            "{mode:?}"
+        );
+        assert_eq!(
+            host.datagram(4002, always_name, b"ping"),
+            direct,
+            "{mode:?}"
+        );
+    }
 }
 
 /// Counts the warnings about a pinned flow that could not be bound, from every thread.
