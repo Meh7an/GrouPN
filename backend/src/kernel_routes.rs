@@ -169,6 +169,7 @@ mod tests {
             excluded_routes: networks(excluded),
             dns: DnsCapture::None,
             overlay_routes: Vec::new(),
+            app_marks: Default::default(),
         }
     }
 

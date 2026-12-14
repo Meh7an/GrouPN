@@ -27,7 +27,7 @@ use crate::{
     fake::{Asked, DOH_ANSWER, FakeExit, FakePlatform, Host, Outcome, VPN},
     net::Target,
     packet,
-    platform::DnsCapture,
+    platform::{DnsCapture, NetworkConfig},
 };
 
 const DIRECT: &[u8] = b"direct";
@@ -547,6 +547,53 @@ async fn test_lost_tun_is_reported_and_opened_again() {
     assert!(rig.events.try_recv().is_err(), "a stop is not a loss");
 }
 
+/// What the platform was asked between the TUN's loss and its reopening, and after.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_lost_tun_resets_the_platform_and_never_clears_it() {
+    let mut rig = marking_rig().await;
+    let plan = plan(&app_rules(), Mode::Full, TunnelState::Up);
+    rig.router.apply(&plan).await.unwrap();
+    rig.platform.break_tun();
+    let event = timeout(Duration::from_secs(5), rig.events.recv()).await;
+    assert_eq!(event, Ok(Some(Event::TunLost)));
+
+    rig.router.apply(&plan).await.unwrap();
+
+    let asked = rig.platform.asked();
+    assert!(!asked.contains(&Asked::Clear), "{asked:?}");
+    let reset = asked.iter().position(|asked| *asked == Asked::Reset);
+    let open = asked.iter().rposition(|asked| *asked == Asked::Open);
+    assert!(
+        reset < open,
+        "the reset comes before the TUN opens again: {asked:?}"
+    );
+    assert!(
+        matches!(asked.last(), Some(Asked::Configure(wanted))
+        if wanted.app_marks.always.is_some()),
+        "the marks are configured again: {asked:?}"
+    );
+    assert_eq!(rig.platform.released.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_plan_that_needs_no_tun_and_a_release_still_clear_everything() {
+    let rig = marking_rig().await;
+    rig.router
+        .apply(&plan(&app_rules(), Mode::Full, TunnelState::Up))
+        .await
+        .unwrap();
+
+    rig.router
+        .apply(&plan(&RuleLists::new(), Mode::Off, TunnelState::Up))
+        .await
+        .unwrap();
+
+    let asked = rig.platform.asked();
+    assert_eq!(asked.last(), Some(&Asked::Clear), "{asked:?}");
+    assert!(!asked.contains(&Asked::Reset));
+    assert_eq!(rig.platform.released.load(Ordering::Relaxed), 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_refused_platform_leaves_nothing_behind() {
     let full = plan(&sample(), Mode::Full, TunnelState::Up);
@@ -563,7 +610,11 @@ async fn test_refused_platform_leaves_nothing_behind() {
     ));
 
     assert_eq!(rig.router.tun_up(), Some(false));
-    assert_eq!(rig.platform.asked().last(), Some(&Asked::Clear));
+    assert_eq!(
+        rig.platform.asked().last(),
+        Some(&Asked::Reset),
+        "the agent applies the plan again, so the TUN resets"
+    );
     rig.platform
         .refuse_configure
         .store(false, Ordering::Relaxed);
@@ -964,6 +1015,143 @@ async fn test_without_the_platform_flag_an_always_app_rule_needs_no_tun_in_off()
 
     assert_eq!(rig.router.tun_up(), None);
     assert_eq!(rig.opens(), 0);
+}
+
+/// A rig whose platform marks applications itself, as Linux does, and so needs no capture.
+async fn marking_rig() -> Rig {
+    let rig = Rig::new().await;
+    rig.platform.marks_apps.store(true, Ordering::Relaxed);
+    rig
+}
+
+fn configured(rig: &Rig) -> NetworkConfig {
+    rig.platform
+        .asked()
+        .into_iter()
+        .rev()
+        .find_map(|asked| match asked {
+            Asked::Configure(wanted) => Some(wanted),
+            _ => None,
+        })
+        .expect("the platform was configured")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_marking_platform_gets_a_rule_of_each_list_and_keeps_the_tun_up_for_always() {
+    for mode in Mode::ALL {
+        let rig = marking_rig().await;
+
+        rig.router
+            .apply(&plan(&app_rules(), mode, TunnelState::Up))
+            .await
+            .unwrap();
+
+        let wanted = configured(&rig);
+        assert_eq!(
+            wanted.app_marks.always,
+            Some(ALWAYS_APP.parse().unwrap()),
+            "{mode:?}"
+        );
+        assert_eq!(wanted.app_marks.never, Some(NEVER_APP.parse().unwrap()));
+        assert_eq!(rig.router.tun_up(), Some(true), "{mode:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_an_always_app_rule_opens_the_tun_in_off_with_no_route_and_no_capture() {
+    let rig = marking_rig().await;
+    let lists = lists(&["app:/apps/always"], &[]);
+
+    rig.router
+        .apply(&plan(&lists, Mode::Off, TunnelState::Up))
+        .await
+        .unwrap();
+
+    let wanted = configured(&rig);
+    assert!(wanted.tun_routes.is_empty());
+    assert_eq!(wanted.dns, DnsCapture::None);
+    assert!(wanted.app_marks.always.is_some() && wanted.app_marks.never.is_none());
+    assert_eq!(rig.router.tun_up(), Some(true));
+    assert_eq!(rig.opens(), 1);
+
+    rig.router
+        .apply(&plan(&RuleLists::new(), Mode::Off, TunnelState::Up))
+        .await
+        .unwrap();
+    assert_eq!(rig.router.tun_up(), None);
+    assert!(rig.platform.asked().contains(&Asked::Clear));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_never_app_rule_alone_needs_no_tun_in_off_and_the_groups_are_released() {
+    let rig = marking_rig().await;
+    let lists = lists(&[], &["app:/apps/never"]);
+
+    for _ in 0..2 {
+        rig.router
+            .apply(&plan(&lists, Mode::Off, TunnelState::Up))
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(rig.router.tun_up(), None);
+    assert_eq!(rig.opens(), 0);
+    assert_eq!(rig.platform.released.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_platform_that_marks_nothing_is_given_no_marks() {
+    let rig = Rig::new().await;
+
+    rig.router
+        .apply(&plan(&app_rules(), Mode::Full, TunnelState::Up))
+        .await
+        .unwrap();
+
+    assert!(configured(&rig).app_marks.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_rule_for_another_profile_marks_nothing() {
+    let rig = marking_rig().await;
+    let mut lists = RuleLists::new();
+    let scoped = RoutingRule::App(shared::AppRule::new(
+        "/apps/work".parse().unwrap(),
+        Some("work".to_owned()),
+    ));
+    lists.add(RuleListKind::Always, scoped).unwrap();
+
+    rig.router
+        .apply(&plan(&lists, Mode::Off, TunnelState::Up))
+        .await
+        .unwrap();
+
+    assert_eq!(rig.router.tun_up(), None);
+}
+
+/// The owner of a flow that reaches the TUN from a marked group is a rule of that group's list:
+/// the router decides it as it decides that rule's application, before names and addresses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_marked_always_flow_goes_through_the_exit_in_off_and_a_never_one_stays_direct() {
+    for mode in Mode::ALL {
+        let rig = marking_rig().await;
+        rig.router
+            .apply(&plan(&app_rules(), mode, TunnelState::Up))
+            .await
+            .unwrap();
+        let mut host = rig.platform.host();
+        let never_name = host.address("www.never.example");
+        let always_name = host.address("www.always.example");
+
+        from_app(&rig, &mut host, Some(ALWAYS_APP));
+        rig.through_exit(&mut host, PUBLIC, rig.address(PUBLIC));
+        from_app(&rig, &mut host, Some(ALWAYS_APP));
+        rig.through_exit(&mut host, never_name, rig.name("www.never.example"));
+        from_app(&rig, &mut host, Some(NEVER_APP));
+        rig.direct(&mut host, always_name);
+        from_app(&rig, &mut host, Some(NEVER_APP));
+        rig.direct(&mut host, Ipv4Addr::LOCALHOST);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

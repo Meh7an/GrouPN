@@ -13,6 +13,7 @@ use contract::{
     AgentError, BundleSummary, CONTRACT_REVISION, MappingError, ServiceLevelChange,
     admin_outcome_to_proto, v1,
 };
+use ipc::PeerInfo;
 use shared::{
     AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
     LocalService, Peer, PeerStatus, Profile, RULES_FILE_NAME, RoutingRule, RuleError, RuleListKind,
@@ -29,7 +30,7 @@ use tonic::{Request, Response, Status};
 use tracing::{error, info, warn};
 
 use crate::{
-    AgentHandle, Error, Resumed, Scoped,
+    AgentHandle, Caller, Error, Resumed, Scoped,
     agent::mode_of,
     companion::{Companion, CompanionError},
     diagnostics::{self, DiagnosticsSources},
@@ -109,6 +110,12 @@ impl From<Error> for Fault {
                 error!(%error, "the tunnel refused a request");
                 AgentError::AgentFailure.into()
             }
+            error @ Error::RulesNotApplied { .. } => AgentError::ApplyFailed {
+                detail: error.to_string(),
+            }
+            .into(),
+            // Placement refusals have their own answer; one that gets here is a fault.
+            Error::Placement(_) => AgentError::AgentFailure.into(),
             Error::Stopped => Self::Status(Status::unavailable("the agent is stopping")),
         }
     }
@@ -1225,6 +1232,39 @@ impl v1::agent_server::Agent for AgentService {
             result
         )
     }
+
+    async fn place_caller(
+        &self,
+        request: Request<v1::PlaceCallerRequest>,
+    ) -> Result<Response<v1::PlaceCallerResponse>, Status> {
+        use v1::place_caller_response::Result as Answer;
+
+        let caller = caller_of(request.extensions().get::<PeerInfo>());
+        let list = RuleListKind::try_from(request.get_ref().list())?;
+        let answer = match self.handle().place(caller, list).await {
+            Ok(()) => Answer::Placed(v1::Done {}),
+            Err(Error::Placement(reason)) => Answer::Refused(v1::PlaceCallerRefused {
+                reason: v1::PlaceRefusal::from(reason).into(),
+            }),
+            Err(error) => match Fault::from(error) {
+                Fault::Refused(error) => Answer::Error(error.into()),
+                Fault::Status(status) => return Err(status),
+            },
+        };
+        Ok(Response::new(v1::PlaceCallerResponse {
+            result: Some(answer),
+        }))
+    }
+}
+
+/// The process behind a request, from the credentials the transport read when the connection
+/// was accepted: only a Unix socket gives a pid and a numeric user, so any other caller, and a
+/// pid the OS did not say, is unknown. The agent places that process and no other, so a caller
+/// can only place itself.
+fn caller_of(peer: Option<&PeerInfo>) -> Option<Caller> {
+    let peer = peer?;
+    let uid = peer.user.parse().ok()?;
+    (peer.pid != 0).then_some(Caller { pid: peer.pid, uid })
 }
 
 fn updates_to_proto(view: &UpdateView) -> v1::Updates {
@@ -1255,5 +1295,41 @@ fn update_result(verdict: Verdict) -> v1::UpdateResult {
         Verdict::Failed => v1::UpdateResult::Failed,
         Verdict::Refused => v1::UpdateResult::Refused,
         Verdict::NoBuild => v1::UpdateResult::NoBuild,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer(user: &str, pid: u32) -> PeerInfo {
+        PeerInfo {
+            user: user.to_owned(),
+            pid,
+            admin: false,
+            detail: String::new(),
+        }
+    }
+
+    #[test]
+    fn test_the_caller_is_the_pid_and_user_the_socket_gave() {
+        assert_eq!(
+            caller_of(Some(&peer("1000", 4242))),
+            Some(Caller {
+                pid: 4242,
+                uid: 1000
+            })
+        );
+    }
+
+    #[test]
+    fn test_a_caller_the_transport_could_not_identify_is_unknown() {
+        assert_eq!(caller_of(None), None, "a request with no connection info");
+        assert_eq!(caller_of(Some(&peer("1000", 0))), None, "no pid");
+        assert_eq!(
+            caller_of(Some(&peer("S-1-5-21-1-2-3-1001", 4242))),
+            None,
+            "a Windows SID is no user id"
+        );
     }
 }

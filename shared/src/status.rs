@@ -207,6 +207,11 @@ pub struct HealthCheck {
     pub exit: Option<ExitHealth>,
     /// Whether the agent's own TUN is up; `None` when no TUN is needed.
     pub router_tun_up: Option<bool>,
+    /// Why the router's plan could not be applied, while the agent has not got it applied: the
+    /// platform's own words. The agent keeps trying while it is connected; `None` when the plan
+    /// is applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub router_problem: Option<String>,
 }
 
 /// How far this device's agent enforces application rules, which depends on how the OS lets it
@@ -376,6 +381,7 @@ mod tests {
                     last_failure: Some(ExitFailure::Refused),
                 }),
                 router_tun_up: Some(true),
+                router_problem: None,
             }),
         };
         let json = serde_json::to_string(&status).unwrap();

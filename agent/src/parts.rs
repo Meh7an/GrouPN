@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 
 use overlay_core::{RouterPlan, TransportConfig};
 use router::PhysicalPath;
-use shared::{ClientProfile, DomainName, Exit, ExitFailure, PortHealth, Timestamp};
+use shared::{ClientProfile, DomainName, Exit, ExitFailure, PortHealth, RuleListKind, Timestamp};
 
 /// Wall-clock time for the status stream, which reports Unix seconds.
 pub trait Clock: Send + Sync + 'static {
@@ -35,6 +35,17 @@ impl BackendError {
             message: message.into(),
         }
     }
+}
+
+/// Why the router's platform did not place a process in an application group.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PlaceError {
+    /// The process is gone, or is not the user's it was said to be.
+    #[error("the process is gone or is not the caller's")]
+    UnknownCaller,
+    /// The OS refused; the details are for the agent's log.
+    #[error("placing the process failed: {0}")]
+    Failed(BackendError),
 }
 
 /// WireGuard's interface (wg0) as its OS reports it.
@@ -200,6 +211,27 @@ pub trait Router: Send + Sync + 'static {
     ) -> impl Future<Output = ()> + Send {
         let _ = interface;
         async {}
+    }
+
+    /// Places the process `pid`, which is user `uid`'s, in the group whose applications follow
+    /// the rules of `list` for as long as the process lives (Linux: a cgroup). A router whose OS
+    /// marks no application's traffic refuses.
+    ///
+    /// # Errors
+    /// [`PlaceError::UnknownCaller`] when `pid` is gone or not `uid`'s; otherwise why the OS
+    /// refused.
+    fn place_process(
+        &self,
+        pid: u32,
+        uid: u32,
+        list: RuleListKind,
+    ) -> impl Future<Output = Result<(), PlaceError>> + Send {
+        let _ = (pid, uid, list);
+        async {
+            Err(PlaceError::Failed(BackendError::new(
+                "this platform places no processes",
+            )))
+        }
     }
 }
 

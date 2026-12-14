@@ -50,8 +50,8 @@ pub mod update;
 mod windows;
 
 pub use agent::{
-    Agent, AgentHandle, HANDSHAKE_STALE_SECS, HEALTH_EVERY, PROBE_EVERY, Parts, Resumed, Settings,
-    WHEN_DOWN,
+    Agent, AgentHandle, Caller, HANDSHAKE_STALE_SECS, HEALTH_EVERY, PROBE_EVERY, Parts, Resumed,
+    Settings, WHEN_DOWN,
 };
 pub use error::Error;
 pub use exit::{FrameUpstream, relay_events};

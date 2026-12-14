@@ -185,6 +185,9 @@ fn health_lines(health: &HealthCheck, now: Timestamp) -> Vec<(&'static str, Stri
     if let Some(up) = health.router_tun_up {
         lines.push(("router tun", if up { "up" } else { "down" }.to_owned()));
     }
+    if let Some(problem) = &health.router_problem {
+        lines.push(("router", format!("not applied: {problem}")));
+    }
     for process in &health.processes {
         let state = match process.health {
             ProcessHealth::Running { restarts_24h } => {
@@ -412,6 +415,32 @@ mod tests {
             both.contains("connection  off, 2 services kept, 3 app rules active\n"),
             "{both}"
         );
+    }
+
+    #[test]
+    fn test_status_says_why_the_router_is_not_applied_only_while_it_is_not() {
+        let check = |router_problem: Option<&str>| HealthCheck {
+            checked_at: at(0),
+            tunnel: None,
+            frame_port: None,
+            processes: Vec::new(),
+            exit: None,
+            router_tun_up: Some(false),
+            router_problem: router_problem.map(str::to_owned),
+        };
+        let with = |health| AgentStatus {
+            health: Some(health),
+            ..off_keeping(0)
+        };
+
+        let broken = self::status(&with(check(Some("nft is not installed"))), at(0));
+        let fine = self::status(&with(check(None)), at(0));
+
+        assert!(
+            broken.contains("router tun  down\nrouter      not applied: nft is not installed\n"),
+            "{broken}"
+        );
+        assert!(!fine.contains("not applied"), "{fine}");
     }
 
     #[test]

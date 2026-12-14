@@ -8,7 +8,7 @@ use std::{
 
 use overlay_core::RouterPlan;
 use router::PhysicalPath;
-use shared::DomainName;
+use shared::{DomainName, RuleListKind};
 use tokio::{
     io::{ReadHalf, WriteHalf},
     runtime::{Handle, RuntimeFlavor},
@@ -19,7 +19,7 @@ use transport::{
     Client, MAX_DATAGRAM, SecureStream, Stream, Target, TargetHost, UdpReceiver, UdpSender,
 };
 
-use crate::parts::{BackendError, OverlayInterface, OverlayPlatform, Router, Signal};
+use crate::parts::{BackendError, OverlayInterface, OverlayPlatform, PlaceError, Router, Signal};
 
 /// The router's way through the exit that is connected.
 #[derive(Debug, Clone)]
@@ -107,6 +107,25 @@ impl<P: OverlayPlatform, E: router::Exit> Router for router::Router<P, E> {
 
     fn physical(&self) -> PhysicalPath {
         router::Router::physical(self)
+    }
+
+    async fn place_process(
+        &self,
+        pid: u32,
+        uid: u32,
+        list: RuleListKind,
+    ) -> Result<(), PlaceError> {
+        let platform = router::Router::platform(self);
+        // The cgroup's file and the table are quick; a reload of the table starts a program,
+        // where the runtime is told as for the interface below.
+        let placed = match Handle::current().runtime_flavor() {
+            RuntimeFlavor::MultiThread => block_in_place(|| platform.place_process(pid, uid, list)),
+            _ => platform.place_process(pid, uid, list),
+        };
+        placed.map_err(|error| match error.kind() {
+            io::ErrorKind::PermissionDenied => PlaceError::UnknownCaller,
+            _ => PlaceError::Failed(BackendError::new(described(&error))),
+        })
     }
 
     async fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
@@ -264,6 +283,19 @@ mod tests {
         assert_eq!(Router::tun_up(&router), Some(false));
         let name = "edge.example".parse().unwrap();
         assert!(Router::resolve(&router, &name).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_a_platform_that_marks_no_application_places_no_process() {
+        let (events, _receiver) = mpsc::channel(1);
+        let router = router::Router::new(NoTun, VpnExit::new(Client::new(None)), events);
+
+        let refused = Router::place_process(&router, 1, 1000, RuleListKind::Never).await;
+
+        let Err(PlaceError::Failed(error)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert!(error.to_string().contains("unsupported"), "{error}");
     }
 
     #[tokio::test]

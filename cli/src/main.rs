@@ -3,6 +3,7 @@
 
 mod admin;
 mod overlay;
+mod run;
 mod show;
 
 use std::{
@@ -87,6 +88,10 @@ enum Command {
     /// This device's overlay address: the free ones, or a move to one.
     #[command(subcommand)]
     Address(overlay::AddressCommand),
+    /// Starts an application in the agent's group for the rules of one list (Linux): its traffic,
+    /// and its children's, follows the always or never rules for as long as it lives. Without a
+    /// flag, the application's own `app:` rule chooses; `groupn run --via-vpn -- firefox`.
+    Run(run::RunArgs),
     /// Admin actions, each signed with an SSH key on the server's admin list.
     Admin(admin::AdminArgs),
     /// Saves a diagnostics report to share: status, health, recent events and logs, with keys,
@@ -265,6 +270,7 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Peers { json } => overlay::peers(&mut client, json).await,
         Command::Services(args) => overlay::services(&mut client, args).await,
         Command::Address(command) => overlay::address(&mut client, command).await,
+        Command::Run(args) => run::run(&mut client, args).await,
         Command::Admin(args) => admin::run(&mut client, args).await,
         Command::Diagnostics { out } => diagnostics(&mut client, out).await,
         Command::Update { action } => update(&mut client, action).await,
@@ -628,5 +634,37 @@ fn stored(result: Option<Result<v1::RoutingRule, v1::Error>>) -> Result<()> {
         }
         Some(Err(error)) => Err(refused(error)),
         None => bail!("the agent sent an empty answer"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use contract::AgentError;
+
+    use super::*;
+
+    fn answer(error: AgentError) -> v1::Error {
+        contract::Error::Agent(error).into()
+    }
+
+    #[test]
+    fn test_a_rules_change_the_agent_could_not_apply_is_printed_with_its_reason() {
+        let error = refused(answer(AgentError::ApplyFailed {
+            detail: "could not apply the rules: nft is not installed; the previous rules are back"
+                .to_owned(),
+        }));
+
+        assert_eq!(
+            format!("groupn: {error:#}"),
+            "groupn: refused: could not apply the rules: nft is not installed; the previous \
+             rules are back"
+        );
+    }
+
+    #[test]
+    fn test_a_plain_agent_failure_keeps_its_short_text() {
+        let error = refused(answer(AgentError::AgentFailure));
+
+        assert_eq!(error.to_string(), "refused: the agent failed");
     }
 }

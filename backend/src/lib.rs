@@ -10,6 +10,8 @@
 //! agent names it with the platform's `set_overlay_interface`, and `overlay` documents how each
 //! OS binds to it.
 
+#[cfg(any(target_os = "linux", test))]
+mod app_rules;
 #[cfg(any(target_os = "macos", test))]
 mod bsd_routes;
 #[cfg(any(target_os = "linux", test))]

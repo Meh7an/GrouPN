@@ -36,6 +36,20 @@ impl ServiceView {
     }
 }
 
+/// Why the agent did not place a process in the group of an application rule list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PlaceRefusal {
+    /// Only the Linux agent places processes.
+    #[error("this device's agent does not place applications; `groupn run` is for Linux")]
+    NotSupported,
+    /// No application rule is in the list, so nothing marks the group's traffic.
+    #[error("no application rule is in that list; add one first")]
+    NoRule,
+    /// The call did not come from a process the agent could identify as the caller.
+    #[error("the agent could not tell which process called")]
+    UnknownCaller,
+}
+
 /// A request to set, or with `level` unset to clear, this device's level for one service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceLevelChange {

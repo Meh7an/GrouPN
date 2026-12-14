@@ -543,3 +543,145 @@ async fn test_peers_while_off_are_refused_as_not_connected() {
         stderr(&peers)
     );
 }
+
+/// A fake agent that places callers, as the Linux agent does, and the handle to see whom it
+/// placed.
+#[cfg(unix)]
+fn placing_fake() -> (Fake, FakeAgent) {
+    let agent = Fake::agent(Scenario::Ready);
+    agent.set_app_enforcement(shared::AppEnforcement::Exact);
+    (Fake::serve(agent.clone()), agent)
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_run_places_the_process_in_the_flagged_list_and_starts_the_application() {
+    let (fake, agent) = placing_fake();
+    assert!(
+        fake.groupn(&["rules", "add", "never", "app:/usr/bin/curl"])
+            .status
+            .success()
+    );
+
+    let run = fake.groupn(&["run", "--direct", "--", "/bin/echo", "hello", "--world"]);
+
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(
+        stdout(&run),
+        "hello --world\n",
+        "the CLI became the application"
+    );
+    assert_eq!(agent.placed(), [shared::RuleListKind::Never]);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_run_without_a_flag_follows_the_applications_own_rule() {
+    let (fake, agent) = placing_fake();
+    assert!(
+        fake.groupn(&["rules", "add", "always", "app:/bin/echo"])
+            .status
+            .success()
+    );
+
+    let run = fake.groupn(&["run", "--", "/bin/echo", "through"]);
+
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "through\n");
+    assert_eq!(agent.placed(), [shared::RuleListKind::Always]);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_run_refuses_an_application_with_no_rule_and_no_flag_before_placing_anything() {
+    let (fake, agent) = placing_fake();
+
+    let run = fake.groupn(&["run", "--", "/bin/echo", "never printed"]);
+
+    assert!(!run.status.success());
+    assert!(stdout(&run).is_empty());
+    assert!(
+        stderr(&run).contains("no application rule names"),
+        "{}",
+        stderr(&run)
+    );
+    assert!(stderr(&run).contains("--via-vpn or --direct"));
+    assert!(agent.placed().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_run_refuses_a_flag_that_contradicts_the_rule_and_a_list_with_no_rule() {
+    let (fake, agent) = placing_fake();
+    assert!(
+        fake.groupn(&["rules", "add", "never", "app:/bin/echo"])
+            .status
+            .success()
+    );
+
+    let contradicts = fake.groupn(&["run", "--via-vpn", "--", "/bin/echo", "x"]);
+    assert!(!contradicts.status.success());
+    assert!(
+        stderr(&contradicts).contains("app:/bin/echo is on the never list"),
+        "{}",
+        stderr(&contradicts)
+    );
+
+    let unruled = fake.groupn(&["run", "--via-vpn", "--", "/bin/ls"]);
+    assert!(!unruled.status.success());
+    assert!(
+        stderr(&unruled).contains("no always application rule exists"),
+        "{}",
+        stderr(&unruled)
+    );
+    assert!(agent.placed().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_run_says_when_the_agent_does_not_place_applications() {
+    let fake = Fake::start(Scenario::Ready);
+    assert!(
+        fake.groupn(&["rules", "add", "never", "app:/bin/echo"])
+            .status
+            .success()
+    );
+
+    let run = fake.groupn(&["run", "--direct", "--", "/bin/echo", "x"]);
+
+    assert!(!run.status.success());
+    assert!(stdout(&run).is_empty());
+    assert!(
+        stderr(&run).contains("does not place applications"),
+        "{}",
+        stderr(&run)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_run_names_an_application_that_cannot_be_found_or_started() {
+    let (fake, _agent) = placing_fake();
+
+    let missing = fake.groupn(&["run", "--direct", "--", "groupn-no-such-program"]);
+    let not_a_program = fake.groupn(&["run", "--direct", "--", "/etc/hosts"]);
+
+    assert!(stderr(&missing).contains("groupn-no-such-program is not on PATH"));
+    assert!(stderr(&not_a_program).contains("/etc/hosts is not an executable file"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_run_needs_an_application_after_the_double_dash_and_one_flag_at_most() {
+    let fake = Fake::start(Scenario::Ready);
+
+    let bare = fake.groupn(&["run"]);
+    let both = fake.groupn(&["run", "--direct", "--via-vpn", "--", "x"]);
+
+    assert!(!bare.status.success());
+    assert!(!both.status.success());
+    assert!(
+        stderr(&both).contains("cannot be used with"),
+        "{}",
+        stderr(&both)
+    );
+}

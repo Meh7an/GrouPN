@@ -3,8 +3,8 @@
 use std::{fmt::Debug, net::Ipv4Addr, num::NonZeroU16};
 
 use contract::{
-    AgentError, BundleSummary, Error, MappingError, RuleImport, ServiceLevelChange, ServiceView,
-    SkipReason, SkippedLine, admin_outcome_to_proto, v1,
+    AgentError, BundleSummary, Error, MappingError, PlaceRefusal, RuleImport, ServiceLevelChange,
+    ServiceView, SkipReason, SkippedLine, admin_outcome_to_proto, v1,
 };
 use prost::Message;
 use shared::{
@@ -111,6 +111,7 @@ fn healthy_check(stream: StreamHealth, frame_port: PortHealth) -> HealthCheck {
             last_failure: None,
         }),
         router_tun_up: Some(true),
+        router_problem: None,
     }
 }
 
@@ -242,6 +243,56 @@ fn test_app_enforcement_not_reported_reads_as_not_yet_and_an_unknown_one_is_refu
 }
 
 #[test]
+fn test_a_place_refusal_round_trips_and_unspecified_and_unknown_ones_are_refused() {
+    for refusal in [
+        PlaceRefusal::NotSupported,
+        PlaceRefusal::NoRule,
+        PlaceRefusal::UnknownCaller,
+    ] {
+        let message = v1::PlaceCallerRefused {
+            reason: v1::PlaceRefusal::from(refusal).into(),
+        };
+        let decoded = v1::PlaceCallerRefused::decode(message.encode_to_vec().as_slice()).unwrap();
+
+        assert_eq!(PlaceRefusal::try_from(decoded.reason()), Ok(refusal));
+    }
+    assert!(matches!(
+        PlaceRefusal::try_from(v1::PlaceRefusal::Unspecified),
+        Err(MappingError::Unspecified { .. })
+    ));
+}
+
+#[test]
+fn test_a_place_request_carries_its_list_and_the_response_one_of_three_results() {
+    let request = v1::PlaceCallerRequest {
+        list: v1::RuleList::Never.into(),
+    };
+    let decoded = v1::PlaceCallerRequest::decode(request.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(
+        RuleListKind::try_from(decoded.list()),
+        Ok(RuleListKind::Never)
+    );
+
+    for result in [
+        v1::place_caller_response::Result::Placed(v1::Done {}),
+        v1::place_caller_response::Result::Refused(v1::PlaceCallerRefused {
+            reason: v1::PlaceRefusal::NoRule.into(),
+        }),
+        v1::place_caller_response::Result::Error(Error::Agent(AgentError::NoProfile).into()),
+    ] {
+        let response = v1::PlaceCallerResponse {
+            result: Some(result),
+        };
+        let bytes = response.encode_to_vec();
+
+        assert_eq!(
+            v1::PlaceCallerResponse::decode(bytes.as_slice()).unwrap(),
+            response
+        );
+    }
+}
+
+#[test]
 fn test_health_check_round_trips_in_every_state() {
     let streams = [
         StreamHealth::Flowing,
@@ -300,8 +351,27 @@ fn test_health_check_round_trips_in_every_state() {
                 last_failure,
             }),
             router_tun_up: None,
+            router_problem: None,
         });
     }
+}
+
+#[test]
+fn test_health_check_round_trips_the_routers_problem_and_older_ones_have_none() {
+    let mut health = healthy_check(StreamHealth::Flowing, PortHealth::Listening);
+    health.router_tun_up = Some(false);
+    health.router_problem = Some("nft is not installed".to_owned());
+
+    round_trip::<_, v1::HealthCheck>(health);
+
+    let old = v1::HealthCheck {
+        checked_at: Some(prost_types::Timestamp {
+            seconds: 1,
+            nanos: 0,
+        }),
+        ..v1::HealthCheck::default()
+    };
+    assert_eq!(HealthCheck::try_from(old).unwrap().router_problem, None);
 }
 
 #[test]
@@ -863,6 +933,9 @@ fn test_every_error_round_trips() {
                 name: name("phone-03"),
             },
             AgentError::AgentFailure,
+            AgentError::ApplyFailed {
+                detail: "could not apply the rules: nft is not installed".to_owned(),
+            },
             AgentError::PortInUse {
                 port: 51821,
                 by: Some("wgframe.exe".to_owned()),

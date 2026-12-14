@@ -11,7 +11,8 @@ use std::{
     thread::JoinHandle,
 };
 
-use overlay_core::{ROUTER_FAKE_IP_RANGE, RouterPlan};
+use overlay_core::{PlanEntry, ROUTER_FAKE_IP_RANGE, RouterPlan};
+use shared::{AppPlatform, RoutingRule, RuleListKind};
 use tokio::{
     runtime::Handle,
     sync::{mpsc, watch},
@@ -26,7 +27,9 @@ use crate::{
     exit::Exit,
     fakeip::FakePool,
     net::Network,
-    platform::{Device, DnsCapture, NetworkConfig, PhysicalPath, Platform, TunConfig, Wake},
+    platform::{
+        AppMarks, Device, DnsCapture, NetworkConfig, PhysicalPath, Platform, TunConfig, Wake,
+    },
     stack,
     table::Table,
 };
@@ -44,6 +47,16 @@ const TCP_BUFFER: usize = 256 * 1024;
 /// TCP connections open at once; SYNs past them are dropped.
 pub const MAX_TCP_FLOWS: usize = 2048;
 const PACKET_QUEUE: usize = 1024;
+
+/// How much a closing TUN takes with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Teardown {
+    /// The router stops for good, or the plan needs no TUN: everything goes, application marks
+    /// included.
+    Full,
+    /// The TUN goes but the router opens it again: only what is the TUN's goes.
+    Reset,
+}
 
 /// What the router reports by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,7 +151,7 @@ impl<P: Platform, E: Exit> Router<P, E> {
     /// # Errors
     /// Returns why the TUN, its routes or its DNS could not be set; the TUN is closed then.
     pub async fn apply(&self, plan: &RouterPlan) -> Result<(), Error> {
-        let wanted = network(plan)?;
+        let wanted = network(plan, self.core.platform.marks_apps())?;
         let mut life = self.life.lock().await;
         if !life.swept {
             match self.core.platform.resume().await {
@@ -152,13 +165,22 @@ impl<P: Platform, E: Exit> Router<P, E> {
             self.core.doh.forget();
         }
         self.core.flows.switch(table);
-        let needs_tun = !wanted.tun_routes.is_empty();
+        // An *always* application's marked traffic is routed into the TUN, whatever the routes.
+        let needs_tun = !wanted.tun_routes.is_empty() || wanted.app_marks.always.is_some();
         self.wanted.store(needs_tun, Ordering::Release);
         if !needs_tun {
-            return self.close(&mut life).await.map_err(Error::Clear);
+            let closed = self
+                .close(&mut life, Teardown::Full)
+                .await
+                .map_err(Error::Clear);
+            if let Err(error) = self.core.platform.release_apps().await {
+                warn!(%error, "removing the application groups failed");
+            }
+            return closed;
         }
         if life.running.is_some() && !self.alive.load(Ordering::Acquire) {
-            self.close_logged(&mut life).await;
+            // The TUN was lost and is opened again below.
+            self.reset_logged(&mut life).await;
         }
         if life.running.is_none() {
             let device = self.core.platform.open(&TUN).await.map_err(Error::Open)?;
@@ -167,7 +189,8 @@ impl<P: Platform, E: Exit> Router<P, E> {
         }
         if life.network.as_ref() != Some(&wanted) {
             if let Err(error) = self.core.platform.configure(&wanted).await {
-                self.close_logged(&mut life).await;
+                // The agent applies the plan again, so this is a reset, not a stop.
+                self.reset_logged(&mut life).await;
                 return Err(Error::Configure(error));
             }
             life.network = Some(wanted);
@@ -280,17 +303,24 @@ impl<P: Platform, E: Exit> Router<P, E> {
 
     /// Takes the routes and DNS back, then ends the flows and closes the TUN. A TUN kept from an
     /// earlier run but never opened by this one has its routes and DNS taken back too.
-    async fn close(&self, life: &mut Life) -> io::Result<()> {
+    async fn close(&self, life: &mut Life, teardown: Teardown) -> io::Result<()> {
         let Some(running) = life.running.take() else {
             if std::mem::take(&mut life.kept) {
-                return self.core.platform.clear().await;
+                return self.take_back(teardown).await;
             }
             return Ok(());
         };
         life.network = None;
-        let cleared = self.core.platform.clear().await;
+        let cleared = self.take_back(teardown).await;
         self.end(running).await;
         cleared
+    }
+
+    async fn take_back(&self, teardown: Teardown) -> io::Result<()> {
+        match teardown {
+            Teardown::Full => self.core.platform.clear().await,
+            Teardown::Reset => self.core.platform.reset().await,
+        }
     }
 
     /// Ends the flows, then stops the stack's thread, which closes the TUN.
@@ -304,15 +334,40 @@ impl<P: Platform, E: Exit> Router<P, E> {
         }
     }
 
-    async fn close_logged(&self, life: &mut Life) {
-        if let Err(error) = self.close(life).await {
+    /// Closes a TUN that the router opens again: the platform keeps what must hold meanwhile.
+    async fn reset_logged(&self, life: &mut Life) {
+        if let Err(error) = self.close(life, Teardown::Reset).await {
             warn!(%error, "removing the TUN's routes and DNS failed");
         }
     }
 }
 
-/// What `plan` needs the platform to set; each pinned address also needs its overlay route.
-fn network(plan: &RouterPlan) -> Result<NetworkConfig, Error> {
+/// The lists whose applications a marking platform must mark for `plan`, each with a rule of
+/// that list: the first application rule that the plan holds for the current profile and decides
+/// for that list. A list with none is not marked, which is also how a rule's removal frees the
+/// applications already in its group.
+fn app_marks(plan: &RouterPlan) -> AppMarks {
+    let matcher = plan.app_matcher(AppPlatform::Linux);
+    let mut marks = AppMarks::default();
+    for (rule, list) in plan.entries.iter().filter_map(PlanEntry::list_entry) {
+        let RoutingRule::App(app) = rule else {
+            continue;
+        };
+        if app.profile().is_some() || matcher.list(app.id()) != Some(list) {
+            continue;
+        }
+        let slot = match list {
+            RuleListKind::Always => &mut marks.always,
+            RuleListKind::Never => &mut marks.never,
+        };
+        slot.get_or_insert_with(|| app.id().clone());
+    }
+    marks
+}
+
+/// What `plan` needs the platform to set; each pinned address also needs its overlay route. Only
+/// a platform that `marks_apps` is given the application marks.
+fn network(plan: &RouterPlan, marks_apps: bool) -> Result<NetworkConfig, Error> {
     let networks = |texts: &[String]| -> Result<Vec<Network>, Error> {
         texts.iter().map(|text| text.parse()).collect()
     };
@@ -340,6 +395,11 @@ fn network(plan: &RouterPlan) -> Result<NetworkConfig, Error> {
                 prefix_len: 32,
             })
             .collect(),
+        app_marks: if marks_apps {
+            app_marks(plan)
+        } else {
+            AppMarks::default()
+        },
     })
 }
 

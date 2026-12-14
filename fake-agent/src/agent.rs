@@ -144,6 +144,8 @@ struct World {
     /// How far the agent enforces application rules; like the real one's on an OS whose lookup
     /// is not there yet, it starts as "not yet".
     app_enforcement: AppEnforcement,
+    /// Each list a caller was placed for, in order; the fake has no process to move.
+    placed: Vec<RuleListKind>,
     /// When the services were last listed live: the time of the saved list.
     services_synced_at: Option<Timestamp>,
     health: HealthMode,
@@ -340,6 +342,7 @@ impl FakeAgent {
             level_overrides: Vec::new(),
             counts_services_kept: scenario.counts_services_kept(),
             app_enforcement: AppEnforcement::default(),
+            placed: Vec::new(),
             services_synced_at,
             health,
             auto_update: true,
@@ -434,6 +437,11 @@ impl FakeAgent {
         let mut world = self.world();
         world.app_enforcement = enforcement;
         self.publish(&world);
+    }
+
+    /// Each list a caller was placed for, oldest first.
+    pub fn placed(&self) -> Vec<RuleListKind> {
+        self.world().placed.clone()
     }
 
     /// Replaces the lists with `always-N.example` and `never-N.example` rules, as many as
@@ -842,6 +850,32 @@ impl FakeAgent {
         world.rules = rules;
         self.publish(&world);
         Ok(changed)
+    }
+
+    /// Answers a placement as the real agent does where it enforces by placing: it needs a
+    /// profile and an application rule in the list for the current profile, and an agent that
+    /// enforces nothing yet places nothing.
+    fn place(
+        &self,
+        list: RuleListKind,
+    ) -> Result<Result<(), contract::PlaceRefusal>, contract::Error> {
+        let mut world = self.begin()?;
+        if !world.app_enforcement.is_enforced() {
+            return Ok(Err(contract::PlaceRefusal::NotSupported));
+        }
+        if world.device.is_none() {
+            return Err(AgentError::NoProfile.into());
+        }
+        let has_rule = world
+            .rules
+            .list(list)
+            .iter()
+            .any(|rule| matches!(rule, RoutingRule::App(app) if app.profile().is_none()));
+        if !has_rule {
+            return Ok(Err(contract::PlaceRefusal::NoRule));
+        }
+        world.placed.push(list);
+        Ok(Ok(()))
     }
 
     fn log<T, E: std::fmt::Display>(&self, call: &str, result: &Result<T, E>) {
@@ -1434,6 +1468,27 @@ impl v1::agent_server::Agent for FakeAgent {
             Done,
             result
         )))
+    }
+
+    async fn place_caller(
+        &self,
+        request: Request<v1::PlaceCallerRequest>,
+    ) -> Result<Response<v1::PlaceCallerResponse>, Status> {
+        use v1::place_caller_response::Result as Answer;
+
+        let list = RuleListKind::try_from(request.get_ref().list())?;
+        let placed = self.place(list);
+        self.log("PlaceCaller", &placed);
+        let answer = match placed {
+            Ok(Ok(())) => Answer::Placed(v1::Done {}),
+            Ok(Err(reason)) => Answer::Refused(v1::PlaceCallerRefused {
+                reason: v1::PlaceRefusal::from(reason).into(),
+            }),
+            Err(error) => Answer::Error(error.into()),
+        };
+        Ok(Response::new(v1::PlaceCallerResponse {
+            result: Some(answer),
+        }))
     }
 }
 
@@ -2273,6 +2328,56 @@ mod tests {
         let connected = agent.status().app_rules;
         assert_eq!(connected.enforcement, AppEnforcement::BestEffort);
         assert_eq!(connected.active, 2, "in Full the never rule acts too");
+    }
+
+    async fn place(agent: &FakeAgent, list: v1::RuleList) -> v1::place_caller_response::Result {
+        agent
+            .place_caller(Request::new(v1::PlaceCallerRequest { list: list.into() }))
+            .await
+            .unwrap()
+            .into_inner()
+            .result
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_placing_a_caller_follows_the_enforcement_and_the_rules() {
+        use v1::place_caller_response::Result as Answer;
+
+        let agent = agent(Scenario::Ready, false);
+        add_rule(&agent, v1::RuleList::Never, "app:/b").await;
+
+        let Answer::Refused(refused) = place(&agent, v1::RuleList::Never).await else {
+            panic!("an agent that enforces nothing places nothing");
+        };
+        assert_eq!(refused.reason(), v1::PlaceRefusal::NotSupported);
+
+        agent.set_app_enforcement(AppEnforcement::Exact);
+        let Answer::Refused(refused) = place(&agent, v1::RuleList::Always).await else {
+            panic!("no always rule");
+        };
+        assert_eq!(refused.reason(), v1::PlaceRefusal::NoRule);
+        assert!(matches!(
+            place(&agent, v1::RuleList::Never).await,
+            Answer::Placed(_)
+        ));
+        assert_eq!(agent.placed(), [RuleListKind::Never]);
+    }
+
+    #[tokio::test]
+    async fn test_placing_a_caller_needs_a_profile() {
+        use v1::place_caller_response::Result as Answer;
+
+        let agent = agent(Scenario::FirstRun, false);
+        agent.set_app_enforcement(AppEnforcement::Exact);
+
+        let Answer::Error(error) = place(&agent, v1::RuleList::Never).await else {
+            panic!("a device with no profile has no rules acting");
+        };
+        assert_eq!(
+            contract::Error::try_from(error).unwrap(),
+            contract::Error::Agent(AgentError::NoProfile)
+        );
     }
 
     #[tokio::test]

@@ -119,13 +119,104 @@ while GrouPN is off or in the LAN profile, and sends everything no rule claims s
 IPv6 is not used meanwhile, as in the Internet and Full profiles. The status says what it does:
 "off, 2 app rules active". macOS has no way to find every application's flows without a network
 extension, so there the setting is best-effort and the apps say so next to it. On Linux, the
-agent marks an application's traffic by control group instead, and takes nothing else.
+agent marks an application's traffic by control group instead, and takes nothing else (see
+below).
 
-In this version the agent stores and lists application rules on every OS, but does not enforce
-them yet: `groupn status` shows "app rules 2 stored, not enforced on this device yet", and
-`groupn rules list` marks each one "(app, not enforced on this device yet)". The agent leaves them
-out of what it routes until an update turns enforcement on for the OS, so they change nothing
-now.
+The agent stores and lists application rules on every OS, and enforces them on Linux. On Windows
+and macOS it does not yet: `groupn status` shows "app rules 2 stored, not enforced on this device
+yet", and `groupn rules list` marks each one "(app, not enforced on this device yet)". The agent
+leaves such rules out of what it routes until an update turns enforcement on for the OS, so they
+change nothing there.
+
+#### On Linux: start the application with `groupn run`
+
+Linux cannot tell which program opened a connection after the fact, so the agent keeps two
+control groups (cgroups), one for each list, and marks every packet of a group. A program is in a
+group because it was started in it, and `groupn run` does that:
+
+```text
+groupn run -- firefox                  # the rule for firefox picks the list
+groupn run --via-vpn -- firefox        # always, whatever the profile says
+groupn run --direct -- curl https://example.com
+```
+
+`groupn run` finds the program on `PATH` the way a shell does, follows symlinks, and looks for
+an `app:` rule that names it (by the path it was found at, or the path that points to). Without
+a flag the rule chooses the list; a program with no rule is refused and the message says how to
+add one. A flag chooses the list itself, but it must not contradict the program's own rule
+(change the rule first), and the list must hold at least one application rule: the rules are
+what the agent marks traffic for. The agent needs a profile imported, since the rules act only
+with one.
+
+What to know:
+
+- The program keeps its group for as long as it lives, and so do the programs it starts. A group
+  belongs to a list, not to one application: while any application rule is in the list, all of
+  the group's traffic is marked, whatever the program. Changing or removing one rule does not
+  move a program that is running; restart it to change its group. Once a list's last application
+  rule is gone, its group is no longer marked, and what still runs in it follows the profile.
+- A program that is already running is not moved. Start it again with `groupn run`. A desktop
+  launcher, a shortcut or a program started by another program is in no group and follows the
+  domain and address rules and the profile, as before; launcher entries for the desktop are a
+  later step.
+- Rules are matched by the executable's path, exactly. A rule for `/usr/bin/firefox` does not
+  match a copy at another path, and a program that starts another through a different path
+  keeps the group of its parent anyway.
+- An *always* application keeps the tunnel and the exit up while GrouPN is off or in the LAN
+  profile ("off, 1 app rule active"), and everything it sends goes through the VPN, IPv6
+  included, which the VPN does not carry: such connections are refused so the program uses
+  IPv4. A *never* application keeps to the physical network whatever the profile says.
+- Names on the rule lists are answered with stand-in addresses that lead into the router, even
+  for a *never* application. The router finds the application's group for such a connection and
+  sends it by the same rule, so a name on the *always* list does not pull a *never* application
+  into the VPN.
+- The agent needs `nft` (nftables), `ip` (iproute2) and cgroup v2, which every current
+  distribution has. It makes `/sys/fs/cgroup/groupn-never` and `groupn-always`, a table named
+  `groupn_apps`, and `ip` rules with priorities 4750 to 4752 and tables 4752 and 4753. If it
+  cannot (no `nft` or `ip`, no cgroup v2), the change that needed them is refused, and the
+  rules and the tunnel stay as they were (see below).
+- An *always* group fails closed. Its table holds a blackhole default route behind the route
+  into the tunnel, so when the tunnel is gone, because the agent was killed or crashed, the
+  group's traffic is dropped, never sent past the VPN. After a crash those programs have no
+  network until the agent starts again (systemd restarts it within seconds; the new start takes
+  over the marks and brings the tunnel back, and if it stays down the group stays blocked).
+  An orderly stop is different: `systemctl stop groupn-agent`, or removing the last *always*
+  application rule, takes the table, the rules, the routes and the blackhole away, and the
+  group's programs follow the profile again (a group that still holds a running program stays
+  as an empty, unmarked directory until it ends). A *never* group has nothing to hold: after a
+  crash it keeps using the physical network, as it always does. To clear a crash by hand, start
+  the agent once and stop it, or delete the rule with `ip rule del priority 4752`. While the
+  agent is running and only the exit is down, nothing changes: the agent sends the group's flows
+  direct until the exit is back ("VPN down, rules bypassed"), as it does for any *always* rule.
+  A restart of the service (`systemctl restart groupn-agent`) keeps the marks working with at
+  most a short gap.
+- A change of the rules (`rules add`, `update`, `remove`, `import`) takes effect only once the
+  system has applied it. When it cannot, nothing changes: the agent puts the previous rules back,
+  applies them again, and the command fails with the reason, for example `groupn: refused: could
+  not apply the rules: setting the TUN's routes and DNS failed: nft is not installed; the
+  previous rules are back`. If putting the old rules back fails too, the message says so, and
+  the status shows what the agent still holds. Install the missing tool, then repeat the change.
+- When the system cannot apply the rules the agent holds, whether after such a double failure or
+  for any later change (the tool vanished, the TUN could not be set up), `groupn status` says so
+  while it stays connected: `router tun  down` and `router      not applied: <the reason>`. The
+  agent does not wait for you: it applies the current rules and plan again after 3 seconds, then
+  6, 12, 24 and every 30 seconds, until it works (install the tool and it repairs itself within
+  the next try, at most about 30 seconds later). The connection stays up meanwhile. A change of
+  the rules, or of the profile, starts the schedule over, and disconnecting ends it. The reason
+  is logged once, and so is the repair.
+- If the TUN is lost while the agent runs (`ip link del groupn-router`, or the TUN fails), the
+  agent opens it again within a moment. Meanwhile the marks, the `ip` rules and the *always*
+  blackhole stay, so an *always* program is blocked until the TUN is back and a *never* program
+  keeps its marks; nothing leaks in that gap, and nothing is removed and added again.
+- An application's name lookups go to systemd-resolved over loopback, and resolved asks the
+  physical network's DNS from a socket bound to the physical link, so they are not marked and
+  never reach the TUN by route. A *never* application's lookups are answered on the physical
+  network, as it should be; an *always* application's lookups are too (its connections go
+  through the VPN, the lookups do not), except for the names on the rule lists, which the
+  router answers.
+- With reverse-path filtering in strict mode (`net.ipv4.conf.all.rp_filter=1`), the replies to
+  an *always* application may be dropped while GrouPN is off or in the LAN profile. The agent
+  already logs a warning for strict mode; loose mode (`2`) is the setting it needs.
 
 ### Rules files
 
@@ -193,6 +284,7 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn rules remove RULE` | Removes a rule |
 | `groupn rules import FILE [--dry-run]` | Adds the rules from a rules file |
 | `groupn rules export [FILE]` | Writes both lists as a rules file |
+| `groupn run [--via-vpn\|--direct] -- APP [ARGS]` | Linux: starts an application in the group of its application rule's list, or of the flag's |
 | `groupn diagnostics [--out FILE]` | Saves a diagnostics report; `-` prints it |
 | `groupn admin ...` | Admin actions; see [admin.md](admin.md) |
 

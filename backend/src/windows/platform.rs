@@ -670,6 +670,7 @@ mod tests {
             excluded_routes: Vec::new(),
             dns: DnsCapture::None,
             overlay_routes: Vec::new(),
+            app_marks: Default::default(),
         };
         let mut applied = lock(&platform.shared.network);
         assert!(platform.shared.route(&mut applied, &wanted).is_err());

@@ -17,6 +17,12 @@
 //! application rule. A flow whose owner is not found gets no application rule. While the plan
 //! captures all traffic only for such rules (`RouterPlan::app_capture`), every flow no rule
 //! claims goes straight back out.
+//!
+//! A platform that marks an application's traffic itself ([`Platform::marks_apps`], Linux) needs
+//! no capture. The plan's lists reach it as [`NetworkConfig::app_marks`], each with one rule
+//! that stands for it, and an *always* rule keeps the TUN open in every mode, since the marked
+//! traffic is routed into it. The platform's owners then report the flows of a marked group as
+//! that rule, so the router decides them by the list.
 
 mod core;
 mod direct;
@@ -45,7 +51,8 @@ pub use exit::{DatagramReceiver, DatagramSender, Exit};
 pub use net::{Network, Target};
 pub use owner::{FlowKey, FlowOwners, NoOwners};
 pub use platform::{
-    Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TunConfig, Wake,
+    AppMarks, Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform,
+    TunConfig, Wake,
 };
 pub use router::{Event, MAX_TCP_FLOWS, Router, TUN};
 pub use socket2;

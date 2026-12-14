@@ -21,7 +21,7 @@ pub use mapping::{
     admin_outcome_to_proto, service_list_as_of, service_list_to_proto, timestamp_to_proto,
 };
 pub use shared::{RuleImport, SkipReason, SkippedLine};
-pub use types::{BundleSummary, ServiceLevelChange, ServiceView};
+pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
 
 /// The contract revision this crate serves, which `GetAgentInfo` reports.
 ///
@@ -48,7 +48,13 @@ pub use types::{BundleSummary, ServiceLevelChange, ServiceView};
 /// Revision 14 adds application rules (v0.2 M3.2): `RoutingRule.app` with its optional
 /// `profile`, `AppRuleStatus` and `AgentStatus.app_rules`, `ValidationError.AppId`, the optional
 /// `profile` of `AddRuleRequest` and `UpdateRuleRequest`, and the rules file `groupn-rules/2`.
-pub const CONTRACT_REVISION: u32 = 14;
+/// Revision 15 adds `PlaceCaller` (v0.2 M3.2): the Linux agent places the calling process in the
+/// group of an application rule list, which is how `groupn run` starts an application.
+/// Revision 16 adds `AgentError.AgentFailure.detail`: what the agent could not do, as a sentence
+/// (v0.2 M3.2): a rules change the OS could not apply, with the old rules put back.
+/// Revision 17 adds `HealthCheck.router_problem`: why the router's plan is not applied, while the
+/// agent retries it (v0.2 M3.2).
+pub const CONTRACT_REVISION: u32 = 17;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

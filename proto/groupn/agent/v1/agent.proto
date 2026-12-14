@@ -109,6 +109,13 @@ service Agent {
   // Sets this device's own access level for one service another peer announces, or clears it
   // (revision 11).
   rpc SetServiceLevel(SetServiceLevelRequest) returns (SetServiceLevelResponse);
+
+  // Places the process on the other end of the connection in the agent's group for the
+  // applications of one rule list, so that its traffic, and its children's, follows the
+  // application rules of that list for as long as the process lives. This is how `groupn run`
+  // starts an application on Linux (revision 15). The agent takes the process from the
+  // connection's credentials, so a caller can place itself and nothing else.
+  rpc PlaceCaller(PlaceCallerRequest) returns (PlaceCallerResponse);
 }
 
 // The result of a call that returns nothing else.
@@ -379,6 +386,9 @@ message HealthCheck {
   ExitHealth exit = 7;
   // Whether the agent's own TUN is up; unset when no TUN is needed (revision 3).
   optional bool router_tun_up = 8;
+  // Why the agent has not got its router plan applied, in the platform's own words, while it
+  // retries (revision 17); unset when the plan is applied, and from an agent before revision 17.
+  optional string router_problem = 9;
 }
 
 // Everything the status stream carries.
@@ -1065,8 +1075,13 @@ message AgentError {
   message BundleForPhone {
     string name = 1;
   }
-  // The agent failed; the details are in its log.
-  message AgentFailure {}
+  // The agent failed; the details are in its log. Since revision 16 it can also say what it
+  // could not do, as a sentence in English that is safe to show: a rules change the OS could not
+  // apply ("could not apply the rules: nft is not installed; ..."), the previous rules put back.
+  // Empty for every other failure, and from an agent before revision 16.
+  message AgentFailure {
+    string detail = 1;
+  }
   // Another program holds a UDP port the tunnel needs; the agent stops nothing on its behalf.
   message PortInUse {
     uint32 port = 1;
@@ -1505,5 +1520,44 @@ message SetServiceLevelResponse {
     // AgentError.ServiceNotFound when no announced service matches. A port outside 1 to 65535
     // is a malformed message: the gRPC status INVALID_ARGUMENT.
     Error error = 2;
+  }
+}
+
+// ----------------------------------------------------------------------------------------------
+// Placing a process (revision 15)
+// ----------------------------------------------------------------------------------------------
+
+message PlaceCallerRequest {
+  // The list whose applications' traffic the caller's follows: RULE_LIST_ALWAYS goes through
+  // the VPN, RULE_LIST_NEVER stays direct. Unspecified is a malformed message.
+  RuleList list = 1;
+}
+
+// Why the agent did not place the caller.
+enum PlaceRefusal {
+  PLACE_REFUSAL_UNSPECIFIED = 0;
+  // This agent does not place processes: only the Linux agent does.
+  PLACE_REFUSAL_NOT_SUPPORTED = 1;
+  // No application rule is in that list, so nothing marks the traffic of the group: add one
+  // first.
+  PLACE_REFUSAL_NO_RULE = 2;
+  // The agent could not tell which process called, or the process is not the caller's: the call
+  // did not come over a local socket, or the process has ended.
+  PLACE_REFUSAL_UNKNOWN_CALLER = 3;
+}
+
+message PlaceCallerRefused {
+  PlaceRefusal reason = 1;
+}
+
+message PlaceCallerResponse {
+  oneof result {
+    // The caller is in the group; its next exec keeps it there.
+    Done placed = 1;
+    PlaceCallerRefused refused = 2;
+    // AgentError.NoProfile while no profile is imported, since the rules act only with one;
+    // AgentError.AgentFailure when the OS refused to place the process, the details in the
+    // agent's log.
+    Error error = 3;
   }
 }

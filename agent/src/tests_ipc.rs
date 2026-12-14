@@ -20,6 +20,7 @@ use tracing_subscriber::fmt::MakeWriter;
 
 use crate::{
     Agent, Parts, ServeError, Settings,
+    apps::AppRuleSupport,
     diagnostics::DiagnosticsSources,
     fake::{FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel, sample_profile},
     resume::{AppSessions, HANDOVER_FILE, LEFT_FILE, READY_FILE, RunDir, Start},
@@ -32,11 +33,23 @@ type Client = v1::agent_client::AgentClient<Channel>;
 
 const WAIT: Duration = Duration::from_secs(20);
 
+const NOT_ENFORCED: AppRuleSupport = AppRuleSupport {
+    enforcement: shared::AppEnforcement::NotYet,
+    needs_capture: false,
+};
+
+/// What Linux's agent does: enforces exactly, by placing processes, with no capture.
+const PLACING: AppRuleSupport = AppRuleSupport {
+    enforcement: shared::AppEnforcement::Exact,
+    needs_capture: false,
+};
+
 /// One agent on fake parts, served on its own endpoint, with its state folder.
 struct Served {
     client: Client,
     probe: Arc<FakeProbe>,
     tunnel: Arc<FakeTunnel>,
+    router: Arc<FakeRouter>,
     stop: Option<oneshot::Sender<()>>,
     served: JoinHandle<Result<(), ServeError>>,
 }
@@ -100,19 +113,31 @@ impl Place {
         self.serve_with(Arc::new(FakeTunnel::default())).await
     }
 
+    /// Serves an agent that enforces application rules by placing processes, as Linux's does.
+    async fn serve_placing(&self) -> Served {
+        self.serve_as(Arc::new(FakeTunnel::default()), PLACING)
+            .await
+    }
+
     /// Serves an agent over `tunnel`, starting from what the run before left in the runtime
-    /// folder, as the real agent does.
+    /// folder, as the real agent does. It enforces no application rule, whatever OS this is.
     async fn serve_with(&self, tunnel: Arc<FakeTunnel>) -> Served {
+        self.serve_as(tunnel, NOT_ENFORCED).await
+    }
+
+    async fn serve_as(&self, tunnel: Arc<FakeTunnel>, apps: AppRuleSupport) -> Served {
         let probe = Arc::new(FakeProbe::default());
+        let router = Arc::new(FakeRouter::default());
         let parts = Parts {
             transport: Arc::new(FakeTransport::default()),
-            router: Arc::new(FakeRouter::default()),
+            router: Arc::clone(&router),
             tunnel: Arc::clone(&tunnel),
             probe: Arc::clone(&probe),
             clock: FakeClock::default(),
         };
         let settings = Settings {
             frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            apps,
             ..Settings::default()
         };
         let (agent, handle) = Agent::new(parts, settings);
@@ -155,6 +180,7 @@ impl Place {
             client,
             probe,
             tunnel,
+            router,
             stop: Some(stop),
             served,
         }
@@ -218,6 +244,16 @@ impl Served {
             .await
             .unwrap()
             .into_inner()
+    }
+
+    async fn place(&mut self, list: v1::RuleList) -> v1::place_caller_response::Result {
+        self.client
+            .place_caller(v1::PlaceCallerRequest { list: list.into() })
+            .await
+            .unwrap()
+            .into_inner()
+            .result
+            .expect("an answer")
     }
 
     async fn add_rule(&mut self, list: v1::RuleList, value: &str) -> v1::AddRuleResponse {
@@ -358,10 +394,10 @@ async fn test_import_and_connect_then_disconnect_is_saved() {
         .await
         .unwrap()
         .into_inner();
-    assert!(matches!(
-        exit.result,
-        Some(v1::set_exit_response::Result::Done(_))
-    ));
+    assert!(
+        matches!(exit.result, Some(v1::set_exit_response::Result::Done(_))),
+        "{exit:?}"
+    );
     assert_eq!(place.saved().selection.unwrap().exit, Exit::Cdn);
 
     served
@@ -572,10 +608,289 @@ async fn test_application_rules_are_stored_and_listed_and_the_status_says_they_w
 
     let status = served.until(|status| status.app_rules.stored == 2).await;
     assert_eq!(status.rules.total(), 2);
-    assert_eq!(status.app_rules.active, 0, "not enforced on this OS yet");
+    assert_eq!(status.app_rules.active, 0, "not enforced by this agent yet");
     assert_eq!(status.app_rules.enforcement, shared::AppEnforcement::NotYet);
     let saved = place.saved().rules;
     assert_eq!(saved.app_counts().total(), 2);
+    served.stop().await;
+}
+
+fn refused_as(result: v1::place_caller_response::Result) -> v1::PlaceRefusal {
+    let v1::place_caller_response::Result::Refused(refused) = result else {
+        panic!("expected a refusal, got {result:?}");
+    };
+    refused.reason()
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_caller_is_placed_by_the_pid_and_user_its_connection_has() {
+    let place = Place::new();
+    let mut served = place.serve_placing().await;
+    served.import(node_bundle(), false).await;
+    served
+        .add_rule(v1::RuleList::Never, "app:/usr/bin/curl")
+        .await;
+    served
+        .add_rule(v1::RuleList::Always, "app:/usr/bin/firefox")
+        .await;
+
+    let never = served.place(v1::RuleList::Never).await;
+    let always = served.place(v1::RuleList::Always).await;
+
+    assert!(matches!(
+        never,
+        v1::place_caller_response::Result::Placed(_)
+    ));
+    assert!(matches!(
+        always,
+        v1::place_caller_response::Result::Placed(_)
+    ));
+    // SAFETY: getuid reads this process's user and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    assert_eq!(
+        served.router.placed(),
+        [
+            (std::process::id(), uid, RuleListKind::Never),
+            (std::process::id(), uid, RuleListKind::Always),
+        ],
+        "the process on the other end of the socket, and no other"
+    );
+    served.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_placing_is_refused_without_a_rule_of_the_list_or_a_profile() {
+    let place = Place::new();
+    let mut served = place.serve_placing().await;
+    let v1::place_caller_response::Result::Error(error) = served.place(v1::RuleList::Never).await
+    else {
+        panic!("without a profile the rules do not act");
+    };
+    assert_eq!(agent_error(Some(error)), AgentError::NoProfile);
+
+    served.import(node_bundle(), false).await;
+    served
+        .add_rule(v1::RuleList::Never, "app:/usr/bin/curl")
+        .await;
+    served.add_rule(v1::RuleList::Always, "example.com").await;
+
+    assert_eq!(
+        refused_as(served.place(v1::RuleList::Always).await),
+        v1::PlaceRefusal::NoRule,
+        "a domain rule is no application rule"
+    );
+    assert!(served.router.placed().is_empty());
+    served.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_placing_is_refused_where_the_agent_does_not_enforce_by_placing() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    served.import(node_bundle(), false).await;
+    served
+        .add_rule(v1::RuleList::Never, "app:/usr/bin/curl")
+        .await;
+
+    assert_eq!(
+        refused_as(served.place(v1::RuleList::Never).await),
+        v1::PlaceRefusal::NotSupported
+    );
+    assert!(served.router.placed().is_empty());
+    served.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_placing_says_when_the_process_is_gone_and_when_the_os_refused() {
+    let place = Place::new();
+    let mut served = place.serve_placing().await;
+    served.import(node_bundle(), false).await;
+    served
+        .add_rule(v1::RuleList::Never, "app:/usr/bin/curl")
+        .await;
+
+    served
+        .router
+        .refuse_placing(Some(crate::parts::PlaceError::UnknownCaller));
+    assert_eq!(
+        refused_as(served.place(v1::RuleList::Never).await),
+        v1::PlaceRefusal::UnknownCaller
+    );
+    served
+        .router
+        .refuse_placing(Some(crate::parts::PlaceError::Failed(
+            crate::parts::BackendError::new("cgroup.procs: busy"),
+        )));
+    let v1::place_caller_response::Result::Error(error) = served.place(v1::RuleList::Never).await
+    else {
+        panic!("a failure of the OS is an error");
+    };
+    assert_eq!(agent_error(Some(error)), AgentError::AgentFailure);
+    served.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_placing_without_a_list_is_a_malformed_call() {
+    let place = Place::new();
+    let mut served = place.serve_placing().await;
+
+    let status = served
+        .client
+        .place_caller(v1::PlaceCallerRequest { list: 0 })
+        .await
+        .unwrap_err();
+
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    served.stop().await;
+}
+
+/// The saved rules and the listed ones, which must agree.
+async fn stored_and_listed(place: &Place, served: &mut Served) -> shared::RuleLists {
+    let saved = place.saved().rules;
+    let listed = served
+        .client
+        .list_rules(v1::ListRulesRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::list_rules_response::Result::Rules(listed)) = listed.result else {
+        panic!("rules listed");
+    };
+    assert_eq!(shared::RuleLists::try_from(listed).unwrap(), saved);
+    saved
+}
+
+fn apply_failure(error: Option<v1::Error>) -> String {
+    match agent_error(error) {
+        AgentError::ApplyFailed { detail } => detail,
+        other => panic!("expected a failed apply, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_rules_change_the_router_refuses_is_answered_with_why_and_changes_nothing() {
+    let place = Place::new();
+    let mut served = place.serve_placing().await;
+    served.import(node_bundle(), false).await;
+    served.add_rule(v1::RuleList::Always, "example.com").await;
+    served
+        .add_rule(v1::RuleList::Never, "app:/usr/bin/curl")
+        .await;
+    let before = stored_and_listed(&place, &mut served).await;
+    served.router.refuse_app_plans(Some(
+        "setting the TUN's routes and DNS failed: nft is not installed",
+    ));
+
+    let added = served
+        .add_rule(v1::RuleList::Always, "app:/usr/bin/firefox")
+        .await;
+    let Some(v1::add_rule_response::Result::Error(error)) = added.result else {
+        panic!("{added:?}");
+    };
+    let detail = apply_failure(Some(error));
+    assert_eq!(
+        detail,
+        "could not apply the rules: setting the TUN's routes and DNS failed: nft is not \
+         installed; putting the previous rules back failed too: setting the TUN's routes and \
+         DNS failed: nft is not installed",
+        "the old rules hold an application rule too, so the router refuses them as well"
+    );
+    assert_eq!(stored_and_listed(&place, &mut served).await, before);
+
+    let imported = served
+        .client
+        .import_rules(v1::ImportRulesRequest {
+            content: b"[always]\napp:/usr/bin/vlc\n".to_vec(),
+            dry_run: false,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::import_rules_response::Result::Error(error)) = imported.result else {
+        panic!("{imported:?}");
+    };
+    assert!(apply_failure(Some(error)).starts_with("could not apply the rules: "));
+    assert_eq!(stored_and_listed(&place, &mut served).await, before);
+
+    let status = served.until(|status| status.app_rules.stored == 1).await;
+    assert_eq!(status.rules.total(), 2);
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_removal_the_router_refuses_keeps_the_rule_and_the_old_plan() {
+    let place = Place::new();
+    let mut served = place.serve_placing().await;
+    served.import(node_bundle(), false).await;
+    served.add_rule(v1::RuleList::Always, "example.com").await;
+    served
+        .add_rule(v1::RuleList::Always, "app:/usr/bin/firefox")
+        .await;
+    let before = stored_and_listed(&place, &mut served).await;
+    served.router.refuse_plans(Some("ip is not installed"));
+
+    let removed = served
+        .client
+        .remove_rule(v1::RemoveRuleRequest {
+            rule: Some(rule("example.com")),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+
+    let Some(v1::remove_rule_response::Result::Error(error)) = removed.result else {
+        panic!("{removed:?}");
+    };
+    assert!(apply_failure(Some(error)).contains("ip is not installed"));
+    assert_eq!(stored_and_listed(&place, &mut served).await, before);
+    served.router.refuse_plans(None);
+    let again = served
+        .client
+        .remove_rule(v1::RemoveRuleRequest {
+            rule: Some(rule("example.com")),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(matches!(
+        again.result,
+        Some(v1::remove_rule_response::Result::RemovedFrom(_))
+    ));
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_connect_the_router_refuses_leaves_the_agent_off_with_its_rules() {
+    let place = Place::new();
+    let mut served = place.serve_placing().await;
+    served.import(node_bundle(), false).await;
+    served
+        .add_rule(v1::RuleList::Always, "app:/usr/bin/firefox")
+        .await;
+    let before = stored_and_listed(&place, &mut served).await;
+    served.router.refuse_plans(Some("nft is not installed"));
+
+    let connected = served
+        .client
+        .connect(v1::ConnectRequest { selection: None })
+        .await
+        .unwrap()
+        .into_inner();
+
+    let Some(v1::connect_response::Result::Error(error)) = connected.result else {
+        panic!("{connected:?}");
+    };
+    assert_eq!(agent_error(Some(error)), AgentError::AgentFailure);
+    let status = served
+        .until(|status| status.connection == ConnectionState::Off)
+        .await;
+    assert_eq!(status.app_rules.stored, 1);
+    assert_eq!(stored_and_listed(&place, &mut served).await, before);
     served.stop().await;
 }
 

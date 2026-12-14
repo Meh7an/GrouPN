@@ -97,6 +97,7 @@ fn describe_agent(error: &AgentError) -> String {
     match error {
         AgentError::Busy => strings::error_busy(),
         AgentError::AgentFailure => strings::error_agent_failure(),
+        AgentError::ApplyFailed { detail } => detail.clone(),
         AgentError::NoProfile => strings::ERROR_NO_PROFILE.to_owned(),
         AgentError::NotConnected => strings::ERROR_NOT_CONNECTED.to_owned(),
         AgentError::LanUnavailable { profile: lan } => {

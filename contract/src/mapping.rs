@@ -60,6 +60,7 @@ macro_rules! enum_mapping {
 mod admin;
 mod errors;
 mod peers;
+mod place;
 mod rules;
 mod services;
 mod status;

@@ -1,6 +1,7 @@
+use contract::PlaceRefusal;
 use shared::Exit;
 
-use crate::parts::BackendError;
+use crate::parts::{BackendError, PlaceError};
 
 /// Why the agent refused a request.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -17,7 +18,57 @@ pub enum Error {
     /// WireGuard or the router refused; the details are in the agent's log.
     #[error("bringing the tunnel up failed: {0}")]
     Backend(#[from] BackendError),
+    /// A change of the rules could not be applied, so the agent kept the rules it had. The
+    /// platform's own words say why; `restore_failure` says why putting the old rules back
+    /// failed too, when it did.
+    #[error("{}", refusal_text(.cause, .restore_failure))]
+    RulesNotApplied {
+        cause: String,
+        restore_failure: Option<String>,
+    },
+    /// A process was not placed in an application group, for a reason the caller can act on.
+    #[error("{0}")]
+    Placement(PlaceRefusal),
     /// The agent stopped while the request waited.
     #[error("the agent has stopped")]
     Stopped,
+}
+
+/// The sentence a refused rules change is shown as.
+fn refusal_text(cause: &str, restore_failure: &Option<String>) -> String {
+    match restore_failure {
+        None => format!("could not apply the rules: {cause}; the previous rules are back"),
+        Some(second) => format!(
+            "could not apply the rules: {cause}; putting the previous rules back failed too: \
+             {second}"
+        ),
+    }
+}
+
+impl Error {
+    /// The refusal of a rules change, with the platform's words for `cause`.
+    pub(crate) fn not_applied(cause: &Self, restore: Result<(), Self>) -> Self {
+        Self::RulesNotApplied {
+            cause: cause.platform_words(),
+            restore_failure: restore.err().map(|error| error.platform_words()),
+        }
+    }
+
+    /// What went wrong without the "bringing the tunnel up failed" of a [`Backend`](Self::Backend)
+    /// error, which is about the tunnel and misleads for a rules change.
+    fn platform_words(&self) -> String {
+        match self {
+            Self::Backend(error) => error.to_string(),
+            other => other.to_string(),
+        }
+    }
+}
+
+impl From<PlaceError> for Error {
+    fn from(error: PlaceError) -> Self {
+        match error {
+            PlaceError::UnknownCaller => Self::Placement(PlaceRefusal::UnknownCaller),
+            PlaceError::Failed(error) => Self::Backend(error),
+        }
+    }
 }

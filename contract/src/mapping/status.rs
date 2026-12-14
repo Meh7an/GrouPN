@@ -345,6 +345,7 @@ impl From<HealthCheck> for v1::HealthCheck {
             processes: encode_all(health.processes),
             exit: health.exit.map(Into::into),
             router_tun_up: health.router_tun_up,
+            router_problem: health.router_problem,
             ..Self::default()
         }
     }
@@ -361,6 +362,7 @@ impl TryFrom<v1::HealthCheck> for HealthCheck {
             processes: convert_all(health.processes)?,
             exit: convert_optional(health.exit)?,
             router_tun_up: health.router_tun_up,
+            router_problem: health.router_problem,
         })
     }
 }

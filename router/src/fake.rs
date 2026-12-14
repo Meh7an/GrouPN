@@ -371,6 +371,8 @@ pub enum Asked {
     Open,
     Configure(NetworkConfig),
     Clear,
+    /// The TUN closed while the router keeps running and opens it again.
+    Reset,
     HandOver,
 }
 
@@ -425,6 +427,10 @@ pub struct FakePlatform {
     pub overlay_binds: AtomicU32,
     /// Makes [`Platform::bind_overlay`] fail.
     pub refuse_overlay: AtomicBool,
+    /// What [`Platform::marks_apps`] answers.
+    pub marks_apps: AtomicBool,
+    /// How many times [`Platform::release_apps`] was asked.
+    pub released: AtomicU32,
     pub path: watch::Sender<PhysicalPath>,
 }
 
@@ -486,6 +492,11 @@ impl Platform for Arc<FakePlatform> {
         Ok(())
     }
 
+    async fn reset(&self) -> io::Result<()> {
+        self.record(Asked::Reset);
+        Ok(())
+    }
+
     async fn sweep(&self) -> io::Result<()> {
         self.record(Asked::Sweep);
         Ok(())
@@ -517,6 +528,15 @@ impl Platform for Arc<FakePlatform> {
 
     fn owners(&self) -> &dyn FlowOwners {
         &self.owners
+    }
+
+    fn marks_apps(&self) -> bool {
+        self.marks_apps.load(Ordering::Relaxed)
+    }
+
+    async fn release_apps(&self) -> io::Result<()> {
+        self.released.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 
     fn resolvers(&self) -> Vec<SocketAddr> {

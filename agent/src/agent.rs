@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use contract::PlaceRefusal;
 use overlay_core::{
     Mode, RouterInput, RouterPlan, ServicePin, TransportConfig, TunnelState, WhenDown,
     active_app_rules,
@@ -16,8 +17,8 @@ use router::PhysicalPath;
 use shared::{
     AgentStatus, AppRuleStatus, CdnEndpoint, ClientProfile, ConnectionState, DomainName, Exit,
     ExitFailure, ExitHealth, HealthCheck, Host, PortHealth, ProcessEntry, ProcessHealth, Profile,
-    ReconnectCause as Cause, RuleLists, Selection, StreamHealth, Timestamp, TunnelHealth,
-    method::LOCAL_FRAME_UDP_PORT,
+    ReconnectCause as Cause, RoutingRule, RuleListKind, RuleLists, Selection, StreamHealth,
+    Timestamp, TunnelHealth, method::LOCAL_FRAME_UDP_PORT,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -31,7 +32,8 @@ use crate::{
     diagnostics::EventLog,
     error::Error,
     parts::{
-        Clock, RoutePolicy, Router, Signal, SystemProbe, Transport, TunnelBackend, WireGuardStats,
+        BackendError, Clock, RoutePolicy, Router, Signal, SystemProbe, Transport, TunnelBackend,
+        WireGuardStats,
     },
     pins::{self, Known},
     restart::{Scoped, supervise},
@@ -47,6 +49,10 @@ pub const PROBE_EVERY: Duration = Duration::from_secs(2);
 /// network change or a wake (M6.1).
 pub const PROBE_SLOW_AFTER: Duration = Duration::from_secs(60);
 pub const PROBE_SLOW_EVERY: Duration = Duration::from_secs(10);
+/// A router plan the platform refused is tried again after this, doubling up to
+/// [`REPAIR_MAX`], while the agent is connected.
+pub const REPAIR_FIRST: Duration = Duration::from_secs(3);
+pub const REPAIR_MAX: Duration = Duration::from_secs(30);
 /// A burst of network notices is read once, this long after the first.
 pub const NETWORK_SETTLE: Duration = Duration::from_secs(2);
 /// A health tick whose wall-clock gap passes its monotonic gap by more than this many seconds
@@ -150,6 +156,19 @@ enum Command {
         known: Box<Known>,
         reply: Reply,
     },
+    Place {
+        caller: Option<Caller>,
+        list: RuleListKind,
+        reply: Reply,
+    },
+}
+
+/// The process on the other end of a local connection, as the transport read it from the
+/// connection's credentials at accept time: the pid and the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Caller {
+    pub pid: u32,
+    pub uid: u32,
 }
 
 /// Talks to a running [`Agent`]: requests, the status stream, and the signal channel the
@@ -274,6 +293,24 @@ impl AgentHandle {
         .await
     }
 
+    /// Places the calling process in the group of the applications of `list`: its traffic, and
+    /// its children's, follows the application rules of that list for as long as it lives. A
+    /// launcher asks for itself before it starts an application, and `caller` is what the
+    /// connection says it is, `None` when the transport could not tell.
+    ///
+    /// # Errors
+    /// [`Error::Placement`] when this agent places no processes, no application rule is in
+    /// `list`, or `caller` is unknown or gone; [`Error::NoProfile`] before an import, since the
+    /// rules act only with a profile; [`Error::Backend`] when the OS refused.
+    pub async fn place(&self, caller: Option<Caller>, list: RuleListKind) -> Result<(), Error> {
+        self.call(|reply| Command::Place {
+            caller,
+            list,
+            reply,
+        })
+        .await
+    }
+
     /// Returns the status stream.
     pub fn status(&self) -> watch::Receiver<AgentStatus> {
         self.status.clone()
@@ -374,6 +411,27 @@ struct State {
     /// The wall and monotonic clocks at the last health tick, to notice a sleep.
     last_tick: Option<(Timestamp, Instant)>,
     last_probe: Option<Instant>,
+    /// Why the router's plan is not applied, while it is not, and when to try again.
+    router_fault: Option<RouterFault>,
+    /// Whether the apply in progress is a retry.
+    repairing: bool,
+}
+
+/// A router plan the platform refused.
+#[derive(Debug)]
+struct RouterFault {
+    /// The platform's words.
+    problem: String,
+    /// How many retries have failed since the last change or success.
+    tries: u32,
+    due: Instant,
+}
+
+/// How long to wait before the retry after `tries` failed ones: 3 s, doubling to 30 s.
+fn repair_delay(tries: u32) -> Duration {
+    REPAIR_FIRST
+        .saturating_mul(2u32.saturating_pow(tries.min(8)))
+        .min(REPAIR_MAX)
 }
 
 impl Default for State {
@@ -401,6 +459,8 @@ impl Default for State {
             network_due: None,
             last_tick: None,
             last_probe: None,
+            router_fault: None,
+            repairing: false,
         }
     }
 }
@@ -427,6 +487,8 @@ enum Event {
     Probe,
     Frame,
     NetworkSettled,
+    /// The router's plan is tried again.
+    Repair,
     Closed,
 }
 
@@ -489,6 +551,7 @@ where
         let mut probe = ticks(PROBE_EVERY);
         loop {
             let probing = self.probing();
+            let repair_due = self.repair_due();
             let frame_status = self.frame.as_mut().map(|frame| &mut frame.status);
             let frame = async move {
                 match frame_status {
@@ -503,6 +566,12 @@ where
                     None => std::future::pending().await,
                 }
             };
+            let repair = async move {
+                match repair_due {
+                    Some(at) => sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
             let event = tokio::select! {
                 command = self.commands.recv() => command.map_or(Event::Closed, Event::Command),
                 Some(signal) = self.signals.recv() => Event::Signal(signal),
@@ -510,6 +579,7 @@ where
                 _ = probe.tick(), if probing => Event::Probe,
                 true = frame => Event::Frame,
                 () = network => Event::NetworkSettled,
+                () = repair => Event::Repair,
             };
             match event {
                 Event::Command(command) => self.handle(command).await,
@@ -539,6 +609,10 @@ where
                 Event::NetworkSettled => {
                     self.state.network_due = None;
                     self.check_path().await;
+                    self.health_pass().await;
+                }
+                Event::Repair => {
+                    self.repair_router().await;
                     self.health_pass().await;
                 }
                 Event::Closed => {
@@ -572,6 +646,11 @@ where
             Command::Select { selection, reply } => (self.select(selection).await, reply),
             Command::Update { profile, reply } => (self.update(*profile).await, reply),
             Command::SetServices { known, reply } => (self.set_services(*known).await, reply),
+            Command::Place {
+                caller,
+                list,
+                reply,
+            } => (self.place(caller, list).await, reply),
         };
         self.health_pass().await;
         let _ = reply.send(result);
@@ -653,8 +732,25 @@ where
         self.sync_off().await
     }
 
+    /// Keeps `lists` only once the router has them. When the router refuses, the previous rules
+    /// are put back and applied again, so the rules, the router and the status agree on the old
+    /// ones, and the error says why and whether the old ones came back.
     async fn set_rules(&mut self, lists: RuleLists) -> Result<(), Error> {
-        self.state.rules = lists;
+        let previous = std::mem::replace(&mut self.state.rules, lists);
+        let Err(cause) = self.apply_rules().await else {
+            return Ok(());
+        };
+        warn!(%cause, "the router refused the new rules; putting the previous ones back");
+        self.state.rules = previous;
+        let restored = self.apply_rules().await;
+        if let Err(error) = &restored {
+            warn!(%error, "the router refused the previous rules too");
+        }
+        Err(Error::not_applied(&cause, restored))
+    }
+
+    /// Sets the exit and the router for the rules as they are now.
+    async fn apply_rules(&mut self) -> Result<(), Error> {
         if self.state.connection == ConnectionState::Off {
             self.sync_off().await
         } else {
@@ -779,6 +875,37 @@ where
             warn!(%error, "bringing WireGuard up for the services kept while off failed");
         }
         self.apply_router().await
+    }
+
+    /// Places a launcher's process in the group of `list`, once the agent has something to mark
+    /// it for: a profile, since the rules act only with one, and an application rule of that
+    /// list for the current profile.
+    async fn place(&mut self, caller: Option<Caller>, list: RuleListKind) -> Result<(), Error> {
+        if !self.settings.apps.places_processes() {
+            return Err(Error::Placement(PlaceRefusal::NotSupported));
+        }
+        if self.state.profile.is_none() {
+            return Err(Error::NoProfile);
+        }
+        let has_rule = self
+            .state
+            .rules
+            .list(list)
+            .iter()
+            .any(|rule| matches!(rule, RoutingRule::App(app) if app.profile().is_none()));
+        if !has_rule {
+            return Err(Error::Placement(PlaceRefusal::NoRule));
+        }
+        let Some(Caller { pid, uid }) = caller else {
+            return Err(Error::Placement(PlaceRefusal::UnknownCaller));
+        };
+        self.parts.router.place_process(pid, uid, list).await?;
+        info!(
+            pid,
+            ?list,
+            "placed a process in the group of an application list"
+        );
+        Ok(())
     }
 
     /// Follows a change of the pins: the tunnel is brought up or down as the new ones need, and
@@ -1070,6 +1197,11 @@ where
                 last_failure: exit.last_failure,
             }),
             router_tun_up: self.parts.router.tun_up(),
+            router_problem: self
+                .state
+                .router_fault
+                .as_ref()
+                .map(|fault| fault.problem.clone()),
         });
         self.publish();
     }
@@ -1330,11 +1462,74 @@ where
             apps_capture_all: self.settings.apps.captures_all(),
         });
         self.state.captured = None;
-        self.parts.router.apply(&plan).await?;
+        if let Err(error) = self.parts.router.apply(&plan).await {
+            self.router_failed(&error);
+            return Err(error.into());
+        }
+        self.router_applied();
         if !plan.tun_routes.is_empty() {
             self.state.captured = Some((mode, server_address));
         }
         Ok(())
+    }
+
+    /// Notes that the router refused its plan, so that the status says why and the agent tries
+    /// again while connected. A failure from a change of rules or mode starts the schedule over;
+    /// a failed retry waits longer. The log gets each distinct reason once.
+    fn router_failed(&mut self, error: &BackendError) {
+        let problem = error.to_string();
+        let (known, tries) = match &self.state.router_fault {
+            Some(fault) => (
+                fault.problem == problem,
+                if self.state.repairing {
+                    fault.tries.saturating_add(1)
+                } else {
+                    0
+                },
+            ),
+            None => (false, 0),
+        };
+        if !known {
+            warn!(%problem, "the router could not apply its plan; the agent will try again");
+            self.events
+                .record(format!("the router could not apply its plan: {problem}"));
+        }
+        self.state.router_fault = Some(RouterFault {
+            problem,
+            tries,
+            due: Instant::now() + repair_delay(tries),
+        });
+    }
+
+    /// Notes that the router has its plan.
+    fn router_applied(&mut self) {
+        if self.state.router_fault.take().is_some() {
+            info!("the router applied its plan");
+            self.events.record("the router applied its plan again");
+        }
+    }
+
+    /// When the router's plan is tried again: while the router refuses it and the agent is
+    /// connected. A user who disconnects ends the retries.
+    fn repair_due(&self) -> Option<Instant> {
+        self.state
+            .router_fault
+            .as_ref()
+            .filter(|_| self.state.connection != ConnectionState::Off)
+            .map(|fault| fault.due)
+    }
+
+    /// Applies the current rules and plan again.
+    async fn repair_router(&mut self) {
+        self.state.repairing = true;
+        let _ = self.apply_router().await;
+        self.state.repairing = false;
+        // A pass that changed nothing (no profile) must not spin.
+        if let Some(fault) = &mut self.state.router_fault
+            && fault.due <= Instant::now()
+        {
+            fault.due = Instant::now() + REPAIR_MAX;
+        }
     }
 
     /// The rules the agent acts on: the stored ones, without the application rules while this
@@ -2353,6 +2548,359 @@ mod tests {
         assert!(plan.tun_routes.is_empty());
         assert_eq!(plan.entries.len(), 1, "the rule is in the plan");
         assert_eq!(agent.status().app_rules.active, 1);
+    }
+
+    fn lists_of(always: &[&str], never: &[&str]) -> RuleLists {
+        let mut lists = app_rules(always, never);
+        let domain = RoutingRule::parse("203.0.113.7", DomainMatch::default()).unwrap();
+        lists.add(RuleListKind::Always, domain).unwrap();
+        lists
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_refused_rules_change_while_off_puts_the_previous_rules_back() {
+        let agent = with_app_support(shared::AppEnforcement::Exact, false).await;
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+        agent.router.refuse_app_plans(Some("nft is not installed"));
+
+        let refused = agent
+            .handle
+            .set_rules(lists_of(&["/usr/bin/a"], &[]))
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            refused.to_string(),
+            "could not apply the rules: nft is not installed; the previous rules are back"
+        );
+        assert_eq!(agent.router.refused(), 1);
+        let status = agent.status();
+        assert_eq!((status.rules.always, status.app_rules.stored), (1, 0));
+        assert_eq!(status.app_rules.active, 0);
+        assert_eq!(status.connection, ConnectionState::Off);
+        let plan = agent.router.last_plan();
+        assert_eq!(
+            plan.tun_routes,
+            ["203.0.113.7/32"],
+            "the router has the old rules"
+        );
+        assert!(
+            plan.entries
+                .iter()
+                .all(|entry| { !matches!(entry.list_entry(), Some((RoutingRule::App(_), _))) })
+        );
+        agent.router.refuse_app_plans(None);
+        agent
+            .handle
+            .set_rules(lists_of(&["/usr/bin/a"], &[]))
+            .await
+            .unwrap();
+        assert_eq!(agent.status().app_rules.stored, 1, "a later change works");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_refused_rules_change_while_connected_keeps_the_connection_and_the_old_plan() {
+        let agent = with_app_support(shared::AppEnforcement::Exact, false).await;
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+        agent.handle.connect(None).await.unwrap();
+        agent.until(is_connected).await;
+        agent.router.refuse_app_plans(Some("nft is not installed"));
+
+        let refused = agent
+            .handle
+            .set_rules(lists_of(&[], &["/usr/bin/b"]))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            refused,
+            Error::RulesNotApplied {
+                restore_failure: None,
+                ..
+            }
+        ));
+        let status = agent.status();
+        assert!(is_connected(&status), "{status:?}");
+        assert_eq!((status.rules.always, status.rules.never), (1, 0));
+        assert_eq!(status.app_rules.stored, 0);
+        let plan = agent.router.last_plan();
+        assert_eq!(plan.mode, Mode::Full);
+        assert_eq!(plan.entries.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_refused_rules_change_says_when_the_previous_rules_would_not_come_back() {
+        let agent = with_app_support(shared::AppEnforcement::Exact, false).await;
+        agent
+            .handle
+            .set_rules(lists_of(&["/usr/bin/a"], &[]))
+            .await
+            .unwrap();
+        agent.router.refuse_plans(Some("ip is not installed"));
+
+        let refused = agent
+            .handle
+            .set_rules(lists_of(&["/usr/bin/a"], &["/usr/bin/b"]))
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            refused.to_string(),
+            "could not apply the rules: ip is not installed; putting the previous rules back \
+             failed too: ip is not installed"
+        );
+        assert_eq!(agent.router.refused(), 2);
+        let status = agent.status();
+        assert_eq!(
+            (status.rules.always, status.rules.never),
+            (2, 0),
+            "the agent still holds the previous rules"
+        );
+        agent.router.refuse_plans(None);
+        agent.handle.set_rules(RuleLists::new()).await.unwrap();
+        assert_eq!(agent.status().app_rules.stored, 0);
+    }
+
+    /// A connected agent with an *always* domain rule, whose router then refuses a rules change
+    /// that needs the tool it lost and cannot take the old rules back either.
+    async fn connected_with_a_broken_router(problem: &str) -> Harness {
+        let agent = with_app_support(shared::AppEnforcement::Exact, false).await;
+        agent
+            .handle
+            .set_rules(lists_of(&["/usr/bin/a"], &[]))
+            .await
+            .unwrap();
+        agent.handle.connect(None).await.unwrap();
+        agent.until(is_connected).await;
+        agent.router.refuse_plans(Some(problem));
+        agent
+            .handle
+            .set_rules(lists_of(&["/usr/bin/a"], &["/usr/bin/b"]))
+            .await
+            .unwrap_err();
+        agent
+    }
+
+    fn router_problem(agent: &Harness) -> Option<String> {
+        agent
+            .status()
+            .health
+            .and_then(|health| health.router_problem)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_double_failure_is_reported_and_repaired_by_the_agent_itself() {
+        let agent = connected_with_a_broken_router("nft is not installed").await;
+
+        let status = agent.status();
+        assert!(is_connected(&status), "the connection itself stays up");
+        assert_eq!(
+            router_problem(&agent).as_deref(),
+            Some("nft is not installed")
+        );
+        assert_eq!(
+            status.health.unwrap().router_tun_up,
+            Some(true),
+            "the fake keeps its plan"
+        );
+        let applied = agent.router.plans().len();
+
+        agent.router.refuse_plans(None);
+        sleep(Duration::from_millis(3100)).await;
+
+        assert_eq!(
+            router_problem(&agent),
+            None,
+            "repaired without any user action"
+        );
+        assert_eq!(agent.router.plans().len(), applied + 1);
+        let plan = agent.router.last_plan();
+        assert_eq!(
+            plan.entries.len(),
+            2,
+            "the current rules are applied, not the old ones"
+        );
+        assert!(is_connected(&agent.status()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_the_retries_back_off_from_three_to_thirty_seconds() {
+        let agent = connected_with_a_broken_router("nft is not installed").await;
+        let base = agent.router.refused();
+
+        let mut seen = Vec::new();
+        for wait in [3100, 6000, 12_000, 24_000, 30_000, 30_000] {
+            sleep(Duration::from_millis(wait)).await;
+            seen.push(agent.router.refused() - base);
+        }
+
+        assert_eq!(
+            seen,
+            [1, 2, 3, 4, 5, 6],
+            "one try per wait: 3, 6, 12, 24, 30, 30 s"
+        );
+        assert_eq!(
+            router_problem(&agent).as_deref(),
+            Some("nft is not installed")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_failing_router_gets_no_retry_storm() {
+        let agent = connected_with_a_broken_router("nft is not installed").await;
+        let base = agent.router.refused();
+
+        sleep(Duration::from_secs(100)).await;
+
+        assert_eq!(
+            agent.router.refused() - base,
+            5,
+            "tries at 3, 9, 21, 45 and 75 s only"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_new_failure_from_a_change_starts_the_schedule_over() {
+        let agent = connected_with_a_broken_router("nft is not installed").await;
+        sleep(Duration::from_secs(25)).await;
+        let before = agent.router.refused();
+
+        agent
+            .handle
+            .set_rules(lists_of(&[], &["/usr/bin/c"]))
+            .await
+            .unwrap_err();
+        let after_change = agent.router.refused();
+        sleep(Duration::from_millis(3100)).await;
+
+        assert_eq!(after_change - before, 2, "the change and its restore");
+        assert_eq!(
+            agent.router.refused() - after_change,
+            1,
+            "three seconds after the change, not the 24 the schedule had reached"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_success_resets_the_schedule_and_a_later_failure_starts_at_three_seconds() {
+        let agent = connected_with_a_broken_router("nft is not installed").await;
+        sleep(Duration::from_secs(25)).await;
+        agent.router.refuse_plans(None);
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+        assert_eq!(router_problem(&agent), None);
+        agent.router.refuse_plans(Some("ip is not installed"));
+        let base = agent.router.refused();
+
+        agent.signal(Signal::ExitFailed(ExitFailure::Timeout)).await;
+        sleep(Duration::from_millis(3200)).await;
+
+        assert_eq!(
+            router_problem(&agent).as_deref(),
+            Some("ip is not installed"),
+            "a new reason replaces the old one"
+        );
+        assert!(
+            agent.router.refused() - base >= 2,
+            "the failure, and a retry 3 s later rather than 24 s"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_disconnect_ends_the_retries() {
+        let agent = connected_with_a_broken_router("nft is not installed").await;
+
+        let _ = agent.handle.disconnect().await;
+        let after_disconnect = agent.router.refused();
+        sleep(Duration::from_secs(300)).await;
+
+        assert_eq!(
+            agent.router.refused(),
+            after_disconnect,
+            "no retry while off"
+        );
+        assert_eq!(agent.status().connection, ConnectionState::Off);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_an_apply_that_fails_after_connecting_is_retried_too() {
+        let agent = with_app_support(shared::AppEnforcement::Exact, false).await;
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+        agent.handle.connect(None).await.unwrap();
+        agent.until(is_connected).await;
+        agent
+            .router
+            .refuse_plans(Some("setting the TUN's routes failed"));
+
+        agent.signal(Signal::ExitFailed(ExitFailure::Timeout)).await;
+        sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            router_problem(&agent).as_deref(),
+            Some("setting the TUN's routes failed")
+        );
+        agent.router.refuse_plans(None);
+        sleep(Duration::from_millis(3200)).await;
+
+        assert_eq!(router_problem(&agent), None);
+        assert!(is_connected(&agent.status()) || is_down(&agent.status()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_the_same_reason_is_recorded_once_and_the_repair_once() {
+        let agent = connected_with_a_broken_router("nft is not installed").await;
+
+        sleep(Duration::from_secs(60)).await;
+        agent.router.refuse_plans(None);
+        sleep(Duration::from_secs(31)).await;
+
+        let events = texts(&agent);
+        let count = |part: &str| events.iter().filter(|text| text.contains(part)).count();
+        assert_eq!(
+            count("could not apply its plan: nft is not installed"),
+            1,
+            "{events:#?}"
+        );
+        assert_eq!(count("applied its plan again"), 1, "{events:#?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_different_reason_is_recorded_again() {
+        let agent = connected_with_a_broken_router("nft is not installed").await;
+
+        agent.router.refuse_plans(Some("ip is not installed"));
+        sleep(Duration::from_millis(3100)).await;
+
+        let events = texts(&agent);
+        assert!(
+            events
+                .iter()
+                .any(|text| text.ends_with("could not apply its plan: ip is not installed")),
+            "{events:#?}"
+        );
+        assert_eq!(
+            router_problem(&agent).as_deref(),
+            Some("ip is not installed")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_refused_connect_leaves_the_agent_off_with_its_rules() {
+        let agent = with_app_support(shared::AppEnforcement::Exact, false).await;
+        agent
+            .handle
+            .set_rules(lists_of(&["/usr/bin/a"], &[]))
+            .await
+            .unwrap();
+        agent.router.refuse_plans(Some("nft is not installed"));
+
+        let refused = agent.handle.connect(None).await.unwrap_err();
+
+        assert!(matches!(refused, Error::Backend(_)), "{refused:?}");
+        let status = agent.status();
+        assert_eq!(status.connection, ConnectionState::Off);
+        assert_eq!((status.rules.always, status.app_rules.stored), (2, 1));
+        agent.router.refuse_plans(None);
+        agent.handle.connect(None).await.unwrap();
+        agent.until(is_connected).await;
     }
 
     #[tokio::test(start_paused = true)]

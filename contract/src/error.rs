@@ -34,6 +34,11 @@ pub enum AgentError {
     /// The agent failed; the details are in its log, never in the answer.
     #[error("the agent failed")]
     AgentFailure,
+    /// The agent says what it could not do, in a sentence that is safe to show: a rules change
+    /// the OS could not apply. It travels as `AgentFailure` with its `detail`, so an older reader
+    /// sees a plain failure.
+    #[error("{detail}")]
+    ApplyFailed { detail: String },
     /// Another program holds a UDP port the tunnel needs. The agent stops nothing for it.
     #[error("UDP port {port} is held by {}", by.as_deref().unwrap_or("another program"))]
     PortInUse { port: u16, by: Option<String> },

@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use shared::{AppId, RuleListKind};
 use socket2::{Domain, Socket};
 use tokio::sync::watch;
 
@@ -72,6 +73,35 @@ pub enum DnsCapture {
     All,
 }
 
+/// The application rule lists whose applications' traffic a platform marks itself (Linux: one
+/// cgroup per list), each with one of its application rules.
+///
+/// A flow that still reaches the TUN is attributed to its list through [`Platform::owners`],
+/// which names that rule: the router then decides it as it decides the rule's own application.
+/// A list with no application rule is `None`, and nothing is marked for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppMarks {
+    /// An *always* application rule: its applications' traffic must enter the TUN.
+    pub always: Option<AppId>,
+    /// A *never* application rule: its applications' traffic must keep out of the TUN.
+    pub never: Option<AppId>,
+}
+
+impl AppMarks {
+    /// The rule that stands for `list`.
+    pub fn rule(&self, list: RuleListKind) -> Option<&AppId> {
+        match list {
+            RuleListKind::Always => self.always.as_ref(),
+            RuleListKind::Never => self.never.as_ref(),
+        }
+    }
+
+    /// Whether no list has an application rule.
+    pub fn is_empty(&self) -> bool {
+        self.always.is_none() && self.never.is_none()
+    }
+}
+
 /// Everything the router wants set while its TUN is up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkConfig {
@@ -87,6 +117,9 @@ pub struct NetworkConfig {
     /// sockets connect. Where the bound socket needs no route (Linux, macOS) the platform sets
     /// nothing. They are also in `tun_routes`, which is what takes the flows into the router.
     pub overlay_routes: Vec<Network>,
+    /// The lists whose applications' traffic the platform marks, when it [`marks
+    /// applications`](Platform::marks_apps); empty elsewhere.
+    pub app_marks: AppMarks,
 }
 
 /// One default route of the physical network.
@@ -130,6 +163,18 @@ pub trait Platform: Send + Sync + 'static {
     /// # Errors
     /// Returns what could not be removed.
     fn clear(&self) -> impl Future<Output = io::Result<()>> + Send;
+
+    /// Removes what [`configure`](Self::configure) set, and the TUN's own state, for a TUN that
+    /// closes while the router keeps running and opens it again at once (it was lost, or the
+    /// configuration failed and the agent will try again). What must hold across that gap, such
+    /// as an application mark and the blackhole that keeps an *always* application from leaking
+    /// past a missing TUN, stays. By default this is [`clear`](Self::clear).
+    ///
+    /// # Errors
+    /// Returns what could not be removed.
+    fn reset(&self) -> impl Future<Output = io::Result<()>> + Send {
+        async move { self.clear().await }
+    }
 
     /// Removes what a crashed run left behind.
     ///
@@ -177,6 +222,36 @@ pub trait Platform: Send + Sync + 'static {
     /// returns [`NoOwners`], under which no flow has an application rule.
     fn owners(&self) -> &dyn FlowOwners {
         &NoOwners
+    }
+
+    /// Whether the platform marks an application's traffic itself, by the lists in
+    /// [`NetworkConfig::app_marks`] (Linux). A plan's *always* application rule then needs the TUN
+    /// up in every mode, since the marked traffic is routed into it, and the platform's
+    /// [`owners`](Self::owners) tells the router which marked flows reach the TUN.
+    fn marks_apps(&self) -> bool {
+        false
+    }
+
+    /// Places the process `pid`, of user `uid`, in the group whose traffic the platform marks
+    /// for `list`, for as long as the process lives. A launcher calls it for itself before it
+    /// starts an application.
+    ///
+    /// # Errors
+    /// `Unsupported` where the platform marks nothing; `PermissionDenied` when `pid` is gone or
+    /// is not a process of `uid`; otherwise why the OS refused.
+    fn place_process(&self, pid: u32, uid: u32, list: RuleListKind) -> io::Result<()> {
+        let _ = (pid, uid, list);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    /// Removes what the platform holds for application marks when no TUN is up: the groups
+    /// [`place_process`](Self::place_process) made. What
+    /// [`clear`](Self::clear) removes with the TUN is not this.
+    ///
+    /// # Errors
+    /// Returns what could not be removed.
+    fn release_apps(&self) -> impl Future<Output = io::Result<()>> + Send {
+        async { Ok(()) }
     }
 
     /// The physical network's own DNS servers, never the router's resolver. Asked at each lookup,

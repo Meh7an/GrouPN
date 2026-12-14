@@ -358,7 +358,8 @@ impl From<AgentError> for v1::AgentError {
             AgentError::BundleForPhone { name } => Kind::BundleForPhone(BundleForPhone {
                 name: name.to_string(),
             }),
-            AgentError::AgentFailure => Kind::AgentFailure(AgentFailure {}),
+            AgentError::AgentFailure => Kind::AgentFailure(AgentFailure::default()),
+            AgentError::ApplyFailed { detail } => Kind::AgentFailure(AgentFailure { detail }),
             AgentError::PortInUse { port, by } => Kind::PortInUse(PortInUse {
                 port: port.into(),
                 by: by.unwrap_or_default(),
@@ -404,7 +405,10 @@ impl TryFrom<v1::AgentError> for AgentError {
             Kind::BundleForPhone(error) => Self::BundleForPhone {
                 name: parse(&error.name, "AgentError.BundleForPhone.name")?,
             },
-            Kind::AgentFailure(_) => Self::AgentFailure,
+            Kind::AgentFailure(error) if error.detail.is_empty() => Self::AgentFailure,
+            Kind::AgentFailure(error) => Self::ApplyFailed {
+                detail: error.detail,
+            },
             Kind::PortInUse(error) => Self::PortInUse {
                 port: number(error.port, "AgentError.PortInUse.port")?,
                 by: Some(error.by).filter(|by| !by.is_empty()),

@@ -13,7 +13,7 @@ use overlay_core::{RouterPlan, TransportConfig};
 use router::{PathLink, PhysicalPath};
 use shared::{
     CdnEndpoint, ClientProfile, DeviceKind, DomainName, Exit, ExitFailure, Host, HostNumber, Peer,
-    PortHealth, ServerEndpoint, Timestamp,
+    PortHealth, RuleListKind, ServerEndpoint, Timestamp,
 };
 use tokio::{
     io::{DuplexStream, ReadHalf, WriteHalf, duplex, split},
@@ -22,8 +22,8 @@ use tokio::{
 
 use crate::{
     parts::{
-        BackendError, Clock, OverlayInterface, RoutePolicy, Router, SystemProbe, Transport,
-        TunnelBackend, WireGuardStats,
+        BackendError, Clock, OverlayInterface, PlaceError, RoutePolicy, Router, SystemProbe,
+        Transport, TunnelBackend, WireGuardStats,
     },
     process::{ChildExit, ChildSpec, ProcessRunner, RunningChild},
 };
@@ -152,6 +152,14 @@ pub struct FakeRouter {
     path: Mutex<PhysicalPath>,
     hand_overs: AtomicU32,
     interfaces: Mutex<Vec<Option<OverlayInterface>>>,
+    placed: Mutex<Vec<(u32, u32, RuleListKind)>>,
+    place_refusal: Mutex<Option<PlaceError>>,
+    /// Why every plan is refused, while set.
+    apply_refusal: Mutex<Option<String>>,
+    /// Why a plan that holds an application rule is refused, while set: what a Linux without
+    /// nftables does.
+    app_refusal: Mutex<Option<String>>,
+    refused: AtomicU32,
 }
 
 /// The interface [`FakeTunnel`] names while it is up.
@@ -206,10 +214,47 @@ impl FakeRouter {
             .cloned()
             .expect("a plan was applied")
     }
+
+    /// Each process the agent placed, as its pid, its user and the list it was placed for.
+    pub fn placed(&self) -> Vec<(u32, u32, RuleListKind)> {
+        lock(&self.placed).clone()
+    }
+
+    /// Makes every plan fail with `reason` as its error text; `None` lets them succeed again.
+    pub fn refuse_plans(&self, reason: Option<&str>) {
+        *lock(&self.apply_refusal) = reason.map(str::to_owned);
+    }
+
+    /// Makes a plan that holds an application rule fail with `reason`; `None` stops it.
+    pub fn refuse_app_plans(&self, reason: Option<&str>) {
+        *lock(&self.app_refusal) = reason.map(str::to_owned);
+    }
+
+    /// How many plans were refused.
+    pub fn refused(&self) -> u32 {
+        self.refused.load(Ordering::Relaxed)
+    }
+
+    /// Makes the next placements fail with `error`; `None` lets them succeed again.
+    pub fn refuse_placing(&self, error: Option<PlaceError>) {
+        *lock(&self.place_refusal) = error;
+    }
 }
 
 impl Router for Arc<FakeRouter> {
     async fn apply(&self, plan: &RouterPlan) -> Result<(), BackendError> {
+        let has_app = plan.entries.iter().any(|entry| {
+            entry
+                .list_entry()
+                .is_some_and(|(rule, _)| matches!(rule, shared::RoutingRule::App(_)))
+        });
+        let refusal = lock(&self.apply_refusal)
+            .clone()
+            .or_else(|| lock(&self.app_refusal).clone().filter(|_| has_app));
+        if let Some(reason) = refusal {
+            self.refused.fetch_add(1, Ordering::Relaxed);
+            return Err(BackendError::new(reason));
+        }
         lock(&self.plans).push(plan.clone());
         Ok(())
     }
@@ -237,6 +282,19 @@ impl Router for Arc<FakeRouter> {
 
     async fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
         lock(&self.interfaces).push(interface);
+    }
+
+    async fn place_process(
+        &self,
+        pid: u32,
+        uid: u32,
+        list: RuleListKind,
+    ) -> Result<(), PlaceError> {
+        if let Some(error) = lock(&self.place_refusal).clone() {
+            return Err(error);
+        }
+        lock(&self.placed).push((pid, uid, list));
+        Ok(())
     }
 }
 

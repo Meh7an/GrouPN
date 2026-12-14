@@ -20,10 +20,11 @@ use std::{
 };
 
 use router::{
-    Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TUN, TunConfig,
-    Wake,
+    Device, DnsCapture, FlowOwners, NetworkConfig, NoOwners, PacketIo, PathLink, PhysicalPath,
+    Platform, TUN, TunConfig, Wake,
     socket2::{Domain, Socket},
 };
+use shared::RuleListKind;
 use tokio::{
     sync::{Mutex as AsyncMutex, watch},
     task::{JoinHandle, spawn_blocking},
@@ -36,6 +37,9 @@ use super::{
     systemd, wireguard,
 };
 use crate::{
+    app_rules::{
+        AppRouting, CgroupOwners, SharedGroups, SockDiag, SysCgroups, SysCommands, Via, Want,
+    },
     kernel_routes::{self, Path, Route},
     overlay::{OverlayInterface, OverlaySlot},
     resolved::{capture_commands, link_servers, resolv_conf_servers, usable},
@@ -80,6 +84,11 @@ struct Shared {
     kept: Mutex<Option<TunDevice>>,
     /// The WireGuard link pinned services are bound to.
     overlay: OverlaySlot,
+    /// The cgroups, table, rules and routes of the application rules.
+    apps: Arc<Mutex<AppRouting<SysCgroups, SysCommands>>>,
+    /// Finds the owner of a flow that reaches the TUN; `None` where the kernel has no
+    /// `sock_diag`, and no flow then has an application rule.
+    owners: Option<CgroupOwners<SockDiag>>,
 }
 
 /// What is set in Linux now.
@@ -128,6 +137,14 @@ impl TunPlatform {
             tracing::warn!(%error, "reading the network failed");
             Snapshot::default()
         });
+        let groups = Arc::new(SharedGroups::default());
+        let owners = match SockDiag::open() {
+            Ok(table) => Some(CgroupOwners::new(table, Arc::clone(&groups))),
+            Err(error) => {
+                tracing::warn!(%error, "sock_diag is not available; application rules find no owner");
+                None
+            }
+        };
         let shared = Arc::new(Shared {
             settings,
             network: AsyncMutex::default(),
@@ -135,6 +152,12 @@ impl TunPlatform {
             physical: Mutex::new(physical),
             kept: Mutex::default(),
             overlay: OverlaySlot::default(),
+            apps: Arc::new(Mutex::new(AppRouting::new(
+                SysCgroups::new(),
+                SysCommands,
+                groups,
+            ))),
+            owners,
         });
         let notices = Notices::listen()?;
         let watch = tokio::spawn(follow(Arc::downgrade(&shared), notices));
@@ -249,11 +272,48 @@ impl Shared {
             "the physical network changed"
         );
         self.store_physical(found);
-        if let Some(wanted) = applied.wanted.clone()
-            && let Err(error) = self.route(&mut applied, &wanted).await
-        {
-            tracing::warn!(%error, "following the network change failed");
+        if let Some(wanted) = applied.wanted.clone() {
+            if let Err(error) = self.route(&mut applied, &wanted).await {
+                tracing::warn!(%error, "following the network change failed");
+            }
+            // The *never* applications' way out is the physical path's.
+            if let Err(error) = self.apply_apps(&wanted).await {
+                tracing::warn!(%error, "moving the application rules to the new path failed");
+            }
         }
+    }
+
+    /// Makes the application cgroups, table, rules and routes what `wanted` says on the physical
+    /// paths of now.
+    async fn apply_apps(&self, wanted: &NetworkConfig) -> io::Result<()> {
+        let physical = lock(&self.physical).clone();
+        let via = |path: &Option<Path>| {
+            path.as_ref().map(|path| Via {
+                link: path.link.clone(),
+                gateway: Some(path.gateway),
+            })
+        };
+        let want = Want {
+            marks: wanted.app_marks.clone(),
+            tun: LINK_NAME.to_owned(),
+            v4: via(&physical.v4),
+            v6: via(&physical.v6),
+        };
+        let apps = Arc::clone(&self.apps);
+        spawn_blocking(move || lock(&apps).apply(&want))
+            .await
+            .map_err(io::Error::other)?
+    }
+
+    /// Runs `work` on the application rules, off the runtime's threads: it starts programs.
+    async fn with_apps(
+        &self,
+        work: impl FnOnce(&mut AppRouting<SysCgroups, SysCommands>) + Send + 'static,
+    ) -> io::Result<()> {
+        let apps = Arc::clone(&self.apps);
+        spawn_blocking(move || work(&mut lock(&apps)))
+            .await
+            .map_err(io::Error::other)
     }
 
     async fn configure(&self, wanted: &NetworkConfig) -> io::Result<()> {
@@ -262,6 +322,7 @@ impl Shared {
         self.store_physical(read_physical().await?);
         self.route(&mut applied, wanted).await?;
         applied.wanted = Some(wanted.clone());
+        self.apply_apps(wanted).await?;
         let current = applied.dns.clone().unwrap_or(DnsCapture::None);
         if current != wanted.dns || applied.dns_inherited {
             applied.dns = Some(wanted.dns.clone());
@@ -345,7 +406,10 @@ impl Shared {
         self.save(&applied.routes.iter().collect::<Vec<_>>())
     }
 
-    async fn clear(&self) -> io::Result<()> {
+    /// Removes the TUN's routes and DNS, and the application rules too unless `keep_apps`: the
+    /// TUN goes and comes back, and the marks, `ip` rules and the *always* blackhole must hold
+    /// meanwhile, so that no flow of an application group leaks while its TUN is not there.
+    async fn clear(&self, keep_apps: bool) -> io::Result<()> {
         let mut applied = self.network.lock().await;
         applied.wanted = None;
         let netlink = Netlink::connect()?;
@@ -355,6 +419,14 @@ impl Shared {
                 tracing::warn!(%error, %route, "removing a route failed");
                 failure = Some(error);
             }
+        }
+        let apps = if keep_apps {
+            self.with_apps(AppRouting::tun_lost).await
+        } else {
+            self.with_apps(AppRouting::clear).await
+        };
+        if let Err(error) = apps {
+            tracing::warn!(%error, "removing the application rules failed");
         }
         // The settings go with the link, so a closed TUN has none left.
         if (applied.dns.is_some() || applied.dns_inherited) && link_exists(LINK_NAME) {
@@ -399,6 +471,7 @@ impl Shared {
         applied.routes = routes;
         applied.dns_inherited = true;
         drop(applied);
+        lock(&self.apps).inherit();
         *lock(&self.kept) = Some(device);
         Ok(true)
     }
@@ -437,6 +510,10 @@ impl Shared {
         let marked = netlink.delete_marked_routes(&keep).await?;
         if marked > 0 {
             tracing::info!(marked, "swept marked routes the state file did not list");
+        }
+        // The table, rules and cgroups are named, so no state file lists them.
+        if let Err(error) = self.with_apps(AppRouting::sweep).await {
+            tracing::warn!(%error, "sweeping the application rules failed");
         }
         self.remove_state()
     }
@@ -579,7 +656,11 @@ impl Platform for TunPlatform {
     }
 
     async fn clear(&self) -> io::Result<()> {
-        self.shared.clear().await
+        self.shared.clear(false).await
+    }
+
+    async fn reset(&self) -> io::Result<()> {
+        self.shared.clear(true).await
     }
 
     async fn sweep(&self) -> io::Result<()> {
@@ -617,6 +698,25 @@ impl Platform for TunPlatform {
     fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
         let index = self.shared.overlay.index_for(domain)?;
         socket.bind_device_by_index_v4(Some(index))
+    }
+
+    fn owners(&self) -> &dyn FlowOwners {
+        match &self.shared.owners {
+            Some(owners) => owners,
+            None => &NoOwners,
+        }
+    }
+
+    fn marks_apps(&self) -> bool {
+        true
+    }
+
+    fn place_process(&self, pid: u32, uid: u32, list: RuleListKind) -> io::Result<()> {
+        lock(&self.shared.apps).place(list, pid, uid)
+    }
+
+    async fn release_apps(&self) -> io::Result<()> {
+        self.shared.with_apps(AppRouting::clear).await
     }
 
     fn resolvers(&self) -> Vec<SocketAddr> {
@@ -704,6 +804,12 @@ mod tests {
             path: watch::Sender::default(),
             kept: Mutex::default(),
             overlay: OverlaySlot::default(),
+            apps: Arc::new(Mutex::new(AppRouting::new(
+                SysCgroups::new(),
+                SysCommands,
+                Arc::default(),
+            ))),
+            owners: None,
         }
     }
 
@@ -715,6 +821,7 @@ mod tests {
             excluded_routes: Vec::new(),
             dns: DnsCapture::None,
             overlay_routes: Vec::new(),
+            app_marks: Default::default(),
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -755,6 +862,7 @@ mod tests {
                 excluded_routes: Vec::new(),
                 dns: DnsCapture::All,
                 overlay_routes: Vec::new(),
+                app_marks: Default::default(),
             });
             drop(applied);
             shared.hand_over().await.unwrap();
