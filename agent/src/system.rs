@@ -6,7 +6,7 @@ use std::{io, path::PathBuf};
 use agent::{
     Agent, Parts, Settings as AgentSettings, VpnExit,
     diagnostics::{DiagnosticsSources, LogRing},
-    parts::SystemClock,
+    parts::{OverlayPlatform, SystemClock},
     relay_events, relay_network_changes, relay_router_events,
     resume::{AppSessions, Start},
     serve,
@@ -265,7 +265,7 @@ async fn start<P, W, S, I, IO>(
     shutdown: impl Future<Output = ()>,
 ) -> Result<()>
 where
-    P: router::Platform,
+    P: OverlayPlatform,
     W: agent::parts::TunnelBackend,
     S: agent::parts::SystemProbe,
     I: tokio_stream::Stream<Item = io::Result<IO>>,
@@ -299,7 +299,7 @@ async fn start_with_events<P, W, S, I, IO>(
     shutdown: impl Future<Output = ()>,
 ) -> Result<()>
 where
-    P: router::Platform,
+    P: OverlayPlatform,
     W: agent::parts::TunnelBackend,
     S: agent::parts::SystemProbe,
     I: tokio_stream::Stream<Item = io::Result<IO>>,

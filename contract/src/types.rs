@@ -1,6 +1,8 @@
 //! Results the contract carries that have no `shared` counterpart.
 
-use shared::{Exit, Peer};
+use std::num::NonZeroU16;
+
+use shared::{AccessLevel, Exit, Peer, PeerName, Protocol, ServiceEntry};
 
 /// What a bundle file holds, for the review step before import.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,4 +11,39 @@ pub struct BundleSummary {
     pub peer: Peer,
     /// The exit routes it can use.
     pub exits: Vec<Exit>,
+}
+
+/// An announced service as this device lists it: the announced entry and this device's own
+/// override of its level, if it has one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceView {
+    /// The service as its peer announces it; `entry.service.level` is the announced level.
+    pub entry: ServiceEntry,
+    /// This device's own level for the service; `None` when it has no override.
+    pub local_level: Option<AccessLevel>,
+}
+
+impl ServiceView {
+    /// Returns the level the announcer set.
+    pub fn announced_level(&self) -> AccessLevel {
+        self.entry.service.level
+    }
+
+    /// Returns the level that applies on this device: the override if there is one, else the
+    /// announced level.
+    pub fn effective_level(&self) -> AccessLevel {
+        self.local_level.unwrap_or(self.announced_level())
+    }
+}
+
+/// A request to set, or with `level` unset to clear, this device's level for one service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceLevelChange {
+    pub peer: PeerName,
+    pub protocol: Protocol,
+    pub port: NonZeroU16,
+    /// The new override; `None` clears it, so the announced level applies again.
+    pub level: Option<AccessLevel>,
+    /// The profile the change is for. Always `None` in v0.2: the current profile.
+    pub profile: Option<String>,
 }

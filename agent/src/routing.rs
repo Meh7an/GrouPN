@@ -11,13 +11,15 @@ use router::PhysicalPath;
 use shared::DomainName;
 use tokio::{
     io::{ReadHalf, WriteHalf},
+    runtime::{Handle, RuntimeFlavor},
     sync::{mpsc, watch},
+    task::block_in_place,
 };
 use transport::{
     Client, MAX_DATAGRAM, SecureStream, Stream, Target, TargetHost, UdpReceiver, UdpSender,
 };
 
-use crate::parts::{BackendError, Router, Signal};
+use crate::parts::{BackendError, OverlayInterface, OverlayPlatform, Router, Signal};
 
 /// The router's way through the exit that is connected.
 #[derive(Debug, Clone)]
@@ -80,7 +82,7 @@ fn transport_target(target: &router::Target) -> Target {
     }
 }
 
-impl<P: router::Platform, E: router::Exit> Router for router::Router<P, E> {
+impl<P: OverlayPlatform, E: router::Exit> Router for router::Router<P, E> {
     async fn apply(&self, plan: &RouterPlan) -> Result<(), BackendError> {
         router::Router::apply(self, plan)
             .await
@@ -105,6 +107,18 @@ impl<P: router::Platform, E: router::Exit> Router for router::Router<P, E> {
 
     fn physical(&self) -> PhysicalPath {
         router::Router::physical(self)
+    }
+
+    async fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
+        let platform = router::Router::platform(self);
+        // Windows changes routes meanwhile, which may take its time: the runtime is told, where
+        // it has threads to spare for it.
+        match Handle::current().runtime_flavor() {
+            RuntimeFlavor::MultiThread => {
+                block_in_place(|| platform.set_overlay_interface(interface));
+            }
+            _ => platform.set_overlay_interface(interface),
+        }
     }
 }
 
@@ -218,6 +232,10 @@ mod tests {
         }
     }
 
+    impl OverlayPlatform for NoTun {
+        fn set_overlay_interface(&self, _interface: Option<OverlayInterface>) {}
+    }
+
     fn plan(mode: Mode) -> RouterPlan {
         RouterPlan::new(RouterInput {
             lists: &RuleLists::new(),
@@ -225,6 +243,7 @@ mod tests {
             tunnel: TunnelState::Up,
             when_down: WhenDown::Wait,
             server_address: Ipv4Addr::new(203, 0, 113, 10),
+            pins: &[],
         })
     }
 

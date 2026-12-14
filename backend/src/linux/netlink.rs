@@ -194,6 +194,17 @@ impl Netlink {
     /// # Errors
     /// Returns why the kernel could not be asked.
     pub async fn holder_of(&self, address: IpAddr) -> io::Result<Option<u32>> {
+        Ok(self
+            .holder_with_prefix(address)
+            .await?
+            .map(|(index, _)| index))
+    }
+
+    /// As [`holder_of`](Self::holder_of), with the prefix length the address has on that link.
+    ///
+    /// # Errors
+    /// Returns why the kernel could not be asked.
+    pub async fn holder_with_prefix(&self, address: IpAddr) -> io::Result<Option<(u32, u8)>> {
         let mut found = self
             .handle
             .address()
@@ -204,7 +215,7 @@ impl Netlink {
             .try_next()
             .await
             .map_err(io_error)?
-            .map(|message| message.header.index))
+            .map(|message| (message.header.index, message.header.prefix_len)))
     }
 
     /// Adds `route`, marked as the agent's. A route to the same network with the same metric is

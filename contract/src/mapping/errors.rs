@@ -5,7 +5,7 @@ use shared::{
     api::ApiError,
 };
 
-use super::{EnumField, convert, number, parse, parse_address, required};
+use super::{EnumField, convert, number, parse, parse_address, required, service_port};
 use crate::{
     AgentError, Error, MappingError,
     v1::{self, agent_error, api_error, error, rule_error, validation_error},
@@ -191,6 +191,9 @@ impl From<ValidationError> for v1::ValidationError {
             ValidationError::ServiceName(problem) => Problem::ServiceName(invalid::ServiceName {
                 problem: problem.encode(),
             }),
+            ValidationError::AccessLevel { input } => {
+                Problem::AccessLevel(invalid::AccessLevel { input })
+            }
             ValidationError::RuleListHeader { input } => {
                 Problem::RuleListHeader(invalid::RuleListHeader { input })
             }
@@ -252,6 +255,7 @@ impl TryFrom<v1::ValidationError> for ValidationError {
                 error.problem,
                 "ValidationError.ServiceName.problem",
             )?),
+            Problem::AccessLevel(error) => Self::AccessLevel { input: error.input },
             Problem::RuleListHeader(error) => Self::RuleListHeader { input: error.input },
             Problem::RuleOutsideList(_) => Self::RuleOutsideList,
         })
@@ -326,6 +330,7 @@ impl From<AgentError> for v1::AgentError {
         use agent_error::{
             AgentFailure, BundleForPhone, BundleNotRecognized, Busy, ExitUnavailable, Kind,
             LanUnavailable, NoProfile, NotConnected, PortInUse, RuleNotFound, ServerUnreachable,
+            ServiceNotFound,
         };
 
         let kind = match error {
@@ -350,6 +355,15 @@ impl From<AgentError> for v1::AgentError {
             AgentError::PortInUse { port, by } => Kind::PortInUse(PortInUse {
                 port: port.into(),
                 by: by.unwrap_or_default(),
+            }),
+            AgentError::ServiceNotFound {
+                peer,
+                protocol,
+                port,
+            } => Kind::ServiceNotFound(ServiceNotFound {
+                peer: peer.to_string(),
+                transport: protocol.encode(),
+                port: u32::from(port.get()),
             }),
         };
         Self { kind: Some(kind) }
@@ -387,6 +401,14 @@ impl TryFrom<v1::AgentError> for AgentError {
             Kind::PortInUse(error) => Self::PortInUse {
                 port: number(error.port, "AgentError.PortInUse.port")?,
                 by: Some(error.by).filter(|by| !by.is_empty()),
+            },
+            Kind::ServiceNotFound(error) => Self::ServiceNotFound {
+                peer: parse(&error.peer, "AgentError.ServiceNotFound.peer")?,
+                protocol: shared::Protocol::decode(
+                    error.transport,
+                    "AgentError.ServiceNotFound.transport",
+                )?,
+                port: service_port(error.port, "AgentError.ServiceNotFound.port")?,
             },
         })
     }

@@ -719,6 +719,7 @@ mod tests {
                 name: "Web".parse().unwrap(),
                 protocol,
                 port: std::num::NonZeroU16::new(port).unwrap(),
+                level: Default::default(),
             };
             text::web_link(&spec, "10.66.0.24")
         };

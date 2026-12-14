@@ -5,6 +5,10 @@
 //! is kernel WireGuard and routes over netlink, a tun-rs TUN, and systemd-resolved. macOS (M2.5)
 //! is wireguard-go on a utun the agent opens, a tun-rs utun, `route(8)` and configd. What only
 //! computes is kept outside `windows`, `linux` and `macos`, so its tests run on every OS.
+//!
+//! Pinned services (M3.1) need each platform to keep a socket on the WireGuard interface: the
+//! agent names it with the platform's `set_overlay_interface`, and `overlay` documents how each
+//! OS binds to it.
 
 #[cfg(any(target_os = "macos", test))]
 mod bsd_routes;
@@ -18,6 +22,8 @@ pub mod macos;
 mod macos_output;
 #[cfg(any(windows, test))]
 mod nrpt;
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+mod overlay;
 #[cfg(any(target_os = "linux", test))]
 mod proc_net;
 #[cfg(any(target_os = "linux", test))]
@@ -30,3 +36,6 @@ mod uapi;
 mod wg_config;
 #[cfg(windows)]
 pub mod windows;
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub use overlay::{OverlayInterface, RoutePolicy};

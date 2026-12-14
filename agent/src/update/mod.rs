@@ -702,6 +702,7 @@ mod tests {
             exits: Vec::new(),
             routes: Routes::default(),
             rules: RuleCounts::default(),
+            services_kept: 0,
             address: None,
             health: None,
         }

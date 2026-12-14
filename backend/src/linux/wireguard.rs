@@ -21,14 +21,14 @@ use router::Network;
 use rtnetlink::packet_core::{
     NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
 };
-use shared::{
-    ClientProfile, Ipv4Network, Timestamp,
-    method::{LOCAL_FRAME_UDP_PORT, OVERLAY_PREFIX_LEN, overlay_network},
-};
+use shared::{ClientProfile, Ipv4Network, Timestamp, method::LOCAL_FRAME_UDP_PORT};
 use tokio::sync::Mutex;
 
 use super::netlink::Netlink;
-use crate::kernel_routes::Route;
+use crate::{
+    kernel_routes::Route,
+    overlay::{RoutePolicy, subnet_routes},
+};
 
 /// The link's name. Never `wg0`: the old setup's wg-quick link has that name.
 pub const LINK_NAME: &str = "groupn";
@@ -79,11 +79,24 @@ impl WireGuard {
         Self::default()
     }
 
-    /// Brings wg0 up for `profile`, replacing the one that is up.
+    /// Brings wg0 up for `profile` with every route, replacing the one that is up.
     ///
     /// # Errors
     /// Returns why the link could not be made or set up; nothing of it is left then.
     pub async fn up(&self, profile: &ClientProfile) -> Result<(), Error> {
+        self.up_with(profile, RoutePolicy::Full).await
+    }
+
+    /// Brings wg0 up for `profile` as `routes` says, replacing the one that is up: the link is
+    /// removed and made again, which is also how a change of policy is made. With
+    /// [`RoutePolicy::PinnedOnly`] the link holds the overlay address as a `/32` and the kernel
+    /// has no route on it; the kernel's connected route comes from the address' prefix, and the
+    /// peer's allowed IPs (`wg set`) make none. The routes the link had go with it when it is
+    /// removed, so `down` and `sweep` leave nothing of either policy.
+    ///
+    /// # Errors
+    /// Returns why the link could not be made or set up; nothing of it is left then.
+    pub async fn up_with(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), Error> {
         let _changing = self.changing.lock().await;
         let netlink = Netlink::connect().map_err(Error::kernel("opening netlink"))?;
         netlink
@@ -109,7 +122,7 @@ impl WireGuard {
             .add_wireguard(LINK_NAME)
             .await
             .map_err(Error::kernel("making the WireGuard link"))?;
-        let set_up = set_up(&netlink, index, profile).await;
+        let set_up = set_up(&netlink, index, profile, routes).await;
         if set_up.is_err()
             && let Err(error) = netlink.delete_link(LINK_NAME).await
         {
@@ -125,6 +138,19 @@ impl WireGuard {
     /// # Errors
     /// Returns why the kernel could not be asked.
     pub async fn adopt(&self, profile: &ClientProfile) -> Result<bool, Error> {
+        self.adopt_with(profile, RoutePolicy::Full).await
+    }
+
+    /// As [`adopt`](Self::adopt), for a link made with `routes`: one made with the other policy
+    /// is not kept, as its address has another prefix length.
+    ///
+    /// # Errors
+    /// Returns why the kernel could not be asked.
+    pub async fn adopt_with(
+        &self,
+        profile: &ClientProfile,
+        routes: RoutePolicy,
+    ) -> Result<bool, Error> {
         let _changing = self.changing.lock().await;
         let netlink = Netlink::connect().map_err(Error::kernel("opening netlink"))?;
         let Some(link) = netlink
@@ -135,10 +161,14 @@ impl WireGuard {
             return Ok(false);
         };
         let holder = netlink
-            .holder_of(IpAddr::V4(profile.peer.address()))
+            .holder_with_prefix(IpAddr::V4(profile.peer.address()))
             .await
             .map_err(Error::kernel("reading this machine's addresses"))?;
-        if !link.up || holder != Some(link.index) {
+        let made_with = holder.and_then(|(_, prefix)| RoutePolicy::from_address_prefix_len(prefix));
+        if !link.up
+            || holder.map(|(index, _)| index) != Some(link.index)
+            || made_with != Some(routes)
+        {
             return Ok(false);
         }
         let messages = request(
@@ -217,7 +247,12 @@ impl WireGuard {
     }
 }
 
-async fn set_up(netlink: &Netlink, index: u32, profile: &ClientProfile) -> Result<(), Error> {
+async fn set_up(
+    netlink: &Netlink,
+    index: u32,
+    profile: &ClientProfile,
+    policy: RoutePolicy,
+) -> Result<(), Error> {
     configure(profile)
         .await
         .map_err(Error::kernel("configuring WireGuard"))?;
@@ -225,7 +260,7 @@ async fn set_up(netlink: &Netlink, index: u32, profile: &ClientProfile) -> Resul
         .add_address(
             index,
             IpAddr::V4(profile.peer.address()),
-            OVERLAY_PREFIX_LEN,
+            policy.address_prefix_len(),
         )
         .await
         .map_err(Error::kernel("setting the link's address"))?;
@@ -233,12 +268,14 @@ async fn set_up(netlink: &Netlink, index: u32, profile: &ClientProfile) -> Resul
         .set_up(index, u32::from(profile.node_mtu))
         .await
         .map_err(Error::kernel("bringing the link up"))?;
-    for route in routes(profile) {
+    for route in routes(profile, policy) {
         netlink
             .add_route(&route)
             .await
             .map_err(Error::kernel("adding a route"))?;
     }
+    // Not a route: it lets the kernel forward what the hub sends to this node's published
+    // subnets, which holds whatever this device's own traffic is routed through.
     if !profile.peer.subnets().is_empty() {
         forward_ip().map_err(Error::kernel("turning IP forwarding on"))?;
     }
@@ -246,13 +283,15 @@ async fn set_up(netlink: &Netlink, index: u32, profile: &ClientProfile) -> Resul
 }
 
 /// The routes on the link: the published subnets (the address covers the overlay), then each
-/// phone's route at the app MTU, as gen.py's PostUp has them.
-fn routes(profile: &ClientProfile) -> Vec<Route> {
-    let subnets = profile
-        .lan_routes
-        .iter()
-        .filter(|network| **network != overlay_network())
-        .map(|network| Route::on_link(network_of(network), LINK_NAME));
+/// phone's route at the app MTU, as gen.py's PostUp has them. None under
+/// [`RoutePolicy::PinnedOnly`].
+fn routes(profile: &ClientProfile, policy: RoutePolicy) -> Vec<Route> {
+    if !policy.installs_routes() {
+        return Vec::new();
+    }
+    let subnets = subnet_routes(profile, policy)
+        .into_iter()
+        .map(|network| Route::on_link(network_of(&network), LINK_NAME));
     let phones = profile.app_hosts.iter().map(|host| Route {
         mtu: Some(u32::from(profile.app_mtu)),
         ..Route::on_link(
@@ -457,7 +496,7 @@ mod tests {
 
     #[test]
     fn test_routes_are_the_subnets_then_the_phones_at_their_mtu() {
-        let lines: Vec<String> = routes(&profile(Vec::new()))
+        let lines: Vec<String> = routes(&profile(Vec::new()), RoutePolicy::Full)
             .iter()
             .map(ToString::to_string)
             .collect();
@@ -469,6 +508,22 @@ mod tests {
                 "10.66.0.31/32 dev groupn mtu 9000",
             ]
         );
+    }
+
+    #[test]
+    fn test_pinned_only_link_has_no_routes_and_keeps_the_peers_allowed_ips() {
+        let profile = profile(vec!["192.168.50.0/24".parse().unwrap()]);
+
+        assert!(routes(&profile, RoutePolicy::PinnedOnly).is_empty());
+        assert_eq!(RoutePolicy::PinnedOnly.address_prefix_len(), 32);
+        let full = device(&profile);
+        let Some(WireguardAttribute::Peers(peers)) = full.last() else {
+            panic!("no peers in {full:?}");
+        };
+        let Some(WireguardPeerAttribute::AllowedIps(allowed)) = peers[0].0.last() else {
+            panic!("no allowed IPs");
+        };
+        assert_eq!(allowed.len(), profile.lan_routes.len());
     }
 
     #[test]

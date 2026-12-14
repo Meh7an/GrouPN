@@ -1,6 +1,8 @@
 //! Every migration runs down and back up, and opening the database restricts its file.
 
-use diesel::{QueryableByName, RunQueryDsl, sql_query, sql_types::Text, sqlite::SqliteConnection};
+use diesel::{
+    Connection, QueryableByName, RunQueryDsl, sql_query, sql_types::Text, sqlite::SqliteConnection,
+};
 use diesel_migrations::MigrationHarness;
 use server::db::{MIGRATIONS, open};
 use tempfile::TempDir;
@@ -19,20 +21,21 @@ const TABLES: [&str; 8] = [
 #[derive(QueryableByName)]
 struct SchemaObject {
     #[diesel(sql_type = Text)]
-    name: String,
+    object: String,
 }
 
-/// The names of every table, index and trigger the migrations made.
+/// Every table, index and trigger the migrations made, each as its name and its SQL, so a
+/// migration that only adds or drops a column still changes the list.
 fn schema_objects(conn: &mut SqliteConnection) -> Vec<String> {
     sql_query(
-        "SELECT name FROM sqlite_schema \
+        "SELECT name || ': ' || coalesce(sql, '') AS object FROM sqlite_schema \
          WHERE name NOT LIKE 'sqlite_%' AND name != '__diesel_schema_migrations' \
          ORDER BY name",
     )
     .load::<SchemaObject>(conn)
     .unwrap()
     .into_iter()
-    .map(|object| object.name)
+    .map(|object| object.object)
     .collect()
 }
 
@@ -47,7 +50,11 @@ fn test_migrations_when_reverted_and_rerun_one_by_one_restore_each_schema() {
     let (_dir, mut conn) = open_temp();
     let full = schema_objects(&mut conn);
     for table in TABLES {
-        assert!(full.iter().any(|name| name == table), "{table} is missing");
+        let prefix = format!("{table}: ");
+        assert!(
+            full.iter().any(|object| object.starts_with(&prefix)),
+            "{table} is missing"
+        );
     }
 
     let applied = conn.applied_migrations().unwrap().len();
@@ -58,10 +65,7 @@ fn test_migrations_when_reverted_and_rerun_one_by_one_restore_each_schema() {
         schemas.push(schema_objects(&mut conn));
     }
     for step in schemas.windows(2) {
-        assert!(
-            step[1].len() < step[0].len(),
-            "a down migration removed nothing"
-        );
+        assert_ne!(step[1], step[0], "a down migration changed nothing");
     }
     assert_eq!(schemas.pop(), Some(Vec::new()));
 
@@ -70,6 +74,62 @@ fn test_migrations_when_reverted_and_rerun_one_by_one_restore_each_schema() {
         assert_eq!(schema_objects(&mut conn), expected);
     }
     assert!(!conn.has_pending_migration(MIGRATIONS).unwrap());
+}
+
+#[derive(QueryableByName)]
+struct LevelRow {
+    #[diesel(sql_type = Text)]
+    name: String,
+    #[diesel(sql_type = Text)]
+    level: String,
+}
+
+#[test]
+fn test_service_level_migration_makes_existing_services_lan_and_down_keeps_them() {
+    let dir = TempDir::new().unwrap();
+    let mut conn =
+        SqliteConnection::establish(dir.path().join("groupn.db").to_str().unwrap()).unwrap();
+    // The three migrations before the one that adds services.level.
+    for _ in 0..3 {
+        conn.run_next_migration(MIGRATIONS).unwrap();
+    }
+    sql_query(
+        "INSERT INTO peers (id, name, kind, host, vless_uuid, wg_public_key, created_at) \
+         VALUES (1, 'desk-01', 'node', 2, zeroblob(16), zeroblob(32), 0)",
+    )
+    .execute(&mut conn)
+    .unwrap();
+    sql_query(
+        "INSERT INTO services (peer_id, name, protocol, port, announced_at, probe_state) \
+         VALUES (1, 'SSH', 'tcp', 22, 0, 'not_checked'), \
+                (1, 'DNS', 'udp', 53, 0, 'not_checked')",
+    )
+    .execute(&mut conn)
+    .unwrap();
+
+    conn.run_next_migration(MIGRATIONS).unwrap();
+    let levels = |conn: &mut SqliteConnection| -> Vec<(String, String)> {
+        sql_query("SELECT name, level FROM services ORDER BY id")
+            .load::<LevelRow>(conn)
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.name, row.level))
+            .collect()
+    };
+    let lan = |name: &str| (name.to_owned(), "lan".to_owned());
+    assert_eq!(levels(&mut conn), [lan("SSH"), lan("DNS")]);
+    assert!(!conn.has_pending_migration(MIGRATIONS).unwrap());
+
+    conn.revert_last_migration(MIGRATIONS).unwrap();
+    let names: Vec<String> = sql_query("SELECT name, 'x' AS level FROM services ORDER BY id")
+        .load::<LevelRow>(&mut conn)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.name)
+        .collect();
+    assert_eq!(names, ["SSH", "DNS"]);
+    conn.run_next_migration(MIGRATIONS).unwrap();
+    assert_eq!(levels(&mut conn), [lan("SSH"), lan("DNS")]);
 }
 
 #[test]

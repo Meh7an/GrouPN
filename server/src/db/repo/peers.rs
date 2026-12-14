@@ -155,8 +155,9 @@ pub fn readdress_peer(
     Ok(changed == 1)
 }
 
-/// Replaces the services of the active peer with this name; each starts unprobed. Returns
-/// whether the peer existed.
+/// Replaces the services of the active peer with this name; each starts unprobed and keeps the
+/// level its spec carries, so a service the new list leaves out is gone and one it names
+/// without a level is `lan`. Returns whether the peer existed.
 ///
 /// # Errors
 /// [`DbError::Query`], including a unique violation when two services share a protocol and
@@ -183,6 +184,7 @@ pub fn replace_services(
                 announced_at: at,
                 probe_state,
                 checked_at,
+                level: service.spec.level,
             };
             diesel::insert_into(services::table)
                 .values(&row)
@@ -305,6 +307,7 @@ fn stored_service(peer: PeerName, row: ServiceRow) -> Result<StoredService, DbEr
                 name: row.name,
                 protocol: row.protocol,
                 port,
+                level: row.level,
             },
             description: row.description,
         },

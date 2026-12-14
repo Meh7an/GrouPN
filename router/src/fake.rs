@@ -378,6 +378,10 @@ pub struct FakePlatform {
     /// Whether an earlier run handed a TUN over, for [`Platform::resume`].
     pub kept: AtomicBool,
     pub binds: AtomicU32,
+    /// How many sockets were bound to the WireGuard interface, failed ones included.
+    pub overlay_binds: AtomicU32,
+    /// Makes [`Platform::bind_overlay`] fail.
+    pub refuse_overlay: AtomicBool,
     pub path: watch::Sender<PhysicalPath>,
 }
 
@@ -460,6 +464,12 @@ impl Platform for Arc<FakePlatform> {
     fn bind(&self, _socket: &Socket, _domain: Domain) -> io::Result<()> {
         self.binds.fetch_add(1, Ordering::Relaxed);
         Ok(())
+    }
+
+    fn bind_overlay(&self, _socket: &Socket, domain: Domain) -> io::Result<()> {
+        assert_eq!(domain, Domain::IPV4, "pins are IPv4");
+        self.overlay_binds.fetch_add(1, Ordering::Relaxed);
+        refusal(&self.refuse_overlay)
     }
 
     fn resolvers(&self) -> Vec<SocketAddr> {

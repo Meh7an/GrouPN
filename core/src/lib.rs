@@ -32,8 +32,8 @@ pub use keygen::{
     x25519_public_key,
 };
 pub use router::{
-    Mode, PlanEntry, Policy, ROUTER_FAKE_IP_RANGE, Route, RouterInput, RouterPlan, TunnelState,
-    WhenDown,
+    Mode, PlanEntry, PlanMatch, Policy, ROUTER_FAKE_IP_RANGE, Route, RouterInput, RouterPlan,
+    ServicePin, TunnelState, WhenDown,
 };
 pub use rules::{Matcher, most_specific_first};
 pub use transport::{CdnExit, RealityExit, TransportConfig};

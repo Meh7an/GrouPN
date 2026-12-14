@@ -1,17 +1,33 @@
 //! The macOS parts (M2.5) behind the agent's traits: wireguard-go and the system checks of the
 //! `backend` crate. The router takes `backend`'s `TunPlatform` as it is.
 
-use ::backend::macos::{MacProbe, WireGuard};
+use ::backend::macos::{MacProbe, TunPlatform, WireGuard};
 use shared::{ClientProfile, PortHealth};
 
 use crate::{
-    parts::{BackendError, SystemProbe, TunnelBackend, WireGuardStats},
+    iface,
+    parts::{
+        BackendError, OverlayInterface, OverlayPlatform, RoutePolicy, SystemProbe, TunnelBackend,
+        WireGuardStats,
+    },
     routing::described,
 };
 
+impl OverlayPlatform for TunPlatform {
+    fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
+        TunPlatform::set_overlay_interface(
+            self,
+            interface.map(|interface| ::backend::OverlayInterface {
+                index: interface.index,
+                name: interface.name,
+            }),
+        );
+    }
+}
+
 impl TunnelBackend for WireGuard {
-    async fn up(&self, profile: &ClientProfile) -> Result<(), BackendError> {
-        WireGuard::up(self, profile)
+    async fn up(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), BackendError> {
+        WireGuard::up_with(self, profile, routes.into())
             .await
             .map_err(|error| BackendError::new(described(&error)))
     }
@@ -22,8 +38,12 @@ impl TunnelBackend for WireGuard {
             .map_err(|error| BackendError::new(described(&error)))
     }
 
-    async fn adopt(&self, profile: &ClientProfile) -> Result<bool, BackendError> {
-        WireGuard::adopt(self, profile)
+    async fn adopt(
+        &self,
+        profile: &ClientProfile,
+        routes: RoutePolicy,
+    ) -> Result<bool, BackendError> {
+        WireGuard::adopt_with(self, profile, routes.into())
             .await
             .map_err(|error| BackendError::new(described(&error)))
     }
@@ -45,6 +65,11 @@ impl TunnelBackend for WireGuard {
             received_bytes: stats.received_bytes,
             sent_bytes: stats.sent_bytes,
         })
+    }
+
+    /// The utun is named by wireguard-go's run, so it is found by the overlay address it holds.
+    fn interface(&self, profile: &ClientProfile) -> Option<OverlayInterface> {
+        iface::holding(profile.peer.address())
     }
 }
 

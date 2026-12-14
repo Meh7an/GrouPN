@@ -60,7 +60,7 @@ pub fn probe_services(
 mod tests {
     use std::net::Ipv4Addr;
 
-    use shared::{ServiceSpec, Timestamp};
+    use shared::{AccessLevel, ServiceSpec, Timestamp};
 
     use super::*;
     use crate::{
@@ -74,6 +74,7 @@ mod tests {
                 name: name.parse().unwrap(),
                 protocol,
                 port: NonZeroU16::new(port).unwrap(),
+                level: AccessLevel::default(),
             },
             description: None,
         }

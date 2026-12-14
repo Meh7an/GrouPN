@@ -61,7 +61,8 @@ enum AdminCommand {
         #[arg(long, default_value = ".")]
         out: PathBuf,
     },
-    /// Replaces the services a peer announces, as `tcp/22=SSH`; none withdraws them all.
+    /// Replaces the services a peer announces, as `tcp/22=SSH` or `tcp/22=SSH@full` (the level
+    /// peers get by default: lan, internet or full); none withdraws them all.
     Services { name: String, services: Vec<String> },
     /// Changes the site REALITY borrows; every device needs its new profile.
     Sni { domain: String },

@@ -201,6 +201,50 @@ async fn test_announce_replaces_the_callers_services_and_empty_withdraws() {
 }
 
 #[tokio::test]
+async fn test_announce_stores_each_level_and_an_older_announcer_means_lan() {
+    let api = api("base");
+    let services = json!({"services": [
+        {"name": "ssh", "protocol": "tcp", "port": 22, "level": "full"},
+        {"name": "web", "protocol": "tcp", "port": 80, "level": "internet"},
+        {"name": "dns", "protocol": "udp", "port": 53},
+    ]});
+    let reply = api
+        .call(Method::PUT, paths::SERVICES, DESK, Some(services))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let levels = |reply: &Reply| -> Vec<String> {
+        reply.body["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["service"]["level"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(levels(&reply), ["full", "internet", "lan"]);
+    let listed = api.get(paths::SERVICES, PHONE).await;
+    assert_eq!(levels(&listed), ["full", "internet", "lan"]);
+
+    let older = json!({"services": [{"name": "ssh", "protocol": "tcp", "port": 22}]});
+    let reply = api
+        .call(Method::PUT, paths::SERVICES, DESK, Some(older))
+        .await;
+    assert_eq!(levels(&reply), ["lan"]);
+}
+
+#[tokio::test]
+async fn test_announce_refuses_an_unknown_level() {
+    let api = api("base");
+    let body = json!({"services": [{"name": "a", "protocol": "tcp", "port": 22, "level": "wan"}]});
+    let reply = api
+        .call(Method::PUT, paths::SERVICES, DESK, Some(body))
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reply.code(), "invalid");
+    let left = api.get(paths::SERVICES, DESK).await;
+    assert_eq!(left.body["services"], json!([]));
+}
+
+#[tokio::test]
 async fn test_announce_refuses_a_repeated_port_too_many_and_bad_json() {
     let api = api("base");
     let repeated = json!({"services": [

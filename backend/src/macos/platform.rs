@@ -1,6 +1,8 @@
 //! The router's `Platform` on macOS: a utun through tun-rs, routes through `route(8)`, split DNS
 //! through a configd session key, and sockets kept on the physical interface by `IP_BOUND_IF`
-//! (all proven in M0.7). With every name captured, the key has an empty match domain, and the
+//! (all proven in M0.7). A pinned service's sockets are kept on the WireGuard utun by the same
+//! option, once the agent has named it with `set_overlay_interface`; that is not measured on
+//! macOS yet. With every name captured, the key has an empty match domain, and the
 //! physical resolvers' addresses are routed into the utun too, so a resolver on the local subnet
 //! is captured as well; one that is also the gateway is not, or the gateway would go with it.
 
@@ -26,7 +28,10 @@ use tokio::{
 use tun_rs::{DeviceBuilder, InterruptEvent, SyncDevice};
 
 use super::{dns::Store, notices, sys};
-use crate::bsd_routes::{self, Path, Route, Via};
+use crate::{
+    bsd_routes::{self, Path, Route, Via},
+    overlay::{OverlayInterface, OverlaySlot},
+};
 
 /// The utun's IPv6 address (RFC 4193), so IPv6 routes can enter it; the router rejects them.
 const IPV6_ADDRESS: &str = "fd5e:9a3c:71d4::1";
@@ -60,6 +65,8 @@ struct Shared {
     physical: Mutex<Snapshot>,
     /// The paths of `physical`, for the agent.
     path: watch::Sender<PhysicalPath>,
+    /// The WireGuard utun pinned services are bound to.
+    overlay: OverlaySlot,
 }
 
 /// What is set in macOS now.
@@ -112,10 +119,22 @@ impl TunPlatform {
             network: AsyncMutex::default(),
             path: watch::Sender::new(physical.path()),
             physical: Mutex::new(physical),
+            overlay: OverlaySlot::default(),
         });
         let notices = notices::listen()?;
         let watch = tokio::spawn(follow(Arc::downgrade(&shared), notices));
         Ok(Self { shared, watch })
+    }
+
+    /// Sets the WireGuard utun that pinned services' sockets are bound to, or `None` when
+    /// WireGuard is down: pinned flows are then reset. No route is installed for them: the
+    /// bound socket is expected to reach the address through the utun's own routes, which the
+    /// M0.4 spike did not measure on macOS (it had no macOS VM). If the scoped lookup finds none,
+    /// the bound connect black-holes and a scoped `/32` route on the utun is the fix.
+    pub fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
+        if self.shared.overlay.set(interface.clone()) {
+            tracing::debug!(?interface, "the pinned services' interface changed");
+        }
     }
 }
 
@@ -461,6 +480,11 @@ impl Platform for TunPlatform {
         } else {
             socket.bind_device_by_index_v4(index)
         }
+    }
+
+    fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
+        let index = self.shared.overlay.index_for(domain)?;
+        socket.bind_device_by_index_v4(Some(index))
     }
 
     fn resolvers(&self) -> Vec<SocketAddr> {

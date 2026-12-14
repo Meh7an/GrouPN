@@ -3,19 +3,19 @@
 use std::{fmt::Debug, net::Ipv4Addr, num::NonZeroU16};
 
 use contract::{
-    AgentError, BundleSummary, Error, MappingError, RuleImport, SkipReason, SkippedLine,
-    admin_outcome_to_proto, v1,
+    AgentError, BundleSummary, Error, MappingError, RuleImport, ServiceLevelChange, ServiceView,
+    SkipReason, SkippedLine, admin_outcome_to_proto, v1,
 };
 use prost::Message;
 use shared::{
-    AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AgentStatus,
-    AuditEntry, AuditOutcome, CdnPort, CdnSettings, ClientProfile, ConnectionState, DeviceKind,
-    DomainMatch, DomainProblem, EncodedKind, Exit, ExitFailure, ExitHealth, HealthCheck,
-    HostNumber, LabelProblem, LocalService, Peer, PeerName, PeerStatus, PortHealth, Presence,
-    ProcessEntry, ProcessHealth, Profile, Protocol, Reachability, RealityPublicKey, RouteState,
-    Routes, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint,
-    ServiceEntry, ServiceSpec, ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth,
-    ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
+    AccessLevel, AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome,
+    AgentStatus, AuditEntry, AuditOutcome, CdnPort, CdnSettings, ClientProfile, ConnectionState,
+    DeviceKind, DomainMatch, DomainProblem, EncodedKind, Exit, ExitFailure, ExitHealth,
+    HealthCheck, HostNumber, LabelProblem, LocalService, Peer, PeerName, PeerStatus, PortHealth,
+    Presence, ProcessEntry, ProcessHealth, Profile, Protocol, Reachability, RealityPublicKey,
+    RouteState, Routes, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, Selection,
+    ServerEndpoint, ServiceEntry, ServiceSpec, ShortId, StreamHealth, TextProblem, Timestamp,
+    TunnelHealth, ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
     api::{
         AddressChangeRequest, AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError,
         AuditLog, CDN_ON_STEP, FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction,
@@ -67,10 +67,15 @@ fn rule(text: &str) -> RoutingRule {
 }
 
 fn spec(service: &str, protocol: Protocol, port: u16) -> ServiceSpec {
+    leveled_spec(service, protocol, port, AccessLevel::Lan)
+}
+
+fn leveled_spec(service: &str, protocol: Protocol, port: u16, level: AccessLevel) -> ServiceSpec {
     ServiceSpec {
         name: service.parse().unwrap(),
         protocol,
         port: NonZeroU16::new(port).unwrap(),
+        level,
     }
 }
 
@@ -155,6 +160,7 @@ fn test_agent_status_round_trips_in_every_connection_state() {
                 always: 3,
                 never: 2,
             },
+            services_kept: 4,
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(healthy_check(StreamHealth::Flowing, PortHealth::Listening)),
         });
@@ -174,6 +180,7 @@ fn test_agent_status_without_a_profile_round_trips() {
             never: None,
         },
         rules: RuleCounts::default(),
+        services_kept: 0,
         address: None,
         health: None,
     });
@@ -327,7 +334,7 @@ fn test_services_round_trip_in_every_reachability() {
     });
     round_trip::<_, v1::LocalServiceList>(vec![
         LocalService {
-            service: spec("Game server", Protocol::Udp, 27015),
+            service: leveled_spec("Game server", Protocol::Udp, 27015, AccessLevel::Full),
             announced: true,
         },
         LocalService {
@@ -335,6 +342,84 @@ fn test_services_round_trip_in_every_reachability() {
             announced: false,
         },
     ]);
+}
+
+#[test]
+fn test_every_access_level_round_trips_in_a_spec() {
+    for level in [AccessLevel::Lan, AccessLevel::Internet, AccessLevel::Full] {
+        round_trip::<_, v1::ServiceSpec>(leveled_spec("SSH", Protocol::Tcp, 22, level));
+    }
+}
+
+fn view(announced: AccessLevel, local_level: Option<AccessLevel>) -> ServiceView {
+    ServiceView {
+        entry: ServiceEntry {
+            peer: name("nas-04"),
+            service: leveled_spec("Photos web app", Protocol::Tcp, 8080, announced),
+            reachability: Reachability::NotChecked,
+        },
+        local_level,
+    }
+}
+
+#[test]
+fn test_service_views_round_trip_with_and_without_an_override() {
+    let views = vec![
+        view(AccessLevel::Lan, None),
+        view(AccessLevel::Internet, Some(AccessLevel::Full)),
+        view(AccessLevel::Full, Some(AccessLevel::Lan)),
+    ];
+    let list = v1::ServiceList::from(views.clone());
+    let decoded = v1::ServiceList::decode(list.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(Vec::<ServiceView>::try_from(decoded).unwrap(), views);
+}
+
+#[test]
+fn test_service_entry_message_carries_announced_local_and_effective_levels() {
+    let message = v1::ServiceEntry::from(view(AccessLevel::Internet, Some(AccessLevel::Full)));
+    assert_eq!(
+        message.announced_level,
+        i32::from(v1::AccessLevel::Internet)
+    );
+    assert_eq!(message.local_level, Some(i32::from(v1::AccessLevel::Full)));
+    assert_eq!(message.effective_level, i32::from(v1::AccessLevel::Full));
+    assert_eq!(
+        message.service.map(|service| service.level),
+        Some(i32::from(v1::AccessLevel::Internet))
+    );
+
+    let plain = v1::ServiceEntry::from(view(AccessLevel::Internet, None).entry);
+    assert_eq!(plain.local_level, None);
+    assert_eq!(plain.effective_level, i32::from(v1::AccessLevel::Internet));
+}
+
+#[test]
+fn test_service_level_change_round_trips_to_set_and_to_clear() {
+    for level in [None, Some(AccessLevel::Internet)] {
+        let change = ServiceLevelChange {
+            peer: name("nas-04"),
+            protocol: Protocol::Tcp,
+            port: NonZeroU16::new(8080).unwrap(),
+            level,
+            profile: None,
+        };
+        let message = v1::SetServiceLevelRequest::from(change.clone());
+        assert_eq!(message.level.is_some(), level.is_some());
+        let decoded = v1::SetServiceLevelRequest::decode(message.encode_to_vec().as_slice());
+        assert_eq!(
+            ServiceLevelChange::try_from(decoded.unwrap()).unwrap(),
+            change
+        );
+    }
+    let with_profile = ServiceLevelChange {
+        peer: name("nas-04"),
+        protocol: Protocol::Udp,
+        port: NonZeroU16::new(53).unwrap(),
+        level: Some(AccessLevel::Full),
+        profile: Some("work".to_owned()),
+    };
+    let message = v1::SetServiceLevelRequest::from(with_profile.clone());
+    assert_eq!(ServiceLevelChange::try_from(message).unwrap(), with_profile);
 }
 
 #[test]
@@ -424,7 +509,10 @@ fn test_every_admin_action_round_trips() {
         },
         AdminAction::SetPeerServices {
             name: name("desk-01"),
-            services: vec![spec("SSH", Protocol::Tcp, 22)],
+            services: vec![
+                spec("SSH", Protocol::Tcp, 22),
+                leveled_spec("Web", Protocol::Tcp, 443, AccessLevel::Full),
+            ],
         },
         AdminAction::SetRealitySni {
             sni: "www.example.com".parse().unwrap(),
@@ -610,6 +698,9 @@ fn every_validation_error() -> Vec<ValidationError> {
         ValidationError::DuplicateSubnet("192.168.50.0/24".parse().unwrap()),
         ValidationError::SubnetsOnApp,
         ValidationError::CdnPort(443),
+        ValidationError::AccessLevel {
+            input: "wan".to_owned(),
+        },
     ]);
     errors
 }
@@ -647,6 +738,11 @@ fn test_every_error_round_trips() {
             AgentError::PortInUse {
                 port: 51821,
                 by: None,
+            },
+            AgentError::ServiceNotFound {
+                peer: name("nas-04"),
+                protocol: Protocol::Udp,
+                port: NonZeroU16::new(53).unwrap(),
             },
         ]
         .into_iter()

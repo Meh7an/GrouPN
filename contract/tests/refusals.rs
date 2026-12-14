@@ -1,10 +1,10 @@
 //! Messages the mapping refuses, and the ones it reads leniently on purpose.
 
-use contract::{MappingError, v1};
+use contract::{MappingError, ServiceLevelChange, ServiceView, v1};
 use prost::Message;
 use shared::{
-    AgentStatus, ConnectionState, HostNumber, LabelProblem, Peer, Profile, RoutingRule, RuleLists,
-    Selection, ServiceSpec, ValidationError, api::AdminChallenge,
+    AccessLevel, AgentStatus, ConnectionState, HostNumber, LabelProblem, Peer, Profile,
+    RoutingRule, RuleLists, Selection, ServiceSpec, ValidationError, api::AdminChallenge,
 };
 
 fn reality_full() -> v1::Selection {
@@ -99,6 +99,7 @@ fn test_port_outside_its_range_is_refused() {
         name: "SSH".to_owned(),
         transport: v1::Transport::Tcp.into(),
         port,
+        level: v1::AccessLevel::Lan.into(),
     };
     for port in [0, 70_000] {
         assert!(matches!(
@@ -110,6 +111,119 @@ fn test_port_outside_its_range_is_refused() {
         ));
     }
     assert_eq!(ServiceSpec::try_from(spec(22)).unwrap().port.get(), 22);
+}
+
+#[test]
+fn test_service_level_request_with_a_bad_port_or_peer_is_refused() {
+    let request = |peer: &str, port| v1::SetServiceLevelRequest {
+        peer: peer.to_owned(),
+        transport: v1::Transport::Tcp.into(),
+        port,
+        level: Some(v1::AccessLevel::Internet.into()),
+        profile: None,
+    };
+    for port in [0, 70_000] {
+        assert!(matches!(
+            ServiceLevelChange::try_from(request("nas-04", port)),
+            Err(MappingError::OutOfRange {
+                field: "SetServiceLevelRequest.port",
+                ..
+            })
+        ));
+    }
+    let error = ServiceLevelChange::try_from(request("NAS", 22)).unwrap_err();
+    assert!(error.validation().is_some());
+
+    let unspecified_transport = v1::SetServiceLevelRequest {
+        transport: v1::Transport::Unspecified.into(),
+        ..request("nas-04", 22)
+    };
+    assert_eq!(
+        ServiceLevelChange::try_from(unspecified_transport),
+        Err(MappingError::Unspecified {
+            field: "SetServiceLevelRequest.transport"
+        })
+    );
+    let unknown_level = v1::SetServiceLevelRequest {
+        level: Some(99),
+        ..request("nas-04", 22)
+    };
+    assert_eq!(
+        ServiceLevelChange::try_from(unknown_level),
+        Err(MappingError::UnknownValue {
+            field: "SetServiceLevelRequest.level",
+            value: 99
+        })
+    );
+}
+
+#[test]
+fn test_messages_without_the_level_fields_read_as_lan_and_no_override() {
+    let old_spec = v1::ServiceSpec {
+        name: "SSH".to_owned(),
+        transport: v1::Transport::Tcp.into(),
+        port: 22,
+        ..Default::default()
+    };
+    assert_eq!(
+        ServiceSpec::try_from(old_spec.clone()).unwrap().level,
+        AccessLevel::Lan
+    );
+
+    let old_entry = v1::ServiceEntry {
+        peer: "nas-04".to_owned(),
+        service: Some(old_spec),
+        reachability: Some(v1::Reachability {
+            state: Some(v1::reachability::State::NotChecked(
+                v1::reachability::NotChecked {},
+            )),
+        }),
+        ..Default::default()
+    };
+    let view = ServiceView::try_from(old_entry).unwrap();
+    assert_eq!(view.local_level, None);
+    assert_eq!(view.announced_level(), AccessLevel::Lan);
+    assert_eq!(view.effective_level(), AccessLevel::Lan);
+
+    let old_request = v1::SetServiceLevelRequest {
+        peer: "nas-04".to_owned(),
+        transport: v1::Transport::Tcp.into(),
+        port: 22,
+        ..Default::default()
+    };
+    let change = ServiceLevelChange::try_from(old_request).unwrap();
+    assert_eq!((change.level, change.profile), (None, None));
+}
+
+#[test]
+fn test_service_level_request_reads_an_empty_profile_as_unset() {
+    let request = v1::SetServiceLevelRequest {
+        peer: "nas-04".to_owned(),
+        transport: v1::Transport::Udp.into(),
+        port: 53,
+        level: Some(v1::AccessLevel::Unspecified.into()),
+        profile: Some(String::new()),
+    };
+    let change = ServiceLevelChange::try_from(request).unwrap();
+    assert_eq!(change.profile, None);
+    assert_eq!(change.level, Some(AccessLevel::Lan));
+}
+
+#[test]
+fn test_an_unknown_access_level_in_a_service_is_refused() {
+    let spec = v1::ServiceSpec {
+        name: "SSH".to_owned(),
+        transport: v1::Transport::Tcp.into(),
+        port: 22,
+        level: 42,
+    };
+    assert_eq!(
+        ServiceSpec::try_from(spec),
+        Err(MappingError::UnknownValue {
+            field: "ServiceSpec.level",
+            value: 42
+        })
+    );
 }
 
 #[test]

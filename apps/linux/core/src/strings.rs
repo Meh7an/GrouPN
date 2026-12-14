@@ -663,6 +663,7 @@ pub const RULES_HINT: &str = "IPs and ranges: 203.0.113.7 or 203.0.113.0/24. Dom
 pub const RULE_VALUE_EMPTY: &str = "Enter a domain, an address or a range.";
 pub const RULE_ZERO_PREFIX: &str = "A range of every address (/0) can't be a rule.";
 pub const ERROR_RULE_NOT_FOUND: &str = "That rule is no longer in either list.";
+pub const ERROR_SERVICE_NOT_FOUND: &str = "That service is no longer announced.";
 pub const IMPORT_NOTHING_NEW: &str = "There are no new rules in this file.";
 pub const IMPORT_NEW_ONE: &str = "1 new rule";
 pub const IMPORT_SKIPPED_ONE: &str = "1 line is skipped.";

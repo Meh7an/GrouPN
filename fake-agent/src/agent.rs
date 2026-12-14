@@ -13,14 +13,15 @@ use std::{
     time::Duration,
 };
 
-use contract::{AgentError, BundleSummary, CONTRACT_REVISION, v1};
+use contract::{AgentError, BundleSummary, CONTRACT_REVISION, ServiceLevelChange, ServiceView, v1};
 use shared::{
-    AddressLease, AdminAction, AgentStatus, ConnectionState, DomainMatch, Exit, HostNumber,
-    LocalService, Peer, PeerName, Profile, RULES_FILE_NAME, RouteState, Routes, RoutingRule,
-    RuleCounts, RuleListKind, RuleLists, Selection, ServiceSpec, Timestamp,
+    AccessLevel, AddressLease, AdminAction, AgentStatus, ConnectionState, DomainMatch, Exit,
+    HostNumber, LocalService, Peer, PeerName, Profile, RULES_FILE_NAME, RouteState, Routes,
+    RoutingRule, RuleCounts, RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec,
+    Timestamp,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
-        ServiceList, SignedAdminAction, check_services,
+        SignedAdminAction, check_services,
     },
 };
 use tokio::{
@@ -136,6 +137,10 @@ struct World {
     script: Option<JoinHandle<()>>,
     lan: Lan,
     local: Vec<LocalService>,
+    /// This device's own levels for services other peers announce.
+    level_overrides: Vec<ServiceLevelOverride>,
+    /// Whether the status counts the services kept by pin.
+    counts_services_kept: bool,
     health: HealthMode,
     /// Automatic updates: on or off, and when the last check ran.
     auto_update: bool,
@@ -198,9 +203,39 @@ impl World {
                 .unwrap_or_default(),
             routes: routes(self.connection, self.selection, self.rules.counts()),
             rules: self.rules.counts(),
+            services_kept: self.services_kept(),
             address: self.device.as_ref().map(|device| device.peer.address()),
             health: health::check(self.health, self.connection, Timestamp::now()),
         }
+    }
+
+    /// How many services the tunnel keeps by pin, as the real agent counts them: the ones whose
+    /// level is full while off, or internet or higher while connected in the internet profile.
+    /// This device's own services are never kept.
+    fn services_kept(&self) -> u32 {
+        let Some(device) = self.device.as_ref().filter(|_| self.counts_services_kept) else {
+            return 0;
+        };
+        let wanted = match self.connection.selection() {
+            None => AccessLevel::Full,
+            Some(selection) if selection.profile == Profile::Internet => AccessLevel::Internet,
+            Some(_) => return 0,
+        };
+        let kept = self
+            .lan
+            .services()
+            .services
+            .into_iter()
+            .filter(|entry| entry.peer != *device.peer.name())
+            .filter(|entry| {
+                let own = self
+                    .level_overrides
+                    .iter()
+                    .find(|set| set.peer == entry.peer && same_service(set, &entry.service));
+                own.map_or(entry.service.level, |set| set.level) >= wanted
+            })
+            .count();
+        u32::try_from(kept).unwrap_or(u32::MAX)
     }
 
     fn is_changing(&self) -> bool {
@@ -270,6 +305,8 @@ impl FakeAgent {
             script: None,
             lan: Lan::sample(Timestamp::now()),
             local,
+            level_overrides: Vec::new(),
+            counts_services_kept: scenario.counts_services_kept(),
             health,
             auto_update: true,
             last_check: None,
@@ -623,10 +660,55 @@ impl FakeAgent {
         Ok(world.lan.peers(Timestamp::now()))
     }
 
-    fn services(&self) -> Result<ServiceList, AgentError> {
+    fn services(&self) -> Result<Vec<ServiceView>, AgentError> {
         let world = self.begin()?;
         world.check_lan()?;
-        Ok(world.lan.services())
+        Ok(world
+            .lan
+            .services()
+            .services
+            .into_iter()
+            .map(|entry| {
+                let local_level = world
+                    .level_overrides
+                    .iter()
+                    .find(|set| set.peer == entry.peer && same_service(set, &entry.service))
+                    .map(|set| set.level);
+                ServiceView { entry, local_level }
+            })
+            .collect())
+    }
+
+    /// Sets or clears this device's level for a service on the fake LAN, as the real agent
+    /// does for a service the hub lists.
+    fn override_level(&self, change: ServiceLevelChange) -> Result<(), AgentError> {
+        let mut world = self.begin()?;
+        let announced = world.lan.services().services.iter().any(|entry| {
+            entry.peer == change.peer
+                && entry.service.protocol == change.protocol
+                && entry.service.port == change.port
+        });
+        if !announced {
+            return Err(AgentError::ServiceNotFound {
+                peer: change.peer,
+                protocol: change.protocol,
+                port: change.port,
+            });
+        }
+        world.level_overrides.retain(|set| {
+            set.peer != change.peer || set.protocol != change.protocol || set.port != change.port
+        });
+        if let Some(level) = change.level {
+            world.level_overrides.push(ServiceLevelOverride {
+                peer: change.peer,
+                protocol: change.protocol,
+                port: change.port,
+                level,
+                profile: change.profile,
+            });
+        }
+        self.publish(&world);
+        Ok(())
     }
 
     fn free_addresses(&self) -> Result<FreeAddresses, AgentError> {
@@ -1270,6 +1352,30 @@ impl v1::agent_server::Agent for FakeAgent {
             result
         )))
     }
+
+    async fn set_service_level(
+        &self,
+        request: Request<v1::SetServiceLevelRequest>,
+    ) -> Result<Response<v1::SetServiceLevelResponse>, Status> {
+        let change = ServiceLevelChange::try_from(request.into_inner())?;
+        if change.profile.is_some() {
+            return Err(Status::invalid_argument(
+                "service levels are for the current profile in this version: leave profile unset",
+            ));
+        }
+        let result = self.override_level(change).map(|()| v1::Done {});
+        self.log("SetServiceLevel", &result);
+        Ok(Response::new(reply!(
+            SetServiceLevelResponse,
+            set_service_level_response,
+            Done,
+            result
+        )))
+    }
+}
+
+fn same_service(set: &ServiceLevelOverride, service: &ServiceSpec) -> bool {
+    set.protocol == service.protocol && set.port == service.port
 }
 
 #[cfg(test)]
@@ -1593,6 +1699,109 @@ mod tests {
         assert!(list.services.iter().all(|entry| entry.peer == "laptop-07"));
     }
 
+    async fn set_level(
+        agent: &FakeAgent,
+        peer: &str,
+        port: u32,
+        level: Option<v1::AccessLevel>,
+    ) -> Result<(), contract::Error> {
+        let request = Request::new(v1::SetServiceLevelRequest {
+            peer: peer.to_owned(),
+            transport: v1::Transport::Tcp.into(),
+            port,
+            level: level.map(i32::from),
+            profile: None,
+        });
+        let response = agent.set_service_level(request).await.unwrap();
+        match response.into_inner().result.unwrap() {
+            v1::set_service_level_response::Result::Done(_) => Ok(()),
+            v1::set_service_level_response::Result::Error(error) => Err(error.try_into().unwrap()),
+        }
+    }
+
+    async fn photos_levels(agent: &FakeAgent) -> (i32, Option<i32>, i32) {
+        let request = Request::new(v1::ListServicesRequest {});
+        let response = agent.list_services(request).await.unwrap().into_inner();
+        let Some(v1::list_services_response::Result::Services(list)) = response.result else {
+            panic!("expected the services");
+        };
+        let photos = list
+            .services
+            .into_iter()
+            .find(|entry| entry.service.as_ref().unwrap().port == 8080)
+            .unwrap();
+        (
+            photos.announced_level,
+            photos.local_level,
+            photos.effective_level,
+        )
+    }
+
+    #[tokio::test]
+    async fn test_set_service_level_overrides_and_clears_the_announced_level() {
+        let agent = agent(Scenario::Connected, false);
+        let lan = i32::from(v1::AccessLevel::Lan);
+        let full = i32::from(v1::AccessLevel::Full);
+        assert_eq!(photos_levels(&agent).await, (lan, None, lan));
+
+        set_level(&agent, "nas-04", 8080, Some(v1::AccessLevel::Full))
+            .await
+            .unwrap();
+        assert_eq!(photos_levels(&agent).await, (lan, Some(full), full));
+
+        set_level(&agent, "nas-04", 8080, None).await.unwrap();
+        assert_eq!(photos_levels(&agent).await, (lan, None, lan));
+    }
+
+    #[tokio::test]
+    async fn test_kept_scenario_counts_the_services_kept_while_off() {
+        let agent = agent(Scenario::Kept, false);
+        let kept = |agent: &FakeAgent| agent.status().services_kept;
+        assert_eq!(agent.status().connection, ConnectionState::Off);
+        assert_eq!(kept(&agent), 1, "desk-01's SSH is announced at full");
+
+        set_level(&agent, "nas-04", 445, Some(v1::AccessLevel::Full))
+            .await
+            .unwrap();
+        assert_eq!(kept(&agent), 2);
+
+        set_level(&agent, "desk-01", 22, Some(v1::AccessLevel::Internet))
+            .await
+            .unwrap();
+        assert_eq!(kept(&agent), 1);
+
+        let ready = self::agent(Scenario::Ready, false);
+        assert_eq!(
+            ready.status().services_kept,
+            0,
+            "other scenarios do not count"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_set_service_level_refuses_a_profile() {
+        let agent = agent(Scenario::Connected, false);
+        let request = Request::new(v1::SetServiceLevelRequest {
+            peer: "nas-04".to_owned(),
+            transport: v1::Transport::Tcp.into(),
+            port: 8080,
+            level: Some(v1::AccessLevel::Full.into()),
+            profile: Some("work".to_owned()),
+        });
+        let status = agent.set_service_level(request).await.unwrap_err();
+        assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    }
+
+    #[tokio::test]
+    async fn test_set_service_level_for_an_unknown_service_is_refused() {
+        let agent = agent(Scenario::Connected, false);
+        let refused = set_level(&agent, "nas-04", 9, Some(v1::AccessLevel::Full)).await;
+        assert!(matches!(
+            refused,
+            Err(contract::Error::Agent(AgentError::ServiceNotFound { .. }))
+        ));
+    }
+
     async fn free_hosts(agent: &FakeAgent) -> Vec<u32> {
         let request = Request::new(v1::ListFreeAddressesRequest {});
         let response = agent.list_free_addresses(request).await.unwrap();
@@ -1701,6 +1910,7 @@ mod tests {
                 name: name.to_owned(),
                 transport: transport.into(),
                 port,
+                level: v1::AccessLevel::Lan.into(),
             }),
             announced,
         }

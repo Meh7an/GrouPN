@@ -4,8 +4,8 @@
 use std::{fmt, num::NonZeroU16};
 
 use shared::{
-    AdminAction, DeviceKind, HostNumber, LocalService, Peer, PeerName, PeerStatus, Presence,
-    Protocol, Reachability, ServiceEntry, ServiceSpec, Timestamp,
+    AccessLevel, AdminAction, DeviceKind, HostNumber, LocalService, Peer, PeerName, PeerStatus,
+    Presence, Protocol, Reachability, ServiceEntry, ServiceSpec, Timestamp,
     api::{ApiError, PeerList, ServiceList},
 };
 
@@ -93,7 +93,10 @@ impl Lan {
                 3389,
                 reachable(checked_at),
             ),
-            entry("desk-01", "SSH", Protocol::Tcp, 22, reachable(checked_at)),
+            at(
+                entry("desk-01", "SSH", Protocol::Tcp, 22, reachable(checked_at)),
+                AccessLevel::Full,
+            ),
             entry(
                 "laptop-02",
                 "Game server",
@@ -101,12 +104,15 @@ impl Lan {
                 27015,
                 Reachability::NotChecked,
             ),
-            entry(
-                "nas-04",
-                "File share",
-                Protocol::Tcp,
-                445,
-                reachable(checked_at),
+            at(
+                entry(
+                    "nas-04",
+                    "File share",
+                    Protocol::Tcp,
+                    445,
+                    reachable(checked_at),
+                ),
+                AccessLevel::Internet,
             ),
             entry(
                 "nas-04",
@@ -385,12 +391,19 @@ fn entry(
     }
 }
 
+/// `entry` announced at `level`.
+fn at(mut entry: ServiceEntry, level: AccessLevel) -> ServiceEntry {
+    entry.service.level = level;
+    entry
+}
+
 fn spec(name: &str, protocol: Protocol, port: u16) -> ServiceSpec {
     // As in `fake_peer`: fixed samples, checked by the tests.
     ServiceSpec {
         name: name.parse().expect("a sample service name is valid"),
         protocol,
         port: NonZeroU16::new(port).expect("a sample port is not 0"),
+        level: AccessLevel::default(),
     }
 }
 

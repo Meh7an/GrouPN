@@ -7,12 +7,13 @@ use std::{
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
 
 use overlay_core::Route;
+use shared::Protocol;
 use tokio::{
     sync::mpsc,
     time::{Instant, sleep_until, timeout},
@@ -144,6 +145,9 @@ pub struct Core<P, E: Exit> {
     pool: Mutex<FakePool>,
     sessions: Mutex<HashMap<SessionKey, Session>>,
     next_session: AtomicU64,
+    /// Whether the last pinned socket could not be bound to WireGuard, so that a run of such
+    /// failures is warned about once.
+    pin_unbound: AtomicBool,
 }
 
 impl<P, E: Exit> std::fmt::Debug for Core<P, E> {
@@ -162,14 +166,16 @@ pub struct Dispatcher<P, E: Exit> {
 }
 
 impl<P: Platform, E: Exit> Dispatcher<P, E> {
-    /// Whether port 53 at `target` is the router's to answer.
-    fn is_dns(&self, table: &Table, target: SocketAddr) -> bool {
-        target.port() == DNS_PORT && (table.captures_all() || target.ip() == self.link.resolver)
+    /// Whether port 53 at `target` is the router's to answer: not a pinned service's own.
+    fn is_dns(&self, table: &Table, protocol: Protocol, target: SocketAddr) -> bool {
+        target.port() == DNS_PORT
+            && (table.captures_all() || target.ip() == self.link.resolver)
+            && !table.is_pinned(protocol, target)
     }
 
     fn datagram(&self, table: &Table, datagram: &Datagram<'_>) {
         let (source, destination) = (datagram.source, datagram.destination);
-        if self.is_dns(table, destination) {
+        if self.is_dns(table, Protocol::Udp, destination) {
             let core = Arc::clone(&self.core);
             let link = Arc::clone(&self.link);
             let query = datagram.payload.to_vec();
@@ -202,7 +208,7 @@ impl<P: Platform, E: Exit> Dispatch for Dispatcher<P, E> {
             return ends.refuse();
         };
         let core = Arc::clone(&self.core);
-        if self.is_dns(&table, target) {
+        if self.is_dns(&table, Protocol::Tcp, target) {
             self.runtime
                 .spawn(async move { core.serve_dns(ends).await });
             return;
@@ -236,7 +242,7 @@ impl<P: Platform, E: Exit> Dispatch for Dispatcher<P, E> {
                     return false;
                 }
                 match packet::parse(packet) {
-                    Some(datagram) if self.is_dns(&table, datagram.destination) => {
+                    Some(datagram) if self.is_dns(&table, Protocol::Udp, datagram.destination) => {
                         self.datagram(&table, &datagram);
                     }
                     _ => self.link.write(packet::reject_v6(packet)),
@@ -270,6 +276,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
             pool: Mutex::new(pool),
             sessions: Mutex::default(),
             next_session: AtomicU64::new(0),
+            pin_unbound: AtomicBool::new(false),
         }
     }
 
@@ -280,7 +287,12 @@ impl<P: Platform, E: Exit> Core<P, E> {
     }
 
     /// The flow as rules see it; `None` for a FakeIP that stands for no name any more.
-    fn subject(&self, destination: SocketAddrV4, sniffed: Option<String>) -> Option<Subject> {
+    fn subject(
+        &self,
+        protocol: Protocol,
+        destination: SocketAddrV4,
+        sniffed: Option<String>,
+    ) -> Option<Subject> {
         let pool = lock(&self.pool);
         let fake = pool.contains(*destination.ip());
         let domain = if fake {
@@ -289,6 +301,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
             sniffed
         };
         Some(Subject {
+            protocol,
             destination,
             domain,
             fake,
@@ -297,13 +310,18 @@ impl<P: Platform, E: Exit> Core<P, E> {
 
     async fn tcp(&self, destination: SocketAddrV4, mut ends: Ends) {
         let fake = lock(&self.pool).contains(*destination.ip());
-        let (first, sniffed) = if fake {
+        // A pinned address is decided by the address alone, so its first bytes are not waited for.
+        let pinned = self
+            .flows
+            .table()
+            .is_some_and(|table| table.is_pinned_address(*destination.ip()));
+        let (first, sniffed) = if fake || pinned {
             (Vec::new(), None)
         } else {
             sniff_stream(&mut ends).await
         };
         let flow = self
-            .subject(destination, sniffed)
+            .subject(Protocol::Tcp, destination, sniffed)
             .and_then(|subject| self.flows.start(subject));
         let Some((mut flow, ended)) = flow else {
             return ends.refuse();
@@ -338,12 +356,13 @@ impl<P: Platform, E: Exit> Core<P, E> {
             }
         }
         debug!(flow = %describe(flow), "tcp");
-        if flow.route != Route::Direct {
-            return ends.refuse();
-        }
-        let dialed = match self.direct_address(&flow.subject).await {
-            Ok(address) => direct::tcp(&self.platform, address.into()).await,
-            Err(error) => Err(error),
+        let dialed = match flow.route {
+            Route::Direct => match self.direct_address(&flow.subject).await {
+                Ok(address) => direct::tcp(&self.platform, address.into()).await,
+                Err(error) => Err(error),
+            },
+            Route::Pinned => self.pinned_tcp(flow.subject.destination).await,
+            Route::Vpn | Route::Refuse => return ends.refuse(),
         };
         match dialed {
             Ok(stream) => {
@@ -356,6 +375,31 @@ impl<P: Platform, E: Exit> Core<P, E> {
                 ends.refuse();
             }
         }
+    }
+
+    /// Dials a pinned service on a socket kept on the WireGuard interface.
+    async fn pinned_tcp(&self, destination: SocketAddrV4) -> io::Result<tokio::net::TcpStream> {
+        let bound = direct::overlay_tcp(&self.platform, destination);
+        let socket = self.bound(bound, destination)?;
+        direct::connect_tcp(socket, destination.into()).await
+    }
+
+    /// Passes a pinned socket on, and reports the first of a run of failures to bind it.
+    fn bound(
+        &self,
+        socket: io::Result<socket2::Socket>,
+        destination: SocketAddrV4,
+    ) -> io::Result<socket2::Socket> {
+        match &socket {
+            Ok(_) => self.pin_unbound.store(false, Ordering::Relaxed),
+            Err(error) if self.pin_unbound.swap(true, Ordering::Relaxed) => {
+                debug!(%error, %destination, "a pinned flow could not be bound to WireGuard");
+            }
+            Err(error) => {
+                warn!(%error, %destination, "a pinned flow could not be bound to WireGuard");
+            }
+        }
+        socket
     }
 
     /// The real address of a flow sent direct; a FakeIP flow's name is resolved here.
@@ -490,7 +534,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
             ));
         };
         let flow = self
-            .subject(destination, sniffed)
+            .subject(Protocol::Udp, destination, sniffed)
             .and_then(|subject| self.flows.start(subject));
         let Some((mut flow, ended)) = flow else {
             return refuse();
@@ -542,12 +586,21 @@ impl<P: Platform, E: Exit> Core<P, E> {
                 }
             }
         }
-        if flow.route != Route::Direct {
-            return Ok(None);
+        match flow.route {
+            Route::Direct => {
+                let address = self.direct_address(&flow.subject).await?;
+                let socket = direct::udp(&self.platform, address.into()).await?;
+                Ok(Some(Way::Direct(socket)))
+            }
+            Route::Pinned => {
+                let destination = flow.subject.destination;
+                let bound = direct::overlay_udp(&self.platform, destination);
+                let socket = self.bound(bound, destination)?;
+                let socket = direct::connect_udp(socket, destination.into()).await?;
+                Ok(Some(Way::Direct(socket)))
+            }
+            Route::Vpn | Route::Refuse => Ok(None),
         }
-        let address = self.direct_address(&flow.subject).await?;
-        let socket = direct::udp(&self.platform, address.into()).await?;
-        Ok(Some(Way::Direct(socket)))
     }
 
     async fn relay_vpn(

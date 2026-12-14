@@ -1,23 +1,50 @@
 //! What the agent remembers across restarts and reboots (M3.1): the imported profile, the
-//! selection, the rules, whether the user left it connected, and the device's own services
-//! (M3.4). One JSON file, readable by
-//! root or SYSTEM only (the folder is locked down at start), replaced whole on every change.
+//! selection, the rules, whether the user left it connected, the device's own services (M3.4),
+//! this device's levels for other peers' services, and the peers and services last read from the
+//! server, so that services kept while off are kept again after a restart. One JSON file,
+//! readable by root or SYSTEM only (the folder is locked down at start), replaced whole on every
+//! change.
 
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
+    num::NonZeroU16,
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
-use shared::{ClientProfile, LocalService, RuleLists, Selection};
+use shared::{
+    ClientProfile, LocalService, Peer, PeerName, Protocol, RuleLists, Selection, ServiceEntry,
+    ServiceLevelOverride,
+};
 use tracing::error;
 
-/// The `format` of the file this build writes; a file of another format is set aside.
-pub const STATE_FORMAT: &str = "groupn-agent-state/1";
+/// The `format` of the file this build writes; a file of another format, but the one before, is
+/// set aside.
+pub const STATE_FORMAT: &str = "groupn-agent-state/2";
+
+/// The format before service levels: it has neither list that format 2 added, which read as
+/// empty.
+const STATE_FORMAT_PREVIOUS: &str = "groupn-agent-state/1";
 
 /// The state file's name inside the agent's state folder.
 pub const STATE_FILE: &str = "agent.json";
+
+/// The peers and services as the server last listed them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Directory {
+    pub peers: Vec<Peer>,
+    pub services: Vec<ServiceEntry>,
+}
+
+impl Directory {
+    /// Whether `peer` announces a service on `protocol` and `port`.
+    pub fn announces(&self, peer: &PeerName, protocol: Protocol, port: NonZeroU16) -> bool {
+        self.services.iter().any(|entry| {
+            &entry.peer == peer && entry.service.protocol == protocol && entry.service.port == port
+        })
+    }
+}
 
 /// The agent's saved state. The profile holds the WireGuard private key and the VLESS UUID,
 /// which `Debug` redacts.
@@ -33,6 +60,14 @@ pub struct Saved {
     /// This device's services, announced or hidden; absent in files written before M3.4.
     #[serde(default)]
     pub services: Vec<LocalService>,
+    /// This device's levels for other peers' services, kept for a peer that is away too; absent
+    /// in files written before service levels.
+    #[serde(default)]
+    pub service_levels: Vec<ServiceLevelOverride>,
+    /// The peers and services last read from the server; absent in files written before service
+    /// levels.
+    #[serde(default)]
+    pub directory: Directory,
 }
 
 impl Default for Saved {
@@ -44,6 +79,8 @@ impl Default for Saved {
             rules: RuleLists::new(),
             connected: false,
             services: Vec::new(),
+            service_levels: Vec::new(),
+            directory: Directory::default(),
         }
     }
 }
@@ -67,9 +104,10 @@ impl Store {
         &self.path
     }
 
-    /// Reads the saved state; a missing file is a first run. A file that cannot be read as
-    /// this format is moved to `agent.json.bad` and the agent starts empty, so a damaged file
-    /// never keeps the service from starting.
+    /// Reads the saved state; a missing file is a first run. A file of the format before this
+    /// one is read as it is, its missing lists empty, and written in this format at the next
+    /// save. A file that cannot be read as either is moved to `agent.json.bad` and the agent
+    /// starts empty, so a damaged file never keeps the service from starting.
     ///
     /// # Errors
     /// Returns the OS error when the file exists but cannot be read or set aside.
@@ -81,6 +119,10 @@ impl Store {
         };
         match serde_json::from_slice::<Saved>(&bytes) {
             Ok(saved) if saved.format == STATE_FORMAT => Ok(saved),
+            Ok(saved) if saved.format == STATE_FORMAT_PREVIOUS => Ok(Saved {
+                format: STATE_FORMAT.to_owned(),
+                ..saved
+            }),
             outcome => {
                 let reason = outcome.map_or_else(
                     |error| error.to_string(),
@@ -215,5 +257,93 @@ mod tests {
         };
         fs::write(store.path(), serde_json::to_vec(&foreign).unwrap()).unwrap();
         assert_eq!(store.load().unwrap(), Saved::default());
+    }
+
+    #[test]
+    fn test_load_reads_the_previous_format_with_empty_service_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        let mut old = serde_json::to_value(saved()).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        fields.insert("format".to_owned(), STATE_FORMAT_PREVIOUS.into());
+        fields.remove("service_levels");
+        fields.remove("directory");
+        fs::write(store.path(), serde_json::to_vec(&old).unwrap()).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded, saved());
+        assert_eq!(loaded.format, STATE_FORMAT);
+        assert!(loaded.service_levels.is_empty());
+        assert_eq!(loaded.directory, Directory::default());
+        assert!(!dir.path().join("agent.json.bad").exists());
+    }
+
+    #[test]
+    fn test_local_services_saved_without_levels_load_as_lan() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        let mut old = serde_json::to_value(saved()).unwrap();
+        old["format"] = STATE_FORMAT_PREVIOUS.into();
+        old["services"] = serde_json::json!([
+            { "service": { "name": "SSH", "protocol": "tcp", "port": 22 }, "announced": true }
+        ]);
+        fs::write(store.path(), serde_json::to_vec(&old).unwrap()).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.services.len(), 1);
+        assert_eq!(loaded.services[0].service.level, shared::AccessLevel::Lan);
+    }
+
+    #[test]
+    fn test_service_levels_and_directory_survive_a_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        let mut state = saved();
+        state.service_levels.push(ServiceLevelOverride {
+            peer: "nas-04".parse().unwrap(),
+            protocol: Protocol::Tcp,
+            port: NonZeroU16::new(22).unwrap(),
+            level: shared::AccessLevel::Full,
+            profile: None,
+        });
+        state.directory.peers.push(
+            Peer::new(
+                "nas-04".parse().unwrap(),
+                shared::DeviceKind::Node,
+                21.try_into().unwrap(),
+                Vec::new(),
+            )
+            .unwrap(),
+        );
+        store.save(&state).unwrap();
+        assert_eq!(store.load().unwrap(), state);
+    }
+
+    #[test]
+    fn test_directory_announces_matches_peer_protocol_and_port() {
+        let service = |protocol, port| ServiceEntry {
+            peer: "nas-04".parse().unwrap(),
+            service: shared::ServiceSpec {
+                name: "SSH".parse().unwrap(),
+                protocol,
+                port: NonZeroU16::new(port).unwrap(),
+                level: shared::AccessLevel::Lan,
+            },
+            reachability: shared::Reachability::NotChecked,
+        };
+        let directory = Directory {
+            peers: Vec::new(),
+            services: vec![service(Protocol::Tcp, 22)],
+        };
+        let peer: PeerName = "nas-04".parse().unwrap();
+        let other: PeerName = "nas-05".parse().unwrap();
+        let port = |port| NonZeroU16::new(port).unwrap();
+
+        assert!(directory.announces(&peer, Protocol::Tcp, port(22)));
+        assert!(!directory.announces(&peer, Protocol::Udp, port(22)));
+        assert!(!directory.announces(&peer, Protocol::Tcp, port(23)));
+        assert!(!directory.announces(&other, Protocol::Tcp, port(22)));
     }
 }

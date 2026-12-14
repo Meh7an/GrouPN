@@ -54,7 +54,7 @@ enum Command {
         profile: Option<ProfileArg>,
         exit: Option<ExitArg>,
     },
-    /// Disconnects; always rules keep working.
+    /// Disconnects; always rules and services at the full level keep working.
     Disconnect,
     /// Changes the profile; while connected the tunnel follows at once.
     Profile { profile: ProfileArg },
@@ -81,7 +81,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// The services the peers announce, or this device's own (`services local`).
+    /// The services the peers announce with their levels, this device's own (`services local`),
+    /// or how far a peer's service reaches here (`services level`).
     Services(overlay::ServicesArgs),
     /// This device's overlay address: the free ones, or a move to one.
     #[command(subcommand)]

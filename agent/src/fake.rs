@@ -21,7 +21,10 @@ use tokio::{
 };
 
 use crate::{
-    parts::{BackendError, Clock, Router, SystemProbe, Transport, TunnelBackend, WireGuardStats},
+    parts::{
+        BackendError, Clock, OverlayInterface, RoutePolicy, Router, SystemProbe, Transport,
+        TunnelBackend, WireGuardStats,
+    },
     process::{ChildExit, ChildSpec, ProcessRunner, RunningChild},
 };
 
@@ -148,6 +151,15 @@ pub struct FakeRouter {
     lookups: AtomicU32,
     path: Mutex<PhysicalPath>,
     hand_overs: AtomicU32,
+    interfaces: Mutex<Vec<Option<OverlayInterface>>>,
+}
+
+/// The interface [`FakeTunnel`] names while it is up.
+pub fn fake_interface() -> OverlayInterface {
+    OverlayInterface {
+        index: 7,
+        name: "fakewg".to_owned(),
+    }
 }
 
 /// A physical path over `link` through gateway `gateway`.
@@ -181,6 +193,11 @@ impl FakeRouter {
 
     pub fn plans(&self) -> Vec<RouterPlan> {
         lock(&self.plans).clone()
+    }
+
+    /// Each interface the agent named, in order; `None` where it said WireGuard is down.
+    pub fn interfaces(&self) -> Vec<Option<OverlayInterface>> {
+        lock(&self.interfaces).clone()
     }
 
     pub fn last_plan(&self) -> RouterPlan {
@@ -217,6 +234,10 @@ impl Router for Arc<FakeRouter> {
     fn physical(&self) -> PhysicalPath {
         lock(&self.path).clone()
     }
+
+    async fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
+        lock(&self.interfaces).push(interface);
+    }
 }
 
 /// WireGuard that counts ups and downs and reports the stats the test sets.
@@ -228,11 +249,26 @@ pub struct FakeTunnel {
     hand_overs: AtomicU32,
     /// Whether an earlier run left a wg0 that `adopt` keeps.
     pub left_up: AtomicBool,
+    /// What the wg0 an earlier run left was set up to route.
+    pub left_routes: Mutex<RoutePolicy>,
     stats: Mutex<WireGuardStats>,
     profile: Mutex<Option<ClientProfile>>,
+    /// What the WireGuard that is up routes; `None` while it is down.
+    routes: Mutex<Option<RoutePolicy>>,
+    up_routes: Mutex<Vec<RoutePolicy>>,
 }
 
 impl FakeTunnel {
+    /// What the WireGuard that is up routes; `None` while it is down.
+    pub fn routes(&self) -> Option<RoutePolicy> {
+        *lock(&self.routes)
+    }
+
+    /// The policy of each `up`, in order.
+    pub fn up_routes(&self) -> Vec<RoutePolicy> {
+        lock(&self.up_routes).clone()
+    }
+
     pub fn adopts(&self) -> u32 {
         self.adopts.load(Ordering::Relaxed)
     }
@@ -260,10 +296,12 @@ impl FakeTunnel {
 }
 
 impl TunnelBackend for Arc<FakeTunnel> {
-    async fn up(&self, profile: &ClientProfile) -> Result<(), BackendError> {
+    async fn up(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), BackendError> {
         self.ups.fetch_add(1, Ordering::Relaxed);
         lock(&self.stats).up = true;
         *lock(&self.profile) = Some(profile.clone());
+        *lock(&self.routes) = Some(routes);
+        lock(&self.up_routes).push(routes);
         Ok(())
     }
 
@@ -271,16 +309,25 @@ impl TunnelBackend for Arc<FakeTunnel> {
         self.downs.fetch_add(1, Ordering::Relaxed);
         lock(&self.stats).up = false;
         *lock(&self.profile) = None;
+        *lock(&self.routes) = None;
         Ok(())
     }
 
-    async fn adopt(&self, profile: &ClientProfile) -> Result<bool, BackendError> {
+    async fn adopt(
+        &self,
+        profile: &ClientProfile,
+        routes: RoutePolicy,
+    ) -> Result<bool, BackendError> {
         self.adopts.fetch_add(1, Ordering::Relaxed);
         if !self.left_up.swap(false, Ordering::Relaxed) {
             return Ok(false);
         }
+        if *lock(&self.left_routes) != routes {
+            return Ok(false);
+        }
         lock(&self.stats).up = true;
         *lock(&self.profile) = Some(profile.clone());
+        *lock(&self.routes) = Some(routes);
         Ok(true)
     }
 
@@ -291,6 +338,10 @@ impl TunnelBackend for Arc<FakeTunnel> {
 
     async fn stats(&self) -> Result<WireGuardStats, BackendError> {
         Ok(*lock(&self.stats))
+    }
+
+    fn interface(&self, _profile: &ClientProfile) -> Option<OverlayInterface> {
+        Some(fake_interface())
     }
 }
 

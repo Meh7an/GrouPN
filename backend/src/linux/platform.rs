@@ -1,6 +1,7 @@
 //! The router's `Platform` on Linux: a TUN through tun-rs, routes over netlink in the main table,
 //! split DNS through systemd-resolved on the TUN's link, and sockets kept on the physical link by
-//! `SO_BINDTOIFINDEX` (all proven in M0.7).
+//! `SO_BINDTOIFINDEX` (all proven in M0.7). A pinned service's sockets are kept on the WireGuard
+//! link the same way (M0.4), once the agent has named it with `set_overlay_interface`.
 //!
 //! Each TUN opened goes into systemd's file descriptor store too, so it outlives a restart of the
 //! agent with its routes and DNS (M1.1); the next run takes it over instead of sweeping it. Where
@@ -36,6 +37,7 @@ use super::{
 };
 use crate::{
     kernel_routes::{self, Path, Route},
+    overlay::{OverlayInterface, OverlaySlot},
     resolved::{capture_commands, link_servers, resolv_conf_servers, usable},
 };
 
@@ -76,6 +78,8 @@ struct Shared {
     path: watch::Sender<PhysicalPath>,
     /// The TUN an earlier run handed over, until the router opens it.
     kept: Mutex<Option<TunDevice>>,
+    /// The WireGuard link pinned services are bound to.
+    overlay: OverlaySlot,
 }
 
 /// What is set in Linux now.
@@ -130,10 +134,20 @@ impl TunPlatform {
             path: watch::Sender::new(physical.path()),
             physical: Mutex::new(physical),
             kept: Mutex::default(),
+            overlay: OverlaySlot::default(),
         });
         let notices = Notices::listen()?;
         let watch = tokio::spawn(follow(Arc::downgrade(&shared), notices));
         Ok(Self { shared, watch })
+    }
+
+    /// Sets the WireGuard link that pinned services' sockets are bound to, or `None` when
+    /// WireGuard is down: pinned flows are then reset. Nothing else is needed on Linux: a socket
+    /// bound to a link reaches a destination that has no route there as an on-link one.
+    pub fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
+        if self.shared.overlay.set(interface.clone()) {
+            tracing::debug!(?interface, "the pinned services' interface changed");
+        }
     }
 }
 
@@ -600,6 +614,11 @@ impl Platform for TunPlatform {
         }
     }
 
+    fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
+        let index = self.shared.overlay.index_for(domain)?;
+        socket.bind_device_by_index_v4(Some(index))
+    }
+
     fn resolvers(&self) -> Vec<SocketAddr> {
         lock(&self.shared.physical).resolvers.clone()
     }
@@ -684,6 +703,7 @@ mod tests {
             physical: Mutex::default(),
             path: watch::Sender::default(),
             kept: Mutex::default(),
+            overlay: OverlaySlot::default(),
         }
     }
 
@@ -694,6 +714,7 @@ mod tests {
             tun_routes: vec!["198.18.0.0/16".parse().unwrap()],
             excluded_routes: Vec::new(),
             dns: DnsCapture::None,
+            overlay_routes: Vec::new(),
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -733,6 +754,7 @@ mod tests {
                 tun_routes: vec!["192.0.2.0/24".parse().unwrap()],
                 excluded_routes: Vec::new(),
                 dns: DnsCapture::All,
+                overlay_routes: Vec::new(),
             });
             drop(applied);
             shared.hand_over().await.unwrap();

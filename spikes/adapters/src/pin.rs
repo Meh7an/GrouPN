@@ -14,7 +14,9 @@ use std::{
     time::Duration,
 };
 
-use overlay_core::{Mode, PlanEntry, Route, RouterInput, RouterPlan, TunnelState, WhenDown};
+use overlay_core::{
+    Mode, PlanEntry, PlanMatch, Route, RouterInput, RouterPlan, TunnelState, WhenDown,
+};
 use router::{Device, NetworkConfig, PacketIo, PhysicalPath, Platform, TunConfig, Wake};
 use shared::{RoutingRule, RuleListKind, RuleLists};
 use socket2::{Domain, SockRef, Socket};
@@ -54,6 +56,7 @@ pub fn plan(mode: Mode, pins: &[Pin], server: Ipv4Addr, tunnel_up: bool) -> Rout
         },
         when_down: WhenDown::Wait,
         server_address: server,
+        pins: &[],
     });
     let mut addresses: Vec<Ipv4Addr> = pins.iter().map(|pin| pin.address).collect();
     addresses.dedup();
@@ -62,8 +65,10 @@ pub fn plan(mode: Mode, pins: &[Pin], server: Ipv4Addr, tunnel_up: bool) -> Rout
         plan.entries.insert(
             0,
             PlanEntry {
-                rule: RoutingRule::Ip(address),
-                list: RuleListKind::Never,
+                matches: PlanMatch::List {
+                    rule: RoutingRule::Ip(address),
+                    list: RuleListKind::Never,
+                },
                 route: Route::Direct,
             },
         );
@@ -255,7 +260,10 @@ mod tests {
         for mode in [Mode::Internet, Mode::Off] {
             let plan = plan(mode, &pins, HUB, true);
 
-            assert_eq!(plan.entries[0].rule, RoutingRule::Ip(SERVICE));
+            assert_eq!(
+                plan.entries[0].list_entry().map(|(rule, _)| rule),
+                Some(&RoutingRule::Ip(SERVICE))
+            );
             assert_eq!(plan.entries[0].route, Route::Direct);
             assert!(plan.tun_routes.contains(&"10.66.0.1/32".to_owned()));
         }

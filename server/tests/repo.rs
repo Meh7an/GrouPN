@@ -16,8 +16,8 @@ use server::db::{
     schema::peers,
 };
 use shared::{
-    AdminAction, AdminKeyAlgorithm, AdminKeyRef, AuditEntry, AuditOutcome, CdnKeys, CdnPort,
-    CdnSettings, DeviceKind, Host, HostNumber, KeyFingerprint, Peer, PeerName, Protocol,
+    AccessLevel, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AuditEntry, AuditOutcome, CdnKeys,
+    CdnPort, CdnSettings, DeviceKind, Host, HostNumber, KeyFingerprint, Peer, PeerName, Protocol,
     Reachability, ServerSettings, ServerState, ServiceSpec, Timestamp, VlessUuid, WgPrivateKey,
     WgPublicKey,
     api::{ApiError, Nonce},
@@ -238,6 +238,7 @@ fn test_peer_when_revoked_wipes_its_key_and_frees_its_name_host_and_subnets() {
             name: "Web".parse().unwrap(),
             protocol: Protocol::Tcp,
             port: NonZeroU16::new(80).unwrap(),
+            level: AccessLevel::Lan,
         },
         description: None,
     };
@@ -286,6 +287,7 @@ fn test_services_replace_and_record_probes() {
             name: "File share".parse().unwrap(),
             protocol: Protocol::Tcp,
             port: NonZeroU16::new(445).unwrap(),
+            level: AccessLevel::Internet,
         },
         description: Some("Photos and backups".to_owned()),
     };
@@ -294,6 +296,7 @@ fn test_services_replace_and_record_probes() {
             name: "Game server".parse().unwrap(),
             protocol: Protocol::Udp,
             port: NonZeroU16::new(27015).unwrap(),
+            level: AccessLevel::Lan,
         },
         description: None,
     };
@@ -342,12 +345,95 @@ fn test_services_sharing_a_protocol_and_port_are_refused() {
             name: label.parse().unwrap(),
             protocol: Protocol::Tcp,
             port: NonZeroU16::new(80).unwrap(),
+            level: AccessLevel::Lan,
         },
         description: None,
     };
     let result = repo::replace_services(&mut conn, &name("desk-01"), &[web("A"), web("B")], at(1));
     assert!(is_unique_violation(result.map(drop)));
     assert!(repo::services(&mut conn).unwrap().is_empty());
+}
+
+fn leveled(label: &str, port: u16, level: AccessLevel) -> AnnouncedService {
+    AnnouncedService {
+        spec: ServiceSpec {
+            name: label.parse().unwrap(),
+            protocol: Protocol::Tcp,
+            port: NonZeroU16::new(port).unwrap(),
+            level,
+        },
+        description: None,
+    }
+}
+
+#[test]
+fn test_services_store_and_return_each_level() {
+    let (_dir, mut conn) = open_temp();
+    let desk = peer("desk-01", DeviceKind::Node, 2, &[]);
+    repo::insert_peer(&mut conn, &desk, &keys(0x11), at(0)).unwrap();
+    let announced = [
+        leveled("SSH", 22, AccessLevel::Full),
+        leveled("Web", 80, AccessLevel::Internet),
+        leveled("Files", 445, AccessLevel::Lan),
+    ];
+    repo::replace_services(&mut conn, &name("desk-01"), &announced, at(1)).unwrap();
+
+    let levels: Vec<AccessLevel> = repo::services(&mut conn)
+        .unwrap()
+        .iter()
+        .map(|stored| stored.service.spec.level)
+        .collect();
+    assert_eq!(
+        levels,
+        [AccessLevel::Full, AccessLevel::Internet, AccessLevel::Lan]
+    );
+}
+
+#[test]
+fn test_services_replaced_keep_a_level_only_when_the_new_list_gives_it() {
+    let (_dir, mut conn) = open_temp();
+    let desk = peer("desk-01", DeviceKind::Node, 2, &[]);
+    repo::insert_peer(&mut conn, &desk, &keys(0x11), at(0)).unwrap();
+    let desk_name = name("desk-01");
+    let first = [
+        leveled("SSH", 22, AccessLevel::Full),
+        leveled("Web", 80, AccessLevel::Internet),
+    ];
+    repo::replace_services(&mut conn, &desk_name, &first, at(1)).unwrap();
+
+    let second = [
+        leveled("SSH", 22, AccessLevel::Internet),
+        leveled("Web", 80, AccessLevel::default()),
+    ];
+    repo::replace_services(&mut conn, &desk_name, &second, at(2)).unwrap();
+    let stored: Vec<_> = repo::services(&mut conn)
+        .unwrap()
+        .into_iter()
+        .map(|stored| (stored.service.spec.port.get(), stored.service.spec.level))
+        .collect();
+    assert_eq!(
+        stored,
+        [(22, AccessLevel::Internet), (80, AccessLevel::Lan)]
+    );
+}
+
+#[test]
+fn test_service_level_outside_the_three_words_is_refused_by_the_database() {
+    let (_dir, mut conn) = open_temp();
+    let desk = peer("desk-01", DeviceKind::Node, 2, &[]);
+    repo::insert_peer(&mut conn, &desk, &keys(0x11), at(0)).unwrap();
+    repo::replace_services(
+        &mut conn,
+        &name("desk-01"),
+        &[leveled("SSH", 22, AccessLevel::Lan)],
+        at(1),
+    )
+    .unwrap();
+    let wrong = sql_query("UPDATE services SET level = 'wan'").execute(&mut conn);
+    assert!(matches!(
+        wrong,
+        Err(Error::DatabaseError(DatabaseErrorKind::CheckViolation, _))
+    ));
 }
 
 #[test]

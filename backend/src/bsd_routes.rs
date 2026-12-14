@@ -271,6 +271,7 @@ mod tests {
             tun_routes: networks(tun),
             excluded_routes: networks(excluded),
             dns: DnsCapture::None,
+            overlay_routes: Vec::new(),
         }
     }
 

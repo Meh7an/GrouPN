@@ -8,7 +8,7 @@
 //! (such as `profile()`) return them. A getter turns an unknown value into `_UNSPECIFIED`, so it
 //! is refused either way.
 
-use std::{net::Ipv4Addr, str::FromStr};
+use std::{net::Ipv4Addr, num::NonZeroU16, str::FromStr};
 
 use shared::{Timestamp, ValidationError};
 
@@ -161,6 +161,11 @@ fn number<T: TryFrom<u32>>(value: u32, field: &'static str) -> Result<T, Mapping
         field,
         value: u64::from(value),
     })
+}
+
+/// Narrows a number to a service port, which is never 0.
+fn service_port(value: u32, field: &'static str) -> Result<NonZeroU16, MappingError> {
+    NonZeroU16::new(number(value, field)?).ok_or(MappingError::OutOfRange { field, value: 0 })
 }
 
 /// Turns a time into its message, in whole seconds, for messages built outside this crate.

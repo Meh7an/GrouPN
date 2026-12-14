@@ -4,6 +4,13 @@
 //! [`Router`] applies overlay-core's `RouterPlan`. The TUN, its routes and DNS are behind
 //! [`Platform`] (M2.3-M2.5), and the exit behind [`Exit`] (the agent implements it over the
 //! transport).
+//!
+//! A flow whose plan route is `Route::Pinned` is a pinned service (M3.1): the router dials it
+//! itself, on a socket the platform keeps on the WireGuard interface ([`Platform::bind_overlay`]),
+//! so it leaves with this device's overlay address whatever the profile. It never uses the exit,
+//! and a failed bind or dial resets the flow at once. Every other flow to a pinned address is
+//! refused, so it cannot reach the physical network. Each pinned address's `/32` is in
+//! [`NetworkConfig::overlay_routes`] for the platforms that need a route for the bound socket.
 
 mod core;
 mod direct;

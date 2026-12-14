@@ -375,6 +375,7 @@ impl From<AgentStatus> for v1::AgentStatus {
             rules: Some(status.rules.into()),
             address: status.address.map(|address| address.to_string()),
             health: status.health.map(Into::into),
+            services_kept: status.services_kept,
         }
     }
 }
@@ -389,6 +390,7 @@ impl TryFrom<v1::AgentStatus> for AgentStatus {
             exits: decode_enums(status.exits, "AgentStatus.exits")?,
             routes: convert(status.routes, "AgentStatus.routes")?,
             rules: required(status.rules, "AgentStatus.rules")?.into(),
+            services_kept: status.services_kept,
             address: status
                 .address
                 .map(|address| parse_address(&address, "AgentStatus.address"))

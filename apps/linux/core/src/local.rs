@@ -182,6 +182,7 @@ impl LocalServiceEditor {
                 name: self.name.trim().parse().ok()?,
                 protocol: self.protocol,
                 port: self.port_number()?,
+                level: Default::default(),
             },
             announced: self.announced,
         })
@@ -472,6 +473,7 @@ mod tests {
                 name: name.parse().unwrap(),
                 protocol,
                 port: NonZeroU16::new(port).unwrap(),
+                level: Default::default(),
             },
             announced,
         }

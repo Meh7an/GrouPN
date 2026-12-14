@@ -48,13 +48,56 @@ pub struct WireGuardStats {
     pub sent_bytes: u64,
 }
 
+/// WireGuard's interface as the OS names it, which pinned services' sockets are bound to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverlayInterface {
+    /// The interface index, which every platform binds by.
+    pub index: u32,
+    /// The interface's name, for logs: `groupn`, `utun5`, `GrouPN`.
+    pub name: String,
+}
+
+/// What WireGuard's own interface routes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RoutePolicy {
+    /// The overlay and the profile's published subnets: for the profiles that route the overlay.
+    #[default]
+    Full,
+    /// No route at all: WireGuard is up only because of pinned services, which the router sends
+    /// into it by their `/32`.
+    PinnedOnly,
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+impl From<RoutePolicy> for ::backend::RoutePolicy {
+    fn from(policy: RoutePolicy) -> Self {
+        match policy {
+            RoutePolicy::Full => Self::Full,
+            RoutePolicy::PinnedOnly => Self::PinnedOnly,
+        }
+    }
+}
+
+/// A router platform that can be told which interface is WireGuard's.
+pub trait OverlayPlatform: router::Platform {
+    /// Keeps `interface` as the one pinned services' sockets are bound to, or clears it. Where
+    /// the OS has to change routes it blocks meanwhile.
+    fn set_overlay_interface(&self, interface: Option<OverlayInterface>);
+}
+
 /// WireGuard on this OS: wireguard-go, WireGuard-NT or the kernel.
 pub trait TunnelBackend: Send + Sync + 'static {
-    /// Brings wg0 up for `profile`, its peer endpoint at wgframe's UDP port.
+    /// Brings wg0 up for `profile`, its peer endpoint at wgframe's UDP port, routing what
+    /// `routes` says. Replaces the wg0 that is up, which is also how the policy changes: that is
+    /// a new WireGuard session.
     ///
     /// # Errors
     /// Returns why the interface could not come up.
-    fn up(&self, profile: &ClientProfile) -> impl Future<Output = Result<(), BackendError>> + Send;
+    fn up(
+        &self,
+        profile: &ClientProfile,
+        routes: RoutePolicy,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send;
 
     /// Takes wg0 down; taking down an interface that is not up is not an error.
     ///
@@ -62,15 +105,16 @@ pub trait TunnelBackend: Send + Sync + 'static {
     /// Returns why the interface could not be removed.
     fn down(&self) -> impl Future<Output = Result<(), BackendError>> + Send;
 
-    /// Keeps the wg0 an earlier run handed over when it is set for `profile`, its peer session
-    /// and the TCP sessions on its address included. Returns whether it was kept; `up` follows
-    /// otherwise.
+    /// Keeps the wg0 an earlier run handed over when it is set for `profile` with `routes`, its
+    /// peer session and the TCP sessions on its address included. Returns whether it was kept;
+    /// `up` follows otherwise. One set up with the other policy is not kept.
     ///
     /// # Errors
     /// Returns why the OS could not be asked.
     fn adopt(
         &self,
         profile: &ClientProfile,
+        routes: RoutePolicy,
     ) -> impl Future<Output = Result<bool, BackendError>> + Send;
 
     /// Leaves wg0 up for the next run of the agent, where the OS lets it outlive this one;
@@ -85,6 +129,13 @@ pub trait TunnelBackend: Send + Sync + 'static {
     /// # Errors
     /// Returns why the OS could not be asked.
     fn stats(&self) -> impl Future<Output = Result<WireGuardStats, BackendError>> + Send;
+
+    /// The interface wg0 is up on for `profile`, or `None` when the OS cannot say. Pinned
+    /// services' sockets are bound to it, so without it their flows are reset.
+    fn interface(&self, profile: &ClientProfile) -> Option<OverlayInterface> {
+        let _ = profile;
+        None
+    }
 }
 
 /// The in-process transport: VLESS over REALITY or the CDN exit (M2.7).
@@ -140,6 +191,16 @@ pub trait Router: Send + Sync + 'static {
 
     /// The physical network's default routes as last read, from memory.
     fn physical(&self) -> PhysicalPath;
+
+    /// Names the WireGuard interface pinned services' sockets are bound to, or `None` once
+    /// WireGuard is down. A router with no pinned services to carry needs nothing here.
+    fn set_overlay_interface(
+        &self,
+        interface: Option<OverlayInterface>,
+    ) -> impl Future<Output = ()> + Send {
+        let _ = interface;
+        async {}
+    }
 }
 
 /// Read-only checks of this device: who holds a port.

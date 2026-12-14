@@ -177,6 +177,7 @@ fn test_router_plans_match_goldens() {
             tunnel,
             when_down,
             server_address: Ipv4Addr::new(203, 0, 113, 10),
+            pins: &[],
         });
         let tunnel_name = match (tunnel, mode.captures_all(), when_down) {
             (TunnelState::Up, _, _) => "up",

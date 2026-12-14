@@ -2,7 +2,9 @@
 //! valid one that is audited), every action, refusals before a signature, and the audit and
 //! settings reads.
 
-use shared::{AdminAction, AuditOutcome, HostNumber, Timestamp, api::ADMIN_SIGNATURE_NAMESPACE};
+use shared::{
+    AccessLevel, AdminAction, AuditOutcome, HostNumber, Timestamp, api::ADMIN_SIGNATURE_NAMESPACE,
+};
 
 use super::*;
 use crate::{
@@ -347,6 +349,60 @@ async fn test_set_peer_services_replaces_the_peers_services() {
     let services = admin.api.get(paths::SERVICES, DESK).await;
     assert_eq!(services.body["services"][0]["peer"], "laptop-02");
     assert_eq!(services.body["services"][0]["service"]["port"], 22);
+    assert_eq!(services.body["services"][0]["service"]["level"], "lan");
+}
+
+#[tokio::test]
+async fn test_set_peer_services_stores_a_level_per_service_and_audits_it() {
+    let admin = admin_api("base");
+    let action = json!({"action": "set_peer_services", "name": "laptop-02", "services": [
+        {"name": "SSH", "protocol": "tcp", "port": 22, "level": "full"},
+        {"name": "Web", "protocol": "tcp", "port": 80, "level": "internet"},
+        {"name": "Files", "protocol": "tcp", "port": 445},
+    ]});
+    let reply = admin.signed(action.clone()).await;
+    assert_eq!(reply.body["outcome"], "peer_services_set");
+    let services = admin.api.get(paths::SERVICES, DESK).await;
+    let levels: Vec<&str> = services.body["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["service"]["level"].as_str().unwrap())
+        .collect();
+    assert_eq!(levels, ["full", "internet", "lan"]);
+
+    let audit = admin.api.audit();
+    let AdminAction::SetPeerServices { services, .. } = &audit[0].entry.action else {
+        panic!("the audit entry is not the services change");
+    };
+    let recorded: Vec<AccessLevel> = services.iter().map(|spec| spec.level).collect();
+    assert_eq!(
+        recorded,
+        [AccessLevel::Full, AccessLevel::Internet, AccessLevel::Lan]
+    );
+
+    let replaced = json!({"action": "set_peer_services", "name": "laptop-02", "services": [
+        {"name": "SSH", "protocol": "tcp", "port": 22},
+    ]});
+    admin.signed(replaced).await;
+    let services = admin.api.get(paths::SERVICES, DESK).await;
+    assert_eq!(services.body["services"].as_array().unwrap().len(), 1);
+    assert_eq!(services.body["services"][0]["service"]["level"], "lan");
+}
+
+#[tokio::test]
+async fn test_set_peer_services_with_an_unknown_level_is_refused() {
+    let admin = admin_api("base");
+    let reply = admin
+        .challenge(
+            json!({"action": "set_peer_services", "name": "laptop-02", "services": [
+                {"name": "SSH", "protocol": "tcp", "port": 22, "level": "wan"},
+            ]}),
+            DESK,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(reply.code(), "invalid");
 }
 
 #[tokio::test]

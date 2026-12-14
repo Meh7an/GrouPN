@@ -103,6 +103,10 @@ service Agent {
   // Checks for a newer release now, and installs it when automatic updates are on. It returns
   // at once; GetUpdates shows how it went (revision 10).
   rpc CheckForUpdates(CheckForUpdatesRequest) returns (CheckForUpdatesResponse);
+
+  // Sets this device's own access level for one service another peer announces, or clears it
+  // (revision 11).
+  rpc SetServiceLevel(SetServiceLevelRequest) returns (SetServiceLevelResponse);
 }
 
 // The result of a call that returns nothing else.
@@ -362,6 +366,11 @@ message AgentStatus {
   optional string address = 6;
   // The latest health check; unset before the first one.
   HealthCheck health = 7;
+  // How many peer services the tunnel carries by pin although the profile would not route them:
+  // those whose effective level reaches the internet profile while connected in it, or is full
+  // while off (revision 12). Off with some is shown as "off, N services kept". Zero in an agent
+  // that does not send it, and in the lan and full profiles.
+  uint32 services_kept = 8;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -443,6 +452,21 @@ enum Transport {
   TRANSPORT_UDP = 2;
 }
 
+// How far a service is reachable, from the lowest level to the highest (revision 11). The
+// announcing device or admin sets a default; each device that uses the service may override it
+// locally.
+enum AccessLevel {
+  // Never written. A reader that finds it (an older announcer, or a field left out) reads LAN.
+  ACCESS_LEVEL_UNSPECIFIED = 0;
+  // Follows the device's profile: reachable in the LAN and Full profiles while connected, not
+  // in the Internet profile and not while GrouPN is off.
+  ACCESS_LEVEL_LAN = 1;
+  // Also reachable in the Internet profile while connected.
+  ACCESS_LEVEL_INTERNET = 2;
+  // Also reachable while GrouPN is off.
+  ACCESS_LEVEL_FULL = 3;
+}
+
 // A service as its peer announces it.
 message ServiceSpec {
   // A display name, such as "File share": 1 to 64 characters.
@@ -450,6 +474,9 @@ message ServiceSpec {
   Transport transport = 2;
   // 1 to 65535.
   uint32 port = 3;
+  // The default level the announcer gives the service; what a device announcing a service sets
+  // (revision 11). Unspecified reads as LAN.
+  AccessLevel level = 4;
 }
 
 // Whether the server's last probe reached a service. Only TCP services are probed.
@@ -478,6 +505,14 @@ message ServiceEntry {
   string peer = 1;
   ServiceSpec service = 2;
   Reachability reachability = 3;
+  // The level the announcer set (revision 11); the same as service.level. Unspecified reads as
+  // LAN.
+  AccessLevel announced_level = 4;
+  // This device's own override; unset when it has none (revision 11).
+  optional AccessLevel local_level = 5;
+  // The level that applies on this device: local_level if set, else announced_level
+  // (revision 11).
+  AccessLevel effective_level = 6;
 }
 
 message ServiceList {
@@ -909,6 +944,10 @@ message ValidationError {
   // A rules-file line before any [always] or [never] header, or under an unknown one
   // (revision 7).
   message RuleOutsideList {}
+  // An access level other than lan, internet or full (revision 11).
+  message AccessLevel {
+    string input = 1;
+  }
 
   oneof problem {
     Encoding encoding = 1;
@@ -926,6 +965,7 @@ message ValidationError {
     ServiceName service_name = 13;
     RuleListHeader rule_list_header = 14;
     RuleOutsideList rule_outside_list = 15;
+    AccessLevel access_level = 16;
   }
 }
 
@@ -978,6 +1018,12 @@ message AgentError {
     // The program holding it, such as "wgframe.exe"; empty when the agent could not tell.
     string by = 2;
   }
+  // No announced service matches the peer, protocol and port (revision 11).
+  message ServiceNotFound {
+    string peer = 1;
+    Transport transport = 2;
+    uint32 port = 3;
+  }
 
   oneof kind {
     NoProfile no_profile = 1;
@@ -991,6 +1037,7 @@ message AgentError {
     BundleForPhone bundle_for_phone = 9;
     AgentFailure agent_failure = 10;
     PortInUse port_in_use = 11;
+    ServiceNotFound service_not_found = 12;
   }
 }
 
@@ -1370,6 +1417,32 @@ message CheckForUpdatesRequest {}
 message CheckForUpdatesResponse {
   oneof result {
     Done done = 1;
+    Error error = 2;
+  }
+}
+
+// ----------------------------------------------------------------------------------------------
+// Service access levels (revision 11)
+// ----------------------------------------------------------------------------------------------
+
+message SetServiceLevelRequest {
+  // The peer that announces the service.
+  string peer = 1;
+  Transport transport = 2;
+  // 1 to 65535.
+  uint32 port = 3;
+  // This device's own level for the service; unset clears the override, so the announced level
+  // applies again.
+  optional AccessLevel level = 4;
+  // Reserved for several profiles. Leave it unset: the override is for the current profile.
+  optional string profile = 5;
+}
+
+message SetServiceLevelResponse {
+  oneof result {
+    Done done = 1;
+    // AgentError.ServiceNotFound when no announced service matches. A port outside 1 to 65535
+    // is a malformed message: the gRPC status INVALID_ARGUMENT.
     Error error = 2;
   }
 }

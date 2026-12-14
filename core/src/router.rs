@@ -1,11 +1,22 @@
 //! The node router's rule set (decision 9, proven in M0.7): what the agent's TUN captures, which
 //! names get FakeIP or local answers, and where each entry and all other traffic goes, for each
 //! app state and tunnel state.
+//!
+//! Pinned services (M3.1, proven in M0.4) sit on top of that. A [`ServicePin`] is an overlay
+//! address, a protocol and a port that stay reachable through WireGuard although the profile
+//! would not route them. The agent passes the pins that apply in the current state; the plan then
+//! puts the pinned address's `/32` into the TUN in every state, so the TUN is needed even in
+//! `off` with no rules, and orders its entries as follows: one [`Route::Pinned`] entry per pin,
+//! then one [`Route::Refuse`] entry per pinned address (any other port or protocol there is never
+//! sent to the physical network), then the rule lists' entries. A pin's route does not depend on
+//! the tunnel: it uses WireGuard directly, so it is [`Route::Pinned`] whether the exit is up or
+//! down, and its dial fails, and the flow is reset, when WireGuard itself is down. A pin on the
+//! exit's own address is dropped, as that address is never captured.
 
-use std::{fmt, net::Ipv4Addr, str::FromStr};
+use std::{fmt, net::Ipv4Addr, num::NonZeroU16, str::FromStr};
 
 use serde::Serialize;
-use shared::{RoutingRule, RuleListKind, RuleLists};
+use shared::{Protocol, RoutingRule, RuleListKind, RuleLists};
 
 use crate::rules::{self, Matcher, cidr_text};
 
@@ -87,6 +98,9 @@ pub enum Route {
     Direct,
     /// Reset at once, so the app retries soon instead of waiting on a dead path.
     Refuse,
+    /// Through WireGuard to a pinned service, on a socket bound to the WireGuard interface,
+    /// whatever the profile and the exit's state.
+    Pinned,
 }
 
 impl fmt::Display for Route {
@@ -95,8 +109,18 @@ impl fmt::Display for Route {
             Self::Vpn => "vpn",
             Self::Direct => "direct",
             Self::Refuse => "refuse",
+            Self::Pinned => "pinned",
         })
     }
+}
+
+/// A service on the overlay that stays reachable through WireGuard: a peer's overlay address,
+/// and the protocol and port the service listens on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub struct ServicePin {
+    pub address: Ipv4Addr,
+    pub protocol: Protocol,
+    pub port: NonZeroU16,
 }
 
 /// Decides a flow's route from the app's state and the tunnel's health.
@@ -143,14 +167,44 @@ pub struct RouterInput<'a> {
     pub when_down: WhenDown,
     /// The exit's own address, kept out of the capture so the tunnel never loops into itself.
     pub server_address: Ipv4Addr,
+    /// The pinned services that apply in this state, already chosen by the caller: none where the
+    /// overlay is routed anyway.
+    pub pins: &'a [ServicePin],
 }
 
-/// One entry of the rule lists and where it sends a flow in this state.
+/// What an entry of the plan matches. A rule list entry serializes as it always has, with `rule`
+/// and `list`; a pin as its `address`, `protocol` and `port`; the refusal of a pinned address's
+/// other flows as its `address` alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum PlanMatch {
+    /// An entry of a rule list.
+    List {
+        rule: RoutingRule,
+        list: RuleListKind,
+    },
+    /// Exactly this address, protocol and port.
+    Pin(ServicePin),
+    /// Every other flow to a pinned address.
+    Address { address: Ipv4Addr },
+}
+
+/// One entry of the plan and where it sends a flow in this state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlanEntry {
-    pub rule: RoutingRule,
-    pub list: RuleListKind,
+    #[serde(flatten)]
+    pub matches: PlanMatch,
     pub route: Route,
+}
+
+impl PlanEntry {
+    /// The rule and its list, when this is an entry of a rule list.
+    pub fn list_entry(&self) -> Option<(&RoutingRule, RuleListKind)> {
+        match &self.matches {
+            PlanMatch::List { rule, list } => Some((rule, *list)),
+            PlanMatch::Pin(_) | PlanMatch::Address { .. } => None,
+        }
+    }
 }
 
 /// The router's whole configuration for one app state and tunnel state.
@@ -169,6 +223,9 @@ pub struct RouterPlan {
     /// Names whose queries the agent answers with FakeIP, so their flows reach the TUN: every
     /// name of both lists.
     pub fake_ip_domains: Vec<String>,
+    /// The pinned services, sorted and without duplicates.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<ServicePin>,
     /// Every entry, most specific first; the first one that matches decides.
     pub entries: Vec<PlanEntry>,
     /// Where a flow that matches no entry goes, for a public address.
@@ -186,6 +243,7 @@ impl RouterPlan {
             tunnel,
             when_down,
             server_address,
+            pins,
         } = input;
         let policy = Policy { mode, when_down };
         let up = tunnel == TunnelState::Up;
@@ -222,14 +280,35 @@ impl RouterPlan {
             tun_routes.push(ROUTER_FAKE_IP_RANGE.to_owned());
         }
 
-        let entries = rules::most_specific_first(lists)
+        let pins = distinct_pins(pins, server_address);
+        let mut addresses: Vec<Ipv4Addr> = pins.iter().map(|pin| pin.address).collect();
+        addresses.dedup();
+        // After the FakeIP logic above: a pin opens the TUN but gives the names no stand-ins.
+        for &address in &addresses {
+            let route = cidr_text((address, 32));
+            if !tun_routes.contains(&route) {
+                tun_routes.push(route);
+            }
+        }
+
+        let pinned = pins.iter().map(|&pin| PlanEntry {
+            matches: PlanMatch::Pin(pin),
+            route: Route::Pinned,
+        });
+        let refused = addresses.iter().map(|&address| PlanEntry {
+            matches: PlanMatch::Address { address },
+            route: Route::Refuse,
+        });
+        let listed = rules::most_specific_first(lists)
             .into_iter()
             .map(|(rule, list)| PlanEntry {
-                rule: rule.clone(),
-                list,
+                matches: PlanMatch::List {
+                    rule: rule.clone(),
+                    list,
+                },
                 route: policy.route(Some(list), public, up),
-            })
-            .collect();
+            });
+        let entries = pinned.chain(refused).chain(listed).collect();
 
         Self {
             mode,
@@ -239,6 +318,7 @@ impl RouterPlan {
             excluded_routes,
             fake_ip_range: (!fake_ip_domains.is_empty()).then_some(ROUTER_FAKE_IP_RANGE),
             fake_ip_domains,
+            pins,
             entries,
             unmatched: policy.route(None, public, up),
             unmatched_private: policy.route(None, private, up),
@@ -253,10 +333,23 @@ impl RouterPlan {
         }
     }
 
-    /// The lookup tables for the plan's entries.
+    /// The lookup tables for the plan's rule list entries; pins are not in them.
     pub fn matcher(&self) -> Matcher {
-        Matcher::from_entries(self.entries.iter().map(|entry| (&entry.rule, entry.list)))
+        Matcher::from_entries(self.entries.iter().filter_map(PlanEntry::list_entry))
     }
+}
+
+/// `pins` sorted by address, port and protocol, without duplicates and without the exit's own
+/// address.
+fn distinct_pins(pins: &[ServicePin], server_address: Ipv4Addr) -> Vec<ServicePin> {
+    let mut pins: Vec<ServicePin> = pins
+        .iter()
+        .copied()
+        .filter(|pin| pin.address != server_address)
+        .collect();
+    pins.sort_by_key(|pin| (pin.address, pin.port, pin.protocol.as_str()));
+    pins.dedup();
+    pins
 }
 
 #[cfg(test)]
@@ -275,13 +368,31 @@ mod tests {
     }
 
     fn plan(lists: &RuleLists, mode: Mode, tunnel: TunnelState) -> RouterPlan {
+        pinned_plan(lists, mode, tunnel, &[])
+    }
+
+    fn pinned_plan(
+        lists: &RuleLists,
+        mode: Mode,
+        tunnel: TunnelState,
+        pins: &[ServicePin],
+    ) -> RouterPlan {
         RouterPlan::new(RouterInput {
             lists,
             mode,
             tunnel,
             when_down: WhenDown::Wait,
             server_address: SERVER,
+            pins,
         })
+    }
+
+    fn pin(last: u8, protocol: Protocol, port: u16) -> ServicePin {
+        ServicePin {
+            address: Ipv4Addr::new(10, 66, 0, last),
+            protocol,
+            port: NonZeroU16::new(port).unwrap(),
+        }
     }
 
     #[test]
@@ -438,5 +549,227 @@ mod tests {
         assert_eq!(matcher.domain("x.cdn.example.com"), NEVER);
         assert_eq!(matcher.ip(Ipv4Addr::new(10, 9, 1, 1)), ALWAYS);
         assert_eq!(matcher.ip(Ipv4Addr::new(10, 1, 1, 1)), NEVER);
+    }
+
+    #[test]
+    fn test_plan_without_pins_has_none_in_any_mode() {
+        let lists = RuleLists::new();
+
+        for mode in Mode::ALL {
+            let plan = plan(&lists, mode, TunnelState::Up);
+            assert!(plan.pins.is_empty());
+            assert!(
+                plan.entries
+                    .iter()
+                    .all(|entry| entry.list_entry().is_some())
+            );
+        }
+        for mode in [Mode::Off, Mode::Lan] {
+            assert!(plan(&lists, mode, TunnelState::Up).tun_routes.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_plan_pin_puts_its_address_in_the_tun_in_every_mode() {
+        let lists = RuleLists::new();
+        let pins = [pin(1, Protocol::Tcp, 7070)];
+
+        for mode in Mode::ALL {
+            let plan = pinned_plan(&lists, mode, TunnelState::Up, &pins);
+            assert_eq!(plan.pins, pins, "{mode:?}");
+            assert!(plan.tun_routes.contains(&"10.66.0.1/32".to_owned()));
+            assert_eq!(plan.fake_ip_range, None);
+        }
+        let off = pinned_plan(&lists, Mode::Off, TunnelState::Up, &pins);
+        assert_eq!(off.tun_routes, ["10.66.0.1/32"]);
+        assert_eq!(off.unmatched, Route::Direct);
+        let internet = pinned_plan(&lists, Mode::Internet, TunnelState::Up, &pins);
+        assert_eq!(
+            internet.tun_routes,
+            [
+                "0.0.0.0/1",
+                "128.0.0.0/1",
+                "::/1",
+                "8000::/1",
+                "10.66.0.1/32"
+            ]
+        );
+        assert_eq!(internet.excluded_routes, ["203.0.113.10/32"]);
+    }
+
+    #[test]
+    fn test_plan_pin_gives_never_names_no_fake_ips_while_off() {
+        let plan = pinned_plan(
+            &lists(&[], &["b.example"]),
+            Mode::Off,
+            TunnelState::Up,
+            &[pin(1, Protocol::Udp, 53)],
+        );
+
+        assert_eq!(plan.tun_routes, ["10.66.0.1/32"]);
+        assert!(plan.fake_ip_domains.is_empty());
+        assert_eq!(plan.fake_ip_range, None);
+    }
+
+    #[test]
+    fn test_plan_pins_are_sorted_and_deduplicated_by_address() {
+        let pins = [
+            pin(2, Protocol::Tcp, 443),
+            pin(1, Protocol::Udp, 53),
+            pin(1, Protocol::Tcp, 8080),
+            pin(2, Protocol::Tcp, 443),
+            pin(1, Protocol::Tcp, 22),
+        ];
+
+        let plan = pinned_plan(&RuleLists::new(), Mode::Off, TunnelState::Up, &pins);
+
+        assert_eq!(
+            plan.pins,
+            [
+                pin(1, Protocol::Tcp, 22),
+                pin(1, Protocol::Udp, 53),
+                pin(1, Protocol::Tcp, 8080),
+                pin(2, Protocol::Tcp, 443),
+            ]
+        );
+        assert_eq!(plan.tun_routes, ["10.66.0.1/32", "10.66.0.2/32"]);
+        assert_eq!(plan.entries.len(), 6);
+    }
+
+    #[test]
+    fn test_plan_orders_pins_then_refusals_then_the_lists() {
+        let lists = lists(&["example.com", "10.66.0.1"], &["10.66.0.0/16"]);
+        let pins = [pin(1, Protocol::Tcp, 7070), pin(2, Protocol::Udp, 53)];
+
+        let plan = pinned_plan(&lists, Mode::Internet, TunnelState::Up, &pins);
+
+        let kinds: Vec<(&str, Route)> = plan
+            .entries
+            .iter()
+            .map(|entry| {
+                let kind = match entry.matches {
+                    PlanMatch::Pin(_) => "pin",
+                    PlanMatch::Address { .. } => "address",
+                    PlanMatch::List { .. } => "list",
+                };
+                (kind, entry.route)
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("pin", Route::Pinned),
+                ("pin", Route::Pinned),
+                ("address", Route::Refuse),
+                ("address", Route::Refuse),
+                ("list", Route::Vpn),
+                ("list", Route::Vpn),
+                ("list", Route::Direct),
+            ]
+        );
+        assert_eq!(plan.entries[0].matches, PlanMatch::Pin(pins[0]));
+        assert_eq!(
+            plan.entries[2].matches,
+            PlanMatch::Address {
+                address: Ipv4Addr::new(10, 66, 0, 1)
+            }
+        );
+    }
+
+    #[test]
+    fn test_plan_pin_route_is_not_repeated_when_a_rule_has_it() {
+        let plan = pinned_plan(
+            &lists(&["10.66.0.1"], &[]),
+            Mode::Off,
+            TunnelState::Up,
+            &[pin(1, Protocol::Tcp, 7070)],
+        );
+
+        assert_eq!(plan.tun_routes, ["10.66.0.1/32"]);
+    }
+
+    #[test]
+    fn test_plan_pin_stays_pinned_while_the_tunnel_is_down() {
+        let pins = [pin(1, Protocol::Tcp, 7070)];
+
+        for when_down in [WhenDown::Wait, WhenDown::Direct] {
+            for mode in Mode::ALL {
+                let plan = RouterPlan::new(RouterInput {
+                    lists: &RuleLists::new(),
+                    mode,
+                    tunnel: TunnelState::Down,
+                    when_down,
+                    server_address: SERVER,
+                    pins: &pins,
+                });
+                assert_eq!(plan.entries[0].route, Route::Pinned);
+                assert_eq!(plan.entries[1].route, Route::Refuse);
+            }
+        }
+    }
+
+    #[test]
+    fn test_plan_never_pins_the_exit_itself() {
+        let pins = [ServicePin {
+            address: SERVER,
+            protocol: Protocol::Tcp,
+            port: NonZeroU16::new(443).unwrap(),
+        }];
+
+        for mode in Mode::ALL {
+            let plan = pinned_plan(&RuleLists::new(), mode, TunnelState::Up, &pins);
+            assert!(plan.pins.is_empty());
+            assert!(plan.entries.is_empty());
+            assert!(!plan.tun_routes.contains(&"203.0.113.10/32".to_owned()));
+        }
+    }
+
+    #[test]
+    fn test_matcher_leaves_pinned_addresses_out_of_the_lists() {
+        let plan = pinned_plan(
+            &lists(&["example.com"], &[]),
+            Mode::Off,
+            TunnelState::Up,
+            &[pin(1, Protocol::Tcp, 7070)],
+        );
+        let matcher = plan.matcher();
+
+        assert_eq!(matcher.ip(Ipv4Addr::new(10, 66, 0, 1)), None);
+        assert_eq!(matcher.domain("example.com"), ALWAYS);
+    }
+
+    #[test]
+    fn test_route_pinned_is_lowercase_in_text_and_json() {
+        assert_eq!(Route::Pinned.to_string(), "pinned");
+        assert_eq!(serde_json::to_string(&Route::Pinned).unwrap(), "\"pinned\"");
+
+        let plan = pinned_plan(
+            &RuleLists::new(),
+            Mode::Off,
+            TunnelState::Up,
+            &[pin(1, Protocol::Tcp, 7070)],
+        );
+        let json = serde_json::to_value(&plan.entries).unwrap();
+        assert_eq!(json[0]["route"], "pinned");
+        assert_eq!(json[0]["address"], "10.66.0.1");
+        assert_eq!(json[0]["protocol"], "tcp");
+        assert_eq!(json[0]["port"], 7070);
+        assert_eq!(json[1]["route"], "refuse");
+        assert_eq!(json[1]["address"], "10.66.0.1");
+        assert!(json[1]["port"].is_null());
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap()["pins"][0]["port"],
+            7070
+        );
+    }
+
+    #[test]
+    fn test_plan_without_pins_serializes_as_before() {
+        let plan = plan(&lists(&["a.example"], &[]), Mode::Off, TunnelState::Up);
+        let json = serde_json::to_value(&plan).unwrap();
+
+        assert!(json.get("pins").is_none());
+        assert_eq!(json["entries"][0]["rule"]["domain_suffix"], "a.example");
+        assert_eq!(json["entries"][0]["list"], "always");
     }
 }

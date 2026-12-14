@@ -19,15 +19,15 @@ use windows_sys::Win32::{
     NetworkManagement::{
         IpHelper::{
             CancelMibChangeNotify2, ConvertInterfaceIndexToLuid, ConvertInterfaceLuidToAlias,
-            CreateIpForwardEntry2, CreateUnicastIpAddressEntry, DeleteIpForwardEntry2,
-            FreeMibTable, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_FRIENDLY_NAME,
-            GAA_FLAG_SKIP_MULTICAST, GAA_FLAG_SKIP_UNICAST, GetAdaptersAddresses,
-            GetIpForwardTable2, GetIpInterfaceEntry, GetUnicastIpAddressTable,
-            IP_ADAPTER_ADDRESSES_LH, InitializeIpForwardEntry, InitializeIpInterfaceEntry,
-            InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2,
-            MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
-            MIB_UNICASTIPADDRESS_TABLE, NotifyIpInterfaceChange, NotifyRouteChange2,
-            SetIpInterfaceEntry,
+            ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
+            DeleteIpForwardEntry2, FreeMibTable, GAA_FLAG_SKIP_ANYCAST,
+            GAA_FLAG_SKIP_FRIENDLY_NAME, GAA_FLAG_SKIP_MULTICAST, GAA_FLAG_SKIP_UNICAST,
+            GetAdaptersAddresses, GetIpForwardTable2, GetIpInterfaceEntry,
+            GetUnicastIpAddressTable, IP_ADAPTER_ADDRESSES_LH, InitializeIpForwardEntry,
+            InitializeIpInterfaceEntry, InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2,
+            MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
+            MIB_UNICASTIPADDRESS_ROW, MIB_UNICASTIPADDRESS_TABLE, NotifyIpInterfaceChange,
+            NotifyRouteChange2, SetIpInterfaceEntry,
         },
         Ndis::NET_LUID_LH,
     },
@@ -272,7 +272,7 @@ fn row(route: &Route) -> MIB_IPFORWARD_ROW2 {
     row.DestinationPrefix.PrefixLength = route.network.prefix_len;
     row.NextHop = sockaddr(route.next_hop.unwrap_or(family_any));
     row.SitePrefixLength = 0;
-    row.Metric = 0;
+    row.Metric = route.metric;
     row.Protocol = MIB_IPPROTO_NETMGMT;
     row.Origin = NlroManual;
     row
@@ -401,6 +401,14 @@ pub fn add_address(luid: u64, ip: IpAddr, prefix_len: u8) -> io::Result<()> {
 /// # Errors
 /// Returns why the addresses could not be read.
 pub fn holder_of(ip: IpAddr, ours: Option<u64>) -> io::Result<Option<u64>> {
+    Ok(holder_with_prefix(ip, ours)?.map(|(luid, _)| luid))
+}
+
+/// As [`holder_of`], with the prefix length the address has on that interface.
+///
+/// # Errors
+/// Returns why the addresses could not be read.
+pub fn holder_with_prefix(ip: IpAddr, ours: Option<u64>) -> io::Result<Option<(u64, u8)>> {
     let mut table: *mut MIB_UNICASTIPADDRESS_TABLE = ptr::null_mut();
     // SAFETY: `table` is a valid out pointer.
     check(unsafe { GetUnicastIpAddressTable(AF_INET, &mut table) })?;
@@ -412,10 +420,22 @@ pub fn holder_of(ip: IpAddr, ours: Option<u64>) -> io::Result<Option<u64>> {
         let holder = slice::from_raw_parts(first, count)
             .iter()
             .find(|row| address(&row.Address) == Some(ip) && Some(row.InterfaceLuid.Value) != ours)
-            .map(|row| row.InterfaceLuid.Value);
+            .map(|row| (row.InterfaceLuid.Value, row.OnLinkPrefixLength));
         FreeMibTable(table.cast());
         Ok(holder)
     }
+}
+
+/// The interface's index from its LUID.
+///
+/// # Errors
+/// Returns why Windows does not know the LUID.
+pub fn index_of_luid(luid: u64) -> io::Result<u32> {
+    let luid = NET_LUID_LH { Value: luid };
+    let mut index = 0;
+    // SAFETY: `luid` and `index` are valid for the call.
+    check(unsafe { ConvertInterfaceLuidToIndex(&luid, &mut index) })?;
+    Ok(index)
 }
 
 /// Notices of network changes, until it is dropped.

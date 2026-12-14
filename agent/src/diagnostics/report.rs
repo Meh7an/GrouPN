@@ -37,6 +37,8 @@ pub struct ReportInput<'a> {
     pub status: &'a AgentStatus,
     pub events: &'a [Event],
     pub path: &'a PhysicalPath,
+    /// The services pinned in the current mode, one line each: no address, no secret.
+    pub kept: &'a [String],
     /// The updater's state as lines, when it runs.
     pub updates: Option<&'a str>,
     pub agent_log: &'a [String],
@@ -73,6 +75,12 @@ pub fn build(input: &ReportInput<'_>, redactor: &Redactor) -> Report {
     head.push_str(&status_text::status(input.status, input.now));
     section(&mut head, "Network");
     let _ = writeln!(head, "physical    {}", describe_path(input.path));
+    if !input.kept.is_empty() {
+        section(&mut head, "Services kept");
+        for line in input.kept {
+            let _ = writeln!(head, "{line}");
+        }
+    }
     if let Some(updates) = input.updates {
         section(&mut head, "Updates");
         head.push_str(updates);
@@ -216,6 +224,7 @@ mod tests {
             exits: Vec::new(),
             routes: Routes::default(),
             rules: RuleCounts::default(),
+            services_kept: 0,
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
         }
@@ -259,6 +268,7 @@ mod tests {
             status: &off(),
             events: &events,
             path: &path_over("en0", [192, 168, 1, 1]),
+            kept: &["nas-04  tcp/22  full".to_owned()],
             updates: Some("automatic  on\ninstalled  0.2.0\n"),
             agent_log: &agent_log,
             child_logs: &child_logs,
@@ -269,6 +279,8 @@ mod tests {
         for title in [
             "Status and health",
             "Network",
+            "Services kept",
+            "nas-04  tcp/22  full",
             "Updates",
             "installed  0.2.0",
             "Events",
@@ -311,6 +323,7 @@ mod tests {
             status: &off(),
             events: &[],
             path: &PhysicalPath::default(),
+            kept: &[],
             updates: None,
             agent_log: &agent_log,
             child_logs: &[],

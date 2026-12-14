@@ -84,6 +84,7 @@ diesel::table! {
         announced_at -> BigInt,
         probe_state -> Text,
         checked_at -> Nullable<BigInt>,
+        level -> Text,
     }
 }
 

@@ -1,15 +1,15 @@
 //! Announced services and this device's services.
 
-use std::num::NonZeroU16;
-
-use shared::{LocalService, Protocol, Reachability, ServiceEntry, ServiceSpec, api::ServiceList};
+use shared::{
+    AccessLevel, LocalService, Protocol, Reachability, ServiceEntry, ServiceSpec, api::ServiceList,
+};
 
 use super::{
-    EnumField, convert, convert_all, encode_all, number, parse, required, required_timestamp,
+    EnumField, convert, convert_all, encode_all, parse, required, required_timestamp, service_port,
     timestamp,
 };
 use crate::{
-    MappingError,
+    MappingError, ServiceLevelChange, ServiceView,
     v1::{self, reachability},
 };
 
@@ -18,12 +18,47 @@ enum_mapping!(Protocol <=> Transport {
     Udp <=> Udp,
 });
 
+impl From<AccessLevel> for v1::AccessLevel {
+    fn from(level: AccessLevel) -> Self {
+        match level {
+            AccessLevel::Lan => Self::Lan,
+            AccessLevel::Internet => Self::Internet,
+            AccessLevel::Full => Self::Full,
+        }
+    }
+}
+
+/// Unlike the other enums, `_UNSPECIFIED` is not refused: a message from an older peer has no
+/// level, and that means LAN.
+impl From<v1::AccessLevel> for AccessLevel {
+    fn from(level: v1::AccessLevel) -> Self {
+        match level {
+            v1::AccessLevel::Unspecified | v1::AccessLevel::Lan => Self::Lan,
+            v1::AccessLevel::Internet => Self::Internet,
+            v1::AccessLevel::Full => Self::Full,
+        }
+    }
+}
+
+impl EnumField for AccessLevel {
+    fn decode(value: i32, field: &'static str) -> Result<Self, MappingError> {
+        v1::AccessLevel::try_from(value)
+            .map(Self::from)
+            .map_err(|_| MappingError::UnknownValue { field, value })
+    }
+
+    fn encode(self) -> i32 {
+        i32::from(v1::AccessLevel::from(self))
+    }
+}
+
 impl From<ServiceSpec> for v1::ServiceSpec {
     fn from(spec: ServiceSpec) -> Self {
         Self {
             name: spec.name.to_string(),
             transport: spec.protocol.encode(),
             port: u32::from(spec.port.get()),
+            level: spec.level.encode(),
         }
     }
 }
@@ -32,15 +67,11 @@ impl TryFrom<v1::ServiceSpec> for ServiceSpec {
     type Error = MappingError;
 
     fn try_from(spec: v1::ServiceSpec) -> Result<Self, Self::Error> {
-        const PORT: &str = "ServiceSpec.port";
-        let port = NonZeroU16::new(number(spec.port, PORT)?).ok_or(MappingError::OutOfRange {
-            field: PORT,
-            value: 0,
-        })?;
         Ok(Self {
             name: parse(&spec.name, "ServiceSpec.name")?,
             protocol: Protocol::decode(spec.transport, "ServiceSpec.transport")?,
-            port,
+            port: service_port(spec.port, "ServiceSpec.port")?,
+            level: AccessLevel::decode(spec.level, "ServiceSpec.level")?,
         })
     }
 }
@@ -83,16 +114,33 @@ impl TryFrom<v1::Reachability> for Reachability {
     }
 }
 
-impl From<ServiceEntry> for v1::ServiceEntry {
+impl From<ServiceEntry> for ServiceView {
     fn from(entry: ServiceEntry) -> Self {
         Self {
-            peer: entry.peer.to_string(),
-            service: Some(entry.service.into()),
-            reachability: Some(entry.reachability.into()),
+            entry,
+            local_level: None,
         }
     }
 }
 
+impl From<ServiceView> for v1::ServiceEntry {
+    fn from(view: ServiceView) -> Self {
+        let announced_level = view.announced_level().encode();
+        let effective_level = view.effective_level().encode();
+        let entry = view.entry;
+        Self {
+            peer: entry.peer.to_string(),
+            service: Some(entry.service.into()),
+            reachability: Some(entry.reachability.into()),
+            announced_level,
+            local_level: view.local_level.map(EnumField::encode),
+            effective_level,
+        }
+    }
+}
+
+/// Reads the entry as the server announced it; the local override and the effective level are
+/// read through [`ServiceView`].
 impl TryFrom<v1::ServiceEntry> for ServiceEntry {
     type Error = MappingError;
 
@@ -101,6 +149,59 @@ impl TryFrom<v1::ServiceEntry> for ServiceEntry {
             peer: parse(&entry.peer, "ServiceEntry.peer")?,
             service: convert(entry.service, "ServiceEntry.service")?,
             reachability: convert(entry.reachability, "ServiceEntry.reachability")?,
+        })
+    }
+}
+
+impl From<ServiceEntry> for v1::ServiceEntry {
+    fn from(entry: ServiceEntry) -> Self {
+        ServiceView::from(entry).into()
+    }
+}
+
+/// The effective level is worked out from the other two, never read, so a message that gives a
+/// different one cannot disagree with itself.
+impl TryFrom<v1::ServiceEntry> for ServiceView {
+    type Error = MappingError;
+
+    fn try_from(entry: v1::ServiceEntry) -> Result<Self, Self::Error> {
+        let local_level = entry
+            .local_level
+            .map(|level| AccessLevel::decode(level, "ServiceEntry.local_level"))
+            .transpose()?;
+        Ok(Self {
+            entry: entry.try_into()?,
+            local_level,
+        })
+    }
+}
+
+impl From<ServiceLevelChange> for v1::SetServiceLevelRequest {
+    fn from(change: ServiceLevelChange) -> Self {
+        Self {
+            peer: change.peer.to_string(),
+            transport: change.protocol.encode(),
+            port: u32::from(change.port.get()),
+            level: change.level.map(EnumField::encode),
+            profile: change.profile,
+        }
+    }
+}
+
+/// An empty `profile` is read as unset, since both mean the current profile.
+impl TryFrom<v1::SetServiceLevelRequest> for ServiceLevelChange {
+    type Error = MappingError;
+
+    fn try_from(request: v1::SetServiceLevelRequest) -> Result<Self, Self::Error> {
+        Ok(Self {
+            peer: parse(&request.peer, "SetServiceLevelRequest.peer")?,
+            protocol: Protocol::decode(request.transport, "SetServiceLevelRequest.transport")?,
+            port: service_port(request.port, "SetServiceLevelRequest.port")?,
+            level: request
+                .level
+                .map(|level| AccessLevel::decode(level, "SetServiceLevelRequest.level"))
+                .transpose()?,
+            profile: request.profile.filter(|profile| !profile.is_empty()),
         })
     }
 }
@@ -120,6 +221,22 @@ impl TryFrom<v1::ServiceList> for ServiceList {
         Ok(Self {
             services: convert_all(list.services)?,
         })
+    }
+}
+
+impl From<Vec<ServiceView>> for v1::ServiceList {
+    fn from(services: Vec<ServiceView>) -> Self {
+        Self {
+            services: encode_all(services),
+        }
+    }
+}
+
+impl TryFrom<v1::ServiceList> for Vec<ServiceView> {
+    type Error = MappingError;
+
+    fn try_from(list: v1::ServiceList) -> Result<Self, Self::Error> {
+        convert_all(list.services)
     }
 }
 

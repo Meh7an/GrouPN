@@ -6,21 +6,22 @@
 use std::{
     fs,
     net::{Ipv4Addr, SocketAddr},
+    num::NonZeroU16,
     path::Path,
     sync::Arc,
     time::Duration,
 };
 
 use axum::serve::{Listener, ListenerExt};
-use contract::{AgentError, v1};
+use contract::{AgentError, ServiceView, v1};
 use server::{
     api::AppState,
     db::{DbConnection, DbPool},
     host::fake::FakeHost,
 };
 use shared::{
-    CdnPort, CdnSettings, DeviceKind, Exit, LocalService, Peer, PeerStatus, Presence, Profile,
-    Timestamp,
+    AccessLevel, CdnPort, CdnSettings, DeviceKind, Exit, LocalService, Peer, PeerStatus, Presence,
+    Profile, Protocol, ServiceSpec, Timestamp,
     api::{ApiError, PeerList, ServiceList},
     bundle::BundleFile,
 };
@@ -221,6 +222,59 @@ impl Lab {
         }
     }
 
+    async fn views(&self) -> Result<Vec<ServiceView>, contract::Error> {
+        let response = self
+            .service
+            .list_services(Request::new(v1::ListServicesRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        match response.result.unwrap() {
+            v1::list_services_response::Result::Services(list) => Ok(list.try_into().unwrap()),
+            v1::list_services_response::Result::Error(error) => Err(refusal(error)),
+        }
+    }
+
+    /// The call as a client makes it: a refusal under the contract, or a gRPC status.
+    async fn set_level(
+        &self,
+        request: v1::SetServiceLevelRequest,
+    ) -> Result<Result<(), contract::Error>, tonic::Status> {
+        let response = self
+            .service
+            .set_service_level(Request::new(request))
+            .await?
+            .into_inner();
+        Ok(match response.result.unwrap() {
+            v1::set_service_level_response::Result::Done(_) => Ok(()),
+            v1::set_service_level_response::Result::Error(error) => Err(refusal(error)),
+        })
+    }
+
+    /// Replaces what `peer` announces on the server.
+    fn announce_as(&self, peer: &str, services: &[(u16, AccessLevel)]) {
+        let specs = services
+            .iter()
+            .map(|&(port, level)| ServiceSpec {
+                name: format!("Service {port}").parse().unwrap(),
+                protocol: Protocol::Tcp,
+                port: NonZeroU16::new(port).unwrap(),
+                level,
+            })
+            .collect();
+        self.on_server(|conn, _| {
+            server::actions::replace_services(conn, &peer.parse().unwrap(), specs, Timestamp::now())
+        })
+        .unwrap();
+    }
+
+    async fn disconnect(&self) {
+        self.service
+            .disconnect(Request::new(v1::DisconnectRequest {}))
+            .await
+            .unwrap();
+    }
+
     async fn free(&self) -> Result<Vec<u8>, contract::Error> {
         let response = self
             .service
@@ -262,6 +316,7 @@ impl Lab {
                         name: name.to_owned(),
                         transport: v1::Transport::Tcp.into(),
                         port: port.parse().unwrap(),
+                        ..Default::default()
                     }),
                     announced: *announced,
                 }
@@ -480,4 +535,262 @@ async fn test_spawned_sync_announces_once_the_agent_reaches_the_overlay() {
         assert!(tokio::time::Instant::now() < deadline, "never announced");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+fn level_request(
+    peer: &str,
+    port: u32,
+    level: Option<AccessLevel>,
+    profile: Option<&str>,
+) -> v1::SetServiceLevelRequest {
+    v1::SetServiceLevelRequest {
+        peer: peer.to_owned(),
+        transport: v1::Transport::Tcp.into(),
+        port,
+        level: level.map(|level| i32::from(v1::AccessLevel::from(level))),
+        profile: profile.map(str::to_owned),
+    }
+}
+
+/// laptop-02's pin for tcp/`port`.
+fn laptop_pin(port: u16) -> overlay_core::ServicePin {
+    overlay_core::ServicePin {
+        address: Ipv4Addr::new(10, 66, 0, 12),
+        protocol: Protocol::Tcp,
+        port: NonZeroU16::new(port).unwrap(),
+    }
+}
+
+/// The pins of a plan that carries one service while WireGuard has no routes: the agent's own
+/// pin for its sync, and the service's.
+fn with_own(service: overlay_core::ServicePin) -> Vec<overlay_core::ServicePin> {
+    vec![crate::pins::companion().unwrap(), service]
+}
+
+/// The view of laptop-02's tcp/`port`.
+fn laptop_view(views: &[ServiceView], port: u16) -> &ServiceView {
+    views
+        .iter()
+        .find(|view| {
+            view.entry.peer.as_str() == "laptop-02" && view.entry.service.port.get() == port
+        })
+        .unwrap()
+}
+
+#[tokio::test]
+async fn test_services_list_the_announced_local_and_effective_levels() {
+    let lab = lab(Some(Profile::Lan)).await;
+    lab.announce_as(
+        "laptop-02",
+        &[(22, AccessLevel::Full), (8080, AccessLevel::Lan)],
+    );
+
+    let views = lab.views().await.unwrap();
+    let ssh = laptop_view(&views, 22);
+    assert_eq!(ssh.announced_level(), AccessLevel::Full);
+    assert_eq!(
+        (ssh.local_level, ssh.effective_level()),
+        (None, AccessLevel::Full)
+    );
+
+    let set = level_request("laptop-02", 8080, Some(AccessLevel::Internet), None);
+    lab.set_level(set).await.unwrap().unwrap();
+
+    let views = lab.views().await.unwrap();
+    let web = laptop_view(&views, 8080);
+    assert_eq!(web.announced_level(), AccessLevel::Lan);
+    assert_eq!(web.local_level, Some(AccessLevel::Internet));
+    assert_eq!(web.effective_level(), AccessLevel::Internet);
+    assert_eq!(lab.saved().service_levels.len(), 1);
+
+    lab.set_level(level_request("laptop-02", 8080, None, None))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let views = lab.views().await.unwrap();
+    assert_eq!(laptop_view(&views, 8080).local_level, None);
+    assert!(lab.saved().service_levels.is_empty());
+}
+
+#[tokio::test]
+async fn test_set_service_level_refuses_what_it_cannot_apply() {
+    let lab = lab(Some(Profile::Lan)).await;
+    let ssh = |port, profile| level_request("laptop-02", port, Some(AccessLevel::Full), profile);
+
+    let before_a_sync = lab.set_level(ssh(22, None)).await.unwrap().unwrap_err();
+    assert_eq!(
+        before_a_sync,
+        contract::Error::Agent(AgentError::ServiceNotFound {
+            peer: "laptop-02".parse().unwrap(),
+            protocol: Protocol::Tcp,
+            port: NonZeroU16::new(22).unwrap(),
+        })
+    );
+
+    lab.announce_as("laptop-02", &[(22, AccessLevel::Lan)]);
+    lab.service.sync_round().await.unwrap();
+    for port in [0, 65_536] {
+        let status = lab.set_level(ssh(port, None)).await.unwrap_err();
+        assert_eq!(status.code(), tonic::Code::InvalidArgument, "port {port}");
+    }
+    let profiled = lab.set_level(ssh(22, Some("work"))).await.unwrap_err();
+    assert_eq!(profiled.code(), tonic::Code::InvalidArgument);
+    assert!(
+        profiled.message().contains("profile"),
+        "{}",
+        profiled.message()
+    );
+    let elsewhere = lab.set_level(ssh(23, None)).await.unwrap().unwrap_err();
+    assert!(matches!(
+        elsewhere,
+        contract::Error::Agent(AgentError::ServiceNotFound { .. })
+    ));
+    assert!(lab.saved().service_levels.is_empty());
+
+    lab.set_level(ssh(22, Some(""))).await.unwrap().unwrap();
+    assert_eq!(lab.saved().service_levels.len(), 1);
+}
+
+#[tokio::test]
+async fn test_a_full_service_is_kept_while_off_and_an_override_applies_at_once() {
+    let lab = lab(Some(Profile::Lan)).await;
+    lab.announce_as("laptop-02", &[(22, AccessLevel::Full)]);
+    lab.service.sync_round().await.unwrap();
+    assert_eq!(lab.status().services_kept, 0, "lan routes it anyway");
+
+    lab.disconnect().await;
+
+    let off = lab.status();
+    assert_eq!(off.connection, shared::ConnectionState::Off);
+    assert_eq!(off.services_kept, 1);
+    assert!(lab.tunnel.profile().is_some(), "WireGuard stays up for it");
+    assert_eq!(lab.router.last_plan().pins, with_own(laptop_pin(22)));
+    assert_eq!(
+        lab.tunnel.routes(),
+        Some(crate::parts::RoutePolicy::PinnedOnly)
+    );
+    let report = lab
+        .service
+        .export_diagnostics(Request::new(v1::ExportDiagnosticsRequest {
+            client: "test".to_owned(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::export_diagnostics_response::Result::Report(report)) = report.result else {
+        panic!("no report");
+    };
+    assert!(report.text.contains("Services kept"), "{}", report.text);
+    assert!(report.text.contains("laptop-02  tcp/22  full"));
+    assert!(report.text.contains("the agent's own  tcp/8066"));
+
+    let to = |level| level_request("laptop-02", 22, level, None);
+    lab.set_level(to(Some(AccessLevel::Internet)))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(lab.status().services_kept, 0);
+    assert!(lab.tunnel.profile().is_none());
+    assert!(lab.router.last_plan().pins.is_empty());
+
+    lab.set_level(to(None)).await.unwrap().unwrap();
+
+    assert_eq!(lab.status().services_kept, 1);
+    assert!(lab.tunnel.profile().is_some());
+    assert_eq!(lab.router.last_plan().pins, with_own(laptop_pin(22)));
+}
+
+#[tokio::test]
+async fn test_the_sync_withdraws_the_pin_of_a_service_that_went() {
+    let lab = lab(Some(Profile::Lan)).await;
+    lab.announce_as("laptop-02", &[(22, AccessLevel::Full)]);
+    lab.service.sync_round().await.unwrap();
+    lab.disconnect().await;
+    assert_eq!(lab.status().services_kept, 1);
+
+    lab.announce_as("laptop-02", &[]);
+    lab.service.sync_round().await.unwrap();
+
+    assert_eq!(lab.status().services_kept, 0);
+    assert!(lab.tunnel.profile().is_none());
+    assert!(lab.saved().directory.services.is_empty());
+}
+
+#[tokio::test]
+async fn test_an_override_and_the_services_kept_survive_a_restart() {
+    let lab = lab(Some(Profile::Lan)).await;
+    lab.announce_as("laptop-02", &[(8080, AccessLevel::Lan)]);
+    lab.service.sync_round().await.unwrap();
+    let full = Some(AccessLevel::Full);
+    lab.set_level(level_request("laptop-02", 8080, full, None))
+        .await
+        .unwrap()
+        .unwrap();
+    lab.disconnect().await;
+    assert_eq!(lab.status().services_kept, 1);
+
+    let tunnel = Arc::new(FakeTunnel::default());
+    let router = Arc::new(FakeRouter::default());
+    let parts = Parts {
+        transport: Arc::new(FakeTransport::default()),
+        router: Arc::clone(&router),
+        tunnel: Arc::clone(&tunnel),
+        probe: Arc::new(FakeProbe::default()),
+        clock: FakeClock::default(),
+    };
+    let settings = Settings {
+        frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        ..Settings::default()
+    };
+    let (agent, handle) = Agent::new(parts, settings);
+    tokio::spawn(agent.run());
+    let (_stop, stopping) = watch::channel(false);
+
+    let restarted = AgentService::restore(handle, lab.store.clone(), stopping, Start::default())
+        .await
+        .unwrap();
+
+    assert_eq!(restarted.status().borrow().services_kept, 1);
+    assert!(tunnel.profile().is_some());
+    assert_eq!(router.last_plan().pins, with_own(laptop_pin(8080)));
+    assert_eq!(tunnel.routes(), Some(crate::parts::RoutePolicy::PinnedOnly));
+    assert_eq!(lab.saved().service_levels.len(), 1);
+}
+
+#[tokio::test]
+async fn test_a_levelled_local_service_is_stored_and_announced_with_its_level() {
+    let lab = lab(Some(Profile::Lan)).await;
+    let level = |level: AccessLevel| v1::LocalService {
+        service: Some(v1::ServiceSpec {
+            name: "Files".to_owned(),
+            transport: v1::Transport::Tcp.into(),
+            port: 445,
+            level: i32::from(v1::AccessLevel::from(level)),
+        }),
+        announced: true,
+    };
+    let announce = |level| {
+        lab.service
+            .set_local_services(Request::new(v1::SetLocalServicesRequest {
+                services: vec![level],
+            }))
+    };
+
+    announce(level(AccessLevel::Full)).await.unwrap();
+
+    let announced = || async {
+        let services = lab.services().await.unwrap().services;
+        services
+            .into_iter()
+            .find(|entry| entry.peer.as_str() == "desk-01")
+            .map(|entry| entry.service.level)
+    };
+    assert_eq!(lab.saved().services[0].service.level, AccessLevel::Full);
+    assert_eq!(announced().await, Some(AccessLevel::Full));
+
+    announce(level(AccessLevel::Internet)).await.unwrap();
+
+    assert_eq!(announced().await, Some(AccessLevel::Internet));
 }

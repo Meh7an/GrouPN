@@ -2,12 +2,16 @@
 
 use std::{
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
-    sync::{Arc, atomic::Ordering},
-    time::Duration,
+    num::NonZeroU16,
+    sync::{
+        Arc, Once,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
-use overlay_core::{Mode, RouterInput, RouterPlan, TunnelState, WhenDown};
-use shared::{DomainMatch, RoutingRule, RuleListKind, RuleLists};
+use overlay_core::{Mode, RouterInput, RouterPlan, ServicePin, TunnelState, WhenDown};
+use shared::{DomainMatch, Protocol, RoutingRule, RuleListKind, RuleLists};
 use simple_dns::{RCODE, TYPE};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -51,12 +55,22 @@ fn sample() -> RuleLists {
 }
 
 fn plan(lists: &RuleLists, mode: Mode, tunnel: TunnelState) -> RouterPlan {
+    pinned_plan(lists, mode, tunnel, &[])
+}
+
+fn pinned_plan(
+    lists: &RuleLists,
+    mode: Mode,
+    tunnel: TunnelState,
+    pins: &[ServicePin],
+) -> RouterPlan {
     RouterPlan::new(RouterInput {
         lists,
         mode,
         tunnel,
         when_down: WhenDown::Wait,
         server_address: Ipv4Addr::new(203, 0, 113, 10),
+        pins,
     })
 }
 
@@ -658,4 +672,237 @@ async fn test_resolve_asks_the_physical_resolvers() {
     rig.platform
         .set_resolver(SocketAddr::from((Ipv4Addr::LOCALHOST, 1)));
     assert!(rig.router.resolve("edge.example").await.is_err());
+}
+
+/// Pins on loopback, which the fake platform's ordinary sockets can reach: the direct server's
+/// TCP and UDP port.
+fn pins(port: u16, protocols: &[Protocol]) -> Vec<ServicePin> {
+    protocols
+        .iter()
+        .map(|&protocol| ServicePin {
+            address: Ipv4Addr::LOCALHOST,
+            protocol,
+            port: NonZeroU16::new(port).unwrap(),
+        })
+        .collect()
+}
+
+async fn pinned(mode: Mode, tunnel: TunnelState, protocols: &[Protocol]) -> Rig {
+    let rig = Rig::new().await;
+    let pins = pins(rig.port, protocols);
+    let plan = pinned_plan(&RuleLists::new(), mode, tunnel, &pins);
+    rig.router.apply(&plan).await.unwrap();
+    rig
+}
+
+fn binds(rig: &Rig) -> (u32, u32) {
+    (
+        rig.platform.binds.load(Ordering::Relaxed),
+        rig.platform.overlay_binds.load(Ordering::Relaxed),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_pinned_flows_bind_to_wireguard_and_reach_the_service_in_every_state() {
+    for mode in Mode::ALL {
+        for tunnel in [TunnelState::Up, TunnelState::Down] {
+            let rig = pinned(mode, tunnel, &[Protocol::Tcp, Protocol::Udp]).await;
+            let mut host = rig.platform.host();
+            let service = SocketAddrV4::new(Ipv4Addr::LOCALHOST, rig.port);
+
+            let got = host.fetch(service, b"ping", DIRECT.len());
+            assert_eq!(got, Outcome::Data(DIRECT.to_vec()), "{mode:?} {tunnel:?}");
+            let reply = host.datagram(4001, service, b"ping");
+            assert_eq!(reply, Some(DIRECT.to_vec()), "{mode:?} {tunnel:?}");
+
+            assert_eq!(binds(&rig), (0, 2), "only the overlay bind is used");
+            assert!(rig.exit.targets().is_empty(), "a pin never uses the exit");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_pinned_address_refuses_other_ports_and_protocols_and_opens_no_socket() {
+    let rig = pinned(Mode::Internet, TunnelState::Up, &[Protocol::Tcp]).await;
+    let mut host = rig.platform.host();
+    let other_tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let other_udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let tcp_port = other_tcp.local_addr().unwrap().port();
+    let udp_port = other_udp.local_addr().unwrap().port();
+
+    let wrong_port = SocketAddrV4::new(Ipv4Addr::LOCALHOST, tcp_port);
+    assert_eq!(host.fetch(wrong_port, b"ping", 1), Outcome::Reset);
+    let wrong_protocol = SocketAddrV4::new(Ipv4Addr::LOCALHOST, rig.port);
+    assert_eq!(host.datagram(4001, wrong_protocol, b"ping"), None);
+    let wrong_udp_port = SocketAddrV4::new(Ipv4Addr::LOCALHOST, udp_port);
+    assert_eq!(host.datagram(4002, wrong_udp_port, b"ping"), None);
+
+    assert_eq!(binds(&rig), (0, 0), "no socket was made for them");
+    assert!(timeout(SHORT, other_tcp.accept()).await.is_err());
+    let mut buffer = [0; 16];
+    assert!(
+        timeout(SHORT, other_udp.recv_from(&mut buffer))
+            .await
+            .is_err()
+    );
+    assert!(rig.exit.targets().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_pinned_flow_is_reset_at_once_and_warned_once_when_the_bind_fails() {
+    warnings();
+    let before = PIN_WARNINGS.load(Ordering::Relaxed);
+    let rig = pinned(Mode::Off, TunnelState::Up, &[Protocol::Tcp, Protocol::Udp]).await;
+    let mut host = rig.platform.host();
+    let service = SocketAddrV4::new(Ipv4Addr::LOCALHOST, rig.port);
+    rig.platform.refuse_overlay.store(true, Ordering::Relaxed);
+
+    let started = Instant::now();
+    assert_eq!(host.fetch(service, b"ping", 1), Outcome::Reset);
+    assert_eq!(host.datagram(4001, service, b"ping"), None);
+    assert_eq!(host.fetch(service, b"ping", 1), Outcome::Reset);
+    assert!(started.elapsed() < Duration::from_secs(3), "no hang");
+
+    assert_eq!(binds(&rig), (0, 3), "never the physical interface");
+    assert_eq!(PIN_WARNINGS.load(Ordering::Relaxed) - before, 1);
+    rig.platform.refuse_overlay.store(false, Ordering::Relaxed);
+    let got = host.fetch(service, b"ping", DIRECT.len());
+    assert_eq!(got, Outcome::Data(DIRECT.to_vec()));
+    rig.platform.refuse_overlay.store(true, Ordering::Relaxed);
+    assert_eq!(host.fetch(service, b"ping", 1), Outcome::Reset);
+    assert_eq!(
+        PIN_WARNINGS.load(Ordering::Relaxed) - before,
+        2,
+        "a new run of failures is reported again"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_pinned_dns_port_is_not_taken_by_the_routers_resolver() {
+    let rig = Rig::new().await;
+    let pin = ServicePin {
+        address: Ipv4Addr::LOCALHOST,
+        protocol: Protocol::Udp,
+        port: NonZeroU16::new(53).unwrap(),
+    };
+    let plan = pinned_plan(&RuleLists::new(), Mode::Full, TunnelState::Up, &[pin]);
+    rig.router.apply(&plan).await.unwrap();
+    let host = rig.platform.host();
+    let query = dns::tests::query("example.com", TYPE::A);
+    let client = SocketAddr::from((TUN.address, 4001));
+    let resolver = SocketAddr::from((Ipv4Addr::LOCALHOST, 53));
+
+    // Nothing listens there, so no answer is awaited: only where the datagram went.
+    host.send_packet(packet::build(client, resolver, &query).unwrap());
+    assert!(host.packet(SHORT, |_| Some(())).is_none());
+
+    assert_eq!(binds(&rig), (0, 1));
+    assert_eq!(
+        rig.exit.tls_dials(),
+        0,
+        "nothing was asked through the exit"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_pins_open_the_tun_and_hand_the_platform_their_overlay_routes() {
+    let rig = Rig::new().await;
+    let pins = pins(rig.port, &[Protocol::Tcp, Protocol::Udp]);
+    let plan = pinned_plan(&RuleLists::new(), Mode::Off, TunnelState::Up, &pins);
+
+    rig.router.apply(&plan).await.unwrap();
+    rig.router.apply(&plan).await.unwrap();
+    assert_eq!(rig.router.tun_up(), Some(true));
+    rig.router
+        .apply(&pinned_plan(
+            &RuleLists::new(),
+            Mode::Off,
+            TunnelState::Up,
+            &[],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(rig.router.tun_up(), None);
+
+    let asked = rig.platform.asked();
+    let [
+        Asked::Sweep,
+        Asked::Open,
+        Asked::Configure(wanted),
+        Asked::Clear,
+    ] = asked.as_slice()
+    else {
+        panic!("{asked:?}");
+    };
+    let texts =
+        |networks: &[crate::Network]| networks.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(texts(&wanted.tun_routes), ["127.0.0.1/32"]);
+    assert_eq!(texts(&wanted.overlay_routes), ["127.0.0.1/32"]);
+    assert!(wanted.excluded_routes.is_empty());
+    assert_eq!(wanted.dns, DnsCapture::None);
+}
+
+#[tokio::test]
+async fn test_router_lends_the_platform_it_was_made_with() {
+    let rig = Rig::new().await;
+
+    assert!(Arc::ptr_eq(rig.router.platform(), &rig.platform));
+    rig.router
+        .platform()
+        .refuse_overlay
+        .store(true, Ordering::Relaxed);
+    assert!(rig.platform.refuse_overlay.load(Ordering::Relaxed));
+}
+
+/// Counts the warnings about a pinned flow that could not be bound, from every thread.
+static PIN_WARNINGS: AtomicUsize = AtomicUsize::new(0);
+
+/// Installs, once, a subscriber that counts [`PIN_WARNINGS`] and drops the rest.
+fn warnings() {
+    static INSTALL: Once = Once::new();
+    INSTALL.call_once(|| {
+        // Global, because the flows run on the runtime's worker threads.
+        let _ = tracing::subscriber::set_global_default(CountWarnings);
+    });
+}
+
+struct CountWarnings;
+
+#[derive(Default)]
+struct Message(String);
+
+impl tracing::field::Visit for Message {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
+}
+
+impl tracing::Subscriber for CountWarnings {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        *metadata.level() <= tracing::Level::WARN
+    }
+
+    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut message = Message::default();
+        event.record(&mut message);
+        if *event.metadata().level() == tracing::Level::WARN
+            && message.0.starts_with("a pinned flow could not be bound")
+        {
+            PIN_WARNINGS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn enter(&self, _span: &tracing::span::Id) {}
+
+    fn exit(&self, _span: &tracing::span::Id) {}
 }

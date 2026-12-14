@@ -111,6 +111,7 @@ fn describe_agent(error: &AgentError) -> String {
         AgentError::PortInUse { port, by: Some(by) } => strings::error_port_in_use(*port, by),
         AgentError::PortInUse { port, by: None } => strings::error_port_in_use_unknown(*port),
         AgentError::RuleNotFound { .. } => strings::ERROR_RULE_NOT_FOUND.to_owned(),
+        AgentError::ServiceNotFound { .. } => strings::ERROR_SERVICE_NOT_FOUND.to_owned(),
     }
 }
 

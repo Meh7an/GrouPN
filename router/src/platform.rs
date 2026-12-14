@@ -1,5 +1,5 @@
 //! What the router needs from each OS (M2.3-M2.5): the TUN, its routes and DNS, and sockets that
-//! stay on the physical network.
+//! stay on the physical network, or, for a pinned service, on the WireGuard interface.
 
 use std::{
     io,
@@ -78,6 +78,12 @@ pub struct NetworkConfig {
     pub excluded_routes: Vec<Network>,
     /// The names sent to the router's resolver.
     pub dns: DnsCapture,
+    /// The pinned addresses' `/32`s, which the platform must be able to route on the WireGuard
+    /// interface at a high metric, below the TUN's own routes: where a socket bound to an
+    /// interface with no route to its destination fails (Windows) this lets the pinned flows'
+    /// sockets connect. Where the bound socket needs no route (Linux, macOS) the platform sets
+    /// nothing. They are also in `tun_routes`, which is what takes the flows into the router.
+    pub overlay_routes: Vec<Network>,
 }
 
 /// One default route of the physical network.
@@ -152,6 +158,17 @@ pub trait Platform: Send + Sync + 'static {
     /// # Errors
     /// Returns why the OS refused.
     fn bind(&self, socket: &Socket, domain: Domain) -> io::Result<()>;
+
+    /// Keeps `socket` of family `domain` on the WireGuard interface, so that a pinned flow leaves
+    /// with this device's overlay address, whatever the routes say. The router only asks for IPv4.
+    /// A platform without the overlay interface known refuses; the router then resets the flow.
+    ///
+    /// # Errors
+    /// Returns why the OS refused, or `Unsupported` where the platform has no such binding.
+    fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
+        let _ = (socket, domain);
+        Err(io::ErrorKind::Unsupported.into())
+    }
 
     /// The physical network's own DNS servers, never the router's resolver. Asked at each lookup,
     /// so it must answer from memory.

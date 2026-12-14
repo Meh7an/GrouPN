@@ -7,7 +7,8 @@
 use std::time::Duration;
 
 use shared::{
-    ClientProfile, ConnectionState, LocalService, Peer, PeerName, PeerStatus, ServiceSpec,
+    AgentStatus, ClientProfile, ConnectionState, LocalService, Peer, PeerName, PeerStatus,
+    ServiceSpec,
     api::{Exits, ServiceList},
 };
 use tracing::{info, warn};
@@ -50,18 +51,23 @@ pub(crate) fn on_overlay(connection: ConnectionState) -> bool {
     )
 }
 
-/// Runs rounds while the agent is on the overlay, until the agent stops. A round runs at once
-/// on reaching the overlay and whenever `service` is woken.
+/// Whether the sync can reach the server now: on the overlay, or with services kept, which
+/// keep WireGuard up while off or in the internet profile with no route of its own. The router
+/// then also pins the companion's address and port (`pins::plan_pins`), and that pin exists
+/// exactly while some service is kept, so the two conditions are one.
+fn reaches_server(status: &AgentStatus) -> bool {
+    on_overlay(status.connection) || status.services_kept > 0
+}
+
+/// Runs rounds while the agent reaches the server, until the agent stops. A round runs at once
+/// on reaching it and whenever `service` is woken. Keeping services while off is also what
+/// lets a peer's withdrawal of one reach this device.
 pub(crate) async fn run(service: AgentService) {
     let mut status = service.status();
     let mut backoff = Backoff::default();
     let mut failing: Option<String> = None;
     loop {
-        if status
-            .wait_for(|status| on_overlay(status.connection))
-            .await
-            .is_err()
-        {
+        if status.wait_for(reaches_server).await.is_err() {
             return;
         }
         let outcome = service.sync_round().await;
@@ -70,7 +76,7 @@ pub(crate) async fn run(service: AgentService) {
         tokio::select! {
             () = tokio::time::sleep(wait) => {}
             () = service.woken() => {}
-            left = status.wait_for(|status| !on_overlay(status.connection)) => {
+            left = status.wait_for(|status| !reaches_server(status)) => {
                 if left.is_err() {
                     return;
                 }
@@ -178,7 +184,49 @@ mod tests {
             name: name.parse().unwrap(),
             protocol: Protocol::Tcp,
             port: NonZeroU16::new(port).unwrap(),
+            level: Default::default(),
         }
+    }
+
+    fn status_with(connection: ConnectionState, services_kept: u32) -> AgentStatus {
+        AgentStatus {
+            connection,
+            selection: None,
+            exits: Vec::new(),
+            routes: Default::default(),
+            rules: Default::default(),
+            services_kept,
+            address: None,
+            health: None,
+        }
+    }
+
+    #[test]
+    fn test_the_server_is_reached_on_the_overlay_or_with_services_kept() {
+        let selection = |profile| shared::Selection {
+            profile,
+            exit: shared::Exit::Reality,
+        };
+        let since = Timestamp::from_unix_seconds(1);
+        let connected = |profile| ConnectionState::Connected {
+            selection: selection(profile),
+            since,
+        };
+
+        assert!(reaches_server(&status_with(
+            connected(shared::Profile::Lan),
+            0
+        )));
+        assert!(!reaches_server(&status_with(
+            connected(shared::Profile::Internet),
+            0
+        )));
+        assert!(reaches_server(&status_with(
+            connected(shared::Profile::Internet),
+            2
+        )));
+        assert!(!reaches_server(&status_with(ConnectionState::Off, 0)));
+        assert!(reaches_server(&status_with(ConnectionState::Off, 1)));
     }
 
     #[test]

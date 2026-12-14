@@ -6,8 +6,8 @@
 //!   which checks every field and returns a [`MappingError`].
 //! - [`Error`] and [`AgentError`]: why a call was refused, the `Error` message of every unary
 //!   response.
-//! - [`BundleSummary`]: a result with no `shared` counterpart. [`RuleImport`] and its skipped
-//!   lines are `shared`'s, re-exported here.
+//! - [`BundleSummary`], [`ServiceView`] and [`ServiceLevelChange`]: messages with no `shared`
+//!   counterpart. [`RuleImport`] and its skipped lines are `shared`'s, re-exported here.
 //!
 //! Admin outcomes go one way only. [`admin_outcome_to_proto`] turns an exported bundle into
 //! files, which the apps save as they are.
@@ -19,7 +19,7 @@ mod types;
 pub use error::{AgentError, Error, MappingError};
 pub use mapping::{admin_outcome_to_proto, timestamp_to_proto};
 pub use shared::{RuleImport, SkipReason, SkippedLine};
-pub use types::BundleSummary;
+pub use types::{BundleSummary, ServiceLevelChange, ServiceView};
 
 /// The contract revision this crate serves, which `GetAgentInfo` reports.
 ///
@@ -36,7 +36,12 @@ pub use types::BundleSummary;
 /// Revision 8 adds `ConnectionState.Reconnecting.cause` and `ExportDiagnostics` (M6.1).
 /// Revision 9 removes `HealthCheck.legacy_services` and reserves its number.
 /// Revision 10 adds `GetUpdates`, `SetAutoUpdate` and `CheckForUpdates` (v0.2 M1.3).
-pub const CONTRACT_REVISION: u32 = 10;
+/// Revision 11 adds service access levels (v0.2 M3.1): `AccessLevel`, `ServiceSpec.level`,
+/// `ServiceEntry.announced_level`, `local_level` and `effective_level`, `SetServiceLevel`,
+/// `AgentError.ServiceNotFound` and `ValidationError.AccessLevel`.
+/// Revision 12 adds `AgentStatus.services_kept`, the services the tunnel keeps by pin: "off, N
+/// services kept" (v0.2 M3.1).
+pub const CONTRACT_REVISION: u32 = 12;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

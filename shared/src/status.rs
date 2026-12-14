@@ -221,6 +221,12 @@ pub struct AgentStatus {
     pub exits: Vec<Exit>,
     pub routes: Routes,
     pub rules: RuleCounts,
+    /// How many peer services the tunnel carries by pin although the profile would not route
+    /// them: those whose level reaches the internet profile while connected in it, or is full
+    /// while off. Zero in the other profiles, where the overlay is routed anyway. Off with
+    /// some is "off, N services kept".
+    #[serde(default)]
+    pub services_kept: u32,
     /// This device's overlay address; `None` until a profile is imported.
     pub address: Option<Ipv4Addr>,
     /// The latest health check; `None` before the first one.
@@ -289,6 +295,7 @@ mod tests {
                 always: 3,
                 never: 2,
             },
+            services_kept: 2,
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(HealthCheck {
                 checked_at: Timestamp::from_unix_seconds(1_764_320_160),
@@ -331,6 +338,7 @@ mod tests {
         );
         let status: AgentStatus = serde_json::from_str(json).unwrap();
         assert!(status.exits.is_empty());
+        assert_eq!(status.services_kept, 0);
         assert_eq!(status.selection, None);
     }
 }

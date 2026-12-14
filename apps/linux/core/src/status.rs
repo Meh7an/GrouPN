@@ -885,6 +885,7 @@ pub(crate) mod tests {
             exits: vec![Exit::Reality],
             routes,
             rules: RuleCounts::default(),
+            services_kept: 0,
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: None,
         }
@@ -897,6 +898,7 @@ pub(crate) mod tests {
             exits: Vec::new(),
             routes: Routes::default(),
             rules: RuleCounts::default(),
+            services_kept: 0,
             address: None,
             health: None,
         }

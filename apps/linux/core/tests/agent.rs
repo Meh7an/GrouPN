@@ -351,6 +351,7 @@ async fn test_a_peers_services_are_replaced_by_a_signed_whole_list() {
         name: "Web".parse().unwrap(),
         protocol: Protocol::Tcp,
         port: 8443.try_into().unwrap(),
+        level: Default::default(),
     };
 
     let answer = run_admin(

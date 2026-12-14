@@ -1,9 +1,10 @@
 //! The direct way out, on the physical interface: a destination the TUN routes in cannot loop back
-//! into it, and names are asked of the physical network's own resolvers.
+//! into it, and names are asked of the physical network's own resolvers. A pinned service's
+//! sockets are made here too, but bound to the WireGuard interface instead.
 
 use std::{
     io,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4},
     time::Duration,
 };
 
@@ -28,7 +29,51 @@ const MAX_MESSAGE: usize = 65_535;
 ///
 /// Socket, bind or connect errors, or a timeout.
 pub async fn tcp(platform: &impl Platform, target: SocketAddr) -> io::Result<TcpStream> {
-    let socket = socket(platform, target, Type::STREAM, Protocol::TCP)?;
+    let socket = socket(
+        platform,
+        target,
+        Type::STREAM,
+        Protocol::TCP,
+        Bind::Physical,
+    )?;
+    connect_tcp(socket, target).await
+}
+
+/// # Errors
+///
+/// Socket, bind or connect errors.
+pub async fn udp(platform: &impl Platform, target: SocketAddr) -> io::Result<UdpSocket> {
+    let socket = socket(platform, target, Type::DGRAM, Protocol::UDP, Bind::Physical)?;
+    connect_udp(socket, target).await
+}
+
+/// A TCP socket for a pinned service, bound to the WireGuard interface, not yet connected. The
+/// pinned address is an IPv4 overlay address, so there is no IPv6 form.
+///
+/// # Errors
+///
+/// Socket or bind errors; the bind is [`Platform::bind_overlay`].
+pub fn overlay_tcp(platform: &impl Platform, target: SocketAddrV4) -> io::Result<Socket> {
+    let target = SocketAddr::V4(target);
+    socket(platform, target, Type::STREAM, Protocol::TCP, Bind::Overlay)
+}
+
+/// As [`overlay_tcp`], for UDP.
+///
+/// # Errors
+///
+/// Socket or bind errors.
+pub fn overlay_udp(platform: &impl Platform, target: SocketAddrV4) -> io::Result<Socket> {
+    let target = SocketAddr::V4(target);
+    socket(platform, target, Type::DGRAM, Protocol::UDP, Bind::Overlay)
+}
+
+/// Connects a socket from [`overlay_tcp`], or one the platform bound.
+///
+/// # Errors
+///
+/// Connect errors, or a timeout.
+pub async fn connect_tcp(socket: Socket, target: SocketAddr) -> io::Result<TcpStream> {
     let socket = TcpSocket::from_std_stream(socket.into());
     let stream = timeout(DIAL_TIMEOUT, socket.connect(target))
         .await
@@ -37,11 +82,12 @@ pub async fn tcp(platform: &impl Platform, target: SocketAddr) -> io::Result<Tcp
     Ok(stream)
 }
 
+/// As [`connect_tcp`], for a datagram socket.
+///
 /// # Errors
 ///
-/// Socket, bind or connect errors.
-pub async fn udp(platform: &impl Platform, target: SocketAddr) -> io::Result<UdpSocket> {
-    let socket = socket(platform, target, Type::DGRAM, Protocol::UDP)?;
+/// Bind or connect errors.
+pub async fn connect_udp(socket: Socket, target: SocketAddr) -> io::Result<UdpSocket> {
     let any = match target {
         SocketAddr::V4(_) => SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
         SocketAddr::V6(_) => SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)),
@@ -52,15 +98,26 @@ pub async fn udp(platform: &impl Platform, target: SocketAddr) -> io::Result<Udp
     Ok(socket)
 }
 
+/// Which interface a flow's socket is kept on.
+#[derive(Debug, Clone, Copy)]
+enum Bind {
+    Physical,
+    Overlay,
+}
+
 fn socket(
     platform: &impl Platform,
     target: SocketAddr,
     kind: Type,
     protocol: Protocol,
+    bind: Bind,
 ) -> io::Result<Socket> {
     let domain = Domain::for_address(target);
     let socket = Socket::new(domain, kind, Some(protocol))?;
-    platform.bind(&socket, domain)?;
+    match bind {
+        Bind::Physical => platform.bind(&socket, domain)?,
+        Bind::Overlay => platform.bind_overlay(&socket, domain)?,
+    }
     socket.set_nonblocking(true)?;
     Ok(socket)
 }

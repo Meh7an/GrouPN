@@ -182,6 +182,14 @@ impl<P: Platform, E: Exit> Router<P, E> {
             .then(|| self.alive.load(Ordering::Acquire))
     }
 
+    /// The platform the router was made with, which it drives itself: a caller may use what the
+    /// platform offers besides [`Platform`], such as naming WireGuard's interface for pinned
+    /// services. The router keeps the platform by value, so this borrows it for as long as the
+    /// router lives.
+    pub fn platform(&self) -> &P {
+        &self.core.platform
+    }
+
     /// Resolves a name on the physical network, past the router and the exit.
     ///
     /// # Errors
@@ -303,7 +311,7 @@ impl<P: Platform, E: Exit> Router<P, E> {
     }
 }
 
-/// What `plan` needs the platform to set.
+/// What `plan` needs the platform to set; each pinned address also needs its overlay route.
 fn network(plan: &RouterPlan) -> Result<NetworkConfig, Error> {
     let networks = |texts: &[String]| -> Result<Vec<Network>, Error> {
         texts.iter().map(|text| text.parse()).collect()
@@ -318,10 +326,20 @@ fn network(plan: &RouterPlan) -> Result<NetworkConfig, Error> {
     } else {
         DnsCapture::Names(names)
     };
+    let mut pinned: Vec<Ipv4Addr> = plan.pins.iter().map(|pin| pin.address).collect();
+    pinned.sort();
+    pinned.dedup();
     Ok(NetworkConfig {
         tun_routes: networks(&plan.tun_routes)?,
         excluded_routes: networks(&plan.excluded_routes)?,
         dns,
+        overlay_routes: pinned
+            .into_iter()
+            .map(|address| Network {
+                address: address.into(),
+                prefix_len: 32,
+            })
+            .collect(),
     })
 }
 

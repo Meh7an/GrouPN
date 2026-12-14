@@ -6,10 +6,10 @@
 
 use diesel::{Insertable, Queryable, Selectable, sqlite::Sqlite};
 use shared::{
-    AdminAction, AdminKeyAlgorithm, CdnPath, CdnPort, CertificatePem, DeviceKind, DomainName, Host,
-    HostNumber, Ipv4Network, KeyFingerprint, PeerName, Protocol, RealityPrivateKey,
-    RealityPublicKey, ServiceName, ShortId, Timestamp, TlsPrivateKeyPem, VlessUuid, WgPrivateKey,
-    WgPublicKey,
+    AccessLevel, AdminAction, AdminKeyAlgorithm, CdnPath, CdnPort, CertificatePem, DeviceKind,
+    DomainName, Host, HostNumber, Ipv4Network, KeyFingerprint, PeerName, Protocol,
+    RealityPrivateKey, RealityPublicKey, ServiceName, ShortId, Timestamp, TlsPrivateKeyPem,
+    VlessUuid, WgPrivateKey, WgPublicKey,
     api::{ApiError, Nonce},
 };
 
@@ -124,6 +124,7 @@ pub struct ServiceRow {
     pub announced_at: Timestamp,
     pub probe_state: String,
     pub checked_at: Option<Timestamp>,
+    pub level: AccessLevel,
 }
 
 #[derive(Debug, Insertable)]
@@ -137,6 +138,7 @@ pub struct NewService<'a> {
     pub announced_at: Timestamp,
     pub probe_state: &'static str,
     pub checked_at: Option<Timestamp>,
+    pub level: AccessLevel,
 }
 
 #[derive(Debug, Queryable, Selectable)]

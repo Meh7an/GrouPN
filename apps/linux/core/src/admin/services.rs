@@ -330,6 +330,7 @@ mod tests {
                 name: name.parse().unwrap(),
                 protocol: Protocol::Tcp,
                 port: port.try_into().unwrap(),
+                level: Default::default(),
             },
             reachability: Reachability::NotChecked,
         }

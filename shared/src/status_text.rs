@@ -17,7 +17,10 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
     let mut line = |name: &str, value: String| {
         let _ = writeln!(text, "{name:<12}{value}");
     };
-    line("connection", connection(&status.connection, now));
+    line(
+        "connection",
+        connection(&status.connection, status.services_kept, now),
+    );
     if let Some(selection) = status.selection {
         line("selection", selection_text(selection));
     }
@@ -48,6 +51,9 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
             status.rules.always, status.rules.never
         ),
     );
+    if status.services_kept > 0 && status.connection != ConnectionState::Off {
+        line("services", format!("{} kept", status.services_kept));
+    }
     if let Some(health) = &status.health {
         for (name, value) in health_lines(health, now) {
             line(name, value);
@@ -56,8 +62,15 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
     text
 }
 
-fn connection(state: &ConnectionState, now: Timestamp) -> String {
+/// "1 service kept" or "3 services kept".
+fn kept_text(count: u32) -> String {
+    let noun = if count == 1 { "service" } else { "services" };
+    format!("{count} {noun} kept")
+}
+
+fn connection(state: &ConnectionState, services_kept: u32, now: Timestamp) -> String {
     match *state {
+        ConnectionState::Off if services_kept > 0 => format!("off, {}", kept_text(services_kept)),
         ConnectionState::Off => "off".to_owned(),
         ConnectionState::Connecting { selection } => {
             format!("connecting ({})", selection_text(selection))
@@ -258,6 +271,7 @@ mod tests {
                 always: 2,
                 never: 0,
             },
+            services_kept: 0,
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
         };
@@ -289,6 +303,7 @@ mod tests {
             exits: vec![Exit::Reality],
             routes: Routes::default(),
             rules: RuleCounts::default(),
+            services_kept: 0,
             address: None,
             health: None,
         };
@@ -299,6 +314,61 @@ mod tests {
             text.contains("reconnecting (lan via reality) for 3s, after a network change or wake"),
             "{text}"
         );
+    }
+
+    fn off_keeping(services_kept: u32) -> AgentStatus {
+        AgentStatus {
+            connection: ConnectionState::Off,
+            selection: None,
+            exits: Vec::new(),
+            routes: Routes::default(),
+            rules: RuleCounts::default(),
+            services_kept,
+            address: None,
+            health: None,
+        }
+    }
+
+    #[test]
+    fn test_status_off_says_how_many_services_are_kept() {
+        let none = self::status(&off_keeping(0), at(0));
+        assert!(none.contains("connection  off\n"), "{none}");
+        assert!(!none.contains("services"), "{none}");
+
+        let one = self::status(&off_keeping(1), at(0));
+        assert!(one.contains("connection  off, 1 service kept\n"), "{one}");
+        assert!(!one.contains("\nservices"), "{one}");
+
+        let three = self::status(&off_keeping(3), at(0));
+        assert!(
+            three.contains("connection  off, 3 services kept\n"),
+            "{three}"
+        );
+    }
+
+    #[test]
+    fn test_status_connected_in_internet_lists_the_services_kept() {
+        let selection = Selection {
+            profile: Profile::Internet,
+            exit: Exit::Reality,
+        };
+        let status = AgentStatus {
+            connection: ConnectionState::Connected {
+                selection,
+                since: at(0),
+            },
+            selection: Some(selection),
+            services_kept: 2,
+            ..off_keeping(2)
+        };
+
+        let text = self::status(&status, at(60));
+
+        assert!(
+            text.contains("connected (internet via reality) for 1m 0s\n"),
+            "{text}"
+        );
+        assert!(text.contains("services    2 kept\n"), "{text}");
     }
 
     #[test]

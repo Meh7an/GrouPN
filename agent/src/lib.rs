@@ -20,12 +20,15 @@ mod error;
 mod exit;
 #[cfg(test)]
 mod fake;
+#[cfg(unix)]
+mod iface;
 #[cfg(target_os = "linux")]
 mod linux;
 mod logs;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod parts;
+pub mod pins;
 mod process;
 mod restart;
 pub mod resume;

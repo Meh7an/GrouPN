@@ -15,10 +15,7 @@ use std::{
 use keeper::Adapter as Kept;
 use libloading::os::windows::{Library, Symbol};
 use router::Network;
-use shared::{
-    ClientProfile, Ipv4Network, Timestamp,
-    method::{OVERLAY_PREFIX_LEN, overlay_network},
-};
+use shared::{ClientProfile, Ipv4Network, Timestamp};
 use tokio::task::spawn_blocking;
 use windows_sys::{
     Win32::{Foundation::ERROR_MORE_DATA, NetworkManagement::Ndis::NET_LUID_LH},
@@ -31,6 +28,7 @@ use super::{
     sys::is,
 };
 use crate::{
+    overlay::{OverlayInterface, RoutePolicy, subnet_routes},
     routes::Route,
     wg_config::{self, Config},
 };
@@ -107,13 +105,43 @@ impl WireGuard {
         }
     }
 
-    /// Brings wg0 up for `profile`, replacing the one that is up.
+    /// Brings wg0 up for `profile` with every route, replacing the one that is up.
     ///
     /// # Errors
     /// Returns why the adapter could not be made or set up; nothing of it is left then.
     pub async fn up(&self, profile: &ClientProfile) -> Result<(), Error> {
+        self.up_with(profile, RoutePolicy::Full).await
+    }
+
+    /// Brings wg0 up for `profile` as `routes` says, replacing the one that is up: the adapter is
+    /// removed and made again, which is also how a change of policy is made. With
+    /// [`RoutePolicy::PinnedOnly`] the adapter holds the overlay address as a `/32`, so Windows
+    /// adds no connected overlay route, and no route of ours is added; WireGuardNT makes none
+    /// from the peer's allowed IPs. The routes of an adapter go with it, so `down` and `sweep`
+    /// leave nothing of either policy.
+    ///
+    /// # Errors
+    /// Returns why the adapter could not be made or set up; nothing of it is left then.
+    pub async fn up_with(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), Error> {
         let profile = profile.clone();
-        self.blocking(move |shared| shared.up(&profile)).await
+        self.blocking(move |shared| shared.up(&profile, routes))
+            .await
+    }
+
+    /// The adapter's interface index and name while wg0 is up, which pinned services' sockets
+    /// are bound to; `None` while it is not. Windows names the adapter as the keeper made it.
+    pub fn interface(&self) -> Option<OverlayInterface> {
+        let luid = self.shared.lock().as_ref()?.luid;
+        match network::index_of_luid(luid) {
+            Ok(index) => Some(OverlayInterface {
+                index,
+                name: network::alias(luid),
+            }),
+            Err(error) => {
+                tracing::warn!(%error, "reading wg0's interface index failed");
+                None
+            }
+        }
     }
 
     /// Takes wg0 down, also one an earlier run left with the keeper; nothing to take down is no
@@ -131,8 +159,22 @@ impl WireGuard {
     /// # Errors
     /// Returns why the keeper or the driver could not be asked.
     pub async fn adopt(&self, profile: &ClientProfile) -> Result<bool, Error> {
+        self.adopt_with(profile, RoutePolicy::Full).await
+    }
+
+    /// As [`adopt`](Self::adopt), for an adapter made with `routes`: one made with the other
+    /// policy is not kept, as its address has another prefix length.
+    ///
+    /// # Errors
+    /// Returns why the keeper or the driver could not be asked.
+    pub async fn adopt_with(
+        &self,
+        profile: &ClientProfile,
+        routes: RoutePolicy,
+    ) -> Result<bool, Error> {
         let profile = profile.clone();
-        self.blocking(move |shared| shared.adopt(&profile)).await
+        self.blocking(move |shared| shared.adopt(&profile, routes))
+            .await
     }
 
     /// Leaves wg0 up with the keeper for the next run. Without a keeper it goes down. Returns
@@ -181,7 +223,7 @@ impl Shared {
         self.adapter.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn up(&self, profile: &ClientProfile) -> Result<(), Error> {
+    fn up(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), Error> {
         let mut adapter = self.lock();
         *adapter = None;
         self.release()?;
@@ -204,7 +246,7 @@ impl Shared {
             }
             None => Adapter::create(api),
         };
-        let set_up = made.and_then(|made| made.set_up(profile).map(|()| made));
+        let set_up = made.and_then(|made| made.set_up(profile, routes).map(|()| made));
         match set_up {
             Ok(made) => {
                 *adapter = Some(made);
@@ -229,7 +271,7 @@ impl Shared {
         self.release()
     }
 
-    fn adopt(&self, profile: &ClientProfile) -> Result<bool, Error> {
+    fn adopt(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<bool, Error> {
         let Some(keeper) = &self.keeper else {
             return Ok(false);
         };
@@ -241,10 +283,12 @@ impl Shared {
         };
         let adapter = Adapter::open(Arc::new(Api::load(&self.dll)?), luid)?;
         let address = IpAddr::V4(profile.peer.address());
-        let holder = network::holder_of(address, None)
+        let holder = network::holder_with_prefix(address, None)
             .map_err(Error::windows("reading this machine's addresses"))?;
+        let made_with = holder.and_then(|(_, prefix)| RoutePolicy::from_address_prefix_len(prefix));
         let set = adapter.state()? == STATE_UP
-            && holder == Some(luid)
+            && holder.map(|(holder, _)| holder) == Some(luid)
+            && made_with == Some(routes)
             && wg_config::set_for(profile, adapter.configuration()?.as_bytes());
         if set {
             tracing::info!("kept the WireGuard adapter the last run handed over");
@@ -409,7 +453,7 @@ impl Adapter {
         })
     }
 
-    fn set_up(&self, profile: &ClientProfile) -> Result<(), Error> {
+    fn set_up(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), Error> {
         self.configure(&Config::for_profile(profile))?;
         let address = IpAddr::V4(profile.peer.address());
         network::set_up_interface(AdapterSetup {
@@ -418,14 +462,12 @@ impl Adapter {
             mtu: Some(u32::from(profile.node_mtu)),
         })
         .map_err(Error::windows("setting wg0's MTU"))?;
-        network::add_address(self.luid, address, OVERLAY_PREFIX_LEN)
+        network::add_address(self.luid, address, routes.address_prefix_len())
             .map_err(Error::windows("setting wg0's address"))?;
         self.set_state(STATE_UP)?;
-        for network in &profile.lan_routes {
-            // The address' own prefix routes the overlay.
-            if *network != overlay_network() {
-                self.route(network)?;
-            }
+        // The address' own prefix routes the overlay under `Full`; nothing is added otherwise.
+        for network in subnet_routes(profile, routes) {
+            self.route(&network)?;
         }
         Ok(())
     }
@@ -438,6 +480,7 @@ impl Adapter {
             },
             luid: self.luid,
             next_hop: None,
+            metric: 0,
         };
         network::add_route(&route)
             .map(drop)
@@ -552,6 +595,12 @@ mod tests {
             wireguard.down().await.unwrap();
             assert_eq!(wireguard.stats().await.unwrap(), Stats::default());
         });
+    }
+
+    #[test]
+    fn test_interface_is_none_while_nothing_is_up() {
+        let wireguard = WireGuard::new(PathBuf::from(r"C:\none\wireguard.dll"), None);
+        assert_eq!(wireguard.interface(), None);
     }
 
     #[test]

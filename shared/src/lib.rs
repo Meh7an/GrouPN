@@ -60,7 +60,10 @@ pub use rules::{
 };
 pub use rules_file::{RULES_FILE_FORMAT, RULES_FILE_NAME, RuleImport, SkipReason, SkippedLine};
 pub use secret::REDACTED;
-pub use service::{LocalService, Protocol, Reachability, ServiceEntry, ServiceName, ServiceSpec};
+pub use service::{
+    AccessLevel, LocalService, Protocol, Reachability, ServiceEntry, ServiceLevelOverride,
+    ServiceName, ServiceSpec,
+};
 pub use state_json::{CdnKeys, ClientKeys, ServerKeys, ServerState, StateError};
 pub use status::{
     AgentStatus, ConnectionState, ExitFailure, ExitHealth, HealthCheck, PortHealth, ProcessEntry,

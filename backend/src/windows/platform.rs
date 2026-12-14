@@ -33,6 +33,7 @@ use super::{
 };
 use crate::{
     nrpt,
+    overlay::{OverlayInterface, OverlaySlot, unicast_if_value},
     routes::{self, Route},
 };
 
@@ -70,6 +71,8 @@ struct Shared {
     claimed: Mutex<Option<u64>>,
     /// Set once this run hands the adapter over, so closing the TUN leaves it with the keeper.
     handing_over: Arc<AtomicBool>,
+    /// The WireGuard adapter pinned services are bound to, and routed on.
+    overlay: OverlaySlot,
 }
 
 /// What is set in Windows now.
@@ -96,6 +99,7 @@ impl TunPlatform {
             physical: Mutex::new(physical),
             claimed: Mutex::new(None),
             handing_over: Arc::new(AtomicBool::new(false)),
+            overlay: OverlaySlot::default(),
         });
         let seen = Arc::downgrade(&shared);
         let watch = Watch::start(move || {
@@ -107,6 +111,18 @@ impl TunPlatform {
             shared,
             _watch: watch,
         })
+    }
+
+    /// Sets the WireGuard adapter that pinned services' sockets are bound to and routed on, or
+    /// `None` when WireGuard is down: pinned flows are then reset, and their routes removed.
+    /// Windows fails a socket bound to an adapter that has no route to its destination, so each
+    /// pinned address's `/32` is installed on this adapter at metric 9000 from the router's
+    /// [`NetworkConfig::overlay_routes`]. This blocks while Windows changes them, so call it
+    /// from a blocking task.
+    pub fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
+        if self.shared.overlay.set(interface) {
+            self.shared.overlay_changed();
+        }
     }
 
     /// Runs `work` on the blocking pool, since Windows may take its time.
@@ -181,6 +197,28 @@ impl Shared {
         }
     }
 
+    /// Moves the pinned addresses' routes to the adapter now set.
+    fn overlay_changed(&self) {
+        let mut applied = lock(&self.network);
+        if let Some(wanted) = applied.wanted.clone()
+            && let Err(error) = self.route(&mut applied, &wanted)
+        {
+            tracing::warn!(%error, "moving the pinned services' routes failed");
+        }
+    }
+
+    /// The LUID of the WireGuard adapter, when one is set and Windows still knows it.
+    fn overlay_luid(&self) -> Option<u64> {
+        let interface = self.overlay.get()?;
+        match network::luid_of_index(interface.index) {
+            Ok(luid) => Some(luid),
+            Err(error) => {
+                tracing::warn!(%error, name = %interface.name, "the WireGuard adapter is gone");
+                None
+            }
+        }
+    }
+
     fn configure(&self, wanted: &NetworkConfig) -> io::Result<()> {
         let mut applied = lock(&self.network);
         // Read again now: the watcher may not have settled yet.
@@ -209,7 +247,18 @@ impl Shared {
             .tun
             .ok_or_else(|| io::Error::other("the TUN is not open"))?;
         let physical = lock(&self.physical).clone();
-        let desired = routes::wanted(wanted, tun, physical.v4.as_ref(), physical.v6.as_ref());
+        let overlay = if wanted.overlay_routes.is_empty() {
+            None
+        } else {
+            self.overlay_luid()
+        };
+        let desired = routes::wanted(
+            wanted,
+            tun,
+            physical.v4.as_ref(),
+            physical.v6.as_ref(),
+            overlay,
+        );
         // Windows must not hold a route the state file does not know of.
         let both: Vec<&Route> = applied
             .routes
@@ -489,6 +538,11 @@ impl Platform for TunPlatform {
         bind_interface(socket, v6, index)
     }
 
+    fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
+        let index = self.shared.overlay.index_for(domain)?;
+        bind_interface(socket, false, index.get())
+    }
+
     fn resolvers(&self) -> Vec<SocketAddr> {
         lock(&self.shared.physical).resolvers.clone()
     }
@@ -500,11 +554,11 @@ impl Platform for TunPlatform {
 
 /// Keeps `socket` on the interface `index`, whatever the routes say.
 fn bind_interface(socket: &Socket, v6: bool, index: u32) -> io::Result<()> {
-    // IPv4 takes the index in network byte order, IPv6 in the host's.
-    let (level, option, value) = if v6 {
-        (IPPROTO_IPV6, IPV6_UNICAST_IF, index)
+    let value = unicast_if_value(v6, index);
+    let (level, option) = if v6 {
+        (IPPROTO_IPV6, IPV6_UNICAST_IF)
     } else {
-        (IPPROTO_IP, IP_UNICAST_IF, index.to_be())
+        (IPPROTO_IP, IP_UNICAST_IF)
     };
     let socket = SOCKET::try_from(socket.as_raw_socket()).map_err(io::Error::other)?;
     let len = i32::try_from(size_of::<u32>()).map_err(io::Error::other)?;
@@ -615,6 +669,7 @@ mod tests {
             tun_routes: vec!["198.18.0.0/16".parse().unwrap()],
             excluded_routes: Vec::new(),
             dns: DnsCapture::None,
+            overlay_routes: Vec::new(),
         };
         let mut applied = lock(&platform.shared.network);
         assert!(platform.shared.route(&mut applied, &wanted).is_err());
@@ -630,6 +685,7 @@ mod tests {
             network: "192.0.2.0/24".parse().unwrap(),
             luid: u64::MAX,
             next_hop: None,
+            metric: 0,
         };
         shared.save(&[&route]).unwrap();
 

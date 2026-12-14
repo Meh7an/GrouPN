@@ -1,6 +1,10 @@
 //! Why a call was refused, and why a message could not be read.
 
-use shared::{Exit, PeerName, Profile, RoutingRule, RuleError, ValidationError, api::ApiError};
+use std::num::NonZeroU16;
+
+use shared::{
+    Exit, PeerName, Profile, Protocol, RoutingRule, RuleError, ValidationError, api::ApiError,
+};
 
 /// Why the agent itself refused a call.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -33,6 +37,13 @@ pub enum AgentError {
     /// Another program holds a UDP port the tunnel needs. The agent stops nothing for it.
     #[error("UDP port {port} is held by {}", by.as_deref().unwrap_or("another program"))]
     PortInUse { port: u16, by: Option<String> },
+    /// No announced service matches the peer, protocol and port.
+    #[error("{peer} announces no {protocol} service on port {port}")]
+    ServiceNotFound {
+        peer: PeerName,
+        protocol: Protocol,
+        port: NonZeroU16,
+    },
 }
 
 /// Why a call was refused: the `Error` message every unary response can hold.

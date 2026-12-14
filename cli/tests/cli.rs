@@ -339,3 +339,97 @@ async fn test_admin_cdn_prints_the_root_step_only_when_it_turns_on_or_off() {
     assert!(off.status.success(), "{}", stderr(&off));
     assert!(stdout(&off).contains("disable --now"), "{}", stdout(&off));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_services_show_levels_and_level_sets_and_clears_this_devices_own() {
+    let fake = Fake::start(Scenario::Connected);
+    let line = |text: &str, port: &str| {
+        text.lines()
+            .find(|line| line.contains(port))
+            .unwrap_or_else(|| panic!("no {port} in {text}"))
+            .to_owned()
+    };
+    let listed = fake.groupn(&["services"]);
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    assert!(line(&stdout(&listed), "tcp/22 ").contains("full"));
+    assert!(line(&stdout(&listed), "tcp/445").contains("internet"));
+    assert!(!line(&stdout(&listed), "tcp/8080").contains("yours"));
+
+    let set = fake.groupn(&["services", "level", "nas-04", "tcp/8080", "full"]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(stdout(&set), "nas-04 tcp/8080 is full on this device\n");
+    let listed = fake.groupn(&["services"]);
+    assert!(
+        line(&stdout(&listed), "tcp/8080").contains("full (yours; announced lan)"),
+        "{}",
+        stdout(&listed)
+    );
+    let json = fake.groupn(&["services", "--json"]);
+    assert!(
+        stdout(&json).contains(r#""local_level":"full""#),
+        "{}",
+        stdout(&json)
+    );
+
+    let cleared = fake.groupn(&["services", "level", "nas-04", "tcp/8080", "default"]);
+    assert!(cleared.status.success(), "{}", stderr(&cleared));
+    assert_eq!(
+        stdout(&cleared),
+        "nas-04 tcp/8080 has the level its peer announced\n"
+    );
+    let listed = fake.groupn(&["services"]);
+    assert!(!line(&stdout(&listed), "tcp/8080").contains("yours"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_services_level_for_an_unknown_service_or_a_bad_word_fails() {
+    let fake = Fake::start(Scenario::Connected);
+    let unknown = fake.groupn(&["services", "level", "nas-04", "tcp/9", "full"]);
+    assert!(!unknown.status.success());
+    assert!(
+        stderr(&unknown).contains("announces no tcp service on port 9"),
+        "{}",
+        stderr(&unknown)
+    );
+    let word = fake.groupn(&["services", "level", "nas-04", "tcp/22", "wan"]);
+    assert!(!word.status.success());
+    let key = fake.groupn(&["services", "level", "nas-04", "22", "full"]);
+    assert!(!key.status.success());
+    assert!(
+        stderr(&key).contains("name a service as tcp/22"),
+        "{}",
+        stderr(&key)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_local_services_add_takes_a_level_suffix_and_lists_it() {
+    let fake = Fake::start(Scenario::Ready);
+    let added = fake.groupn(&["services", "add", "tcp/445=Files@full"]);
+    assert!(added.status.success(), "{}", stderr(&added));
+    assert!(stdout(&added).contains("full"), "{}", stdout(&added));
+    let plain = fake.groupn(&["services", "add", "tcp/8000=me@home", "--hidden"]);
+    assert!(plain.status.success(), "{}", stderr(&plain));
+    let local = stdout(&fake.groupn(&["services", "local"]));
+    let files = local.lines().find(|line| line.contains("tcp/445")).unwrap();
+    assert!(files.contains("Files") && files.contains("full"), "{local}");
+    let home = local
+        .lines()
+        .find(|line| line.contains("tcp/8000"))
+        .unwrap();
+    assert!(home.contains("me@home") && home.contains("lan"), "{local}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_status_says_how_many_services_are_kept_while_off() {
+    let fake = Fake::start(Scenario::Kept);
+    let status = fake.groupn(&["status"]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    assert!(
+        stdout(&status).contains("connection  off, 1 service kept"),
+        "{}",
+        stdout(&status)
+    );
+    let ready = Fake::start(Scenario::Ready);
+    assert!(stdout(&ready.groupn(&["status"])).contains("connection  off\n"));
+}

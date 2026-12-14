@@ -31,11 +31,14 @@ pub enum Scenario {
     CrashLoop,
     /// Reconnecting in Full because the stream sends and gets nothing back.
     StaleStream,
+    /// laptop-07 off with the sample rules and the services it keeps while off: "Off, 1 service
+    /// kept". Its status counts the kept services; the other scenarios leave the count at zero.
+    Kept,
 }
 
 impl Scenario {
     /// Every scenario, in the order `--help` lists them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::FirstRun,
         Self::Ready,
         Self::Rules,
@@ -43,6 +46,7 @@ impl Scenario {
         Self::Flaky,
         Self::CrashLoop,
         Self::StaleStream,
+        Self::Kept,
     ];
 
     /// The name `--scenario` takes.
@@ -55,7 +59,13 @@ impl Scenario {
             Self::Flaky => "flaky",
             Self::CrashLoop => "crash-loop",
             Self::StaleStream => "stale-stream",
+            Self::Kept => "kept",
         }
+    }
+
+    /// Whether the status counts the services kept by pin.
+    pub const fn counts_services_kept(self) -> bool {
+        matches!(self, Self::Kept)
     }
 
     /// The device imported at the start; `None` for first run.

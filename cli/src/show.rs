@@ -3,12 +3,12 @@
 use std::{fmt::Write, num::NonZeroU16};
 
 use anyhow::{Context, Result};
-use contract::{BundleSummary, v1};
+use contract::{BundleSummary, ServiceView, v1};
 pub use shared::status_text::status;
 use shared::{
     AuditOutcome, DeviceKind, LocalService, Presence, Protocol, Reachability, RoutingRule,
     RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
-    api::{AuditLog, PeerList, ServiceList},
+    api::{AuditLog, PeerList},
     status_text::ago,
 };
 
@@ -164,13 +164,24 @@ pub fn service_key(protocol: Protocol, port: NonZeroU16) -> String {
     format!("{protocol}/{port}")
 }
 
-/// Every announced service, one per line: the peer, the port, the name and the last probe.
-pub fn services(list: &ServiceList, now: Timestamp) -> String {
+/// A service's level as the table shows it: the level that applies, and when this device
+/// changed it, that it is its own and what the peer announced.
+fn level(view: &ServiceView) -> String {
+    match view.local_level {
+        Some(own) => format!("{own} (yours; announced {})", view.announced_level()),
+        None => view.effective_level().to_string(),
+    }
+}
+
+/// Every announced service, one per line: the peer, the port, the name, the level and the last
+/// probe.
+pub fn services(list: &[ServiceView], now: Timestamp) -> String {
     let mut text = String::new();
-    if list.services.is_empty() {
+    if list.is_empty() {
         text.push_str("(no services)\n");
     }
-    for entry in &list.services {
+    for view in list {
+        let entry = &view.entry;
         let spec = &entry.service;
         let reachability = match entry.reachability {
             Reachability::NotChecked => "not checked".to_owned(),
@@ -184,13 +195,40 @@ pub fn services(list: &ServiceList, now: Timestamp) -> String {
         };
         let _ = writeln!(
             text,
-            "{:<16}{:<11}{:<24}{reachability}",
+            "{:<16}{:<11}{:<24}{:<36}{reachability}",
             entry.peer.as_str(),
             service_key(spec.protocol, spec.port),
-            spec.name.as_str()
+            spec.name.as_str(),
+            level(view)
         );
     }
     text
+}
+
+/// The services as JSON: each entry as the server lists it, with the announced, local and
+/// effective levels.
+///
+/// # Errors
+/// When an entry cannot be written as JSON.
+pub fn services_json(list: &[ServiceView]) -> Result<String> {
+    let services = list
+        .iter()
+        .map(|view| {
+            let mut entry = serde_json::to_value(&view.entry)?;
+            if let Some(fields) = entry.as_object_mut() {
+                let announced = view.announced_level().as_str();
+                let effective = view.effective_level().as_str();
+                fields.insert("announced_level".to_owned(), announced.into());
+                fields.insert(
+                    "local_level".to_owned(),
+                    view.local_level.map(|level| level.as_str()).into(),
+                );
+                fields.insert("effective_level".to_owned(), effective.into());
+            }
+            Ok(entry)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(serde_json::json!({ "services": services }).to_string())
 }
 
 /// This device's services, announced or hidden.
@@ -208,9 +246,10 @@ pub fn local_services(services: &[LocalService]) -> String {
         };
         let _ = writeln!(
             text,
-            "{:<11}{:<24}{shown}",
+            "{:<11}{:<24}{:<10}{shown}",
             service_key(spec.protocol, spec.port),
-            spec.name.as_str()
+            spec.name.as_str(),
+            spec.level.as_str()
         );
     }
     text
@@ -238,7 +277,100 @@ pub fn bundle(summary: v1::BundleSummary) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use shared::{AccessLevel, ServiceEntry, ServiceSpec};
+
     use super::*;
+
+    fn view(
+        peer: &str,
+        port: u16,
+        announced: AccessLevel,
+        local_level: Option<AccessLevel>,
+    ) -> ServiceView {
+        ServiceView {
+            entry: ServiceEntry {
+                peer: peer.parse().unwrap(),
+                service: ServiceSpec {
+                    name: "SSH".parse().unwrap(),
+                    protocol: Protocol::Tcp,
+                    port: NonZeroU16::new(port).unwrap(),
+                    level: announced,
+                },
+                reachability: Reachability::NotChecked,
+            },
+            local_level,
+        }
+    }
+
+    #[test]
+    fn test_services_table_shows_the_effective_level_and_an_override() {
+        let list = [
+            view("nas-04", 22, AccessLevel::Full, None),
+            view(
+                "nas-04",
+                8080,
+                AccessLevel::Lan,
+                Some(AccessLevel::Internet),
+            ),
+        ];
+
+        let text = services(&list, Timestamp::from_unix_seconds(0));
+
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            format!(
+                "{:<16}{:<11}{:<24}{:<36}not checked",
+                "nas-04", "tcp/22", "SSH", "full"
+            )
+        );
+        assert!(
+            lines[1].contains("internet (yours; announced lan)"),
+            "{}",
+            lines[1]
+        );
+    }
+
+    #[test]
+    fn test_services_json_carries_the_three_levels() {
+        let list = [view(
+            "nas-04",
+            8080,
+            AccessLevel::Lan,
+            Some(AccessLevel::Full),
+        )];
+
+        let json: serde_json::Value = serde_json::from_str(&services_json(&list).unwrap()).unwrap();
+
+        let entry = &json["services"][0];
+        assert_eq!(entry["peer"], "nas-04");
+        assert_eq!(entry["announced_level"], "lan");
+        assert_eq!(entry["local_level"], "full");
+        assert_eq!(entry["effective_level"], "full");
+        let plain = services_json(&[view("nas-04", 22, AccessLevel::Lan, None)]).unwrap();
+        let plain: serde_json::Value = serde_json::from_str(&plain).unwrap();
+        assert!(plain["services"][0]["local_level"].is_null());
+    }
+
+    #[test]
+    fn test_local_services_table_shows_the_level_peers_get() {
+        let local = [LocalService {
+            service: view("laptop-07", 445, AccessLevel::Internet, None)
+                .entry
+                .service,
+            announced: true,
+        }];
+
+        let text = local_services(&local);
+
+        assert_eq!(
+            text,
+            format!(
+                "{:<11}{:<24}{:<10}announced\n",
+                "tcp/445", "SSH", "internet"
+            )
+        );
+    }
 
     #[test]
     fn test_rule_import_lists_each_skipped_line_with_its_reason() {

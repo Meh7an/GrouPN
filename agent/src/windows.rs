@@ -1,17 +1,32 @@
 //! The Windows parts (M2.3) behind the agent's traits: WireGuardNT and the system checks of the
 //! `backend` crate. The router takes `backend`'s `TunPlatform` as it is.
 
-use ::backend::windows::{WindowsProbe, WireGuard};
+use ::backend::windows::{TunPlatform, WindowsProbe, WireGuard};
 use shared::{ClientProfile, PortHealth};
 
 use crate::{
-    parts::{BackendError, SystemProbe, TunnelBackend, WireGuardStats},
+    parts::{
+        BackendError, OverlayInterface, OverlayPlatform, RoutePolicy, SystemProbe, TunnelBackend,
+        WireGuardStats,
+    },
     routing::described,
 };
 
+impl OverlayPlatform for TunPlatform {
+    fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
+        TunPlatform::set_overlay_interface(
+            self,
+            interface.map(|interface| ::backend::OverlayInterface {
+                index: interface.index,
+                name: interface.name,
+            }),
+        );
+    }
+}
+
 impl TunnelBackend for WireGuard {
-    async fn up(&self, profile: &ClientProfile) -> Result<(), BackendError> {
-        WireGuard::up(self, profile)
+    async fn up(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), BackendError> {
+        WireGuard::up_with(self, profile, routes.into())
             .await
             .map_err(|error| BackendError::new(described(&error)))
     }
@@ -22,8 +37,12 @@ impl TunnelBackend for WireGuard {
             .map_err(|error| BackendError::new(described(&error)))
     }
 
-    async fn adopt(&self, profile: &ClientProfile) -> Result<bool, BackendError> {
-        WireGuard::adopt(self, profile)
+    async fn adopt(
+        &self,
+        profile: &ClientProfile,
+        routes: RoutePolicy,
+    ) -> Result<bool, BackendError> {
+        WireGuard::adopt_with(self, profile, routes.into())
             .await
             .map_err(|error| BackendError::new(described(&error)))
     }
@@ -46,6 +65,13 @@ impl TunnelBackend for WireGuard {
             latest_handshake: stats.latest_handshake,
             received_bytes: stats.received_bytes,
             sent_bytes: stats.sent_bytes,
+        })
+    }
+
+    fn interface(&self, _profile: &ClientProfile) -> Option<OverlayInterface> {
+        WireGuard::interface(self).map(|interface| OverlayInterface {
+            index: interface.index,
+            name: interface.name,
         })
     }
 }

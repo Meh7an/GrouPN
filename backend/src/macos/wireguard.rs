@@ -21,10 +21,7 @@ use std::{
 };
 
 use router::{Event, Network};
-use shared::{
-    ClientProfile, Ipv4Network, Timestamp,
-    method::{OVERLAY_PREFIX_LEN, overlay_network},
-};
+use shared::{ClientProfile, Ipv4Network, Timestamp, method::overlay_network};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -36,7 +33,11 @@ use tokio::{
 use tun_rs::{DeviceBuilder, SyncDevice};
 
 use super::sys;
-use crate::{bsd_routes::Route, uapi};
+use crate::{
+    bsd_routes::Route,
+    overlay::{RoutePolicy, subnet_routes},
+    uapi,
+};
 
 /// Where wireguard-go puts its UAPI socket, `<utun>.sock`.
 const UAPI_DIR: &str = "/var/run/wireguard";
@@ -113,6 +114,8 @@ struct Running {
     /// This run's copy of the utun; `None` for a wireguard-go taken over from an earlier run.
     device: Option<SyncDevice>,
     pid: Option<u32>,
+    /// What the utun was set up with, which a hand-over file keeps for the next run.
+    routes: RoutePolicy,
     stop: oneshot::Sender<Stop>,
     watch: JoinHandle<()>,
 }
@@ -144,11 +147,24 @@ impl WireGuard {
         }
     }
 
-    /// Brings WireGuard up for `profile`, replacing what is up.
+    /// Brings WireGuard up for `profile` with every route, replacing what is up.
     ///
     /// # Errors
     /// Returns why it could not be started or set up; nothing of it is left then.
     pub async fn up(&self, profile: &ClientProfile) -> Result<(), Error> {
+        self.up_with(profile, RoutePolicy::Full).await
+    }
+
+    /// Brings WireGuard up for `profile` as `routes` says, replacing what is up: wireguard-go
+    /// and its utun are stopped and made again, which is also how a change of policy is made.
+    /// With [`RoutePolicy::PinnedOnly`] the utun holds the overlay address as a `/32` pointing
+    /// at itself and no `route(8)` entry is added; wireguard-go's UAPI `allowed_ip` makes no
+    /// route. The routes of a utun go when it closes, so `down` and a crash's sweep (which stops
+    /// wireguard-go and so closes the utun) leave nothing of either policy.
+    ///
+    /// # Errors
+    /// Returns why it could not be started or set up; nothing of it is left then.
+    pub async fn up_with(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), Error> {
         let mut running = self.running.lock().await;
         if let Some(old) = running.take() {
             self.stop(old).await;
@@ -160,7 +176,7 @@ impl WireGuard {
                 interface,
             });
         }
-        let device = spawn_blocking(move || open_utun(address))
+        let device = spawn_blocking(move || open_utun(address, routes))
             .await
             .map_err(|error| Error::system("opening the utun")(io::Error::other(error)))?
             .map_err(Error::system("opening the utun"))?;
@@ -176,6 +192,7 @@ impl WireGuard {
             name,
             device: Some(device),
             pid,
+            routes,
             stop,
             watch,
         };
@@ -216,7 +233,10 @@ impl WireGuard {
             self.stop(running).await;
             return Ok(false);
         };
-        let written = fs::write(self.handover_path(), format!("{pid} {}\n", running.name));
+        let written = fs::write(
+            self.handover_path(),
+            handover_line(pid, &running.name, running.routes),
+        );
         if let Err(error) = written {
             self.stop(running).await;
             return Err(Error::system("writing the hand-over file")(error));
@@ -236,6 +256,20 @@ impl WireGuard {
     /// # Errors
     /// Returns why the hand-over file could not be read.
     pub async fn adopt(&self, profile: &ClientProfile) -> Result<bool, Error> {
+        self.adopt_with(profile, RoutePolicy::Full).await
+    }
+
+    /// As [`adopt`](Self::adopt), for a wireguard-go set up with `routes`: one set up with the
+    /// other policy (the hand-over file says which; an older file means `Full`) is stopped and
+    /// not taken over.
+    ///
+    /// # Errors
+    /// Returns why the hand-over file could not be read.
+    pub async fn adopt_with(
+        &self,
+        profile: &ClientProfile,
+        routes: RoutePolicy,
+    ) -> Result<bool, Error> {
         let mut running = self.running.lock().await;
         let path = self.handover_path();
         let text = match fs::read_to_string(&path) {
@@ -244,11 +278,12 @@ impl WireGuard {
             Err(error) => return Err(Error::system("reading the hand-over file")(error)),
         };
         remove_file(&path);
-        let Some((pid, name)) = handed_over(&text) else {
+        let Some((pid, name, made_with)) = handed_over(&text) else {
             return Ok(false);
         };
         let ours = sys::executable(pid).is_some_and(|program| program == self.settings.program);
         let set = ours
+            && made_with == routes
             && ask(&name, uapi::GET_REQUEST)
                 .await
                 .is_ok_and(|reply| uapi::set_for(profile, &reply));
@@ -267,6 +302,7 @@ impl WireGuard {
             name,
             device: None,
             pid: Some(pid),
+            routes,
             stop,
             watch,
         });
@@ -385,10 +421,11 @@ fn holder_of(address: Ipv4Addr) -> Result<Option<String>, Error> {
         .map(|(interface, _)| interface))
 }
 
-/// A utun with the overlay address, pointing at itself as wg-quick sets it, and no routes.
-fn open_utun(address: Ipv4Addr) -> io::Result<SyncDevice> {
+/// A utun with the overlay address, pointing at itself as wg-quick sets it, and no routes. The
+/// prefix length is the policy's: a `/32` leaves nothing for the overlay to be routed by.
+fn open_utun(address: Ipv4Addr, policy: RoutePolicy) -> io::Result<SyncDevice> {
     DeviceBuilder::new()
-        .ipv4(address, OVERLAY_PREFIX_LEN, Some(address))
+        .ipv4(address, policy.address_prefix_len(), Some(address))
         .associate_route(false)
         .build_sync()
 }
@@ -428,7 +465,7 @@ async fn set_up(running: &Running, profile: &ClientProfile) -> Result<(), Error>
             .set_mtu(profile.node_mtu)
             .map_err(Error::system("setting the MTU"))?;
     }
-    for route in routes(profile, &running.name) {
+    for route in routes(profile, &running.name, running.routes) {
         let args = route.args();
         let mut command = vec!["-n", "add"];
         command.extend(args.iter().map(String::as_str));
@@ -438,16 +475,13 @@ async fn set_up(running: &Running, profile: &ClientProfile) -> Result<(), Error>
 }
 
 /// The routes on the utun: the overlay, the published subnets, then each phone at the app MTU,
-/// as gen.py's PostUp has them.
-pub(crate) fn routes(profile: &ClientProfile, utun: &str) -> Vec<Route> {
+/// as gen.py's PostUp has them. None under [`RoutePolicy::PinnedOnly`].
+pub(crate) fn routes(profile: &ClientProfile, utun: &str, policy: RoutePolicy) -> Vec<Route> {
+    if !policy.installs_routes() {
+        return Vec::new();
+    }
     let networks = std::iter::once(overlay_network())
-        .chain(
-            profile
-                .lan_routes
-                .iter()
-                .copied()
-                .filter(|network| *network != overlay_network()),
-        )
+        .chain(subnet_routes(profile, policy))
         .map(|network| Route::on_interface(network_of(&network), utun));
     let phones = profile.app_hosts.iter().map(|host| Route {
         mtu: Some(u32::from(profile.app_mtu)),
@@ -544,11 +578,22 @@ async fn watch_adopted(pid: u32, mut stop: oneshot::Receiver<Stop>, events: mpsc
     }
 }
 
-/// The pid and utun a hand-over file names.
-fn handed_over(text: &str) -> Option<(u32, String)> {
-    let (pid, name) = text.trim().split_once(' ')?;
+/// The hand-over file's content: the pid, the utun and how it was set up.
+fn handover_line(pid: u32, utun: &str, routes: RoutePolicy) -> String {
+    format!("{pid} {utun} {}\n", routes.as_str())
+}
+
+/// The pid, utun and policy a hand-over file names; a file of an older run has no policy, which
+/// is `Full`.
+fn handed_over(text: &str) -> Option<(u32, String, RoutePolicy)> {
+    let mut fields = text.split_whitespace();
+    let (pid, name) = (fields.next()?, fields.next()?);
+    let routes = match fields.next() {
+        Some(word) => word.parse().ok()?,
+        None => RoutePolicy::Full,
+    };
     let valid = name.strip_prefix("utun")?.parse::<u32>().is_ok();
-    Some((pid.parse().ok()?, valid.then(|| name.to_owned())?))
+    Some((pid.parse().ok()?, valid.then(|| name.to_owned())?, routes))
 }
 
 /// Stops a process this run did not start: SIGTERM, then SIGKILL after [`STOP_TIMEOUT`].
@@ -628,7 +673,7 @@ mod tests {
 
     #[test]
     fn test_routes_are_the_overlay_subnets_then_phones_at_their_mtu() {
-        let lines: Vec<String> = routes(&profile(), "utun7")
+        let lines: Vec<String> = routes(&profile(), "utun7", RoutePolicy::Full)
             .iter()
             .map(ToString::to_string)
             .collect();
@@ -643,6 +688,11 @@ mod tests {
     }
 
     #[test]
+    fn test_pinned_only_utun_has_no_routes() {
+        assert!(routes(&profile(), "utun7", RoutePolicy::PinnedOnly).is_empty());
+    }
+
+    #[test]
     fn test_socket_path_is_named_after_the_utun() {
         assert_eq!(
             socket_path("utun7"),
@@ -652,11 +702,21 @@ mod tests {
 
     #[test]
     fn test_handed_over_reads_a_pid_and_a_utun() {
-        assert_eq!(handed_over("812 utun6\n"), Some((812, "utun6".to_owned())));
+        let full = Some((812, "utun6".to_owned(), RoutePolicy::Full));
+        assert_eq!(handed_over("812 utun6\n"), full);
         assert_eq!(handed_over("812 en0\n"), None);
         assert_eq!(handed_over("812 utun\n"), None);
         assert_eq!(handed_over("x utun6\n"), None);
         assert_eq!(handed_over(""), None);
+    }
+
+    #[test]
+    fn test_handover_file_keeps_the_route_policy() {
+        for policy in [RoutePolicy::Full, RoutePolicy::PinnedOnly] {
+            let line = handover_line(812, "utun6", policy);
+            assert_eq!(handed_over(&line), Some((812, "utun6".to_owned(), policy)));
+        }
+        assert_eq!(handed_over("812 utun6 everything\n"), None);
     }
 
     #[tokio::test]

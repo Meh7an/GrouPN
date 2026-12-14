@@ -7,7 +7,9 @@ use std::{
     time::Duration,
 };
 
-use overlay_core::{Mode, RouterInput, RouterPlan, TransportConfig, TunnelState, WhenDown};
+use overlay_core::{
+    Mode, RouterInput, RouterPlan, ServicePin, TransportConfig, TunnelState, WhenDown,
+};
 use router::PhysicalPath;
 use shared::{
     AgentStatus, CdnEndpoint, ClientProfile, ConnectionState, DomainName, Exit, ExitFailure,
@@ -25,7 +27,10 @@ use wgframe::{Client, ClientConfig, StreamStatus, Upstream};
 use crate::{
     diagnostics::EventLog,
     error::Error,
-    parts::{Clock, Router, Signal, SystemProbe, Transport, TunnelBackend, WireGuardStats},
+    parts::{
+        Clock, RoutePolicy, Router, Signal, SystemProbe, Transport, TunnelBackend, WireGuardStats,
+    },
+    pins::{self, Known},
     restart::{Scoped, supervise},
     resume::Left,
     routes::routes,
@@ -97,6 +102,9 @@ pub struct Resumed {
     /// instead of taking a router pass of their own.
     pub connect: bool,
     pub left: Left,
+    /// The peers and services the server last listed, with this device's levels, so services
+    /// kept while off are kept from the start.
+    pub known: Known,
 }
 
 #[derive(Debug)]
@@ -130,6 +138,10 @@ enum Command {
     },
     Update {
         profile: Box<ClientProfile>,
+        reply: Reply,
+    },
+    SetServices {
+        known: Box<Known>,
         reply: Reply,
     },
 }
@@ -208,7 +220,8 @@ impl AgentHandle {
             .await
     }
 
-    /// Disconnects; the exit stays up while *always* rules need it.
+    /// Disconnects; the exit stays up while *always* rules need it, and with it WireGuard while
+    /// services are kept while off.
     ///
     /// # Errors
     /// [`Error::Backend`] when the router refuses the off plan.
@@ -236,6 +249,20 @@ impl AgentHandle {
     pub async fn update(&self, profile: ClientProfile) -> Result<(), Error> {
         self.call(|reply| Command::Update {
             profile: Box::new(profile),
+            reply,
+        })
+        .await
+    }
+
+    /// Replaces what the agent knows of the peers and their services, with this device's levels
+    /// applied. The services pinned in the current mode follow at once, the tunnel brought up
+    /// or down as they need; nothing is touched when the pins are the same.
+    ///
+    /// # Errors
+    /// [`Error::Backend`] when the router refuses the new plan.
+    pub async fn set_services(&self, known: Known) -> Result<(), Error> {
+        self.call(|reply| Command::SetServices {
+            known: Box::new(known),
             reply,
         })
         .await
@@ -314,6 +341,8 @@ struct State {
     profile: Option<ClientProfile>,
     transport_config: Option<TransportConfig>,
     rules: RuleLists,
+    /// The peers and services the pins are chosen from.
+    known: Known,
     selection: Option<Selection>,
     connection: ConnectionState,
     reconnect: Option<Cause>,
@@ -323,6 +352,8 @@ struct State {
     /// The mode and exit address of the plan whose TUN is up.
     captured: Option<(Mode, Ipv4Addr)>,
     wireguard_up: bool,
+    /// What the WireGuard that is up routes; meaningless while it is down.
+    wireguard_routes: RoutePolicy,
     /// Whether the next bring-up first tries the wg0 the run before handed over.
     adopt_tunnel: bool,
     overlay_since: Option<Timestamp>,
@@ -345,6 +376,7 @@ impl Default for State {
             profile: None,
             transport_config: None,
             rules: RuleLists::new(),
+            known: Known::default(),
             selection: None,
             connection: ConnectionState::Off,
             reconnect: None,
@@ -352,6 +384,7 @@ impl Default for State {
             edge: None,
             captured: None,
             wireguard_up: false,
+            wireguard_routes: RoutePolicy::Full,
             adopt_tunnel: false,
             overlay_since: None,
             last_stream: StreamStatus::default(),
@@ -415,6 +448,7 @@ where
             exits: Vec::new(),
             routes: shared::Routes::default(),
             rules: state.rules.counts(),
+            services_kept: 0,
             address: None,
             health: None,
         });
@@ -527,6 +561,7 @@ where
             Command::Disconnect { reply } => (self.disconnect().await, reply),
             Command::Select { selection, reply } => (self.select(selection).await, reply),
             Command::Update { profile, reply } => (self.update(*profile).await, reply),
+            Command::SetServices { known, reply } => (self.set_services(*known).await, reply),
         };
         self.health_pass().await;
         let _ = reply.send(result);
@@ -534,6 +569,7 @@ where
 
     async fn resume(&mut self, saved: Resumed) -> Result<(), Error> {
         self.state.rules = saved.rules;
+        self.state.known = saved.known;
         self.state.edge = saved.left.edge;
         self.state.adopt_tunnel = saved.left.tunnel;
         if let Some(profile) = saved.profile {
@@ -579,6 +615,7 @@ where
                 .unwrap_or(false);
         // Left or gone, it is no longer this run's to take down.
         self.state.wireguard_up = false;
+        self.publish_interface().await;
         self.overlay_down().await;
         self.release_exit().await;
         self.state.connection = ConnectionState::Off;
@@ -599,6 +636,7 @@ where
         self.state.connection = ConnectionState::Off;
         self.state.reconnect = None;
         self.state.edge = None;
+        self.state.known = Known::default();
         self.state.transport_config = Some(TransportConfig::new(&profile));
         self.state.profile = Some(profile);
         self.state.selection = Some(selection);
@@ -638,7 +676,6 @@ where
     }
 
     async fn disconnect(&mut self) -> Result<(), Error> {
-        self.overlay_down().await;
         self.state.connection = ConnectionState::Off;
         self.state.reconnect = None;
         self.sync_off().await
@@ -658,9 +695,6 @@ where
         if selection.exit != current.exit {
             self.reconnecting(selection, Cause::Exit);
             self.connect_exit(selection.exit).await;
-        }
-        if !selection.profile.uses_overlay() {
-            self.overlay_down().await;
         }
         self.bring_up(selection).await?;
         self.settle(selection);
@@ -693,6 +727,10 @@ where
                 self.state.edge = None;
                 self.connect_exit(selection.exit).await;
             }
+            if tunnel_changed {
+                self.wireguard_down("taking WireGuard down for the new profile failed")
+                    .await;
+            }
             return self.sync_off().await;
         };
         if exit_changed || current.exit != selection.exit {
@@ -700,27 +738,52 @@ where
             self.state.edge = None;
             self.connect_exit(selection.exit).await;
         }
-        if tunnel_changed && self.state.wireguard_up {
-            if let Err(error) = self.parts.tunnel.down().await {
-                warn!(%error, "taking WireGuard down for the new profile failed");
-            }
-            self.state.wireguard_up = false;
+        if tunnel_changed {
+            self.wireguard_down("taking WireGuard down for the new profile failed")
+                .await;
         }
         self.bring_up(selection).await?;
         self.settle(selection);
         Ok(())
     }
 
-    /// While off, keeps the exit connected for *always* rules, or lets it go.
+    /// While off, keeps the exit connected, and WireGuard with it, for *always* rules and for the
+    /// services kept while off, or lets them go. Only the exit is for the rules: with no service
+    /// kept WireGuard goes down, and where one is the tunnel stays up for its pin alone.
     async fn sync_off(&mut self) -> Result<(), Error> {
+        let kept = !self.pins(Mode::Off).is_empty();
+        if !kept {
+            self.overlay_down().await;
+        }
         let exit = self.state.selection.map(|selection| selection.exit);
         match exit {
-            Some(exit) if self.state.rules.counts().always > 0 && self.state.profile.is_some() => {
+            Some(exit)
+                if (self.state.rules.counts().always > 0 || kept)
+                    && self.state.profile.is_some() =>
+            {
                 self.ensure_exit(exit).await;
             }
             _ => self.release_exit().await,
         }
+        if kept && let Err(error) = self.overlay_up(RoutePolicy::PinnedOnly).await {
+            warn!(%error, "bringing WireGuard up for the services kept while off failed");
+        }
         self.apply_router().await
+    }
+
+    /// Follows a change of the pins: the tunnel is brought up or down as the new ones need, and
+    /// the router gets its new plan.
+    async fn set_services(&mut self, known: Known) -> Result<(), Error> {
+        let mode = self.current_mode();
+        let before = self.pins(mode);
+        self.state.known = known;
+        if self.pins(mode) == before {
+            return Ok(());
+        }
+        match self.state.connection.selection() {
+            Some(selection) => self.bring_up(selection).await,
+            None => self.sync_off().await,
+        }
     }
 
     async fn on_signal(&mut self, signal: Signal) {
@@ -751,8 +814,13 @@ where
                 if let Some(selection) = self.state.connection.selection() {
                     self.reconnecting(selection, Cause::Tunnel);
                     self.state.wireguard_up = false;
+                    self.publish_interface().await;
                     self.publish();
                     self.recover_tunnel(selection).await;
+                } else if self.state.wireguard_up {
+                    self.state.wireguard_up = false;
+                    self.publish_interface().await;
+                    self.sync_off_logged().await;
                 } else {
                     self.apply_router_logged().await;
                 }
@@ -816,10 +884,11 @@ where
         self.state.exit.down_since = None;
         self.state.last_probe = None;
         let Some(selection) = self.state.connection.selection() else {
-            // While off, only *always* rules use the exit.
+            // While off, only *always* rules and the services kept use the exit.
             if let Some(exit) = self.state.exit.target {
                 self.state.edge = None;
                 self.connect_exit(exit).await;
+                self.restart_frame();
                 self.apply_router_logged().await;
             }
             return;
@@ -828,6 +897,13 @@ where
         self.publish();
         self.state.edge = None;
         self.connect_exit(selection.exit).await;
+        self.restart_frame();
+        self.apply_router_logged().await;
+        self.settle(selection);
+    }
+
+    /// Replaces wgframe's stream when one runs, so it opens through the exit as it is now.
+    fn restart_frame(&mut self) {
         if self.frame.is_some() {
             self.frame = None;
             self.frame = Some(self.start_frame());
@@ -835,8 +911,6 @@ where
             self.state.last_stats = None;
             self.state.send_only_since = None;
         }
-        self.apply_router_logged().await;
-        self.settle(selection);
     }
 
     /// Whether a probe is due: every tick at first, every [`PROBE_SLOW_EVERY`] once the exit
@@ -884,10 +958,17 @@ where
         }
     }
 
-    /// Brings WireGuard and wgframe up when the profile uses the overlay, then the router.
+    /// Brings WireGuard and wgframe up when the profile uses the overlay or has services pinned,
+    /// and down when it has neither, then sets the router. WireGuard routes the overlay where
+    /// the profile uses it, and only carries the pins otherwise.
     async fn bring_up(&mut self, selection: Selection) -> Result<(), Error> {
+        let mode = mode(selection.profile);
         if selection.profile.uses_overlay() {
-            self.overlay_up().await?;
+            self.overlay_up(RoutePolicy::Full).await?;
+        } else if !self.pins(mode).is_empty() {
+            self.overlay_up(RoutePolicy::PinnedOnly).await?;
+        } else {
+            self.overlay_down().await;
         }
         self.apply_router().await
     }
@@ -919,11 +1000,12 @@ where
         {
             self.recover_tunnel(selection).await;
         }
-        let overlay = self
-            .state
-            .connection
-            .selection()
-            .is_some_and(|selection| selection.profile.uses_overlay());
+        let overlay = self.state.wireguard_up
+            || self
+                .state
+                .connection
+                .selection()
+                .is_some_and(|selection| selection.profile.uses_overlay());
         let tunnel = if overlay {
             match self.parts.tunnel.stats().await {
                 Ok(stats) => Some(self.assess_stream(stats, now)),
@@ -1123,7 +1205,13 @@ where
         }
     }
 
-    async fn overlay_up(&mut self) -> Result<(), Error> {
+    /// Brings wgframe and WireGuard up, WireGuard routing what `routes` says. WireGuard that is
+    /// up with the other policy is taken down first: the interface is made again, a new session.
+    async fn overlay_up(&mut self, routes: RoutePolicy) -> Result<(), Error> {
+        if self.state.wireguard_up && self.state.wireguard_routes != routes {
+            self.wireguard_down("taking WireGuard down for the other routes failed")
+                .await;
+        }
         if self.frame.is_none() {
             self.frame = Some(self.start_frame());
             self.state.overlay_since = Some(self.parts.clock.now());
@@ -1134,30 +1222,51 @@ where
                 && self
                     .parts
                     .tunnel
-                    .adopt(profile)
+                    .adopt(profile, routes)
                     .await
                     .inspect_err(|error| warn!(%error, "taking over WireGuard failed"))
                     .unwrap_or(false);
             if !kept {
-                self.parts.tunnel.up(profile).await?;
+                self.parts.tunnel.up(profile, routes).await?;
             }
             self.state.wireguard_up = true;
+            self.state.wireguard_routes = routes;
+            self.publish_interface().await;
         }
         Ok(())
     }
 
     async fn overlay_down(&mut self) {
-        if self.state.wireguard_up {
-            if let Err(error) = self.parts.tunnel.down().await {
-                warn!(%error, "taking WireGuard down failed");
-            }
-            self.state.wireguard_up = false;
-        }
+        self.wireguard_down("taking WireGuard down failed").await;
         self.frame = None;
         self.state.overlay_since = None;
         self.state.last_stats = None;
         self.state.last_stream = StreamStatus::default();
         self.state.send_only_since = None;
+    }
+
+    /// Takes WireGuard down when it is up, logging `failure` if the OS refuses.
+    async fn wireguard_down(&mut self, failure: &'static str) {
+        if !self.state.wireguard_up {
+            return;
+        }
+        if let Err(error) = self.parts.tunnel.down().await {
+            warn!(%error, "{failure}");
+        }
+        self.state.wireguard_up = false;
+        self.publish_interface().await;
+    }
+
+    /// Tells the router which interface is WireGuard's, or that none is, for the pinned
+    /// services' sockets.
+    async fn publish_interface(&self) {
+        let interface = self
+            .state
+            .profile
+            .as_ref()
+            .filter(|_| self.state.wireguard_up)
+            .and_then(|profile| self.parts.tunnel.interface(profile));
+        self.parts.router.set_overlay_interface(interface).await;
     }
 
     fn start_frame(&self) -> Frame {
@@ -1169,11 +1278,26 @@ where
     }
 
     async fn apply_router(&mut self) -> Result<(), Error> {
-        let mode = match (self.state.connection, self.state.selection) {
-            (ConnectionState::Off, _) | (_, None) => Mode::Off,
-            (_, Some(selection)) => mode(selection.profile),
+        self.apply_plan(self.current_mode()).await
+    }
+
+    fn current_mode(&self) -> Mode {
+        mode_of(self.state.connection, self.state.selection)
+    }
+
+    /// The services pinned in `mode`; none without a profile, which names this device.
+    fn pins(&self, mode: Mode) -> Vec<ServicePin> {
+        let Some(profile) = &self.state.profile else {
+            return Vec::new();
         };
-        self.apply_plan(mode).await
+        let known = &self.state.known;
+        pins::pins(mode, profile.peer.name(), &known.peers, &known.services)
+    }
+
+    async fn sync_off_logged(&mut self) {
+        if let Err(error) = self.sync_off().await {
+            warn!(%error, "the router refused its plan");
+        }
     }
 
     async fn apply_plan(&mut self, mode: Mode) -> Result<(), Error> {
@@ -1181,6 +1305,7 @@ where
             return Ok(());
         };
         let server_address = self.server_address(profile);
+        let pins = pins::plan_pins(mode, self.pins(mode));
         let plan = RouterPlan::new(RouterInput {
             lists: &self.state.rules,
             mode,
@@ -1191,6 +1316,7 @@ where
             },
             when_down: WHEN_DOWN,
             server_address,
+            pins: &pins,
         });
         self.state.captured = None;
         self.parts.router.apply(&plan).await?;
@@ -1269,6 +1395,7 @@ where
                 state.exit.up,
             ),
             rules: state.rules.counts(),
+            services_kept: u32::try_from(self.pins(self.current_mode()).len()).unwrap_or(u32::MAX),
             address: state.profile.as_ref().map(|profile| profile.peer.address()),
             health: state.health.clone(),
         };
@@ -1291,6 +1418,7 @@ where
         self.release_exit().await;
         self.state.connection = ConnectionState::Off;
         self.state.rules = RuleLists::new();
+        self.state.known = Known::default();
         self.apply_router_logged().await;
         self.publish();
     }
@@ -1469,6 +1597,15 @@ fn mode(profile: Profile) -> Mode {
         Profile::Lan => Mode::Lan,
         Profile::Internet => Mode::Internet,
         Profile::Full => Mode::Full,
+    }
+}
+
+/// The router's mode for a connection and the selection the next connect uses: off whenever
+/// the agent is, whatever is selected.
+pub(crate) fn mode_of(connection: ConnectionState, selection: Option<Selection>) -> Mode {
+    match (connection, selection) {
+        (ConnectionState::Off, _) | (_, None) => Mode::Off,
+        (_, Some(selection)) => mode(selection.profile),
     }
 }
 
@@ -2179,6 +2316,738 @@ mod tests {
 
         assert_eq!(agent.tunnel.ups(), 2);
         assert!(is_connected(&agent.status()));
+    }
+
+    fn nas(host: u8) -> shared::Peer {
+        shared::Peer::new(
+            "nas-04".parse().unwrap(),
+            shared::DeviceKind::Node,
+            host.try_into().unwrap(),
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    fn service_of(
+        peer: &str,
+        protocol: shared::Protocol,
+        port: u16,
+        announced: shared::AccessLevel,
+        local: Option<shared::AccessLevel>,
+    ) -> contract::ServiceView {
+        contract::ServiceView {
+            entry: shared::ServiceEntry {
+                peer: peer.parse().unwrap(),
+                service: shared::ServiceSpec {
+                    name: "Service".parse().unwrap(),
+                    protocol,
+                    port: std::num::NonZeroU16::new(port).unwrap(),
+                    level: announced,
+                },
+                reachability: shared::Reachability::NotChecked,
+            },
+            local_level: local,
+        }
+    }
+
+    /// nas-04 (10.66.0.21) announcing tcp/22 at `level`.
+    fn known_at(level: shared::AccessLevel) -> Known {
+        Known {
+            peers: vec![nas(21)],
+            services: vec![service_of("nas-04", shared::Protocol::Tcp, 22, level, None)],
+        }
+    }
+
+    fn pin_of(address: [u8; 4], protocol: shared::Protocol, port: u16) -> ServicePin {
+        ServicePin {
+            address: Ipv4Addr::from(address),
+            protocol,
+            port: std::num::NonZeroU16::new(port).unwrap(),
+        }
+    }
+
+    fn companion_pin() -> ServicePin {
+        pins::companion().unwrap()
+    }
+
+    /// The plan's pins that are services: without the agent's own.
+    fn service_pins(plan: &RouterPlan) -> Vec<ServicePin> {
+        let own = companion_pin();
+        plan.pins
+            .iter()
+            .copied()
+            .filter(|pin| *pin != own)
+            .collect()
+    }
+
+    fn nas_ssh() -> ServicePin {
+        pin_of([10, 66, 0, 21], shared::Protocol::Tcp, 22)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_off_with_a_full_pin_keeps_the_tunnel_up_for_the_pin_alone() {
+        let agent = Harness::imported(Profile::Full).await;
+
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+
+        let status = agent.status();
+        assert_eq!(status.connection, ConnectionState::Off);
+        assert_eq!(status.services_kept, 1);
+        let plan = agent.router.last_plan();
+        assert_eq!(plan.mode, Mode::Off);
+        assert_eq!(plan.pins, [companion_pin(), nas_ssh()]);
+        assert_eq!(plan.tun_routes, ["10.66.0.1/32", "10.66.0.21/32"]);
+        assert_eq!(plan.entries[0].route, Route::Pinned);
+        assert_eq!(agent.transport.connects(), [Exit::Reality]);
+        assert_eq!(agent.tunnel.ups(), 1);
+        assert_eq!(
+            agent.router.interfaces(),
+            [Some(crate::fake::fake_interface())]
+        );
+        let health = status.health.expect("a health check ran");
+        assert!(health.tunnel.is_some_and(|tunnel| tunnel.up));
+        assert_eq!(health.processes[0].name, WGFRAME);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_off_without_a_full_pin_is_unchanged() {
+        let agent = Harness::imported(Profile::Full).await;
+
+        for level in [shared::AccessLevel::Lan, shared::AccessLevel::Internet] {
+            agent.handle.set_services(known_at(level)).await.unwrap();
+        }
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+
+        let status = agent.status();
+        assert_eq!(status.services_kept, 0);
+        assert_eq!(agent.tunnel.ups(), 0);
+        assert!(agent.router.interfaces().is_empty());
+        let plan = agent.router.last_plan();
+        assert_eq!(plan.tun_routes, ["203.0.113.7/32"]);
+        assert!(plan.pins.is_empty());
+        agent.handle.set_rules(RuleLists::new()).await.unwrap();
+        assert!(agent.router.last_plan().tun_routes.is_empty());
+        assert_eq!(agent.transport.connects(), [Exit::Reality]);
+        assert_eq!(agent.transport.disconnects(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_an_internet_pin_is_dropped_going_off_and_restored_in_internet() {
+        let agent = Harness::imported(Profile::Internet).await;
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Internet))
+            .await
+            .unwrap();
+        assert!(agent.router.plans().iter().all(|plan| plan.pins.is_empty()));
+        assert_eq!(agent.tunnel.ups(), 0);
+
+        agent.handle.connect(None).await.unwrap();
+
+        let connected = agent.status();
+        assert_eq!(connected.services_kept, 1);
+        assert_eq!(agent.tunnel.ups(), 1, "WireGuard is up for the pin alone");
+        let plan = agent.router.last_plan();
+        assert_eq!(
+            (plan.mode, plan.pins.clone()),
+            (Mode::Internet, vec![companion_pin(), nas_ssh()])
+        );
+        assert!(plan.tun_routes.contains(&"10.66.0.21/32".to_owned()));
+
+        agent.handle.disconnect().await.unwrap();
+
+        let off = agent.status();
+        assert_eq!(
+            (off.connection, off.services_kept),
+            (ConnectionState::Off, 0)
+        );
+        assert!(agent.router.last_plan().pins.is_empty());
+        assert!(agent.router.last_plan().tun_routes.is_empty());
+        assert_eq!(agent.tunnel.downs(), 1);
+        assert_eq!(agent.transport.disconnects(), 1);
+        assert_eq!(agent.router.interfaces().last(), Some(&None));
+
+        agent.handle.connect(None).await.unwrap();
+
+        assert_eq!(service_pins(&agent.router.last_plan()), [nas_ssh()]);
+        assert_eq!(agent.tunnel.ups(), 2);
+        assert_eq!(agent.status().services_kept, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_full_pin_survives_internet_off_internet_without_a_gap() {
+        let agent = Harness::imported(Profile::Internet).await;
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+        let before = agent.router.plans().len();
+
+        agent.handle.connect(None).await.unwrap();
+        agent.handle.disconnect().await.unwrap();
+        let off = agent.status();
+        assert_eq!(
+            (off.connection, off.services_kept),
+            (ConnectionState::Off, 1)
+        );
+        agent.handle.connect(None).await.unwrap();
+
+        let plans = agent.router.plans();
+        assert!(plans.len() > before);
+        for plan in &plans[before - 1..] {
+            assert_eq!(service_pins(plan), [nas_ssh()], "{:?}", plan.mode);
+            assert_eq!(plan.entries[0].route, Route::Pinned);
+        }
+        assert_eq!(agent.tunnel.ups(), 1, "WireGuard stayed up");
+        assert_eq!(agent.tunnel.downs(), 0);
+        assert_eq!(agent.transport.connects(), [Exit::Reality]);
+        assert_eq!(agent.transport.disconnects(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_the_lan_and_full_profiles_pin_nothing() {
+        let agent = Harness::imported(Profile::Lan).await;
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+        assert_eq!(agent.status().services_kept, 1, "kept while off");
+
+        assert_eq!(agent.tunnel.routes(), Some(RoutePolicy::PinnedOnly));
+
+        agent.handle.connect(None).await.unwrap();
+
+        assert_eq!(agent.status().services_kept, 0);
+        assert!(agent.router.last_plan().pins.is_empty());
+        assert_eq!(
+            agent.tunnel.up_routes(),
+            [RoutePolicy::PinnedOnly, RoutePolicy::Full],
+            "a new session: the profile routes the overlay itself"
+        );
+        assert_eq!(agent.tunnel.routes(), Some(RoutePolicy::Full));
+
+        agent
+            .handle
+            .select(selection(Profile::Full, Exit::Reality))
+            .await
+            .unwrap();
+        assert_eq!(agent.status().services_kept, 0);
+        assert!(agent.router.last_plan().pins.is_empty());
+        assert_eq!(agent.tunnel.ups(), 2, "full keeps the session lan made");
+
+        agent
+            .handle
+            .select(selection(Profile::Internet, Exit::Reality))
+            .await
+            .unwrap();
+        let plan = agent.router.last_plan();
+        assert_eq!(service_pins(&plan), [nas_ssh()]);
+        assert_eq!(plan.pins.len(), 2, "with the agent's own");
+        assert_eq!(agent.status().services_kept, 1);
+        assert_eq!(
+            agent.tunnel.up_routes(),
+            [
+                RoutePolicy::PinnedOnly,
+                RoutePolicy::Full,
+                RoutePolicy::PinnedOnly
+            ]
+        );
+        assert_eq!(agent.tunnel.routes(), Some(RoutePolicy::PinnedOnly));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_wireguard_carries_pins_alone_where_pins_are_all_that_needs_it() {
+        let agent = Harness::imported(Profile::Internet).await;
+        agent.handle.connect(None).await.unwrap();
+        assert_eq!(agent.tunnel.routes(), None, "internet with no pins");
+        assert_eq!(agent.tunnel.ups(), 0);
+        assert!(agent.router.interfaces().is_empty());
+
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Internet))
+            .await
+            .unwrap();
+        assert_eq!(agent.tunnel.routes(), Some(RoutePolicy::PinnedOnly));
+
+        agent.handle.disconnect().await.unwrap();
+        assert_eq!(
+            agent.tunnel.routes(),
+            None,
+            "an internet pin is not kept off"
+        );
+
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+        assert_eq!(agent.tunnel.routes(), Some(RoutePolicy::PinnedOnly));
+        assert_eq!(
+            agent.tunnel.up_routes(),
+            [RoutePolicy::PinnedOnly, RoutePolicy::PinnedOnly]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_the_agents_own_pin_is_in_the_plan_only_while_wireguard_carries_pins_alone() {
+        let agent = Harness::imported(Profile::Lan).await;
+        let companion = companion_pin();
+        let own = |agent: &Harness| agent.router.last_plan().pins.contains(&companion);
+        assert!(!own(&agent));
+
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+        assert!(own(&agent), "off with a pin");
+        assert_eq!(
+            agent.status().services_kept,
+            1,
+            "the count is services only"
+        );
+
+        agent.handle.connect(None).await.unwrap();
+        assert!(!own(&agent), "lan routes the overlay");
+        agent
+            .handle
+            .select(selection(Profile::Full, Exit::Reality))
+            .await
+            .unwrap();
+        assert!(!own(&agent), "full routes the overlay");
+
+        agent
+            .handle
+            .select(selection(Profile::Internet, Exit::Reality))
+            .await
+            .unwrap();
+        assert!(own(&agent), "internet with a pin");
+        assert_eq!(agent.status().services_kept, 1);
+
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Lan))
+            .await
+            .unwrap();
+        assert!(
+            !own(&agent),
+            "internet with no pin has no tunnel to carry it"
+        );
+        assert!(agent.router.last_plan().pins.is_empty());
+        assert_eq!(agent.status().services_kept, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_new_profile_while_off_keeps_the_pin_only_policy() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+        let mut moved = sample_profile();
+        moved.node_mtu = 1280;
+
+        agent.handle.update(moved).await.unwrap();
+
+        assert_eq!(
+            agent.tunnel.up_routes(),
+            [RoutePolicy::PinnedOnly, RoutePolicy::PinnedOnly]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_lost_tun_brings_wireguard_back_with_the_policy_of_the_mode() {
+        let agent = Harness::imported(Profile::Internet).await;
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Internet))
+            .await
+            .unwrap();
+        agent.handle.connect(None).await.unwrap();
+
+        agent.signal(Signal::TunLost).await;
+        sleep(Duration::from_secs(1)).await;
+
+        assert_eq!(
+            agent.tunnel.up_routes(),
+            [RoutePolicy::PinnedOnly, RoutePolicy::PinnedOnly]
+        );
+        assert!(is_connected(&agent.status()));
+    }
+
+    async fn resumed_over(left: RoutePolicy, profile: Profile, connect: bool) -> Harness {
+        let agent = Harness::start(Settings {
+            frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            ..Settings::default()
+        });
+        agent
+            .tunnel
+            .left_up
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        *agent.tunnel.left_routes.lock().unwrap() = left;
+        agent
+            .handle
+            .resume(Resumed {
+                profile: Some(sample_profile()),
+                selection: selection(profile, Exit::Reality),
+                rules: RuleLists::new(),
+                connect,
+                left: Left {
+                    tunnel: true,
+                    ..Left::default()
+                },
+                known: known_at(shared::AccessLevel::Full),
+            })
+            .await
+            .unwrap();
+        agent
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_tunnel_handed_over_with_the_policy_the_mode_needs_is_taken_over() {
+        let agent = resumed_over(RoutePolicy::PinnedOnly, Profile::Full, false).await;
+
+        assert_eq!(agent.tunnel.adopts(), 1);
+        assert_eq!(agent.tunnel.ups(), 0, "kept, not made again");
+        assert_eq!(agent.tunnel.routes(), Some(RoutePolicy::PinnedOnly));
+        assert_eq!(agent.status().services_kept, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_tunnel_handed_over_with_the_other_policy_is_brought_up_again() {
+        let agent = resumed_over(RoutePolicy::Full, Profile::Full, false).await;
+
+        assert_eq!(agent.tunnel.adopts(), 1);
+        assert_eq!(agent.tunnel.up_routes(), [RoutePolicy::PinnedOnly]);
+
+        let lan = resumed_over(RoutePolicy::Full, Profile::Lan, true).await;
+        lan.handle.connect(None).await.unwrap();
+        assert_eq!(
+            lan.tunnel.ups(),
+            0,
+            "the full routes it was left with are kept"
+        );
+        assert_eq!(lan.tunnel.routes(), Some(RoutePolicy::Full));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_pinned_services_ignore_the_exit_failing_open() {
+        let agent = Harness::imported(Profile::Internet).await;
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+        agent.handle.connect(None).await.unwrap();
+        agent.transport.fail_with(Some(ExitFailure::Refused));
+
+        agent.signal(Signal::ExitFailed(ExitFailure::Refused)).await;
+
+        agent.until(is_down).await;
+        let plan = agent.router.last_plan();
+        assert_eq!(plan.tunnel, TunnelState::Down);
+        assert_eq!(plan.unmatched, Route::Refuse, "internet waits");
+        assert_eq!(plan.entries[0].route, Route::Pinned);
+        assert_eq!(service_pins(&plan), [nas_ssh()]);
+        assert_eq!(agent.tunnel.downs(), 0);
+
+        agent.handle.disconnect().await.unwrap();
+        let plan = agent.router.last_plan();
+        assert_eq!(
+            (plan.mode, plan.pins.clone()),
+            (Mode::Off, vec![companion_pin(), nas_ssh()])
+        );
+        assert_eq!(plan.entries[0].route, Route::Pinned);
+        assert_eq!(agent.status().services_kept, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_withdrawn_service_or_peer_drops_its_pin_and_the_tunnel() {
+        let agent = Harness::imported(Profile::Full).await;
+        let services = known_at(shared::AccessLevel::Full);
+        agent.handle.set_services(services.clone()).await.unwrap();
+        assert_eq!(agent.tunnel.ups(), 1);
+
+        agent
+            .handle
+            .set_services(Known {
+                services: Vec::new(),
+                ..services.clone()
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(agent.status().services_kept, 0);
+        let plan = agent.router.last_plan();
+        assert!(plan.pins.is_empty() && plan.tun_routes.is_empty());
+        assert_eq!(agent.tunnel.downs(), 1);
+        assert_eq!(agent.transport.disconnects(), 1);
+        assert_eq!(agent.router.interfaces().last(), Some(&None));
+
+        agent.handle.set_services(services.clone()).await.unwrap();
+        assert_eq!(agent.status().services_kept, 1);
+        agent
+            .handle
+            .set_services(Known {
+                peers: Vec::new(),
+                ..services
+            })
+            .await
+            .unwrap();
+        assert_eq!(agent.status().services_kept, 0, "a revoked peer");
+        assert_eq!(agent.tunnel.downs(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_peer_that_moves_has_its_pin_moved_without_touching_the_tunnel() {
+        let agent = Harness::imported(Profile::Full).await;
+        let services = known_at(shared::AccessLevel::Full);
+        agent.handle.set_services(services.clone()).await.unwrap();
+
+        agent
+            .handle
+            .set_services(Known {
+                peers: vec![nas(30)],
+                ..services
+            })
+            .await
+            .unwrap();
+
+        let plan = agent.router.last_plan();
+        assert_eq!(
+            service_pins(&plan),
+            [pin_of([10, 66, 0, 30], shared::Protocol::Tcp, 22)]
+        );
+        assert_eq!(plan.tun_routes, ["10.66.0.1/32", "10.66.0.30/32"]);
+        assert_eq!((agent.tunnel.ups(), agent.tunnel.downs()), (1, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_the_same_services_again_set_nothing() {
+        let agent = Harness::imported(Profile::Full).await;
+        let services = known_at(shared::AccessLevel::Full);
+        agent.handle.set_services(services.clone()).await.unwrap();
+        let plans = agent.router.plans().len();
+
+        agent.handle.set_services(services).await.unwrap();
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Lan))
+            .await
+            .unwrap();
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            agent.router.plans().len(),
+            plans + 2,
+            "only the two changes"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_local_level_decides_over_the_announced_one() {
+        let agent = Harness::imported(Profile::Full).await;
+        let level = |announced, local| Known {
+            peers: vec![nas(21)],
+            services: vec![service_of(
+                "nas-04",
+                shared::Protocol::Tcp,
+                22,
+                announced,
+                local,
+            )],
+        };
+        use shared::AccessLevel::{Full, Lan};
+
+        agent
+            .handle
+            .set_services(level(Lan, Some(Full)))
+            .await
+            .unwrap();
+        assert_eq!(agent.status().services_kept, 1);
+
+        agent
+            .handle
+            .set_services(level(Full, Some(Lan)))
+            .await
+            .unwrap();
+        assert_eq!(agent.status().services_kept, 0);
+
+        agent.handle.set_services(level(Full, None)).await.unwrap();
+        assert_eq!(agent.status().services_kept, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_pins_cover_tcp_and_udp_and_leave_out_this_devices_own_services() {
+        let agent = Harness::imported(Profile::Full).await;
+        let full = shared::AccessLevel::Full;
+        let known = Known {
+            peers: vec![
+                nas(21),
+                shared::Peer::new(
+                    "desk-01".parse().unwrap(),
+                    shared::DeviceKind::Node,
+                    22.try_into().unwrap(),
+                    Vec::new(),
+                )
+                .unwrap(),
+            ],
+            services: vec![
+                service_of("nas-04", shared::Protocol::Tcp, 53, full, None),
+                service_of("nas-04", shared::Protocol::Udp, 53, full, None),
+                service_of("desk-01", shared::Protocol::Tcp, 22, full, None),
+            ],
+        };
+
+        agent.handle.set_services(known).await.unwrap();
+
+        assert_eq!(
+            service_pins(&agent.router.last_plan()),
+            [
+                pin_of([10, 66, 0, 21], shared::Protocol::Tcp, 53),
+                pin_of([10, 66, 0, 21], shared::Protocol::Udp, 53),
+            ]
+        );
+        assert_eq!(agent.status().services_kept, 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_services_set_while_connected_in_internet_bring_the_tunnel_up_in_place() {
+        let agent = Harness::imported(Profile::Internet).await;
+        agent.handle.connect(None).await.unwrap();
+        let ConnectionState::Connected { since, .. } = agent.status().connection else {
+            panic!("not connected: {:?}", agent.status().connection);
+        };
+        assert_eq!(agent.tunnel.ups(), 0);
+
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Internet))
+            .await
+            .unwrap();
+
+        assert_eq!(agent.tunnel.ups(), 1);
+        assert_eq!(service_pins(&agent.router.last_plan()), [nas_ssh()]);
+        assert_eq!(
+            agent.status().connection,
+            ConnectionState::Connected {
+                selection: selection(Profile::Internet, Exit::Reality),
+                since,
+            }
+        );
+        assert_eq!(
+            agent.router.interfaces(),
+            [Some(crate::fake::fake_interface())]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_lost_tun_while_off_with_a_pin_brings_wireguard_back() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+
+        agent.signal(Signal::TunLost).await;
+        sleep(Duration::from_secs(1)).await;
+
+        assert_eq!(agent.tunnel.ups(), 2);
+        assert_eq!(service_pins(&agent.router.last_plan()), [nas_ssh()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_network_change_while_off_with_a_pin_redials_the_exit_only() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+
+        agent.router.set_physical(path_over("en1", [10, 0, 0, 1]));
+        agent.signal(Signal::NetworkChanged).await;
+        sleep(SETTLED).await;
+
+        assert_eq!(agent.transport.connects(), [Exit::Reality, Exit::Reality]);
+        assert_eq!((agent.tunnel.ups(), agent.tunnel.downs()), (1, 0));
+        assert_eq!(service_pins(&agent.router.last_plan()), [nas_ssh()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_start_that_left_services_kept_brings_them_up_while_off() {
+        let agent = Harness::start(Settings {
+            frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            ..Settings::default()
+        });
+
+        agent
+            .handle
+            .resume(Resumed {
+                profile: Some(sample_profile()),
+                selection: selection(Profile::Full, Exit::Reality),
+                rules: RuleLists::new(),
+                connect: false,
+                left: Left::default(),
+                known: known_at(shared::AccessLevel::Full),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(agent.status().services_kept, 1);
+        assert_eq!(agent.tunnel.ups(), 1);
+        assert_eq!(service_pins(&agent.router.last_plan()), [nas_ssh()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_importing_a_profile_forgets_the_services() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+
+        agent
+            .handle
+            .import(sample_profile(), selection(Profile::Full, Exit::Reality))
+            .await
+            .unwrap();
+
+        assert_eq!(agent.status().services_kept, 0);
+        assert!(agent.router.last_plan().pins.is_empty());
+        assert_eq!(agent.tunnel.downs(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_new_profile_while_off_with_a_pin_restarts_wireguard_for_it() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent
+            .handle
+            .set_services(known_at(shared::AccessLevel::Full))
+            .await
+            .unwrap();
+        let mut moved = sample_profile();
+        moved.node_mtu = 1280;
+
+        agent.handle.update(moved.clone()).await.unwrap();
+
+        assert_eq!((agent.tunnel.ups(), agent.tunnel.downs()), (2, 1));
+        assert_eq!(agent.tunnel.profile(), Some(moved));
+        assert_eq!(service_pins(&agent.router.last_plan()), [nas_ssh()]);
     }
 
     #[tokio::test]

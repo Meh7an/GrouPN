@@ -7,11 +7,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, Subcommand};
-use contract::v1;
+use clap::{Args, Subcommand, ValueEnum};
+use contract::{ServiceLevelChange, ServiceView, v1};
 use shared::{
-    AddressLease, HostNumber, LocalService, Protocol, ServiceSpec, Timestamp,
-    api::{FreeAddresses, PeerList, ServiceList},
+    AccessLevel, AddressLease, HostNumber, LocalService, Protocol, ServiceSpec, Timestamp,
+    api::{FreeAddresses, PeerList},
 };
 
 use crate::{Client, refused, show};
@@ -29,7 +29,18 @@ pub struct ServicesArgs {
 enum ServicesCommand {
     /// This device's services, announced or hidden.
     Local,
-    /// Adds a service on this device, as `tcp/445=Files`; announced unless `--hidden`.
+    /// Sets how far a peer's service reaches on this device: `lan` follows the profile,
+    /// `internet` also in the internet profile, `full` also while GrouPN is off; `default`
+    /// goes back to the level the peer announced.
+    Level {
+        /// The peer that announces the service.
+        peer: String,
+        /// The service, as `tcp/22`.
+        service: String,
+        level: LevelArg,
+    },
+    /// Adds a service on this device, as `tcp/445=Files` or `tcp/445=Files@full` (the level
+    /// peers get by default: lan, internet or full); announced unless `--hidden`.
     Add {
         service: String,
         #[arg(long)]
@@ -41,6 +52,27 @@ enum ServicesCommand {
     Announce { service: String },
     /// Hides a service from the peers and keeps it here, as `tcp/445`.
     Hide { service: String },
+}
+
+/// A level for `services level`; `default` clears this device's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum LevelArg {
+    Lan,
+    Internet,
+    Full,
+    Default,
+}
+
+impl LevelArg {
+    /// The level to set, or `None` to clear the override.
+    fn level(self) -> Option<AccessLevel> {
+        match self {
+            Self::Lan => Some(AccessLevel::Lan),
+            Self::Internet => Some(AccessLevel::Internet),
+            Self::Full => Some(AccessLevel::Full),
+            Self::Default => None,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -87,14 +119,24 @@ pub async fn services(client: &mut Client, args: ServicesArgs) -> Result<()> {
     let Some(command) = command else {
         let services = announced(client).await?;
         if json {
-            println!("{}", serde_json::to_string(&services)?);
+            println!("{}", show::services_json(&services)?);
         } else {
             print!("{}", show::services(&services, Timestamp::now()));
         }
         return Ok(());
     };
-    let mut local = local_services(client).await?;
+    // A level is for a peer's service, so this device's own list is not read for it.
+    let mut local = if matches!(command, ServicesCommand::Level { .. }) {
+        Vec::new()
+    } else {
+        local_services(client).await?
+    };
     match command {
+        ServicesCommand::Level {
+            peer,
+            service,
+            level,
+        } => return set_level(client, &peer, &service, level).await,
         ServicesCommand::Local => {
             if json {
                 println!("{}", serde_json::to_string(&local)?);
@@ -188,21 +230,64 @@ pub async fn free_hosts(client: &mut Client) -> Result<Vec<HostNumber>> {
     }
 }
 
-/// Reads a service as `tcp/22=SSH`.
+/// Reads a service as `tcp/22=SSH`, or `tcp/22=SSH@full` with the level it is announced at. The
+/// level is what follows the last `@`, and only when that is exactly `lan`, `internet` or
+/// `full`; otherwise the whole text after `=` is the name.
 ///
 /// # Errors
 /// A text not in that form, or a name that is not valid.
 pub fn parse_service(text: &str) -> Result<ServiceSpec> {
-    let (key, name) = text
+    let (key, rest) = text
         .split_once('=')
         .with_context(|| format!("{text}: write a service as tcp/22=SSH"))?;
     let (protocol, port) =
         parse_key(key).with_context(|| format!("{text}: write a service as tcp/22=SSH"))?;
+    let (name, level) = match rest.rsplit_once('@') {
+        Some((name, word)) => match word.parse::<AccessLevel>() {
+            Ok(level) => (name, level),
+            Err(_) => (rest, AccessLevel::default()),
+        },
+        None => (rest, AccessLevel::default()),
+    };
     Ok(ServiceSpec {
         name: name.parse()?,
         protocol,
         port,
+        level,
     })
+}
+
+/// Sets, or with `default` clears, this device's level for a peer's service.
+async fn set_level(client: &mut Client, peer: &str, service: &str, level: LevelArg) -> Result<()> {
+    let (protocol, port) =
+        parse_key(service).with_context(|| format!("{service}: name a service as tcp/22"))?;
+    let change = ServiceLevelChange {
+        peer: peer.parse()?,
+        protocol,
+        port,
+        level: level.level(),
+        profile: None,
+    };
+    let answer = client
+        .set_service_level(v1::SetServiceLevelRequest::from(change))
+        .await?;
+    match answer.into_inner().result {
+        Some(v1::set_service_level_response::Result::Done(_)) => {
+            match level.level() {
+                Some(level) => println!(
+                    "{peer} {} is {level} on this device",
+                    show::service_key(protocol, port)
+                ),
+                None => println!(
+                    "{peer} {} has the level its peer announced",
+                    show::service_key(protocol, port)
+                ),
+            }
+            Ok(())
+        }
+        Some(v1::set_service_level_response::Result::Error(error)) => Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    }
 }
 
 /// Reads a protocol and port as `tcp/22`.
@@ -230,11 +315,11 @@ fn find(local: &[LocalService], key: &str) -> Result<usize> {
         .with_context(|| format!("{key} is not listed; `groupn services local` shows them"))
 }
 
-async fn announced(client: &mut Client) -> Result<ServiceList> {
+async fn announced(client: &mut Client) -> Result<Vec<ServiceView>> {
     let answer = client.list_services(v1::ListServicesRequest {}).await?;
     match answer.into_inner().result {
         Some(v1::list_services_response::Result::Services(services)) => {
-            ServiceList::try_from(services)
+            Vec::<ServiceView>::try_from(services)
                 .context("the agent sent services this build cannot read")
         }
         Some(v1::list_services_response::Result::Error(error)) => Err(refused(error)),
@@ -312,6 +397,52 @@ mod tests {
         ] {
             assert!(parse_service(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn test_parse_service_takes_the_level_after_the_last_at() {
+        for (text, name, level) in [
+            ("tcp/22=SSH", "SSH", AccessLevel::Lan),
+            ("tcp/22=SSH@lan", "SSH", AccessLevel::Lan),
+            ("tcp/22=SSH@internet", "SSH", AccessLevel::Internet),
+            ("tcp/22=SSH@full", "SSH", AccessLevel::Full),
+            ("udp/53=DNS @ home@full", "DNS @ home", AccessLevel::Full),
+        ] {
+            let spec = parse_service(text).unwrap();
+            assert_eq!((spec.name.as_str(), spec.level), (name, level), "{text}");
+        }
+    }
+
+    #[test]
+    fn test_parse_service_keeps_an_at_that_is_not_a_level_in_the_name() {
+        for name in [
+            "me@home",
+            "SSH@Full",
+            "SSH@FULL",
+            "SSH@ full",
+            "SSH@fullest",
+            "SSH@",
+            "a@b@wan",
+        ] {
+            let spec = parse_service(&format!("tcp/22={name}")).unwrap();
+            assert_eq!(spec.name.as_str(), name);
+            assert_eq!(spec.level, AccessLevel::Lan, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_parse_service_with_a_level_and_no_name_is_refused() {
+        assert!(parse_service("tcp/22=@full").is_err());
+        assert!(parse_service("tcp/22@full").is_err());
+        assert!(parse_service("tcp/22=SSH@full@").is_ok());
+    }
+
+    #[test]
+    fn test_level_word_default_clears_and_the_others_set() {
+        assert_eq!(LevelArg::Default.level(), None);
+        assert_eq!(LevelArg::Lan.level(), Some(AccessLevel::Lan));
+        assert_eq!(LevelArg::Internet.level(), Some(AccessLevel::Internet));
+        assert_eq!(LevelArg::Full.level(), Some(AccessLevel::Full));
     }
 
     #[test]

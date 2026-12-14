@@ -2,12 +2,14 @@
 
 use std::{
     collections::HashMap,
-    net::{Ipv4Addr, SocketAddrV4},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     sync::{Arc, Mutex},
 };
 
-use overlay_core::{Matcher, PlanEntry, Policy, Route, RouterPlan, TunnelState};
-use shared::RuleListKind;
+use overlay_core::{
+    Matcher, PlanEntry, PlanMatch, Policy, Route, RouterPlan, ServicePin, TunnelState,
+};
+use shared::{Protocol, RuleListKind};
 use tokio::sync::oneshot;
 
 use crate::lock;
@@ -22,11 +24,16 @@ pub struct Table {
     up: bool,
     matcher: Matcher,
     entries: Vec<PlanEntry>,
+    /// The plan's pinned services; they decide before every rule.
+    pins: Vec<ServicePin>,
+    /// The pinned addresses, where any flow but a pin's own is refused.
+    pinned_addresses: Vec<Ipv4Addr>,
 }
 
 /// What a flow is, as rules see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subject {
+    pub protocol: Protocol,
     pub destination: SocketAddrV4,
     /// The flow's name, from FakeIP or sniffing.
     pub domain: Option<String>,
@@ -36,12 +43,41 @@ pub struct Subject {
 
 impl Table {
     pub fn new(plan: &RouterPlan) -> Self {
+        let mut pins = Vec::new();
+        let mut pinned_addresses = Vec::new();
+        for entry in &plan.entries {
+            match &entry.matches {
+                PlanMatch::Pin(pin) => pins.push(*pin),
+                PlanMatch::Address { address } => pinned_addresses.push(*address),
+                PlanMatch::List { .. } => {}
+            }
+        }
         Self {
             policy: plan.policy(),
             up: plan.tunnel == TunnelState::Up,
             matcher: plan.matcher(),
             entries: plan.entries.clone(),
+            pins,
+            pinned_addresses,
         }
+    }
+
+    /// Whether `target` is exactly a pinned service, which the router serves before anything
+    /// else, port 53 included.
+    pub fn is_pinned(&self, protocol: Protocol, target: SocketAddr) -> bool {
+        let SocketAddr::V4(target) = target else {
+            return false;
+        };
+        self.pins.iter().any(|pin| {
+            pin.address == *target.ip()
+                && pin.protocol == protocol
+                && pin.port.get() == target.port()
+        })
+    }
+
+    /// Whether `address` is a pinned one: its flows are pinned or refused, never ruled by name.
+    pub fn is_pinned_address(&self, address: Ipv4Addr) -> bool {
+        self.pinned_addresses.contains(&address)
     }
 
     /// Whether the TUN takes all internet traffic.
@@ -74,8 +110,15 @@ impl Table {
 
     /// The flow's route with the tunnel up or down, whatever the plan says.
     pub fn route_when(&self, subject: &Subject, up: bool) -> Route {
-        self.policy
-            .route(self.verdict(subject), *subject.destination.ip(), up)
+        let address = *subject.destination.ip();
+        if !subject.fake && self.is_pinned_address(address) {
+            return if self.is_pinned(subject.protocol, subject.destination.into()) {
+                Route::Pinned
+            } else {
+                Route::Refuse
+            };
+        }
+        self.policy.route(self.verdict(subject), address, up)
     }
 
     /// Where a query for a name on `list` goes.
@@ -92,7 +135,7 @@ impl Table {
                 .entries
                 .iter()
                 .zip(&other.entries)
-                .all(|(a, b)| a.rule == b.rule && a.list == b.list)
+                .all(|(a, b)| a.matches == b.matches)
     }
 }
 
@@ -215,12 +258,24 @@ impl Drop for Flow {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU16;
+
     use overlay_core::{Mode, RouterInput, WhenDown};
     use shared::{DomainMatch, RoutingRule, RuleLists};
 
     use super::*;
 
     fn table(always: &[&str], never: &[&str], mode: Mode, tunnel: TunnelState) -> Table {
+        pinned_table(always, never, mode, tunnel, &[])
+    }
+
+    fn pinned_table(
+        always: &[&str],
+        never: &[&str],
+        mode: Mode,
+        tunnel: TunnelState,
+        pins: &[ServicePin],
+    ) -> Table {
         let mut lists = RuleLists::new();
         for (kind, entries) in [(RuleListKind::Always, always), (RuleListKind::Never, never)] {
             for entry in entries {
@@ -234,11 +289,21 @@ mod tests {
             tunnel,
             when_down: WhenDown::Wait,
             server_address: Ipv4Addr::new(203, 0, 113, 10),
+            pins,
         }))
+    }
+
+    fn pin(protocol: Protocol, port: u16) -> ServicePin {
+        ServicePin {
+            address: Ipv4Addr::new(10, 66, 0, 1),
+            protocol,
+            port: NonZeroU16::new(port).unwrap(),
+        }
     }
 
     fn subject(address: [u8; 4], domain: Option<&str>, fake: bool) -> Subject {
         Subject {
+            protocol: Protocol::Tcp,
             destination: SocketAddrV4::new(address.into(), 443),
             domain: domain.map(str::to_owned),
             fake,
@@ -336,6 +401,86 @@ mod tests {
         other.fall_back();
 
         assert_eq!((always.route, other.route), (Route::Direct, Route::Refuse));
+    }
+
+    #[test]
+    fn test_route_pin_decides_before_the_rules_and_refuses_its_other_flows() {
+        let pins = [pin(Protocol::Tcp, 443)];
+        for mode in Mode::ALL {
+            for tunnel in [TunnelState::Up, TunnelState::Down] {
+                let table = pinned_table(&["10.66.0.0/16"], &["10.66.0.1"], mode, tunnel, &pins);
+
+                let tcp = subject([10, 66, 0, 1], None, false);
+                let udp = Subject {
+                    protocol: Protocol::Udp,
+                    ..tcp.clone()
+                };
+                let port = Subject {
+                    destination: SocketAddrV4::new(Ipv4Addr::new(10, 66, 0, 1), 80),
+                    ..tcp.clone()
+                };
+                assert_eq!(table.route(&tcp), Route::Pinned, "{mode:?} {tunnel:?}");
+                assert_eq!(table.route(&udp), Route::Refuse);
+                assert_eq!(table.route(&port), Route::Refuse);
+                let named = Subject {
+                    domain: Some("a.example".to_owned()),
+                    ..port
+                };
+                assert_eq!(table.route(&named), Route::Refuse);
+                let other = subject([10, 66, 0, 2], None, false);
+                assert_ne!(table.route(&other), Route::Pinned);
+                assert_ne!(table.route(&other), Route::Refuse);
+            }
+        }
+    }
+
+    #[test]
+    fn test_pin_stays_pinned_after_a_failed_dial_falls_back() {
+        let flows = opened(pinned_table(
+            &[],
+            &[],
+            Mode::Internet,
+            TunnelState::Up,
+            &[pin(Protocol::Tcp, 443)],
+        ));
+        let (mut flow, _ended) = flows.start(subject([10, 66, 0, 1], None, false)).unwrap();
+
+        flow.fall_back();
+
+        assert_eq!(flow.route, Route::Pinned);
+    }
+
+    #[test]
+    fn test_is_pinned_matches_address_protocol_and_port_only() {
+        let table = pinned_table(
+            &[],
+            &[],
+            Mode::Off,
+            TunnelState::Up,
+            &[pin(Protocol::Udp, 53)],
+        );
+        let address = Ipv4Addr::new(10, 66, 0, 1);
+
+        assert!(table.is_pinned(Protocol::Udp, (address, 53).into()));
+        assert!(!table.is_pinned(Protocol::Tcp, (address, 53).into()));
+        assert!(!table.is_pinned(Protocol::Udp, (address, 54).into()));
+        assert!(!table.is_pinned(Protocol::Udp, (Ipv4Addr::new(10, 66, 0, 2), 53).into()));
+        assert!(!table.is_pinned(Protocol::Udp, "[::1]:53".parse().unwrap()));
+        assert!(table.is_pinned_address(address));
+        assert!(!table.is_pinned_address(Ipv4Addr::new(10, 66, 0, 2)));
+    }
+
+    #[test]
+    fn test_switch_ends_the_flows_of_a_pin_that_goes() {
+        let pinned = [pin(Protocol::Tcp, 443)];
+        let flows = opened(pinned_table(&[], &[], Mode::Off, TunnelState::Up, &pinned));
+        let (_flow, mut ended) = flows.start(subject([10, 66, 0, 1], None, false)).unwrap();
+
+        flows.switch(pinned_table(&[], &[], Mode::Off, TunnelState::Up, &pinned));
+        assert!(!is_ended(&mut ended));
+        flows.switch(table(&[], &[], Mode::Off, TunnelState::Up));
+
+        assert!(is_ended(&mut ended));
     }
 
     #[test]

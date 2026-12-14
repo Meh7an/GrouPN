@@ -10,12 +10,13 @@
 use std::{io, sync::Arc, time::Duration};
 
 use contract::{
-    AgentError, BundleSummary, CONTRACT_REVISION, MappingError, admin_outcome_to_proto, v1,
+    AgentError, BundleSummary, CONTRACT_REVISION, MappingError, ServiceLevelChange,
+    admin_outcome_to_proto, v1,
 };
 use shared::{
     AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
     LocalService, Peer, PeerStatus, Profile, RULES_FILE_NAME, RoutingRule, RuleError, RuleListKind,
-    RuleLists, Selection, ServiceSpec, Timestamp, ValidationError,
+    RuleLists, Selection, ServiceLevelOverride, ServiceSpec, Timestamp, ValidationError,
     api::{
         AddressChangeRequest, AdminChallengeRequest, Exits, ServiceList, SetServices,
         SignedAdminAction, check_services,
@@ -29,10 +30,12 @@ use tracing::{error, info, warn};
 
 use crate::{
     AgentHandle, Error, Resumed, Scoped,
+    agent::mode_of,
     companion::{Companion, CompanionError},
     diagnostics::{self, DiagnosticsSources},
+    pins::{self, Known},
     resume::Start,
-    store::{Saved, Store},
+    store::{Directory, Saved, Store},
     sync,
     update::{
         UpdateView, Updates,
@@ -173,6 +176,7 @@ impl AgentService {
             rules: saved.rules.clone(),
             connect,
             left: start.left,
+            known: Known::new(&saved.directory, &saved.service_levels),
         };
         if let Err(error) = handle.resume(resumed).await {
             warn!(%error, "the saved state was refused");
@@ -252,7 +256,31 @@ impl AgentService {
         let peers = self.companion.peers().await?;
         let services = self.companion.services().await?;
         self.refresh(Some(&exits), Some(&peers.peers)).await;
+        self.learn(Some(&peers.peers), Some(&services)).await;
         self.announce(Some(&services)).await
+    }
+
+    /// Keeps the peers and services the server listed, and gives the agent the services with
+    /// this device's levels applied, so the pins follow a peer that moved or left and a service
+    /// that was withdrawn.
+    async fn learn(&self, peers: Option<&[PeerStatus]>, services: Option<&ServiceList>) {
+        let mut saved = self.saved().await;
+        let mut directory = saved.directory.clone();
+        if let Some(peers) = peers {
+            directory.peers = peers.iter().map(|status| status.peer.clone()).collect();
+        }
+        if let Some(services) = services {
+            directory.services.clone_from(&services.services);
+        }
+        if directory == saved.directory {
+            return;
+        }
+        saved.directory = directory;
+        self.save(&saved);
+        let known = Known::new(&saved.directory, &saved.service_levels);
+        if let Err(error) = self.handle().set_services(known).await {
+            warn!(%error, "the router refused the plan for the services kept");
+        }
     }
 
     /// Hands the agent the profile with the server's exits and routes, and saves it, when they
@@ -384,12 +412,64 @@ impl AgentService {
         self.check_overlay()?;
         let peers = self.companion.peers().await?;
         self.refresh(None, Some(&peers.peers)).await;
+        self.learn(Some(&peers.peers), None).await;
         Ok(peers.into())
     }
 
+    /// The server's services, each with this device's level for it.
     async fn list_services_now(&self) -> Result<v1::ServiceList, Fault> {
         self.check_overlay()?;
-        Ok(self.companion.services().await?.into())
+        let services = self.companion.services().await?;
+        self.learn(None, Some(&services)).await;
+        let overrides = self.saved().await.service_levels.clone();
+        Ok(pins::views(&services.services, &overrides).into())
+    }
+
+    /// Sets, or with no level clears, this device's level for one announced service, and
+    /// applies it at once: the pins follow without a reconnect.
+    async fn set_service_level_now(
+        &self,
+        request: v1::SetServiceLevelRequest,
+    ) -> Result<v1::Done, Fault> {
+        let change = ServiceLevelChange::try_from(request)?;
+        if change.profile.is_some() {
+            return Err(Fault::Status(Status::invalid_argument(
+                "service levels are for the current profile in this version: leave profile unset",
+            )));
+        }
+        let mut saved = self.saved().await;
+        if !saved
+            .directory
+            .announces(&change.peer, change.protocol, change.port)
+        {
+            return Err(AgentError::ServiceNotFound {
+                peer: change.peer,
+                protocol: change.protocol,
+                port: change.port,
+            }
+            .into());
+        }
+        let mut levels = saved.service_levels.clone();
+        levels.retain(|over| {
+            over.profile.is_some()
+                || over.peer != change.peer
+                || over.protocol != change.protocol
+                || over.port != change.port
+        });
+        if let Some(level) = change.level {
+            levels.push(ServiceLevelOverride {
+                peer: change.peer,
+                protocol: change.protocol,
+                port: change.port,
+                level,
+                profile: None,
+            });
+        }
+        let known = Known::new(&saved.directory, &levels);
+        self.handle().set_services(known).await?;
+        saved.service_levels = levels;
+        self.save(&saved);
+        Ok(v1::Done {})
     }
 
     async fn free_addresses_now(&self) -> Result<v1::FreeAddresses, Fault> {
@@ -485,7 +565,10 @@ impl AgentService {
     /// The diagnostics report, redacted with the saved profile's values. The profile itself
     /// never goes into it.
     async fn diagnostics_report(&self, client: &str) -> diagnostics::Report {
-        let profile = self.saved().await.profile.clone();
+        let (profile, kept) = {
+            let saved = self.saved().await;
+            (saved.profile.clone(), self.kept_lines(&saved))
+        };
         let handle = self.handle();
         let status = handle.status().borrow().clone();
         let sources = &self.diagnostics;
@@ -501,11 +584,43 @@ impl AgentService {
             status: &status,
             events: &handle.events().snapshot(),
             path: &handle.physical(),
+            kept: &kept,
             updates: updates.as_deref(),
             agent_log: &sources.log_ring.lines(),
             child_logs: &child_logs,
         };
         diagnostics::build(&input, &diagnostics::Redactor::new(profile.as_ref()))
+    }
+
+    /// The services pinned in the current mode as the diagnostics lists them: the peer, the
+    /// protocol and port, and the level that pins it.
+    fn kept_lines(&self, saved: &Saved) -> Vec<String> {
+        let Some(profile) = &saved.profile else {
+            return Vec::new();
+        };
+        let status = self.handle().status().borrow().clone();
+        let mode = mode_of(status.connection, status.selection);
+        let known = Known::new(&saved.directory, &saved.service_levels);
+        let mut lines: Vec<String> =
+            pins::kept(mode, profile.peer.name(), &known.peers, &known.services)
+                .into_iter()
+                .map(|kept| {
+                    format!(
+                        "{}  {}/{}  {}",
+                        kept.peer, kept.pin.protocol, kept.pin.port, kept.level
+                    )
+                })
+                .collect();
+        if !lines.is_empty()
+            && pins::carries_pins_alone(mode)
+            && let Some(own) = pins::companion()
+        {
+            lines.push(format!(
+                "the agent's own  {}/{}  its sync with the hub, not a service",
+                own.protocol, own.port
+            ));
+        }
+        lines
     }
 
     async fn saved(&self) -> MutexGuard<'_, Saved> {
@@ -569,6 +684,7 @@ impl AgentService {
         saved.profile = Some(profile);
         saved.selection = Some(selection);
         saved.connected = false;
+        saved.directory = Directory::default();
         self.save(&saved);
         if connect {
             self.handle().connect(None).await?;
@@ -1072,6 +1188,19 @@ impl v1::agent_server::Agent for AgentService {
         reply!(
             CheckForUpdatesResponse,
             check_for_updates_response,
+            Done,
+            result
+        )
+    }
+
+    async fn set_service_level(
+        &self,
+        request: Request<v1::SetServiceLevelRequest>,
+    ) -> Result<Response<v1::SetServiceLevelResponse>, Status> {
+        let result = self.set_service_level_now(request.into_inner()).await;
+        reply!(
+            SetServiceLevelResponse,
+            set_service_level_response,
             Done,
             result
         )

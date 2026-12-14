@@ -16,10 +16,10 @@ use diesel::{
 };
 
 use crate::{
-    AdminAction, AdminKeyAlgorithm, CdnPath, CdnPort, CertificatePem, DeviceKind, DomainName, Host,
-    HostNumber, Ipv4Network, KeyFingerprint, PeerName, Protocol, RealityPrivateKey,
-    RealityPublicKey, ServiceName, ShortId, Timestamp, TlsPrivateKeyPem, VlessUuid, WgPrivateKey,
-    WgPublicKey,
+    AccessLevel, AdminAction, AdminKeyAlgorithm, CdnPath, CdnPort, CertificatePem, DeviceKind,
+    DomainName, Host, HostNumber, Ipv4Network, KeyFingerprint, PeerName, Protocol,
+    RealityPrivateKey, RealityPublicKey, ServiceName, ShortId, Timestamp, TlsPrivateKeyPem,
+    VlessUuid, WgPrivateKey, WgPublicKey,
     api::{ApiError, Nonce},
 };
 
@@ -133,6 +133,11 @@ enum_sql!(DeviceKind {
 enum_sql!(Protocol {
     Tcp => "tcp",
     Udp => "udp",
+});
+enum_sql!(AccessLevel {
+    Lan => "lan",
+    Internet => "internet",
+    Full => "full",
 });
 enum_sql!(AdminKeyAlgorithm {
     Ed25519 => "ssh-ed25519",
