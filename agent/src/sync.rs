@@ -55,7 +55,7 @@ pub(crate) fn on_overlay(connection: ConnectionState) -> bool {
 /// keep WireGuard up while off or in the internet profile with no route of its own. The router
 /// then also pins the companion's address and port (`pins::plan_pins`), and that pin exists
 /// exactly while some service is kept, so the two conditions are one.
-fn reaches_server(status: &AgentStatus) -> bool {
+pub(crate) fn reaches_server(status: &AgentStatus) -> bool {
     on_overlay(status.connection) || status.services_kept > 0
 }
 

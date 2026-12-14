@@ -414,6 +414,7 @@ mod tests {
         let directory = Directory {
             peers: vec![peer("nas-04", 21)],
             services: vec![entry("nas-04", Protocol::Tcp, 22, AccessLevel::Lan)],
+            services_as_of: None,
         };
 
         let known = Known::new(

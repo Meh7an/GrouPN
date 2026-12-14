@@ -17,7 +17,9 @@ mod mapping;
 mod types;
 
 pub use error::{AgentError, Error, MappingError};
-pub use mapping::{admin_outcome_to_proto, timestamp_to_proto};
+pub use mapping::{
+    admin_outcome_to_proto, service_list_as_of, service_list_to_proto, timestamp_to_proto,
+};
 pub use shared::{RuleImport, SkipReason, SkippedLine};
 pub use types::{BundleSummary, ServiceLevelChange, ServiceView};
 
@@ -41,7 +43,9 @@ pub use types::{BundleSummary, ServiceLevelChange, ServiceView};
 /// `AgentError.ServiceNotFound` and `ValidationError.AccessLevel`.
 /// Revision 12 adds `AgentStatus.services_kept`, the services the tunnel keeps by pin: "off, N
 /// services kept" (v0.2 M3.1).
-pub const CONTRACT_REVISION: u32 = 12;
+/// Revision 13 adds `ServiceList.as_of`: set when `ListServices` answers from the list saved at
+/// the last sync, which is what it does while off and in the internet profile (v0.2 M3.1).
+pub const CONTRACT_REVISION: u32 = 13;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

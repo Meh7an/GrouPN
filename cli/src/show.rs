@@ -205,12 +205,18 @@ pub fn services(list: &[ServiceView], now: Timestamp) -> String {
     text
 }
 
+/// The note under the table when the list is the saved one, from the last sync.
+pub fn saved_list_note(as_of: Timestamp, now: Timestamp) -> String {
+    format!("(saved list, as of {} ago)\n", ago(as_of, now))
+}
+
 /// The services as JSON: each entry as the server lists it, with the announced, local and
-/// effective levels.
+/// effective levels, and `as_of`, the Unix time of the sync a saved list is from (`null` for a
+/// list read now).
 ///
 /// # Errors
 /// When an entry cannot be written as JSON.
-pub fn services_json(list: &[ServiceView]) -> Result<String> {
+pub fn services_json(list: &[ServiceView], as_of: Option<Timestamp>) -> Result<String> {
     let services = list
         .iter()
         .map(|view| {
@@ -228,7 +234,8 @@ pub fn services_json(list: &[ServiceView]) -> Result<String> {
             Ok(entry)
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(serde_json::json!({ "services": services }).to_string())
+    let as_of = as_of.map(Timestamp::unix_seconds);
+    Ok(serde_json::json!({ "services": services, "as_of": as_of }).to_string())
 }
 
 /// This device's services, announced or hidden.
@@ -340,16 +347,33 @@ mod tests {
             Some(AccessLevel::Full),
         )];
 
-        let json: serde_json::Value = serde_json::from_str(&services_json(&list).unwrap()).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&services_json(&list, None).unwrap()).unwrap();
 
         let entry = &json["services"][0];
         assert_eq!(entry["peer"], "nas-04");
         assert_eq!(entry["announced_level"], "lan");
         assert_eq!(entry["local_level"], "full");
         assert_eq!(entry["effective_level"], "full");
-        let plain = services_json(&[view("nas-04", 22, AccessLevel::Lan, None)]).unwrap();
+        assert!(json["as_of"].is_null());
+        let plain = services_json(
+            &[view("nas-04", 22, AccessLevel::Lan, None)],
+            Some(Timestamp::from_unix_seconds(1_764_320_100)),
+        )
+        .unwrap();
         let plain: serde_json::Value = serde_json::from_str(&plain).unwrap();
         assert!(plain["services"][0]["local_level"].is_null());
+        assert_eq!(plain["as_of"], 1_764_320_100);
+    }
+
+    #[test]
+    fn test_saved_list_note_says_how_old_the_list_is() {
+        let at = Timestamp::from_unix_seconds;
+
+        assert_eq!(
+            saved_list_note(at(1_000), at(1_185)),
+            "(saved list, as of 3m 5s ago)\n"
+        );
     }
 
     #[test]

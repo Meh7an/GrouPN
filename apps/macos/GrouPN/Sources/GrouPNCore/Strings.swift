@@ -415,6 +415,7 @@ public enum Strings {
     }
     static func errorRuleInvalid(_ reason: String) -> String { "This rule isn't valid: \(reason)." }
     static let errorRuleNotFound = "That rule is no longer in either list."
+    static let errorServiceNotFound = "That service is no longer announced."
     static func importRulesTitle(_ file: String) -> String { "Import rules from \(file)?" }
     static let importNothingNew = "There are no new rules in this file."
     static let importNewOne = "1 new rule"

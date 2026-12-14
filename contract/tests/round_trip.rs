@@ -375,6 +375,22 @@ fn test_service_views_round_trip_with_and_without_an_override() {
 }
 
 #[test]
+fn test_service_list_says_when_it_is_the_saved_list() {
+    let views = vec![view(AccessLevel::Lan, None)];
+    let live = contract::service_list_to_proto(views.clone(), None);
+    assert_eq!(contract::service_list_as_of(&live).unwrap(), None);
+    assert_eq!(v1::ServiceList::from(views.clone()), live);
+
+    let saved = contract::service_list_to_proto(views.clone(), Some(at(1_764_320_100)));
+    let decoded = v1::ServiceList::decode(saved.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(
+        contract::service_list_as_of(&decoded).unwrap(),
+        Some(at(1_764_320_100))
+    );
+    assert_eq!(Vec::<ServiceView>::try_from(decoded).unwrap(), views);
+}
+
+#[test]
 fn test_service_entry_message_carries_announced_local_and_effective_levels() {
     let message = v1::ServiceEntry::from(view(AccessLevel::Internet, Some(AccessLevel::Full)));
     assert_eq!(

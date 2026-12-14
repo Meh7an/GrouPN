@@ -128,6 +128,7 @@ impl Session {
             tunnel: TunnelState::Up,
             when_down: WhenDown::Wait,
             server_address: profile.server.address,
+            pins: &[],
         });
         let mut routes = plan.tun_routes.clone();
         routes.extend(overlay_networks.iter().map(ToString::to_string));
@@ -171,6 +172,7 @@ impl Session {
             tunnel: TunnelState::Down,
             when_down: WhenDown::Wait,
             server_address: Ipv4Addr::UNSPECIFIED,
+            pins: &[],
         });
         let _ = self.router.apply(&off).await;
         self.wireguard.stop().await;

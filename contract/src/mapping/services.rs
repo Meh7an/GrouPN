@@ -5,8 +5,8 @@ use shared::{
 };
 
 use super::{
-    EnumField, convert, convert_all, encode_all, parse, required, required_timestamp, service_port,
-    timestamp,
+    EnumField, convert, convert_all, encode_all, optional_timestamp, parse, required,
+    required_timestamp, service_port, timestamp,
 };
 use crate::{
     MappingError, ServiceLevelChange, ServiceView,
@@ -210,6 +210,7 @@ impl From<ServiceList> for v1::ServiceList {
     fn from(list: ServiceList) -> Self {
         Self {
             services: encode_all(list.services),
+            as_of: None,
         }
     }
 }
@@ -226,10 +227,30 @@ impl TryFrom<v1::ServiceList> for ServiceList {
 
 impl From<Vec<ServiceView>> for v1::ServiceList {
     fn from(services: Vec<ServiceView>) -> Self {
-        Self {
-            services: encode_all(services),
-        }
+        service_list_to_proto(services, None)
     }
+}
+
+/// The list as `ListServices` answers it. `as_of` is the time of the sync the list was saved
+/// from when it is the saved list; `None` when it was read from the server just now.
+pub fn service_list_to_proto(
+    services: Vec<ServiceView>,
+    as_of: Option<shared::Timestamp>,
+) -> v1::ServiceList {
+    v1::ServiceList {
+        services: encode_all(services),
+        as_of: as_of.map(timestamp),
+    }
+}
+
+/// When the saved list `list` was read from the server; `None` for a list that is live now.
+///
+/// # Errors
+/// A time with a fraction of a second.
+pub fn service_list_as_of(
+    list: &v1::ServiceList,
+) -> Result<Option<shared::Timestamp>, MappingError> {
+    optional_timestamp(list.as_of, "ServiceList.as_of")
 }
 
 impl TryFrom<v1::ServiceList> for Vec<ServiceView> {

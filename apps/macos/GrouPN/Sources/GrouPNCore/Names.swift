@@ -90,6 +90,7 @@ public enum Names {
                 ? Strings.errorPortInUseUnknown(port.port)
                 : Strings.errorPortInUse(port.port, port.by)
         case .ruleNotFound: return Strings.errorRuleNotFound
+        case .serviceNotFound: return Strings.errorServiceNotFound
         case nil: return Strings.errorRefused
         }
     }

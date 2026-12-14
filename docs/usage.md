@@ -32,8 +32,28 @@ its address and any subnets it publishes. Choose a peer to see its details and s
 **Services** lists what the peers offer, such as file shares or SSH, with the port, the
 protocol and whether the hub could reach it. Copy an address or open a service from there.
 
-Peers, services and admin mode need the LAN path, so they are unavailable in the Internet
-profile.
+Peers, changing your address, announcing your own services and admin mode ask the hub, so they
+work only while connected in the LAN or Full profile. In the Internet profile they say the profile
+does not reach the network, and while GrouPN is off they say you are not connected; nothing is
+sent to the network meanwhile. The service list is the exception: in the Internet profile and
+while off, `groupn services` shows the list saved at the last sync, with a note under it
+(`saved list, as of 5m 0s ago`), and you can still change levels (below). A device that never
+synced shows no services.
+
+### Service levels
+
+Each service has a level that says how far it stays reachable. **LAN** follows the profile: it is
+reachable in LAN and Full while connected, not in Internet, and not while off. **Internet** is also
+reachable in the Internet profile. **Full** is also reachable while GrouPN is off. The device that
+offers a service sets the level it announces (`groupn services add tcp/445=Files@full`); you can
+override it for yourself with `groupn services level PEER tcp/22 lan|internet|full`, and `default`
+goes back to the announced one. The table shows the level that applies, and marks your own.
+
+While off, services at the Full level stay reachable, and status says "off, 2 services kept".
+Only those services' own addresses and ports are carried, through the tunnel; other addresses on
+the network are not reachable while off, and the same holds for the Internet profile with
+Internet-level services. The agent also keeps its own line to the hub's companion open for that,
+which is not a service and not counted.
 
 ## My address and my services
 
@@ -89,15 +109,16 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn info` | The agent's version and API revision |
 | `groupn status [--watch] [--json]` | The current status; `--watch` follows every change |
 | `groupn connect [lan\|internet\|full] [reality\|cdn]` | Connects, with this profile and exit route or the stored ones |
-| `groupn disconnect` | Disconnects; always rules keep working |
+| `groupn disconnect` | Disconnects; always rules and Full-level services keep working |
 | `groupn profile lan\|internet\|full` | Changes the profile |
 | `groupn exit reality\|cdn` | Changes the exit route |
 | `groupn preview FILE` | Describes a bundle without importing it |
 | `groupn import FILE [--profile P] [--connect]` | Imports a bundle as this device's profile |
-| `groupn peers [--json]` | Every peer with its presence |
-| `groupn services [--json]` | The services the peers announce |
+| `groupn peers [--json]` | Every peer with its presence (LAN or Full) |
+| `groupn services [--json]` | The services the peers announce, with levels; the saved list while off or in Internet |
+| `groupn services level PEER tcp/22 lan\|internet\|full\|default` | Sets or clears your own level for a peer's service |
 | `groupn services local` | This device's own services |
-| `groupn services add tcp/445=Files [--hidden]` | Adds a service on this device |
+| `groupn services add tcp/445=Files[@full] [--hidden]` | Adds a service on this device, with the level peers get |
 | `groupn services remove\|announce\|hide tcp/445` | Removes, shows or hides a service |
 | `groupn address free` | The free host numbers |
 | `groupn address request N [--yes]` | Moves this device to `10.66.0.N` |

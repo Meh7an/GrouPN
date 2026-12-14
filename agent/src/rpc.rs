@@ -251,7 +251,16 @@ impl AgentService {
 
     /// One sync round: the exits, the peers and the services read; the profile follows them,
     /// and this device's services are announced again when the server's copy differs.
+    ///
+    /// Only where the sync can reach the server: on the overlay, or through the agent's own pin
+    /// while kept services keep WireGuard up. Otherwise no call is made, so nothing that is not
+    /// the server can answer and replace the saved lists.
     pub(crate) async fn sync_round(&self) -> Result<(), CompanionError> {
+        if !sync::reaches_server(&self.status().borrow()) {
+            return Err(CompanionError::Unreachable(
+                "this device is not connected to the server's network".to_owned(),
+            ));
+        }
         let exits = self.companion.exits().await?;
         let peers = self.companion.peers().await?;
         let services = self.companion.services().await?;
@@ -271,12 +280,18 @@ impl AgentService {
         }
         if let Some(services) = services {
             directory.services.clone_from(&services.services);
+            directory.services_as_of = Some(Timestamp::now());
         }
-        if directory == saved.directory {
+        let changed = directory.peers != saved.directory.peers
+            || directory.services != saved.directory.services;
+        if !changed && services.is_none() {
             return;
         }
         saved.directory = directory;
         self.save(&saved);
+        if !changed {
+            return;
+        }
         let known = Known::new(&saved.directory, &saved.service_levels);
         if let Err(error) = self.handle().set_services(known).await {
             warn!(%error, "the router refused the plan for the services kept");
@@ -327,9 +342,13 @@ impl AgentService {
         Ok(())
     }
 
-    /// Refuses a change to this device's own address unless the agent is connected through its
-    /// own tunnel: a legacy tunnel would lose the hub once it moves.
-    fn check_own_tunnel(&self) -> Result<(), Fault> {
+    /// Refuses a call to the companion unless the agent is connected in `lan` or `full`: the
+    /// only states where the overlay is routed through this device's own tunnel. While off
+    /// (kept services or not) the answer is `NotConnected`, in the internet profile
+    /// `LanUnavailable`, and while connecting or reconnecting `Busy`; the call is never made, so
+    /// it can never go out on the physical network. A move of this device's own address needs
+    /// the same, as a legacy tunnel would lose the hub once it moves.
+    fn check_overlay(&self) -> Result<(), Fault> {
         let connection = self.handle().status().borrow().connection;
         if sync::on_overlay(connection) {
             return Ok(());
@@ -350,28 +369,6 @@ impl AgentService {
             _ => AgentError::NotConnected,
         }
         .into())
-    }
-
-    /// Refuses a call to the companion while connected in `internet`, which has no WireGuard
-    /// path to it. Otherwise the call is tried, as the OS routes the overlay.
-    fn check_overlay(&self) -> Result<(), Fault> {
-        let connection = self.handle().status().borrow().connection;
-        let selection = match connection {
-            ConnectionState::Off => None,
-            ConnectionState::Connecting { selection }
-            | ConnectionState::Connected { selection, .. }
-            | ConnectionState::Reconnecting { selection, .. }
-            | ConnectionState::Down { selection, .. } => Some(selection),
-        };
-        match selection {
-            Some(selection) if selection.profile == Profile::Internet => {
-                Err(AgentError::LanUnavailable {
-                    profile: Profile::Internet,
-                }
-                .into())
-            }
-            _ => Ok(()),
-        }
     }
 
     async fn admin_challenge_now(
@@ -416,13 +413,24 @@ impl AgentService {
         Ok(peers.into())
     }
 
-    /// The server's services, each with this device's level for it.
+    /// The services, each with this device's level for it. Connected in `lan` or `full` they
+    /// are read from the server now, and the saved list follows. In any other state, off or in
+    /// the internet profile included, no call is made: the list saved at the last sync answers,
+    /// with the time of that sync in `as_of`, and an empty one for a device that never synced.
     async fn list_services_now(&self) -> Result<v1::ServiceList, Fault> {
-        self.check_overlay()?;
-        let services = self.companion.services().await?;
-        self.learn(None, Some(&services)).await;
-        let overrides = self.saved().await.service_levels.clone();
-        Ok(pins::views(&services.services, &overrides).into())
+        if self.check_overlay().is_ok() {
+            let services = self.companion.services().await?;
+            self.learn(None, Some(&services)).await;
+            let overrides = self.saved().await.service_levels.clone();
+            let views = pins::views(&services.services, &overrides);
+            return Ok(contract::service_list_to_proto(views, None));
+        }
+        let saved = self.saved().await;
+        let views = pins::views(&saved.directory.services, &saved.service_levels);
+        Ok(contract::service_list_to_proto(
+            views,
+            saved.directory.services_as_of,
+        ))
     }
 
     /// Sets, or with no level clears, this device's level for one announced service, and
@@ -485,7 +493,7 @@ impl AgentService {
         request: v1::RequestAddressRequest,
     ) -> Result<v1::AddressLease, Fault> {
         let request = AddressChangeRequest::try_from(request)?;
-        self.check_own_tunnel()?;
+        self.check_overlay()?;
         let mut saved = self.saved().await;
         let profile = saved.profile.clone().ok_or(AgentError::NoProfile)?;
         let lease = self.companion.request_address(&request).await?;

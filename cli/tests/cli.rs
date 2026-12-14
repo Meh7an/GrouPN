@@ -433,3 +433,53 @@ async fn test_status_says_how_many_services_are_kept_while_off() {
     let ready = Fake::start(Scenario::Ready);
     assert!(stdout(&ready.groupn(&["status"])).contains("connection  off\n"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_services_while_off_or_in_internet_come_from_the_saved_list() {
+    let fake = Fake::start(Scenario::Connected);
+    let live = fake.groupn(&["services"]);
+    assert!(live.status.success(), "{}", stderr(&live));
+    assert!(!stdout(&live).contains("saved list"), "{}", stdout(&live));
+
+    let internet = fake.groupn(&["profile", "internet"]);
+    assert!(internet.status.success(), "{}", stderr(&internet));
+    let saved = fake.groupn(&["services"]);
+    assert!(saved.status.success(), "{}", stderr(&saved));
+    assert!(stdout(&saved).contains("tcp/8080"), "{}", stdout(&saved));
+    assert!(
+        stdout(&saved).contains("(saved list, as of "),
+        "{}",
+        stdout(&saved)
+    );
+    let set = fake.groupn(&["services", "level", "nas-04", "tcp/8080", "full"]);
+    assert!(set.status.success(), "{}", stderr(&set));
+    let json = fake.groupn(&["services", "--json"]);
+    assert!(stdout(&json).contains(r#""as_of":"#), "{}", stdout(&json));
+    assert!(!stdout(&json).contains(r#""as_of":null"#));
+
+    assert!(fake.groupn(&["disconnect"]).status.success());
+    let off = fake.groupn(&["services"]);
+    assert!(off.status.success(), "{}", stderr(&off));
+    assert!(stdout(&off).contains("full (yours; announced lan)"));
+    assert!(stdout(&off).contains("(saved list, as of "));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_device_that_never_synced_lists_no_services_and_no_note() {
+    let fake = Fake::start(Scenario::FirstRun);
+    let listed = fake.groupn(&["services"]);
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    assert_eq!(stdout(&listed), "(no services)\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_peers_while_off_are_refused_as_not_connected() {
+    let fake = Fake::start(Scenario::Ready);
+    let peers = fake.groupn(&["peers"]);
+    assert!(!peers.status.success());
+    assert!(
+        stderr(&peers).contains("needs a connected tunnel"),
+        "{}",
+        stderr(&peers)
+    );
+}

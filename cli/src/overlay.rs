@@ -117,11 +117,15 @@ pub async fn peers(client: &mut Client, json: bool) -> Result<()> {
 pub async fn services(client: &mut Client, args: ServicesArgs) -> Result<()> {
     let ServicesArgs { json, command } = args;
     let Some(command) = command else {
-        let services = announced(client).await?;
+        let (services, as_of) = announced(client).await?;
+        let now = Timestamp::now();
         if json {
-            println!("{}", show::services_json(&services)?);
+            println!("{}", show::services_json(&services, as_of)?);
         } else {
-            print!("{}", show::services(&services, Timestamp::now()));
+            print!("{}", show::services(&services, now));
+            if let Some(as_of) = as_of {
+                print!("{}", show::saved_list_note(as_of, now));
+            }
         }
         return Ok(());
     };
@@ -315,12 +319,15 @@ fn find(local: &[LocalService], key: &str) -> Result<usize> {
         .with_context(|| format!("{key} is not listed; `groupn services local` shows them"))
 }
 
-async fn announced(client: &mut Client) -> Result<Vec<ServiceView>> {
+/// The announced services, and when the list is the saved one from the last sync, not a live one.
+async fn announced(client: &mut Client) -> Result<(Vec<ServiceView>, Option<Timestamp>)> {
     let answer = client.list_services(v1::ListServicesRequest {}).await?;
     match answer.into_inner().result {
         Some(v1::list_services_response::Result::Services(services)) => {
-            Vec::<ServiceView>::try_from(services)
-                .context("the agent sent services this build cannot read")
+            let unreadable = "the agent sent services this build cannot read";
+            let as_of = contract::service_list_as_of(&services).context(unreadable)?;
+            let views = Vec::<ServiceView>::try_from(services).context(unreadable)?;
+            Ok((views, as_of))
         }
         Some(v1::list_services_response::Result::Error(error)) => Err(refused(error)),
         None => bail!("the agent sent an empty answer"),

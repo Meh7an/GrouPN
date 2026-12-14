@@ -67,8 +67,16 @@ async fn service_on(handle: AgentHandle, companion: Companion) -> (AgentService,
     (service, state)
 }
 
+/// The service over an agent connected in the lan profile, where the companion is reached.
 async fn service(companion: Companion) -> (AgentService, TempDir) {
-    service_on(agent_handle(false), companion).await
+    let handle = agent_handle(true);
+    let selection = Selection {
+        profile: Profile::Lan,
+        exit: Exit::Reality,
+    };
+    handle.import(sample_profile(), selection).await.unwrap();
+    handle.connect(None).await.unwrap();
+    service_on(handle, companion).await
 }
 
 fn signed() -> v1::RunAdminActionRequest {
@@ -221,6 +229,197 @@ async fn test_internet_profile_has_no_path_to_the_server() {
             profile: Profile::Internet
         })
     );
+}
+
+/// What every call that reaches the companion answers, as the contract's refusal; `None` where
+/// the call was answered.
+async fn refusals(service: &AgentService) -> Vec<(&'static str, Option<contract::Error>)> {
+    fn error(error: Option<v1::Error>) -> Option<contract::Error> {
+        error.map(|error| contract::Error::try_from(error).unwrap())
+    }
+    let challenge = v1::CreateAdminChallengeRequest {
+        action: Some(v1::AdminAction {
+            action: Some(v1::admin_action::Action::Unlock(
+                v1::admin_action::Unlock {},
+            )),
+        }),
+    };
+    let peers = service.list_peers(Request::new(v1::ListPeersRequest {}));
+    let free = service.list_free_addresses(Request::new(v1::ListFreeAddressesRequest {}));
+    let moved = service.request_address(Request::new(v1::RequestAddressRequest { host: 40 }));
+    let audit = service.get_audit_log(Request::new(v1::GetAuditLogRequest { limit: 0 }));
+    let settings = service.get_server_settings(Request::new(v1::GetServerSettingsRequest {}));
+    let asked = service.create_admin_challenge(Request::new(challenge));
+    let run = service.run_admin_action(Request::new(signed()));
+    let (peers, free, moved, audit, settings, asked, run) =
+        tokio::join!(peers, free, moved, audit, settings, asked, run);
+    vec![
+        (
+            "peers",
+            error(match peers.unwrap().into_inner().result {
+                Some(v1::list_peers_response::Result::Error(e)) => Some(e),
+                _ => None,
+            }),
+        ),
+        (
+            "free addresses",
+            error(match free.unwrap().into_inner().result {
+                Some(v1::list_free_addresses_response::Result::Error(e)) => Some(e),
+                _ => None,
+            }),
+        ),
+        (
+            "request address",
+            error(match moved.unwrap().into_inner().result {
+                Some(v1::request_address_response::Result::Error(e)) => Some(e),
+                _ => None,
+            }),
+        ),
+        (
+            "audit log",
+            error(match audit.unwrap().into_inner().result {
+                Some(v1::get_audit_log_response::Result::Error(e)) => Some(e),
+                _ => None,
+            }),
+        ),
+        (
+            "server settings",
+            error(match settings.unwrap().into_inner().result {
+                Some(v1::get_server_settings_response::Result::Error(e)) => Some(e),
+                _ => None,
+            }),
+        ),
+        (
+            "admin challenge",
+            error(match asked.unwrap().into_inner().result {
+                Some(v1::create_admin_challenge_response::Result::Error(e)) => Some(e),
+                _ => None,
+            }),
+        ),
+        (
+            "admin action",
+            error(match run.unwrap().into_inner().result {
+                Some(v1::run_admin_action_response::Result::Error(e)) => Some(e),
+                _ => None,
+            }),
+        ),
+    ]
+}
+
+/// nas-04 announcing tcp/22 at `level`, for the agent to keep a pin for.
+fn nas_known(level: shared::AccessLevel) -> crate::pins::Known {
+    let peer = Peer::new(
+        "nas-04".parse().unwrap(),
+        DeviceKind::Node,
+        21.try_into().unwrap(),
+        Vec::new(),
+    )
+    .unwrap();
+    let service = shared::ServiceSpec {
+        name: "SSH".parse().unwrap(),
+        protocol: shared::Protocol::Tcp,
+        port: std::num::NonZeroU16::new(22).unwrap(),
+        level,
+    };
+    let entry = shared::ServiceEntry {
+        peer: peer.name().clone(),
+        service,
+        reachability: shared::Reachability::NotChecked,
+    };
+    crate::pins::Known {
+        peers: vec![peer],
+        services: vec![contract::ServiceView::from(entry)],
+    }
+}
+
+#[tokio::test]
+async fn test_no_call_reaches_the_companion_outside_lan_and_full() {
+    use shared::AccessLevel::{Full, Internet};
+
+    let not_connected = contract::Error::Agent(AgentError::NotConnected);
+    let internet_only = contract::Error::Agent(AgentError::LanUnavailable {
+        profile: Profile::Internet,
+    });
+    // (the profile, whether it is connected, the level of the service kept, the refusal)
+    let cases = [
+        (Profile::Lan, false, None, &not_connected),
+        (Profile::Full, false, Some(Full), &not_connected),
+        (Profile::Internet, false, Some(Full), &not_connected),
+        (Profile::Internet, true, None, &internet_only),
+        (Profile::Internet, true, Some(Internet), &internet_only),
+    ];
+    for (profile, connected, kept, wanted) in cases {
+        let stub = stub::serve(Vec::new()).await;
+        let handle = agent_handle(true);
+        let selection = Selection {
+            profile,
+            exit: Exit::Reality,
+        };
+        handle.import(sample_profile(), selection).await.unwrap();
+        if let Some(level) = kept {
+            handle.set_services(nas_known(level)).await.unwrap();
+        }
+        if connected {
+            handle.connect(None).await.unwrap();
+        }
+        let status = handle.status().borrow().clone();
+        assert_eq!(
+            status.services_kept,
+            u32::from(kept.is_some()),
+            "{profile} connected {connected}"
+        );
+        let (service, _state) = service_on(handle, Companion::new(stub.address)).await;
+
+        for (call, refused) in refusals(&service).await {
+            assert_eq!(
+                refused.as_ref(),
+                Some(wanted),
+                "{call}: {profile} connected {connected} kept {kept:?}"
+            );
+        }
+        let announce = v1::SetLocalServicesRequest {
+            services: Vec::new(),
+        };
+        service
+            .set_local_services(Request::new(announce))
+            .await
+            .unwrap();
+
+        assert!(
+            stub.seen.lock().unwrap().is_empty(),
+            "a call went out in {profile}, connected {connected}, kept {kept:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_the_companion_is_called_while_connected_in_lan_and_full() {
+    for profile in [Profile::Lan, Profile::Full] {
+        let stub = stub::serve(vec![("200 OK", r#"{"peers":[]}"#.to_owned())]).await;
+        let handle = agent_handle(true);
+        let selection = Selection {
+            profile,
+            exit: Exit::Reality,
+        };
+        handle.import(sample_profile(), selection).await.unwrap();
+        handle.connect(None).await.unwrap();
+        let (service, _state) = service_on(handle, Companion::new(stub.address)).await;
+
+        let response = service
+            .list_peers(Request::new(v1::ListPeersRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+
+        assert!(
+            matches!(
+                response.result,
+                Some(v1::list_peers_response::Result::Peers(_))
+            ),
+            "{profile}: {response:?}"
+        );
+        assert_eq!(stub.seen.lock().unwrap().len(), 1, "{profile}");
+    }
 }
 
 #[tokio::test]

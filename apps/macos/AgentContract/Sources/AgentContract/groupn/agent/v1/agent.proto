@@ -517,6 +517,10 @@ message ServiceEntry {
 
 message ServiceList {
   repeated ServiceEntry services = 1;
+  // Set when the list is the one saved from the last sync, not read from the server now: while
+  // off, in the internet profile, or not yet connected in lan or full. It is the time of that
+  // sync; unset for a device that never synced, whose saved list is empty (revision 13).
+  optional google.protobuf.Timestamp as_of = 2;
 }
 
 // A service on this device. Switched off, it stays here but is hidden from peers.

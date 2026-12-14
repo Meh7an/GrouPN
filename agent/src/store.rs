@@ -15,7 +15,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use shared::{
     ClientProfile, LocalService, Peer, PeerName, Protocol, RuleLists, Selection, ServiceEntry,
-    ServiceLevelOverride,
+    ServiceLevelOverride, Timestamp,
 };
 use tracing::error;
 
@@ -35,6 +35,9 @@ pub const STATE_FILE: &str = "agent.json";
 pub struct Directory {
     pub peers: Vec<Peer>,
     pub services: Vec<ServiceEntry>,
+    /// When `services` was last read from the server; `None` before the first sync.
+    #[serde(default)]
+    pub services_as_of: Option<Timestamp>,
 }
 
 impl Directory {
@@ -336,6 +339,7 @@ mod tests {
         let directory = Directory {
             peers: Vec::new(),
             services: vec![service(Protocol::Tcp, 22)],
+            services_as_of: None,
         };
         let peer: PeerName = "nas-04".parse().unwrap();
         let other: PeerName = "nas-05".parse().unwrap();

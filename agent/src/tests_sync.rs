@@ -235,6 +235,28 @@ impl Lab {
         }
     }
 
+    async fn raw_services(&self) -> v1::ServiceList {
+        let response = self
+            .service
+            .list_services(Request::new(v1::ListServicesRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        match response.result.unwrap() {
+            v1::list_services_response::Result::Services(list) => list,
+            v1::list_services_response::Result::Error(error) => {
+                panic!("refused: {:?}", refusal(error))
+            }
+        }
+    }
+
+    /// The services with the time of the sync they were saved at, when saved ones answer.
+    async fn saved_services(&self) -> (Vec<ServiceView>, Option<Timestamp>) {
+        let list = self.raw_services().await;
+        let as_of = contract::service_list_as_of(&list).unwrap();
+        (Vec::<ServiceView>::try_from(list).unwrap(), as_of)
+    }
+
     /// The call as a client makes it: a refusal under the contract, or a gRPC status.
     async fn set_level(
         &self,
@@ -412,10 +434,107 @@ async fn test_internet_mode_reports_the_lan_features_unavailable() {
         profile: Profile::Internet,
     });
     assert_eq!(lab.peers().await.unwrap_err(), unavailable);
-    assert_eq!(lab.services().await.unwrap_err(), unavailable);
     assert_eq!(lab.free().await.unwrap_err(), unavailable);
     assert_eq!(lab.request_address(20).await.unwrap_err(), unavailable);
     assert_eq!(lab.status().routes.lan, None);
+    let (services, as_of) = lab.saved_services().await;
+    assert!(services.is_empty(), "this device never synced");
+    assert_eq!(as_of, None);
+}
+
+#[tokio::test]
+async fn test_services_come_from_the_saved_list_in_internet_and_off_and_the_set_level_works() {
+    let lab = lab(Some(Profile::Lan)).await;
+    lab.announce_as(
+        "laptop-02",
+        &[(22, AccessLevel::Lan), (8080, AccessLevel::Lan)],
+    );
+    let live = lab.raw_services().await;
+    assert_eq!(live.as_of, None, "read from the server now");
+    assert!(!live.services.is_empty());
+    let synced_at = lab.saved().directory.services_as_of.expect("stamped");
+
+    // The server moves on while this device cannot ask it.
+    lab.announce_as("laptop-02", &[(22, AccessLevel::Full)]);
+    let set = level_request("laptop-02", 8080, Some(AccessLevel::Internet), None);
+    lab.set_level(set).await.unwrap().unwrap();
+    let select = v1::SetProfileRequest {
+        profile: v1::Profile::Internet.into(),
+    };
+    lab.service.set_profile(Request::new(select)).await.unwrap();
+
+    let (internet, as_of) = lab.saved_services().await;
+    assert_eq!(as_of, Some(synced_at));
+    let web = laptop_view(&internet, 8080);
+    assert_eq!(
+        web.local_level,
+        Some(AccessLevel::Internet),
+        "own level shows"
+    );
+    assert_eq!(
+        laptop_view(&internet, 22).announced_level(),
+        AccessLevel::Lan,
+        "the saved list, not the server's"
+    );
+    let clear = level_request("laptop-02", 8080, None, None);
+    lab.set_level(clear).await.unwrap().unwrap();
+
+    lab.disconnect().await;
+
+    let (off, as_of) = lab.saved_services().await;
+    assert_eq!(as_of, Some(synced_at));
+    assert_eq!(laptop_view(&off, 8080).local_level, None);
+    let set = level_request("laptop-02", 8080, Some(AccessLevel::Full), None);
+    lab.set_level(set).await.unwrap().unwrap();
+    assert_eq!(lab.saved().service_levels.len(), 1);
+    let (off, _) = lab.saved_services().await;
+    assert_eq!(laptop_view(&off, 8080).effective_level(), AccessLevel::Full);
+    assert_eq!(lab.saved().directory.services_as_of, Some(synced_at));
+}
+
+#[tokio::test]
+async fn test_nothing_asks_the_server_while_off_with_nothing_kept() {
+    let lab = lab(Some(Profile::Lan)).await;
+    lab.announce_as("laptop-02", &[(22, AccessLevel::Lan)]);
+    lab.service.sync_round().await.unwrap();
+    lab.disconnect().await;
+    assert_eq!(lab.status().services_kept, 0);
+    let before = lab.saved().directory;
+    assert!(!before.services.is_empty());
+
+    // Whatever answers on the server's address now is not to be believed or even asked.
+    lab.announce_as("laptop-02", &[(3389, AccessLevel::Full)]);
+    let refused = lab.service.sync_round().await.unwrap_err();
+    assert!(matches!(
+        refused,
+        crate::companion::CompanionError::Unreachable(_)
+    ));
+    let _ = lab.peers().await.unwrap_err();
+    let _ = lab.free().await.unwrap_err();
+    let _ = lab.set_local(&[("tcp/445=Files", true)]).await;
+
+    assert_eq!(lab.saved().directory, before);
+    let (listed, as_of) = lab.saved_services().await;
+    assert_eq!(as_of, before.services_as_of);
+    assert!(
+        listed
+            .iter()
+            .all(|view| view.entry.service.port.get() != 3389)
+    );
+    let missing = level_request("laptop-02", 3389, Some(AccessLevel::Full), None);
+    assert!(matches!(
+        lab.set_level(missing).await.unwrap().unwrap_err(),
+        contract::Error::Agent(AgentError::ServiceNotFound { .. })
+    ));
+    lab.set_level(level_request(
+        "laptop-02",
+        22,
+        Some(AccessLevel::Full),
+        None,
+    ))
+    .await
+    .unwrap()
+    .unwrap();
 }
 
 #[tokio::test]

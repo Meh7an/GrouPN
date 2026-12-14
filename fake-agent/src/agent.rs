@@ -141,6 +141,8 @@ struct World {
     level_overrides: Vec<ServiceLevelOverride>,
     /// Whether the status counts the services kept by pin.
     counts_services_kept: bool,
+    /// When the services were last listed live: the time of the saved list.
+    services_synced_at: Option<Timestamp>,
     health: HealthMode,
     /// Automatic updates: on or off, and when the last check ran.
     auto_update: bool,
@@ -178,8 +180,9 @@ impl World {
         }
     }
 
-    /// Refuses a LAN call as the real agent's relay would: `internet` has no path to the
-    /// server, and the fake stands for a relay that times out whenever the tunnel is not up.
+    /// Refuses a LAN call as the real agent does: live only while connected in `lan` or `full`.
+    /// `internet` has no path to the server, off and down are not connected, and a tunnel that is
+    /// coming up is busy. The call is never made on the physical network.
     fn check_lan(&self) -> Result<(), AgentError> {
         match (self.connection, self.connection.selection()) {
             (_, Some(selection)) if selection.profile == Profile::Internet => {
@@ -188,7 +191,10 @@ impl World {
                 })
             }
             (ConnectionState::Connected { .. }, _) => Ok(()),
-            _ => Err(AgentError::ServerUnreachable),
+            (ConnectionState::Connecting { .. } | ConnectionState::Reconnecting { .. }, _) => {
+                Err(AgentError::Busy)
+            }
+            _ => Err(AgentError::NotConnected),
         }
     }
 
@@ -296,6 +302,7 @@ impl FakeAgent {
         } else {
             Vec::new()
         };
+        let services_synced_at = device.is_some().then(Timestamp::now);
         let mut world = World {
             device,
             selection,
@@ -307,6 +314,7 @@ impl FakeAgent {
             local,
             level_overrides: Vec::new(),
             counts_services_kept: scenario.counts_services_kept(),
+            services_synced_at,
             health,
             auto_update: true,
             last_check: None,
@@ -660,13 +668,22 @@ impl FakeAgent {
         Ok(world.lan.peers(Timestamp::now()))
     }
 
-    fn services(&self) -> Result<Vec<ServiceView>, AgentError> {
-        let world = self.begin()?;
-        world.check_lan()?;
-        Ok(world
-            .lan
-            .services()
-            .services
+    /// The services, and when the list is the saved one. Connected in `lan` or `full` the list
+    /// is live and refreshes the saved one; otherwise the saved list answers, as the real agent
+    /// does, with the time of the sync it came from: unset, and empty, before any profile.
+    fn services(&self) -> Result<(Vec<ServiceView>, Option<Timestamp>), AgentError> {
+        let mut world = self.begin()?;
+        let live = world.check_lan().is_ok();
+        if live {
+            world.services_synced_at = Some(Timestamp::now());
+        }
+        let (entries, as_of) = if world.device.is_none() {
+            (Vec::new(), None)
+        } else {
+            let as_of = if live { None } else { world.services_synced_at };
+            (world.lan.services().services, as_of)
+        };
+        let views = entries
             .into_iter()
             .map(|entry| {
                 let local_level = world
@@ -676,7 +693,8 @@ impl FakeAgent {
                     .map(|set| set.level);
                 ServiceView { entry, local_level }
             })
-            .collect())
+            .collect();
+        Ok((views, as_of))
     }
 
     /// Sets or clears this device's level for a service on the fake LAN, as the real agent
@@ -969,7 +987,7 @@ impl v1::agent_server::Agent for FakeAgent {
     ) -> Result<Response<v1::ListServicesResponse>, Status> {
         let result = self.services();
         self.log("ListServices", &result);
-        let result = result.map(v1::ServiceList::from);
+        let result = result.map(|(views, as_of)| contract::service_list_to_proto(views, as_of));
         Ok(Response::new(reply!(
             ListServicesResponse,
             list_services_response,
@@ -1654,7 +1672,7 @@ mod tests {
         let agent = agent(Scenario::Ready, false);
         assert_eq!(
             list_peers(&agent).await,
-            Err(AgentError::ServerUnreachable.into())
+            Err(AgentError::NotConnected.into())
         );
         agent.enter(Phase::Connected).unwrap();
         let request = Request::new(v1::SetProfileRequest {
@@ -1751,6 +1769,45 @@ mod tests {
 
         set_level(&agent, "nas-04", 8080, None).await.unwrap();
         assert_eq!(photos_levels(&agent).await, (lan, None, lan));
+    }
+
+    async fn services_list(agent: &FakeAgent) -> v1::ServiceList {
+        let request = Request::new(v1::ListServicesRequest {});
+        let response = agent.list_services(request).await.unwrap().into_inner();
+        let Some(v1::list_services_response::Result::Services(list)) = response.result else {
+            panic!("expected the services");
+        };
+        list
+    }
+
+    #[tokio::test]
+    async fn test_services_are_live_when_connected_and_saved_otherwise() {
+        let agent = agent(Scenario::Connected, false);
+        let live = services_list(&agent).await;
+        assert!(!live.services.is_empty());
+        assert_eq!(live.as_of, None, "read from the server now");
+
+        agent.enter(Phase::Off).unwrap();
+        let saved = services_list(&agent).await;
+        assert_eq!(saved.services.len(), live.services.len());
+        assert!(saved.as_of.is_some(), "the list saved at the last sync");
+
+        agent.enter(Phase::Connected).unwrap();
+        let request = Request::new(v1::SetProfileRequest {
+            profile: v1::Profile::Internet.into(),
+        });
+        agent.set_profile(request).await.unwrap();
+        let saved = services_list(&agent).await;
+        assert_eq!(saved.services.len(), live.services.len());
+        assert!(saved.as_of.is_some());
+    }
+
+    #[tokio::test]
+    async fn test_a_device_that_never_synced_has_an_empty_unstamped_list() {
+        let agent = agent(Scenario::FirstRun, false);
+        let list = services_list(&agent).await;
+        assert!(list.services.is_empty());
+        assert_eq!(list.as_of, None);
     }
 
     #[tokio::test]
