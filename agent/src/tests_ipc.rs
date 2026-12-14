@@ -246,6 +246,7 @@ impl Served {
             .into_inner()
     }
 
+    #[cfg(unix)]
     async fn place(&mut self, list: v1::RuleList) -> v1::place_caller_response::Result {
         self.client
             .place_caller(v1::PlaceCallerRequest { list: list.into() })
@@ -615,6 +616,7 @@ async fn test_application_rules_are_stored_and_listed_and_the_status_says_they_w
     served.stop().await;
 }
 
+#[cfg(unix)]
 fn refused_as(result: v1::place_caller_response::Result) -> v1::PlaceRefusal {
     let v1::place_caller_response::Result::Refused(refused) = result else {
         panic!("expected a refusal, got {result:?}");
