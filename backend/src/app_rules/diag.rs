@@ -7,8 +7,6 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4},
 };
 
-use shared::Protocol;
-
 const NLMSG_DONE: u16 = 3;
 const NLMSG_ERROR: u16 = 2;
 const INET_DIAG_CGROUP_ID: u16 = 21;
@@ -29,15 +27,6 @@ pub struct Socket {
     pub cgroup: Option<u64>,
     /// What a closed TCP socket left (TIME_WAIT): its flow has ended and its owner is gone.
     pub closed: bool,
-}
-
-/// The OS table of sockets, one read at a time.
-pub trait SocketTable: Send {
-    /// Reads every IPv4 socket of `protocol`.
-    ///
-    /// # Errors
-    /// The OS refused the table read.
-    fn read(&mut self, protocol: Protocol) -> io::Result<Vec<Socket>>;
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> u16 {
@@ -130,7 +119,8 @@ mod netlink {
 
     use shared::Protocol;
 
-    use super::{AF_INET, Socket, SocketTable, parse_datagram};
+    use super::{AF_INET, Socket, parse_datagram};
+    use crate::batch::Table;
 
     const NETLINK_SOCK_DIAG: i32 = 4;
     const SOCK_DIAG_BY_FAMILY: u16 = 20;
@@ -222,7 +212,9 @@ mod netlink {
         }
     }
 
-    impl SocketTable for SockDiag {
+    impl Table for SockDiag {
+        type Row = Socket;
+
         fn read(&mut self, protocol: Protocol) -> io::Result<Vec<Socket>> {
             self.request(protocol)?;
             let mut sockets = Vec::new();

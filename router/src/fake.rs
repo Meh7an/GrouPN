@@ -29,7 +29,7 @@ use crate::{
     dns,
     exit::{DatagramReceiver, DatagramSender, Exit},
     net::Target,
-    owner::{FlowKey, FlowOwners},
+    owner::{FlowKey, FlowOwners, Lookup},
     packet,
     platform::{Device, NetworkConfig, PacketIo, PhysicalPath, Platform, TunConfig, Wake},
     router::TUN,
@@ -376,10 +376,20 @@ pub enum Asked {
     HandOver,
 }
 
+/// When [`FakeOwners`] asks again for a flow that is missing, as a table that lags would be.
+const FAKE_RETRY_AT: [Duration; 4] = [
+    Duration::from_millis(2),
+    Duration::from_millis(10),
+    Duration::from_millis(50),
+    Duration::from_millis(250),
+];
+
 /// Owners that a test names by the client's port, in place of an OS table.
 #[derive(Debug, Default)]
 pub struct FakeOwners {
     known: Mutex<HashMap<(Protocol, u16), AppId>>,
+    /// Flows that are missing from the table for this many more lookups.
+    missing: Mutex<HashMap<(Protocol, u16), u32>>,
     asked: AtomicU32,
 }
 
@@ -393,6 +403,15 @@ impl FakeOwners {
             .insert((protocol, client_port), app);
     }
 
+    /// Makes the flows from `client_port` missing from the table for their next `lookups`
+    /// lookups; use `u32::MAX` for a flow that never turns up.
+    pub fn set_missing(&self, protocol: Protocol, client_port: u16, lookups: u32) {
+        self.missing
+            .lock()
+            .unwrap()
+            .insert((protocol, client_port), lookups);
+    }
+
     /// How many flows were looked up.
     pub fn lookups(&self) -> u32 {
         self.asked.load(Ordering::Relaxed)
@@ -401,13 +420,38 @@ impl FakeOwners {
 
 impl FlowOwners for FakeOwners {
     fn owners(&self, flows: &[FlowKey]) -> Vec<Option<AppId>> {
+        FlowOwners::lookups(self, flows)
+            .into_iter()
+            .map(|lookup| match lookup {
+                Lookup::Owned(app) => Some(app),
+                Lookup::Unowned | Lookup::Missing => None,
+            })
+            .collect()
+    }
+
+    fn lookups(&self, flows: &[FlowKey]) -> Vec<Lookup> {
         let known = self.known.lock().unwrap();
+        let mut missing = self.missing.lock().unwrap();
         self.asked
             .fetch_add(u32::try_from(flows.len()).unwrap(), Ordering::Relaxed);
         flows
             .iter()
-            .map(|flow| known.get(&(flow.protocol, flow.local.port())).cloned())
+            .map(|flow| {
+                let key = (flow.protocol, flow.local.port());
+                if let Some(left) = missing.get_mut(&key).filter(|left| **left > 0) {
+                    *left -= 1;
+                    return Lookup::Missing;
+                }
+                known
+                    .get(&key)
+                    .cloned()
+                    .map_or(Lookup::Unowned, Lookup::Owned)
+            })
             .collect()
+    }
+
+    fn retry_at(&self) -> &[Duration] {
+        &FAKE_RETRY_AT
     }
 }
 

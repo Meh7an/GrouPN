@@ -1168,6 +1168,46 @@ async fn test_owners_are_looked_up_only_while_an_application_has_a_rule() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_flow_missing_from_the_owner_table_is_asked_again_and_follows_its_owner() {
+    let rig = Rig::applied(&app_plan(&app_rules(), Mode::Off)).await;
+    let mut host = rig.platform.host();
+    let port = host.next_client_port();
+    rig.platform.owners.set(Protocol::Tcp, port, ALWAYS_APP);
+    rig.platform.owners.set_missing(Protocol::Tcp, port, 3);
+
+    rig.through_exit(
+        &mut host,
+        Ipv4Addr::LOCALHOST,
+        rig.address(Ipv4Addr::LOCALHOST),
+    );
+
+    assert_eq!(
+        rig.platform.owners.lookups(),
+        4,
+        "missing at 0, 2 and 10 ms"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_flow_that_never_turns_up_in_the_owner_table_gets_no_application_rule() {
+    let rig = Rig::applied(&app_plan(&app_rules(), Mode::Off)).await;
+    let mut host = rig.platform.host();
+    let port = host.next_client_port();
+    rig.platform.owners.set(Protocol::Tcp, port, ALWAYS_APP);
+    rig.platform
+        .owners
+        .set_missing(Protocol::Tcp, port, u32::MAX);
+
+    rig.direct(&mut host, Ipv4Addr::LOCALHOST);
+
+    assert_eq!(
+        rig.platform.owners.lookups(),
+        5,
+        "asked at 0, 2, 10, 50 and 250 ms, then routed without an owner"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_udp_follows_the_owner_too() {
     for mode in Mode::ALL {
         let rig = Rig::applied(&app_plan(&app_rules(), mode)).await;

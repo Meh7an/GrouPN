@@ -16,8 +16,8 @@ use std::{
 
 use keeper::Adapter as Kept;
 use router::{
-    Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TUN, TunConfig,
-    Wake,
+    Device, DnsCapture, FlowOwners, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TUN,
+    TunConfig, Wake,
     socket2::{Domain, Socket},
 };
 use tokio::{sync::watch, task::spawn_blocking};
@@ -32,6 +32,7 @@ use super::{
     registry,
 };
 use crate::{
+    app_owners::{IpHelper, Owners, ProcessApi},
     nrpt,
     overlay::{OverlayInterface, OverlaySlot, unicast_if_value},
     routes::{self, Route},
@@ -73,6 +74,8 @@ struct Shared {
     handing_over: Arc<AtomicBool>,
     /// The WireGuard adapter pinned services are bound to, and routed on.
     overlay: OverlaySlot,
+    /// Finds the process behind a flow's socket, for the per-app rules.
+    owners: Owners<IpHelper, ProcessApi>,
 }
 
 /// What is set in Windows now.
@@ -100,6 +103,7 @@ impl TunPlatform {
             claimed: Mutex::new(None),
             handing_over: Arc::new(AtomicBool::new(false)),
             overlay: OverlaySlot::default(),
+            owners: Owners::new(IpHelper::new(), ProcessApi),
         });
         let seen = Arc::downgrade(&shared);
         let watch = Watch::start(move || {
@@ -541,6 +545,10 @@ impl Platform for TunPlatform {
     fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
         let index = self.shared.overlay.index_for(domain)?;
         bind_interface(socket, false, index.get())
+    }
+
+    fn owners(&self) -> &dyn FlowOwners {
+        &self.shared.owners
     }
 
     fn resolvers(&self) -> Vec<SocketAddr> {

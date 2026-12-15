@@ -28,7 +28,7 @@ use crate::{
     fakeip::FakePool,
     lock,
     net::Target,
-    owner::FlowKey,
+    owner::{self, FlowKey},
     packet::{self, Datagram},
     platform::{Platform, Wake},
     sniff::{self, QuicSniffer, STREAM_LIMIT, Sniff},
@@ -289,7 +289,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
 
     /// The flow as rules see it, from the socket at `client`; `None` for a FakeIP that stands
     /// for no name any more.
-    fn subject(
+    async fn subject(
         &self,
         protocol: Protocol,
         client: SocketAddrV4,
@@ -316,18 +316,20 @@ impl<P: Platform, E: Exit> Core<P, E> {
             destination,
             domain,
             fake,
-            owner: self.owner(&key),
+            owner: self.owner(&key).await,
         })
     }
 
     /// The application a flow came from, found only while some application has a rule, and
-    /// never for a pinned address, which no rule decides.
-    fn owner(&self, flow: &FlowKey) -> Option<AppId> {
+    /// never for a pinned address, which no rule decides. A platform whose table lags behind the
+    /// flow's first packet is asked again after a short wait, which only this flow sits out.
+    async fn owner(&self, flow: &FlowKey) -> Option<AppId> {
         let table = self.flows.table()?;
         if !table.has_app_rules() || table.is_pinned_address(*flow.remote.ip()) {
             return None;
         }
-        self.platform.owners().owner(flow)
+        drop(table);
+        owner::resolve(self.platform.owners(), flow).await
     }
 
     async fn tcp(&self, client: SocketAddrV4, destination: SocketAddrV4, mut ends: Ends) {
@@ -344,6 +346,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
         };
         let flow = self
             .subject(Protocol::Tcp, client, destination, sniffed)
+            .await
             .and_then(|subject| self.flows.start(subject));
         let Some((mut flow, ended)) = flow else {
             return ends.refuse();
@@ -557,6 +560,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
         };
         let flow = self
             .subject(Protocol::Udp, client, destination, sniffed)
+            .await
             .and_then(|subject| self.flows.start(subject));
         let Some((mut flow, ended)) = flow else {
             return refuse();

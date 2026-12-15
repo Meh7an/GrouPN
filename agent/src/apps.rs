@@ -4,8 +4,9 @@
 //! Application rules are stored and listed on every OS. Enforcing them needs a way to tell which
 //! application owns a flow, which each OS gives differently (see the router's `FlowOwners`): until
 //! an OS has it, its constant below says [`AppEnforcement::NotYet`], the agent leaves the rules
-//! out of what it enforces, and the status says so. Linux enforces them (marks by cgroup); a
-//! later step of M3.2 sets the constant of each other OS to what it can do.
+//! out of what it enforces, and the status says so. Linux enforces them (marks by cgroup) and
+//! Windows does its best (the IP Helper tables); a later step of M3.2 sets the constant of macOS
+//! to what it can do.
 
 use shared::{AppEnforcement, AppPlatform};
 
@@ -16,8 +17,11 @@ use shared::{AppEnforcement, AppPlatform};
 /// already running, or that no launcher started, is in no cgroup and follows the other rules.
 pub const LINUX_APP_ENFORCEMENT: AppEnforcement = AppEnforcement::Exact;
 
-/// How far the Windows agent enforces application rules.
-pub const WINDOWS_APP_ENFORCEMENT: AppEnforcement = AppEnforcement::NotYet;
+/// How far the Windows agent enforces application rules: best-effort. While an *always*
+/// application rule exists the router takes all traffic and finds each new flow's process in the
+/// IP Helper tables, which misses fire-and-forget UDP, short TCP flows that close before the
+/// lookup, and processes the agent cannot open; such a flow follows the other rules.
+pub const WINDOWS_APP_ENFORCEMENT: AppEnforcement = AppEnforcement::BestEffort;
 
 /// How far the macOS agent enforces application rules.
 pub const MACOS_APP_ENFORCEMENT: AppEnforcement = AppEnforcement::NotYet;
@@ -92,6 +96,24 @@ mod tests {
         assert_eq!(linux.enforcement, AppEnforcement::Exact);
         assert!(linux.places_processes());
         assert!(!linux.captures_all());
+    }
+
+    #[test]
+    fn test_windows_does_its_best_and_captures_all_while_an_always_rule_exists() {
+        let windows = AppRuleSupport::for_platform(AppPlatform::Windows);
+
+        assert_eq!(windows.enforcement, AppEnforcement::BestEffort);
+        assert!(windows.captures_all());
+        assert!(!windows.places_processes());
+    }
+
+    #[test]
+    fn test_macos_enforces_nothing_yet_and_captures_nothing() {
+        let macos = AppRuleSupport::for_platform(AppPlatform::MacOs);
+
+        assert_eq!(macos.enforcement, AppEnforcement::NotYet);
+        assert!(!macos.captures_all());
+        assert!(!macos.places_processes());
     }
 
     #[test]

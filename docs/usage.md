@@ -117,16 +117,16 @@ On Windows and macOS the agent can only tell applications apart inside its own r
 least one *always* application rule exists, it therefore takes all of this device's traffic, even
 while GrouPN is off or in the LAN profile, and sends everything no rule claims straight back out.
 IPv6 is not used meanwhile, as in the Internet and Full profiles. The status says what it does:
-"off, 2 app rules active". macOS has no way to find every application's flows without a network
-extension, so there the setting is best-effort and the apps say so next to it. On Linux, the
-agent marks an application's traffic by control group instead, and takes nothing else (see
-below).
+"off, 2 app rules active". Neither OS can find every application's flows exactly (Windows
+misses some, see below; macOS has no way without a network extension), so there the setting is
+best-effort and the apps say so next to it. On Linux, the agent marks an application's traffic
+by control group instead, and takes nothing else (see below).
 
-The agent stores and lists application rules on every OS, and enforces them on Linux. On Windows
-and macOS it does not yet: `groupn status` shows "app rules 2 stored, not enforced on this device
-yet", and `groupn rules list` marks each one "(app, not enforced on this device yet)". The agent
-leaves such rules out of what it routes until an update turns enforcement on for the OS, so they
-change nothing there.
+The agent stores and lists application rules on every OS, and enforces them on Linux (exactly)
+and on Windows (best-effort, see below). On macOS it does not yet: `groupn status` shows "app
+rules 2 stored, not enforced on this device yet", and `groupn rules list` marks each one "(app,
+not enforced on this device yet)". The agent leaves such rules out of what it routes until an
+update turns enforcement on for the OS, so they change nothing there.
 
 #### On Linux: start the application with `groupn run`
 
@@ -217,6 +217,60 @@ What to know:
 - With reverse-path filtering in strict mode (`net.ipv4.conf.all.rp_filter=1`), the replies to
   an *always* application may be dropped while GrouPN is off or in the LAN profile. The agent
   already logs a warning for strict mode; loose mode (`2`) is the setting it needs.
+
+#### On Windows: name the program by its path
+
+Windows has no way to mark one program's traffic, so the agent looks each new connection up:
+the router asks the system which process holds the socket the connection came from, reads that
+process' executable path, and decides by the rule that names it. `groupn run` is for Linux only
+(the agent refuses it on Windows); start the program as usual.
+
+```text
+groupn rules add always "app:C:\Program Files\Foo\foo.exe"
+groupn rules add never "app:C:\Tools\sync.exe"
+```
+
+The rule names the executable's full path, in the form Windows gives it (`C:\...`, the DOS
+path). Case does not matter and `/` is the same as `\`, so `c:/program files/foo/foo.exe` is the
+same rule. A different copy of the program is a different application, and a program that
+starts helpers from its own file (a browser) has them all matched by the one path. Services
+that share `svchost.exe` share one rule.
+
+What to know:
+
+- It is best-effort, and says so: `groupn status` shows "app rules 2 stored, 2 active
+  (best-effort)" and `groupn rules list` marks each application rule "(app, best-effort)". A
+  connection whose program the agent cannot find follows the domain and address rules and the
+  profile, as if no application rule existed. Expect these misses: UDP that a program sends and
+  forgets without waiting for an answer, which no table shows; very short TCP connections, most
+  of all from many threads at once, that close before the lookup (about one in four in a burst
+  of 16 threads in the lab); and programs the agent is not allowed to open (the System process,
+  and, with the agent started by hand rather than as the service, other users' and protected
+  ones). The program is looked up at once and again 2, 10, 50 and 250 ms later, so a connection
+  that is not found waits up to a quarter of a second before it goes on.
+- While an *always* application rule exists the agent takes all of the device's traffic into its
+  router, also while GrouPN is off or in the LAN profile, and sends everything no rule claims
+  straight back out on the physical network. All of that traffic passes the agent's userspace
+  router, which costs some speed (the lab kept 0.45 to 0.80 of the physical rate on a Windows
+  VM, above 1 Gbps). The router carries only TCP and UDP: `ping` and other protocols do not work
+  meanwhile, as in the Internet and Full profiles, and IPv6 is not used, so programs fall back
+  to IPv4. A *never* rule alone takes nothing while GrouPN is off or in the LAN profile, since
+  nothing goes through the VPN there anyway.
+- Connections that were open before the capture started (the first *always* rule) may be reset
+  once; the program connects again. Removing the last *always* application rule, turning
+  enforcement off or disconnecting gives back the routes and name resolution the device had. If
+  the agent crashes on Windows, its adapter goes with it and so do the routes into it: all
+  traffic, the *always* applications' too, goes straight out on the physical network until the
+  next start of the agent, which removes what is left or takes it over.
+- Windows keeps using the physical path for a new connection to an address it used on the
+  physical path a few seconds before, even when a route into the agent's adapter was added for
+  it (seen in an early lab with `/32` routes, and not seen again with the capture routes of
+  application rules). A rule can therefore fail to take hold for the first
+  connections to an address that was in use just before the capture began or the rule changed. A
+  fresh address takes the route at once.
+- The agent's own traffic (the tunnel to the hub, the updater, the companion) does not loop into
+  the router: the exit's address stays on the physical path, and every connection the router
+  makes itself is bound to the physical interface.
 
 ### Rules files
 

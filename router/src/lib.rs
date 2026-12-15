@@ -14,7 +14,9 @@
 //!
 //! A flow's application decides next (M3.2), before its name and its address: the platform's
 //! [`Platform::owners`] finds the owner, once per new flow and only while the plan holds an
-//! application rule. A flow whose owner is not found gets no application rule. While the plan
+//! application rule. A platform whose OS table lags behind a flow's first packet (Windows) has
+//! the router ask again after short waits, which only that flow sits out ([`FlowOwners::retry_at`]).
+//! A flow whose owner is not found gets no application rule. While the plan
 //! captures all traffic only for such rules (`RouterPlan::app_capture`), every flow no rule
 //! claims goes straight back out.
 //!
@@ -49,7 +51,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub use error::Error;
 pub use exit::{DatagramReceiver, DatagramSender, Exit};
 pub use net::{Network, Target};
-pub use owner::{FlowKey, FlowOwners, NoOwners};
+pub use owner::{FlowKey, FlowOwners, Lookup, NoOwners, resolve};
 pub use platform::{
     AppMarks, Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform,
     TunConfig, Wake,

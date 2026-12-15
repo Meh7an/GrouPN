@@ -6,18 +6,13 @@
 //! `AppMarks`). The router then decides the flow as it decides that rule, which puts it before
 //! the domain and address rules exactly as a rule of any OS does.
 
-use std::{
-    io,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
-};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use router::{FlowKey, FlowOwners};
 use shared::{AppId, Protocol, RuleListKind};
 
-use super::diag::{Socket, SocketTable};
+use super::diag::Socket;
+use crate::batch::{Batched, Table};
 
 /// One list's cgroup and the rule that stands for its applications.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,78 +111,15 @@ fn cgroup_of(sockets: &[Socket], flow: &FlowKey) -> Option<u64> {
     }
 }
 
-/// A table that is read once for every caller that waits for it.
-///
-/// A flow's socket is in the table before its first packet is on the wire, so a read that
-/// *starts* after a caller arrived finds that caller's socket. Callers that wait behind a read
-/// in progress therefore share the next one, however many they are (M0.3: one read per batch of
-/// waiting flows kept a burst from falling behind).
+/// Finds the owner of a flow by its socket's cgroup, for [`router::Platform::owners`]. The flows
+/// that ask at the same moment share one read of the kernel's table.
 #[derive(Debug)]
-struct Batched<T> {
-    started: AtomicU64,
-    reader: Mutex<Reader<T>>,
-}
-
-#[derive(Debug)]
-struct Reader<T> {
-    table: T,
-    tcp: Cached,
-    udp: Cached,
-}
-
-#[derive(Debug, Default)]
-struct Cached {
-    /// The number of the read this is the result of, in the order the reads began.
-    read: u64,
-    sockets: Arc<Vec<Socket>>,
-}
-
-impl<T: SocketTable> Batched<T> {
-    fn new(table: T) -> Self {
-        Self {
-            started: AtomicU64::new(0),
-            reader: Mutex::new(Reader {
-                table,
-                tcp: Cached::default(),
-                udp: Cached::default(),
-            }),
-        }
-    }
-
-    /// The sockets of `protocol` as of now or later.
-    fn sockets(&self, protocol: Protocol) -> io::Result<Arc<Vec<Socket>>> {
-        self.sockets_since(protocol, self.started.load(Ordering::Acquire))
-    }
-
-    /// The sockets of `protocol` from a read that began after `arrived` reads had begun.
-    fn sockets_since(&self, protocol: Protocol, arrived: u64) -> io::Result<Arc<Vec<Socket>>> {
-        let mut reader = lock(&self.reader);
-        let reader = &mut *reader;
-        let cached = match protocol {
-            Protocol::Tcp => &mut reader.tcp,
-            Protocol::Udp => &mut reader.udp,
-        };
-        if cached.read > arrived {
-            return Ok(Arc::clone(&cached.sockets));
-        }
-        let read = self.started.fetch_add(1, Ordering::AcqRel) + 1;
-        let sockets = Arc::new(reader.table.read(protocol)?);
-        *cached = Cached {
-            read,
-            sockets: Arc::clone(&sockets),
-        };
-        Ok(sockets)
-    }
-}
-
-/// Finds the owner of a flow by its socket's cgroup, for [`router::Platform::owners`].
-#[derive(Debug)]
-pub struct CgroupOwners<T> {
+pub struct CgroupOwners<T: Table<Row = Socket>> {
     groups: Arc<SharedGroups>,
     table: Batched<T>,
 }
 
-impl<T: SocketTable> CgroupOwners<T> {
+impl<T: Table<Row = Socket>> CgroupOwners<T> {
     pub fn new(table: T, groups: Arc<SharedGroups>) -> Self {
         Self {
             groups,
@@ -196,7 +128,7 @@ impl<T: SocketTable> CgroupOwners<T> {
     }
 }
 
-impl<T: SocketTable> FlowOwners for CgroupOwners<T> {
+impl<T: Table<Row = Socket>> FlowOwners for CgroupOwners<T> {
     fn owners(&self, flows: &[FlowKey]) -> Vec<Option<AppId>> {
         let groups = self.groups.get();
         if groups.is_empty() {
@@ -208,7 +140,7 @@ impl<T: SocketTable> FlowOwners for CgroupOwners<T> {
             .map(|flow| {
                 let slot = &mut tables[usize::from(flow.protocol == Protocol::Udp)];
                 if slot.is_none() {
-                    match self.table.sockets(flow.protocol) {
+                    match self.table.rows(flow.protocol) {
                         Ok(sockets) => *slot = Some(sockets),
                         Err(error) => {
                             tracing::debug!(%error, "reading the socket table failed");
@@ -226,8 +158,9 @@ impl<T: SocketTable> FlowOwners for CgroupOwners<T> {
 #[cfg(test)]
 mod tests {
     use std::{
+        io,
         net::{Ipv4Addr, SocketAddrV4},
-        sync::atomic::AtomicU32,
+        sync::atomic::{AtomicU32, Ordering},
     };
 
     use super::*;
@@ -279,7 +212,9 @@ mod tests {
         failing: bool,
     }
 
-    impl SocketTable for Fixed {
+    impl Table for Fixed {
+        type Row = Socket;
+
         fn read(&mut self, protocol: Protocol) -> io::Result<Vec<Socket>> {
             self.reads.fetch_add(1, Ordering::Relaxed);
             if self.failing {
@@ -440,38 +375,6 @@ mod tests {
         });
 
         assert_eq!(owners.owners(&[flow(Protocol::Tcp, 1)]), [None]);
-    }
-
-    #[test]
-    fn test_a_caller_that_arrived_before_a_read_began_shares_it_and_a_later_one_reads_again() {
-        let reads = Arc::new(AtomicU32::new(0));
-        let batched = Batched::new(Fixed {
-            reads: Arc::clone(&reads),
-            ..Fixed::default()
-        });
-
-        batched.sockets_since(Protocol::Tcp, 0).unwrap();
-        batched.sockets_since(Protocol::Tcp, 0).unwrap();
-        assert_eq!(
-            reads.load(Ordering::Relaxed),
-            1,
-            "both arrived before read 1"
-        );
-
-        batched.sockets_since(Protocol::Tcp, 1).unwrap();
-        assert_eq!(
-            reads.load(Ordering::Relaxed),
-            2,
-            "arrived after read 1 began"
-        );
-        batched.sockets(Protocol::Tcp).unwrap();
-        assert_eq!(reads.load(Ordering::Relaxed), 3);
-        batched.sockets_since(Protocol::Udp, 0).unwrap();
-        assert_eq!(
-            reads.load(Ordering::Relaxed),
-            4,
-            "the protocols are cached apart"
-        );
     }
 
     #[test]
