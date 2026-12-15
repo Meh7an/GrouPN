@@ -227,6 +227,7 @@ mod tests {
             services_kept: 0,
             app_rules: Default::default(),
             adapters: Vec::new(),
+            adapter_enforcement: Default::default(),
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
         }

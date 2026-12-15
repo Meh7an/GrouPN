@@ -8,10 +8,10 @@ use contract::{
 };
 use prost::Message;
 use shared::{
-    AccessLevel, AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip,
-    AdapterStatus, AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome,
-    AgentStatus, AppEnforcement, AppRule, AppRuleStatus, AuditEntry, AuditOutcome, CdnPort,
-    CdnSettings, ClientProfile, ConnectionState, DeviceKind, DomainMatch, DomainProblem,
+    AccessLevel, AdapterEnforcement, AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules,
+    AdapterSkip, AdapterStatus, AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef,
+    AdminOutcome, AgentStatus, AppEnforcement, AppRule, AppRuleStatus, AuditEntry, AuditOutcome,
+    CdnPort, CdnSettings, ClientProfile, ConnectionState, DeviceKind, DomainMatch, DomainProblem,
     EncodedKind, Exit, ExitFailure, ExitHealth, HealthCheck, HostNumber, LabelProblem,
     LocalService, Peer, PeerName, PeerStatus, PortHealth, Presence, ProcessEntry, ProcessHealth,
     Profile, Protocol, Reachability, RealityPublicKey, RouteState, Routes, RoutingRule, RuleCounts,
@@ -174,6 +174,7 @@ fn test_agent_status_round_trips_in_every_connection_state() {
                 adapter_status("{3F25}", Some(AdapterKind::Wired), AdapterRule::Automatic),
                 adapter_status("aa:bb:cc:dd:ee:ff", None, AdapterRule::Never),
             ],
+            adapter_enforcement: AdapterEnforcement::Exact,
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(healthy_check(StreamHealth::Flowing, PortHealth::Listening)),
         });
@@ -196,9 +197,54 @@ fn test_agent_status_without_a_profile_round_trips() {
         services_kept: 0,
         app_rules: AppRuleStatus::default(),
         adapters: Vec::new(),
+        adapter_enforcement: AdapterEnforcement::NotYet,
         address: None,
         health: None,
     });
+}
+
+#[test]
+fn test_every_adapter_enforcement_round_trips_in_the_status() {
+    for enforcement in [
+        AdapterEnforcement::Exact,
+        AdapterEnforcement::BestEffort,
+        AdapterEnforcement::NotYet,
+    ] {
+        let status = AgentStatus {
+            connection: ConnectionState::Off,
+            selection: None,
+            exits: vec![],
+            routes: Routes::default(),
+            rules: RuleCounts::default(),
+            services_kept: 0,
+            app_rules: AppRuleStatus::default(),
+            adapters: Vec::new(),
+            adapter_enforcement: enforcement,
+            address: None,
+            health: None,
+        };
+        round_trip::<_, v1::AgentStatus>(status);
+    }
+}
+
+#[test]
+fn test_adapter_enforcement_not_reported_reads_as_not_yet_and_an_unknown_one_is_refused() {
+    let with = |enforcement| v1::AgentStatus {
+        connection: Some(ConnectionState::Off.into()),
+        routes: Some(Routes::default().into()),
+        rules: Some(RuleCounts::default().into()),
+        adapter_enforcement: enforcement,
+        ..v1::AgentStatus::default()
+    };
+
+    let unspecified = AgentStatus::try_from(with(0)).unwrap();
+    let unknown = AgentStatus::try_from(with(99));
+
+    assert_eq!(unspecified.adapter_enforcement, AdapterEnforcement::NotYet);
+    assert!(matches!(
+        unknown,
+        Err(MappingError::UnknownValue { value: 99, .. })
+    ));
 }
 
 fn prefer(number: u16) -> AdapterRule {

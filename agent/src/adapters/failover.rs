@@ -155,6 +155,49 @@ impl Failover {
         self.failing_ids()
     }
 
+    /// When the machine next needs an [`Event::Tick`] with `table` as it is: the next probe of
+    /// the carrier, the end of the wait for a probe's report, the end of a pass-over, or the
+    /// moment a better adapter has been ready long enough. `None` when nothing waits on the
+    /// clock. A time that has passed means a tick is due now.
+    pub fn next_wake(&self, table: &AdapterTable) -> Option<Instant> {
+        let mut wakes: Vec<Instant> = self.failing.iter().map(|(_, until)| *until).collect();
+        match &self.probe {
+            Some(flight) => {
+                wakes.push(flight.started + self.config.probe_timeout + REPORT_GRACE);
+            }
+            None => {
+                // A carrier that is passed over is not probed until the pass ends.
+                let probed = self
+                    .carrier
+                    .as_ref()
+                    .is_some_and(|carrier| !self.failing.iter().any(|(id, _)| id == carrier));
+                if probed {
+                    wakes.extend(self.next_carrier_probe);
+                }
+                wakes.extend(self.candidate_ready_at(table));
+            }
+        }
+        wakes.into_iter().min()
+    }
+
+    /// When the adapter that should replace the carrier has been ready long enough to be probed.
+    fn candidate_ready_at(&self, table: &AdapterTable) -> Option<Instant> {
+        let carrier = self.carrier.as_ref()?;
+        let best = table.choose(&self.failing_ids())?;
+        if best.id == *carrier {
+            return None;
+        }
+        self.ready_since
+            .get(&best.id)
+            .map(|since| *since + self.config.return_after)
+    }
+
+    /// Forgets the probe in flight without a verdict, as when its task was stopped: the
+    /// adapter it was for is neither passed over nor trusted because of it.
+    pub fn cancel_probe(&mut self) {
+        self.probe = None;
+    }
+
     /// Takes an event, with `table` as it is and `now`, and says what to do.
     pub fn handle(&mut self, table: &AdapterTable, event: Event, now: Instant) -> Decision {
         self.observe(table, now);
@@ -860,5 +903,95 @@ mod tests {
 
         assert!(bench.failover.failing().is_empty());
         assert_eq!(decision, probe("eth0", ProbeRole::Candidate));
+    }
+
+    impl Bench {
+        fn wake_in(&self) -> Option<Duration> {
+            self.failover
+                .next_wake(&self.table)
+                .map(|at| at.saturating_duration_since(self.now()))
+        }
+    }
+
+    #[test]
+    fn test_with_no_carrier_and_nothing_failing_nothing_waits_on_the_clock() {
+        let mut bench = Bench::new(Vec::new());
+        bench.changed();
+
+        assert_eq!(bench.wake_in(), None);
+    }
+
+    #[test]
+    fn test_a_new_carrier_wakes_the_machine_when_its_probe_is_due() {
+        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        bench.changed();
+
+        assert_eq!(bench.wake_in(), Some(5 * SECOND));
+        bench.elapsed += 2 * SECOND;
+        assert_eq!(bench.wake_in(), Some(3 * SECOND));
+    }
+
+    #[test]
+    fn test_a_probe_in_flight_wakes_the_machine_when_its_report_is_overdue() {
+        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        bench.changed();
+        assert_eq!(bench.run(5), probe("eth0", ProbeRole::Carrier));
+
+        assert_eq!(bench.wake_in(), Some(5 * SECOND));
+        bench.probed("eth0", true);
+        assert_eq!(bench.wake_in(), Some(5 * SECOND));
+    }
+
+    #[test]
+    fn test_a_better_adapter_wakes_the_machine_when_it_has_been_ready_long_enough() {
+        let mut bench = Bench::quiet(vec![wired("eth0", 100)]);
+        bench.changed();
+        bench.elapsed += 20 * SECOND;
+        bench.set_adapters(two_adapters());
+        bench.set_rules(&[("wlan0", prefer(1))]);
+        assert!(matches!(bench.changed(), Decision::Pending { .. }));
+
+        assert_eq!(bench.wake_in(), Some(10 * SECOND));
+        bench.elapsed += 10 * SECOND;
+        assert_eq!(bench.tick(), probe("wlan0", ProbeRole::Candidate));
+        assert_eq!(
+            bench.wake_in(),
+            Some(5 * SECOND),
+            "the wait for the report, not the passed ready time"
+        );
+    }
+
+    #[test]
+    fn test_a_passed_over_adapter_wakes_the_machine_when_the_pass_ends() {
+        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        bench.changed();
+        assert_eq!(bench.run(5), probe("eth0", ProbeRole::Carrier));
+        bench.probed("eth0", false);
+
+        assert_eq!(bench.wake_in(), Some(10 * SECOND));
+    }
+
+    #[test]
+    fn test_a_cancelled_probe_leaves_no_verdict_and_the_next_tick_asks_again() {
+        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        bench.changed();
+        assert_eq!(bench.run(5), probe("eth0", ProbeRole::Carrier));
+
+        bench.failover.cancel_probe();
+        bench.elapsed += 20 * SECOND;
+
+        assert_eq!(bench.tick(), probe("eth0", ProbeRole::Carrier));
+        assert!(bench.failover.failing().is_empty());
+    }
+
+    #[test]
+    fn test_a_wake_that_has_passed_is_acted_on_by_the_tick_it_asks_for_and_does_not_repeat() {
+        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        bench.changed();
+        bench.elapsed += 30 * SECOND;
+
+        assert_eq!(bench.wake_in(), Some(Duration::ZERO));
+        assert_eq!(bench.tick(), probe("eth0", ProbeRole::Carrier));
+        assert!(bench.wake_in().is_some_and(|wake| wake >= SECOND));
     }
 }

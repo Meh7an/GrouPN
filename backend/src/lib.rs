@@ -10,6 +10,8 @@
 //! agent names it with the platform's `set_overlay_interface`, and `overlay` documents how each
 //! OS binds to it.
 
+#[cfg(any(target_os = "linux", test))]
+mod adapters;
 #[cfg(any(windows, target_os = "macos", test))]
 mod app_owners;
 #[cfg(any(target_os = "linux", test))]

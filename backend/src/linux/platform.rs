@@ -84,6 +84,9 @@ struct Shared {
     kept: Mutex<Option<TunDevice>>,
     /// The WireGuard link pinned services are bound to.
     overlay: OverlaySlot,
+    /// The adapter the agent chose for direct traffic, which the direct sockets are bound to in
+    /// place of the physical path's link; `None` leaves them on the physical path.
+    adapter: Mutex<Option<NonZeroU32>>,
     /// The cgroups, table, rules and routes of the application rules.
     apps: Arc<Mutex<AppRouting<SysCgroups, SysCommands>>>,
     /// Finds the owner of a flow that reaches the TUN; `None` where the kernel has no
@@ -152,6 +155,7 @@ impl TunPlatform {
             physical: Mutex::new(physical),
             kept: Mutex::default(),
             overlay: OverlaySlot::default(),
+            adapter: Mutex::default(),
             apps: Arc::new(Mutex::new(AppRouting::new(
                 SysCgroups::new(),
                 SysCommands,
@@ -170,6 +174,16 @@ impl TunPlatform {
     pub fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
         if self.shared.overlay.set(interface.clone()) {
             tracing::debug!(?interface, "the pinned services' interface changed");
+        }
+    }
+
+    /// Keeps the direct sockets on the link with `index`, which the agent's adapter rules chose,
+    /// or on the physical path's link again for `None`. Sockets already open keep their link.
+    pub fn set_adapter(&self, index: Option<u32>) {
+        let index = index.and_then(NonZeroU32::new);
+        let previous = std::mem::replace(&mut *lock(&self.shared.adapter), index);
+        if previous != index {
+            tracing::debug!(?index, "the direct sockets' adapter changed");
         }
     }
 }
@@ -241,6 +255,31 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    /// Keeps a direct socket on the adapter the agent chose, else on the physical path's link.
+    fn bind_direct(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
+        let v6 = domain == Domain::IPV6;
+        let chosen = *lock(&self.adapter);
+        let index = match chosen {
+            Some(chosen) => Some(chosen),
+            None => {
+                let physical = lock(&self.physical);
+                let path = if v6 {
+                    physical.v6.as_ref().or(physical.v4.as_ref())
+                } else {
+                    physical.v4.as_ref()
+                };
+                let path =
+                    path.ok_or_else(|| io::Error::from(io::ErrorKind::NetworkUnreachable))?;
+                NonZeroU32::new(path.index)
+            }
+        };
+        if v6 {
+            socket.bind_device_by_index_v6(index)
+        } else {
+            socket.bind_device_by_index_v4(index)
+        }
+    }
+
     /// Keeps `found` as the physical network, and tells the agent when its paths moved.
     fn store_physical(&self, found: Snapshot) {
         let path = found.path();
@@ -676,23 +715,7 @@ impl Platform for TunPlatform {
     }
 
     fn bind(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
-        let physical = lock(&self.shared.physical);
-        let v6 = domain == Domain::IPV6;
-        let path = if v6 {
-            physical.v6.as_ref().or(physical.v4.as_ref())
-        } else {
-            physical.v4.as_ref()
-        };
-        let index = path
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NetworkUnreachable))?
-            .index;
-        drop(physical);
-        let index = NonZeroU32::new(index);
-        if v6 {
-            socket.bind_device_by_index_v6(index)
-        } else {
-            socket.bind_device_by_index_v4(index)
-        }
+        self.shared.bind_direct(socket, domain)
     }
 
     fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
@@ -790,6 +813,8 @@ impl Wake for Waker {
 
 #[cfg(test)]
 mod tests {
+    use std::net::Ipv4Addr;
+
     use super::*;
 
     fn platform_state(dir: &str) -> Shared {
@@ -804,6 +829,7 @@ mod tests {
             path: watch::Sender::default(),
             kept: Mutex::default(),
             overlay: OverlaySlot::default(),
+            adapter: Mutex::default(),
             apps: Arc::new(Mutex::new(AppRouting::new(
                 SysCgroups::new(),
                 SysCommands,
@@ -878,5 +904,75 @@ mod tests {
     #[test]
     fn test_rp_filter_of_a_missing_link_is_unknown() {
         assert_eq!(rp_filter("groupn-no-link"), None);
+    }
+
+    fn loopback() -> NonZeroU32 {
+        // SAFETY: a NUL-terminated name.
+        let index = unsafe { libc::if_nametoindex(c"lo".as_ptr()) };
+        NonZeroU32::new(index).expect("the loopback has an index")
+    }
+
+    fn udp() -> Socket {
+        Socket::new(Domain::IPV4, router::socket2::Type::DGRAM, None).unwrap()
+    }
+
+    fn physical_over(index: u32) -> Snapshot {
+        Snapshot {
+            v4: Some(Path {
+                link: "physical0".to_owned(),
+                index,
+                gateway: Ipv4Addr::new(192, 0, 2, 1).into(),
+            }),
+            ..Snapshot::default()
+        }
+    }
+
+    /// Whether the kernel refused an unprivileged bind to a link (before 5.7, or by a policy), in
+    /// which case the test has nothing to show.
+    fn refused_by_the_kernel(error: &io::Error) -> bool {
+        matches!(
+            error.raw_os_error(),
+            Some(libc::EPERM | libc::EACCES | libc::ENOPROTOOPT)
+        )
+    }
+
+    #[test]
+    fn test_a_direct_socket_goes_to_the_physical_path_when_no_adapter_is_chosen() {
+        let shared = platform_state("direct-physical");
+        *lock(&shared.physical) = physical_over(loopback().get());
+        let socket = udp();
+
+        match shared.bind_direct(&socket, Domain::IPV4) {
+            Err(error) if refused_by_the_kernel(&error) => return,
+            bound => bound.unwrap(),
+        }
+
+        assert_eq!(socket.device_index_v4().unwrap(), Some(loopback()));
+    }
+
+    #[test]
+    fn test_a_direct_socket_goes_to_the_chosen_adapter_and_not_the_physical_path() {
+        let shared = platform_state("direct-chosen");
+        *lock(&shared.physical) = physical_over(u32::MAX);
+        *lock(&shared.adapter) = Some(loopback());
+        let socket = udp();
+
+        match shared.bind_direct(&socket, Domain::IPV4) {
+            Err(error) if refused_by_the_kernel(&error) => return,
+            bound => bound.unwrap(),
+        }
+
+        assert_eq!(socket.device_index_v4().unwrap(), Some(loopback()));
+    }
+
+    #[test]
+    fn test_a_direct_socket_with_no_path_and_no_adapter_is_refused_and_left_unbound() {
+        let shared = platform_state("direct-none");
+        let socket = udp();
+
+        let refused = shared.bind_direct(&socket, Domain::IPV4).unwrap_err();
+
+        assert_eq!(refused.kind(), io::ErrorKind::NetworkUnreachable);
+        assert_eq!(socket.device_index_v4().unwrap_or(None), None);
     }
 }

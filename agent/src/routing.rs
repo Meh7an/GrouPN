@@ -109,6 +109,10 @@ impl<P: OverlayPlatform, E: router::Exit> Router for router::Router<P, E> {
         router::Router::physical(self)
     }
 
+    async fn set_adapter(&self, index: Option<u32>) {
+        router::Router::platform(self).set_adapter(index);
+    }
+
     async fn place_process(
         &self,
         pid: u32,

@@ -7,6 +7,7 @@
 use std::{
     fs, io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
+    num::NonZeroU32,
 };
 
 use futures_util::StreamExt;
@@ -21,7 +22,11 @@ use router::Network;
 use rtnetlink::packet_core::{
     NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
 };
-use shared::{ClientProfile, Ipv4Network, Timestamp, method::LOCAL_FRAME_UDP_PORT};
+use shared::{
+    ClientProfile, Ipv4Network, Timestamp,
+    method::{LOCAL_FRAME_UDP_PORT, SERVER_OVERLAY_ADDRESS},
+};
+use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::Mutex;
 
 use super::netlink::Netlink;
@@ -35,6 +40,8 @@ pub const LINK_NAME: &str = "groupn";
 /// Seconds between keepalives, as gen.py's confs have it.
 const KEEPALIVE_SECS: u16 = 25;
 const IP_FORWARD: &str = "/proc/sys/net/ipv4/ip_forward";
+/// The discard port: the hub drops the datagram after its WireGuard has seen it.
+const DISCARD_PORT: u16 = 9;
 
 /// Why wg0 could not be brought up or read.
 #[derive(Debug, thiserror::Error)]
@@ -220,6 +227,24 @@ impl WireGuard {
         {
             tracing::info!(link = LINK_NAME, "swept the WireGuard link a crash left");
         }
+        Ok(())
+    }
+
+    /// Sends the hub one datagram through wg0, to its discard port. wgframe's stream was just
+    /// replaced, and the hub's WireGuard keeps sending to the old stream's endpoint until a
+    /// packet from this device shows it the new one (M0.4 measured 15 s of silence without it).
+    ///
+    /// # Errors
+    /// Returns why the link or the socket failed; a missing link is [`io::ErrorKind::NotFound`].
+    pub async fn nudge(&self) -> io::Result<()> {
+        let netlink = Netlink::connect()?;
+        let link = netlink.link(LINK_NAME).await?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, format!("{LINK_NAME} is not up"))
+        })?;
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.bind_device_by_index_v4(NonZeroU32::new(link.index))?;
+        let hub = SocketAddr::from((SERVER_OVERLAY_ADDRESS, DISCARD_PORT));
+        socket.send_to(&[0], &hub.into())?;
         Ok(())
     }
 

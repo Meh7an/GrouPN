@@ -3,6 +3,8 @@
 
 use std::{io, path::PathBuf};
 
+#[cfg(target_os = "linux")]
+use agent::adapters::LinuxAdapters;
 use agent::{
     Agent, Parts, Settings as AgentSettings, VpnExit,
     diagnostics::{DiagnosticsSources, LogRing},
@@ -325,6 +327,17 @@ where
         },
         AgentSettings::default(),
     );
+    #[cfg(target_os = "linux")]
+    let (agent, _adapter_watch) = match LinuxAdapters::start(handle.signals()).await {
+        Ok((source, watch)) => (agent.with_adapter_source(source), Some(watch)),
+        Err(error) => {
+            tracing::warn!(%error, "the adapters cannot be read; adapter rules are only stored");
+            (
+                agent.with_adapter_enforcement(shared::AdapterEnforcement::NotYet),
+                None,
+            )
+        }
+    };
     tokio::spawn(relay_events(transport_received, handle.signals()));
     tokio::spawn(relay_router_events(router_received, handle.signals()));
     tokio::spawn(relay_network_changes(network_changes, handle.signals()));

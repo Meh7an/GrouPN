@@ -155,6 +155,20 @@ impl Client {
             .unwrap_or_else(PoisonError::into_inner) = bind;
     }
 
+    /// Makes a client of its own that trusts the same CDN roots and holds no exit, no bind and no
+    /// event channel, so that an exit can be tried another way (over another network adapter)
+    /// without touching this client's connection.
+    pub fn fresh(&self) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                active: Mutex::new(None),
+                events: None,
+                cdn_roots: Arc::clone(&self.inner.cdn_roots),
+                bind: Mutex::new(None),
+            }),
+        }
+    }
+
     /// Connects `exit`, replacing any other, once its handshake has gone through.
     ///
     /// # Errors
@@ -736,6 +750,21 @@ mod tests {
         assert_eq!(address, SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
         let server_side = kept.recv().await.expect("the exit saw the dial");
         assert_eq!(server_side.peer_addr().unwrap(), local);
+    }
+
+    #[tokio::test]
+    async fn test_a_fresh_client_holds_neither_the_exit_nor_the_bind_of_the_one_it_came_from() {
+        let (events, _received) = mpsc::channel(1);
+        let client = Client::new(Some(events));
+        client.set_bind(Some(Arc::new(|_, _| Ok(()))));
+
+        let fresh = client.fresh();
+
+        assert!(fresh.bind().is_none());
+        assert!(fresh.active().is_none());
+        assert!(fresh.inner.events.is_none());
+        assert!(Arc::ptr_eq(&fresh.inner.cdn_roots, &client.inner.cdn_roots));
+        assert!(client.bind().is_some(), "the original keeps its bind");
     }
 
     #[tokio::test]

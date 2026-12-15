@@ -1,9 +1,9 @@
 //! The status stream: connection state, routes and health.
 
 use shared::{
-    AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, Exit, ExitFailure, ExitHealth,
-    HealthCheck, PortHealth, ProcessEntry, ProcessHealth, Profile, ReconnectCause, RouteState,
-    Routes, Selection, StreamHealth, TunnelHealth,
+    AdapterEnforcement, AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, Exit,
+    ExitFailure, ExitHealth, HealthCheck, PortHealth, ProcessEntry, ProcessHealth, Profile,
+    ReconnectCause, RouteState, Routes, Selection, StreamHealth, TunnelHealth,
 };
 
 use super::{
@@ -377,6 +377,33 @@ impl From<AppEnforcement> for v1::AppEnforcement {
     }
 }
 
+impl From<AdapterEnforcement> for v1::AdapterEnforcement {
+    fn from(enforcement: AdapterEnforcement) -> Self {
+        match enforcement {
+            AdapterEnforcement::Exact => Self::Exact,
+            AdapterEnforcement::BestEffort => Self::BestEffort,
+            AdapterEnforcement::NotYet => Self::NotYet,
+        }
+    }
+}
+
+/// Reads how far adapter rules are enforced; one that is not reported reads as not yet, since an
+/// agent that does not report it enforces nothing.
+fn adapter_enforcement(value: i32) -> Result<AdapterEnforcement, MappingError> {
+    let enforcement =
+        v1::AdapterEnforcement::try_from(value).map_err(|_| MappingError::UnknownValue {
+            field: "AgentStatus.adapter_enforcement",
+            value,
+        })?;
+    Ok(match enforcement {
+        v1::AdapterEnforcement::Unspecified | v1::AdapterEnforcement::NotYet => {
+            AdapterEnforcement::NotYet
+        }
+        v1::AdapterEnforcement::Exact => AdapterEnforcement::Exact,
+        v1::AdapterEnforcement::BestEffort => AdapterEnforcement::BestEffort,
+    })
+}
+
 impl From<AppRuleStatus> for v1::AppRuleStatus {
     fn from(status: AppRuleStatus) -> Self {
         Self {
@@ -442,6 +469,7 @@ impl From<AgentStatus> for v1::AgentStatus {
             services_kept: status.services_kept,
             app_rules: Some(status.app_rules.into()),
             adapters: encode_all(status.adapters),
+            adapter_enforcement: v1::AdapterEnforcement::from(status.adapter_enforcement).into(),
         }
     }
 }
@@ -459,6 +487,7 @@ impl TryFrom<v1::AgentStatus> for AgentStatus {
             services_kept: status.services_kept,
             app_rules: convert_optional(status.app_rules)?.unwrap_or_default(),
             adapters: convert_all(status.adapters)?,
+            adapter_enforcement: adapter_enforcement(status.adapter_enforcement)?,
             address: status
                 .address
                 .map(|address| parse_address(&address, "AgentStatus.address"))

@@ -1,16 +1,21 @@
 //! The real transport behind the agent's [`Transport`] trait (M2.7): `transport::Client`, wgframe's
 //! stream through it, and its events as signals.
 
-use std::{fmt, io};
+#[cfg(target_os = "linux")]
+use std::num::NonZeroU32;
+use std::{fmt, io, sync::Arc, time::Duration};
 
 use overlay_core::TransportConfig;
+#[cfg(target_os = "linux")]
+use router::socket2::SockRef;
 use shared::{Exit, ExitFailure};
 use tokio::{
     io::{ReadHalf, WriteHalf},
     sync::mpsc,
+    time::timeout,
 };
 use tracing::warn;
-use transport::{Client, Event, Stream};
+use transport::{Bind, Client, Event, Stream};
 
 use crate::parts::{Signal, Transport};
 
@@ -50,6 +55,50 @@ impl Transport for Client {
     fn upstream(&self) -> Self::Upstream {
         FrameUpstream(self.clone())
     }
+
+    fn bind_adapter(&self, index: Option<u32>) {
+        self.set_bind(index.map(adapter_bind));
+    }
+
+    async fn probe_adapter(
+        &self,
+        config: &TransportConfig,
+        exit: Exit,
+        index: u32,
+        limit: Duration,
+    ) -> bool {
+        let probe = self.fresh();
+        probe.set_bind(Some(adapter_bind(index)));
+        let answered = timeout(limit, probe.connect(config, exit)).await;
+        probe.disconnect();
+        matches!(answered, Ok(Ok(())))
+    }
+}
+
+/// Keeps a dial's socket on the adapter with interface `index`: `SO_BINDTOIFINDEX`, which makes
+/// the kernel route the socket's traffic out of that interface alone.
+#[cfg(target_os = "linux")]
+fn adapter_bind(index: u32) -> Bind {
+    Arc::new(move |socket, address| {
+        let index = NonZeroU32::new(index).ok_or(io::ErrorKind::InvalidInput)?;
+        let socket = SockRef::from(socket);
+        if address.is_ipv4() {
+            socket.bind_device_by_index_v4(Some(index))
+        } else {
+            socket.bind_device_by_index_v6(Some(index))
+        }
+    })
+}
+
+/// Windows and macOS read no adapter yet, so nothing asks for a bind there.
+#[cfg(not(target_os = "linux"))]
+fn adapter_bind(_index: u32) -> Bind {
+    Arc::new(|_, _| {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "binding to a network adapter is not supported on this OS yet",
+        ))
+    })
 }
 
 /// Passes the transport's events to the agent until either side ends.

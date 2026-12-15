@@ -73,6 +73,22 @@ impl AdapterTable {
         }
     }
 
+    /// The adapter the OS's own routing sends traffic through: the one that can carry traffic
+    /// with the lowest default-route metric, whatever the rules and loop protection say. `None`
+    /// when there is none, or when two share the lowest metric and the OS's pick between them is
+    /// not in what the table holds.
+    pub fn os_default(&self) -> Option<&Adapter> {
+        let ready = || {
+            self.adapters
+                .iter()
+                .filter(|adapter| adapter.readiness().is_ok())
+        };
+        let lowest = ready().filter_map(|adapter| adapter.metric).min()?;
+        let mut at_lowest = ready().filter(|adapter| adapter.metric == Some(lowest));
+        let only = at_lowest.next()?;
+        at_lowest.next().is_none().then_some(only)
+    }
+
     /// Whether `id` is present and may be chosen.
     pub fn is_eligible(&self, id: &AdapterId) -> bool {
         self.get(id)
@@ -511,5 +527,55 @@ mod tests {
         assert!(!status[0].usable);
         assert!(!status[0].carries_tunnel && !status[0].carries_direct);
         assert_eq!(status[0].skipped, Some(AdapterSkip::LinkDown));
+    }
+
+    fn os_default_of(table: &AdapterTable) -> Option<String> {
+        table.os_default().map(|adapter| adapter.name.clone())
+    }
+
+    #[test]
+    fn test_the_os_default_is_the_lowest_metric_whatever_the_rules_say() {
+        let table = table(
+            vec![wired("eth0", 100), wired("wlan0", 600)],
+            rules(&[("eth0", AdapterRule::Never), ("wlan0", prefer(1))]),
+        );
+
+        assert_eq!(os_default_of(&table).as_deref(), Some("eth0"));
+        assert_eq!(chosen(&table).as_deref(), Some("wlan0"));
+    }
+
+    #[test]
+    fn test_the_os_default_can_be_a_tunnel_that_the_agent_never_chooses() {
+        let mut tailscale = adapter("tailscale0", AdapterKind::Tunnel);
+        tailscale.ipv4 = vec![Ipv4Addr::new(100, 100, 7, 1)];
+        tailscale.metric = Some(1);
+        let table = table(vec![tailscale, wired("eth0", 100)], AdapterRules::new());
+
+        assert_eq!(os_default_of(&table).as_deref(), Some("tailscale0"));
+        assert_eq!(chosen(&table).as_deref(), Some("eth0"));
+    }
+
+    #[test]
+    fn test_the_os_default_is_unknown_when_two_adapters_tie_or_none_can_carry_traffic() {
+        let tied = table(
+            vec![wired("eth0", 100), wired("wlan0", 100)],
+            AdapterRules::new(),
+        );
+        let mut down = wired("eth0", 100);
+        down.up = false;
+        let none = table(vec![down], AdapterRules::new());
+
+        assert_eq!(os_default_of(&tied), None);
+        assert_eq!(os_default_of(&none), None);
+        assert_eq!(os_default_of(&AdapterTable::default()), None);
+    }
+
+    #[test]
+    fn test_the_os_default_skips_an_adapter_that_is_down() {
+        let mut down = wired("eth0", 100);
+        down.up = false;
+        let table = table(vec![down, wired("wlan0", 600)], AdapterRules::new());
+
+        assert_eq!(os_default_of(&table).as_deref(), Some("wlan0"));
     }
 }

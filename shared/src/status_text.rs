@@ -6,9 +6,9 @@ use std::fmt::Write;
 use crate::{
     adapter::AdapterStatus,
     status::{
-        AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, ExitHealth, HealthCheck,
-        PortHealth, ProcessHealth, ReconnectCause, RouteState, Selection, StreamHealth,
-        TunnelHealth,
+        AdapterEnforcement, AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState,
+        ExitHealth, HealthCheck, PortHealth, ProcessHealth, ReconnectCause, RouteState, Selection,
+        StreamHealth, TunnelHealth,
     },
     time::Timestamp,
 };
@@ -61,7 +61,10 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
     if status.app_rules.stored > 0 {
         line("app rules", app_rules_text(&status.app_rules));
     }
-    line("adapters", adapters_text(&status.adapters));
+    line(
+        "adapters",
+        adapters_text(&status.adapters, status.adapter_enforcement),
+    );
     if status.services_kept > 0 && status.connection != ConnectionState::Off {
         line("services", format!("{} kept", status.services_kept));
     }
@@ -74,8 +77,12 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
 }
 
 /// What the adapters line says: which adapter carries the tunnel and direct traffic, and how many
-/// are known; or that none is known, which is the case until an OS reads them.
-fn adapters_text(adapters: &[AdapterStatus]) -> String {
+/// are known; that none is known; or that this device's agent does not enforce adapter rules yet,
+/// which is the case until its OS reads and binds them.
+fn adapters_text(adapters: &[AdapterStatus], enforcement: AdapterEnforcement) -> String {
+    if !enforcement.is_enforced() {
+        return "not enforced on this device yet".to_owned();
+    }
     let known = adapters.iter().filter(|adapter| adapter.present).count();
     if known == 0 {
         return "none known".to_owned();
@@ -99,7 +106,11 @@ fn adapters_text(adapters: &[AdapterStatus]) -> String {
             direct.unwrap_or("no adapter")
         ),
     };
-    format!("{carried} ({known} known)")
+    let best_effort = match enforcement {
+        AdapterEnforcement::BestEffort => ", best-effort",
+        AdapterEnforcement::Exact | AdapterEnforcement::NotYet => "",
+    };
+    format!("{carried} ({known} known{best_effort})")
 }
 
 /// "1 service kept" or "3 services kept".
@@ -368,6 +379,7 @@ mod tests {
             services_kept: 0,
             app_rules: AppRuleStatus::default(),
             adapters: Vec::new(),
+            adapter_enforcement: AdapterEnforcement::NotYet,
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
         };
@@ -402,6 +414,7 @@ mod tests {
             services_kept: 0,
             app_rules: AppRuleStatus::default(),
             adapters: Vec::new(),
+            adapter_enforcement: AdapterEnforcement::NotYet,
             address: None,
             health: None,
         };
@@ -424,6 +437,7 @@ mod tests {
             services_kept,
             app_rules: AppRuleStatus::default(),
             adapters: Vec::new(),
+            adapter_enforcement: AdapterEnforcement::NotYet,
             address: None,
             health: None,
         }
@@ -443,9 +457,27 @@ mod tests {
         }
     }
 
+    fn enforcing(adapters: Vec<AdapterStatus>) -> AgentStatus {
+        AgentStatus {
+            adapters,
+            adapter_enforcement: AdapterEnforcement::Exact,
+            ..off_keeping(0)
+        }
+    }
+
     #[test]
-    fn test_status_adapters_line_says_none_known_before_any_is_read() {
+    fn test_status_adapters_line_says_the_rules_are_not_enforced_where_the_agent_does_not() {
         let text = self::status(&off_keeping(0), at(0));
+
+        assert!(
+            text.contains("adapters    not enforced on this device yet\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn test_status_adapters_line_says_none_known_when_enforced_and_none_is_read() {
+        let text = self::status(&enforcing(Vec::new()), at(0));
 
         assert!(text.contains("adapters    none known\n"), "{text}");
     }
@@ -454,10 +486,7 @@ mod tests {
     fn test_status_adapters_line_names_the_carrier_and_counts_the_present_ones() {
         let mut absent = adapter("gone", false);
         absent.present = false;
-        let status = AgentStatus {
-            adapters: vec![adapter("eth0", true), adapter("wlan0", false), absent],
-            ..off_keeping(0)
-        };
+        let status = enforcing(vec![adapter("eth0", true), adapter("wlan0", false), absent]);
 
         let text = self::status(&status, at(0));
 
@@ -468,11 +497,25 @@ mod tests {
     }
 
     #[test]
-    fn test_status_adapters_line_says_when_no_adapter_is_in_use() {
+    fn test_status_adapters_line_marks_a_best_effort_enforcement() {
         let status = AgentStatus {
-            adapters: vec![adapter("eth0", false)],
-            ..off_keeping(0)
+            adapter_enforcement: AdapterEnforcement::BestEffort,
+            ..enforcing(vec![adapter("eth0", true)])
         };
+
+        let text = self::status(&status, at(0));
+
+        assert!(
+            text.contains(
+                "adapters    eth0 carries the tunnel and direct traffic (1 known, best-effort)\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn test_status_adapters_line_says_when_no_adapter_is_in_use() {
+        let status = enforcing(vec![adapter("eth0", false)]);
 
         let text = self::status(&status, at(0));
 
@@ -488,10 +531,7 @@ mod tests {
         tunnel.carries_tunnel = true;
         let mut direct = adapter("wlan0", false);
         direct.carries_direct = true;
-        let status = AgentStatus {
-            adapters: vec![tunnel, direct],
-            ..off_keeping(0)
-        };
+        let status = enforcing(vec![tunnel, direct]);
 
         let text = self::status(&status, at(0));
 

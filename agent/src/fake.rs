@@ -7,6 +7,7 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering},
     },
+    time::Duration,
 };
 
 use overlay_core::{RouterPlan, TransportConfig};
@@ -65,7 +66,8 @@ pub fn sample_profile() -> ClientProfile {
     }
 }
 
-/// A transport whose exits answer or fail as the test says; its streams swallow everything.
+/// A transport whose exits answer or fail as the test says; its streams swallow everything. It
+/// notes the adapter it was told to dial on at each connect, each stream and each probe.
 #[derive(Debug, Default)]
 pub struct FakeTransport {
     connects: Mutex<Vec<Exit>>,
@@ -73,6 +75,16 @@ pub struct FakeTransport {
     failing: Mutex<Option<ExitFailure>>,
     disconnects: AtomicU32,
     far_ends: Arc<Mutex<Vec<DuplexStream>>>,
+    /// The adapter the transport dials on now; `None` leaves the route to the OS.
+    bound: Arc<Mutex<Option<u32>>>,
+    binds: Mutex<Vec<Option<u32>>>,
+    connected_on: Mutex<Vec<Option<u32>>>,
+    streams_on: Arc<Mutex<Vec<Option<u32>>>>,
+    probes: Mutex<Vec<(Exit, u32)>>,
+    /// The adapters whose probes fail; every other adapter's succeeds.
+    dead: Mutex<Vec<u32>>,
+    /// How long each probe takes to answer.
+    probe_delay: Mutex<Duration>,
 }
 
 impl FakeTransport {
@@ -82,6 +94,45 @@ impl FakeTransport {
 
     pub fn connects(&self) -> Vec<Exit> {
         lock(&self.connects).clone()
+    }
+
+    /// The adapter the transport dials on now.
+    pub fn bound(&self) -> Option<u32> {
+        *lock(&self.bound)
+    }
+
+    /// Every adapter the agent bound the transport to, in order; `None` where it let go.
+    pub fn binds(&self) -> Vec<Option<u32>> {
+        lock(&self.binds).clone()
+    }
+
+    /// The adapter in force at each connect.
+    pub fn connected_on(&self) -> Vec<Option<u32>> {
+        lock(&self.connected_on).clone()
+    }
+
+    /// The adapter in force at each stream wgframe opened.
+    pub fn streams_on(&self) -> Vec<Option<u32>> {
+        lock(&self.streams_on).clone()
+    }
+
+    /// Each probe of an adapter, as the exit and the interface index.
+    pub fn probes(&self) -> Vec<(Exit, u32)> {
+        lock(&self.probes).clone()
+    }
+
+    /// Makes every probe take `delay` to answer.
+    pub fn slow_probes(&self, delay: Duration) {
+        *lock(&self.probe_delay) = delay;
+    }
+
+    /// Makes the probes through the adapter with interface `index` fail, or succeed again.
+    pub fn kill_path(&self, index: u32, dead: bool) {
+        let mut paths = lock(&self.dead);
+        paths.retain(|&path| path != index);
+        if dead {
+            paths.push(index);
+        }
     }
 
     /// The CDN server of each connect to the CDN exit.
@@ -99,6 +150,7 @@ impl Transport for Arc<FakeTransport> {
 
     async fn connect(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
         lock(&self.connects).push(exit);
+        lock(&self.connected_on).push(*lock(&self.bound));
         if let (Exit::Cdn, Some(cdn)) = (exit, &config.cdn) {
             lock(&self.edges).push(cdn.server.clone());
         }
@@ -115,7 +167,29 @@ impl Transport for Arc<FakeTransport> {
     fn upstream(&self) -> FakeUpstream {
         FakeUpstream {
             far_ends: Arc::clone(&self.far_ends),
+            bound: Arc::clone(&self.bound),
+            streams_on: Arc::clone(&self.streams_on),
         }
+    }
+
+    fn bind_adapter(&self, index: Option<u32>) {
+        *lock(&self.bound) = index;
+        lock(&self.binds).push(index);
+    }
+
+    async fn probe_adapter(
+        &self,
+        _config: &TransportConfig,
+        exit: Exit,
+        index: u32,
+        _limit: Duration,
+    ) -> bool {
+        lock(&self.probes).push((exit, index));
+        let delay = *lock(&self.probe_delay);
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        !lock(&self.dead).contains(&index)
     }
 }
 
@@ -123,6 +197,8 @@ impl Transport for Arc<FakeTransport> {
 #[derive(Debug, Clone)]
 pub struct FakeUpstream {
     far_ends: Arc<Mutex<Vec<DuplexStream>>>,
+    bound: Arc<Mutex<Option<u32>>>,
+    streams_on: Arc<Mutex<Vec<Option<u32>>>>,
 }
 
 impl fmt::Display for FakeUpstream {
@@ -137,6 +213,7 @@ impl wgframe::Upstream for FakeUpstream {
 
     async fn open(&self) -> io::Result<(Self::Reader, Self::Writer)> {
         let (near, far) = duplex(1 << 20);
+        lock(&self.streams_on).push(*lock(&self.bound));
         lock(&self.far_ends).push(far);
         Ok(split(near))
     }
@@ -153,6 +230,7 @@ pub struct FakeRouter {
     hand_overs: AtomicU32,
     interfaces: Mutex<Vec<Option<OverlayInterface>>>,
     placed: Mutex<Vec<(u32, u32, RuleListKind)>>,
+    adapters: Mutex<Vec<Option<u32>>>,
     place_refusal: Mutex<Option<PlaceError>>,
     /// Why every plan is refused, while set.
     apply_refusal: Mutex<Option<String>>,
@@ -220,6 +298,16 @@ impl FakeRouter {
         lock(&self.placed).clone()
     }
 
+    /// Each adapter the agent bound the direct sockets to, in order; `None` where it let go.
+    pub fn adapters(&self) -> Vec<Option<u32>> {
+        lock(&self.adapters).clone()
+    }
+
+    /// The adapter the direct sockets are on now.
+    pub fn adapter(&self) -> Option<u32> {
+        lock(&self.adapters).last().copied().flatten()
+    }
+
     /// Makes every plan fail with `reason` as its error text; `None` lets them succeed again.
     pub fn refuse_plans(&self, reason: Option<&str>) {
         *lock(&self.apply_refusal) = reason.map(str::to_owned);
@@ -284,6 +372,10 @@ impl Router for Arc<FakeRouter> {
         lock(&self.interfaces).push(interface);
     }
 
+    async fn set_adapter(&self, index: Option<u32>) {
+        lock(&self.adapters).push(index);
+    }
+
     async fn place_process(
         &self,
         pid: u32,
@@ -314,9 +406,15 @@ pub struct FakeTunnel {
     /// What the WireGuard that is up routes; `None` while it is down.
     routes: Mutex<Option<RoutePolicy>>,
     up_routes: Mutex<Vec<RoutePolicy>>,
+    nudges: AtomicU32,
 }
 
 impl FakeTunnel {
+    /// How many datagrams the agent sent the hub through WireGuard after a new stream.
+    pub fn nudges(&self) -> u32 {
+        self.nudges.load(Ordering::Relaxed)
+    }
+
     /// What the WireGuard that is up routes; `None` while it is down.
     pub fn routes(&self) -> Option<RoutePolicy> {
         *lock(&self.routes)
@@ -400,6 +498,11 @@ impl TunnelBackend for Arc<FakeTunnel> {
 
     fn interface(&self, _profile: &ClientProfile) -> Option<OverlayInterface> {
         Some(fake_interface())
+    }
+
+    async fn nudge(&self) -> Result<(), BackendError> {
+        self.nudges.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 }
 

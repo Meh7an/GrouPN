@@ -35,6 +35,11 @@ pub fn wired(name: &str, metric: u32) -> Adapter {
     }
 }
 
+/// `adapter` with the interface index `index`, which a socket is bound by.
+pub fn indexed(adapter: Adapter, index: u32) -> Adapter {
+    Adapter { index, ..adapter }
+}
+
 /// A source whose adapters a test sets and whose reads it can break; clones share them.
 #[derive(Debug, Clone, Default)]
 pub struct FakeSource {

@@ -6,9 +6,9 @@ use anyhow::{Context, Result};
 use contract::{BundleSummary, ServiceView, v1};
 pub use shared::status_text::status;
 use shared::{
-    AdapterId, AdapterRule, AdapterStatus, AppEnforcement, AppRule, AppRuleStatus, AuditOutcome,
-    DeviceKind, LocalService, Presence, Protocol, Reachability, RoutingRule, RuleImport,
-    RuleListKind, RuleLists, SkipReason, Timestamp,
+    AdapterEnforcement, AdapterId, AdapterRule, AdapterStatus, AppEnforcement, AppRule,
+    AppRuleStatus, AuditOutcome, DeviceKind, LocalService, Presence, Protocol, Reachability,
+    RoutingRule, RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
     api::{AuditLog, PeerList},
     status_text::ago,
 };
@@ -57,9 +57,27 @@ pub fn rules(rules: &RuleLists, status: Option<&AppRuleStatus>) -> String {
     text
 }
 
-/// The adapters, one per line: name, kind, rule, id, and what the agent does with it. Columns
-/// line up; an adapter a rule names that is not present has `-` for its name and kind.
-pub fn adapters(adapters: &[AdapterStatus]) -> String {
+/// What the adapters list says first: whether this device's agent acts on adapter rules.
+fn adapter_enforcement_line(enforcement: AdapterEnforcement) -> &'static str {
+    match enforcement {
+        AdapterEnforcement::Exact => "adapter rules: enforced on this device",
+        AdapterEnforcement::BestEffort => "adapter rules: enforced on this device, best-effort",
+        AdapterEnforcement::NotYet => {
+            "adapter rules: only stored; this device does not enforce them yet"
+        }
+    }
+}
+
+/// The adapters, one per line: name, kind, rule, id, and what the agent does with it, under a
+/// line that says whether the rules are enforced here. Columns line up; an adapter a rule names
+/// that is not present has `-` for its name and kind.
+pub fn adapters(adapters: &[AdapterStatus], enforcement: AdapterEnforcement) -> String {
+    let mut text = format!("{}\n", adapter_enforcement_line(enforcement));
+    text.push_str(&adapter_rows(adapters));
+    text
+}
+
+fn adapter_rows(adapters: &[AdapterStatus]) -> String {
     if adapters.is_empty() {
         return "no adapters known on this device\n".to_owned();
     }
@@ -648,8 +666,20 @@ mod tests {
     }
 
     #[test]
-    fn test_adapters_with_none_known_says_so() {
-        assert_eq!(adapters(&[]), "no adapters known on this device\n");
+    fn test_adapters_with_none_known_says_so_under_the_enforcement_line() {
+        assert_eq!(
+            adapters(&[], AdapterEnforcement::Exact),
+            "adapter rules: enforced on this device\nno adapters known on this device\n"
+        );
+        assert_eq!(
+            adapters(&[], AdapterEnforcement::NotYet),
+            "adapter rules: only stored; this device does not enforce them yet\n\
+             no adapters known on this device\n"
+        );
+        assert!(
+            adapters(&[], AdapterEnforcement::BestEffort)
+                .starts_with("adapter rules: enforced on this device, best-effort\n")
+        );
     }
 
     #[test]
@@ -666,7 +696,7 @@ mod tests {
         down.usable = false;
         down.skipped = Some(shared::AdapterSkip::Never);
 
-        let text = adapters(&[eth0, wlan0, docker, down, absent("{GONE}", prefer(2))]);
+        let text = adapter_rows(&[eth0, wlan0, docker, down, absent("{GONE}", prefer(2))]);
 
         let expected = [
             "eth0     wired     priority 1  aa:bb:cc:dd:ee:01  in use: tunnel and direct traffic",

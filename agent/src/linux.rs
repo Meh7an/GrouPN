@@ -23,6 +23,10 @@ impl OverlayPlatform for TunPlatform {
             }),
         );
     }
+
+    fn set_adapter(&self, index: Option<u32>) {
+        TunPlatform::set_adapter(self, index);
+    }
 }
 
 impl TunnelBackend for WireGuard {
@@ -68,6 +72,12 @@ impl TunnelBackend for WireGuard {
 
     fn interface(&self, profile: &ClientProfile) -> Option<OverlayInterface> {
         iface::holding(profile.peer.address())
+    }
+
+    async fn nudge(&self) -> Result<(), BackendError> {
+        WireGuard::nudge(self)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
     }
 }
 

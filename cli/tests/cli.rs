@@ -591,7 +591,31 @@ async fn test_adapters_say_none_known_in_the_list_and_the_status_until_an_os_rea
     let status = fake.groupn(&["status"]);
 
     assert!(list.status.success(), "{}", stderr(&list));
-    assert_eq!(stdout(&list), "no adapters known on this device\n");
+    assert_eq!(
+        stdout(&list),
+        "adapter rules: only stored; this device does not enforce them yet\n\
+         no adapters known on this device\n"
+    );
+    assert!(
+        stdout(&status).contains("adapters    not enforced on this device yet\n"),
+        "{}",
+        stdout(&status)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_adapters_say_none_known_when_the_agent_enforces_and_reads_no_adapter() {
+    let agent = Fake::agent(Scenario::Ready);
+    agent.set_adapter_enforcement(shared::AdapterEnforcement::Exact);
+    let fake = Fake::serve(agent);
+
+    let list = fake.groupn(&["adapters", "list"]);
+    let status = fake.groupn(&["status"]);
+
+    assert_eq!(
+        stdout(&list),
+        "adapter rules: enforced on this device\nno adapters known on this device\n"
+    );
     assert!(
         stdout(&status).contains("adapters    none known\n"),
         "{}",

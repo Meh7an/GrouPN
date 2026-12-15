@@ -57,11 +57,14 @@ pub async fn run(client: &mut Client, command: AdaptersCommand) -> Result<()> {
 }
 
 async fn list(client: &mut Client, json: bool) -> Result<()> {
-    let adapters = known(client).await?;
+    let status = current(client).await?;
     if json {
-        println!("{}", serde_json::to_string(&adapters)?);
+        println!("{}", serde_json::to_string(&status.adapters)?);
     } else {
-        print!("{}", show::adapters(&adapters));
+        print!(
+            "{}",
+            show::adapters(&status.adapters, status.adapter_enforcement)
+        );
     }
     Ok(())
 }
@@ -110,6 +113,10 @@ async fn clear(client: &mut Client, wanted: &str) -> Result<()> {
 
 /// The adapters in the agent's status: those it has, and those a rule names.
 async fn known(client: &mut Client) -> Result<Vec<AdapterStatus>> {
+    Ok(current(client).await?.adapters)
+}
+
+async fn current(client: &mut Client) -> Result<AgentStatus> {
     let mut stream = client
         .watch_status(v1::WatchStatusRequest {})
         .await?
@@ -119,9 +126,7 @@ async fn known(client: &mut Client) -> Result<Vec<AdapterStatus>> {
         .await?
         .and_then(|message| message.status)
         .context("the agent sent no status")?;
-    let status =
-        AgentStatus::try_from(status).context("the agent sent a status this build cannot read")?;
-    Ok(status.adapters)
+    AgentStatus::try_from(status).context("the agent sent a status this build cannot read")
 }
 
 /// Finds the adapter `wanted` names: by id, else by name when exactly one adapter has it, else

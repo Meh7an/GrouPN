@@ -410,18 +410,42 @@ by another VPN. A **Prefer** rule can still name another VPN or a virtual adapte
 GrouPN's own tunnel. The status says why an adapter is skipped.
 
 An adapter is named by its ID, which survives a reboot and a rename: the GUID on Windows, else the
-MAC address, else its name. A rule for an adapter that is not there now is kept and shown as not
-present; it applies when the adapter comes back. Rules travel in a [rules file](#rules-files).
+MAC address, else its name. On Linux an adapter whose MAC address another adapter shares (a VLAN,
+a bridge over its port, a bond and its members) is named by its name instead. A rule for an
+adapter that is not there now is kept and shown as not present; it applies when the adapter comes
+back. Rules travel in a [rules file](#rules-files).
 
-**Today these commands only store the rules.** The agent does not read this device's adapters
-yet, so `groupn adapters list` and the status say "none known", and no rule changes which adapter
-carries the traffic. Each OS gets its part in a later step: reading the adapters, binding the
-sockets, and failing over (at once when a link goes, by a probe of the exit every 5 seconds for a
-path that is up but dead, and back to a preferred adapter only after it has been up for 10
-seconds and answered a probe of its own).
+**Where the rules are enforced.** `groupn adapters list` and `groupn status` say whether this
+device's agent acts on the rules or only stores them:
+
+- **Linux: enforced.** The agent reads the adapters from the kernel and follows every change. The
+  tunnel's own connection, the dial to the hub and the router's direct connections are kept on the
+  adapter chosen (`SO_BINDTOIFINDEX`) and move together when it changes. A rule edit takes effect
+  at once, connected or not. With no rule set and the exit answering through every adapter, the
+  agent binds nothing and the OS routes as it always did. A connection that is already open keeps
+  the adapter it was made on until it ends. Applications on the *never* list (see
+  [per-application rules](#application-rules)) still leave by the OS's own way out, not by the
+  adapter chosen.
+- **Windows and macOS: only stored.** Those agents do not read the adapters or bind a socket
+  yet, so the list says so, the status says "not enforced on this device yet", and no rule
+  changes which adapter carries the traffic. They get their part in a later step.
+
+How the agent follows the adapters on Linux:
+
+- When the adapter in use loses its link or goes away, the tunnel moves to the next adapter at
+  once, without waiting for a probe.
+- A path that is up but carries nothing raises no event, so while the exit is in use the agent
+  asks it for a handshake through the adapter every 5 seconds (3 seconds to answer). One that
+  fails is passed over for 10 seconds.
+- An adapter that comes back, or that a rule puts first, takes the tunnel only after it has been
+  ready for 10 seconds and has answered a probe of its own, so a flapping link does not pull the
+  tunnel back and forth.
+- With no adapter that can carry the tunnel, the agent behaves as it did before adapter rules
+  existed, and the status says so.
 
 ```text
 $ groupn adapters list
+adapter rules: enforced on this device
 eth0   wired     priority 1  aa:bb:cc:dd:ee:01  in use: tunnel and direct traffic
 Wi-Fi  wireless  automatic   {3F2504E0-...}     ready
 $ groupn adapters prefer Wi-Fi 1
@@ -468,7 +492,7 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn rules remove RULE` | Removes a rule |
 | `groupn rules import FILE [--dry-run]` | Adds the rules from a rules file, and sets its adapter rules |
 | `groupn rules export [FILE]` | Writes both lists, and the adapter rules, as a rules file |
-| `groupn adapters list [--json]` | The adapters with each one's rule and state; today none are known |
+| `groupn adapters list [--json]` | The adapters with each one's rule and state, and whether this device enforces the rules |
 | `groupn adapters prefer ADAPTER N` | Tries the adapter first, lower N before higher |
 | `groupn adapters never ADAPTER` | Never uses the adapter for the tunnel or direct traffic |
 | `groupn adapters auto ADAPTER` | Takes the adapter's rule away |

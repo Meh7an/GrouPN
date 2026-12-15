@@ -15,10 +15,11 @@ use overlay_core::{
 };
 use router::PhysicalPath;
 use shared::{
-    AdapterRules, AgentStatus, AppId, AppRuleStatus, CdnEndpoint, ClientProfile, ConnectionState,
-    DomainName, Exit, ExitFailure, ExitHealth, HealthCheck, Host, PortHealth, ProcessEntry,
-    ProcessHealth, Profile, ReconnectCause as Cause, RoutingRule, RuleListKind, RuleLists,
-    Selection, StreamHealth, Timestamp, TunnelHealth, method::LOCAL_FRAME_UDP_PORT,
+    AdapterEnforcement, AdapterId, AdapterRules, AgentStatus, AppId, AppRuleStatus, CdnEndpoint,
+    ClientProfile, ConnectionState, DomainName, Exit, ExitFailure, ExitHealth, HealthCheck, Host,
+    PortHealth, ProcessEntry, ProcessHealth, Profile, ReconnectCause as Cause, RoutingRule,
+    RuleListKind, RuleLists, Selection, StreamHealth, Timestamp, TunnelHealth,
+    method::LOCAL_FRAME_UDP_PORT,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -28,7 +29,10 @@ use tracing::{debug, info, warn};
 use wgframe::{Client, ClientConfig, StreamStatus, Upstream};
 
 use crate::{
-    adapters::{AdapterSource, Adapters, Decision, system_source},
+    adapters::{
+        AdapterSource, Adapters, Decision, EXIT_PROBE_TIMEOUT, MoveReason, current_enforcement,
+        system_source,
+    },
     apps::AppRuleSupport,
     diagnostics::EventLog,
     error::Error,
@@ -71,6 +75,12 @@ const FRAME_BIND_GRACE: Duration = Duration::from_secs(1);
 const FRAME_BIND_RETRY: Duration = Duration::from_millis(20);
 const COMMAND_QUEUE: usize = 16;
 const SIGNAL_QUEUE: usize = 64;
+const PROBE_REPORT_QUEUE: usize = 4;
+/// The least time between two ticks of the adapter failover, so a wake that no tick can answer
+/// does not spin.
+const ADAPTER_TICK_FLOOR: Duration = Duration::from_millis(100);
+/// How many probes one decision may skip for want of an exit before the agent stops asking.
+const SKIPPED_PROBES: usize = 4;
 
 /// Where the agent's own pieces listen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +91,9 @@ pub struct Settings {
     pub frame_stall_timeout: Duration,
     /// What this OS does with application rules; a test sets what it needs.
     pub apps: AppRuleSupport,
+    /// How far this agent enforces adapter rules, which the status reports; the OS's constant
+    /// unless its adapters could not be read.
+    pub adapter_enforcement: AdapterEnforcement,
 }
 
 impl Default for Settings {
@@ -89,6 +102,7 @@ impl Default for Settings {
             frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, LOCAL_FRAME_UDP_PORT)),
             frame_stall_timeout: Duration::from_secs(15),
             apps: AppRuleSupport::current(),
+            adapter_enforcement: current_enforcement(),
         }
     }
 }
@@ -430,6 +444,22 @@ struct State {
     router_fault: Option<RouterFault>,
     /// Whether the apply in progress is a retry.
     repairing: bool,
+    /// The adapter the agent's own sockets are kept on, by interface index; `None` leaves them to
+    /// the OS's routing.
+    bound_adapter: Option<u32>,
+    /// A probe of the exit through an adapter, a task of its own that ends with a report.
+    adapter_probe: Option<Scoped>,
+    /// The earliest the adapter failover is ticked again.
+    adapter_floor: Option<Instant>,
+    /// Whether the hub is owed a datagram through WireGuard once wgframe's replaced stream is open.
+    nudge_owed: bool,
+}
+
+/// A probe of the exit through one adapter, as its task reports it.
+#[derive(Debug)]
+struct ProbeReport {
+    adapter: AdapterId,
+    answered: bool,
 }
 
 /// A router plan the platform refused.
@@ -489,6 +519,10 @@ impl Default for State {
             last_probe: None,
             router_fault: None,
             repairing: false,
+            bound_adapter: None,
+            adapter_probe: None,
+            adapter_floor: None,
+            nudge_owed: false,
         }
     }
 }
@@ -507,6 +541,8 @@ pub struct Agent<T, R, W, S, C> {
     events: EventLog,
     physical: watch::Sender<PhysicalPath>,
     adapters: Adapters,
+    probe_reports: mpsc::Receiver<ProbeReport>,
+    probe_sender: mpsc::Sender<ProbeReport>,
 }
 
 enum Event {
@@ -518,6 +554,10 @@ enum Event {
     NetworkSettled,
     /// The router's plan is tried again.
     Repair,
+    /// The adapter failover is due: a probe of the carrier, or a better adapter ready.
+    AdapterWake,
+    /// A probe of the exit through an adapter ended.
+    AdapterProbed(ProbeReport),
     Closed,
 }
 
@@ -533,6 +573,7 @@ where
     pub fn new(parts: Parts<T, R, W, S, C>, settings: Settings) -> (Self, AgentHandle) {
         let (command_tx, commands) = mpsc::channel(COMMAND_QUEUE);
         let (signal_tx, signals) = mpsc::channel(SIGNAL_QUEUE);
+        let (probe_sender, probe_reports) = mpsc::channel(PROBE_REPORT_QUEUE);
         let state = State {
             path: parts.router.physical(),
             ..State::default()
@@ -551,6 +592,7 @@ where
                 ..AppRuleStatus::default()
             },
             adapters: Vec::new(),
+            adapter_enforcement: settings.adapter_enforcement,
             address: None,
             health: None,
         });
@@ -565,6 +607,8 @@ where
             events: events.clone(),
             physical,
             adapters: Adapters::new(system_source()),
+            probe_reports,
+            probe_sender,
         };
         let handle = AgentHandle {
             commands: command_tx,
@@ -583,6 +627,16 @@ where
         self
     }
 
+    /// Reports `enforcement` as how far this agent enforces adapter rules, where the OS's
+    /// constant does not hold: its adapters could not be read.
+    #[must_use]
+    pub fn with_adapter_enforcement(mut self, enforcement: AdapterEnforcement) -> Self {
+        self.settings.adapter_enforcement = enforcement;
+        self.status
+            .send_modify(|status| status.adapter_enforcement = enforcement);
+        self
+    }
+
     /// Runs until every handle is dropped, then takes everything down.
     pub async fn run(mut self) {
         let mut health = ticks(HEALTH_EVERY);
@@ -590,6 +644,7 @@ where
         loop {
             let probing = self.probing();
             let repair_due = self.repair_due();
+            let adapter_due = self.adapter_due();
             let frame_status = self.frame.as_mut().map(|frame| &mut frame.status);
             let frame = async move {
                 match frame_status {
@@ -610,6 +665,12 @@ where
                     None => std::future::pending().await,
                 }
             };
+            let adapter_wake = async move {
+                match adapter_due {
+                    Some(at) => sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
             let event = tokio::select! {
                 command = self.commands.recv() => command.map_or(Event::Closed, Event::Command),
                 Some(signal) = self.signals.recv() => Event::Signal(signal),
@@ -618,6 +679,8 @@ where
                 true = frame => Event::Frame,
                 () = network => Event::NetworkSettled,
                 () = repair => Event::Repair,
+                () = adapter_wake => Event::AdapterWake,
+                Some(report) = self.probe_reports.recv() => Event::AdapterProbed(report),
             };
             match event {
                 Event::Command(command) => self.handle(command).await,
@@ -643,16 +706,25 @@ where
                     if self.on_frame_status() {
                         self.health_pass().await;
                     }
+                    self.nudge_hub().await;
                 }
                 Event::NetworkSettled => {
                     self.state.network_due = None;
                     self.check_path().await;
-                    self.refresh_adapters();
+                    self.refresh_adapters().await;
                     self.health_pass().await;
                 }
                 Event::Repair => {
                     self.repair_router().await;
                     self.health_pass().await;
+                }
+                Event::AdapterWake => {
+                    self.adapter_tick().await;
+                    self.publish();
+                }
+                Event::AdapterProbed(report) => {
+                    self.adapter_probed(report).await;
+                    self.publish();
                 }
                 Event::Closed => {
                     self.shut_down().await;
@@ -677,7 +749,7 @@ where
             } => (self.import(*profile, selection).await, reply),
             Command::SetRules { lists, reply } => (self.set_rules(lists).await, reply),
             Command::SetAdapterRules { rules, reply } => {
-                self.set_adapter_rules(rules);
+                self.set_adapter_rules(rules).await;
                 (Ok(()), reply)
             }
             Command::Connect { selection, reply } => {
@@ -699,23 +771,139 @@ where
         let _ = reply.send(result);
     }
 
-    /// Applies the adapter rules to the adapters at once. This version only decides which adapter
-    /// carries; binding the sockets to it is each OS's step.
-    fn set_adapter_rules(&mut self, rules: AdapterRules) {
+    /// Applies the adapter rules to the adapters at once: the carrier is chosen again, and the
+    /// sockets follow it.
+    async fn set_adapter_rules(&mut self, rules: AdapterRules) {
         let decision = self.adapters.set_rules(rules, Instant::now().into_std());
-        log_adapter_decision(&decision);
+        self.apply_adapter_decision(decision).await;
     }
 
     /// Reads the adapters again, after a change of the network.
-    fn refresh_adapters(&mut self) {
+    async fn refresh_adapters(&mut self) {
         let decision = self.adapters.refresh(Instant::now().into_std());
-        log_adapter_decision(&decision);
+        self.apply_adapter_decision(decision).await;
+    }
+
+    /// Whether anything runs through the exit now, which is when the adapter failover has a path
+    /// to watch: connected, or off with the exit held for *always* rules or kept services.
+    fn adapters_active(&self) -> bool {
+        self.state.exit.target.is_some()
+    }
+
+    /// When the adapter failover is ticked next, while it is active.
+    fn adapter_due(&self) -> Option<Instant> {
+        if !self.adapters_active() {
+            return None;
+        }
+        let due = Instant::from_std(self.adapters.next_wake()?);
+        Some(self.state.adapter_floor.map_or(due, |floor| due.max(floor)))
+    }
+
+    async fn adapter_tick(&mut self) {
+        let now = Instant::now();
+        self.state.adapter_floor = Some(now + ADAPTER_TICK_FLOOR);
+        let decision = self.adapters.tick(now.into_std());
+        self.apply_adapter_decision(decision).await;
+    }
+
+    async fn adapter_probed(&mut self, report: ProbeReport) {
+        self.state.adapter_probe = None;
+        let ProbeReport { adapter, answered } = report;
+        let decision = self
+            .adapters
+            .probed(adapter, answered, Instant::now().into_std());
+        self.apply_adapter_decision(decision).await;
+    }
+
+    /// Does what the failover decided: starts a probe, or follows the carrier with the sockets.
+    /// A probe that cannot be made (no exit is held) counts as answered, since the link state is
+    /// all there is to go by then.
+    async fn apply_adapter_decision(&mut self, mut decision: Decision) {
+        for _ in 0..SKIPPED_PROBES {
+            log_adapter_decision(&decision);
+            let Decision::Probe { adapter, .. } = decision else {
+                let moved = match decision {
+                    Decision::Move { why, .. } => Some(why),
+                    _ => None,
+                };
+                self.follow_adapters(moved).await;
+                return;
+            };
+            if self.spawn_adapter_probe(&adapter).await {
+                return;
+            }
+            decision = self
+                .adapters
+                .probed(adapter, true, Instant::now().into_std());
+        }
+    }
+
+    /// Asks, on a task of its own, whether the exit answers through `adapter`; `false` when there
+    /// is no exit to ask or no way to dial it.
+    async fn spawn_adapter_probe(&mut self, adapter: &AdapterId) -> bool {
+        let (Some(exit), Some(index)) = (self.state.exit.target, self.adapters.index_of(adapter))
+        else {
+            return false;
+        };
+        let Some(config) = self.state.transport_config.clone() else {
+            return false;
+        };
+        let Some(config) = self.with_edge(config, exit).await else {
+            return false;
+        };
+        let transport = self.parts.transport.clone();
+        let reports = self.probe_sender.clone();
+        let adapter = adapter.clone();
+        self.state.adapter_probe = Some(Scoped::spawn(async move {
+            let answered = transport
+                .probe_adapter(&config, exit, index, EXIT_PROBE_TIMEOUT)
+                .await;
+            let _ = reports.send(ProbeReport { adapter, answered }).await;
+        }));
+        true
+    }
+
+    /// Keeps the agent's sockets on the adapter the failover now says (or on none, which leaves
+    /// them to the OS), and when the carrier moved, replaces what ran through the old one: the
+    /// exit's connections, wgframe's stream and the router's plan.
+    ///
+    /// The first choice of a carrier only does that when it changes how the sockets are bound; a
+    /// carrier that is the adapter the OS routes by needs nothing.
+    async fn follow_adapters(&mut self, moved: Option<MoveReason>) {
+        let wanted = self.adapters.binding();
+        let rebound = wanted != self.state.bound_adapter;
+        if rebound {
+            info!(adapter = ?wanted, "the sockets' adapter changed");
+            self.state.bound_adapter = wanted;
+            self.parts.transport.bind_adapter(wanted);
+            self.parts.router.set_adapter(wanted).await;
+        }
+        if moved.is_some() {
+            self.stop_adapter_probe();
+        }
+        let redial = match moved {
+            Some(MoveReason::First) => rebound,
+            Some(_) => true,
+            None => false,
+        };
+        if redial && self.adapters_active() {
+            self.parts.transport.disconnect().await;
+            self.recover_path().await;
+        }
+    }
+
+    /// Stops the probe in flight and forgets it: its answer is no longer wanted.
+    fn stop_adapter_probe(&mut self) {
+        if self.state.adapter_probe.take().is_some() {
+            self.adapters.cancel_probe();
+        }
+        while self.probe_reports.try_recv().is_ok() {}
     }
 
     async fn resume(&mut self, saved: Resumed) -> Result<(), Error> {
         self.state.rules = saved.rules;
-        self.set_adapter_rules(saved.adapter_rules);
-        self.refresh_adapters();
+        self.set_adapter_rules(saved.adapter_rules).await;
+        self.refresh_adapters().await;
         self.state.known = saved.known;
         self.state.edge = saved.left.edge;
         self.state.adopt_tunnel = saved.left.tunnel;
@@ -1025,6 +1213,7 @@ where
                     .network_due
                     .get_or_insert_with(|| Instant::now() + NETWORK_SETTLE);
             }
+            Signal::AdaptersChanged => self.refresh_adapters().await,
         }
     }
 
@@ -1105,6 +1294,24 @@ where
             self.state.last_stream = StreamStatus::default();
             self.state.last_stats = None;
             self.state.send_only_since = None;
+            self.state.nudge_owed = true;
+        }
+    }
+
+    /// Once the stream that replaced the last one is open, sends the hub one datagram through
+    /// WireGuard: its WireGuard keeps sending to the old stream's endpoint until it sees a packet
+    /// from the new one.
+    async fn nudge_hub(&mut self) {
+        let open = self
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.status.borrow().open);
+        if !self.state.nudge_owed || !open || !self.state.wireguard_up {
+            return;
+        }
+        self.state.nudge_owed = false;
+        if let Err(error) = self.parts.tunnel.nudge().await {
+            warn!(%error, "sending the hub a datagram through the new stream failed");
         }
     }
 
@@ -1326,7 +1533,7 @@ where
 
     /// Connects `exit` and records the outcome; returns whether it is up.
     async fn connect_exit(&mut self, exit: Exit) -> bool {
-        let Some(mut config) = self.state.transport_config.clone() else {
+        let Some(config) = self.state.transport_config.clone() else {
             return false;
         };
         let replaces = self.state.exit.target.is_some_and(|held| held != exit);
@@ -1334,17 +1541,12 @@ where
             self.state.exit = ExitTrack::default();
             self.state.exit.target = Some(exit);
         }
-        if let (Exit::Cdn, Some(cdn)) = (exit, &mut config.cdn)
-            && let Host::Domain(name) = &cdn.server
-        {
-            let Some(address) = self.edge_address(name).await else {
-                if replaces {
-                    self.parts.transport.disconnect().await;
-                }
-                return self.record_exit(Err(ExitFailure::Other));
-            };
-            cdn.server = Host::Ip(address);
-        }
+        let Some(config) = self.with_edge(config, exit).await else {
+            if replaces {
+                self.parts.transport.disconnect().await;
+            }
+            return self.record_exit(Err(ExitFailure::Other));
+        };
         self.keep_exit_out().await;
         let dialed = std::time::Instant::now();
         let outcome = self.parts.transport.connect(&config, exit).await;
@@ -1355,6 +1557,21 @@ where
             "the exit answered"
         );
         self.record_exit(outcome)
+    }
+
+    /// `config` as `exit` is dialed: a CDN edge given as a name is replaced by the address it
+    /// resolved to. `None` when the name did not resolve.
+    async fn with_edge(
+        &mut self,
+        mut config: TransportConfig,
+        exit: Exit,
+    ) -> Option<TransportConfig> {
+        if let (Exit::Cdn, Some(cdn)) = (exit, &mut config.cdn)
+            && let Host::Domain(name) = &cdn.server
+        {
+            cdn.server = Host::Ip(self.edge_address(name).await?);
+        }
+        Some(config)
     }
 
     /// The address of a CDN edge given as a name, looked up past the tunnel it would carry. A
@@ -1403,6 +1620,7 @@ where
             self.parts.transport.disconnect().await;
             self.state.exit = ExitTrack::default();
         }
+        self.stop_adapter_probe();
     }
 
     /// Brings wgframe and WireGuard up, WireGuard routing what `routes` says. WireGuard that is
@@ -1426,7 +1644,9 @@ where
                     .await
                     .inspect_err(|error| warn!(%error, "taking over WireGuard failed"))
                     .unwrap_or(false);
-            if !kept {
+            if kept {
+                self.state.nudge_owed = true;
+            } else {
                 self.parts.tunnel.up(profile, routes).await?;
             }
             self.state.wireguard_up = true;
@@ -1439,6 +1659,7 @@ where
     async fn overlay_down(&mut self) {
         self.wireguard_down("taking WireGuard down failed").await;
         self.frame = None;
+        self.state.nudge_owed = false;
         self.state.overlay_since = None;
         self.state.last_stats = None;
         self.state.last_stream = StreamStatus::default();
@@ -1710,6 +1931,7 @@ where
             services_kept: u32::try_from(self.pins(self.current_mode()).len()).unwrap_or(u32::MAX),
             app_rules: self.app_rule_status(),
             adapters: self.adapters.status(),
+            adapter_enforcement: self.settings.adapter_enforcement,
             address: state.profile.as_ref().map(|profile| profile.peer.address()),
             health: state.health.clone(),
         };

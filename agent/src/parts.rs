@@ -1,7 +1,7 @@
 //! The parts the agent drives, each behind a trait so tests run on fakes and each OS (M2.3-M2.5)
 //! plugs in its own: the transport (M2.7), the router (M2.8), WireGuard, and the system checks.
 
-use std::net::Ipv4Addr;
+use std::{net::Ipv4Addr, time::Duration};
 
 use overlay_core::{RouterPlan, TransportConfig};
 use router::PhysicalPath;
@@ -94,6 +94,13 @@ pub trait OverlayPlatform: router::Platform {
     /// Keeps `interface` as the one pinned services' sockets are bound to, or clears it. Where
     /// the OS has to change routes it blocks meanwhile.
     fn set_overlay_interface(&self, interface: Option<OverlayInterface>);
+
+    /// Keeps the router's direct sockets on the network adapter with interface `index`, which the
+    /// adapter rules chose, or on the physical path again for `None`. A platform that does not
+    /// bind to an adapter yet ignores it.
+    fn set_adapter(&self, index: Option<u32>) {
+        let _ = index;
+    }
 }
 
 /// WireGuard on this OS: wireguard-go, WireGuard-NT or the kernel.
@@ -147,10 +154,21 @@ pub trait TunnelBackend: Send + Sync + 'static {
         let _ = profile;
         None
     }
+
+    /// Sends the hub one datagram through wg0, so that its WireGuard learns the endpoint of the
+    /// stream that replaced the last one at once instead of at this device's next packet. A
+    /// platform that cannot ignores it.
+    ///
+    /// # Errors
+    /// Returns why the datagram could not be sent.
+    fn nudge(&self) -> impl Future<Output = Result<(), BackendError>> + Send {
+        async { Ok(()) }
+    }
 }
 
-/// The in-process transport: VLESS over REALITY or the CDN exit (M2.7).
-pub trait Transport: Send + Sync + 'static {
+/// The in-process transport: VLESS over REALITY or the CDN exit (M2.7). A clone is another
+/// handle to the same transport.
+pub trait Transport: Clone + Send + Sync + 'static {
     /// What wgframe opens its stream through, straight into the transport. Each restart of
     /// wgframe gets a clone.
     type Upstream: wgframe::Upstream + Clone;
@@ -171,6 +189,22 @@ pub trait Transport: Send + Sync + 'static {
 
     /// Returns the opener wgframe uses for its stream.
     fn upstream(&self) -> Self::Upstream;
+
+    /// Keeps every later dial to the exit, wgframe's stream and the agent's own direct fetches
+    /// included, on the network adapter with interface `index`, or leaves the route to the OS for
+    /// `None`. Connections already open keep the adapter they were made on.
+    fn bind_adapter(&self, index: Option<u32>);
+
+    /// Whether `exit` answers a handshake within `limit` through the adapter with interface
+    /// `index`, tried on a connection of its own so that the exit that is connected keeps
+    /// running meanwhile.
+    fn probe_adapter(
+        &self,
+        config: &TransportConfig,
+        exit: Exit,
+        index: u32,
+        limit: Duration,
+    ) -> impl Future<Output = bool> + Send;
 }
 
 /// The agent's router and its TUN (M2.8).
@@ -210,6 +244,13 @@ pub trait Router: Send + Sync + 'static {
         interface: Option<OverlayInterface>,
     ) -> impl Future<Output = ()> + Send {
         let _ = interface;
+        async {}
+    }
+
+    /// Keeps the direct sockets on the network adapter with interface `index`, or on the physical
+    /// path again for `None`; a router that makes none needs nothing here.
+    fn set_adapter(&self, index: Option<u32>) -> impl Future<Output = ()> + Send {
+        let _ = index;
         async {}
     }
 
@@ -254,4 +295,8 @@ pub enum Signal {
     TunLost,
     /// The physical path may have changed: another network, a cable pulled, Wi-Fi back.
     NetworkChanged,
+    /// The machine's network adapters changed: one came, went, lost its link or its route. Sent
+    /// at once, where `NetworkChanged` waits for the network to settle, so the tunnel can leave a
+    /// dead adapter in about a second.
+    AdaptersChanged,
 }

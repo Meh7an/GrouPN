@@ -61,7 +61,9 @@ pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
 /// `ClearAdapterRule` with `AdapterRule`, `AdapterRuleEntry` (its optional `profile`) and
 /// `AdapterRules`, `AgentStatus.adapters` with `AdapterStatus`, `RuleImport.adapters_applied`,
 /// `ValidationError.AdapterId` and `AdapterLine`, and the rules file `groupn-rules/3`.
-pub const CONTRACT_REVISION: u32 = 19;
+/// Revision 20 adds `AgentStatus.adapter_enforcement` with `AdapterEnforcement`: whether the
+/// agent acts on adapter rules or only stores them (v0.2 M3.3).
+pub const CONTRACT_REVISION: u32 = 20;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

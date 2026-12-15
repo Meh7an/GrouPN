@@ -61,7 +61,7 @@ pub struct Defaults {
 /// One rtnetlink connection, served on the runtime it was made on. It closes when dropped.
 #[derive(Debug, Clone)]
 pub struct Netlink {
-    handle: Handle,
+    pub(super) handle: Handle,
 }
 
 impl Netlink {
@@ -355,7 +355,7 @@ impl Netlink {
 }
 
 /// A route's table: the header holds only tables below 256.
-fn table(route: &RouteMessage) -> u32 {
+pub(super) fn table(route: &RouteMessage) -> u32 {
     route
         .attributes
         .iter()
@@ -440,7 +440,7 @@ fn is_missing(error: &Error) -> bool {
     )
 }
 
-fn io_error(error: Error) -> io::Error {
+pub(super) fn io_error(error: Error) -> io::Error {
     match error {
         Error::NetlinkError(message) => message.to_io(),
         error => io::Error::other(error),

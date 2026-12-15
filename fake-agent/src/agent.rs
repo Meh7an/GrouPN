@@ -15,11 +15,11 @@ use std::{
 
 use contract::{AgentError, BundleSummary, CONTRACT_REVISION, ServiceLevelChange, ServiceView, v1};
 use shared::{
-    AccessLevel, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip,
-    AdapterStatus, AddressLease, AdminAction, AgentStatus, AppEnforcement, AppPlatform,
-    AppRuleStatus, ConnectionState, DomainMatch, Exit, HostNumber, LocalService, Peer, PeerName,
-    Profile, RULES_FILE_NAME, RouteState, Routes, RoutingRule, RuleCounts, RuleListKind, RuleLists,
-    Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
+    AccessLevel, AdapterEnforcement, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules,
+    AdapterSkip, AdapterStatus, AddressLease, AdminAction, AgentStatus, AppEnforcement,
+    AppPlatform, AppRuleStatus, ConnectionState, DomainMatch, Exit, HostNumber, LocalService, Peer,
+    PeerName, Profile, RULES_FILE_NAME, RouteState, Routes, RoutingRule, RuleCounts, RuleListKind,
+    RuleLists, Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
         SignedAdminAction, check_services,
@@ -153,6 +153,9 @@ struct World {
     /// them; the fake chooses nothing, so which one carries is as scripted.
     machine_adapters: Vec<AdapterStatus>,
     adapter_rules: AdapterRules,
+    /// How far the agent says it enforces adapter rules; it starts as "not yet", as the real one
+    /// does on an OS that reads no adapters.
+    adapter_enforcement: AdapterEnforcement,
     /// When the services were last listed live: the time of the saved list.
     services_synced_at: Option<Timestamp>,
     health: HealthMode,
@@ -224,6 +227,7 @@ impl World {
             services_kept: self.services_kept(),
             app_rules: self.app_rules(),
             adapters: self.adapters(),
+            adapter_enforcement: self.adapter_enforcement,
             address: self.device.as_ref().map(|device| device.peer.address()),
             health: health::check(self.health, self.connection, Timestamp::now()),
         }
@@ -420,6 +424,7 @@ impl FakeAgent {
             app_platform: AppPlatform::current(),
             placed: Vec::new(),
             machine_adapters: Vec::new(),
+            adapter_enforcement: AdapterEnforcement::default(),
             adapter_rules: AdapterRules::new(),
             services_synced_at,
             health,
@@ -521,6 +526,13 @@ impl FakeAgent {
     pub fn set_app_platform(&self, platform: AppPlatform) {
         let mut world = self.world();
         world.app_platform = platform;
+        self.publish(&world);
+    }
+
+    /// Sets how far the agent says it enforces adapter rules.
+    pub fn set_adapter_enforcement(&self, enforcement: AdapterEnforcement) {
+        let mut world = self.world();
+        world.adapter_enforcement = enforcement;
         self.publish(&world);
     }
 

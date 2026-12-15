@@ -198,6 +198,7 @@ mod tests {
             services_kept,
             app_rules: Default::default(),
             adapters: Vec::new(),
+            adapter_enforcement: Default::default(),
             address: None,
             health: None,
         }

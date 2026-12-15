@@ -430,8 +430,13 @@ message AgentStatus {
   AppRuleStatus app_rules = 9;
   // The network adapters the agent knows, in the order it would try them, then the ones a rule
   // names that are not present (revision 19). Empty while the agent reads no adapters, which is
-  // the case on every OS until its watcher arrives, and in an agent before revision 19.
+  // the case on every OS until its watcher arrives (adapter_enforcement says which), and in an
+  // agent before revision 19.
   repeated AdapterStatus adapters = 10;
+  // How far the agent enforces the adapter rules (revision 20). Stored rules are listed on every
+  // OS; this says whether the agent also acts on them. Not reported, as by an agent before
+  // revision 20, reads as not yet.
+  AdapterEnforcement adapter_enforcement = 11;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -689,6 +694,22 @@ enum AdapterKind {
   // A virtual adapter: a VM bridge, Docker's network.
   ADAPTER_KIND_VIRTUAL = 4;
   ADAPTER_KIND_LOOPBACK = 5;
+}
+
+// How far this device's agent enforces adapter rules (revision 20), which depends on whether the
+// OS lets it read the adapters as they change and keep a socket on one of them.
+enum AdapterEnforcement {
+  // Not reported: read as not yet.
+  ADAPTER_ENFORCEMENT_UNSPECIFIED = 0;
+  // The tunnel's outer socket, the dial to the hub and the router's direct sockets are kept on
+  // the adapter the rules choose, and move together when it changes.
+  ADAPTER_ENFORCEMENT_EXACT = 1;
+  // The sockets follow the rules, but the OS can send some traffic another way; the apps say so
+  // next to the setting.
+  ADAPTER_ENFORCEMENT_BEST_EFFORT = 2;
+  // Rules are stored and listed, but this agent does not enforce them yet: it reads no adapters
+  // and binds nothing.
+  ADAPTER_ENFORCEMENT_NOT_YET = 3;
 }
 
 // The three things a rule can say about an adapter.

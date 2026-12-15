@@ -78,9 +78,9 @@ pub use service::{
 };
 pub use state_json::{CdnKeys, ClientKeys, ServerKeys, ServerState, StateError};
 pub use status::{
-    AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, ExitFailure, ExitHealth,
-    HealthCheck, PortHealth, ProcessEntry, ProcessHealth, ReconnectCause, RouteState, Routes,
-    Selection, StreamHealth, TunnelHealth,
+    AdapterEnforcement, AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, ExitFailure,
+    ExitHealth, HealthCheck, PortHealth, ProcessEntry, ProcessHealth, ReconnectCause, RouteState,
+    Routes, Selection, StreamHealth, TunnelHealth,
 };
 pub use time::Timestamp;
 

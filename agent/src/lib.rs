@@ -44,6 +44,8 @@ mod serve;
 pub mod store;
 pub mod sync;
 #[cfg(test)]
+mod tests_adapters;
+#[cfg(test)]
 mod tests_admin;
 #[cfg(test)]
 mod tests_ipc;

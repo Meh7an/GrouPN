@@ -248,6 +248,40 @@ impl fmt::Display for AppEnforcement {
     }
 }
 
+/// How far this device's agent enforces adapter rules, which depends on whether the OS lets it
+/// keep a socket on one adapter and read the adapters as they change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdapterEnforcement {
+    /// The tunnel's outer socket, the dial to the hub and the router's direct sockets are kept
+    /// on the adapter the rules choose, and move together when it changes.
+    Exact,
+    /// The sockets follow the rules, but the OS can send some traffic another way; the apps say
+    /// so next to the setting.
+    BestEffort,
+    /// Rules are stored and listed, but this agent does not enforce them yet: it reads no
+    /// adapters and binds nothing.
+    #[default]
+    NotYet,
+}
+
+impl AdapterEnforcement {
+    /// Whether the agent acts on adapter rules at all.
+    pub const fn is_enforced(self) -> bool {
+        !matches!(self, Self::NotYet)
+    }
+}
+
+impl fmt::Display for AdapterEnforcement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Exact => "exact",
+            Self::BestEffort => "best-effort",
+            Self::NotYet => "not yet",
+        })
+    }
+}
+
 /// The application rules, as the status shows them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppRuleStatus {
@@ -289,9 +323,12 @@ pub struct AgentStatus {
     pub app_rules: AppRuleStatus,
     /// The network adapters the agent knows, in the order it would try them, then the ones a rule
     /// names that are not present. Empty while the agent does not read adapters, which is every
-    /// OS until the watchers arrive.
+    /// OS but Linux until its watcher arrives.
     #[serde(default)]
     pub adapters: Vec<AdapterStatus>,
+    /// How far the agent enforces the adapter rules; apps tell stored-only from enforced by it.
+    #[serde(default)]
+    pub adapter_enforcement: AdapterEnforcement,
     /// This device's overlay address; `None` until a profile is imported.
     pub address: Option<Ipv4Addr>,
     /// The latest health check; `None` before the first one.
@@ -392,6 +429,7 @@ mod tests {
                     carries_direct: false,
                 },
             ],
+            adapter_enforcement: AdapterEnforcement::Exact,
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(HealthCheck {
                 checked_at: Timestamp::from_unix_seconds(1_764_320_160),
@@ -438,7 +476,23 @@ mod tests {
         assert_eq!(status.services_kept, 0);
         assert_eq!(status.app_rules, AppRuleStatus::default());
         assert!(status.adapters.is_empty());
+        assert_eq!(status.adapter_enforcement, AdapterEnforcement::NotYet);
         assert_eq!(status.selection, None);
+    }
+
+    #[test]
+    fn test_adapter_enforcement_names_and_default() {
+        assert_eq!(AdapterEnforcement::default(), AdapterEnforcement::NotYet);
+        assert_eq!(AdapterEnforcement::Exact.to_string(), "exact");
+        assert_eq!(AdapterEnforcement::BestEffort.to_string(), "best-effort");
+        assert_eq!(AdapterEnforcement::NotYet.to_string(), "not yet");
+        assert!(AdapterEnforcement::Exact.is_enforced());
+        assert!(AdapterEnforcement::BestEffort.is_enforced());
+        assert!(!AdapterEnforcement::NotYet.is_enforced());
+        assert_eq!(
+            serde_json::to_string(&AdapterEnforcement::BestEffort).unwrap(),
+            r#""best_effort""#
+        );
     }
 
     #[test]
