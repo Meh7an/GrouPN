@@ -15,9 +15,10 @@ use contract::{
 };
 use ipc::PeerInfo;
 use shared::{
-    AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
-    LocalService, Peer, PeerStatus, Profile, RULES_FILE_NAME, RoutingRule, RuleError, RuleListKind,
-    RuleLists, Selection, ServiceLevelOverride, ServiceSpec, Timestamp, ValidationError,
+    AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules, AdminOutcome, AgentStatus,
+    ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit, LocalService, Peer, PeerStatus,
+    Profile, RULES_FILE_NAME, RoutingRule, RuleError, RuleListKind, RuleLists, Selection,
+    ServiceLevelOverride, ServiceSpec, Timestamp, ValidationError,
     api::{
         AddressChangeRequest, AdminChallengeRequest, Exits, ServiceList, SetServices,
         SignedAdminAction, check_services,
@@ -181,6 +182,7 @@ impl AgentService {
                 exit: Exit::Reality,
             }),
             rules: saved.rules.clone(),
+            adapter_rules: saved.adapter_rules.clone(),
             connect,
             left: start.left,
             known: Known::new(&saved.directory, &saved.service_levels),
@@ -762,11 +764,68 @@ impl AgentService {
     ) -> Result<v1::RuleImport, Fault> {
         let mut saved = self.saved().await;
         let mut rules = saved.rules.clone();
-        let import = rules.import(&request.content);
+        let mut adapter_rules = saved.adapter_rules.clone();
+        let mut import = rules.import(&request.content);
+        let adapters = adapter_rules.import(&request.content);
+        import.skipped.extend(adapters.skipped);
+        import.skipped.sort_by_key(|skipped| skipped.line);
         if !request.dry_run && import.added.total() > 0 {
             self.apply_rules(&mut saved, rules).await?;
         }
-        Ok(import.into())
+        if !request.dry_run && adapters.applied > 0 {
+            self.apply_adapter_rules(&mut saved, adapter_rules).await?;
+        }
+        Ok(contract::rule_import_to_proto(import, adapters.applied))
+    }
+
+    /// Hands `rules` to the agent, then keeps and saves them.
+    async fn apply_adapter_rules(
+        &self,
+        saved: &mut Saved,
+        rules: AdapterRules,
+    ) -> Result<(), Fault> {
+        self.handle().set_adapter_rules(rules.clone()).await?;
+        saved.adapter_rules = rules;
+        self.save(saved);
+        Ok(())
+    }
+
+    async fn set_adapter_rule_now(
+        &self,
+        request: v1::SetAdapterRuleRequest,
+    ) -> Result<v1::AdapterRuleEntry, Fault> {
+        refuse_profile(request.profile.as_deref())?;
+        let id: AdapterId = request.id.parse()?;
+        let rule = AdapterRule::try_from(request.rule.ok_or(MappingError::Missing {
+            field: "SetAdapterRuleRequest.rule",
+        })?)?;
+        if rule == AdapterRule::Automatic {
+            return Err(Fault::Status(Status::invalid_argument(
+                "to make an adapter automatic, clear its rule",
+            )));
+        }
+        let entry = AdapterRuleEntry::new(id, rule, None);
+        let mut saved = self.saved().await;
+        let mut rules = saved.adapter_rules.clone();
+        if rules.set(entry.clone()) {
+            self.apply_adapter_rules(&mut saved, rules).await?;
+        }
+        Ok(entry.into())
+    }
+
+    async fn clear_adapter_rule_now(
+        &self,
+        request: v1::ClearAdapterRuleRequest,
+    ) -> Result<bool, Fault> {
+        refuse_profile(request.profile.as_deref())?;
+        let id: AdapterId = request.id.parse()?;
+        let mut saved = self.saved().await;
+        let mut rules = saved.adapter_rules.clone();
+        let cleared = rules.clear(&id, None);
+        if cleared {
+            self.apply_adapter_rules(&mut saved, rules).await?;
+        }
+        Ok(cleared)
     }
 }
 
@@ -1072,10 +1131,15 @@ impl v1::agent_server::Agent for AgentService {
         &self,
         _request: Request<v1::ExportRulesRequest>,
     ) -> Result<Response<v1::ExportRulesResponse>, Status> {
+        let saved = self.saved().await;
         let file = v1::ExportedFile {
             name: RULES_FILE_NAME.to_owned(),
-            content: self.saved().await.rules.to_rules_file().into_bytes(),
+            content: saved
+                .rules
+                .to_rules_file_with(&saved.adapter_rules)
+                .into_bytes(),
         };
+        drop(saved);
         reply!(
             ExportRulesResponse,
             export_rules_response,
@@ -1254,6 +1318,45 @@ impl v1::agent_server::Agent for AgentService {
         Ok(Response::new(v1::PlaceCallerResponse {
             result: Some(answer),
         }))
+    }
+
+    async fn list_adapter_rules(
+        &self,
+        _request: Request<v1::ListAdapterRulesRequest>,
+    ) -> Result<Response<v1::ListAdapterRulesResponse>, Status> {
+        let rules = self.saved().await.adapter_rules.clone();
+        reply!(
+            ListAdapterRulesResponse,
+            list_adapter_rules_response,
+            Rules,
+            Ok::<_, Fault>(rules.into())
+        )
+    }
+
+    async fn set_adapter_rule(
+        &self,
+        request: Request<v1::SetAdapterRuleRequest>,
+    ) -> Result<Response<v1::SetAdapterRuleResponse>, Status> {
+        let result = self.set_adapter_rule_now(request.into_inner()).await;
+        reply!(
+            SetAdapterRuleResponse,
+            set_adapter_rule_response,
+            Entry,
+            result
+        )
+    }
+
+    async fn clear_adapter_rule(
+        &self,
+        request: Request<v1::ClearAdapterRuleRequest>,
+    ) -> Result<Response<v1::ClearAdapterRuleResponse>, Status> {
+        let result = self.clear_adapter_rule_now(request.into_inner()).await;
+        reply!(
+            ClearAdapterRuleResponse,
+            clear_adapter_rule_response,
+            Cleared,
+            result
+        )
     }
 }
 

@@ -141,7 +141,7 @@ async fn test_application_rules_are_added_listed_exported_imported_and_removed()
 
     let exported = fake.groupn(&["rules", "export"]);
     let file = stdout(&exported);
-    assert!(file.contains("(groupn-rules/2)"), "{file}");
+    assert!(file.contains("(groupn-rules/3)"), "{file}");
     assert!(
         file.contains("\n[always]\napp:/usr/bin/firefox\n"),
         "{file}"
@@ -567,6 +567,131 @@ async fn test_a_macos_agent_lists_a_safari_rule_as_not_enforceable_and_says_so_i
     );
     let line = "app rules   2 stored, 1 active (best-effort); 1 cannot be enforced here\n";
     assert!(status.contains(line), "{status}");
+}
+
+fn machine_adapter(id: &str, name: &str, carries: bool) -> shared::AdapterStatus {
+    shared::AdapterStatus {
+        id: id.parse().unwrap(),
+        name: name.to_owned(),
+        kind: Some(shared::AdapterKind::Wired),
+        present: true,
+        usable: true,
+        rule: shared::AdapterRule::Automatic,
+        skipped: None,
+        carries_tunnel: carries,
+        carries_direct: carries,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_adapters_say_none_known_in_the_list_and_the_status_until_an_os_reads_some() {
+    let fake = Fake::start(Scenario::Ready);
+
+    let list = fake.groupn(&["adapters", "list"]);
+    let status = fake.groupn(&["status"]);
+
+    assert!(list.status.success(), "{}", stderr(&list));
+    assert_eq!(stdout(&list), "no adapters known on this device\n");
+    assert!(
+        stdout(&status).contains("adapters    none known\n"),
+        "{}",
+        stdout(&status)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_adapter_rules_are_set_by_name_or_id_listed_and_cleared() {
+    let agent = Fake::agent(Scenario::Ready);
+    agent.set_adapters(vec![
+        machine_adapter("aa:bb:cc:dd:ee:01", "eth0", true),
+        machine_adapter("{3F25}", "Wi-Fi", false),
+    ]);
+    let fake = Fake::serve(agent);
+
+    let prefer = fake.groupn(&["adapters", "prefer", "Wi-Fi", "1"]);
+    let never = fake.groupn(&["adapters", "never", "AA:BB:CC:DD:EE:01"]);
+    let waiting = fake.groupn(&["adapters", "prefer", "{GONE}", "7"]);
+
+    assert_eq!(stdout(&prefer), "stored: Wi-Fi is tried at priority 1\n");
+    assert_eq!(stdout(&never), "stored: eth0 is never used\n");
+    assert_eq!(
+        stdout(&waiting),
+        "stored: {GONE} is tried at priority 7 (not present now; the rule waits for it)\n"
+    );
+    let list = stdout(&fake.groupn(&["adapters", "list"]));
+    assert!(list.contains("Wi-Fi  wired  priority 1  {3F25}"), "{list}");
+    assert!(list.contains("eth0   wired  never"), "{list}");
+    assert!(list.contains("skipped: never, by its rule"), "{list}");
+    assert!(
+        list.contains("-      -      priority 7  {GONE}") && list.contains("not present now"),
+        "{list}"
+    );
+    let json = fake.groupn(&["adapters", "list", "--json"]);
+    let parsed: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(parsed[1]["id"], "{3F25}", "{parsed}");
+    assert_eq!(parsed[1]["rule"]["kind"], "prefer", "{parsed}");
+    let status = stdout(&fake.groupn(&["status"]));
+    assert!(status.contains("adapters    "), "{status}");
+
+    let auto = fake.groupn(&["adapters", "auto", "eth0"]);
+    let none = fake.groupn(&["adapters", "auto", "eth0"]);
+    assert_eq!(stdout(&auto), "stored: eth0 is automatic\n");
+    assert_eq!(stdout(&none), "eth0 had no rule\n");
+    let relisted = stdout(&fake.groupn(&["adapters", "list"]));
+    assert!(!relisted.contains("never"), "{relisted}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_an_adapter_name_two_adapters_share_is_refused_and_a_zero_priority_is_not_taken() {
+    let agent = Fake::agent(Scenario::Ready);
+    agent.set_adapters(vec![
+        machine_adapter("{1}", "Ethernet", false),
+        machine_adapter("{2}", "Ethernet", false),
+    ]);
+    let fake = Fake::serve(agent);
+
+    let shared_name = fake.groupn(&["adapters", "never", "Ethernet"]);
+    let zero = fake.groupn(&["adapters", "prefer", "{1}", "0"]);
+    let by_id = fake.groupn(&["adapters", "never", "{2}"]);
+
+    assert!(!shared_name.status.success());
+    assert!(
+        stderr(&shared_name).contains("\"Ethernet\" names 2 adapters; give an id: {1}, {2}"),
+        "{}",
+        stderr(&shared_name)
+    );
+    assert!(!zero.status.success());
+    assert!(by_id.status.success(), "{}", stderr(&by_id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_rules_file_with_adapters_is_imported_and_exported_by_the_cli() {
+    let fake = Fake::start(Scenario::Ready);
+    let folder = TempDir::new().unwrap();
+    let path = folder.path().join("rules.txt");
+    std::fs::write(
+        &path,
+        "[adapters]\nprefer 1 {3F25}\nnever eth0\nprefer x eth1\n",
+    )
+    .unwrap();
+
+    let dry = fake.groupn(&["rules", "import", "--dry-run", path.to_str().unwrap()]);
+    let import = fake.groupn(&["rules", "import", path.to_str().unwrap()]);
+    let exported = stdout(&fake.groupn(&["rules", "export"]));
+
+    assert!(
+        stdout(&dry).starts_with("would add 0 always and 0 never\nwould set 2 adapter rules\n"),
+        "{}",
+        stdout(&dry)
+    );
+    let text = stdout(&import);
+    assert!(text.contains("\nset 2 adapter rules\n"), "{text}");
+    assert!(text.contains("skipped line 4: prefer x eth1"), "{text}");
+    assert!(exported.contains("(groupn-rules/3)"), "{exported}");
+    assert!(
+        exported.ends_with("\n[adapters]\nprefer 1 {3F25}\nnever eth0\n"),
+        "{exported}"
+    );
 }
 
 /// A fake agent that places callers, as the Linux agent does, and the handle to see whom it

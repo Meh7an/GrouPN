@@ -18,7 +18,8 @@ mod types;
 
 pub use error::{AgentError, Error, MappingError};
 pub use mapping::{
-    admin_outcome_to_proto, service_list_as_of, service_list_to_proto, timestamp_to_proto,
+    admin_outcome_to_proto, rule_import_to_proto, service_list_as_of, service_list_to_proto,
+    timestamp_to_proto,
 };
 pub use shared::{RuleImport, SkipReason, SkippedLine};
 pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
@@ -56,7 +57,11 @@ pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
 /// agent retries it (v0.2 M3.2).
 /// Revision 18 adds `AppRuleStatus.not_enforceable`: the application rules this agent cannot
 /// enforce at all, such as a macOS rule for Safari (v0.2 M3.2).
-pub const CONTRACT_REVISION: u32 = 18;
+/// Revision 19 adds adapter rules (v0.2 M3.3): `ListAdapterRules`, `SetAdapterRule` and
+/// `ClearAdapterRule` with `AdapterRule`, `AdapterRuleEntry` (its optional `profile`) and
+/// `AdapterRules`, `AgentStatus.adapters` with `AdapterStatus`, `RuleImport.adapters_applied`,
+/// `ValidationError.AdapterId` and `AdapterLine`, and the rules file `groupn-rules/3`.
+pub const CONTRACT_REVISION: u32 = 19;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

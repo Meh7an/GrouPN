@@ -140,8 +140,12 @@ pub enum ValidationError {
     AppId(TextProblem),
     #[error("{input:?} is not lan, internet or full")]
     AccessLevel { input: String },
-    #[error("{input:?} is not [always] or [never]")]
+    #[error("adapter is not valid: {0}")]
+    AdapterId(TextProblem),
+    #[error("{input:?} is not [always], [never] or [adapters]")]
     RuleListHeader { input: String },
-    #[error("the rule is not under [always] or [never]")]
+    #[error("the rule is not under [always], [never] or [adapters]")]
     RuleOutsideList,
+    #[error("{input:?} is not \"prefer NUMBER ADAPTER\" or \"never ADAPTER\"")]
+    AdapterLine { input: String },
 }

@@ -352,7 +352,7 @@ What to know:
 Rules can be exported to a file and imported on another device. The file is plain text:
 
 ```text
-# GrouPN routing rules (groupn-rules/2)
+# GrouPN routing rules (groupn-rules/3)
 [always]
 example.com
 =intranet.example.org
@@ -361,6 +361,9 @@ app:/usr/bin/firefox
 [never]
 198.51.100.7
 app:C:\Program Files\Foo\foo.exe
+[adapters]
+prefer 1 {3F2504E0-4F89-11D3-9A0C-0305E82C3301}
+never aa:bb:cc:dd:ee:ff
 ```
 
 `=` before a domain makes it exact. `app:` before a value makes it an application. `#` starts a
@@ -370,12 +373,64 @@ their lists and shows the lines it skips, each with its reason. A CRLF line end 
 mark are accepted.
 
 `groupn-rules/2` is `groupn-rules/1` with the `app:` lines added, so a version 1 file imports as
-it always did, and an import reads both alike. A device that only knows version 1 skips the `app:`
-lines as invalid values and imports the rest.
+it always did, and an import reads all versions alike. A device that only knows version 1 skips the
+`app:` lines as invalid values and imports the rest.
 
-A header may carry a profile for later versions, as in `[always profile=work]`. This version has
-one profile: a header with no profile, or an empty one, is for it, and a section for a named
-profile is skipped.
+`groupn-rules/3` adds the `[adapters]` section, one line per adapter: `prefer NUMBER ID` or
+`never ID`, the ID being the rest of the line (an adapter's name may hold a `#`, so a line has no
+comment at its end). An adapter with no line is automatic. An adapter line sets that adapter's
+rule, replacing the one it has, since an adapter has one rule; the import counts the adapters it
+changed. A version 2 file is a valid version 3 file. A device that only knows version 2 skips the
+`[adapters]` header as unknown and its lines as outside a list, and imports the rest. An adapter
+ID is the GUID on Windows, else the MAC address, so a file from another device names adapters this
+one does not have: those rules wait, shown as not present.
+
+A header may carry a profile for later versions, as in `[always profile=work]` or
+`[adapters profile=work]`. This version has one profile: a header with no profile, or an empty one,
+is for it, and a section for a named profile is skipped.
+
+## Network adapters
+
+A device with more than one network adapter (a cable and Wi-Fi, say) can say which one GrouPN
+uses. Each adapter has one rule:
+
+- **Automatic**, which every adapter has until it is given another: the OS's own metric decides,
+  and a tie goes to the lower ID.
+- **Prefer N**, N from 1 to 65535: this adapter is tried before every adapter with a higher number
+  and before every automatic one. Two adapters with the same number are tried in ID order.
+- **Never**: GrouPN uses the adapter for neither the tunnel nor direct traffic.
+
+There is no per-adapter capture: a rule picks the adapter the agent's traffic leaves from, not
+which traffic. The tunnel's own connection, the router's direct connections and the dial to the
+hub are meant to move together to the adapter chosen.
+
+GrouPN's own tunnel and any VPN or virtual adapter it detects (Tailscale, another WireGuard,
+Docker, a VM's bridge) are never chosen automatically, so the tunnel cannot be carried by itself or
+by another VPN. A **Prefer** rule can still name another VPN or a virtual adapter, but never
+GrouPN's own tunnel. The status says why an adapter is skipped.
+
+An adapter is named by its ID, which survives a reboot and a rename: the GUID on Windows, else the
+MAC address, else its name. A rule for an adapter that is not there now is kept and shown as not
+present; it applies when the adapter comes back. Rules travel in a [rules file](#rules-files).
+
+**Today these commands only store the rules.** The agent does not read this device's adapters
+yet, so `groupn adapters list` and the status say "none known", and no rule changes which adapter
+carries the traffic. Each OS gets its part in a later step: reading the adapters, binding the
+sockets, and failing over (at once when a link goes, by a probe of the exit every 5 seconds for a
+path that is up but dead, and back to a preferred adapter only after it has been up for 10
+seconds and answered a probe of its own).
+
+```text
+$ groupn adapters list
+eth0   wired     priority 1  aa:bb:cc:dd:ee:01  in use: tunnel and direct traffic
+Wi-Fi  wireless  automatic   {3F2504E0-...}     ready
+$ groupn adapters prefer Wi-Fi 1
+$ groupn adapters never docker0
+$ groupn adapters auto eth0
+```
+
+An adapter can be given by name when no other adapter has the same name; otherwise the command
+lists the IDs to choose from.
 
 ## Diagnostics
 
@@ -411,8 +466,12 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn rules add always\|never VALUE [--exact]` | Adds a rule; `app:PATH` adds an application |
 | `groupn rules update RULE [--to VALUE] [--list L] [--exact]` | Changes a rule's value or list |
 | `groupn rules remove RULE` | Removes a rule |
-| `groupn rules import FILE [--dry-run]` | Adds the rules from a rules file |
-| `groupn rules export [FILE]` | Writes both lists as a rules file |
+| `groupn rules import FILE [--dry-run]` | Adds the rules from a rules file, and sets its adapter rules |
+| `groupn rules export [FILE]` | Writes both lists, and the adapter rules, as a rules file |
+| `groupn adapters list [--json]` | The adapters with each one's rule and state; today none are known |
+| `groupn adapters prefer ADAPTER N` | Tries the adapter first, lower N before higher |
+| `groupn adapters never ADAPTER` | Never uses the adapter for the tunnel or direct traffic |
+| `groupn adapters auto ADAPTER` | Takes the adapter's rule away |
 | `groupn run [--via-vpn\|--direct] -- APP [ARGS]` | Linux: starts an application in the group of its application rule's list, or of the flag's |
 | `groupn diagnostics [--out FILE]` | Saves a diagnostics report; `-` prints it |
 | `groupn admin ...` | Admin actions; see [admin.md](admin.md) |

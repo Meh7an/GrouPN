@@ -3,6 +3,7 @@
 //! - [`method`]: the method's fixed overlay network and ports.
 //! - Peers, profiles and exit routes, and [`ClientProfile`], everything one device needs.
 //! - Routing rules (decision 9): [`RoutingRule`] and [`RuleLists`], and their rules file.
+//! - Adapter rules (v0.2 M3.3): [`AdapterRules`], and [`AdapterStatus`] for the status.
 //! - The agent's status ([`AgentStatus`]), services, and admin actions with their audit log;
 //!   [`status_text`] writes the status as plain text.
 //! - [`ServerState`], the exact contents of gen.py's `out/state.json`.
@@ -16,6 +17,7 @@
 //!
 //! With the `diesel` feature, these types also map to the server's SQLite columns.
 
+mod adapter;
 mod admin;
 pub mod api;
 mod app;
@@ -39,6 +41,10 @@ mod status;
 pub mod status_text;
 mod time;
 
+pub use adapter::{
+    AdapterId, AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip,
+    AdapterStatus, MAX_ADAPTER_ID_CHARS,
+};
 pub use admin::{
     AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry, AuditOutcome,
     KeyFingerprint,
@@ -62,7 +68,8 @@ pub use rules::{
     most_specific_first,
 };
 pub use rules_file::{
-    RULES_FILE_FORMAT, RULES_FILE_FORMAT_V1, RULES_FILE_NAME, RuleImport, SkipReason, SkippedLine,
+    AdapterImport, RULES_FILE_FORMAT, RULES_FILE_FORMAT_V1, RULES_FILE_FORMAT_V2, RULES_FILE_NAME,
+    RuleImport, SkipReason, SkippedLine,
 };
 pub use secret::REDACTED;
 pub use service::{

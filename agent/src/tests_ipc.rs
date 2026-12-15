@@ -618,6 +618,209 @@ async fn test_application_rules_are_stored_and_listed_and_the_status_says_they_w
     served.stop().await;
 }
 
+impl Served {
+    async fn set_adapter_rule(
+        &mut self,
+        id: &str,
+        rule: v1::AdapterRule,
+    ) -> Result<v1::SetAdapterRuleResponse, tonic::Status> {
+        self.client
+            .set_adapter_rule(v1::SetAdapterRuleRequest {
+                id: id.to_owned(),
+                rule: Some(rule),
+                profile: None,
+            })
+            .await
+            .map(tonic::Response::into_inner)
+    }
+
+    async fn clear_adapter_rule(&mut self, id: &str) -> v1::ClearAdapterRuleResponse {
+        self.client
+            .clear_adapter_rule(v1::ClearAdapterRuleRequest {
+                id: id.to_owned(),
+                profile: None,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+    }
+
+    async fn adapter_rules(&mut self) -> shared::AdapterRules {
+        let listed = self
+            .client
+            .list_adapter_rules(v1::ListAdapterRulesRequest {})
+            .await
+            .unwrap()
+            .into_inner();
+        let Some(v1::list_adapter_rules_response::Result::Rules(rules)) = listed.result else {
+            panic!("adapter rules listed");
+        };
+        shared::AdapterRules::try_from(rules).unwrap()
+    }
+}
+
+fn prefer_rule(priority: u32) -> v1::AdapterRule {
+    v1::AdapterRule {
+        kind: v1::AdapterRuleKind::Prefer.into(),
+        priority,
+    }
+}
+
+fn never_rule() -> v1::AdapterRule {
+    v1::AdapterRule {
+        kind: v1::AdapterRuleKind::Never.into(),
+        priority: 0,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_adapter_rules_are_set_listed_shown_cleared_and_kept_across_a_restart() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    served.import(node_bundle(), false).await;
+
+    let stored = served
+        .set_adapter_rule("{3F25}", prefer_rule(2))
+        .await
+        .unwrap();
+    let Some(v1::set_adapter_rule_response::Result::Entry(entry)) = stored.result else {
+        panic!("a rule for an adapter that is not present is stored");
+    };
+    assert_eq!(entry.id, "{3F25}");
+    served
+        .set_adapter_rule("aa:bb:cc:dd:ee:ff", never_rule())
+        .await
+        .unwrap();
+    served
+        .set_adapter_rule("{3F25}", prefer_rule(1))
+        .await
+        .unwrap();
+
+    let status = served.until(|status| status.adapters.len() == 2).await;
+    assert!(status.adapters.iter().all(|adapter| !adapter.present));
+    let ids: Vec<&str> = status.adapters.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["aa:bb:cc:dd:ee:ff", "{3F25}"], "absent rules by id");
+    assert_eq!(
+        status.adapters[1].rule,
+        shared::AdapterRule::Prefer {
+            priority: std::num::NonZeroU16::new(1).unwrap()
+        }
+    );
+    let rules = served.adapter_rules().await;
+    assert_eq!(rules.entries().len(), 2);
+    assert_eq!(rules, place.saved().adapter_rules);
+    served.stop().await;
+
+    let mut again = place.serve().await;
+    let status = again.until(|status| status.adapters.len() == 2).await;
+    assert_eq!(status.adapters[0].rule, shared::AdapterRule::Never);
+    let cleared = again.clear_adapter_rule("{3f25}").await;
+    assert_eq!(
+        cleared.result,
+        Some(v1::clear_adapter_rule_response::Result::Cleared(true))
+    );
+    let nothing = again.clear_adapter_rule("{3F25}").await;
+    assert_eq!(
+        nothing.result,
+        Some(v1::clear_adapter_rule_response::Result::Cleared(false))
+    );
+    again.until(|status| status.adapters.len() == 1).await;
+    assert_eq!(place.saved().adapter_rules.entries().len(), 1);
+    again.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_bad_adapter_rule_is_refused_by_the_contract_or_as_a_malformed_message() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+
+    let empty = served.set_adapter_rule("", never_rule()).await.unwrap();
+    let Some(v1::set_adapter_rule_response::Result::Error(error)) = empty.result else {
+        panic!("an empty id is refused");
+    };
+    assert!(matches!(
+        contract::Error::try_from(error).unwrap(),
+        contract::Error::Invalid(shared::ValidationError::AdapterId(_))
+    ));
+
+    let automatic = v1::AdapterRule {
+        kind: v1::AdapterRuleKind::Automatic.into(),
+        priority: 0,
+    };
+    for rule in [automatic, prefer_rule(0), prefer_rule(70_000)] {
+        let status = served.set_adapter_rule("eth0", rule).await.unwrap_err();
+        assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    }
+    let named = served
+        .client
+        .set_adapter_rule(v1::SetAdapterRuleRequest {
+            id: "eth0".to_owned(),
+            rule: Some(never_rule()),
+            profile: Some("work".to_owned()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(named.code(), tonic::Code::InvalidArgument);
+    assert!(served.adapter_rules().await.is_empty());
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_rules_file_sets_adapter_rules_and_the_export_writes_them_after_the_lists() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    served.add_rule(v1::RuleList::Always, "example.com").await;
+    let file = b"[always]\nexample.com\nmedia.example.com\n[adapters]\nprefer 1 {3F25}\n\
+                 never Wi-Fi #2\nprefer x eth0\n";
+    let import = |dry_run| v1::ImportRulesRequest {
+        content: file.to_vec(),
+        dry_run,
+    };
+
+    let preview = served.client.import_rules(import(true)).await.unwrap();
+    let Some(v1::import_rules_response::Result::Report(preview)) = preview.into_inner().result
+    else {
+        panic!("a dry run answers its report");
+    };
+    assert_eq!(preview.adapters_applied, 2);
+    assert!(
+        served.adapter_rules().await.is_empty(),
+        "a dry run changes nothing"
+    );
+    let preview = contract::RuleImport::try_from(preview).unwrap();
+    let lines: Vec<u32> = preview.skipped.iter().map(|skipped| skipped.line).collect();
+    assert_eq!(
+        lines,
+        [2, 7],
+        "the repeated domain, and the adapter line that is not valid"
+    );
+
+    let done = served.client.import_rules(import(false)).await.unwrap();
+    let Some(v1::import_rules_response::Result::Report(done)) = done.into_inner().result else {
+        panic!("an import answers its report");
+    };
+    assert_eq!(done.adapters_applied, 2);
+    let status = served.until(|status| status.adapters.len() == 2).await;
+    assert_eq!(status.rules.always, 2);
+
+    let exported = served
+        .client
+        .export_rules(v1::ExportRulesRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::export_rules_response::Result::File(exported)) = exported.result else {
+        panic!("rules exported");
+    };
+    let text = String::from_utf8(exported.content).unwrap();
+    assert!(text.contains("(groupn-rules/3)"), "{text}");
+    assert!(
+        text.ends_with("\n[adapters]\nprefer 1 {3F25}\nnever Wi-Fi #2\n"),
+        "{text}"
+    );
+    served.stop().await;
+}
+
 #[cfg(unix)]
 fn refused_as(result: v1::place_caller_response::Result) -> v1::PlaceRefusal {
     let v1::place_caller_response::Result::Refused(refused) = result else {

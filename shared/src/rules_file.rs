@@ -1,5 +1,5 @@
-//! The rules file (`groupn-rules/2`): both rule lists as plain UTF-8 text, for import and
-//! export.
+//! The rules file (`groupn-rules/3`): both rule lists and the adapter rules as plain UTF-8 text,
+//! for import and export.
 //!
 //! ```text
 //! [always]
@@ -10,6 +10,9 @@
 //! [never]
 //! 198.51.100.7
 //! app:C:\Program Files\Foo\foo.exe
+//! [adapters]
+//! prefer 1 {3F2504E0-4F89-11D3-9A0C-0305E82C3301}
+//! never aa:bb:cc:dd:ee:ff
 //! ```
 //!
 //! A domain matches its subdomains unless `=` comes before it. `app:` before a value names an
@@ -22,16 +25,27 @@
 //!
 //! Version 2 adds the `app:` lines to version 1, which has none, so a version 1 file is a valid
 //! version 2 file and imports exactly as before. The first line of an export names the version;
-//! an import reads every version alike and does not look at it. An agent that only knows
-//! version 1 skips the `app:` lines as invalid values and imports the rest.
+//! an import reads every version alike and does not look at it, so a file of a later version
+//! imports what this one knows and skips the rest. An agent that only knows version 1 skips the
+//! `app:` lines as invalid values and imports the rest.
+//!
+//! Version 3 adds the `[adapters]` section, one line per adapter: `prefer NUMBER ID` (lower
+//! numbers are tried first) or `never ID`, the ID being the rest of the line, kept whole since a
+//! name may hold a `#`. An adapter with no line is automatic. A version 2 file is a valid
+//! version 3 file; an agent that only knows version 2 skips the section as an unknown header and
+//! its lines as outside a list. An adapter line sets the adapter's rule, replacing the one it
+//! has, since an adapter has one; a line that changes nothing is not counted.
 //!
 //! The profile a rule is for is reserved for several profiles: a header may carry it as
-//! `[always profile=NAME]`. It is empty in version 2, and a header with no name (`profile=`) is
-//! the same as one without the field, meaning the current profile. This version has one profile
-//! and skips a section for a named one.
+//! `[always profile=NAME]`. It is empty in versions 2 and 3, and a header with no name
+//! (`profile=`) is the same as one without the field, meaning the current profile. This version
+//! has one profile and skips a section for a named one.
+
+use std::num::NonZeroU16;
 
 use crate::{
     PRODUCT_NAME,
+    adapter::{AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules},
     error::ValidationError,
     rules::{
         APP_RULE_PREFIX, DomainMatch, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists,
@@ -39,7 +53,10 @@ use crate::{
 };
 
 /// The format's name, written in the first line of every export.
-pub const RULES_FILE_FORMAT: &str = "groupn-rules/2";
+pub const RULES_FILE_FORMAT: &str = "groupn-rules/3";
+
+/// The format before adapter rules, which an import still reads.
+pub const RULES_FILE_FORMAT_V2: &str = "groupn-rules/2";
 
 /// The format before application rules, which an import still reads.
 pub const RULES_FILE_FORMAT_V1: &str = "groupn-rules/1";
@@ -50,6 +67,9 @@ pub const RULES_FILE_NAME: &str = "groupn-rules.txt";
 const EXACT_MARK: char = '=';
 const COMMENT_MARK: char = '#';
 const PROFILE_KEY: &str = "profile";
+const ADAPTERS_SECTION: &str = "adapters";
+const PREFER_WORD: &str = "prefer";
+const NEVER_WORD: &str = "never";
 const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 
 /// What a rules-file import adds, or would add with a dry run.
@@ -78,40 +98,76 @@ pub enum SkipReason {
     Invalid(ValidationError),
 }
 
+/// What an adapter-rules import applied, or would apply with a dry run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdapterImport {
+    /// How many adapters' rules the file changed.
+    pub applied: u32,
+    pub skipped: Vec<SkippedLine>,
+}
+
+/// What a section header of a rules file names.
+enum Header {
+    /// `[always]` or `[never]`, for the current profile.
+    List(RuleListKind),
+    /// `[adapters]`; `current_profile` is false for one that names a profile.
+    Adapters { current_profile: bool },
+    /// Any other header, including a list's for a named profile.
+    Other,
+}
+
+/// Where in the file a line is, for one of the two imports.
+enum Section<T> {
+    /// No header yet, or one that no import reads.
+    Outside,
+    /// A section this import reads.
+    Read(T),
+    /// A section the other import reads, whose lines this one passes over.
+    Passed,
+}
+
+/// The lines of a file with something on them, numbered from 1, each without its comment.
+fn lines(content: &[u8]) -> impl Iterator<Item = (u32, String)> {
+    let content = content.strip_prefix(UTF8_BOM).unwrap_or(content);
+    let text = String::from_utf8_lossy(content).into_owned();
+    let numbered: Vec<(u32, String)> = text
+        .lines()
+        .enumerate()
+        .map(|(index, raw)| (u32::try_from(index + 1).unwrap_or(u32::MAX), value_of(raw)))
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(line, value)| (line, value.to_owned()))
+        .collect();
+    numbered.into_iter()
+}
+
 impl RuleLists {
     /// Adds every rule of a rules file to the end of its list, in file order, and reports the
-    /// lines it skipped. An import never removes or moves a rule.
+    /// lines it skipped. An import never removes or moves a rule. The `[adapters]` section is
+    /// not this import's: [`AdapterRules::import`] reads it.
     pub fn import(&mut self, content: &[u8]) -> RuleImport {
-        let content = content.strip_prefix(UTF8_BOM).unwrap_or(content);
         let mut import = RuleImport {
             added: RuleCounts::default(),
             skipped: Vec::new(),
         };
-        let mut list = None;
-        for (index, raw) in String::from_utf8_lossy(content).lines().enumerate() {
-            let text = value_of(raw);
-            if text.is_empty() {
-                continue;
-            }
-            let reason = if let Some(header) = header(text) {
-                list = list_named(header);
-                list.is_none().then(|| {
-                    SkipReason::Invalid(ValidationError::RuleListHeader {
-                        input: text.to_owned(),
-                    })
-                })
+        let mut section = Section::Outside;
+        for (line, text) in lines(content) {
+            let reason = if let Some(name) = header(&text) {
+                let (next, reason) = match header_named(name) {
+                    Header::List(kind) => (Section::Read(kind), None),
+                    Header::Adapters { .. } => (Section::Passed, None),
+                    Header::Other => (Section::Outside, Some(invalid_header(&text))),
+                };
+                section = next;
+                reason
             } else {
-                list.map_or(
-                    Some(SkipReason::Invalid(ValidationError::RuleOutsideList)),
-                    |kind| self.import_line(kind, text, &mut import.added).err(),
-                )
+                match section {
+                    Section::Read(kind) => self.import_line(kind, &text, &mut import.added).err(),
+                    Section::Passed => None,
+                    Section::Outside => Some(SkipReason::Invalid(ValidationError::RuleOutsideList)),
+                }
             };
             if let Some(reason) = reason {
-                import.skipped.push(SkippedLine {
-                    line: u32::try_from(index + 1).unwrap_or(u32::MAX),
-                    text: text.to_owned(),
-                    reason,
-                });
+                import.skipped.push(SkippedLine { line, text, reason });
             }
         }
         import
@@ -121,12 +177,24 @@ impl RuleLists {
     /// each list's rules in order. A rule for a named profile, which this version never makes,
     /// follows its list under a header that names the profile.
     pub fn to_rules_file(&self) -> String {
+        self.to_rules_file_with(&AdapterRules::new())
+    }
+
+    /// Writes both lists as [`to_rules_file`](Self::to_rules_file) does, and `adapters` after
+    /// them under `[adapters]`, when there are any.
+    pub fn to_rules_file_with(&self, adapters: &AdapterRules) -> String {
         let mut file = format!(
             "{COMMENT_MARK} {PRODUCT_NAME} routing rules ({RULES_FILE_FORMAT})\n\
              {COMMENT_MARK} A domain matches its subdomains too; \"{EXACT_MARK}\" before it \
              matches that domain only.\n\
              {COMMENT_MARK} \"{APP_RULE_PREFIX}\" before a path or an ID names an application.\n"
         );
+        if !adapters.is_empty() {
+            file.push_str(&format!(
+                "{COMMENT_MARK} \"{PREFER_WORD} NUMBER\" or \"{NEVER_WORD}\" before an adapter's \
+                 ID sets its rule; lower numbers are tried first.\n"
+            ));
+        }
         for (kind, name) in [
             (RuleListKind::Always, "always"),
             (RuleListKind::Never, "never"),
@@ -148,6 +216,7 @@ impl RuleLists {
                 push_rules(&mut file, scoped);
             }
         }
+        adapters.push_section(&mut file);
         file
     }
 
@@ -173,11 +242,111 @@ impl RuleLists {
     }
 }
 
-/// The line's value: it without its comment, and trimmed. An application line is kept whole, as
-/// `#` may be part of a path.
+impl AdapterRules {
+    /// Sets the rule of every adapter an `[adapters]` section of a rules file names, in file
+    /// order, and reports the lines it skipped. The lists are not this import's:
+    /// [`RuleLists::import`] reads them, and reports a line outside every section.
+    pub fn import(&mut self, content: &[u8]) -> AdapterImport {
+        let mut import = AdapterImport::default();
+        let mut section = Section::Passed;
+        for (line, text) in lines(content) {
+            let reason = if let Some(name) = header(&text) {
+                section = match header_named(name) {
+                    Header::Adapters {
+                        current_profile: true,
+                    } => Section::Read(()),
+                    Header::Adapters {
+                        current_profile: false,
+                    } => Section::Outside,
+                    Header::List(_) | Header::Other => Section::Passed,
+                };
+                matches!(section, Section::Outside).then(|| invalid_header(&text))
+            } else {
+                match section {
+                    Section::Read(()) => self.import_line(&text, &mut import.applied).err(),
+                    Section::Outside => Some(SkipReason::Invalid(ValidationError::RuleOutsideList)),
+                    Section::Passed => None,
+                }
+            };
+            if let Some(reason) = reason {
+                import.skipped.push(SkippedLine { line, text, reason });
+            }
+        }
+        import
+    }
+
+    fn import_line(&mut self, text: &str, applied: &mut u32) -> Result<(), SkipReason> {
+        let (rule, id) = parse_adapter_line(text).map_err(SkipReason::Invalid)?;
+        if self.set(AdapterRuleEntry::new(id, rule, None)) {
+            *applied += 1;
+        }
+        Ok(())
+    }
+
+    /// Writes the `[adapters]` sections: one line per adapter with a rule, and a section of its
+    /// own for each named profile, which this version never makes. Nothing when there are none.
+    fn push_section(&self, file: &mut String) {
+        let mut profiles: Vec<Option<&str>> = self.entries().iter().map(|e| e.profile()).collect();
+        profiles.sort_unstable();
+        profiles.dedup();
+        for profile in profiles {
+            match profile {
+                None => file.push_str(&format!("\n[{ADAPTERS_SECTION}]\n")),
+                Some(name) => {
+                    file.push_str(&format!("\n[{ADAPTERS_SECTION} {PROFILE_KEY}={name}]\n"));
+                }
+            }
+            for entry in self.entries().iter().filter(|e| e.profile() == profile) {
+                match entry.rule() {
+                    AdapterRule::Prefer { priority } => {
+                        file.push_str(&format!("{PREFER_WORD} {priority} {}\n", entry.id()));
+                    }
+                    AdapterRule::Never => file.push_str(&format!("{NEVER_WORD} {}\n", entry.id())),
+                    AdapterRule::Automatic => {}
+                }
+            }
+        }
+    }
+}
+
+/// Reads `prefer NUMBER ID` or `never ID`; the ID is the rest of the line.
+fn parse_adapter_line(text: &str) -> Result<(AdapterRule, AdapterId), ValidationError> {
+    let malformed = || ValidationError::AdapterLine {
+        input: text.to_owned(),
+    };
+    let (word, rest) = split_word(text).ok_or_else(malformed)?;
+    if word.eq_ignore_ascii_case(NEVER_WORD) {
+        return Ok((AdapterRule::Never, rest.parse()?));
+    }
+    if !word.eq_ignore_ascii_case(PREFER_WORD) {
+        return Err(malformed());
+    }
+    let (number, id) = split_word(rest).ok_or_else(malformed)?;
+    let priority: NonZeroU16 = number.parse().map_err(|_| malformed())?;
+    Ok((AdapterRule::Prefer { priority }, id.parse()?))
+}
+
+/// Splits off the first word; what follows it is trimmed, and is empty after a lone word.
+fn split_word(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start();
+    let end = text.find(char::is_whitespace).unwrap_or(text.len());
+    let (word, rest) = text.split_at(end);
+    (!word.is_empty()).then_some((word, rest.trim()))
+}
+
+/// Whether `line` is an adapter line, which holds the adapter's ID to its end.
+fn is_adapter_line(line: &str) -> bool {
+    split_word(line).is_some_and(|(word, rest)| {
+        (word.eq_ignore_ascii_case(NEVER_WORD) || word.eq_ignore_ascii_case(PREFER_WORD))
+            && !rest.is_empty()
+    })
+}
+
+/// The line's value: it without its comment, and trimmed. An application line and an adapter
+/// line are kept whole, as `#` may be part of a path or a name.
 fn value_of(raw: &str) -> &str {
     let line = raw.trim();
-    if line.starts_with(APP_RULE_PREFIX) {
+    if line.starts_with(APP_RULE_PREFIX) || is_adapter_line(line) {
         return line;
     }
     line.split(COMMENT_MARK).next().unwrap_or_default().trim()
@@ -209,28 +378,38 @@ fn header(text: &str) -> Option<&str> {
     text.strip_prefix('[')?.strip_suffix(']').map(str::trim)
 }
 
-/// The list a header names, for the current profile: `always` or `never`, with `profile=` and
-/// no name after it at most. `None` for another name, or a header for a named profile.
-fn list_named(header: &str) -> Option<RuleListKind> {
+/// What a header names: `always`, `never` or `adapters`, with `profile=` and no name after it at
+/// most for the current profile. A list's header for a named profile is [`Header::Other`], as
+/// this version has one profile; an adapters header for one says so.
+fn header_named(header: &str) -> Header {
     let mut words = header.split_whitespace();
-    let name = words.next()?;
-    let kind = if name.eq_ignore_ascii_case("always") {
-        RuleListKind::Always
-    } else if name.eq_ignore_ascii_case("never") {
-        RuleListKind::Never
-    } else {
-        return None;
+    let Some(name) = words.next() else {
+        return Header::Other;
     };
-    let current_profile = |field: &str| {
-        field
+    let current_profile = match (words.next(), words.next()) {
+        (None, _) => true,
+        (Some(field), None) => field
             .split_once('=')
-            .is_some_and(|(key, value)| key.eq_ignore_ascii_case(PROFILE_KEY) && value.is_empty())
+            .is_some_and(|(key, value)| key.eq_ignore_ascii_case(PROFILE_KEY) && value.is_empty()),
+        _ => false,
     };
-    match (words.next(), words.next()) {
-        (None, _) => Some(kind),
-        (Some(field), None) if current_profile(field) => Some(kind),
-        _ => None,
+    if name.eq_ignore_ascii_case(ADAPTERS_SECTION) {
+        Header::Adapters { current_profile }
+    } else if !current_profile {
+        Header::Other
+    } else if name.eq_ignore_ascii_case("always") {
+        Header::List(RuleListKind::Always)
+    } else if name.eq_ignore_ascii_case("never") {
+        Header::List(RuleListKind::Never)
+    } else {
+        Header::Other
     }
+}
+
+fn invalid_header(text: &str) -> SkipReason {
+    SkipReason::Invalid(ValidationError::RuleListHeader {
+        input: text.to_owned(),
+    })
 }
 
 #[cfg(test)]
@@ -384,7 +563,7 @@ mod tests {
             .add(RuleListKind::Never, rule("203.0.113.0/24"))
             .unwrap();
         let file = lists.to_rules_file();
-        assert!(file.starts_with("# GrouPN routing rules (groupn-rules/2)\n"));
+        assert!(file.starts_with("# GrouPN routing rules (groupn-rules/3)\n"));
         assert!(file.contains("\n[always]\nexample.com\n=intranet.example.org\n"));
         assert!(file.ends_with("\n[never]\n203.0.113.0/24\n"));
 
@@ -681,5 +860,260 @@ mod tests {
             RuleLists::new().import(file.as_bytes()).added,
             RuleCounts::default()
         );
+    }
+
+    fn adapter_id(text: &str) -> AdapterId {
+        text.parse().unwrap()
+    }
+
+    fn prefer(number: u16) -> AdapterRule {
+        AdapterRule::Prefer {
+            priority: NonZeroU16::new(number).unwrap(),
+        }
+    }
+
+    fn adapter_entry(text: &str, rule: AdapterRule) -> AdapterRuleEntry {
+        AdapterRuleEntry::new(adapter_id(text), rule, None)
+    }
+
+    const V2_FILE: &str = "# GrouPN routing rules (groupn-rules/2)\n\
+        \n[always]\nexample.com\napp:/usr/bin/firefox\n\
+        \n[always profile=]\napp:/usr/bin/a\n\
+        \n[never]\n198.51.100.7\napp:C:\\Program Files\\Foo\\foo.exe\n";
+
+    #[test]
+    fn test_a_version_2_file_imports_in_both_imports_as_before() {
+        let mut lists = RuleLists::new();
+        let mut adapters = AdapterRules::new();
+
+        let import = lists.import(V2_FILE.as_bytes());
+        let adapter_import = adapters.import(V2_FILE.as_bytes());
+
+        assert!(import.skipped.is_empty());
+        assert_eq!(
+            import.added,
+            RuleCounts {
+                always: 3,
+                never: 2
+            }
+        );
+        assert_eq!(adapter_import, AdapterImport::default());
+        assert!(adapters.is_empty());
+        assert_eq!(RULES_FILE_FORMAT_V2, "groupn-rules/2");
+    }
+
+    #[test]
+    fn test_a_file_of_a_later_version_imports_what_this_one_knows() {
+        let file = "# GrouPN routing rules (groupn-rules/9)\n[always]\nexample.com\n\
+                    [adapters]\nnever eth0\n[teleport]\nsomewhere\n";
+        let mut lists = RuleLists::new();
+        let mut adapters = AdapterRules::new();
+
+        let import = lists.import(file.as_bytes());
+        let adapter_import = adapters.import(file.as_bytes());
+
+        assert_eq!(import.added.always, 1);
+        assert_eq!(
+            import.skipped,
+            [
+                skipped(
+                    6,
+                    "[teleport]",
+                    SkipReason::Invalid(ValidationError::RuleListHeader {
+                        input: "[teleport]".to_owned()
+                    })
+                ),
+                skipped(
+                    7,
+                    "somewhere",
+                    SkipReason::Invalid(ValidationError::RuleOutsideList)
+                ),
+            ]
+        );
+        assert_eq!(adapter_import.applied, 1);
+        assert!(adapter_import.skipped.is_empty());
+    }
+
+    #[test]
+    fn test_the_lists_import_leaves_the_adapters_section_alone() {
+        let mut lists = RuleLists::new();
+        let file = "[always]\nexample.com\n[adapters]\nprefer 1 eth0\nnever wlan0\n\
+                    [adapters profile=work]\nnever eth1\n[never]\n198.51.100.7\n";
+
+        let import = lists.import(file.as_bytes());
+
+        assert!(import.skipped.is_empty(), "{:?}", import.skipped);
+        assert_eq!(
+            import.added,
+            RuleCounts {
+                always: 1,
+                never: 1
+            }
+        );
+    }
+
+    #[test]
+    fn test_adapter_import_sets_each_line_in_order_and_keeps_the_whole_id() {
+        let mut adapters = AdapterRules::new();
+        let file = "[always]\nexample.com\n[adapters]\n# mine\nprefer 2 {3F25-0001}\n\
+                    PREFER 1 Wi-Fi #2\nNever AA:BB:CC:DD:EE:FF\n  never   Ethernet 3  \n";
+
+        let import = adapters.import(file.as_bytes());
+
+        assert!(import.skipped.is_empty(), "{:?}", import.skipped);
+        assert_eq!(import.applied, 4);
+        assert_eq!(
+            adapters.entries(),
+            [
+                adapter_entry("{3F25-0001}", prefer(2)),
+                adapter_entry("Wi-Fi #2", prefer(1)),
+                adapter_entry("aa:bb:cc:dd:ee:ff", AdapterRule::Never),
+                adapter_entry("Ethernet 3", AdapterRule::Never),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_adapter_import_replaces_a_rule_and_counts_only_what_changed() {
+        let mut adapters = AdapterRules::new();
+        adapters.set(adapter_entry("eth0", prefer(1)));
+        adapters.set(adapter_entry("eth1", AdapterRule::Never));
+
+        let import = adapters.import(b"[adapters]\nprefer 1 eth0\nprefer 5 eth1\nnever eth2\n");
+
+        assert_eq!(import.applied, 2);
+        assert!(import.skipped.is_empty());
+        assert_eq!(adapters.rule_for(&adapter_id("eth1"), None), prefer(5));
+        assert_eq!(adapters.entries().len(), 3);
+    }
+
+    #[test]
+    fn test_adapter_import_skips_lines_it_cannot_read_and_says_why() {
+        let mut adapters = AdapterRules::new();
+        let file = "[adapters]\nprefer x eth0\nprefer 0 eth0\nprefer 70000 eth0\nprefer 2\n\
+                    sometimes eth0\nnever\n";
+
+        let import = adapters.import(file.as_bytes());
+
+        let malformed = |line, text: &str| {
+            skipped(
+                line,
+                text,
+                SkipReason::Invalid(ValidationError::AdapterLine {
+                    input: text.to_owned(),
+                }),
+            )
+        };
+        assert_eq!(
+            import.skipped,
+            [
+                malformed(2, "prefer x eth0"),
+                malformed(3, "prefer 0 eth0"),
+                malformed(4, "prefer 70000 eth0"),
+                skipped(
+                    5,
+                    "prefer 2",
+                    SkipReason::Invalid(ValidationError::AdapterId(TextProblem::Empty))
+                ),
+                malformed(6, "sometimes eth0"),
+                skipped(
+                    7,
+                    "never",
+                    SkipReason::Invalid(ValidationError::AdapterId(TextProblem::Empty))
+                ),
+            ]
+        );
+        assert_eq!(import.applied, 0);
+        assert!(adapters.is_empty());
+    }
+
+    #[test]
+    fn test_adapter_import_skips_a_section_for_a_named_profile() {
+        let mut adapters = AdapterRules::new();
+        let file = "[adapters]\nnever eth0\n[adapters profile=work]\nnever eth1\n\
+                    [adapters profile=]\nnever eth2\n";
+
+        let import = adapters.import(file.as_bytes());
+
+        assert_eq!(
+            import.skipped,
+            [
+                skipped(
+                    3,
+                    "[adapters profile=work]",
+                    SkipReason::Invalid(ValidationError::RuleListHeader {
+                        input: "[adapters profile=work]".to_owned()
+                    })
+                ),
+                skipped(
+                    4,
+                    "never eth1",
+                    SkipReason::Invalid(ValidationError::RuleOutsideList)
+                ),
+            ]
+        );
+        assert_eq!(adapters.entries().len(), 2);
+    }
+
+    #[test]
+    fn test_export_with_adapters_then_import_gives_the_same_lists_and_adapters() {
+        let mut lists = RuleLists::new();
+        lists
+            .add(RuleListKind::Always, rule("example.com"))
+            .unwrap();
+        let mut adapters = AdapterRules::new();
+        adapters.set(adapter_entry("{3F25}", prefer(1)));
+        adapters.set(adapter_entry("Wi-Fi #2", AdapterRule::Never));
+
+        let file = lists.to_rules_file_with(&adapters);
+
+        assert!(file.contains("(groupn-rules/3)"));
+        assert!(
+            file.ends_with("\n[adapters]\nprefer 1 {3F25}\nnever Wi-Fi #2\n"),
+            "{file}"
+        );
+        let mut imported_lists = RuleLists::new();
+        let mut imported_adapters = AdapterRules::new();
+        let import = imported_lists.import(file.as_bytes());
+        let adapter_import = imported_adapters.import(file.as_bytes());
+        assert!(import.skipped.is_empty(), "{:?}", import.skipped);
+        assert!(
+            adapter_import.skipped.is_empty(),
+            "{:?}",
+            adapter_import.skipped
+        );
+        assert_eq!(imported_lists, lists);
+        assert_eq!(imported_adapters, adapters);
+    }
+
+    #[test]
+    fn test_export_without_adapters_has_no_adapters_section() {
+        let mut lists = RuleLists::new();
+        lists.import(V2_FILE.as_bytes());
+
+        let file = lists.to_rules_file_with(&AdapterRules::new());
+
+        assert!(!file.contains("adapters"));
+        assert_eq!(file, lists.to_rules_file());
+    }
+
+    #[test]
+    fn test_export_writes_an_adapter_rule_for_a_named_profile_under_its_own_header() {
+        let mut adapters = AdapterRules::new();
+        adapters.set(adapter_entry("eth0", prefer(1)));
+        adapters.set(AdapterRuleEntry::new(
+            adapter_id("eth1"),
+            AdapterRule::Never,
+            Some("work".to_owned()),
+        ));
+
+        let file = RuleLists::new().to_rules_file_with(&adapters);
+
+        assert!(
+            file.ends_with("\n[adapters]\nprefer 1 eth0\n\n[adapters profile=work]\nnever eth1\n")
+        );
+        let mut imported = AdapterRules::new();
+        imported.import(file.as_bytes());
+        assert_eq!(imported.entries(), [adapter_entry("eth0", prefer(1))]);
     }
 }

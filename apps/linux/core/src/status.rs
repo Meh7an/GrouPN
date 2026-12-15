@@ -887,6 +887,7 @@ pub(crate) mod tests {
             rules: RuleCounts::default(),
             services_kept: 0,
             app_rules: Default::default(),
+            adapters: Vec::new(),
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: None,
         }
@@ -901,6 +902,7 @@ pub(crate) mod tests {
             rules: RuleCounts::default(),
             services_kept: 0,
             app_rules: Default::default(),
+            adapters: Vec::new(),
             address: None,
             health: None,
         }

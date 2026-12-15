@@ -5,6 +5,7 @@ use std::{fmt, net::Ipv4Addr};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    adapter::AdapterStatus,
     app::AppId,
     profile::{Exit, Profile},
     rules::RuleCounts,
@@ -286,6 +287,11 @@ pub struct AgentStatus {
     /// The application rules, which `rules` counts too.
     #[serde(default)]
     pub app_rules: AppRuleStatus,
+    /// The network adapters the agent knows, in the order it would try them, then the ones a rule
+    /// names that are not present. Empty while the agent does not read adapters, which is every
+    /// OS until the watchers arrive.
+    #[serde(default)]
+    pub adapters: Vec<AdapterStatus>,
     /// This device's overlay address; `None` until a profile is imported.
     pub address: Option<Ipv4Addr>,
     /// The latest health check; `None` before the first one.
@@ -295,6 +301,7 @@ pub struct AgentStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapter::{AdapterKind, AdapterRule};
 
     fn full_over_reality() -> Selection {
         Selection {
@@ -361,6 +368,30 @@ mod tests {
                 enforcement: AppEnforcement::BestEffort,
                 not_enforceable: vec!["com.apple.Safari".parse().unwrap()],
             },
+            adapters: vec![
+                AdapterStatus {
+                    id: "{3F25}".parse().unwrap(),
+                    name: "Ethernet".to_owned(),
+                    kind: Some(AdapterKind::Wired),
+                    present: true,
+                    usable: true,
+                    rule: AdapterRule::Automatic,
+                    skipped: None,
+                    carries_tunnel: true,
+                    carries_direct: true,
+                },
+                AdapterStatus {
+                    id: "aa:bb:cc:dd:ee:ff".parse().unwrap(),
+                    name: String::new(),
+                    kind: None,
+                    present: false,
+                    usable: false,
+                    rule: AdapterRule::Never,
+                    skipped: None,
+                    carries_tunnel: false,
+                    carries_direct: false,
+                },
+            ],
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(HealthCheck {
                 checked_at: Timestamp::from_unix_seconds(1_764_320_160),
@@ -406,6 +437,7 @@ mod tests {
         assert!(status.exits.is_empty());
         assert_eq!(status.services_kept, 0);
         assert_eq!(status.app_rules, AppRuleStatus::default());
+        assert!(status.adapters.is_empty());
         assert_eq!(status.selection, None);
     }
 

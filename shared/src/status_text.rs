@@ -4,6 +4,7 @@
 use std::fmt::Write;
 
 use crate::{
+    adapter::AdapterStatus,
     status::{
         AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, ExitHealth, HealthCheck,
         PortHealth, ProcessHealth, ReconnectCause, RouteState, Selection, StreamHealth,
@@ -60,6 +61,7 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
     if status.app_rules.stored > 0 {
         line("app rules", app_rules_text(&status.app_rules));
     }
+    line("adapters", adapters_text(&status.adapters));
     if status.services_kept > 0 && status.connection != ConnectionState::Off {
         line("services", format!("{} kept", status.services_kept));
     }
@@ -69,6 +71,35 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
         }
     }
     text
+}
+
+/// What the adapters line says: which adapter carries the tunnel and direct traffic, and how many
+/// are known; or that none is known, which is the case until an OS reads them.
+fn adapters_text(adapters: &[AdapterStatus]) -> String {
+    let known = adapters.iter().filter(|adapter| adapter.present).count();
+    if known == 0 {
+        return "none known".to_owned();
+    }
+    let carrying = |wanted: fn(&AdapterStatus) -> bool| {
+        adapters
+            .iter()
+            .find(|adapter| adapter.present && wanted(adapter))
+            .map(|adapter| adapter.name.as_str())
+    };
+    let tunnel = carrying(|adapter| adapter.carries_tunnel);
+    let direct = carrying(|adapter| adapter.carries_direct);
+    let carried = match (tunnel, direct) {
+        (Some(tunnel), Some(direct)) if tunnel == direct => {
+            format!("{tunnel} carries the tunnel and direct traffic")
+        }
+        (None, None) => "no adapter in use".to_owned(),
+        (tunnel, direct) => format!(
+            "the tunnel is on {}, direct traffic on {}",
+            tunnel.unwrap_or("no adapter"),
+            direct.unwrap_or("no adapter")
+        ),
+    };
+    format!("{carried} ({known} known)")
 }
 
 /// "1 service kept" or "3 services kept".
@@ -336,6 +367,7 @@ mod tests {
             },
             services_kept: 0,
             app_rules: AppRuleStatus::default(),
+            adapters: Vec::new(),
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
         };
@@ -369,6 +401,7 @@ mod tests {
             rules: RuleCounts::default(),
             services_kept: 0,
             app_rules: AppRuleStatus::default(),
+            adapters: Vec::new(),
             address: None,
             health: None,
         };
@@ -390,9 +423,82 @@ mod tests {
             rules: RuleCounts::default(),
             services_kept,
             app_rules: AppRuleStatus::default(),
+            adapters: Vec::new(),
             address: None,
             health: None,
         }
+    }
+
+    fn adapter(name: &str, carries: bool) -> AdapterStatus {
+        AdapterStatus {
+            id: name.parse().unwrap(),
+            name: name.to_owned(),
+            kind: Some(crate::adapter::AdapterKind::Wired),
+            present: true,
+            usable: true,
+            rule: crate::adapter::AdapterRule::Automatic,
+            skipped: None,
+            carries_tunnel: carries,
+            carries_direct: carries,
+        }
+    }
+
+    #[test]
+    fn test_status_adapters_line_says_none_known_before_any_is_read() {
+        let text = self::status(&off_keeping(0), at(0));
+
+        assert!(text.contains("adapters    none known\n"), "{text}");
+    }
+
+    #[test]
+    fn test_status_adapters_line_names_the_carrier_and_counts_the_present_ones() {
+        let mut absent = adapter("gone", false);
+        absent.present = false;
+        let status = AgentStatus {
+            adapters: vec![adapter("eth0", true), adapter("wlan0", false), absent],
+            ..off_keeping(0)
+        };
+
+        let text = self::status(&status, at(0));
+
+        assert!(
+            text.contains("adapters    eth0 carries the tunnel and direct traffic (2 known)\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn test_status_adapters_line_says_when_no_adapter_is_in_use() {
+        let status = AgentStatus {
+            adapters: vec![adapter("eth0", false)],
+            ..off_keeping(0)
+        };
+
+        let text = self::status(&status, at(0));
+
+        assert!(
+            text.contains("adapters    no adapter in use (1 known)\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn test_status_adapters_line_names_both_when_the_two_kinds_of_traffic_are_apart() {
+        let mut tunnel = adapter("eth0", false);
+        tunnel.carries_tunnel = true;
+        let mut direct = adapter("wlan0", false);
+        direct.carries_direct = true;
+        let status = AgentStatus {
+            adapters: vec![tunnel, direct],
+            ..off_keeping(0)
+        };
+
+        let text = self::status(&status, at(0));
+
+        assert!(
+            text.contains("adapters    the tunnel is on eth0, direct traffic on wlan0 (2 known)\n"),
+            "{text}"
+        );
     }
 
     fn off_with_app_rules(

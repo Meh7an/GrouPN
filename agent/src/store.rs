@@ -8,6 +8,10 @@
 //! Application rules (M3.2) are rules of the same lists, so the format is the same: a file saved
 //! before them loads unchanged. A build from before them cannot read a file that holds one, and
 //! sets it aside as damaged.
+//!
+//! Adapter rules (M3.3) are a list of their own, `adapter_rules`, which a file saved before them
+//! lacks and reads as empty, so the format stays the same. A build from before them refuses the
+//! unknown field and sets the file aside as damaged.
 
 use std::{
     fs::{self, OpenOptions},
@@ -18,8 +22,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use shared::{
-    ClientProfile, LocalService, Peer, PeerName, Protocol, RuleLists, Selection, ServiceEntry,
-    ServiceLevelOverride, Timestamp,
+    AdapterRules, ClientProfile, LocalService, Peer, PeerName, Protocol, RuleLists, Selection,
+    ServiceEntry, ServiceLevelOverride, Timestamp,
 };
 use tracing::error;
 
@@ -62,6 +66,10 @@ pub struct Saved {
     pub profile: Option<ClientProfile>,
     pub selection: Option<Selection>,
     pub rules: RuleLists,
+    /// The rules for network adapters, which may name an adapter that is not present now; absent
+    /// in files written before them.
+    #[serde(default)]
+    pub adapter_rules: AdapterRules,
     /// Whether the user's last word was Connect, so a restart connects again.
     pub connected: bool,
     /// This device's services, announced or hidden; absent in files written before M3.4.
@@ -84,6 +92,7 @@ impl Default for Saved {
             profile: None,
             selection: None,
             rules: RuleLists::new(),
+            adapter_rules: AdapterRules::new(),
             connected: false,
             services: Vec::new(),
             service_levels: Vec::new(),
@@ -284,6 +293,50 @@ mod tests {
         assert!(loaded.service_levels.is_empty());
         assert_eq!(loaded.directory, Directory::default());
         assert!(!dir.path().join("agent.json.bad").exists());
+    }
+
+    #[test]
+    fn test_a_file_saved_before_adapter_rules_loads_with_none_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        let mut old = serde_json::to_value(saved()).unwrap();
+        old.as_object_mut().unwrap().remove("adapter_rules");
+        fs::write(store.path(), serde_json::to_vec(&old).unwrap()).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded, saved());
+        assert!(loaded.adapter_rules.is_empty());
+        assert!(!dir.path().join("agent.json.bad").exists());
+    }
+
+    #[test]
+    fn test_adapter_rules_are_saved_without_a_profile_field_and_load_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        let mut state = saved();
+        state.adapter_rules.set(shared::AdapterRuleEntry::new(
+            "{3F25}".parse().unwrap(),
+            shared::AdapterRule::Prefer {
+                priority: std::num::NonZeroU16::new(2).unwrap(),
+            },
+            None,
+        ));
+        state.adapter_rules.set(shared::AdapterRuleEntry::new(
+            "aa:bb:cc:dd:ee:ff".parse().unwrap(),
+            shared::AdapterRule::Never,
+            None,
+        ));
+
+        store.save(&state).unwrap();
+
+        assert_eq!(store.load().unwrap(), state);
+        let written: serde_json::Value =
+            serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        let first = &written["adapter_rules"][0];
+        assert_eq!(first["id"], "{3F25}");
+        assert_eq!(first["kind"], "prefer");
+        assert!(first.get("profile").is_none(), "{first}");
     }
 
     #[test]

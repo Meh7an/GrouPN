@@ -704,6 +704,7 @@ mod tests {
             rules: RuleCounts::default(),
             services_kept: 0,
             app_rules: Default::default(),
+            adapters: Vec::new(),
             address: None,
             health: None,
         }

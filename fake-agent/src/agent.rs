@@ -15,7 +15,8 @@ use std::{
 
 use contract::{AgentError, BundleSummary, CONTRACT_REVISION, ServiceLevelChange, ServiceView, v1};
 use shared::{
-    AccessLevel, AddressLease, AdminAction, AgentStatus, AppEnforcement, AppPlatform,
+    AccessLevel, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip,
+    AdapterStatus, AddressLease, AdminAction, AgentStatus, AppEnforcement, AppPlatform,
     AppRuleStatus, ConnectionState, DomainMatch, Exit, HostNumber, LocalService, Peer, PeerName,
     Profile, RULES_FILE_NAME, RouteState, Routes, RoutingRule, RuleCounts, RuleListKind, RuleLists,
     Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
@@ -148,6 +149,10 @@ struct World {
     app_platform: AppPlatform,
     /// Each list a caller was placed for, in order; the fake has no process to move.
     placed: Vec<RuleListKind>,
+    /// The machine's adapters as the fake plays them, with the rules the status shows laid over
+    /// them; the fake chooses nothing, so which one carries is as scripted.
+    machine_adapters: Vec<AdapterStatus>,
+    adapter_rules: AdapterRules,
     /// When the services were last listed live: the time of the saved list.
     services_synced_at: Option<Timestamp>,
     health: HealthMode,
@@ -218,9 +223,61 @@ impl World {
             rules: self.rules.counts(),
             services_kept: self.services_kept(),
             app_rules: self.app_rules(),
+            adapters: self.adapters(),
             address: self.device.as_ref().map(|device| device.peer.address()),
             health: health::check(self.health, self.connection, Timestamp::now()),
         }
+    }
+
+    /// The adapters with this device's rules laid over them, then an entry for each rule that
+    /// names an adapter that is not present, as the real agent lists them. A *never* rule leaves
+    /// the adapter out and so carries nothing.
+    fn adapters(&self) -> Vec<AdapterStatus> {
+        let mut adapters: Vec<AdapterStatus> = self
+            .machine_adapters
+            .iter()
+            .map(|adapter| {
+                let rule = self.adapter_rules.rule_for(&adapter.id, None);
+                let never = rule == AdapterRule::Never;
+                AdapterStatus {
+                    rule,
+                    skipped: if never {
+                        Some(AdapterSkip::Never)
+                    } else {
+                        adapter.skipped
+                    },
+                    carries_tunnel: adapter.carries_tunnel && !never,
+                    carries_direct: adapter.carries_direct && !never,
+                    ..adapter.clone()
+                }
+            })
+            .collect();
+        let mut absent: Vec<&AdapterId> = self
+            .adapter_rules
+            .entries()
+            .iter()
+            .filter(|entry| entry.profile().is_none())
+            .map(AdapterRuleEntry::id)
+            .filter(|id| {
+                !self
+                    .machine_adapters
+                    .iter()
+                    .any(|adapter| adapter.id == **id)
+            })
+            .collect();
+        absent.sort();
+        adapters.extend(absent.into_iter().map(|id| AdapterStatus {
+            id: id.clone(),
+            name: String::new(),
+            kind: None,
+            present: false,
+            usable: false,
+            rule: self.adapter_rules.rule_for(id, None),
+            skipped: None,
+            carries_tunnel: false,
+            carries_direct: false,
+        }));
+        adapters
     }
 
     /// The application rules as the real agent counts them: the *always* ones act while off and
@@ -362,6 +419,8 @@ impl FakeAgent {
             app_enforcement: AppEnforcement::default(),
             app_platform: AppPlatform::current(),
             placed: Vec::new(),
+            machine_adapters: Vec::new(),
+            adapter_rules: AdapterRules::new(),
             services_synced_at,
             health,
             auto_update: true,
@@ -462,6 +521,14 @@ impl FakeAgent {
     pub fn set_app_platform(&self, platform: AppPlatform) {
         let mut world = self.world();
         world.app_platform = platform;
+        self.publish(&world);
+    }
+
+    /// Sets the adapters the machine has, as the OS would list them; the fake's adapter rules are
+    /// laid over them in the status.
+    pub fn set_adapters(&self, adapters: Vec<AdapterStatus>) {
+        let mut world = self.world();
+        world.machine_adapters = adapters;
         self.publish(&world);
     }
 
@@ -878,6 +945,41 @@ impl FakeAgent {
         Ok(changed)
     }
 
+    /// Runs a change on a copy of the adapter rules and keeps it only when it succeeds.
+    fn change_adapter_rules<T>(
+        &self,
+        change: impl FnOnce(&mut AdapterRules) -> Result<T, contract::Error>,
+    ) -> Result<T, contract::Error> {
+        let mut world = self.begin()?;
+        let mut rules = world.adapter_rules.clone();
+        let changed = change(&mut rules)?;
+        world.adapter_rules = rules;
+        self.publish(&world);
+        Ok(changed)
+    }
+
+    /// Imports a rules file into both the lists and the adapter rules, as the real agent does;
+    /// a dry run changes nothing.
+    fn import_rules_file(
+        &self,
+        content: &[u8],
+        dry_run: bool,
+    ) -> Result<v1::RuleImport, contract::Error> {
+        let mut world = self.begin()?;
+        let mut rules = world.rules.clone();
+        let mut adapter_rules = world.adapter_rules.clone();
+        let mut import = rules.import(content);
+        let adapters = adapter_rules.import(content);
+        import.skipped.extend(adapters.skipped);
+        import.skipped.sort_by_key(|skipped| skipped.line);
+        if !dry_run {
+            world.rules = rules;
+            world.adapter_rules = adapter_rules;
+            self.publish(&world);
+        }
+        Ok(contract::rule_import_to_proto(import, adapters.applied))
+    }
+
     /// Answers a placement as the real agent does where it enforces by placing: it needs a
     /// profile and an application rule in the list for the current profile, and an agent that
     /// enforces nothing yet places nothing.
@@ -1260,15 +1362,8 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::ImportRulesRequest>,
     ) -> Result<Response<v1::ImportRulesResponse>, Status> {
         let request = request.into_inner();
-        let result = if request.dry_run {
-            self.begin()
-                .map(|world| world.rules.clone().import(&request.content))
-                .map_err(contract::Error::from)
-        } else {
-            self.change_rules(|rules| Ok(rules.import(&request.content)))
-        };
+        let result = self.import_rules_file(&request.content, request.dry_run);
         self.log("ImportRules", &result);
-        let result = result.map(v1::RuleImport::from);
         Ok(Response::new(reply!(
             ImportRulesResponse,
             import_rules_response,
@@ -1283,7 +1378,10 @@ impl v1::agent_server::Agent for FakeAgent {
     ) -> Result<Response<v1::ExportRulesResponse>, Status> {
         let result = self.begin().map(|world| v1::ExportedFile {
             name: RULES_FILE_NAME.to_owned(),
-            content: world.rules.to_rules_file().into_bytes(),
+            content: world
+                .rules
+                .to_rules_file_with(&world.adapter_rules)
+                .into_bytes(),
         });
         self.log("ExportRules", &result);
         Ok(Response::new(reply!(
@@ -1515,6 +1613,76 @@ impl v1::agent_server::Agent for FakeAgent {
         Ok(Response::new(v1::PlaceCallerResponse {
             result: Some(answer),
         }))
+    }
+
+    async fn list_adapter_rules(
+        &self,
+        _request: Request<v1::ListAdapterRulesRequest>,
+    ) -> Result<Response<v1::ListAdapterRulesResponse>, Status> {
+        let result = self
+            .begin()
+            .map(|world| v1::AdapterRules::from(world.adapter_rules.clone()));
+        self.log("ListAdapterRules", &result);
+        Ok(Response::new(reply!(
+            ListAdapterRulesResponse,
+            list_adapter_rules_response,
+            Rules,
+            result
+        )))
+    }
+
+    async fn set_adapter_rule(
+        &self,
+        request: Request<v1::SetAdapterRuleRequest>,
+    ) -> Result<Response<v1::SetAdapterRuleResponse>, Status> {
+        let request = request.into_inner();
+        refuse_profile(request.profile.as_deref())?;
+        let rule = AdapterRule::try_from(request.rule.ok_or(contract::MappingError::Missing {
+            field: "SetAdapterRuleRequest.rule",
+        })?)?;
+        if rule == AdapterRule::Automatic {
+            return Err(Status::invalid_argument(
+                "to make an adapter automatic, clear its rule",
+            ));
+        }
+        let result = request
+            .id
+            .parse::<AdapterId>()
+            .map_err(contract::Error::from)
+            .and_then(|id| {
+                self.change_adapter_rules(|rules| {
+                    let entry = AdapterRuleEntry::new(id, rule, None);
+                    rules.set(entry.clone());
+                    Ok(v1::AdapterRuleEntry::from(entry))
+                })
+            });
+        self.log("SetAdapterRule", &result);
+        Ok(Response::new(reply!(
+            SetAdapterRuleResponse,
+            set_adapter_rule_response,
+            Entry,
+            result
+        )))
+    }
+
+    async fn clear_adapter_rule(
+        &self,
+        request: Request<v1::ClearAdapterRuleRequest>,
+    ) -> Result<Response<v1::ClearAdapterRuleResponse>, Status> {
+        let request = request.into_inner();
+        refuse_profile(request.profile.as_deref())?;
+        let result = request
+            .id
+            .parse::<AdapterId>()
+            .map_err(contract::Error::from)
+            .and_then(|id| self.change_adapter_rules(|rules| Ok(rules.clear(&id, None))));
+        self.log("ClearAdapterRule", &result);
+        Ok(Response::new(reply!(
+            ClearAdapterRuleResponse,
+            clear_adapter_rule_response,
+            Cleared,
+            result
+        )))
     }
 }
 
@@ -2354,6 +2522,179 @@ mod tests {
         let connected = agent.status().app_rules;
         assert_eq!(connected.enforcement, AppEnforcement::BestEffort);
         assert_eq!(connected.active, 2, "in Full the never rule acts too");
+    }
+
+    fn fake_adapter(name: &str, carries: bool) -> AdapterStatus {
+        AdapterStatus {
+            id: name.parse().unwrap(),
+            name: name.to_owned(),
+            kind: Some(shared::AdapterKind::Wired),
+            present: true,
+            usable: true,
+            rule: AdapterRule::Automatic,
+            skipped: None,
+            carries_tunnel: carries,
+            carries_direct: carries,
+        }
+    }
+
+    fn prefer(priority: u32) -> v1::AdapterRule {
+        v1::AdapterRule {
+            kind: v1::AdapterRuleKind::Prefer.into(),
+            priority,
+        }
+    }
+
+    async fn set_adapter_rule(
+        agent: &FakeAgent,
+        id: &str,
+        rule: v1::AdapterRule,
+    ) -> v1::SetAdapterRuleResponse {
+        agent
+            .set_adapter_rule(Request::new(v1::SetAdapterRuleRequest {
+                id: id.to_owned(),
+                rule: Some(rule),
+                profile: None,
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+    }
+
+    #[tokio::test]
+    async fn test_a_new_agent_shows_no_adapters_and_a_rule_for_an_absent_one_is_kept_and_shown() {
+        let agent = agent(Scenario::Ready, false);
+        assert!(agent.status().adapters.is_empty());
+
+        let stored = set_adapter_rule(&agent, "{GONE}", prefer(2)).await;
+
+        assert!(matches!(
+            stored.result,
+            Some(v1::set_adapter_rule_response::Result::Entry(_))
+        ));
+        let adapters = agent.status().adapters;
+        assert_eq!(adapters.len(), 1);
+        assert!(!adapters[0].present);
+        assert_eq!(adapters[0].id.as_str(), "{GONE}");
+    }
+
+    #[tokio::test]
+    async fn test_adapter_rules_are_laid_over_the_adapters_the_machine_has() {
+        let agent = agent(Scenario::Ready, false);
+        agent.set_adapters(vec![
+            fake_adapter("eth0", true),
+            fake_adapter("wlan0", false),
+        ]);
+
+        set_adapter_rule(&agent, "wlan0", prefer(1)).await;
+        agent
+            .set_adapter_rule(Request::new(v1::SetAdapterRuleRequest {
+                id: "eth0".to_owned(),
+                rule: Some(v1::AdapterRule {
+                    kind: v1::AdapterRuleKind::Never.into(),
+                    priority: 0,
+                }),
+                profile: None,
+            }))
+            .await
+            .unwrap();
+
+        let adapters = agent.status().adapters;
+        let eth0 = adapters.iter().find(|a| a.id.as_str() == "eth0").unwrap();
+        assert_eq!(eth0.rule, AdapterRule::Never);
+        assert_eq!(eth0.skipped, Some(AdapterSkip::Never));
+        assert!(!eth0.carries_tunnel);
+        let wlan0 = adapters.iter().find(|a| a.id.as_str() == "wlan0").unwrap();
+        assert!(matches!(wlan0.rule, AdapterRule::Prefer { .. }));
+
+        let cleared = agent
+            .clear_adapter_rule(Request::new(v1::ClearAdapterRuleRequest {
+                id: "ETH0".to_owned(),
+                profile: None,
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            cleared.result,
+            Some(v1::clear_adapter_rule_response::Result::Cleared(true))
+        );
+        let adapters = agent.status().adapters;
+        assert_eq!(adapters.len(), 2);
+        assert_eq!(adapters[0].rule, AdapterRule::Automatic);
+        assert!(adapters[0].carries_tunnel);
+    }
+
+    #[tokio::test]
+    async fn test_a_bad_or_named_profile_adapter_rule_is_refused_like_the_real_agents() {
+        let agent = agent(Scenario::Ready, false);
+
+        let empty = set_adapter_rule(&agent, "", prefer(1)).await;
+        let Some(v1::set_adapter_rule_response::Result::Error(error)) = empty.result else {
+            panic!("{empty:?}");
+        };
+        assert!(matches!(
+            contract::Error::try_from(error).unwrap(),
+            contract::Error::Invalid(shared::ValidationError::AdapterId(_))
+        ));
+        let automatic = agent
+            .set_adapter_rule(Request::new(v1::SetAdapterRuleRequest {
+                id: "eth0".to_owned(),
+                rule: Some(v1::AdapterRule {
+                    kind: v1::AdapterRuleKind::Automatic.into(),
+                    priority: 0,
+                }),
+                profile: None,
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(automatic.code(), tonic::Code::InvalidArgument);
+        let named = agent
+            .clear_adapter_rule(Request::new(v1::ClearAdapterRuleRequest {
+                id: "eth0".to_owned(),
+                profile: Some("work".to_owned()),
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(named.code(), tonic::Code::InvalidArgument);
+    }
+
+    #[tokio::test]
+    async fn test_a_rules_file_sets_adapter_rules_and_the_export_writes_them() {
+        let agent = agent(Scenario::Ready, false);
+        let import = |dry_run| {
+            Request::new(v1::ImportRulesRequest {
+                content: b"[always]\nexample.com\n[adapters]\nprefer 1 eth0\nnever wlan0\n"
+                    .to_vec(),
+                dry_run,
+            })
+        };
+
+        let preview = agent.import_rules(import(true)).await.unwrap().into_inner();
+        assert!(
+            agent.status().adapters.is_empty(),
+            "a dry run changes nothing"
+        );
+        let Some(v1::import_rules_response::Result::Report(preview)) = preview.result else {
+            panic!("a report");
+        };
+        assert_eq!(preview.adapters_applied, 2);
+        agent.import_rules(import(false)).await.unwrap();
+
+        assert_eq!(agent.status().adapters.len(), 2);
+        let exported = agent
+            .export_rules(Request::new(v1::ExportRulesRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        let Some(v1::export_rules_response::Result::File(file)) = exported.result else {
+            panic!("a file");
+        };
+        let text = String::from_utf8(file.content).unwrap();
+        assert!(
+            text.ends_with("\n[adapters]\nprefer 1 eth0\nnever wlan0\n"),
+            "{text}"
+        );
     }
 
     #[tokio::test]

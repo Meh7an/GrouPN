@@ -194,6 +194,12 @@ impl From<ValidationError> for v1::ValidationError {
             ValidationError::AppId(problem) => Problem::AppId(invalid::AppId {
                 problem: problem.encode(),
             }),
+            ValidationError::AdapterId(problem) => Problem::AdapterId(invalid::AdapterId {
+                problem: problem.encode(),
+            }),
+            ValidationError::AdapterLine { input } => {
+                Problem::AdapterLine(invalid::AdapterLine { input })
+            }
             ValidationError::AccessLevel { input } => {
                 Problem::AccessLevel(invalid::AccessLevel { input })
             }
@@ -262,6 +268,11 @@ impl TryFrom<v1::ValidationError> for ValidationError {
                 error.problem,
                 "ValidationError.AppId.problem",
             )?),
+            Problem::AdapterId(error) => Self::AdapterId(TextProblem::decode(
+                error.problem,
+                "ValidationError.AdapterId.problem",
+            )?),
+            Problem::AdapterLine(error) => Self::AdapterLine { input: error.input },
             Problem::AccessLevel(error) => Self::AccessLevel { input: error.input },
             Problem::RuleListHeader(error) => Self::RuleListHeader { input: error.input },
             Problem::RuleOutsideList(_) => Self::RuleOutsideList,

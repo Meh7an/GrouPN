@@ -441,6 +441,7 @@ impl From<AgentStatus> for v1::AgentStatus {
             health: status.health.map(Into::into),
             services_kept: status.services_kept,
             app_rules: Some(status.app_rules.into()),
+            adapters: encode_all(status.adapters),
         }
     }
 }
@@ -457,6 +458,7 @@ impl TryFrom<v1::AgentStatus> for AgentStatus {
             rules: required(status.rules, "AgentStatus.rules")?.into(),
             services_kept: status.services_kept,
             app_rules: convert_optional(status.app_rules)?.unwrap_or_default(),
+            adapters: convert_all(status.adapters)?,
             address: status
                 .address
                 .map(|address| parse_address(&address, "AgentStatus.address"))

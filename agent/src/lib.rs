@@ -7,12 +7,16 @@
 //! reaches the exit through [`VpnExit`]. wgframe runs in-process and opens its stream straight into
 //! the transport.
 //!
+//! [`adapters`] decides which network adapter the tunnel and the direct traffic leave from (v0.2
+//! M3.3), on fakes until each OS has its source.
+//!
 //! [`serve`] runs an agent behind the contract's `Agent` service ([`AgentService`], M3.1) on the
 //! local pipe or socket, with its state saved across restarts ([`store`]) and its tunnel handed
 //! from one run to the next across an upgrade ([`resume`]). The `groupn-agent`
 //! binary runs it as a service on each OS. Admin calls go to the server companion through
 //! [`companion`]. [`diagnostics`] builds the redacted report the apps export.
 
+pub mod adapters;
 mod agent;
 pub mod apps;
 pub mod companion;

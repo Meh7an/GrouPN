@@ -8,7 +8,8 @@ use contract::{
 };
 use prost::Message;
 use shared::{
-    AccessLevel, AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome,
+    AccessLevel, AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip,
+    AdapterStatus, AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome,
     AgentStatus, AppEnforcement, AppRule, AppRuleStatus, AuditEntry, AuditOutcome, CdnPort,
     CdnSettings, ClientProfile, ConnectionState, DeviceKind, DomainMatch, DomainProblem,
     EncodedKind, Exit, ExitFailure, ExitHealth, HealthCheck, HostNumber, LabelProblem,
@@ -169,6 +170,10 @@ fn test_agent_status_round_trips_in_every_connection_state() {
                 enforcement: AppEnforcement::BestEffort,
                 not_enforceable: vec!["com.apple.Safari".parse().unwrap()],
             },
+            adapters: vec![
+                adapter_status("{3F25}", Some(AdapterKind::Wired), AdapterRule::Automatic),
+                adapter_status("aa:bb:cc:dd:ee:ff", None, AdapterRule::Never),
+            ],
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(healthy_check(StreamHealth::Flowing, PortHealth::Listening)),
         });
@@ -190,9 +195,181 @@ fn test_agent_status_without_a_profile_round_trips() {
         rules: RuleCounts::default(),
         services_kept: 0,
         app_rules: AppRuleStatus::default(),
+        adapters: Vec::new(),
         address: None,
         health: None,
     });
+}
+
+fn prefer(number: u16) -> AdapterRule {
+    AdapterRule::Prefer {
+        priority: NonZeroU16::new(number).unwrap(),
+    }
+}
+
+fn adapter_status(id: &str, kind: Option<AdapterKind>, rule: AdapterRule) -> AdapterStatus {
+    AdapterStatus {
+        id: id.parse().unwrap(),
+        name: if kind.is_some() { "Ethernet" } else { "" }.to_owned(),
+        kind,
+        present: kind.is_some(),
+        usable: kind.is_some(),
+        rule,
+        skipped: kind.is_none().then_some(AdapterSkip::Never),
+        carries_tunnel: kind.is_some(),
+        carries_direct: kind.is_some(),
+    }
+}
+
+#[test]
+fn test_every_adapter_kind_skip_and_rule_round_trips_in_a_status_entry() {
+    for kind in [
+        AdapterKind::Wired,
+        AdapterKind::Wireless,
+        AdapterKind::Tunnel,
+        AdapterKind::Virtual,
+        AdapterKind::Loopback,
+    ] {
+        round_trip::<_, v1::AdapterStatus>(adapter_status("eth0", Some(kind), prefer(2)));
+    }
+    for skipped in [
+        AdapterSkip::LinkDown,
+        AdapterSkip::NoAddress,
+        AdapterSkip::NoDefaultRoute,
+        AdapterSkip::Loopback,
+        AdapterSkip::GroupnTunnel,
+        AdapterSkip::Tailscale,
+        AdapterSkip::Vpn,
+        AdapterSkip::Virtual,
+        AdapterSkip::Never,
+        AdapterSkip::Failing,
+    ] {
+        round_trip::<_, v1::AdapterStatus>(AdapterStatus {
+            skipped: Some(skipped),
+            ..adapter_status("eth0", Some(AdapterKind::Wired), AdapterRule::Never)
+        });
+    }
+    for rule in [
+        AdapterRule::Automatic,
+        prefer(1),
+        prefer(65535),
+        AdapterRule::Never,
+    ] {
+        round_trip::<_, v1::AdapterRule>(rule);
+    }
+}
+
+#[test]
+fn test_an_adapter_rule_needs_a_known_kind_and_a_priority_for_prefer() {
+    let with = |kind: i32, priority| v1::AdapterRule { kind, priority };
+    let prefer_kind = v1::AdapterRuleKind::Prefer as i32;
+
+    assert!(matches!(
+        AdapterRule::try_from(with(0, 0)),
+        Err(MappingError::Unspecified { .. })
+    ));
+    assert!(matches!(
+        AdapterRule::try_from(with(99, 0)),
+        Err(MappingError::UnknownValue { .. })
+    ));
+    assert!(matches!(
+        AdapterRule::try_from(with(prefer_kind, 0)),
+        Err(MappingError::OutOfRange { .. })
+    ));
+    assert!(matches!(
+        AdapterRule::try_from(with(prefer_kind, 65536)),
+        Err(MappingError::OutOfRange { .. })
+    ));
+    assert_eq!(
+        AdapterRule::try_from(with(v1::AdapterRuleKind::Never as i32, 7)).unwrap(),
+        AdapterRule::Never,
+        "the priority matters for prefer only"
+    );
+}
+
+#[test]
+fn test_adapter_rules_round_trip_in_order_with_and_without_a_profile() {
+    let mut rules = AdapterRules::new();
+    rules.set(AdapterRuleEntry::new(
+        "eth0".parse().unwrap(),
+        prefer(1),
+        None,
+    ));
+    rules.set(AdapterRuleEntry::new(
+        "{3F25}".parse().unwrap(),
+        AdapterRule::Never,
+        Some("work".to_owned()),
+    ));
+    round_trip::<_, v1::AdapterRules>(rules);
+    round_trip::<_, v1::AdapterRules>(AdapterRules::new());
+}
+
+#[test]
+fn test_an_adapter_rule_entry_with_an_empty_profile_reads_as_the_current_profile() {
+    let entry = v1::AdapterRuleEntry {
+        id: "eth0".to_owned(),
+        rule: Some(AdapterRule::Never.into()),
+        profile: Some(String::new()),
+    };
+
+    let read = AdapterRuleEntry::try_from(entry).unwrap();
+
+    assert_eq!(read.profile(), None);
+}
+
+#[test]
+fn test_an_adapter_rule_entry_with_a_bad_id_or_no_rule_is_refused() {
+    let bad_id = v1::AdapterRuleEntry {
+        id: String::new(),
+        rule: Some(AdapterRule::Never.into()),
+        profile: None,
+    };
+    let no_rule = v1::AdapterRuleEntry {
+        id: "eth0".to_owned(),
+        rule: None,
+        profile: None,
+    };
+
+    assert!(matches!(
+        AdapterRuleEntry::try_from(bad_id),
+        Err(MappingError::Invalid {
+            source: ValidationError::AdapterId(_),
+            ..
+        })
+    ));
+    assert!(matches!(
+        AdapterRuleEntry::try_from(no_rule),
+        Err(MappingError::Missing { .. })
+    ));
+}
+
+#[test]
+fn test_status_from_an_agent_before_revision_19_reads_no_adapters() {
+    let status = v1::AgentStatus {
+        connection: Some(ConnectionState::Off.into()),
+        routes: Some(Routes::default().into()),
+        rules: Some(RuleCounts::default().into()),
+        ..v1::AgentStatus::default()
+    };
+
+    assert!(AgentStatus::try_from(status).unwrap().adapters.is_empty());
+}
+
+#[test]
+fn test_a_rule_import_carries_how_many_adapter_rules_it_set() {
+    let import = RuleImport {
+        added: RuleCounts {
+            always: 1,
+            never: 0,
+        },
+        skipped: Vec::new(),
+    };
+
+    let message = contract::rule_import_to_proto(import.clone(), 3);
+
+    assert_eq!(message.adapters_applied, 3);
+    assert_eq!(RuleImport::try_from(message).unwrap(), import);
+    assert_eq!(v1::RuleImport::from(import).adapters_applied, 0);
 }
 
 #[test]
@@ -911,6 +1088,10 @@ fn every_validation_error() -> Vec<ValidationError> {
     }));
     errors.extend(texts.into_iter().map(ValidationError::ServiceName));
     errors.extend(texts.into_iter().map(ValidationError::AppId));
+    errors.extend(texts.into_iter().map(ValidationError::AdapterId));
+    errors.push(ValidationError::AdapterLine {
+        input: "prefer x eth0".to_owned(),
+    });
     errors.extend([
         ValidationError::HostNumber(255),
         ValidationError::NotInOverlay(Ipv4Addr::new(10, 67, 0, 3)),

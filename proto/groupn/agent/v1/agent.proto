@@ -67,13 +67,16 @@ service Agent {
   rpc UpdateRule(UpdateRuleRequest) returns (UpdateRuleResponse);
   // Removes a rule from whichever list holds it.
   rpc RemoveRule(RemoveRuleRequest) returns (RemoveRuleResponse);
-  // Adds the rules of a rules file (groupn-rules/2: UTF-8 text with [always] and [never]
+  // Adds the rules of a rules file (groupn-rules/3: UTF-8 text with [always] and [never]
   // headers, one value per line, "=" before a domain for that domain only, "app:" before an
   // application's identifier, "#" comments; a file of groupn-rules/1 has no application lines
-  // and imports as before) to the end of their lists; it never removes or moves a rule. With
-  // dry_run set it changes nothing and returns the preview.
+  // and imports as before) to the end of their lists; it never removes or moves a rule. An
+  // [adapters] section (revision 19) sets adapters' rules, "prefer NUMBER ID" or "never ID" per
+  // line, replacing the rule an adapter has. With dry_run set it changes nothing and returns the
+  // preview.
   rpc ImportRules(ImportRulesRequest) returns (ImportRulesResponse);
-  // Returns both lists as a rules file (groupn-rules/2).
+  // Returns both lists as a rules file (groupn-rules/3), and the adapter rules after them under
+  // [adapters] when there are any.
   rpc ExportRules(ExportRulesRequest) returns (ExportRulesResponse);
 
   // Reads a bundle file and describes it, without importing it.
@@ -116,6 +119,15 @@ service Agent {
   // starts an application on Linux (revision 15). The agent takes the process from the
   // connection's credentials, so a caller can place itself and nothing else.
   rpc PlaceCaller(PlaceCallerRequest) returns (PlaceCallerResponse);
+
+  // Lists the rules set for network adapters, including those for adapters that are not present
+  // (revision 19). The adapters themselves, with the rule each has, are in AgentStatus.
+  rpc ListAdapterRules(ListAdapterRulesRequest) returns (ListAdapterRulesResponse);
+  // Sets one adapter's rule: a priority or never. The adapter need not be present.
+  rpc SetAdapterRule(SetAdapterRuleRequest) returns (SetAdapterRuleResponse);
+  // Takes one adapter's rule away, which leaves the adapter automatic. An adapter with no rule is
+  // not an error.
+  rpc ClearAdapterRule(ClearAdapterRuleRequest) returns (ClearAdapterRuleResponse);
 }
 
 // The result of a call that returns nothing else.
@@ -416,6 +428,10 @@ message AgentStatus {
   uint32 services_kept = 8;
   // The application rules (revision 14); unset in an agent that does not send it.
   AppRuleStatus app_rules = 9;
+  // The network adapters the agent knows, in the order it would try them, then the ones a rule
+  // names that are not present (revision 19). Empty while the agent reads no adapters, which is
+  // the case on every OS until its watcher arrives, and in an agent before revision 19.
+  repeated AdapterStatus adapters = 10;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -652,7 +668,114 @@ message SkippedLine {
 // What an import adds, or would add with dry_run.
 message RuleImport {
   RuleCounts added = 1;
+  // Skipped lines of the [adapters] section are in `skipped` too.
   repeated SkippedLine skipped = 2;
+  // How many adapters' rules the [adapters] section of the file set or changed (revision 19).
+  // Zero from an agent before revision 19.
+  uint32 adapters_applied = 3;
+}
+
+// ----------------------------------------------------------------------------------------------
+// Network adapters (revision 19)
+// ----------------------------------------------------------------------------------------------
+
+// What an adapter is, as far as the OS tells.
+enum AdapterKind {
+  ADAPTER_KIND_UNSPECIFIED = 0;
+  ADAPTER_KIND_WIRED = 1;
+  ADAPTER_KIND_WIRELESS = 2;
+  // A VPN or other tunnel: WireGuard, Tailscale, GrouPN's own.
+  ADAPTER_KIND_TUNNEL = 3;
+  // A virtual adapter: a VM bridge, Docker's network.
+  ADAPTER_KIND_VIRTUAL = 4;
+  ADAPTER_KIND_LOOPBACK = 5;
+}
+
+// The three things a rule can say about an adapter.
+enum AdapterRuleKind {
+  ADAPTER_RULE_KIND_UNSPECIFIED = 0;
+  // The OS's metric decides, a tie broken by id. No rule is the same as this.
+  ADAPTER_RULE_KIND_AUTOMATIC = 1;
+  // Tried before every adapter with a higher number and every automatic one; the number is
+  // AdapterRule.priority.
+  ADAPTER_RULE_KIND_PREFER = 2;
+  // Never used for the tunnel or for direct traffic.
+  ADAPTER_RULE_KIND_NEVER = 3;
+}
+
+// What a rule says about one adapter.
+message AdapterRule {
+  AdapterRuleKind kind = 1;
+  // 1 to 65535 for ADAPTER_RULE_KIND_PREFER, lower numbers first; adapters with the same number
+  // are tried in id order. Ignored for the other kinds.
+  uint32 priority = 2;
+}
+
+// A rule for one adapter, as the agent stores it.
+message AdapterRuleEntry {
+  // The adapter's GUID on Windows, else its MAC address, else its name: 1 to 256 characters, no
+  // control characters, no space at either end. Ids differing only in ASCII case are the same.
+  string id = 1;
+  AdapterRule rule = 2;
+  // Reserved for several profiles. Unset in this version: the rule is for the current profile.
+  // An empty name is the same as unset.
+  optional string profile = 3;
+}
+
+// Every adapter rule, in the order they were first set. An adapter has at most one rule per
+// profile; an automatic rule is never kept.
+message AdapterRules {
+  repeated AdapterRuleEntry entries = 1;
+}
+
+// Why GrouPN does not use an adapter right now.
+enum AdapterSkip {
+  ADAPTER_SKIP_UNSPECIFIED = 0;
+  // No link: no cable, or not associated.
+  ADAPTER_SKIP_LINK_DOWN = 1;
+  // No IPv4 address.
+  ADAPTER_SKIP_NO_ADDRESS = 2;
+  // No IPv4 default route through it.
+  ADAPTER_SKIP_NO_DEFAULT_ROUTE = 3;
+  // The loopback adapter.
+  ADAPTER_SKIP_LOOPBACK = 4;
+  // GrouPN's own TUN: an outer socket on it would loop into the tunnel. Skipped unless a rule
+  // names it.
+  ADAPTER_SKIP_GROUPN_TUNNEL = 5;
+  // Tailscale's adapter. Skipped unless a rule names it.
+  ADAPTER_SKIP_TAILSCALE = 6;
+  // Another VPN or WireGuard tunnel. Skipped unless a rule names it.
+  ADAPTER_SKIP_VPN = 7;
+  // A virtual adapter, such as Docker's or a VM bridge. Skipped unless a rule names it.
+  ADAPTER_SKIP_VIRTUAL = 8;
+  // The rule for this adapter is never.
+  ADAPTER_SKIP_NEVER = 9;
+  // The exit did not answer through it a moment ago, so it is passed over for a while.
+  ADAPTER_SKIP_FAILING = 10;
+}
+
+// One adapter as the status shows it, or one a rule names that is not present.
+message AdapterStatus {
+  // As in AdapterRuleEntry.
+  string id = 1;
+  // The adapter's name as the OS shows it; empty when it is not present.
+  string name = 2;
+  // Unset when the adapter is not present.
+  optional AdapterKind kind = 3;
+  // Whether the adapter is present, so that a rule for one that came and went is shown as such.
+  bool present = 4;
+  // Whether the adapter can carry traffic as it is: link up, an IPv4 address and a default
+  // route, and not the loopback. Rules and loop protection are not counted; see `skipped`.
+  bool usable = 5;
+  // The adapter's rule; automatic when it has none.
+  AdapterRule rule = 6;
+  // Why GrouPN does not use it now; unset while it may be chosen, and for an adapter that is
+  // not present.
+  optional AdapterSkip skipped = 7;
+  // Whether the tunnel's outer socket, and the dial to the hub, leave from this adapter.
+  bool carries_tunnel = 8;
+  // Whether the router's direct sockets leave from this adapter.
+  bool carries_direct = 9;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -1001,11 +1124,12 @@ message ValidationError {
   message ServiceName {
     TextProblem problem = 1;
   }
-  // A rules-file header other than [always] or [never] (revision 7).
+  // A rules-file header other than [always], [never] or [adapters] (revision 7; [adapters] and
+  // its profile form are revision 19).
   message RuleListHeader {
     string input = 1;
   }
-  // A rules-file line before any [always] or [never] header, or under an unknown one
+  // A rules-file line before any [always], [never] or [adapters] header, or under an unknown one
   // (revision 7).
   message RuleOutsideList {}
   // An access level other than lan, internet or full (revision 11).
@@ -1016,6 +1140,16 @@ message ValidationError {
   // space at either end (revision 14).
   message AppId {
     TextProblem problem = 1;
+  }
+  // An adapter's id that is empty, too long, or has a control character or a space at either
+  // end (revision 19).
+  message AdapterId {
+    TextProblem problem = 1;
+  }
+  // A line of a rules file's [adapters] section that is not "prefer NUMBER ID" or "never ID",
+  // the number being 1 to 65535 (revision 19).
+  message AdapterLine {
+    string input = 1;
   }
 
   oneof problem {
@@ -1036,6 +1170,8 @@ message ValidationError {
     RuleOutsideList rule_outside_list = 15;
     AccessLevel access_level = 16;
     AppId app_id = 17;
+    AdapterId adapter_id = 18;
+    AdapterLine adapter_line = 19;
   }
 }
 
@@ -1564,5 +1700,54 @@ message PlaceCallerResponse {
     // AgentError.AgentFailure when the OS refused to place the process, the details in the
     // agent's log.
     Error error = 3;
+  }
+}
+
+// ----------------------------------------------------------------------------------------------
+// Network adapter rules (revision 19)
+// ----------------------------------------------------------------------------------------------
+
+message ListAdapterRulesRequest {}
+
+message ListAdapterRulesResponse {
+  oneof result {
+    AdapterRules rules = 1;
+    Error error = 2;
+  }
+}
+
+message SetAdapterRuleRequest {
+  // The adapter's id, as AdapterStatus.id gives it, or one that is not present now: adapters
+  // come and go, and the rule waits for it. An invalid id is refused with
+  // ValidationError.AdapterId.
+  string id = 1;
+  // ADAPTER_RULE_KIND_PREFER with a priority of 1 to 65535, or ADAPTER_RULE_KIND_NEVER. Any other
+  // kind, or a priority outside the range, is a malformed message: the gRPC status
+  // INVALID_ARGUMENT. To make an adapter automatic, call ClearAdapterRule.
+  AdapterRule rule = 2;
+  // Reserved for several profiles. Leave it unset: the rule is for the current profile. A name
+  // is refused with the gRPC status INVALID_ARGUMENT.
+  optional string profile = 3;
+}
+
+message SetAdapterRuleResponse {
+  oneof result {
+    // The rule as stored.
+    AdapterRuleEntry entry = 1;
+    Error error = 2;
+  }
+}
+
+message ClearAdapterRuleRequest {
+  string id = 1;
+  // As in SetAdapterRuleRequest.
+  optional string profile = 2;
+}
+
+message ClearAdapterRuleResponse {
+  oneof result {
+    // Whether the adapter had a rule.
+    bool cleared = 1;
+    Error error = 2;
   }
 }

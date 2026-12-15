@@ -1,6 +1,7 @@
 //! `groupn`: the agent's command line, on the same contract as the apps (M3.1), for tests and
 //! power use. It talks to the local agent service through its pipe or socket.
 
+mod adapters;
 mod admin;
 mod overlay;
 mod run;
@@ -76,6 +77,10 @@ enum Command {
     /// Lists, adds, changes or removes routing rules.
     #[command(subcommand)]
     Rules(RulesCommand),
+    /// The network adapters and the rule for each: prefer one by number, never use one, or leave
+    /// it to the OS's metric.
+    #[command(subcommand)]
+    Adapters(adapters::AdaptersCommand),
     /// Every peer with its presence, phones included.
     Peers {
         /// Print JSON instead of a table.
@@ -150,14 +155,16 @@ enum RulesCommand {
     },
     /// Removes a rule from whichever list holds it.
     Remove { rule: String },
-    /// Adds the rules of a rules file (groupn-rules/1 or 2) to the end of their lists.
+    /// Adds the rules of a rules file (groupn-rules/1, 2 or 3) to the end of their lists, and
+    /// sets the adapter rules of its `[adapters]` section.
     Import {
         file: PathBuf,
         /// Shows what the import would do and changes nothing.
         #[arg(long)]
         dry_run: bool,
     },
-    /// Writes both lists as a rules file, to FILE (never over one that exists) or to stdout.
+    /// Writes both lists, and the adapter rules, as a rules file, to FILE (never over one that
+    /// exists) or to stdout.
     Export { file: Option<PathBuf> },
 }
 
@@ -267,6 +274,7 @@ async fn run(cli: Cli) -> Result<()> {
             connect,
         } => import(&mut client, file, profile, connect).await,
         Command::Rules(command) => rules(&mut client, command).await,
+        Command::Adapters(command) => adapters::run(&mut client, command).await,
         Command::Peers { json } => overlay::peers(&mut client, json).await,
         Command::Services(args) => overlay::services(&mut client, args).await,
         Command::Address(command) => overlay::address(&mut client, command).await,
@@ -513,9 +521,10 @@ async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
             let answer = client.import_rules(request).await?;
             match answer.into_inner().result {
                 Some(v1::import_rules_response::Result::Report(report)) => {
+                    let adapters_applied = report.adapters_applied;
                     let report = contract::RuleImport::try_from(report)
                         .context("the agent sent a report this build cannot read")?;
-                    print!("{}", show::rule_import(&report, dry_run));
+                    print!("{}", show::rule_import(&report, adapters_applied, dry_run));
                     Ok(())
                 }
                 Some(v1::import_rules_response::Result::Error(error)) => Err(refused(error)),

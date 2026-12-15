@@ -15,19 +15,20 @@ use overlay_core::{
 };
 use router::PhysicalPath;
 use shared::{
-    AgentStatus, AppId, AppRuleStatus, CdnEndpoint, ClientProfile, ConnectionState, DomainName,
-    Exit, ExitFailure, ExitHealth, HealthCheck, Host, PortHealth, ProcessEntry, ProcessHealth,
-    Profile, ReconnectCause as Cause, RoutingRule, RuleListKind, RuleLists, Selection,
-    StreamHealth, Timestamp, TunnelHealth, method::LOCAL_FRAME_UDP_PORT,
+    AdapterRules, AgentStatus, AppId, AppRuleStatus, CdnEndpoint, ClientProfile, ConnectionState,
+    DomainName, Exit, ExitFailure, ExitHealth, HealthCheck, Host, PortHealth, ProcessEntry,
+    ProcessHealth, Profile, ReconnectCause as Cause, RoutingRule, RuleListKind, RuleLists,
+    Selection, StreamHealth, Timestamp, TunnelHealth, method::LOCAL_FRAME_UDP_PORT,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
     time::{Instant, MissedTickBehavior, interval, sleep, sleep_until},
 };
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use wgframe::{Client, ClientConfig, StreamStatus, Upstream};
 
 use crate::{
+    adapters::{AdapterSource, Adapters, Decision, system_source},
     apps::AppRuleSupport,
     diagnostics::EventLog,
     error::Error,
@@ -110,6 +111,7 @@ pub struct Resumed {
     pub profile: Option<ClientProfile>,
     pub selection: Selection,
     pub rules: RuleLists,
+    pub adapter_rules: AdapterRules,
     /// Whether the user left it connected: a connect follows at once, so the rules wait for it
     /// instead of taking a router pass of their own.
     pub connect: bool,
@@ -135,6 +137,10 @@ enum Command {
     },
     SetRules {
         lists: RuleLists,
+        reply: Reply,
+    },
+    SetAdapterRules {
+        rules: AdapterRules,
         reply: Reply,
     },
     Connect {
@@ -232,6 +238,15 @@ impl AgentHandle {
     /// [`Error::Backend`] when the router refuses the new plan.
     pub async fn set_rules(&self, lists: RuleLists) -> Result<(), Error> {
         self.call(|reply| Command::SetRules { lists, reply }).await
+    }
+
+    /// Replaces the adapter rules; they apply to the adapters at once, connected or off.
+    ///
+    /// # Errors
+    /// [`Error::Stopped`] when the agent no longer runs.
+    pub async fn set_adapter_rules(&self, rules: AdapterRules) -> Result<(), Error> {
+        self.call(|reply| Command::SetAdapterRules { rules, reply })
+            .await
     }
 
     /// Connects with `selection`, or with the stored one. An exit that does not answer leaves
@@ -427,6 +442,19 @@ struct RouterFault {
     due: Instant,
 }
 
+fn log_adapter_decision(decision: &Decision) {
+    match decision {
+        Decision::Move { from, to, why } => info!(
+            from = from.as_ref().map(ToString::to_string),
+            %to,
+            ?why,
+            "the adapter in use changed"
+        ),
+        Decision::NoAdapter => debug!("no adapter can carry the tunnel"),
+        Decision::Stay | Decision::Probe { .. } | Decision::Pending { .. } => {}
+    }
+}
+
 /// How long to wait before the retry after `tries` failed ones: 3 s, doubling to 30 s.
 fn repair_delay(tries: u32) -> Duration {
     REPAIR_FIRST
@@ -478,6 +506,7 @@ pub struct Agent<T, R, W, S, C> {
     frame: Option<Frame>,
     events: EventLog,
     physical: watch::Sender<PhysicalPath>,
+    adapters: Adapters,
 }
 
 enum Event {
@@ -521,6 +550,7 @@ where
                 enforcement: settings.apps.enforcement,
                 ..AppRuleStatus::default()
             },
+            adapters: Vec::new(),
             address: None,
             health: None,
         });
@@ -534,6 +564,7 @@ where
             frame: None,
             events: events.clone(),
             physical,
+            adapters: Adapters::new(system_source()),
         };
         let handle = AgentHandle {
             commands: command_tx,
@@ -543,6 +574,13 @@ where
             physical: physical_rx,
         };
         (agent, handle)
+    }
+
+    /// Reads the machine's adapters from `source` instead of this OS's.
+    #[must_use]
+    pub fn with_adapter_source(mut self, source: impl AdapterSource) -> Self {
+        self.adapters = Adapters::new(Box::new(source));
+        self
     }
 
     /// Runs until every handle is dropped, then takes everything down.
@@ -609,6 +647,7 @@ where
                 Event::NetworkSettled => {
                     self.state.network_due = None;
                     self.check_path().await;
+                    self.refresh_adapters();
                     self.health_pass().await;
                 }
                 Event::Repair => {
@@ -637,6 +676,10 @@ where
                 reply,
             } => (self.import(*profile, selection).await, reply),
             Command::SetRules { lists, reply } => (self.set_rules(lists).await, reply),
+            Command::SetAdapterRules { rules, reply } => {
+                self.set_adapter_rules(rules);
+                (Ok(()), reply)
+            }
             Command::Connect { selection, reply } => {
                 let connected = self.connect(selection).await;
                 self.drop_unadopted().await;
@@ -656,8 +699,23 @@ where
         let _ = reply.send(result);
     }
 
+    /// Applies the adapter rules to the adapters at once. This version only decides which adapter
+    /// carries; binding the sockets to it is each OS's step.
+    fn set_adapter_rules(&mut self, rules: AdapterRules) {
+        let decision = self.adapters.set_rules(rules, Instant::now().into_std());
+        log_adapter_decision(&decision);
+    }
+
+    /// Reads the adapters again, after a change of the network.
+    fn refresh_adapters(&mut self) {
+        let decision = self.adapters.refresh(Instant::now().into_std());
+        log_adapter_decision(&decision);
+    }
+
     async fn resume(&mut self, saved: Resumed) -> Result<(), Error> {
         self.state.rules = saved.rules;
+        self.set_adapter_rules(saved.adapter_rules);
+        self.refresh_adapters();
         self.state.known = saved.known;
         self.state.edge = saved.left.edge;
         self.state.adopt_tunnel = saved.left.tunnel;
@@ -1651,6 +1709,7 @@ where
             rules: state.rules.counts(),
             services_kept: u32::try_from(self.pins(self.current_mode()).len()).unwrap_or(u32::MAX),
             app_rules: self.app_rule_status(),
+            adapters: self.adapters.status(),
             address: state.profile.as_ref().map(|profile| profile.peer.address()),
             health: state.health.clone(),
         };
@@ -1889,9 +1948,12 @@ mod tests {
     use tokio::time::{sleep, timeout};
 
     use super::*;
-    use crate::fake::{
-        CLOCK_START, FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel, path_over,
-        sample_profile,
+    use crate::{
+        adapters::testing::{FakeSource, wired},
+        fake::{
+            CLOCK_START, FakeClock, FakeProbe, FakeRouter, FakeTransport, FakeTunnel, path_over,
+            sample_profile,
+        },
     };
 
     const WAIT: Duration = Duration::from_secs(30);
@@ -1909,6 +1971,11 @@ mod tests {
 
     impl Harness {
         fn start(settings: Settings) -> Self {
+            Self::start_with(settings, None)
+        }
+
+        /// Starts with `adapters` as the machine's adapters, or this OS's source without one.
+        fn start_with(settings: Settings, adapters: Option<FakeSource>) -> Self {
             let transport = Arc::new(FakeTransport::default());
             let router = Arc::new(FakeRouter::default());
             router.set_physical(path_over("en0", [192, 168, 1, 1]));
@@ -1923,6 +1990,10 @@ mod tests {
                 clock: clock.clone(),
             };
             let (agent, handle) = Agent::new(parts, settings);
+            let agent = match adapters {
+                Some(source) => agent.with_adapter_source(source),
+                None => agent,
+            };
             tokio::spawn(agent.run());
             Self {
                 handle,
@@ -3562,6 +3633,7 @@ mod tests {
                 profile: Some(sample_profile()),
                 selection: selection(profile, Exit::Reality),
                 rules: RuleLists::new(),
+                adapter_rules: AdapterRules::new(),
                 connect,
                 left: Left {
                     tunnel: true,
@@ -3863,6 +3935,7 @@ mod tests {
                 profile: Some(sample_profile()),
                 selection: selection(Profile::Full, Exit::Reality),
                 rules: RuleLists::new(),
+                adapter_rules: AdapterRules::new(),
                 connect: false,
                 left: Left::default(),
                 known: known_at(shared::AccessLevel::Full),
@@ -3961,6 +4034,117 @@ mod tests {
             matches!(stream, StreamHealth::SendOnly { .. }),
             "{stream:?}"
         );
+    }
+
+    fn adapter_rules(entries: &[(&str, shared::AdapterRule)]) -> AdapterRules {
+        let mut rules = AdapterRules::new();
+        for (name, rule) in entries {
+            rules.set(shared::AdapterRuleEntry::new(
+                name.parse().unwrap(),
+                *rule,
+                None,
+            ));
+        }
+        rules
+    }
+
+    fn carrier_of(status: &AgentStatus) -> Vec<String> {
+        status
+            .adapters
+            .iter()
+            .filter(|adapter| adapter.carries_tunnel && adapter.carries_direct)
+            .map(|adapter| adapter.id.to_string())
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_without_an_os_source_the_status_knows_no_adapter() {
+        let agent = Harness::imported(Profile::Full).await;
+
+        assert!(agent.status().adapters.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_without_an_os_source_a_rule_is_kept_and_shown_for_an_adapter_not_present() {
+        let agent = Harness::imported(Profile::Full).await;
+
+        agent
+            .handle
+            .set_adapter_rules(adapter_rules(&[("{GONE}", shared::AdapterRule::Never)]))
+            .await
+            .unwrap();
+
+        let adapters = agent.status().adapters;
+        assert_eq!(adapters.len(), 1);
+        assert!(!adapters[0].present);
+        assert_eq!(adapters[0].rule, shared::AdapterRule::Never);
+        assert!(carrier_of(&agent.status()).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_saved_adapter_rules_are_applied_at_resume_and_the_adapters_are_read() {
+        let source = FakeSource::new(vec![wired("eth0", 100), wired("wlan0", 600)]);
+        let agent = Harness::start_with(Settings::default(), Some(source));
+
+        agent
+            .handle
+            .resume(Resumed {
+                profile: None,
+                selection: selection(Profile::Full, Exit::Reality),
+                rules: RuleLists::new(),
+                adapter_rules: adapter_rules(&[("eth0", shared::AdapterRule::Never)]),
+                connect: false,
+                left: Left::default(),
+                known: Known::default(),
+            })
+            .await
+            .unwrap();
+
+        let status = agent.status();
+        assert_eq!(carrier_of(&status), ["wlan0"]);
+        let eth0 = status
+            .adapters
+            .iter()
+            .find(|adapter| adapter.id.as_str() == "eth0")
+            .unwrap();
+        assert_eq!(eth0.skipped, Some(shared::AdapterSkip::Never));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_rule_edit_moves_the_carrier_live_and_a_network_change_reads_the_adapters_again()
+    {
+        let source = FakeSource::new(vec![wired("eth0", 100)]);
+        let agent = Harness::start_with(
+            Settings {
+                frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                ..Settings::default()
+            },
+            Some(source.clone()),
+        );
+        agent
+            .handle
+            .import(sample_profile(), selection(Profile::Full, Exit::Reality))
+            .await
+            .unwrap();
+        agent.signal(Signal::NetworkChanged).await;
+        sleep(SETTLED).await;
+        assert_eq!(carrier_of(&agent.status()), ["eth0"]);
+
+        source.set(vec![wired("eth0", 100), wired("wlan0", 600)]);
+        agent
+            .handle
+            .set_adapter_rules(adapter_rules(&[("eth0", shared::AdapterRule::Never)]))
+            .await
+            .unwrap();
+        assert!(
+            carrier_of(&agent.status()).is_empty(),
+            "eth0 is out by its rule and the new adapter is not read until the network changes"
+        );
+        agent.signal(Signal::NetworkChanged).await;
+        sleep(SETTLED).await;
+
+        assert_eq!(carrier_of(&agent.status()), ["wlan0"]);
+        assert_eq!(agent.status().adapters.len(), 2);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

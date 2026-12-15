@@ -1,0 +1,515 @@
+//! The adapter table: the adapters the OS lists with the rules applied to them, and the choice
+//! of the adapter the tunnel and the direct traffic leave from.
+//!
+//! The order the agent tries adapters in is: every adapter with a priority rule, lower numbers
+//! first; then every automatic one, by the OS's metric. A tie in either is broken by id, so the
+//! choice never flips by itself. An adapter is left out of the order when its rule is *never*,
+//! when it cannot carry traffic, and, unless a priority rule names it, when it is a tunnel or a
+//! virtual adapter: GrouPN's own TUN, Tailscale, another VPN, Docker or a VM bridge.
+
+use shared::{AdapterId, AdapterRule, AdapterRules, AdapterSkip, AdapterStatus};
+
+use super::Adapter;
+
+/// The adapters and the rules, which only the current profile's are acted on in this version.
+#[derive(Debug, Clone, Default)]
+pub struct AdapterTable {
+    adapters: Vec<Adapter>,
+    rules: AdapterRules,
+}
+
+impl AdapterTable {
+    pub fn new(rules: AdapterRules) -> Self {
+        Self {
+            adapters: Vec::new(),
+            rules,
+        }
+    }
+
+    /// Replaces the adapters with what the OS lists now.
+    pub fn set_adapters(&mut self, adapters: Vec<Adapter>) {
+        self.adapters = adapters;
+    }
+
+    /// Replaces the rules, which apply to the adapters at once.
+    pub fn set_rules(&mut self, rules: AdapterRules) {
+        self.rules = rules;
+    }
+
+    pub fn rules(&self) -> &AdapterRules {
+        &self.rules
+    }
+
+    pub fn adapters(&self) -> &[Adapter] {
+        &self.adapters
+    }
+
+    /// Returns the adapter with `id`, if it is present.
+    pub fn get(&self, id: &AdapterId) -> Option<&Adapter> {
+        self.adapters.iter().find(|adapter| adapter.id == *id)
+    }
+
+    /// Returns the rule for `id` in the current profile; automatic when it has none.
+    pub fn rule(&self, id: &AdapterId) -> AdapterRule {
+        self.rules.rule_for(id, None)
+    }
+
+    /// Why the agent does not use `adapter`, or `None` while it may be chosen. A *never* rule
+    /// comes first, then what the adapter lacks. A priority rule overrides loop protection, so a
+    /// rule can name a VPN or a virtual adapter, but not one that cannot carry traffic, and never
+    /// GrouPN's own tunnel, which would loop the outer socket back into itself.
+    pub fn skip_reason(&self, adapter: &Adapter) -> Option<AdapterSkip> {
+        let rule = self.rule(&adapter.id);
+        if rule == AdapterRule::Never {
+            return Some(AdapterSkip::Never);
+        }
+        if let Err(missing) = adapter.readiness() {
+            return Some(missing);
+        }
+        match (rule, adapter.protection()) {
+            (_, Some(AdapterSkip::GroupnTunnel)) => Some(AdapterSkip::GroupnTunnel),
+            (AdapterRule::Prefer { .. }, _) => None,
+            (AdapterRule::Automatic | AdapterRule::Never, protection) => protection,
+        }
+    }
+
+    /// Whether `id` is present and may be chosen.
+    pub fn is_eligible(&self, id: &AdapterId) -> bool {
+        self.get(id)
+            .is_some_and(|adapter| self.skip_reason(adapter).is_none())
+    }
+
+    /// The adapter to use: the first in the order that is not in `avoid`, or `None` when there is
+    /// none.
+    pub fn choose(&self, avoid: &[AdapterId]) -> Option<&Adapter> {
+        self.in_order()
+            .into_iter()
+            .find(|adapter| !avoid.contains(&adapter.id))
+    }
+
+    /// Every adapter that may be chosen, in the order they are tried.
+    fn in_order(&self) -> Vec<&Adapter> {
+        let mut eligible: Vec<&Adapter> = self
+            .adapters
+            .iter()
+            .filter(|adapter| self.skip_reason(adapter).is_none())
+            .collect();
+        eligible.sort_by(|a, b| self.rank(a).cmp(&self.rank(b)));
+        eligible
+    }
+
+    fn rank<'a>(&self, adapter: &'a Adapter) -> (u8, u32, &'a AdapterId, u32) {
+        let (group, number) = match self.rule(&adapter.id) {
+            AdapterRule::Prefer { priority } => (0, u32::from(priority.get())),
+            AdapterRule::Automatic | AdapterRule::Never => (1, adapter.metric.unwrap_or(u32::MAX)),
+        };
+        (group, number, &adapter.id, adapter.index)
+    }
+
+    /// The adapters as the status shows them: those that may be chosen in the order they are
+    /// tried, then the others by id, then the adapters a rule names that are not present.
+    /// `carrier` is the adapter the tunnel and the direct traffic leave from, `failing` the ones
+    /// the exit did not answer through.
+    pub fn status(&self, carrier: Option<&AdapterId>, failing: &[AdapterId]) -> Vec<AdapterStatus> {
+        let ordered = self.in_order();
+        let mut skipped: Vec<&Adapter> = self
+            .adapters
+            .iter()
+            .filter(|adapter| !ordered.iter().any(|chosen| std::ptr::eq(*chosen, *adapter)))
+            .collect();
+        skipped.sort_by(|a, b| (&a.id, a.index).cmp(&(&b.id, b.index)));
+        let present = ordered.into_iter().chain(skipped).map(|adapter| {
+            let carries = carrier == Some(&adapter.id);
+            let skip = self.skip_reason(adapter).or_else(|| {
+                failing
+                    .contains(&adapter.id)
+                    .then_some(AdapterSkip::Failing)
+            });
+            AdapterStatus {
+                id: adapter.id.clone(),
+                name: adapter.name.clone(),
+                kind: Some(adapter.kind),
+                present: true,
+                usable: adapter.readiness().is_ok(),
+                rule: self.rule(&adapter.id),
+                skipped: skip,
+                carries_tunnel: carries,
+                carries_direct: carries,
+            }
+        });
+        let mut absent: Vec<&AdapterId> = self
+            .rules
+            .entries()
+            .iter()
+            .filter(|entry| entry.profile().is_none() && self.get(entry.id()).is_none())
+            .map(|entry| entry.id())
+            .collect();
+        absent.sort();
+        let absent = absent.into_iter().map(|id| AdapterStatus {
+            id: id.clone(),
+            name: String::new(),
+            kind: None,
+            present: false,
+            usable: false,
+            rule: self.rule(id),
+            skipped: None,
+            carries_tunnel: false,
+            carries_direct: false,
+        });
+        present.chain(absent).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use shared::{AdapterKind, AdapterRuleEntry};
+
+    use super::*;
+    use crate::adapters::testing::{adapter, wired};
+
+    fn id(text: &str) -> AdapterId {
+        text.parse().unwrap()
+    }
+
+    fn rules(entries: &[(&str, AdapterRule)]) -> AdapterRules {
+        let mut rules = AdapterRules::new();
+        for (name, rule) in entries {
+            rules.set(AdapterRuleEntry::new(id(name), *rule, None));
+        }
+        rules
+    }
+
+    fn prefer(number: u16) -> AdapterRule {
+        AdapterRule::Prefer {
+            priority: std::num::NonZeroU16::new(number).unwrap(),
+        }
+    }
+
+    fn table(adapters: Vec<Adapter>, rules: AdapterRules) -> AdapterTable {
+        let mut table = AdapterTable::new(rules);
+        table.set_adapters(adapters);
+        table
+    }
+
+    fn chosen(table: &AdapterTable) -> Option<String> {
+        table.choose(&[]).map(|adapter| adapter.name.clone())
+    }
+
+    #[test]
+    fn test_automatic_takes_the_lowest_metric() {
+        let table = table(
+            vec![wired("wlan0", 600), wired("eth0", 100)],
+            AdapterRules::new(),
+        );
+
+        assert_eq!(chosen(&table).as_deref(), Some("eth0"));
+    }
+
+    #[test]
+    fn test_an_automatic_tie_goes_to_the_lowest_id_whatever_the_order_the_os_lists_them() {
+        let forward = table(
+            vec![wired("eth2", 100), wired("eth1", 100), wired("eth3", 100)],
+            AdapterRules::new(),
+        );
+        let backward = table(
+            vec![wired("eth3", 100), wired("eth1", 100), wired("eth2", 100)],
+            AdapterRules::new(),
+        );
+
+        assert_eq!(chosen(&forward).as_deref(), Some("eth1"));
+        assert_eq!(chosen(&backward).as_deref(), Some("eth1"));
+    }
+
+    #[test]
+    fn test_a_priority_beats_the_metric_and_a_lower_number_beats_a_higher_one() {
+        let adapters = vec![wired("eth0", 100), wired("wlan0", 600), wired("usb0", 700)];
+        let table = table(
+            adapters,
+            rules(&[("wlan0", prefer(2)), ("usb0", prefer(1))]),
+        );
+
+        assert_eq!(chosen(&table).as_deref(), Some("usb0"));
+        let order: Vec<String> = table.in_order().iter().map(|a| a.name.clone()).collect();
+        assert_eq!(order, ["usb0", "wlan0", "eth0"]);
+    }
+
+    #[test]
+    fn test_adapters_with_the_same_priority_are_tried_in_id_order() {
+        let adapters = vec![wired("wlan0", 100), wired("eth0", 600)];
+        let table = table(
+            adapters,
+            rules(&[("wlan0", prefer(1)), ("eth0", prefer(1))]),
+        );
+
+        assert_eq!(chosen(&table).as_deref(), Some("eth0"));
+    }
+
+    #[test]
+    fn test_a_never_rule_leaves_the_adapter_out_even_when_it_is_the_only_one() {
+        let table = table(
+            vec![wired("eth0", 100), wired("wlan0", 600)],
+            rules(&[("eth0", AdapterRule::Never)]),
+        );
+        assert_eq!(chosen(&table).as_deref(), Some("wlan0"));
+
+        let only = AdapterTable {
+            rules: rules(&[("wlan0", AdapterRule::Never)]),
+            adapters: vec![wired("wlan0", 600)],
+        };
+        assert_eq!(chosen(&only), None);
+        assert_eq!(
+            only.skip_reason(&only.adapters[0]),
+            Some(AdapterSkip::Never)
+        );
+    }
+
+    #[test]
+    fn test_an_adapter_that_cannot_carry_traffic_is_never_chosen_even_with_a_priority() {
+        let mut down = wired("eth0", 100);
+        down.up = false;
+        let mut loopback = adapter("lo", AdapterKind::Loopback);
+        loopback.metric = Some(1);
+        let table = table(
+            vec![down, loopback, wired("wlan0", 600)],
+            rules(&[("eth0", prefer(1)), ("lo", prefer(1))]),
+        );
+
+        assert_eq!(chosen(&table).as_deref(), Some("wlan0"));
+    }
+
+    fn protected_adapters() -> Vec<Adapter> {
+        let mut tailscale = adapter("tailscale0", AdapterKind::Tunnel);
+        tailscale.ipv4 = vec![Ipv4Addr::new(100, 100, 7, 1)];
+        let mut own = adapter("GrouPN Router", AdapterKind::Virtual);
+        own.ipv4 = vec![Ipv4Addr::new(198, 19, 0, 1)];
+        let mut wireguard = adapter("wg-other", AdapterKind::Tunnel);
+        wireguard.ipv4 = vec![Ipv4Addr::new(10, 9, 0, 2)];
+        let docker = adapter("docker0", AdapterKind::Virtual);
+        [tailscale, own, wireguard, docker]
+            .into_iter()
+            .map(|adapter| Adapter {
+                metric: Some(1),
+                ..adapter
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_our_own_tun_tailscale_other_vpns_and_virtual_adapters_are_never_chosen_by_themselves() {
+        let mut adapters = protected_adapters();
+        adapters.push(wired("eth0", 100));
+        let table = table(adapters, AdapterRules::new());
+
+        assert_eq!(chosen(&table).as_deref(), Some("eth0"));
+        let reasons: Vec<Option<AdapterSkip>> = table
+            .adapters()
+            .iter()
+            .map(|adapter| table.skip_reason(adapter))
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                Some(AdapterSkip::Tailscale),
+                Some(AdapterSkip::GroupnTunnel),
+                Some(AdapterSkip::Vpn),
+                Some(AdapterSkip::Virtual),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn test_a_priority_rule_can_still_name_a_protected_adapter() {
+        for name in ["tailscale0", "wg-other", "docker0"] {
+            let mut adapters = protected_adapters();
+            adapters.push(wired("eth0", 100));
+            let table = table(adapters, rules(&[(name, prefer(1))]));
+
+            assert_eq!(chosen(&table).as_deref(), Some(name));
+            assert_eq!(table.skip_reason(table.get(&id(name)).unwrap()), None);
+        }
+    }
+
+    #[test]
+    fn test_a_priority_rule_cannot_name_our_own_tunnel() {
+        let mut adapters = protected_adapters();
+        adapters.push(wired("eth0", 100));
+        let table = table(adapters, rules(&[("GrouPN Router", prefer(1))]));
+
+        assert_eq!(chosen(&table).as_deref(), Some("eth0"));
+        assert_eq!(
+            table.skip_reason(table.get(&id("GrouPN Router")).unwrap()),
+            Some(AdapterSkip::GroupnTunnel)
+        );
+    }
+
+    #[test]
+    fn test_an_automatic_rule_does_not_unprotect_an_adapter_and_never_still_wins() {
+        let mut adapters = protected_adapters();
+        adapters.push(wired("eth0", 100));
+        let mut explicit = rules(&[("docker0", AdapterRule::Automatic)]);
+        explicit.set(AdapterRuleEntry::new(
+            id("wg-other"),
+            AdapterRule::Never,
+            None,
+        ));
+        let table = table(adapters, explicit);
+
+        assert_eq!(chosen(&table).as_deref(), Some("eth0"));
+        assert_eq!(
+            table.skip_reason(table.get(&id("wg-other")).unwrap()),
+            Some(AdapterSkip::Never)
+        );
+    }
+
+    #[test]
+    fn test_choose_passes_over_avoided_adapters_and_says_none_when_all_are() {
+        let table = table(
+            vec![wired("eth0", 100), wired("wlan0", 600)],
+            AdapterRules::new(),
+        );
+
+        let first = table.choose(&[id("eth0")]).map(|a| a.name.clone());
+        let none = table.choose(&[id("eth0"), id("wlan0")]);
+
+        assert_eq!(first.as_deref(), Some("wlan0"));
+        assert!(none.is_none());
+    }
+
+    #[test]
+    fn test_a_missing_metric_ranks_last_among_automatic_adapters() {
+        let mut unknown = wired("eth0", 100);
+        unknown.metric = None;
+        let table = table(vec![unknown, wired("wlan0", 9000)], AdapterRules::new());
+
+        assert_eq!(chosen(&table).as_deref(), Some("wlan0"));
+    }
+
+    #[test]
+    fn test_a_rule_for_another_profile_changes_nothing() {
+        let mut other = AdapterRules::new();
+        other.set(AdapterRuleEntry::new(
+            id("eth0"),
+            AdapterRule::Never,
+            Some("work".to_owned()),
+        ));
+        let table = table(vec![wired("eth0", 100)], other);
+
+        assert_eq!(chosen(&table).as_deref(), Some("eth0"));
+        assert!(
+            table.status(None, &[]).len() == 1,
+            "and shows no absent entry for it"
+        );
+    }
+
+    #[test]
+    fn test_status_lists_the_order_then_the_skipped_then_the_absent_rules() {
+        let mut down = wired("aaa", 1);
+        down.up = false;
+        let adapters = vec![down, wired("wlan0", 600), wired("eth0", 100)];
+        let table = table(
+            adapters,
+            rules(&[
+                ("zzz-gone", prefer(1)),
+                ("eth0", prefer(2)),
+                ("old", AdapterRule::Never),
+            ]),
+        );
+
+        let status = table.status(Some(&id("eth0")), &[]);
+
+        let names: Vec<&str> = status.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(names, ["eth0", "wlan0", "aaa", "old", "zzz-gone"]);
+    }
+
+    #[test]
+    fn test_status_marks_the_carrier_and_says_why_each_other_adapter_is_skipped() {
+        let mut down = wired("eth1", 50);
+        down.up = false;
+        let mut no_route = wired("eth2", 50);
+        no_route.gateway = None;
+        let mut adapters = vec![wired("eth0", 100), wired("wlan0", 600), down, no_route];
+        adapters.extend(protected_adapters());
+        let table = table(
+            adapters,
+            rules(&[("wlan0", AdapterRule::Never), ("eth0", prefer(3))]),
+        );
+
+        let status = table.status(Some(&id("eth0")), &[]);
+
+        let entry = |name: &str| status.iter().find(|entry| entry.id == id(name)).unwrap();
+        assert!(entry("eth0").carries_tunnel && entry("eth0").carries_direct);
+        assert_eq!(entry("eth0").rule, prefer(3));
+        assert_eq!(entry("eth0").skipped, None);
+        assert!(!entry("wlan0").carries_tunnel);
+        assert_eq!(entry("wlan0").skipped, Some(AdapterSkip::Never));
+        assert!(
+            entry("wlan0").usable,
+            "never is a rule, not a fault of the adapter"
+        );
+        assert_eq!(entry("eth1").skipped, Some(AdapterSkip::LinkDown));
+        assert!(!entry("eth1").usable);
+        assert_eq!(entry("eth2").skipped, Some(AdapterSkip::NoDefaultRoute));
+        assert_eq!(entry("tailscale0").skipped, Some(AdapterSkip::Tailscale));
+        assert_eq!(
+            entry("GrouPN Router").skipped,
+            Some(AdapterSkip::GroupnTunnel)
+        );
+        assert_eq!(entry("wg-other").skipped, Some(AdapterSkip::Vpn));
+        assert_eq!(entry("docker0").skipped, Some(AdapterSkip::Virtual));
+        assert!(status.iter().filter(|entry| entry.carries_tunnel).count() == 1);
+    }
+
+    #[test]
+    fn test_status_shows_a_rule_for_an_adapter_that_is_not_present_as_such() {
+        let table = table(
+            vec![wired("eth0", 100)],
+            rules(&[("{GONE}", prefer(1)), ("eth0", AdapterRule::Automatic)]),
+        );
+
+        let status = table.status(None, &[]);
+
+        let gone = status
+            .iter()
+            .find(|entry| entry.id == id("{GONE}"))
+            .unwrap();
+        assert!(!gone.present && !gone.usable);
+        assert_eq!(gone.rule, prefer(1));
+        assert_eq!(gone.kind, None);
+        assert_eq!(gone.name, "");
+        assert_eq!(gone.skipped, None);
+        assert_eq!(status.len(), 2);
+    }
+
+    #[test]
+    fn test_status_says_failing_for_an_adapter_the_exit_did_not_answer_through() {
+        let table = table(vec![wired("eth0", 100)], AdapterRules::new());
+
+        let status = table.status(Some(&id("eth0")), &[id("eth0")]);
+
+        assert_eq!(status[0].skipped, Some(AdapterSkip::Failing));
+        assert!(status[0].carries_tunnel, "a failing carrier still carries");
+    }
+
+    #[test]
+    fn test_status_of_a_table_with_no_adapter_and_no_rule_is_empty() {
+        assert!(AdapterTable::default().status(None, &[]).is_empty());
+    }
+
+    #[test]
+    fn test_status_when_no_adapter_is_usable_says_so_for_each_and_carries_nowhere() {
+        let mut down = wired("eth0", 100);
+        down.up = false;
+        let table = table(vec![down], AdapterRules::new());
+
+        let status = table.status(None, &[]);
+
+        assert!(table.choose(&[]).is_none());
+        assert_eq!(status.len(), 1);
+        assert!(!status[0].usable);
+        assert!(!status[0].carries_tunnel && !status[0].carries_direct);
+        assert_eq!(status[0].skipped, Some(AdapterSkip::LinkDown));
+    }
+}

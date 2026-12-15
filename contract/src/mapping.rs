@@ -57,6 +57,7 @@ macro_rules! enum_mapping {
     };
 }
 
+mod adapters;
 mod admin;
 mod errors;
 mod peers;
@@ -66,6 +67,7 @@ mod services;
 mod status;
 
 pub use admin::admin_outcome_to_proto;
+pub use rules::rule_import_to_proto;
 pub use services::{service_list_as_of, service_list_to_proto};
 
 /// A `shared` enum that a message stores as the `i32` of its generated enum.

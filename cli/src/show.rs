@@ -6,9 +6,9 @@ use anyhow::{Context, Result};
 use contract::{BundleSummary, ServiceView, v1};
 pub use shared::status_text::status;
 use shared::{
-    AppEnforcement, AppRule, AppRuleStatus, AuditOutcome, DeviceKind, LocalService, Presence,
-    Protocol, Reachability, RoutingRule, RuleImport, RuleListKind, RuleLists, SkipReason,
-    Timestamp,
+    AdapterId, AdapterRule, AdapterStatus, AppEnforcement, AppRule, AppRuleStatus, AuditOutcome,
+    DeviceKind, LocalService, Presence, Protocol, Reachability, RoutingRule, RuleImport,
+    RuleListKind, RuleLists, SkipReason, Timestamp,
     api::{AuditLog, PeerList},
     status_text::ago,
 };
@@ -57,13 +57,117 @@ pub fn rules(rules: &RuleLists, status: Option<&AppRuleStatus>) -> String {
     text
 }
 
+/// The adapters, one per line: name, kind, rule, id, and what the agent does with it. Columns
+/// line up; an adapter a rule names that is not present has `-` for its name and kind.
+pub fn adapters(adapters: &[AdapterStatus]) -> String {
+    if adapters.is_empty() {
+        return "no adapters known on this device\n".to_owned();
+    }
+    let rows: Vec<[String; 5]> = adapters
+        .iter()
+        .map(|adapter| {
+            [
+                if adapter.present {
+                    adapter.name.clone()
+                } else {
+                    "-".to_owned()
+                },
+                adapter
+                    .kind
+                    .map_or_else(|| "-".to_owned(), |kind| kind.to_string()),
+                adapter.rule.to_string(),
+                adapter.id.to_string(),
+                adapter_state(adapter),
+            ]
+        })
+        .collect();
+    let widths: [usize; 4] = std::array::from_fn(|column| {
+        rows.iter()
+            .map(|row| row[column].chars().count())
+            .max()
+            .unwrap_or(0)
+    });
+    let mut text = String::new();
+    for row in &rows {
+        for (cell, width) in row.iter().zip(widths) {
+            let _ = write!(text, "{cell:<width$}  ");
+        }
+        text.push_str(&row[4]);
+        text.push('\n');
+    }
+    text
+}
+
+/// What the agent does with one adapter.
+fn adapter_state(adapter: &AdapterStatus) -> String {
+    if !adapter.present {
+        return "not present now".to_owned();
+    }
+    let carried = match (adapter.carries_tunnel, adapter.carries_direct) {
+        (true, true) => Some("in use: tunnel and direct traffic"),
+        (true, false) => Some("in use: tunnel"),
+        (false, true) => Some("in use: direct traffic"),
+        (false, false) => None,
+    };
+    match (carried, adapter.skipped) {
+        (Some(carried), Some(skip)) => format!("{carried}; {skip}"),
+        (Some(carried), None) => carried.to_owned(),
+        (None, Some(skip)) => format!("skipped: {skip}"),
+        (None, None) if adapter.usable => "ready".to_owned(),
+        (None, None) => "not usable".to_owned(),
+    }
+}
+
+/// How an adapter is named in a line: its name while it is present, else its id.
+pub fn adapter_label(adapters: &[AdapterStatus], id: &AdapterId) -> String {
+    adapters
+        .iter()
+        .find(|adapter| adapter.present && adapter.id == *id)
+        .map_or_else(|| id.to_string(), |adapter| adapter.name.clone())
+}
+
+/// What `adapters prefer`, `never` and `auto` print once the agent has stored the rule, saying
+/// when the adapter is not present, so that the rule waits for it.
+pub fn adapter_rule_stored(
+    adapters: &[AdapterStatus],
+    id: &AdapterId,
+    rule: AdapterRule,
+) -> String {
+    let label = adapter_label(adapters, id);
+    let present = adapters
+        .iter()
+        .any(|adapter| adapter.present && adapter.id == *id);
+    let waits = if present {
+        ""
+    } else {
+        " (not present now; the rule waits for it)"
+    };
+    match rule {
+        AdapterRule::Automatic => format!("stored: {label} is automatic{waits}"),
+        AdapterRule::Prefer { priority } => {
+            format!("stored: {label} is tried at priority {priority}{waits}")
+        }
+        AdapterRule::Never => format!("stored: {label} is never used{waits}"),
+    }
+}
+
 /// What a rules-file import added, or would add, and each line it skipped with the reason.
-pub fn rule_import(report: &RuleImport, dry_run: bool) -> String {
+/// `adapters_applied` is how many adapters' rules the file's `[adapters]` section set.
+pub fn rule_import(report: &RuleImport, adapters_applied: u32, dry_run: bool) -> String {
     let verb = if dry_run { "would add" } else { "added" };
     let mut text = format!(
         "{verb} {} always and {} never\n",
         report.added.always, report.added.never
     );
+    if adapters_applied > 0 {
+        let noun = if adapters_applied == 1 {
+            "rule"
+        } else {
+            "rules"
+        };
+        let verb = if dry_run { "would set" } else { "set" };
+        let _ = writeln!(text, "{verb} {adapters_applied} adapter {noun}");
+    }
     for skipped in &report.skipped {
         let reason = match &skipped.reason {
             SkipReason::AlreadyIn(list) => format!("already in {list}"),
@@ -489,11 +593,132 @@ mod tests {
         let mut lists = RuleLists::new();
         let report = lists.import(b"[always]\nexample.com\nexample.com\n[never]\n300.1.1.1\n");
         assert_eq!(
-            rule_import(&report, true),
+            rule_import(&report, 0, true),
             "would add 1 always and 0 never\n\
              skipped line 3: example.com, already in always via VPN\n\
              skipped line 5: 300.1.1.1, \"300.1.1.1\" is not a valid address\n"
         );
-        assert!(rule_import(&report, false).starts_with("added 1 always"));
+        assert!(rule_import(&report, 0, false).starts_with("added 1 always"));
+    }
+
+    #[test]
+    fn test_rule_import_says_how_many_adapter_rules_it_set_only_when_there_are_some() {
+        let mut lists = RuleLists::new();
+        let report = lists.import(b"[always]\nexample.com\n");
+
+        assert_eq!(
+            rule_import(&report, 1, false),
+            "added 1 always and 0 never\nset 1 adapter rule\n"
+        );
+        assert_eq!(
+            rule_import(&report, 2, true),
+            "would add 1 always and 0 never\nwould set 2 adapter rules\n"
+        );
+        assert!(!rule_import(&report, 0, false).contains("adapter"));
+    }
+
+    fn adapter(id: &str, name: &str, rule: AdapterRule) -> AdapterStatus {
+        AdapterStatus {
+            id: id.parse().unwrap(),
+            name: name.to_owned(),
+            kind: Some(shared::AdapterKind::Wired),
+            present: true,
+            usable: true,
+            rule,
+            skipped: None,
+            carries_tunnel: false,
+            carries_direct: false,
+        }
+    }
+
+    fn absent(id: &str, rule: AdapterRule) -> AdapterStatus {
+        AdapterStatus {
+            name: String::new(),
+            kind: None,
+            present: false,
+            usable: false,
+            ..adapter(id, "", rule)
+        }
+    }
+
+    fn prefer(number: u16) -> AdapterRule {
+        AdapterRule::Prefer {
+            priority: NonZeroU16::new(number).unwrap(),
+        }
+    }
+
+    #[test]
+    fn test_adapters_with_none_known_says_so() {
+        assert_eq!(adapters(&[]), "no adapters known on this device\n");
+    }
+
+    #[test]
+    fn test_adapters_lines_up_name_kind_rule_id_and_state() {
+        let mut eth0 = adapter("aa:bb:cc:dd:ee:01", "eth0", prefer(1));
+        eth0.carries_tunnel = true;
+        eth0.carries_direct = true;
+        let mut wlan0 = adapter("{3F25}", "Wi-Fi", AdapterRule::Automatic);
+        wlan0.kind = Some(shared::AdapterKind::Wireless);
+        let mut docker = adapter("docker0", "docker0", AdapterRule::Automatic);
+        docker.kind = Some(shared::AdapterKind::Virtual);
+        docker.skipped = Some(shared::AdapterSkip::Virtual);
+        let mut down = adapter("eth9", "eth9", AdapterRule::Never);
+        down.usable = false;
+        down.skipped = Some(shared::AdapterSkip::Never);
+
+        let text = adapters(&[eth0, wlan0, docker, down, absent("{GONE}", prefer(2))]);
+
+        let expected = [
+            "eth0     wired     priority 1  aa:bb:cc:dd:ee:01  in use: tunnel and direct traffic",
+            "Wi-Fi    wireless  automatic   {3F25}             ready",
+            "docker0  virtual   automatic   docker0            skipped: a virtual adapter",
+            "eth9     wired     never       eth9               skipped: never, by its rule",
+            "-        -         priority 2  {GONE}             not present now",
+        ];
+        assert_eq!(text, format!("{}\n", expected.join("\n")));
+    }
+
+    #[test]
+    fn test_adapter_state_says_what_carries_and_why_a_carrier_is_also_flagged() {
+        let mut tunnel_only = adapter("eth0", "eth0", AdapterRule::Automatic);
+        tunnel_only.carries_tunnel = true;
+        let mut failing = tunnel_only.clone();
+        failing.carries_direct = true;
+        failing.skipped = Some(shared::AdapterSkip::Failing);
+        let mut direct_only = adapter("eth1", "eth1", AdapterRule::Automatic);
+        direct_only.carries_direct = true;
+        let mut unusable = adapter("eth2", "eth2", AdapterRule::Automatic);
+        unusable.usable = false;
+
+        assert_eq!(adapter_state(&tunnel_only), "in use: tunnel");
+        assert_eq!(adapter_state(&direct_only), "in use: direct traffic");
+        assert_eq!(
+            adapter_state(&failing),
+            "in use: tunnel and direct traffic; the exit did not answer through it"
+        );
+        assert_eq!(adapter_state(&unusable), "not usable");
+    }
+
+    #[test]
+    fn test_adapter_rule_stored_names_the_adapter_and_says_when_the_rule_waits() {
+        let here = [adapter("{3F25}", "Wi-Fi", AdapterRule::Automatic)];
+        let id = |text: &str| text.parse::<AdapterId>().unwrap();
+
+        assert_eq!(
+            adapter_rule_stored(&here, &id("{3F25}"), prefer(2)),
+            "stored: Wi-Fi is tried at priority 2"
+        );
+        assert_eq!(
+            adapter_rule_stored(&here, &id("{3f25}"), AdapterRule::Never),
+            "stored: Wi-Fi is never used"
+        );
+        assert_eq!(
+            adapter_rule_stored(&here, &id("{GONE}"), AdapterRule::Never),
+            "stored: {GONE} is never used (not present now; the rule waits for it)"
+        );
+        assert_eq!(
+            adapter_rule_stored(&here, &id("{3F25}"), AdapterRule::Automatic),
+            "stored: Wi-Fi is automatic"
+        );
     }
 }
