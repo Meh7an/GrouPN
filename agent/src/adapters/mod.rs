@@ -10,14 +10,16 @@
 //! keeps to what a test can run on fakes.
 //!
 //! The OS sources sit beside it. Until an OS has its source, [`system_source`] reads no adapter,
-//! the status says so, and the rules are only stored. Linux (`LinuxAdapters`) and Windows
-//! (`WindowsAdapters`) have theirs; each OS's constant below says how far its agent enforces the
-//! rules.
+//! the status says so, and the rules are only stored. Linux (`LinuxAdapters`), Windows
+//! (`WindowsAdapters`) and macOS (`MacAdapters`) have theirs; each OS's constant below says how
+//! far its agent enforces the rules.
 
 mod adapter;
 mod failover;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 mod source;
 mod table;
 #[cfg(test)]
@@ -34,6 +36,8 @@ pub use failover::{
 };
 #[cfg(target_os = "linux")]
 pub use linux::LinuxAdapters;
+#[cfg(target_os = "macos")]
+pub use macos::MacAdapters;
 use shared::{AdapterEnforcement, AdapterId, AdapterRules, AdapterStatus};
 pub use source::{AdapterSource, NoAdapters, system_source};
 pub use table::AdapterTable;
@@ -53,8 +57,11 @@ pub const LINUX_ADAPTER_ENFORCEMENT: AdapterEnforcement = AdapterEnforcement::Ex
 /// direct sockets, so they follow the chosen adapter too.
 pub const WINDOWS_ADAPTER_ENFORCEMENT: AdapterEnforcement = AdapterEnforcement::Exact;
 
-/// The macOS agent reads no adapter and binds no socket yet.
-pub const MACOS_ADAPTER_ENFORCEMENT: AdapterEnforcement = AdapterEnforcement::NotYet;
+/// How far the macOS agent enforces adapter rules: best-effort. Its sockets are kept on the
+/// chosen interface with `IP_BOUND_IF` and move together as on the other OSes, but another VPN
+/// that sets `includeAllNetworks` can override `IP_BOUND_IF`, and the M3.3 check on a real Mac
+/// was read-only (no failover was run there).
+pub const MACOS_ADAPTER_ENFORCEMENT: AdapterEnforcement = AdapterEnforcement::BestEffort;
 
 /// What this build's OS does with adapter rules.
 pub const fn current_enforcement() -> AdapterEnforcement {

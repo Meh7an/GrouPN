@@ -20,7 +20,7 @@ mod app_rules;
 mod batch;
 #[cfg(any(target_os = "macos", test))]
 mod bsd_routes;
-#[cfg(any(target_os = "linux", windows, test))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos", test))]
 mod found;
 #[cfg(any(target_os = "linux", test))]
 mod kernel_routes;
@@ -28,6 +28,8 @@ mod kernel_routes;
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(any(target_os = "macos", test))]
+mod macos_adapters;
 #[cfg(any(target_os = "macos", test))]
 mod macos_output;
 #[cfg(any(windows, test))]

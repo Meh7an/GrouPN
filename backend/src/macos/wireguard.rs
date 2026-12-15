@@ -13,15 +13,22 @@
 
 use std::{
     fs, io,
-    net::{IpAddr, Ipv4Addr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    num::NonZeroU32,
     os::fd::AsRawFd,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
 
-use router::{Event, Network};
-use shared::{ClientProfile, Ipv4Network, Timestamp, method::overlay_network};
+use router::{
+    Event, Network,
+    socket2::{Domain, Protocol, Socket, Type},
+};
+use shared::{
+    ClientProfile, Ipv4Network, Timestamp,
+    method::{SERVER_OVERLAY_ADDRESS, overlay_network},
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -41,6 +48,8 @@ use crate::{
 
 /// Where wireguard-go puts its UAPI socket, `<utun>.sock`.
 const UAPI_DIR: &str = "/var/run/wireguard";
+/// The hub's discard port, which the nudge goes to.
+const DISCARD_PORT: u16 = 9;
 const PID_FILE: &str = "wireguard-go.pid";
 /// What a hand-over leaves for the next run: wireguard-go's pid and its utun.
 const HANDOVER_FILE: &str = "wireguard-go.handover";
@@ -207,6 +216,29 @@ impl WireGuard {
                 Err(error)
             }
         }
+    }
+
+    /// Sends the hub one datagram through the utun, to its discard port. wgframe's stream was
+    /// just replaced, and the hub's WireGuard keeps sending to the old stream's endpoint until a
+    /// packet from this device shows it the new one (M0.4 measured 15 s of silence without it).
+    ///
+    /// # Errors
+    /// Returns why the utun or the socket failed; WireGuard not up is
+    /// [`io::ErrorKind::NotFound`].
+    pub async fn nudge(&self) -> io::Result<()> {
+        let name = self
+            .running
+            .lock()
+            .await
+            .as_ref()
+            .map(|running| running.name.clone())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "WireGuard is not up"))?;
+        let index = NonZeroU32::new(sys::interface_index(&name)?);
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.bind_device_by_index_v4(index)?;
+        let hub = SocketAddr::from((SERVER_OVERLAY_ADDRESS, DISCARD_PORT));
+        socket.send_to(&[0], &hub.into())?;
+        Ok(())
     }
 
     /// Takes WireGuard down; nothing to take down is no error.

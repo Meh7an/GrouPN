@@ -30,10 +30,11 @@ use tokio::{
 use tun_rs::{DeviceBuilder, InterruptEvent, SyncDevice};
 
 use super::{
+    adapters,
     dns::Store,
     notices,
     owners::{self, MacOwners},
-    sys,
+    sys::{self, interface_name},
 };
 use crate::{
     bsd_routes::{self, Path, Route, Via},
@@ -76,6 +77,14 @@ struct Shared {
     overlay: OverlaySlot,
     /// Which process holds the socket a flow came from, for the per-app rules.
     owners: MacOwners,
+    /// The adapter the agent chose for direct traffic, by interface index, which the direct
+    /// sockets are bound to in place of the physical path's; `None` leaves them on the physical
+    /// path.
+    adapter: Mutex<Option<NonZeroU32>>,
+    /// The chosen adapter's own DNS servers, which the router asks while its direct sockets are
+    /// bound there: the physical path's may not answer from another adapter. Empty while none is
+    /// chosen, before they are read, or when it has none.
+    adapter_resolvers: Mutex<Vec<SocketAddr>>,
 }
 
 /// What is set in macOS now.
@@ -130,6 +139,8 @@ impl TunPlatform {
             physical: Mutex::new(physical),
             overlay: OverlaySlot::default(),
             owners: owners::owners(),
+            adapter: Mutex::new(None),
+            adapter_resolvers: Mutex::default(),
         });
         let notices = notices::listen()?;
         let watch = tokio::spawn(follow(Arc::downgrade(&shared), notices));
@@ -144,6 +155,23 @@ impl TunPlatform {
     pub fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
         if self.shared.overlay.set(interface.clone()) {
             tracing::debug!(?interface, "the pinned services' interface changed");
+        }
+    }
+
+    /// Keeps the direct sockets on the interface with `index`, which the agent's adapter rules
+    /// chose, or on the physical path again for `None`; the router then asks that interface's
+    /// DNS servers. Sockets already open keep their interface.
+    pub fn set_adapter(&self, index: Option<u32>) {
+        let index = index.and_then(NonZeroU32::new);
+        let previous = std::mem::replace(&mut *lock(&self.shared.adapter), index);
+        if previous == index {
+            return;
+        }
+        tracing::debug!(?index, "the direct sockets' adapter changed");
+        lock(&self.shared.adapter_resolvers).clear();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let shared = Arc::clone(&self.shared);
+            runtime.spawn(async move { shared.read_adapter_resolvers().await });
         }
     }
 }
@@ -235,8 +263,43 @@ impl Shared {
         });
     }
 
+    /// Reads the chosen adapter's DNS servers, and keeps them while it is still the one chosen.
+    async fn read_adapter_resolvers(&self) {
+        let Some(index) = *lock(&self.adapter) else {
+            return;
+        };
+        let read = spawn_blocking(move || {
+            let name = interface_name(index)?;
+            adapters::dns_of_interface(&name)
+        })
+        .await
+        .map_err(io::Error::other)
+        .and_then(|read| read);
+        match read {
+            Ok(servers) => {
+                if *lock(&self.adapter) == Some(index) {
+                    *lock(&self.adapter_resolvers) = servers;
+                }
+            }
+            Err(error) => {
+                tracing::debug!(%error, %index, "reading the chosen adapter's DNS failed")
+            }
+        }
+    }
+
+    /// The DNS servers the router asks: the chosen adapter's, else the physical path's.
+    fn resolvers(&self) -> Vec<SocketAddr> {
+        let chosen = lock(&self.adapter_resolvers).clone();
+        if chosen.is_empty() {
+            lock(&self.physical).resolvers.clone()
+        } else {
+            chosen
+        }
+    }
+
     /// Follows the physical network: excluded routes move to its new path.
     async fn network_changed(&self) {
+        self.read_adapter_resolvers().await;
         let mut applied = self.network.lock().await;
         let found = match self.read_physical(&applied).await {
             Ok(found) => found,
@@ -473,8 +536,15 @@ impl Platform for TunPlatform {
     }
 
     fn bind(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
-        let physical = lock(&self.shared.physical);
         let v6 = domain == Domain::IPV6;
+        if let Some(index) = *lock(&self.shared.adapter) {
+            return if v6 {
+                socket.bind_device_by_index_v6(Some(index))
+            } else {
+                socket.bind_device_by_index_v4(Some(index))
+            };
+        }
+        let physical = lock(&self.shared.physical);
         let path = if v6 {
             physical.v6.as_ref().or(physical.v4.as_ref())
         } else {
@@ -502,7 +572,7 @@ impl Platform for TunPlatform {
     }
 
     fn resolvers(&self) -> Vec<SocketAddr> {
-        lock(&self.shared.physical).resolvers.clone()
+        self.shared.resolvers()
     }
 
     fn physical(&self) -> watch::Receiver<PhysicalPath> {

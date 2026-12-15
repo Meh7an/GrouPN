@@ -78,6 +78,23 @@ pub fn interface_index(name: &str) -> io::Result<u32> {
     }
 }
 
+/// The name of the interface with `index`.
+///
+/// # Errors
+/// Returns why the system does not know it.
+pub fn interface_name(index: std::num::NonZeroU32) -> io::Result<String> {
+    let mut name = [0 as libc::c_char; libc::IF_NAMESIZE];
+    // SAFETY: `name` has room for IF_NAMESIZE bytes, as the call requires.
+    let found = unsafe { libc::if_indextoname(index.get(), name.as_mut_ptr()) };
+    if found.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: on success the call wrote a NUL-terminated name into `name`.
+    Ok(unsafe { CStr::from_ptr(name.as_ptr()) }
+        .to_string_lossy()
+        .into_owned())
+}
+
 /// The executable process `pid` runs; `None` when there is no such process.
 pub fn executable(pid: u32) -> Option<PathBuf> {
     let pid = i32::try_from(pid).ok()?;

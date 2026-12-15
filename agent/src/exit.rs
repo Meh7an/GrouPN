@@ -1,12 +1,12 @@
 //! The real transport behind the agent's [`Transport`] trait (M2.7): `transport::Client`, wgframe's
 //! stream through it, and its events as signals.
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::num::NonZeroU32;
 use std::{fmt, io, sync::Arc, time::Duration};
 
 use overlay_core::TransportConfig;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use router::socket2::SockRef;
 use shared::{Exit, ExitFailure};
 use tokio::{
@@ -75,9 +75,10 @@ impl Transport for Client {
     }
 }
 
-/// Keeps a dial's socket on the adapter with interface `index`: `SO_BINDTOIFINDEX`, which makes
-/// the kernel route the socket's traffic out of that interface alone.
-#[cfg(target_os = "linux")]
+/// Keeps a dial's socket on the adapter with interface `index`: `SO_BINDTOIFINDEX` on Linux and
+/// `IP_BOUND_IF` on macOS, which make the kernel route the socket's traffic out of that
+/// interface alone.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn adapter_bind(index: u32) -> Bind {
     Arc::new(move |socket, address| {
         let index = NonZeroU32::new(index).ok_or(io::ErrorKind::InvalidInput)?;
@@ -99,8 +100,8 @@ fn adapter_bind(index: u32) -> Bind {
     })
 }
 
-/// macOS reads no adapter yet, so nothing asks for a bind there.
-#[cfg(not(any(target_os = "linux", windows)))]
+/// Another OS reads no adapter, so nothing asks for a bind there.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn adapter_bind(_index: u32) -> Bind {
     Arc::new(|_, _| {
         Err(io::Error::new(
@@ -146,5 +147,46 @@ mod tests {
         );
         assert_eq!(signals.recv().await, Some(Signal::ExitClosed));
         assert_eq!(signals.recv().await, None);
+    }
+
+    /// The loopback interface's index, which every OS has.
+    #[cfg(unix)]
+    fn loopback_index() -> u32 {
+        let name = if cfg!(target_os = "macos") {
+            c"lo0"
+        } else {
+            c"lo"
+        };
+        // SAFETY: `name` is a NUL-terminated string that outlives the call.
+        unsafe { libc::if_nametoindex(name.as_ptr()) }
+    }
+
+    /// Windows numbers its loopback interface 1.
+    #[cfg(windows)]
+    fn loopback_index() -> u32 {
+        1
+    }
+
+    #[tokio::test]
+    async fn test_an_ipv6_dial_is_kept_on_the_adapter_chosen() {
+        let socket = tokio::net::TcpSocket::new_v6().unwrap();
+        let index = loopback_index();
+
+        let bound = adapter_bind(index)(&socket, "[::1]:443".parse().unwrap());
+
+        // Linux before 5.7 lets only a privileged process bind a socket to a link.
+        if cfg!(target_os = "linux")
+            && bound.as_ref().is_err_and(|error| {
+                error.raw_os_error() == Some(1) || error.raw_os_error() == Some(13)
+            })
+        {
+            return;
+        }
+        bound.unwrap();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        assert_eq!(
+            SockRef::from(&socket).device_index_v6().unwrap(),
+            NonZeroU32::new(index)
+        );
     }
 }

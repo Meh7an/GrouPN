@@ -431,11 +431,14 @@ device's agent acts on the rules or only stores them:
   adapter is named by its GUID, shown with its name from Settings ("Ethernet 2"). Applications on
   the *never* list reach the router and leave on its connections, so they follow the adapter
   chosen too.
-- **macOS: only stored.** The agent does not read the adapters or bind a socket yet, so the list
-  says so, the status says "not enforced on this device yet", and no rule changes which adapter
-  carries the traffic. It gets its part in a later step.
+- **macOS: enforced, best-effort.** The agent reads the interfaces and the network services from
+  SystemConfiguration and keeps its connections on the interface chosen with `IP_BOUND_IF`, as
+  the other systems do. macOS ranks the ways out by the service order in **System Settings >
+  Network**, so that order is the adapters' metric, and only an interface whose service has a
+  router can carry the tunnel. Another VPN set to route all traffic can override the binding, so
+  the list says best-effort.
 
-How the agent follows the adapters on Linux and Windows:
+How the agent follows the adapters:
 
 - When the adapter in use loses its link or goes away, the tunnel moves to the next adapter at
   once, without waiting for a probe.

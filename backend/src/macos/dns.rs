@@ -168,7 +168,10 @@ fn resolvers(store: &SCDynamicStore) -> Vec<SocketAddr> {
         .collect()
 }
 
-fn dictionary(store: &SCDynamicStore, key: &str) -> Option<CFDictionary<CFString, CFType>> {
+pub(super) fn dictionary(
+    store: &SCDynamicStore,
+    key: &str,
+) -> Option<CFDictionary<CFString, CFType>> {
     let value: CFPropertyList = store.get(key)?;
     value.downcast_into::<CFDictionary>().map(|dictionary| {
         // SAFETY: the dynamic store's dictionaries are keyed by strings.
@@ -178,14 +181,20 @@ fn dictionary(store: &SCDynamicStore, key: &str) -> Option<CFDictionary<CFString
     })
 }
 
-fn string(dictionary: &CFDictionary<CFString, CFType>, key: &'static str) -> Option<String> {
+pub(super) fn string(
+    dictionary: &CFDictionary<CFString, CFType>,
+    key: &'static str,
+) -> Option<String> {
     dictionary
         .find(CFString::from_static_string(key))?
         .downcast::<CFString>()
         .map(|text| text.to_string())
 }
 
-fn strings(dictionary: &CFDictionary<CFString, CFType>, key: &'static str) -> Option<Vec<String>> {
+pub(super) fn strings(
+    dictionary: &CFDictionary<CFString, CFType>,
+    key: &'static str,
+) -> Option<Vec<String>> {
     let array = dictionary
         .find(CFString::from_static_string(key))?
         .downcast::<CFArray>()?;

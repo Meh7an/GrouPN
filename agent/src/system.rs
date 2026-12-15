@@ -5,6 +5,8 @@ use std::{io, path::PathBuf};
 
 #[cfg(target_os = "linux")]
 use agent::adapters::LinuxAdapters;
+#[cfg(target_os = "macos")]
+use agent::adapters::MacAdapters;
 #[cfg(windows)]
 use agent::adapters::WindowsAdapters;
 use agent::{
@@ -331,6 +333,17 @@ where
     );
     #[cfg(target_os = "linux")]
     let (agent, _adapter_watch) = match LinuxAdapters::start(handle.signals()).await {
+        Ok((source, watch)) => (agent.with_adapter_source(source), Some(watch)),
+        Err(error) => {
+            tracing::warn!(%error, "the adapters cannot be read; adapter rules are only stored");
+            (
+                agent.with_adapter_enforcement(shared::AdapterEnforcement::NotYet),
+                None,
+            )
+        }
+    };
+    #[cfg(target_os = "macos")]
+    let (agent, _adapter_watch) = match MacAdapters::start(handle.signals()).await {
         Ok((source, watch)) => (agent.with_adapter_source(source), Some(watch)),
         Err(error) => {
             tracing::warn!(%error, "the adapters cannot be read; adapter rules are only stored");
