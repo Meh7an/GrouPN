@@ -153,7 +153,8 @@ impl Executables for ProcessApi {
 mod tests {
     use std::{
         net::{TcpListener, TcpStream, UdpSocket},
-        process,
+        process, thread,
+        time::Duration,
     };
 
     use router::{FlowKey, FlowOwners, Lookup};
@@ -165,6 +166,11 @@ mod tests {
         batch::Table,
         sockets::{Found, find},
     };
+
+    /// How often a test reads again while another test's forked child briefly shares this
+    /// process's descriptors, which makes a socket's owner ambiguous.
+    const RETRIES: usize = 200;
+    const RETRY_PAUSE: Duration = Duration::from_millis(5);
 
     fn own_pid() -> u32 {
         process::id()
@@ -211,62 +217,64 @@ mod tests {
         let connected = UdpSocket::bind("127.0.0.1:0").unwrap();
         connected.connect(datagrams.local_addr().unwrap()).unwrap();
         let mut walk = Walk::new(LibProc::default());
-
-        let tcp = walk.read(Protocol::Tcp).unwrap();
-        let udp = walk.read(Protocol::Udp).unwrap();
-
         let flow = |protocol, local, remote| FlowKey {
             protocol,
             local: v4(local),
             remote: v4(remote),
         };
         let (client_at, server_at) = (client.local_addr().unwrap(), client.peer_addr().unwrap());
-        assert_eq!(
-            find(&tcp, &flow(Protocol::Tcp, client_at, server_at)),
-            Found::Process(own_pid())
-        );
-        assert_eq!(
-            find(
-                &tcp,
-                &flow(
-                    Protocol::Tcp,
-                    accepted.local_addr().unwrap(),
-                    accepted.peer_addr().unwrap()
-                )
-            ),
-            Found::Process(own_pid())
-        );
-        assert_eq!(
-            find(
-                &udp,
-                &flow(
-                    Protocol::Udp,
-                    connected.local_addr().unwrap(),
-                    datagrams.local_addr().unwrap()
-                )
-            ),
+        let wanted = [
             Found::Process(own_pid()),
-            "a connected UDP socket"
-        );
-        assert_eq!(
-            find(
-                &udp,
-                &flow(
-                    Protocol::Udp,
-                    datagrams.local_addr().unwrap(),
-                    "203.0.113.7:9".parse().unwrap()
-                )
-            ),
             Found::Process(own_pid()),
-            "a UDP socket that sent to anyone"
-        );
-        assert_eq!(
-            find(
-                &tcp,
-                &flow(Protocol::Tcp, client_at, "203.0.113.7:9".parse().unwrap())
-            ),
-            Found::Missing
-        );
+            Found::Process(own_pid()),
+            Found::Process(own_pid()),
+            Found::Missing,
+        ];
+
+        let mut found = Vec::new();
+        for _ in 0..RETRIES {
+            let tcp = walk.read(Protocol::Tcp).unwrap();
+            let udp = walk.read(Protocol::Udp).unwrap();
+            found = vec![
+                find(&tcp, &flow(Protocol::Tcp, client_at, server_at)),
+                find(
+                    &tcp,
+                    &flow(
+                        Protocol::Tcp,
+                        accepted.local_addr().unwrap(),
+                        accepted.peer_addr().unwrap(),
+                    ),
+                ),
+                // A connected UDP socket.
+                find(
+                    &udp,
+                    &flow(
+                        Protocol::Udp,
+                        connected.local_addr().unwrap(),
+                        datagrams.local_addr().unwrap(),
+                    ),
+                ),
+                // A UDP socket that sent to anyone.
+                find(
+                    &udp,
+                    &flow(
+                        Protocol::Udp,
+                        datagrams.local_addr().unwrap(),
+                        "203.0.113.7:9".parse().unwrap(),
+                    ),
+                ),
+                find(
+                    &tcp,
+                    &flow(Protocol::Tcp, client_at, "203.0.113.7:9".parse().unwrap()),
+                ),
+            ];
+            if found == wanted {
+                break;
+            }
+            thread::sleep(RETRY_PAUSE);
+        }
+
+        assert_eq!(found, wanted);
     }
 
     /// A process that runs Safari's executable, which every macOS has.
@@ -288,6 +296,10 @@ mod tests {
 
         let (_, owner) = apps.image(1).unwrap();
 
+        // A host whose Safari has a binary or no Info.plist (a CI runner) has no XML to read.
+        if owner == "/Applications/Safari.app/Contents/MacOS/Safari" {
+            return;
+        }
         assert_eq!(owner, "/Applications/Safari.app");
         let owner: AppId = owner.parse().unwrap();
         let aliases = apps.aliases(&owner);
@@ -314,7 +326,14 @@ mod tests {
             ..flow
         };
 
-        let found = owners.lookups(&[flow, missing]);
+        let mut found = owners.lookups(&[flow, missing]);
+        for _ in 0..RETRIES {
+            if found[0] != Lookup::Unowned {
+                break;
+            }
+            thread::sleep(RETRY_PAUSE);
+            found = owners.lookups(&[flow, missing]);
+        }
 
         let path = ProcessApi.path(own_pid()).unwrap();
         assert_eq!(
