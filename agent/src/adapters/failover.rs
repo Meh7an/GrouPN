@@ -4,7 +4,11 @@
 //!
 //! - The adapter in use (the *carrier*) moves at once when its link goes, it is removed, a rule
 //!   stops it from being used, or the exit does not answer through it. No probe comes first:
-//!   anything beats a dead path, and the next probe tells whether the new one is any better.
+//!   anything beats a dead path, and the next probe tells whether the new one is any better. The
+//!   one exception is an adapter that failed a probe itself and has not answered one since: a
+//!   carrier that is up but dead moves to it only once it answers, so two dead paths (the hub
+//!   down) do not trade places every pass-over.
+//! - A failed dial to the exit brings the carrier's next probe forward.
 //! - A path that is up but dead raises no event, so the carrier is probed every
 //!   [`FailoverConfig::probe_every`]; a probe that fails passes the adapter over for
 //!   [`FailoverConfig::failing_for`].
@@ -14,7 +18,7 @@
 //!   again.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -33,6 +37,9 @@ pub const FAILING_FOR: Duration = Duration::from_secs(10);
 /// How much longer than the timeout a probe may stay without a report before the machine counts
 /// it as failed, in case the report was lost.
 const REPORT_GRACE: Duration = Duration::from_secs(2);
+/// The least time between two probes of the carrier that failed dials bring forward, so that a
+/// burst of failures asks once.
+const DIAL_PROBE_GAP: Duration = Duration::from_secs(1);
 
 /// The timings, which tests shorten.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +72,9 @@ pub enum Event {
     /// A probe the machine asked for ended: the exit answered through `adapter`, or did not
     /// within [`FailoverConfig::probe_timeout`].
     Probed { adapter: AdapterId, answered: bool },
+    /// A dial to the exit through the carrier failed: the carrier is probed now rather than at
+    /// its next turn.
+    DialFailed,
 }
 
 /// What the agent must do.
@@ -129,8 +139,13 @@ pub struct Failover {
     ready_since: HashMap<AdapterId, Instant>,
     /// The adapters the exit did not answer through, and until when they are passed over.
     failing: Vec<(AdapterId, Instant)>,
+    /// The adapters that failed a probe and have neither answered one nor come back from a lost
+    /// link since. A failing carrier moves to one of them only after it answers a probe, so two
+    /// dead paths do not trade places each time a pass-over ends.
+    suspect: HashSet<AdapterId>,
     probe: Option<InFlight>,
     next_carrier_probe: Option<Instant>,
+    last_carrier_probe: Option<Instant>,
 }
 
 impl Failover {
@@ -140,8 +155,10 @@ impl Failover {
             carrier: None,
             ready_since: HashMap::new(),
             failing: Vec::new(),
+            suspect: HashSet::new(),
             probe: None,
             next_carrier_probe: None,
+            last_carrier_probe: None,
         }
     }
 
@@ -192,6 +209,27 @@ impl Failover {
             .map(|since| *since + self.config.return_after)
     }
 
+    /// Carries what the machine knows of adapter `from` over to `to`, the same link under a new
+    /// id.
+    pub fn rename(&mut self, from: &AdapterId, to: &AdapterId) {
+        if self.carrier.as_ref() == Some(from) {
+            self.carrier = Some(to.clone());
+        }
+        if let Some(since) = self.ready_since.remove(from) {
+            self.ready_since.insert(to.clone(), since);
+        }
+        for (id, _) in &mut self.failing {
+            if id == from {
+                *id = to.clone();
+            }
+        }
+        if self.suspect.remove(from) {
+            self.suspect.insert(to.clone());
+        }
+        // Its report would name the old id: the probe is forgotten with no verdict and asked again.
+        self.probe.take_if(|flight| flight.adapter == *from);
+    }
+
     /// Forgets the probe in flight without a verdict, as when its task was stopped: the
     /// adapter it was for is neither passed over nor trusted because of it.
     pub fn cancel_probe(&mut self) {
@@ -208,6 +246,25 @@ impl Failover {
                 self.evaluate(table, now)
             }
             Event::Probed { adapter, answered } => self.probed(table, &adapter, answered, now),
+            Event::DialFailed => {
+                self.expire_probe(now);
+                self.hurry_carrier_probe(now);
+                self.evaluate(table, now)
+            }
+        }
+    }
+
+    /// Brings the carrier's next probe forward to now, or to [`DIAL_PROBE_GAP`] after the last
+    /// one.
+    fn hurry_carrier_probe(&mut self, now: Instant) {
+        if self.carrier.is_none() {
+            return;
+        }
+        let soonest = self
+            .last_carrier_probe
+            .map_or(now, |last| now.max(last + DIAL_PROBE_GAP));
+        if self.next_carrier_probe.is_none_or(|due| due > soonest) {
+            self.next_carrier_probe = Some(soonest);
         }
     }
 
@@ -217,6 +274,8 @@ impl Failover {
                 .get(id)
                 .is_some_and(|adapter| adapter.readiness().is_ok())
         });
+        let ready_since = &self.ready_since;
+        self.suspect.retain(|id| ready_since.contains_key(id));
         for adapter in table.adapters() {
             if adapter.readiness().is_ok() {
                 self.ready_since.entry(adapter.id.clone()).or_insert(now);
@@ -233,6 +292,7 @@ impl Failover {
         self.failing.retain(|(id, _)| id != adapter);
         self.failing
             .push((adapter.clone(), now + self.config.failing_for));
+        self.suspect.insert(adapter.clone());
     }
 
     /// A probe nobody reported on counts as failed, once it is past the timeout and the grace.
@@ -258,6 +318,14 @@ impl Failover {
         let present = table.is_eligible(&carrier);
         if !present || avoid.contains(&carrier) {
             return match best {
+                // Both may be dead: the other answers a probe of its own before the tunnel moves.
+                Some(to) if present && self.suspect.contains(&to) => {
+                    if self.probe.is_some() {
+                        Decision::Stay
+                    } else {
+                        self.start_probe(to, ProbeRole::Candidate, now)
+                    }
+                }
                 Some(to) => {
                     let why = if present {
                         MoveReason::CarrierFailing
@@ -327,6 +395,9 @@ impl Failover {
     }
 
     fn start_probe(&mut self, adapter: AdapterId, role: ProbeRole, now: Instant) -> Decision {
+        if role == ProbeRole::Carrier {
+            self.last_carrier_probe = Some(now);
+        }
         self.probe = Some(InFlight {
             adapter: adapter.clone(),
             role,
@@ -345,6 +416,9 @@ impl Failover {
         let Some(flight) = self.probe.take_if(|flight| flight.adapter == *adapter) else {
             return Decision::Stay;
         };
+        if answered {
+            self.suspect.remove(adapter);
+        }
         match (flight.role, answered) {
             (ProbeRole::Carrier, true) => {
                 self.next_carrier_probe = Some(flight.started + self.config.probe_every);
@@ -355,7 +429,12 @@ impl Failover {
                 let still_best = table.choose(&avoid).is_some_and(|best| best.id == *adapter);
                 if still_best && now >= self.ready_at(adapter, now) {
                     let from = self.carrier.clone();
-                    return self.move_to(adapter.clone(), from, MoveReason::Returned, now);
+                    let why = if from.as_ref().is_some_and(|carrier| avoid.contains(carrier)) {
+                        MoveReason::CarrierFailing
+                    } else {
+                        MoveReason::Returned
+                    };
+                    return self.move_to(adapter.clone(), from, why, now);
                 }
             }
         }
@@ -618,6 +697,94 @@ mod tests {
 
         assert_eq!(decision, Decision::Stay, "eth0 is still passed over");
         assert_eq!(bench.carrier(), Some("wlan0"));
+    }
+
+    /// The hub down: eth0 fails, the tunnel moves to wlan0, wlan0 fails too.
+    fn both_dead() -> Bench {
+        let mut bench = Bench::new(two_adapters());
+        bench.changed();
+        assert_eq!(bench.run(5), probe("eth0", ProbeRole::Carrier));
+        bench.probed("eth0", false);
+        assert_eq!(bench.run(5), probe("wlan0", ProbeRole::Carrier));
+        assert_eq!(bench.probed("wlan0", false), Decision::Stay);
+        bench
+    }
+
+    #[test]
+    fn test_two_dead_paths_do_not_trade_places_when_a_pass_over_ends() {
+        let mut bench = both_dead();
+
+        assert_eq!(
+            bench.run(10),
+            probe("eth0", ProbeRole::Candidate),
+            "eth0 failed and has not answered since: probed, not moved to"
+        );
+        assert_eq!(bench.probed("eth0", false), Decision::Stay);
+        assert_eq!(bench.carrier(), Some("wlan0"));
+        assert_eq!(bench.run(10), probe("wlan0", ProbeRole::Carrier));
+        assert_eq!(bench.probed("wlan0", true), Decision::Stay);
+        assert_eq!(bench.carrier(), Some("wlan0"));
+    }
+
+    #[test]
+    fn test_a_failing_carrier_moves_to_an_adapter_that_failed_before_once_it_answers() {
+        let mut bench = both_dead();
+        assert_eq!(bench.run(10), probe("eth0", ProbeRole::Candidate));
+
+        let decision = bench.probed("eth0", true);
+
+        assert_eq!(
+            decision,
+            moved("eth0", Some("wlan0"), MoveReason::CarrierFailing)
+        );
+    }
+
+    #[test]
+    fn test_an_adapter_whose_link_came_back_since_it_failed_is_moved_to_at_once() {
+        let mut bench = Bench::new(two_adapters());
+        bench.changed();
+        assert_eq!(bench.run(5), probe("eth0", ProbeRole::Carrier));
+        bench.probed("eth0", false);
+        let mut down = wired("eth0", 100);
+        down.up = false;
+        bench.set_adapters(vec![down, wired("wlan0", 600)]);
+        bench.changed();
+        bench.elapsed += SECOND;
+        bench.set_adapters(two_adapters());
+        bench.changed();
+        assert_eq!(bench.run(4), probe("wlan0", ProbeRole::Carrier));
+        assert_eq!(bench.probed("wlan0", false), Decision::Stay);
+
+        assert_eq!(
+            bench.run(10),
+            moved("eth0", Some("wlan0"), MoveReason::CarrierFailing)
+        );
+    }
+
+    #[test]
+    fn test_a_failed_dial_probes_the_carrier_at_once_but_not_twice_a_second() {
+        let mut bench = Bench::new(two_adapters());
+        bench.changed();
+        bench.elapsed += SECOND;
+
+        assert_eq!(
+            bench.send(Event::DialFailed),
+            probe("eth0", ProbeRole::Carrier)
+        );
+        assert_eq!(bench.send(Event::DialFailed), Decision::Stay, "one is out");
+        assert_eq!(bench.probed("eth0", true), Decision::Stay);
+        assert_eq!(bench.send(Event::DialFailed), Decision::Stay);
+        bench.elapsed += SECOND;
+        assert_eq!(bench.tick(), probe("eth0", ProbeRole::Carrier));
+    }
+
+    #[test]
+    fn test_a_failed_dial_with_no_carrier_changes_nothing() {
+        let mut bench = Bench::new(Vec::new());
+        bench.changed();
+
+        assert_eq!(bench.send(Event::DialFailed), Decision::NoAdapter);
+        assert_eq!(bench.wake_in(), None);
     }
 
     #[test]

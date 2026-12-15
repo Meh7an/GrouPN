@@ -9,9 +9,10 @@ use std::{
     time::Duration,
 };
 
+use router::{PathLink, PhysicalPath};
 use shared::{
     AdapterEnforcement, AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip,
-    AgentStatus, ConnectionState, Exit, Profile, RuleLists, Selection,
+    AgentStatus, ConnectionState, Exit, ExitFailure, Profile, RuleLists, Selection,
 };
 use tokio::time::{Instant, sleep, timeout};
 
@@ -365,6 +366,26 @@ async fn test_a_failed_probe_moves_every_socket_off_the_dead_path_within_one_pro
 }
 
 #[tokio::test(start_paused = true)]
+async fn test_a_failed_exit_dial_probes_the_carrier_at_once_instead_of_at_its_next_turn() {
+    let lab = Lab::connected(vec![eth0(), wlan0()]).await;
+    sleep(Duration::from_secs(7)).await;
+    let probes = lab.transport.probes().len();
+
+    lab.transport.kill_path(ETH0, true);
+    let failed = Instant::now();
+    lab.signal(Signal::ExitFailed(ExitFailure::Timeout)).await;
+    lab.until(carried_by("wlan0")).await;
+
+    assert!(
+        failed.elapsed() < Duration::from_secs(1),
+        "the next probe was due 3 s later: {:?}",
+        failed.elapsed()
+    );
+    assert_eq!(lab.transport.probes()[probes].1, ETH0);
+    assert_eq!(lab.transport.bound(), Some(WLAN0));
+}
+
+#[tokio::test(start_paused = true)]
 async fn test_a_link_going_down_moves_the_sockets_without_waiting_for_a_probe() {
     let lab = Lab::connected(vec![eth0(), wlan0()]).await;
     sleep(Duration::from_secs(7)).await;
@@ -579,6 +600,52 @@ async fn test_a_network_change_replaces_the_stream_and_the_hub_is_nudged_once() 
     sleep(Duration::from_secs(5)).await;
 
     assert_eq!(lab.tunnel.nudges(), 1);
+}
+
+fn path_on(link: &str, index: u32) -> PhysicalPath {
+    PhysicalPath {
+        v4: Some(PathLink {
+            name: link.to_owned(),
+            index,
+            gateway: Some(Ipv4Addr::new(10, 0, 0, 1).into()),
+        }),
+        v6: None,
+    }
+}
+
+/// eth0's link goes, the tunnel moves to wlan0, then the OS's own path follows a moment later.
+async fn moved_to_wlan0_then_the_path_moves(link: &str, index: u32) -> (Lab, usize) {
+    let lab = Lab::connected(vec![eth0(), wlan0()]).await;
+    sleep(Duration::from_secs(7)).await;
+    lab.machine_has(vec![wlan0()]).await;
+    lab.until(carried_by("wlan0")).await;
+    sleep(Duration::from_secs(1)).await;
+    let streams = lab.transport.connected_on().len();
+
+    lab.router.set_physical(path_on(link, index));
+    lab.signal(Signal::NetworkChanged).await;
+    sleep(Duration::from_secs(5)).await;
+    (lab, streams)
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_a_path_change_to_where_the_failover_moved_the_stream_keeps_the_stream() {
+    let (lab, streams) = moved_to_wlan0_then_the_path_moves("wlan0", WLAN0).await;
+
+    assert_eq!(
+        lab.transport.connected_on().len(),
+        streams,
+        "no second redial"
+    );
+    assert_eq!(lab.tunnel.nudges(), 1, "the move's nudge only");
+    assert!(is_connected(&lab.status()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_a_path_change_to_another_adapter_still_redials() {
+    let (lab, streams) = moved_to_wlan0_then_the_path_moves("en7", 7).await;
+
+    assert_eq!(lab.transport.connected_on().len(), streams + 1);
 }
 
 #[tokio::test(start_paused = true)]

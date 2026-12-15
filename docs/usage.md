@@ -406,8 +406,8 @@ hub are meant to move together to the adapter chosen.
 
 GrouPN's own tunnel and any VPN or virtual adapter it detects (Tailscale, another WireGuard,
 Docker, a VM's bridge) are never chosen automatically, so the tunnel cannot be carried by itself or
-by another VPN. A **Prefer** rule can still name another VPN or a virtual adapter, but never
-GrouPN's own tunnel. The status says why an adapter is skipped.
+by another VPN. A **Prefer** rule can still name another VPN or a virtual adapter; one that names
+GrouPN's own tunnel is kept but never followed. The status says why an adapter is skipped.
 
 An adapter is named by its ID, which survives a reboot and a rename: the GUID on Windows, else the
 MAC address, else its name. On Linux an adapter whose MAC address another adapter shares (a VLAN,
@@ -424,8 +424,9 @@ device's agent acts on the rules or only stores them:
   at once, connected or not. With no rule set and the exit answering through every adapter, the
   agent binds nothing and the OS routes as it always did. A connection that is already open keeps
   the adapter it was made on until it ends. Applications on the *never* list (see
-  [per-application rules](#application-rules)) still leave by the OS's own way out, not by the
-  adapter chosen.
+  [per-application rules](#application-rules)) leave by the adapter chosen too, for IPv4. While
+  an adapter other than the OS's own is chosen, the router looks names up through that adapter's
+  own DNS servers.
 - **Windows and macOS: only stored.** Those agents do not read the adapters or bind a socket
   yet, so the list says so, the status says "not enforced on this device yet", and no rule
   changes which adapter carries the traffic. They get their part in a later step.
@@ -435,8 +436,11 @@ How the agent follows the adapters on Linux:
 - When the adapter in use loses its link or goes away, the tunnel moves to the next adapter at
   once, without waiting for a probe.
 - A path that is up but carries nothing raises no event, so while the exit is in use the agent
-  asks it for a handshake through the adapter every 5 seconds (3 seconds to answer). One that
-  fails is passed over for 10 seconds.
+  asks it for a handshake through the adapter every 5 seconds (3 seconds to answer), and at once
+  when a connection through the exit fails. One that fails is passed over for 10 seconds.
+- When every path is dead (the hub is down, say), the tunnel moves at most once and then stays,
+  so it does not swap adapters every 10 seconds; an adapter that failed takes the tunnel again
+  only after it answers a probe.
 - An adapter that comes back, or that a rule puts first, takes the tunnel only after it has been
   ready for 10 seconds and has answered a probe of its own, so a flapping link does not pull the
   tunnel back and forth.

@@ -39,9 +39,8 @@ use tracing::warn;
 /// How far the Linux agent enforces adapter rules: exactly, for the sockets it makes. The
 /// tunnel's outer socket and the dial to the hub (one `transport::Client`) and every socket the
 /// router dials direct are kept on the chosen adapter with `SO_BINDTOIFINDEX`, and move together
-/// when it changes. Connections already open keep the adapter they were made on, and the
-/// application rules' own routing (the *never* applications' table) still follows the OS's
-/// physical path.
+/// when it changes, and the *never* applications' IPv4 table takes the chosen adapter's default
+/// route. Connections already open keep the adapter they were made on.
 pub const LINUX_ADAPTER_ENFORCEMENT: AdapterEnforcement = AdapterEnforcement::Exact;
 
 /// The Windows agent reads no adapter and binds no socket yet.
@@ -89,10 +88,37 @@ impl Adapters {
     /// adapters as they were.
     pub fn refresh(&mut self, now: Instant) -> Decision {
         match self.source.read() {
-            Ok(adapters) => self.table.set_adapters(adapters),
+            Ok(adapters) => {
+                let carrier = self
+                    .failover
+                    .carrier()
+                    .and_then(|id| self.table.get(id))
+                    .map(|adapter| (adapter.id.clone(), adapter.index, adapter.name.clone()));
+                self.table.set_adapters(adapters);
+                if let Some((id, index, name)) = carrier {
+                    self.follow_new_id(&id, index, &name);
+                }
+            }
             Err(error) => warn!(%error, "the adapters could not be read; keeping the last ones"),
         }
         self.failover.handle(&self.table, Event::Changed, now)
+    }
+
+    /// The carrier's link took another id, as when a VLAN shares its MAC and both fall back to
+    /// their names: it is the same link, so the tunnel stays on it under its new id.
+    fn follow_new_id(&mut self, id: &AdapterId, index: u32, name: &str) {
+        if self.table.get(id).is_some() {
+            return;
+        }
+        let renamed = self
+            .table
+            .adapters()
+            .iter()
+            .find(|adapter| adapter.index == index && adapter.name == name)
+            .map(|adapter| adapter.id.clone());
+        if let Some(renamed) = renamed {
+            self.failover.rename(id, &renamed);
+        }
     }
 
     /// Time passed: the next probe of the carrier may be due, or a better adapter ready.
@@ -106,6 +132,11 @@ impl Adapters {
             .handle(&self.table, Event::Probed { adapter, answered }, now)
     }
 
+    /// A dial to the exit through the carrier failed; its probe is brought forward.
+    pub fn dial_failed(&mut self, now: Instant) -> Decision {
+        self.failover.handle(&self.table, Event::DialFailed, now)
+    }
+
     /// Forgets the probe in flight, whose task was stopped, without a verdict on its adapter.
     pub fn cancel_probe(&mut self) {
         self.failover.cancel_probe();
@@ -114,6 +145,11 @@ impl Adapters {
     /// When the next [`tick`](Self::tick) is due, if anything waits on the clock.
     pub fn next_wake(&self) -> Option<Instant> {
         self.failover.next_wake(&self.table)
+    }
+
+    /// The interface index of the adapter that carries, while there is one.
+    pub fn carrier_index(&self) -> Option<u32> {
+        self.index_of(self.failover.carrier()?)
     }
 
     /// The interface index of the adapter `id` names, while it is present.
@@ -294,6 +330,44 @@ mod tests {
 
         assert!(matches!(decision, Decision::Move { .. }), "{decision:?}");
         assert_eq!(adapters.binding(), Some(3));
+    }
+
+    #[test]
+    fn test_a_carrier_whose_id_changes_on_the_same_link_stays_the_carrier() {
+        let mut by_mac = indexed(wired("00:1c:42:b5:6c:4d", 100), 2);
+        by_mac.name = "enp0s5".to_owned();
+        let source = FakeSource::new(vec![by_mac]);
+        let mut adapters = Adapters::new(Box::new(source.clone()));
+        let now = Instant::now();
+        adapters.refresh(now);
+        source.set(vec![indexed(wired("enp0s5", 100), 2)]);
+
+        let decision = adapters.refresh(now + Duration::from_secs(1));
+
+        assert_eq!(decision, Decision::Stay);
+        assert_eq!(adapters.carrier_index(), Some(2));
+    }
+
+    #[test]
+    fn test_a_carrier_replaced_by_another_link_is_still_lost() {
+        let source = FakeSource::new(vec![indexed(wired("eth0", 100), 2)]);
+        let mut adapters = Adapters::new(Box::new(source.clone()));
+        let now = Instant::now();
+        adapters.refresh(now);
+        source.set(vec![indexed(wired("eth1", 100), 3)]);
+
+        let decision = adapters.refresh(now + Duration::from_secs(1));
+
+        assert!(
+            matches!(
+                decision,
+                Decision::Move {
+                    why: MoveReason::CarrierLost,
+                    ..
+                }
+            ),
+            "{decision:?}"
+        );
     }
 
     #[test]

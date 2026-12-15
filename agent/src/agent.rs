@@ -447,6 +447,9 @@ struct State {
     /// The adapter the agent's own sockets are kept on, by interface index; `None` leaves them to
     /// the OS's routing.
     bound_adapter: Option<u32>,
+    /// The adapter, by interface index, that the last adapter move opened the exit's stream on;
+    /// `None` once a network change has redialled it since.
+    stream_adapter: Option<u32>,
     /// A probe of the exit through an adapter, a task of its own that ends with a report.
     adapter_probe: Option<Scoped>,
     /// The earliest the adapter failover is ticked again.
@@ -520,6 +523,7 @@ impl Default for State {
             router_fault: None,
             repairing: false,
             bound_adapter: None,
+            stream_adapter: None,
             adapter_probe: None,
             adapter_floor: None,
             nudge_owed: false,
@@ -889,6 +893,7 @@ where
         if redial && self.adapters_active() {
             self.parts.transport.disconnect().await;
             self.recover_path().await;
+            self.state.stream_adapter = self.adapters.carrier_index();
         }
     }
 
@@ -1181,6 +1186,8 @@ where
                     warn!(?failure, "the exit went down; rules fail open");
                     self.after_exit_change().await;
                 }
+                let decision = self.adapters.dial_failed(Instant::now().into_std());
+                self.apply_adapter_decision(decision).await;
             }
             Signal::ExitClosed => {
                 let Some(exit) = self.state.exit.target else {
@@ -1226,7 +1233,16 @@ where
         info!(path = %describe_path(&path), "the physical network changed");
         self.events
             .record(format!("network changed: {}", describe_path(&path)));
+        let moved_there = self.state.exit.up
+            && self.state.stream_adapter.is_some()
+            && self.state.stream_adapter == path.v4.as_ref().map(|link| link.index);
         self.set_path(path);
+        if moved_there {
+            // The adapter failover already moved the stream to this path: only the routes follow.
+            info!("the exit's stream already leaves by the new path; it is kept");
+            self.apply_router_logged().await;
+            return;
+        }
         self.recover_path().await;
     }
 
@@ -1265,6 +1281,7 @@ where
     /// CDN edge looked up again), wgframe's stream and the router's routes. The probes start
     /// fast again. The sync runs by itself once connected again.
     async fn recover_path(&mut self) {
+        self.state.stream_adapter = None;
         self.state.exit.down_since = None;
         self.state.last_probe = None;
         let Some(selection) = self.state.connection.selection() else {

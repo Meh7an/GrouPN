@@ -40,7 +40,7 @@ use crate::{
     app_rules::{
         AppRouting, CgroupOwners, SharedGroups, SockDiag, SysCgroups, SysCommands, Via, Want,
     },
-    kernel_routes::{self, Path, Route},
+    kernel_routes::{self, Candidate, Path, Route},
     overlay::{OverlayInterface, OverlaySlot},
     resolved::{capture_commands, link_servers, resolv_conf_servers, usable},
 };
@@ -87,6 +87,10 @@ struct Shared {
     /// The adapter the agent chose for direct traffic, which the direct sockets are bound to in
     /// place of the physical path's link; `None` leaves them on the physical path.
     adapter: Mutex<Option<NonZeroU32>>,
+    /// The chosen adapter's own DNS servers, which the router asks while its direct sockets are
+    /// bound there: the physical path's may not answer from another adapter (a home router's
+    /// private resolver). Empty while none is chosen, before they are read, or when it has none.
+    adapter_resolvers: Mutex<Vec<SocketAddr>>,
     /// The cgroups, table, rules and routes of the application rules.
     apps: Arc<Mutex<AppRouting<SysCgroups, SysCommands>>>,
     /// Finds the owner of a flow that reaches the TUN; `None` where the kernel has no
@@ -156,6 +160,7 @@ impl TunPlatform {
             kept: Mutex::default(),
             overlay: OverlaySlot::default(),
             adapter: Mutex::default(),
+            adapter_resolvers: Mutex::default(),
             apps: Arc::new(Mutex::new(AppRouting::new(
                 SysCgroups::new(),
                 SysCommands,
@@ -182,8 +187,15 @@ impl TunPlatform {
     pub fn set_adapter(&self, index: Option<u32>) {
         let index = index.and_then(NonZeroU32::new);
         let previous = std::mem::replace(&mut *lock(&self.shared.adapter), index);
-        if previous != index {
-            tracing::debug!(?index, "the direct sockets' adapter changed");
+        if previous == index {
+            return;
+        }
+        tracing::debug!(?index, "the direct sockets' adapter changed");
+        lock(&self.shared.adapter_resolvers).clear();
+        // The *never* applications' table follows the adapter too.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let shared = Arc::clone(&self.shared);
+            runtime.spawn(async move { shared.adapter_moved().await });
         }
     }
 }
@@ -232,6 +244,30 @@ async fn read_physical() -> io::Result<Snapshot> {
         .await
         .map_err(io::Error::other)?;
     Ok(Snapshot { v4, v6, resolvers })
+}
+
+/// The lowest-metric IPv4 default route of the main table on the link with `index`, which the
+/// agent chose; `None` when it has none or the kernel cannot be read.
+async fn adapter_via(index: NonZeroU32) -> Option<Via> {
+    let defaults = match Netlink::connect() {
+        Ok(netlink) => netlink.defaults().await,
+        Err(error) => Err(error),
+    };
+    let defaults = defaults
+        .inspect_err(|error| tracing::warn!(%error, "reading the chosen adapter's route failed"))
+        .ok()?;
+    chosen_default(defaults.v4, index.get())
+}
+
+fn chosen_default(candidates: Vec<Candidate>, index: u32) -> Option<Via> {
+    candidates
+        .into_iter()
+        .filter(|candidate| candidate.index == index)
+        .min_by_key(|candidate| candidate.metric)
+        .map(|candidate| Via {
+            link: candidate.link,
+            gateway: candidate.gateway,
+        })
 }
 
 /// The DNS servers resolved has for the physical `links`, or `/etc/resolv.conf`'s without it.
@@ -291,8 +327,41 @@ impl Shared {
         });
     }
 
+    /// The DNS servers the router asks: the chosen adapter's, else the physical path's.
+    fn resolvers(&self) -> Vec<SocketAddr> {
+        let chosen = lock(&self.adapter_resolvers).clone();
+        if chosen.is_empty() {
+            lock(&self.physical).resolvers.clone()
+        } else {
+            chosen
+        }
+    }
+
+    /// Reads the chosen adapter's DNS servers from systemd-resolved (or `/etc/resolv.conf`), and
+    /// keeps them while it is still the one chosen.
+    async fn read_adapter_resolvers(&self) {
+        let Some(index) = *lock(&self.adapter) else {
+            return;
+        };
+        let names = match Netlink::connect() {
+            Ok(netlink) => netlink.link_names().await,
+            Err(error) => Err(error),
+        };
+        let Some(link) = names.ok().and_then(|mut names| names.remove(&index.get())) else {
+            tracing::debug!(%index, "the chosen adapter's name could not be read");
+            return;
+        };
+        let servers = spawn_blocking(move || physical_resolvers(&[link]))
+            .await
+            .unwrap_or_default();
+        if *lock(&self.adapter) == Some(index) {
+            *lock(&self.adapter_resolvers) = servers;
+        }
+    }
+
     /// Follows the physical network: excluded routes move to its new path.
     async fn network_changed(&self) {
+        self.read_adapter_resolvers().await;
         let found = match read_physical().await {
             Ok(found) => found,
             Err(error) => {
@@ -322,20 +391,39 @@ impl Shared {
         }
     }
 
-    /// Makes the application cgroups, table, rules and routes what `wanted` says on the physical
-    /// paths of now.
+    /// The agent chose another adapter: the router asks its resolvers, and the *never*
+    /// applications' IPv4 way out moves to it.
+    async fn adapter_moved(&self) {
+        self.read_adapter_resolvers().await;
+        let applied = self.network.lock().await;
+        let Some(wanted) = applied.wanted.clone() else {
+            return;
+        };
+        if let Err(error) = self.apply_apps(&wanted).await {
+            tracing::warn!(%error, "moving the application rules to the chosen adapter failed");
+        }
+    }
+
+    /// Makes the application cgroups, table, rules and routes what `wanted` says: the *never*
+    /// applications leave by the adapter the agent chose for IPv4, else by the physical paths of
+    /// now.
     async fn apply_apps(&self, wanted: &NetworkConfig) -> io::Result<()> {
         let physical = lock(&self.physical).clone();
+        let chosen = *lock(&self.adapter);
         let via = |path: &Option<Path>| {
             path.as_ref().map(|path| Via {
                 link: path.link.clone(),
                 gateway: Some(path.gateway),
             })
         };
+        let v4 = match chosen {
+            Some(index) => adapter_via(index).await.or_else(|| via(&physical.v4)),
+            None => via(&physical.v4),
+        };
         let want = Want {
             marks: wanted.app_marks.clone(),
             tun: LINK_NAME.to_owned(),
-            v4: via(&physical.v4),
+            v4,
             v6: via(&physical.v6),
         };
         let apps = Arc::clone(&self.apps);
@@ -743,7 +831,7 @@ impl Platform for TunPlatform {
     }
 
     fn resolvers(&self) -> Vec<SocketAddr> {
-        lock(&self.shared.physical).resolvers.clone()
+        self.shared.resolvers()
     }
 
     fn physical(&self) -> watch::Receiver<PhysicalPath> {
@@ -830,6 +918,7 @@ mod tests {
             kept: Mutex::default(),
             overlay: OverlaySlot::default(),
             adapter: Mutex::default(),
+            adapter_resolvers: Mutex::default(),
             apps: Arc::new(Mutex::new(AppRouting::new(
                 SysCgroups::new(),
                 SysCommands,
@@ -974,5 +1063,48 @@ mod tests {
 
         assert_eq!(refused.kind(), io::ErrorKind::NetworkUnreachable);
         assert_eq!(socket.device_index_v4().unwrap_or(None), None);
+    }
+
+    fn default_on(link: &str, index: u32, gateway: Option<[u8; 4]>, metric: u32) -> Candidate {
+        Candidate {
+            link: link.to_owned(),
+            index,
+            gateway: gateway.map(|octets| Ipv4Addr::from(octets).into()),
+            metric,
+        }
+    }
+
+    #[test]
+    fn test_the_router_asks_the_chosen_adapters_resolvers_else_the_physical_ones() {
+        let shared = platform_state("resolvers");
+        let physical: SocketAddr = "10.211.55.1:53".parse().unwrap();
+        let chosen: SocketAddr = "10.150.0.11:53".parse().unwrap();
+        lock(&shared.physical).resolvers = vec![physical];
+        assert_eq!(shared.resolvers(), [physical]);
+
+        *lock(&shared.adapter_resolvers) = vec![chosen];
+
+        assert_eq!(shared.resolvers(), [chosen]);
+    }
+
+    #[test]
+    fn test_the_never_way_out_is_the_chosen_adapters_lowest_metric_default() {
+        let defaults = vec![
+            default_on("eth0", 2, Some([192, 168, 1, 1]), 100),
+            default_on("wlan0", 3, Some([10, 0, 0, 9]), 900),
+            default_on("wlan0", 3, Some([10, 0, 0, 1]), 600),
+        ];
+
+        let via = chosen_default(defaults, 3).unwrap();
+
+        assert_eq!(via.link, "wlan0");
+        assert_eq!(via.gateway, Some(Ipv4Addr::new(10, 0, 0, 1).into()));
+    }
+
+    #[test]
+    fn test_a_chosen_adapter_with_no_default_route_gives_no_way_out() {
+        let defaults = vec![default_on("eth0", 2, Some([192, 168, 1, 1]), 100)];
+
+        assert_eq!(chosen_default(defaults, 3), None);
     }
 }
