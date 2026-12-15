@@ -10,11 +10,11 @@
 //! agent names it with the platform's `set_overlay_interface`, and `overlay` documents how each
 //! OS binds to it.
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 mod app_owners;
 #[cfg(any(target_os = "linux", test))]
 mod app_rules;
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod batch;
 #[cfg(any(target_os = "macos", test))]
 mod bsd_routes;
@@ -36,6 +36,8 @@ mod proc_net;
 mod resolved;
 #[cfg(any(windows, test))]
 mod routes;
+#[cfg(any(windows, target_os = "macos", test))]
+mod sockets;
 #[cfg(any(target_os = "macos", test))]
 mod uapi;
 #[cfg(any(windows, test))]

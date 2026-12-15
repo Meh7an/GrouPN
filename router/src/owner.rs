@@ -58,6 +58,15 @@ pub trait FlowOwners: Send + Sync {
             .collect()
     }
 
+    /// The other names of the application `owner`, which this source returned for a flow, that
+    /// a rule may use instead: macOS names an application in a bundle by the bundle's path, and
+    /// a rule may give its bundle id or its main executable's path. The router decides the flow
+    /// by whichever of them has a rule. None by default: one name is all there is.
+    fn aliases(&self, owner: &AppId) -> Vec<AppId> {
+        let _ = owner;
+        Vec::new()
+    }
+
     /// When the router asks again for a flow that was [`Lookup::Missing`], counted from its first
     /// lookup; the flow waits for each. None by default: a table that is exact at the first
     /// lookup needs no retry.
@@ -220,6 +229,11 @@ mod tests {
 
         assert_eq!(One.lookups(&[key(1), key(2)]), [app(), Lookup::Unowned]);
         assert!(One.retry_at().is_empty());
+    }
+
+    #[test]
+    fn test_an_owner_has_no_other_names_by_default() {
+        assert!(NoOwners.aliases(&"/apps/a".parse().unwrap()).is_empty());
     }
 
     fn key(port: u16) -> FlowKey {

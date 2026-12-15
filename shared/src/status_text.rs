@@ -85,6 +85,18 @@ fn active_text(count: u32) -> String {
 
 /// What the app rules line says: the rules the agent acts on, or that it only keeps them.
 fn app_rules_text(app_rules: &AppRuleStatus) -> String {
+    let mut text = enforcement_text(app_rules);
+    if !app_rules.not_enforceable.is_empty() {
+        let _ = write!(
+            text,
+            "; {} cannot be enforced here",
+            app_rules.not_enforceable.len()
+        );
+    }
+    text
+}
+
+fn enforcement_text(app_rules: &AppRuleStatus) -> String {
     match app_rules.enforcement {
         AppEnforcement::NotYet => format!(
             "{} stored, not enforced on this device yet",
@@ -394,9 +406,21 @@ mod tests {
                 stored,
                 active,
                 enforcement,
+                not_enforceable: Vec::new(),
             },
             ..off_keeping(services_kept)
         }
+    }
+
+    #[test]
+    fn test_status_app_rules_line_counts_the_rules_that_cannot_be_enforced() {
+        let mut status = off_with_app_rules(0, 3, 1, AppEnforcement::BestEffort);
+        status.app_rules.not_enforceable = vec!["com.apple.Safari".parse().unwrap()];
+
+        let text = self::status(&status, at(0));
+
+        let line = "app rules   3 stored, 1 active (best-effort); 1 cannot be enforced here\n";
+        assert!(text.contains(line), "{text}");
     }
 
     #[test]

@@ -5,6 +5,7 @@ use std::{fmt, net::Ipv4Addr};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    app::AppId,
     profile::{Exit, Profile},
     rules::RuleCounts,
     time::Timestamp,
@@ -247,7 +248,7 @@ impl fmt::Display for AppEnforcement {
 }
 
 /// The application rules, as the status shows them.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppRuleStatus {
     /// How many application rules are stored, in both lists.
     pub stored: u32,
@@ -257,6 +258,11 @@ pub struct AppRuleStatus {
     /// is "off, N app rules active".
     pub active: u32,
     pub enforcement: AppEnforcement,
+    /// The stored rules this agent cannot enforce at all, whatever its `enforcement`, because the
+    /// application's traffic is made by a process other applications share (macOS: Safari). They
+    /// are stored, listed and shared as any rule, and change nothing here; the apps mark each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_enforceable: Vec<AppId>,
 }
 
 /// Everything the status stream carries.
@@ -353,6 +359,7 @@ mod tests {
                 stored: 2,
                 active: 1,
                 enforcement: AppEnforcement::BestEffort,
+                not_enforceable: vec!["com.apple.Safari".parse().unwrap()],
             },
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(HealthCheck {

@@ -264,6 +264,11 @@ message AppRuleStatus {
   // and Full profiles. Off with some is shown as "off, N app rules active".
   uint32 active = 2;
   AppEnforcement enforcement = 3;
+  // The stored application rules, by id, that this agent cannot enforce at all, whatever its
+  // enforcement: the application's traffic is made by a process that other applications share
+  // (macOS: Safari and the shared WebKit networking process). Such a rule is stored, listed and
+  // shared like any other and changes nothing on this device; the apps mark it (revision 18).
+  repeated string not_enforceable = 4;
 }
 
 // Whether the local wgframe stream carries traffic both ways.

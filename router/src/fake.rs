@@ -390,10 +390,21 @@ pub struct FakeOwners {
     known: Mutex<HashMap<(Protocol, u16), AppId>>,
     /// Flows that are missing from the table for this many more lookups.
     missing: Mutex<HashMap<(Protocol, u16), u32>>,
+    /// The other names of an owner, as macOS gives an application in a bundle.
+    aliases: Mutex<HashMap<AppId, Vec<AppId>>>,
     asked: AtomicU32,
 }
 
 impl FakeOwners {
+    /// Makes `app` known by each of `names` besides its own, for [`FlowOwners::aliases`].
+    pub fn set_aliases(&self, app: &str, names: &[&str]) {
+        let parse = |text: &str| text.parse().expect("a valid application identifier");
+        self.aliases
+            .lock()
+            .unwrap()
+            .insert(parse(app), names.iter().map(|name| parse(name)).collect());
+    }
+
     /// Makes the flows from `client_port` belong to `app`.
     pub fn set(&self, protocol: Protocol, client_port: u16, app: &str) {
         let app = app.parse().expect("a valid application identifier");
@@ -448,6 +459,15 @@ impl FlowOwners for FakeOwners {
                     .map_or(Lookup::Unowned, Lookup::Owned)
             })
             .collect()
+    }
+
+    fn aliases(&self, owner: &AppId) -> Vec<AppId> {
+        self.aliases
+            .lock()
+            .unwrap()
+            .get(owner)
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn retry_at(&self) -> &[Duration] {

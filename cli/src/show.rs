@@ -6,8 +6,9 @@ use anyhow::{Context, Result};
 use contract::{BundleSummary, ServiceView, v1};
 pub use shared::status_text::status;
 use shared::{
-    AppEnforcement, AuditOutcome, DeviceKind, LocalService, Presence, Protocol, Reachability,
-    RoutingRule, RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
+    AppEnforcement, AppRule, AppRuleStatus, AuditOutcome, DeviceKind, LocalService, Presence,
+    Protocol, Reachability, RoutingRule, RuleImport, RuleListKind, RuleLists, SkipReason,
+    Timestamp,
     api::{AuditLog, PeerList},
     status_text::ago,
 };
@@ -18,18 +19,25 @@ pub fn rule(rule: &RoutingRule) -> String {
 }
 
 /// How an application rule is marked in the lists, by how far this device's agent enforces
-/// them; `None` when that is not known.
-fn app_mark(enforcement: Option<AppEnforcement>) -> &'static str {
-    match enforcement {
-        None | Some(AppEnforcement::Exact) => "  (app)",
-        Some(AppEnforcement::BestEffort) => "  (app, best-effort)",
-        Some(AppEnforcement::NotYet) => "  (app, not enforced on this device yet)",
+/// them, and by whether it can enforce this rule at all; `None` when that is not known.
+fn app_mark(app: &AppRule, status: Option<&AppRuleStatus>) -> &'static str {
+    let Some(status) = status else {
+        return "  (app)";
+    };
+    if status.not_enforceable.contains(app.id()) {
+        return "  (app, NOT ENFORCEABLE on this device: other apps share its network process)";
+    }
+    match status.enforcement {
+        AppEnforcement::Exact => "  (app)",
+        AppEnforcement::BestEffort => "  (app, best-effort)",
+        AppEnforcement::NotYet => "  (app, not enforced on this device yet)",
     }
 }
 
 /// Both lists, one rule per line, exact domains and applications marked. An application rule
-/// says how far this device's agent enforces it, `enforcement` being its status's.
-pub fn rules(rules: &RuleLists, enforcement: Option<AppEnforcement>) -> String {
+/// says how far this device's agent enforces it, `status` being the agent's application rule
+/// status.
+pub fn rules(rules: &RuleLists, status: Option<&AppRuleStatus>) -> String {
     let mut text = String::new();
     for kind in [RuleListKind::Always, RuleListKind::Never] {
         let _ = writeln!(text, "{kind}:");
@@ -40,7 +48,7 @@ pub fn rules(rules: &RuleLists, enforcement: Option<AppEnforcement>) -> String {
         for entry in list {
             let mark = match entry {
                 RoutingRule::Domain(_) => "  (exact)",
-                RoutingRule::App(_) => app_mark(enforcement),
+                RoutingRule::App(app) => app_mark(app, status),
                 RoutingRule::DomainSuffix(_) | RoutingRule::Ip(_) | RoutingRule::Cidr(_) => "",
             };
             let _ = writeln!(text, "  {}{mark}", rule(entry));
@@ -337,23 +345,56 @@ mod tests {
     fn test_rules_mark_each_application_by_how_far_it_is_enforced() {
         let lists = app_lists();
 
-        let not_yet = rules(&lists, Some(AppEnforcement::NotYet));
+        let not_yet = rules(&lists, Some(&status(AppEnforcement::NotYet, &[])));
         assert!(
             not_yet.contains("  app:/usr/bin/firefox  (app, not enforced on this device yet)\n"),
             "{not_yet}"
         );
         assert!(not_yet.contains("  example.com\n"), "{not_yet}");
 
-        let best = rules(&lists, Some(AppEnforcement::BestEffort));
+        let best = rules(&lists, Some(&status(AppEnforcement::BestEffort, &[])));
         assert!(
             best.contains("  app:com.apple.Safari  (app, best-effort)\n"),
             "{best}"
         );
 
-        for known in [None, Some(AppEnforcement::Exact)] {
+        let exact = status(AppEnforcement::Exact, &[]);
+        for known in [None, Some(&exact)] {
             let plain = rules(&lists, known);
             assert!(plain.contains("  app:/usr/bin/firefox  (app)\n"), "{plain}");
         }
+    }
+
+    fn status(enforcement: AppEnforcement, not_enforceable: &[&str]) -> AppRuleStatus {
+        AppRuleStatus {
+            stored: 2,
+            active: 1,
+            enforcement,
+            not_enforceable: not_enforceable
+                .iter()
+                .map(|id| id.parse().unwrap())
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn test_rules_say_which_application_rule_cannot_be_enforced_at_all() {
+        let lists = app_lists();
+        let status = status(AppEnforcement::BestEffort, &["com.apple.Safari"]);
+
+        let text = rules(&lists, Some(&status));
+
+        assert!(
+            text.contains(
+                "  app:com.apple.Safari  (app, NOT ENFORCEABLE on this device: \
+                 other apps share its network process)\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("  app:/usr/bin/firefox  (app, best-effort)\n"),
+            "{text}"
+        );
     }
 
     #[test]

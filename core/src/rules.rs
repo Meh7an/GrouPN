@@ -239,6 +239,23 @@ impl AppMatcher {
             .get(app.match_key(self.platform).as_ref())
             .copied()
     }
+
+    /// Returns the one of `names`, all of them names of the same application, that has a rule: a
+    /// *never* one before an *always* one, and the earlier of two on the same list. `None` when
+    /// no name has a rule.
+    pub fn claim<'a>(&self, names: impl IntoIterator<Item = &'a AppId>) -> Option<&'a AppId> {
+        let mut always = None;
+        for name in names {
+            match self.list(name) {
+                Some(RuleListKind::Never) => return Some(name),
+                Some(RuleListKind::Always) => {
+                    always.get_or_insert(name);
+                }
+                None => {}
+            }
+        }
+        always
+    }
 }
 
 #[cfg(test)]
@@ -525,6 +542,26 @@ mod tests {
         assert_eq!(windows.list(&app("FOO.exe")), Some(RuleListKind::Never));
         assert_eq!(linux.list(&app("Foo.exe")), Some(RuleListKind::Always));
         assert_eq!(linux.list(&app("foo.EXE")), Some(RuleListKind::Never));
+    }
+
+    #[test]
+    fn test_app_matcher_claims_the_name_that_has_a_rule_and_never_wins() {
+        let lists = app_lists(
+            &["org.foo.app", "/Apps/Foo.app"],
+            &["/Apps/Foo.app/Contents/M/foo"],
+        );
+        let matcher = app_matcher(AppPlatform::MacOs, &lists);
+        let names = [
+            app("/Apps/Foo.app"),
+            app("org.foo.app"),
+            app("/Apps/Foo.app/Contents/M/foo"),
+        ];
+
+        assert_eq!(matcher.claim(&names), Some(&names[2]));
+        assert_eq!(matcher.claim(&names[..2]), Some(&names[0]));
+        assert_eq!(matcher.claim(&names[1..2]), Some(&names[1]));
+        assert_eq!(matcher.claim(&[app("org.other.app")]), None);
+        assert_eq!(matcher.claim([]), None);
     }
 
     #[test]

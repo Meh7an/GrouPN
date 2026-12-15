@@ -1,8 +1,9 @@
-//! From a pid to the application a rule names: the executable's DOS path.
+//! From a pid to the application a rule names: the executable's DOS path on Windows, the
+//! application's bundle or the executable's path on macOS.
 //!
-//! A pid is reused by Windows once its process ends, so a name is cached by the pid and the
-//! process' creation time together: a reused pid has another creation time, and is looked up
-//! again. The cache is bounded in size and in age.
+//! A pid is reused once its process ends, so a name is cached by the pid and the process'
+//! creation time together: a reused pid has another creation time, and is looked up again. The
+//! cache is bounded in size and in age.
 
 use std::{
     collections::HashMap,
@@ -12,7 +13,7 @@ use std::{
 
 use shared::AppId;
 
-/// The pid of the System process, which has no executable a rule can name.
+/// The pid of the System process on Windows, which has no executable a rule can name.
 const SYSTEM: u32 = 4;
 /// How many processes the cache remembers.
 const CAPACITY: usize = 1024;
@@ -25,9 +26,23 @@ pub trait Processes: Send + Sync {
     /// When the process `pid` was created, in any unit that is the same for the same process.
     fn started(&self, pid: u32) -> Option<u64>;
 
-    /// The DOS path of the process' executable, and its creation time as seen by the same open
-    /// handle, so that a pid reused in between is not named after the old process.
+    /// The text a rule names the application of the process by, and the process' creation time
+    /// as seen by the same open handle, so that a pid reused in between is not named after the
+    /// old process: the DOS path of the executable on Windows.
     fn image(&self, pid: u32) -> Option<(u64, String)>;
+
+    /// Whether `pid` is no process a rule can name: the idle process and the System process on
+    /// Windows.
+    fn is_system(&self, pid: u32) -> bool {
+        pid == 0 || pid == SYSTEM
+    }
+
+    /// The other names of the application [`image`](Self::image) gave `owner` for, which a rule
+    /// may use instead. None where one name is all there is.
+    fn aliases(&self, owner: &AppId) -> Vec<AppId> {
+        let _ = owner;
+        Vec::new()
+    }
 }
 
 #[derive(Debug)]
@@ -119,8 +134,13 @@ impl<P: Processes> Apps<P> {
         self.app_at(pid, Instant::now())
     }
 
+    /// The other names of the application `owner`, an answer of [`app`](Self::app).
+    pub fn aliases(&self, owner: &AppId) -> Vec<AppId> {
+        self.processes.aliases(owner)
+    }
+
     fn app_at(&self, pid: u32, now: Instant) -> Option<AppId> {
-        if pid == 0 || pid == SYSTEM {
+        if self.processes.is_system(pid) {
             return None;
         }
         let started = self.processes.started(pid)?;
@@ -237,6 +257,51 @@ mod tests {
             apps.processes.started.load(Ordering::Relaxed),
             1,
             "only 999 was asked"
+        );
+    }
+
+    /// A source for which only pid 0 is no process, and that names a second way to call FOO.
+    struct Mac(Fake);
+
+    impl Processes for Mac {
+        fn started(&self, pid: u32) -> Option<u64> {
+            self.0.started(pid)
+        }
+
+        fn image(&self, pid: u32) -> Option<(u64, String)> {
+            self.0.image(pid)
+        }
+
+        fn is_system(&self, pid: u32) -> bool {
+            pid == 0
+        }
+
+        fn aliases(&self, owner: &AppId) -> Vec<AppId> {
+            (owner.as_str() == FOO)
+                .then(|| "org.foo.app".parse().unwrap())
+                .into_iter()
+                .collect()
+        }
+    }
+
+    #[test]
+    fn test_a_source_decides_which_pids_are_no_process_and_what_else_an_owner_is_called() {
+        let apps = Apps::new(Mac(Fake::default()));
+        apps.processes.0.run(0, 1, FOO);
+        apps.processes.0.run(4, 1, FOO);
+        let now = Instant::now();
+
+        assert_eq!(apps.app_at(0, now), None);
+        assert_eq!(apps.app_at(4, now), id(FOO), "pid 4 is a process here");
+        assert_eq!(
+            apps.aliases(&FOO.parse().unwrap()),
+            [id("org.foo.app").unwrap()]
+        );
+        assert!(apps.aliases(&"/other".parse().unwrap()).is_empty());
+        assert!(
+            Apps::new(Fake::default())
+                .aliases(&FOO.parse().unwrap())
+                .is_empty()
         );
     }
 

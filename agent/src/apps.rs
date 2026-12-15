@@ -4,11 +4,12 @@
 //! Application rules are stored and listed on every OS. Enforcing them needs a way to tell which
 //! application owns a flow, which each OS gives differently (see the router's `FlowOwners`): until
 //! an OS has it, its constant below says [`AppEnforcement::NotYet`], the agent leaves the rules
-//! out of what it enforces, and the status says so. Linux enforces them (marks by cgroup) and
-//! Windows does its best (the IP Helper tables); a later step of M3.2 sets the constant of macOS
-//! to what it can do.
+//! out of what it enforces, and the status says so. Linux enforces them (marks by cgroup),
+//! Windows does its best (the IP Helper tables) and so does macOS (a walk of every process'
+//! descriptors, which needs root and, with no Network Extension in v0.2, cannot tell the
+//! applications of one shared process apart).
 
-use shared::{AppEnforcement, AppPlatform};
+use shared::{AppEnforcement, AppId, AppPlatform};
 
 /// How far the Linux agent enforces application rules: exactly, for the applications that start
 /// in the agent's cgroup (`groupn run`). The cgroup marks every one of their packets, and
@@ -23,12 +24,19 @@ pub const LINUX_APP_ENFORCEMENT: AppEnforcement = AppEnforcement::Exact;
 /// lookup, and processes the agent cannot open; such a flow follows the other rules.
 pub const WINDOWS_APP_ENFORCEMENT: AppEnforcement = AppEnforcement::BestEffort;
 
-/// How far the macOS agent enforces application rules.
-pub const MACOS_APP_ENFORCEMENT: AppEnforcement = AppEnforcement::NotYet;
+/// How far the macOS agent enforces application rules: best-effort, as Windows does, with no
+/// Network Extension. While an *always* application rule exists the router takes all traffic and
+/// finds each new flow's process by a walk of every process' descriptors, which misses
+/// fire-and-forget UDP and flows that close before the walk; such a flow follows the other rules.
+/// A rule for an application whose traffic WebKit's shared networking process makes (Safari)
+/// cannot be told from the other WebKit applications' and is not enforced at all.
+pub const MACOS_APP_ENFORCEMENT: AppEnforcement = AppEnforcement::BestEffort;
 
 /// What an OS does with application rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppRuleSupport {
+    /// The OS, which decides what a rule can name and which rules cannot be enforced.
+    pub platform: AppPlatform,
     /// How far the agent enforces the rules.
     pub enforcement: AppEnforcement,
     /// Whether the OS gives no way to mark an application's traffic, so that the router must see
@@ -41,18 +49,26 @@ impl AppRuleSupport {
     pub const fn for_platform(platform: AppPlatform) -> Self {
         match platform {
             AppPlatform::Linux => Self {
+                platform,
                 enforcement: LINUX_APP_ENFORCEMENT,
                 needs_capture: false,
             },
             AppPlatform::Windows => Self {
+                platform,
                 enforcement: WINDOWS_APP_ENFORCEMENT,
                 needs_capture: true,
             },
             AppPlatform::MacOs => Self {
+                platform,
                 enforcement: MACOS_APP_ENFORCEMENT,
                 needs_capture: true,
             },
         }
+    }
+
+    /// Whether this agent can enforce no rule for `app`, whatever its enforcement.
+    pub fn cannot_enforce(self, app: &AppId) -> bool {
+        app.not_enforceable(self.platform)
     }
 
     /// What this build's OS does with application rules.
@@ -108,18 +124,32 @@ mod tests {
     }
 
     #[test]
-    fn test_macos_enforces_nothing_yet_and_captures_nothing() {
+    fn test_macos_does_its_best_and_captures_all_while_an_always_rule_exists() {
         let macos = AppRuleSupport::for_platform(AppPlatform::MacOs);
 
-        assert_eq!(macos.enforcement, AppEnforcement::NotYet);
-        assert!(!macos.captures_all());
+        assert_eq!(macos.enforcement, AppEnforcement::BestEffort);
+        assert!(macos.captures_all());
         assert!(!macos.places_processes());
+    }
+
+    #[test]
+    fn test_only_macos_cannot_enforce_a_rule_for_a_webkit_application() {
+        let safari: AppId = "com.apple.Safari".parse().unwrap();
+        let firefox: AppId = "org.mozilla.firefox".parse().unwrap();
+
+        let can_not = |platform| AppRuleSupport::for_platform(platform).cannot_enforce(&safari);
+
+        assert!(can_not(AppPlatform::MacOs));
+        assert!(!can_not(AppPlatform::Linux));
+        assert!(!can_not(AppPlatform::Windows));
+        assert!(!AppRuleSupport::for_platform(AppPlatform::MacOs).cannot_enforce(&firefox));
     }
 
     #[test]
     fn test_an_os_that_captures_or_does_not_enforce_places_no_process() {
         let places = |enforcement, needs_capture| {
             AppRuleSupport {
+                platform: AppPlatform::Linux,
                 enforcement,
                 needs_capture,
             }
@@ -136,6 +166,7 @@ mod tests {
     fn test_the_capture_waits_for_enforcement() {
         let capture = |enforcement, needs_capture| {
             AppRuleSupport {
+                platform: AppPlatform::Linux,
                 enforcement,
                 needs_capture,
             }

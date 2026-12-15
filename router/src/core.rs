@@ -322,14 +322,24 @@ impl<P: Platform, E: Exit> Core<P, E> {
 
     /// The application a flow came from, found only while some application has a rule, and
     /// never for a pinned address, which no rule decides. A platform whose table lags behind the
-    /// flow's first packet is asked again after a short wait, which only this flow sits out.
+    /// flow's first packet is asked again after a short wait, which only this flow sits out. An
+    /// owner known by other names is reported by the one that has a rule, if any.
     async fn owner(&self, flow: &FlowKey) -> Option<AppId> {
         let table = self.flows.table()?;
         if !table.has_app_rules() || table.is_pinned_address(*flow.remote.ip()) {
             return None;
         }
         drop(table);
-        owner::resolve(self.platform.owners(), flow).await
+        let owners = self.platform.owners();
+        let owner = owner::resolve(owners, flow).await?;
+        let aliases = owners.aliases(&owner);
+        if aliases.is_empty() {
+            return Some(owner);
+        }
+        let Some(table) = self.flows.table() else {
+            return Some(owner);
+        };
+        Some(table.claim(&owner, &aliases).clone())
     }
 
     async fn tcp(&self, client: SocketAddrV4, destination: SocketAddrV4, mut ends: Ends) {

@@ -1,41 +1,64 @@
-//! Who owns a flow on Windows (M3.2): the process whose socket the flow came from, found in the IP
-//! Helper tables, and named by its executable's DOS path.
+//! Who owns a flow on Windows and macOS (M3.2): the process whose socket the flow came from,
+//! found in the OS's socket tables, and named as a rule names an application.
 //!
-//! Windows has no way to mark an application's traffic, so the router takes everything while an
-//! *always* application rule exists and asks, for each new flow, which process holds the socket
-//! it came from: the TUN-side address and port of the flow are the socket's own. M0.3 measured it
-//! with the production router. The table read costs 0.04 to 1.5 ms (p99 5.3), spawns nothing and
-//! holds no descriptor. It finds every short TCP flow sent one at a time and every UDP flow that
-//! waits for a reply; it misses fire-and-forget UDP, and 24% of short TCP flows of 16 threads,
-//! which had closed before the read. So it is best-effort, and the apps say so.
+//! Neither OS lets the agent mark an application's traffic, so the router takes everything while
+//! an *always* application rule exists and asks, for each new flow, which process holds the
+//! socket it came from: the TUN-side address and port of the flow are the socket's own. M0.3
+//! measured both with the production router.
 //!
-//! A flow's socket is not always in the table at the first packet, so the router asks again after
-//! 2, 10, 50 and 250 ms ([`RETRY_AT`]) for a flow that is missing, and the flows that ask at the
-//! same moment share one read of each table ([`Batched`]). A TIME_WAIT entry, pid 0, and any
-//! process that cannot be opened (the System process, a protected one) count as an unknown owner,
-//! never as an error.
+//! Windows reads the IP Helper tables, named by the executable's DOS path: a read costs 0.04 to
+//! 1.5 ms (p99 5.3), spawns nothing and holds no descriptor. It finds every short TCP flow sent
+//! one at a time and every UDP flow that waits for a reply; it misses fire-and-forget UDP, and
+//! 24% of short TCP flows of 16 threads, which had closed before the read.
 //!
-//! What only computes is kept apart from what calls Windows, so the tests run on every OS:
-//! [`table`] reads the tables' bytes and matches a flow to a socket, [`processes`] names a pid
-//! and caches the name, and `sys` holds the calls.
+//! macOS walks the descriptors of every process (libproc, as root), named by the application's
+//! bundle or the executable's path ([`bundle`]): a read costs 2.8 to 4 ms (p99 7.6), spawns
+//! nothing. It finds every short TCP flow sent one at a time and 99% of the UDP flows that wait
+//! for a reply, and misses fire-and-forget UDP. The process that makes a flow is not always the
+//! application the person means: all WebKit applications share one networking process, so a rule
+//! for one of them cannot be enforced (see `AppId::not_enforceable`).
+//!
+//! Both are best-effort, and the apps say so. A flow's socket is not always in the table at the
+//! first packet, so the router asks again after 2, 10, 50 and 250 ms ([`RETRY_AT`]) for a flow
+//! that is missing, and the flows that ask at the same moment share one read of each table
+//! ([`Batched`]). A closed socket's remnant, pid 0, and any process that cannot be opened count
+//! as an unknown owner, never as an error.
+//!
+//! What only computes is kept apart from what calls the OS, so the tests run on every OS:
+//! [`table`] (Windows) and [`walk`] (macOS) read the tables' bytes, `sockets` matches a flow to a
+//! socket, [`processes`] names a pid and caches the name, and `sys` and `macos::owners` hold the
+//! calls.
 
+#[cfg(any(target_os = "macos", test))]
+mod bundle;
 mod processes;
 #[cfg(windows)]
 mod sys;
+#[cfg(any(windows, test))]
 mod table;
+#[cfg(any(target_os = "macos", test))]
+mod walk;
 
 use std::{sync::Arc, time::Duration};
 
 use router::{FlowKey, FlowOwners, Lookup};
 use shared::{AppId, Protocol};
 
+use self::processes::Apps;
+#[cfg(not(target_os = "macos"))]
+use self::processes::Processes;
 #[cfg(windows)]
 pub use self::sys::{IpHelper, ProcessApi};
-use self::{
-    processes::{Apps, Processes},
-    table::{Found, Socket, find},
+#[cfg(target_os = "macos")]
+pub use self::{
+    bundle::{Applications, Executables},
+    processes::Processes,
+    walk::{Descriptors, FDINFO_SIZE, Walk},
 };
-use crate::batch::{Batched, Table};
+use crate::{
+    batch::{Batched, Table},
+    sockets::{Found, Socket, find},
+};
 
 /// When the router asks again for a flow whose socket is not in the table, after its first
 /// lookup (M0.3).
@@ -51,9 +74,10 @@ pub const RETRY_AT: [Duration; 4] = [
 ///
 /// The router asks from its own tasks, one flow at a time, so a call is on a tokio worker thread
 /// for as long as it takes to wait for a table read that is in progress, read once itself if
-/// none is, and open the process of each flow it finds: about a millisecond, a few at worst
-/// under a burst, and never longer than one read. The waits between retries are the router's
-/// timers, not this thread's.
+/// none is, and open the process of each flow it finds: about a millisecond on Windows, a few
+/// at worst under a burst, and never longer than one read. A macOS read walks every process and
+/// takes 3 to 4 ms (p99 8), twice that for a call that waits behind one in progress. The waits
+/// between retries are the router's timers, not this thread's.
 #[derive(Debug)]
 pub struct Owners<T: Table<Row = Socket>, P> {
     table: Batched<T>,
@@ -108,6 +132,10 @@ impl<T: Table<Row = Socket>, P: Processes> FlowOwners for Owners<T, P> {
                 }
             })
             .collect()
+    }
+
+    fn aliases(&self, owner: &AppId) -> Vec<AppId> {
+        self.apps.aliases(owner)
     }
 
     fn retry_at(&self) -> &[Duration] {

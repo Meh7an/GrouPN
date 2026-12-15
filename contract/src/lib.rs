@@ -54,7 +54,9 @@ pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
 /// (v0.2 M3.2): a rules change the OS could not apply, with the old rules put back.
 /// Revision 17 adds `HealthCheck.router_problem`: why the router's plan is not applied, while the
 /// agent retries it (v0.2 M3.2).
-pub const CONTRACT_REVISION: u32 = 17;
+/// Revision 18 adds `AppRuleStatus.not_enforceable`: the application rules this agent cannot
+/// enforce at all, such as a macOS rule for Safari (v0.2 M3.2).
+pub const CONTRACT_REVISION: u32 = 18;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

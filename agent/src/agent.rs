@@ -15,10 +15,10 @@ use overlay_core::{
 };
 use router::PhysicalPath;
 use shared::{
-    AgentStatus, AppRuleStatus, CdnEndpoint, ClientProfile, ConnectionState, DomainName, Exit,
-    ExitFailure, ExitHealth, HealthCheck, Host, PortHealth, ProcessEntry, ProcessHealth, Profile,
-    ReconnectCause as Cause, RoutingRule, RuleListKind, RuleLists, Selection, StreamHealth,
-    Timestamp, TunnelHealth, method::LOCAL_FRAME_UDP_PORT,
+    AgentStatus, AppId, AppRuleStatus, CdnEndpoint, ClientProfile, ConnectionState, DomainName,
+    Exit, ExitFailure, ExitHealth, HealthCheck, Host, PortHealth, ProcessEntry, ProcessHealth,
+    Profile, ReconnectCause as Cause, RoutingRule, RuleListKind, RuleLists, Selection,
+    StreamHealth, Timestamp, TunnelHealth, method::LOCAL_FRAME_UDP_PORT,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -1533,14 +1533,34 @@ where
     }
 
     /// The rules the agent acts on: the stored ones, without the application rules while this
-    /// OS's agent does not enforce them yet, so that they neither keep the exit up nor change
-    /// the router's plan.
+    /// OS's agent does not enforce them yet, and without the ones it can never enforce (Safari
+    /// on macOS), so that they neither keep the exit up nor change the router's plan.
     fn enforced_rules(&self) -> Cow<'_, RuleLists> {
-        if self.settings.apps.enforcement.is_enforced() {
+        let apps = self.settings.apps;
+        if !apps.enforcement.is_enforced() {
+            Cow::Owned(self.state.rules.without_apps())
+        } else if self.not_enforceable().is_empty() {
             Cow::Borrowed(&self.state.rules)
         } else {
-            Cow::Owned(self.state.rules.without_apps())
+            Cow::Owned(
+                self.state
+                    .rules
+                    .without_apps_where(|rule| apps.cannot_enforce(rule.id())),
+            )
         }
+    }
+
+    /// The stored application rules that this OS's agent cannot enforce, in list order.
+    fn not_enforceable(&self) -> Vec<AppId> {
+        let apps = self.settings.apps;
+        [RuleListKind::Always, RuleListKind::Never]
+            .into_iter()
+            .flat_map(|kind| self.state.rules.list(kind))
+            .filter_map(|rule| match rule {
+                RoutingRule::App(app) if apps.cannot_enforce(app.id()) => Some(app.id().clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The application rules as the status shows them. Without a profile there is no router
@@ -1548,7 +1568,7 @@ where
     fn app_rule_status(&self) -> AppRuleStatus {
         let enforcement = self.settings.apps.enforcement;
         let active = if enforcement.is_enforced() && self.state.profile.is_some() {
-            active_app_rules(&self.state.rules, self.current_mode())
+            active_app_rules(&self.enforced_rules(), self.current_mode())
         } else {
             0
         };
@@ -1556,6 +1576,7 @@ where
             stored: self.state.rules.app_counts().total(),
             active,
             enforcement,
+            not_enforceable: self.not_enforceable(),
         }
     }
 
@@ -1864,7 +1885,7 @@ mod tests {
     use std::sync::Arc;
 
     use overlay_core::Route;
-    use shared::{DomainMatch, RouteState, RoutingRule, RuleListKind};
+    use shared::{AppPlatform, DomainMatch, RouteState, RoutingRule, RuleListKind};
     use tokio::time::{sleep, timeout};
 
     use super::*;
@@ -2463,9 +2484,25 @@ mod tests {
         let agent = Harness::start(Settings {
             frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
             apps: AppRuleSupport {
+                platform: AppPlatform::Linux,
                 enforcement,
                 needs_capture,
             },
+            ..Settings::default()
+        });
+        agent
+            .handle
+            .import(sample_profile(), selection(Profile::Full, Exit::Reality))
+            .await
+            .unwrap();
+        agent
+    }
+
+    /// An agent as macOS runs it: best-effort, the TUN taking everything for *always* rules.
+    async fn on_macos() -> Harness {
+        let agent = Harness::start(Settings {
+            frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            apps: AppRuleSupport::for_platform(AppPlatform::MacOs),
             ..Settings::default()
         });
         agent
@@ -2942,6 +2979,100 @@ mod tests {
         assert_eq!(plan.entries.len(), 2);
         assert_eq!(plan.entries[0].route, Route::Vpn);
         assert_eq!(plan.entries[1].route, Route::Direct);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_macos_does_its_best_and_says_off_with_the_active_rules() {
+        let agent = on_macos().await;
+
+        agent
+            .handle
+            .set_rules(app_rules(&["org.mozilla.firefox"], &["/usr/bin/curl"]))
+            .await
+            .unwrap();
+
+        let status = agent.status();
+        assert_eq!(status.connection, ConnectionState::Off);
+        assert_eq!(
+            status.app_rules.enforcement,
+            shared::AppEnforcement::BestEffort
+        );
+        assert_eq!((status.app_rules.stored, status.app_rules.active), (2, 1));
+        assert!(status.app_rules.not_enforceable.is_empty());
+        let text = shared::status_text::status(&status, Timestamp::from_unix_seconds(0));
+        assert!(text.contains("off, 1 app rule active"), "{text}");
+        let plan = agent.router.last_plan();
+        assert!(plan.app_capture, "the TUN takes everything in off");
+        assert_eq!(plan.unmatched, Route::Direct);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_macos_leaves_a_safari_rule_stored_and_listed_but_never_acts_on_it() {
+        let agent = on_macos().await;
+
+        agent
+            .handle
+            .set_rules(app_rules(
+                &["com.apple.Safari"],
+                &["com.apple.WebKit.Networking"],
+            ))
+            .await
+            .unwrap();
+
+        let status = agent.status();
+        let listed: Vec<&str> = status
+            .app_rules
+            .not_enforceable
+            .iter()
+            .map(AppId::as_str)
+            .collect();
+        assert_eq!(listed, ["com.apple.Safari", "com.apple.WebKit.Networking"]);
+        assert_eq!((status.app_rules.stored, status.app_rules.active), (2, 0));
+        assert_eq!(status.rules.always, 1, "it is still stored");
+        let plan = agent.router.last_plan();
+        assert!(
+            !plan.app_capture,
+            "a rule nothing can enforce captures nothing"
+        );
+        assert!(plan.tun_routes.is_empty());
+        assert!(plan.entries.is_empty());
+        assert!(
+            agent.transport.connects().is_empty(),
+            "the exit is not kept up for it"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_macos_acts_on_the_other_rules_next_to_a_safari_rule() {
+        let agent = on_macos().await;
+
+        agent
+            .handle
+            .set_rules(app_rules(&["com.apple.Safari", "org.mozilla.firefox"], &[]))
+            .await
+            .unwrap();
+
+        let status = agent.status();
+        assert_eq!(status.app_rules.not_enforceable.len(), 1);
+        assert_eq!((status.app_rules.stored, status.app_rules.active), (2, 1));
+        let plan = agent.router.last_plan();
+        assert!(plan.app_capture);
+        assert_eq!(plan.entries.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_safari_rule_is_enforceable_on_no_other_os() {
+        let agent = with_app_support(shared::AppEnforcement::Exact, true).await;
+
+        agent
+            .handle
+            .set_rules(app_rules(&["com.apple.Safari"], &[]))
+            .await
+            .unwrap();
+
+        let status = agent.status();
+        assert!(status.app_rules.not_enforceable.is_empty());
+        assert_eq!(status.app_rules.active, 1);
     }
 
     #[tokio::test(start_paused = true)]

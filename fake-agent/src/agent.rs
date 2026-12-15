@@ -15,9 +15,9 @@ use std::{
 
 use contract::{AgentError, BundleSummary, CONTRACT_REVISION, ServiceLevelChange, ServiceView, v1};
 use shared::{
-    AccessLevel, AddressLease, AdminAction, AgentStatus, AppEnforcement, AppRuleStatus,
-    ConnectionState, DomainMatch, Exit, HostNumber, LocalService, Peer, PeerName, Profile,
-    RULES_FILE_NAME, RouteState, Routes, RoutingRule, RuleCounts, RuleListKind, RuleLists,
+    AccessLevel, AddressLease, AdminAction, AgentStatus, AppEnforcement, AppPlatform,
+    AppRuleStatus, ConnectionState, DomainMatch, Exit, HostNumber, LocalService, Peer, PeerName,
+    Profile, RULES_FILE_NAME, RouteState, Routes, RoutingRule, RuleCounts, RuleListKind, RuleLists,
     Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
@@ -144,6 +144,8 @@ struct World {
     /// How far the agent enforces application rules; like the real one's on an OS whose lookup
     /// is not there yet, it starts as "not yet".
     app_enforcement: AppEnforcement,
+    /// The OS the fake plays, which decides the application rules it cannot enforce at all.
+    app_platform: AppPlatform,
     /// Each list a caller was placed for, in order; the fake has no process to move.
     placed: Vec<RuleListKind>,
     /// When the services were last listed live: the time of the saved list.
@@ -223,9 +225,24 @@ impl World {
 
     /// The application rules as the real agent counts them: the *always* ones act while off and
     /// in the LAN profile, all of them in the Internet and Full profiles, and none while
-    /// the rules are not enforced.
+    /// the rules are not enforced. A rule the OS can never enforce (Safari on macOS) is listed
+    /// and acts never.
     fn app_rules(&self) -> AppRuleStatus {
-        let apps = self.rules.app_counts();
+        let platform = self.app_platform;
+        let apps = self
+            .rules
+            .without_apps_where(|app| app.id().not_enforceable(platform))
+            .app_counts();
+        let not_enforceable = [RuleListKind::Always, RuleListKind::Never]
+            .into_iter()
+            .flat_map(|kind| self.rules.list(kind))
+            .filter_map(|rule| match rule {
+                RoutingRule::App(app) if app.id().not_enforceable(platform) => {
+                    Some(app.id().clone())
+                }
+                _ => None,
+            })
+            .collect();
         let everything = self
             .connection
             .selection()
@@ -236,9 +253,10 @@ impl World {
             _ => 0,
         };
         AppRuleStatus {
-            stored: apps.total(),
+            stored: self.rules.app_counts().total(),
             active,
             enforcement: self.app_enforcement,
+            not_enforceable,
         }
     }
 
@@ -342,6 +360,7 @@ impl FakeAgent {
             level_overrides: Vec::new(),
             counts_services_kept: scenario.counts_services_kept(),
             app_enforcement: AppEnforcement::default(),
+            app_platform: AppPlatform::current(),
             placed: Vec::new(),
             services_synced_at,
             health,
@@ -436,6 +455,13 @@ impl FakeAgent {
     pub fn set_app_enforcement(&self, enforcement: AppEnforcement) {
         let mut world = self.world();
         world.app_enforcement = enforcement;
+        self.publish(&world);
+    }
+
+    /// Sets the OS the fake plays, which decides which application rules it cannot enforce.
+    pub fn set_app_platform(&self, platform: AppPlatform) {
+        let mut world = self.world();
+        world.app_platform = platform;
         self.publish(&world);
     }
 
@@ -2328,6 +2354,25 @@ mod tests {
         let connected = agent.status().app_rules;
         assert_eq!(connected.enforcement, AppEnforcement::BestEffort);
         assert_eq!(connected.active, 2, "in Full the never rule acts too");
+    }
+
+    #[tokio::test]
+    async fn test_a_safari_rule_is_listed_as_not_enforceable_on_macos_only() {
+        let agent = agent(Scenario::Ready, false);
+        add_rule(&agent, v1::RuleList::Always, "app:com.apple.Safari").await;
+        add_rule(&agent, v1::RuleList::Always, "app:org.mozilla.firefox").await;
+        agent.set_app_enforcement(AppEnforcement::BestEffort);
+
+        agent.set_app_platform(AppPlatform::MacOs);
+        let macos = agent.status().app_rules;
+        agent.set_app_platform(AppPlatform::Linux);
+        let linux = agent.status().app_rules;
+
+        assert_eq!((macos.stored, macos.active), (2, 1));
+        assert_eq!(macos.not_enforceable.len(), 1);
+        assert_eq!(macos.not_enforceable[0].as_str(), "com.apple.Safari");
+        assert_eq!((linux.stored, linux.active), (2, 2));
+        assert!(linux.not_enforceable.is_empty());
     }
 
     async fn place(agent: &FakeAgent, list: v1::RuleList) -> v1::place_caller_response::Result {

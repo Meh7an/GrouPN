@@ -1167,6 +1167,41 @@ async fn test_owners_are_looked_up_only_while_an_application_has_a_rule() {
     assert_eq!(with.platform.owners.lookups(), 1);
 }
 
+/// An application in a bundle is owned by the bundle's path and known by its bundle id and its
+/// main executable too (macOS), whichever of them a rule names.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_an_owner_known_by_other_names_follows_the_rule_of_any_of_them() {
+    let lists = lists(
+        &["app:org.always.app", "always.example"],
+        &["app:/Apps/Never.app/Contents/MacOS/never"],
+    );
+    for mode in Mode::ALL {
+        let rig = Rig::applied(&app_plan(&lists, mode)).await;
+        let mut host = rig.platform.host();
+        let name = host.address("www.always.example");
+        let owners = &rig.platform.owners;
+        owners.set_aliases(
+            "/Apps/Always.app",
+            &["org.always.app", "/Apps/Always.app/Contents/MacOS/always"],
+        );
+        owners.set_aliases(
+            "/Apps/Never.app",
+            &["org.never.app", "/Apps/Never.app/Contents/MacOS/never"],
+        );
+
+        owners.set(Protocol::Tcp, host.next_client_port(), "/Apps/Always.app");
+        rig.through_exit(
+            &mut host,
+            Ipv4Addr::LOCALHOST,
+            rig.address(Ipv4Addr::LOCALHOST),
+        );
+        owners.set(Protocol::Tcp, host.next_client_port(), "/Apps/Never.app");
+        rig.direct(&mut host, name);
+        owners.set(Protocol::Tcp, host.next_client_port(), "/Apps/Other.app");
+        rig.through_exit(&mut host, name, rig.name("www.always.example"));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_a_flow_missing_from_the_owner_table_is_asked_again_and_follows_its_owner() {
     let rig = Rig::applied(&app_plan(&app_rules(), Mode::Off)).await;

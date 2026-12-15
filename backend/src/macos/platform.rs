@@ -5,6 +5,8 @@
 //! macOS yet. With every name captured, the key has an empty match domain, and the
 //! physical resolvers' addresses are routed into the utun too, so a resolver on the local subnet
 //! is captured as well; one that is also the gateway is not, or the gateway would go with it.
+//! The owner of a flow, for the per-app rules, is the process that holds its socket
+//! (`owners`); the TUN takes all traffic while such a rule needs it, and nothing here differs.
 
 use std::{
     fmt, fs, io,
@@ -16,8 +18,8 @@ use std::{
 };
 
 use router::{
-    Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TUN, TunConfig,
-    Wake,
+    Device, DnsCapture, FlowOwners, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TUN,
+    TunConfig, Wake,
     socket2::{Domain, Socket},
 };
 use tokio::{
@@ -27,7 +29,12 @@ use tokio::{
 };
 use tun_rs::{DeviceBuilder, InterruptEvent, SyncDevice};
 
-use super::{dns::Store, notices, sys};
+use super::{
+    dns::Store,
+    notices,
+    owners::{self, MacOwners},
+    sys,
+};
 use crate::{
     bsd_routes::{self, Path, Route, Via},
     overlay::{OverlayInterface, OverlaySlot},
@@ -67,6 +74,8 @@ struct Shared {
     path: watch::Sender<PhysicalPath>,
     /// The WireGuard utun pinned services are bound to.
     overlay: OverlaySlot,
+    /// Which process holds the socket a flow came from, for the per-app rules.
+    owners: MacOwners,
 }
 
 /// What is set in macOS now.
@@ -120,6 +129,7 @@ impl TunPlatform {
             path: watch::Sender::new(physical.path()),
             physical: Mutex::new(physical),
             overlay: OverlaySlot::default(),
+            owners: owners::owners(),
         });
         let notices = notices::listen()?;
         let watch = tokio::spawn(follow(Arc::downgrade(&shared), notices));
@@ -485,6 +495,10 @@ impl Platform for TunPlatform {
     fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
         let index = self.shared.overlay.index_for(domain)?;
         socket.bind_device_by_index_v4(Some(index))
+    }
+
+    fn owners(&self) -> &dyn FlowOwners {
+        &self.shared.owners
     }
 
     fn resolvers(&self) -> Vec<SocketAddr> {

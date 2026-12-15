@@ -124,7 +124,7 @@ async fn test_application_rules_are_added_listed_exported_imported_and_removed()
     let add = fake.groupn(&["rules", "add", "always", "app:/usr/bin/firefox"]);
     assert!(add.status.success(), "{}", stderr(&add));
     assert_eq!(stdout(&add), "stored app:/usr/bin/firefox\n");
-    let never = fake.groupn(&["rules", "add", "never", "app:com.apple.Safari"]);
+    let never = fake.groupn(&["rules", "add", "never", "app:org.example.tool"]);
     assert!(never.status.success(), "{}", stderr(&never));
 
     let list = fake.groupn(&["rules", "list"]);
@@ -542,6 +542,31 @@ async fn test_peers_while_off_are_refused_as_not_connected() {
         "{}",
         stderr(&peers)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_macos_agent_lists_a_safari_rule_as_not_enforceable_and_says_so_in_the_status() {
+    let agent = Fake::agent(Scenario::Ready);
+    agent.set_app_enforcement(shared::AppEnforcement::BestEffort);
+    agent.set_app_platform(shared::AppPlatform::MacOs);
+    let fake = Fake::serve(agent);
+    for rule in ["app:com.apple.Safari", "app:org.mozilla.firefox"] {
+        let add = fake.groupn(&["rules", "add", "always", rule]);
+        assert!(add.status.success(), "{}", stderr(&add));
+    }
+
+    let list = stdout(&fake.groupn(&["rules", "list"]));
+    let status = stdout(&fake.groupn(&["status"]));
+
+    let safari = "  app:com.apple.Safari  (app, NOT ENFORCEABLE on this device: \
+                  other apps share its network process)\n";
+    assert!(list.contains(safari), "{list}");
+    assert!(
+        list.contains("  app:org.mozilla.firefox  (app, best-effort)\n"),
+        "{list}"
+    );
+    let line = "app rules   2 stored, 1 active (best-effort); 1 cannot be enforced here\n";
+    assert!(status.contains(line), "{status}");
 }
 
 /// A fake agent that places callers, as the Linux agent does, and the handle to see whom it

@@ -88,7 +88,7 @@ program:
 | --- | --- | --- |
 | Linux | The executable's path | `app:/usr/bin/firefox` |
 | Windows | The executable's path | `app:C:\Program Files\Mozilla Firefox\firefox.exe` |
-| macOS | The bundle ID, or the executable's path | `app:org.mozilla.firefox` |
+| macOS | The bundle ID, the application's path, or an executable's path | `app:org.mozilla.firefox` |
 
 ```text
 groupn rules add always app:/usr/bin/firefox
@@ -117,16 +117,17 @@ On Windows and macOS the agent can only tell applications apart inside its own r
 least one *always* application rule exists, it therefore takes all of this device's traffic, even
 while GrouPN is off or in the LAN profile, and sends everything no rule claims straight back out.
 IPv6 is not used meanwhile, as in the Internet and Full profiles. The status says what it does:
-"off, 2 app rules active". Neither OS can find every application's flows exactly (Windows
-misses some, see below; macOS has no way without a network extension), so there the setting is
-best-effort and the apps say so next to it. On Linux, the agent marks an application's traffic
-by control group instead, and takes nothing else (see below).
+"off, 2 app rules active". Neither OS can find every application's flows exactly (both miss
+some, see below; macOS has no way to do better without a network extension, which v0.2 does not
+have), so there the setting is best-effort and the apps say so next to it. On Linux, the agent
+marks an application's traffic by control group instead, and takes nothing else (see below).
 
 The agent stores and lists application rules on every OS, and enforces them on Linux (exactly)
-and on Windows (best-effort, see below). On macOS it does not yet: `groupn status` shows "app
-rules 2 stored, not enforced on this device yet", and `groupn rules list` marks each one "(app,
-not enforced on this device yet)". The agent leaves such rules out of what it routes until an
-update turns enforcement on for the OS, so they change nothing there.
+and on Windows and macOS (best-effort, see below). Where an agent cannot enforce a rule at all,
+`groupn rules list` marks it "NOT ENFORCEABLE" and `groupn status` counts it ("1 cannot be
+enforced here"); it stays stored and shared, and changes nothing on that device (a rule for
+Safari on macOS, see below). An agent that does not enforce application rules yet leaves them out
+of what it routes: `groupn status` shows "app rules 2 stored, not enforced on this device yet".
 
 #### On Linux: start the application with `groupn run`
 
@@ -271,6 +272,80 @@ What to know:
 - The agent's own traffic (the tunnel to the hub, the updater, the companion) does not loop into
   the router: the exit's address stays on the physical path, and every connection the router
   makes itself is bound to the physical interface.
+
+#### On macOS: name the application by its bundle ID or path
+
+macOS has no way to mark one program's traffic either, and v0.2 has no Network Extension, so the
+agent looks each new connection up as on Windows: the router asks which process holds the socket
+the connection came from, by walking the descriptors of every process, names the process as an
+application, and decides by the rule that names it. Only root can read other users' processes,
+which the agent is as the launchd daemon; started as anyone else it would find no owner for the
+others' connections. `groupn run` is for Linux only (the agent refuses it on macOS); start the
+program as usual.
+
+```text
+groupn rules add always app:org.mozilla.firefox
+groupn rules add never app:/Applications/Syncthing.app
+groupn rules add never app:/usr/bin/curl
+```
+
+A rule names an application three ways, and a connection is decided by whichever form has a rule:
+
+- the bundle ID (`org.mozilla.firefox`), the name the system gives the application;
+- the application's path (`/Applications/Firefox.app`) or the path of its main executable
+  (`/Applications/Firefox.app/Contents/MacOS/firefox`);
+- for a program that is in no application (`curl`), the executable's path (`/usr/bin/curl`).
+
+They are compared exactly, case included. The agent reads the bundle ID from the application's
+`Contents/Info.plist`, as XML. An application whose property list is in the binary form (about
+one in twenty installed here) has no bundle ID for the agent: a rule by bundle ID does not match
+it, and it is known by the path of the program that makes the connection, so name it by that
+path. Helpers are part of their application: a browser makes its connections in a helper inside
+its bundle (Chrome's `Google Chrome Helper`), and any process under an application's outermost
+`.app` is that application, whichever helper it is.
+
+What to know:
+
+- It is best-effort, and says so: `groupn status` shows "app rules 2 stored, 2 active
+  (best-effort)" and `groupn rules list` marks each application rule "(app, best-effort)". A
+  connection whose program the agent cannot find follows the domain and address rules and the
+  profile, as if no application rule existed. Expect these misses: UDP that a program sends and
+  forgets without waiting for an answer, which no descriptor shows, and about one in a hundred of
+  the UDP flows that do wait for an answer, in the lab; connections that close before the lookup;
+  and programs the agent is not allowed to read. A lookup costs 3 to 4 ms (8 at worst), done
+  once for all the connections that are waiting, and repeated 2, 10, 50 and 250 ms later for a
+  connection that is not found, so a connection nobody owns waits up to a quarter of a second
+  before it goes on.
+- Applications that share a network process cannot be told apart, and a rule for one of them is
+  NOT ENFORCEABLE. Safari is one: WebKit makes all web connections in one process,
+  `com.apple.WebKit.Networking`, for Safari and for every other WebKit program, so a rule for
+  `com.apple.Safari` (or for the process itself) would take them all or none, and the agent
+  keeps it stored, lists it as not enforceable, and does nothing for it. Other programs that show
+  web content through WebKit have the same limit for that content, though the agent can only
+  recognise Safari and WebKit's own process by name: a rule for such a program is accepted, and
+  holds for the connections the program makes itself, not for what WebKit makes for it. Firefox
+  and Chrome make their own connections and are not affected. Use a domain rule for what a WebKit
+  program visits.
+- While an *always* application rule that can be enforced exists, the agent takes all of the
+  Mac's traffic into its router, also while GrouPN is off or in the LAN profile, and sends
+  everything no rule claims straight back out on the physical network. The Mac's name resolution
+  goes through the router too (it asks the physical network's DNS servers itself). All of that
+  passes the agent's userspace router, which costs speed (the lab kept 0.30 of the physical rate
+  uploading and 0.91 downloading). The router carries only TCP and UDP: `ping` and other
+  protocols do not work meanwhile, and IPv6 is not used, so programs fall back to IPv4. A *never*
+  rule alone takes nothing while GrouPN is off or in the LAN profile.
+- Connections that were open before the capture started (the first *always* rule) may keep the
+  path they had until the program connects again; this was not measured. Removing the last
+  *always* application rule, turning enforcement off or disconnecting gives back the routes and
+  name resolution the Mac had. If the
+  agent crashes, its utun goes with it and so do the routes into it, and the name resolution it
+  set is dropped by the system, so traffic goes straight out on the physical network until the
+  next start of the agent, which removes the rest (the routes it listed in its state file).
+- The agent's own traffic (the tunnel to the hub, the updater, the companion) does not loop into
+  the router: the exit's address stays on the physical path, and every connection the router
+  makes itself is bound to the physical interface. Another VPN's utun (Tailscale, say) is never
+  taken for the physical path, since the agent looks for a default route through a gateway
+  address; running two VPNs at once was not measured.
 
 ### Rules files
 

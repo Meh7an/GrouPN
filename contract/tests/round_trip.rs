@@ -167,6 +167,7 @@ fn test_agent_status_round_trips_in_every_connection_state() {
                 stored: 3,
                 active: 2,
                 enforcement: AppEnforcement::BestEffort,
+                not_enforceable: vec!["com.apple.Safari".parse().unwrap()],
             },
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(healthy_check(StreamHealth::Flowing, PortHealth::Listening)),
@@ -205,8 +206,32 @@ fn test_every_app_enforcement_round_trips_in_the_status() {
             stored: 5,
             active: 1,
             enforcement,
+            not_enforceable: Vec::new(),
         });
     }
+}
+
+#[test]
+fn test_app_rules_that_cannot_be_enforced_round_trip_and_an_invalid_id_is_refused() {
+    round_trip::<_, v1::AppRuleStatus>(AppRuleStatus {
+        stored: 2,
+        active: 1,
+        enforcement: AppEnforcement::BestEffort,
+        not_enforceable: vec![
+            "com.apple.Safari".parse().unwrap(),
+            "/Applications/Safari.app".parse().unwrap(),
+        ],
+    });
+
+    let bad = v1::AppRuleStatus {
+        enforcement: v1::AppEnforcement::Exact.into(),
+        not_enforceable: vec![String::new()],
+        ..v1::AppRuleStatus::default()
+    };
+    assert!(matches!(
+        AppRuleStatus::try_from(bad),
+        Err(MappingError::Invalid { .. })
+    ));
 }
 
 #[test]
@@ -230,6 +255,7 @@ fn test_app_enforcement_not_reported_reads_as_not_yet_and_an_unknown_one_is_refu
         stored: 1,
         active: 0,
         enforcement,
+        not_enforceable: Vec::new(),
     };
 
     let unspecified = AppRuleStatus::try_from(with(0)).unwrap();

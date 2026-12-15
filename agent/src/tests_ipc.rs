@@ -34,12 +34,14 @@ type Client = v1::agent_client::AgentClient<Channel>;
 const WAIT: Duration = Duration::from_secs(20);
 
 const NOT_ENFORCED: AppRuleSupport = AppRuleSupport {
+    platform: shared::AppPlatform::Linux,
     enforcement: shared::AppEnforcement::NotYet,
     needs_capture: false,
 };
 
 /// What Linux's agent does: enforces exactly, by placing processes, with no capture.
 const PLACING: AppRuleSupport = AppRuleSupport {
+    platform: shared::AppPlatform::Linux,
     enforcement: shared::AppEnforcement::Exact,
     needs_capture: false,
 };

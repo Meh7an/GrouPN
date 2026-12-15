@@ -383,6 +383,11 @@ impl From<AppRuleStatus> for v1::AppRuleStatus {
             stored: status.stored,
             active: status.active,
             enforcement: v1::AppEnforcement::from(status.enforcement).into(),
+            not_enforceable: status
+                .not_enforceable
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
         }
     }
 }
@@ -399,6 +404,16 @@ impl TryFrom<v1::AppRuleStatus> for AppRuleStatus {
                 value: status.enforcement,
             }
         })?;
+        let not_enforceable = status
+            .not_enforceable
+            .iter()
+            .map(|id| {
+                id.parse().map_err(|source| MappingError::Invalid {
+                    field: "AppRuleStatus.not_enforceable",
+                    source,
+                })
+            })
+            .collect::<Result<_, _>>()?;
         Ok(Self {
             stored: status.stored,
             active: status.active,
@@ -409,6 +424,7 @@ impl TryFrom<v1::AppRuleStatus> for AppRuleStatus {
                 v1::AppEnforcement::Exact => AppEnforcement::Exact,
                 v1::AppEnforcement::BestEffort => AppEnforcement::BestEffort,
             },
+            not_enforceable,
         })
     }
 }

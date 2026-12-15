@@ -446,12 +446,12 @@ async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
                     let rules = shared::RuleLists::try_from(rules)
                         .context("the agent sent rules this build cannot read")?;
                     let has_apps = rules.app_counts().total() > 0;
-                    let enforcement = if has_apps {
-                        app_enforcement(client).await
+                    let status = if has_apps {
+                        app_rule_status(client).await
                     } else {
                         None
                     };
-                    print!("{}", show::rules(&rules, enforcement));
+                    print!("{}", show::rules(&rules, status.as_ref()));
                     Ok(())
                 }
                 Some(v1::list_rules_response::Result::Error(error)) => Err(refused(error)),
@@ -576,8 +576,9 @@ async fn diagnostics(client: &mut Client, out: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// How far the agent enforces application rules, from its status; `None` when it cannot be read.
-async fn app_enforcement(client: &mut Client) -> Option<shared::AppEnforcement> {
+/// How far the agent enforces application rules, and which of them it cannot, from its status;
+/// `None` when it cannot be read.
+async fn app_rule_status(client: &mut Client) -> Option<shared::AppRuleStatus> {
     let mut stream = client
         .watch_status(v1::WatchStatusRequest {})
         .await
@@ -586,7 +587,7 @@ async fn app_enforcement(client: &mut Client) -> Option<shared::AppEnforcement> 
     let status = stream.message().await.ok()??.status?;
     AgentStatus::try_from(status)
         .ok()
-        .map(|status| status.app_rules.enforcement)
+        .map(|status| status.app_rules)
 }
 
 fn domain_match(exact: bool) -> v1::DomainMatch {

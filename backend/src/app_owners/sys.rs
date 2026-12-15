@@ -17,9 +17,9 @@ use windows_sys::Win32::{
 
 use super::{
     processes::Processes,
-    table::{Socket, parse_tcp, parse_udp},
+    table::{parse_tcp, parse_udp},
 };
-use crate::batch::Table;
+use crate::{batch::Table, sockets::Socket};
 
 /// Room for the sockets opened between asking the table's size and reading it.
 const SLACK_WORDS: usize = 1024;

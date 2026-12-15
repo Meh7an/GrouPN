@@ -100,6 +100,14 @@ impl Table {
         self.captures_all
     }
 
+    /// The name to decide a flow by, of an owner and the other names it is known by: the one that
+    /// has an application rule, else `owner`.
+    pub fn claim<'a>(&self, owner: &'a AppId, aliases: &'a [AppId]) -> &'a AppId {
+        self.apps
+            .claim(std::iter::once(owner).chain(aliases))
+            .unwrap_or(owner)
+    }
+
     /// Whether any application has a rule, so that a flow's owner is worth finding.
     pub fn has_app_rules(&self) -> bool {
         !self.apps.is_empty()
@@ -420,6 +428,19 @@ mod tests {
 
     fn app_flow(owner: Option<&str>, domain: Option<&str>) -> Subject {
         owned_by(subject([203, 0, 113, 7], domain, false), owner)
+    }
+
+    #[test]
+    fn test_claim_names_the_owner_by_the_alias_that_has_a_rule() {
+        let table = app_table(Mode::Off, TunnelState::Up);
+        let owner: AppId = "/other/Some.app".parse().unwrap();
+        let known = ["x.y.z".parse().unwrap(), "/apps/always".parse().unwrap()];
+
+        assert_eq!(table.claim(&owner, &known).as_str(), "/apps/always");
+        assert_eq!(table.claim(&owner, &known[..1]), &owner);
+        assert_eq!(table.claim(&owner, &[]), &owner);
+        let never: AppId = "/apps/never".parse().unwrap();
+        assert_eq!(table.claim(&never, &known).as_str(), "/apps/never");
     }
 
     #[test]

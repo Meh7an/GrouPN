@@ -26,6 +26,20 @@ use crate::{
 /// The longest application identifier, in characters.
 pub const MAX_APP_ID_CHARS: usize = 1024;
 
+/// Applications whose network traffic macOS makes in a process that other applications share, as
+/// `com.apple.WebKit.Networking` does for every WebKit client: a flow of that process cannot be
+/// told apart by application, so a rule naming one of them cannot be enforced. Safari and the
+/// shared process itself, by bundle id and by the paths Safari lives at (the cryptex one is
+/// where macOS keeps it since 13). Only what is certain is listed: Mail, Notes and Messages are
+/// not, since which of their flows WebKit makes was not measured.
+const MACOS_SHARED_NETWORK: [&str; 5] = [
+    "com.apple.Safari",
+    "com.apple.SafariTechnologyPreview",
+    "com.apple.WebKit.Networking",
+    "/Applications/Safari.app",
+    "/System/Cryptexes/App/System/Applications/Safari.app",
+];
+
 /// The OS whose rules for naming an application apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AppPlatform {
@@ -75,6 +89,13 @@ impl AppId {
     /// `platform`.
     pub fn matches(&self, platform: AppPlatform, observed: &AppId) -> bool {
         self.match_key(platform) == observed.match_key(platform)
+    }
+
+    /// Whether no agent on `platform` can enforce a rule naming this application, because its
+    /// traffic is made by a process shared with other applications (see
+    /// [`MACOS_SHARED_NETWORK`]): macOS only.
+    pub fn not_enforceable(&self, platform: AppPlatform) -> bool {
+        platform == AppPlatform::MacOs && MACOS_SHARED_NETWORK.contains(&self.0.as_str())
     }
 
     /// The text two identifiers are the same rule by.
@@ -254,6 +275,27 @@ mod tests {
             assert!(!rule.matches(platform, &id("/usr/bin/firefox")));
             assert!(!rule.matches(platform, &id("/usr/bin/Firefox/")));
             assert!(!id("com.apple.Safari").matches(platform, &id("com.apple.safari")));
+        }
+    }
+
+    #[test]
+    fn test_webkit_shared_applications_are_not_enforceable_on_macos_only() {
+        for text in [
+            "com.apple.Safari",
+            "com.apple.WebKit.Networking",
+            "/Applications/Safari.app",
+        ] {
+            assert!(id(text).not_enforceable(AppPlatform::MacOs), "{text}");
+            assert!(!id(text).not_enforceable(AppPlatform::Linux), "{text}");
+            assert!(!id(text).not_enforceable(AppPlatform::Windows), "{text}");
+        }
+        for text in [
+            "org.mozilla.firefox",
+            "com.google.Chrome",
+            "/usr/bin/curl",
+            "com.apple.safari",
+        ] {
+            assert!(!id(text).not_enforceable(AppPlatform::MacOs), "{text}");
         }
     }
 

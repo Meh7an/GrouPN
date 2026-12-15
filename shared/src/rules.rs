@@ -264,6 +264,22 @@ impl RuleLists {
         }
     }
 
+    /// Returns the lists without the application rules `left_out` is true for, for an agent that
+    /// cannot enforce those.
+    pub fn without_apps_where(&self, left_out: impl Fn(&AppRule) -> bool) -> Self {
+        let kept = |rules: &[RoutingRule]| {
+            rules
+                .iter()
+                .filter(|rule| !matches!(rule, RoutingRule::App(app) if left_out(app)))
+                .cloned()
+                .collect()
+        };
+        Self {
+            always: kept(&self.always),
+            never: kept(&self.never),
+        }
+    }
+
     /// Returns the list that holds `rule`, if any.
     pub fn find(&self, rule: &RoutingRule) -> Option<RuleListKind> {
         if self.always.contains(rule) {
@@ -745,6 +761,22 @@ mod tests {
             lists(&["a.example", "203.0.113.0/24"], &["b.example"])
         );
         assert_eq!(RuleLists::new().without_apps(), RuleLists::new());
+    }
+
+    #[test]
+    fn test_rule_lists_without_apps_where_drops_only_the_apps_it_names() {
+        let both = lists(
+            &["a.example", "app:/usr/bin/a", "app:/usr/bin/keep"],
+            &["app:/usr/bin/b", "b.example"],
+        );
+
+        let kept = both.without_apps_where(|app| app.id().as_str() != "/usr/bin/keep");
+
+        assert_eq!(
+            kept,
+            lists(&["a.example", "app:/usr/bin/keep"], &["b.example"])
+        );
+        assert_eq!(both.without_apps_where(|_| false), both);
     }
 
     #[test]
