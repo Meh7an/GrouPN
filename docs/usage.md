@@ -427,11 +427,15 @@ device's agent acts on the rules or only stores them:
   [per-application rules](#application-rules)) leave by the adapter chosen too, for IPv4. While
   an adapter other than the OS's own is chosen, the router looks names up through that adapter's
   own DNS servers.
-- **Windows and macOS: only stored.** Those agents do not read the adapters or bind a socket
-  yet, so the list says so, the status says "not enforced on this device yet", and no rule
-  changes which adapter carries the traffic. They get their part in a later step.
+- **Windows: enforced.** As on Linux, with the IP Helper notices and `IP_UNICAST_IF`. An
+  adapter is named by its GUID, shown with its name from Settings ("Ethernet 2"). Applications on
+  the *never* list reach the router and leave on its connections, so they follow the adapter
+  chosen too.
+- **macOS: only stored.** The agent does not read the adapters or bind a socket yet, so the list
+  says so, the status says "not enforced on this device yet", and no rule changes which adapter
+  carries the traffic. It gets its part in a later step.
 
-How the agent follows the adapters on Linux:
+How the agent follows the adapters on Linux and Windows:
 
 - When the adapter in use loses its link or goes away, the tunnel moves to the next adapter at
   once, without waiting for a probe.

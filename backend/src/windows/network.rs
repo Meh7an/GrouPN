@@ -94,7 +94,7 @@ fn default_path(family: u16) -> io::Result<Option<Path>> {
     Ok(physical(candidates))
 }
 
-fn routes(family: u16) -> io::Result<Vec<MIB_IPFORWARD_ROW2>> {
+pub(super) fn routes(family: u16) -> io::Result<Vec<MIB_IPFORWARD_ROW2>> {
     let mut table: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
     // SAFETY: `table` is a valid out pointer.
     check(unsafe { GetIpForwardTable2(family, &mut table) })?;
@@ -109,7 +109,7 @@ fn routes(family: u16) -> io::Result<Vec<MIB_IPFORWARD_ROW2>> {
     })
 }
 
-fn interface(luid: NET_LUID_LH, family: u16) -> io::Result<MIB_IPINTERFACE_ROW> {
+pub(super) fn interface(luid: NET_LUID_LH, family: u16) -> io::Result<MIB_IPINTERFACE_ROW> {
     let mut row = MIB_IPINTERFACE_ROW::default();
     // SAFETY: `row` is a valid row to initialize.
     unsafe { InitializeIpInterfaceEntry(&mut row) };
@@ -154,13 +154,39 @@ fn adapter_dns() -> io::Result<Vec<(u64, Vec<SocketAddr>)>> {
         | GAA_FLAG_SKIP_ANYCAST
         | GAA_FLAG_SKIP_MULTICAST
         | GAA_FLAG_SKIP_FRIENDLY_NAME;
+    let buffer = adapter_addresses(AF_UNSPEC, flags)?;
+    // SAFETY: the buffer holds the linked list the call wrote, whose links stay inside it.
+    Ok(unsafe { adapter_list(buffer.as_ptr().cast()) })
+}
+
+/// The DNS servers of the adapter with interface `index`, in the order Windows has them, without
+/// `never` (the router's own resolver).
+///
+/// # Errors
+/// Returns why the adapters could not be read.
+pub fn dns_of_index(index: u32, never: IpAddr) -> io::Result<Vec<SocketAddr>> {
+    let luid = luid_of_index(index)?;
+    let path = Path {
+        luid,
+        index,
+        gateway: None,
+    };
+    resolvers([Some(&path), None], never)
+}
+
+/// `GetAdaptersAddresses` for `family` with `flags`: a buffer that starts with the first
+/// `IP_ADAPTER_ADDRESSES_LH` of the list, its links inside the buffer.
+///
+/// # Errors
+/// Returns why Windows refused.
+pub(super) fn adapter_addresses(family: u16, flags: u32) -> io::Result<Vec<u64>> {
     let mut size = 16 * 1024u32;
     loop {
         let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
         // SAFETY: the buffer holds `size` bytes and is aligned for the list.
         let code = unsafe {
             GetAdaptersAddresses(
-                u32::from(AF_UNSPEC),
+                u32::from(family),
                 flags,
                 ptr::null(),
                 buffer.as_mut_ptr().cast(),
@@ -168,10 +194,7 @@ fn adapter_dns() -> io::Result<Vec<(u64, Vec<SocketAddr>)>> {
             )
         };
         match code {
-            ERROR_SUCCESS => {
-                // SAFETY: the call filled the buffer with a linked list whose links stay inside it.
-                return Ok(unsafe { adapter_list(buffer.as_ptr().cast()) });
-            }
+            ERROR_SUCCESS => return Ok(buffer),
             ERROR_BUFFER_OVERFLOW => {}
             _ => check(code)?,
         }
@@ -207,6 +230,23 @@ unsafe fn resolver(
     scope: u32,
 ) -> Option<SocketAddr> {
     const PORT: u16 = 53;
+    // SAFETY: the caller's promise.
+    match unsafe { socket_ip(raw) }? {
+        IpAddr::V4(ip) => Some(SocketAddr::from((ip, PORT))),
+        IpAddr::V6(ip) => {
+            let scope = if is_link_local(&ip) { scope } else { 0 };
+            Some(SocketAddr::V6(SocketAddrV6::new(ip, PORT, 0, scope)))
+        }
+    }
+}
+
+/// The IP address of a socket address as Windows writes it in its adapter lists.
+///
+/// # Safety
+/// `raw` must be a socket address as Windows writes it.
+pub(super) unsafe fn socket_ip(
+    raw: &windows_sys::Win32::Networking::WinSock::SOCKET_ADDRESS,
+) -> Option<IpAddr> {
     let len = usize::try_from(raw.iSockaddrLength).ok()?;
     let mut inet = SOCKADDR_INET::default();
     if raw.lpSockaddr.is_null() || len > size_of_val(&inet) {
@@ -221,13 +261,7 @@ unsafe fn resolver(
             len,
         );
     }
-    match address(&inet)? {
-        IpAddr::V4(ip) => Some(SocketAddr::from((ip, PORT))),
-        IpAddr::V6(ip) => {
-            let scope = if is_link_local(&ip) { scope } else { 0 };
-            Some(SocketAddr::V6(SocketAddrV6::new(ip, PORT, 0, scope)))
-        }
-    }
+    address(&inet)
 }
 
 fn is_link_local(address: &Ipv6Addr) -> bool {

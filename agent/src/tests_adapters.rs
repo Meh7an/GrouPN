@@ -181,7 +181,7 @@ fn test_the_enforcement_the_status_reports_is_the_os_constant_unless_set() {
     );
     assert_eq!(
         current_enforcement(),
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", windows)) {
             AdapterEnforcement::Exact
         } else {
             AdapterEnforcement::NotYet

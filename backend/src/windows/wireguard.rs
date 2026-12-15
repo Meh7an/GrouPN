@@ -6,7 +6,7 @@
 use std::{
     ffi::c_void,
     fmt, io,
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     ptr,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -14,8 +14,11 @@ use std::{
 
 use keeper::Adapter as Kept;
 use libloading::os::windows::{Library, Symbol};
-use router::Network;
-use shared::{ClientProfile, Ipv4Network, Timestamp};
+use router::{
+    Network,
+    socket2::{Domain, Protocol, Socket, Type},
+};
+use shared::{ClientProfile, Ipv4Network, Timestamp, method::SERVER_OVERLAY_ADDRESS};
 use tokio::task::spawn_blocking;
 use windows_sys::{
     Win32::{Foundation::ERROR_MORE_DATA, NetworkManagement::Ndis::NET_LUID_LH},
@@ -25,6 +28,7 @@ use windows_sys::{
 use super::{
     Keeper,
     network::{self, AdapterSetup, Family},
+    platform::bind_interface,
     sys::is,
 };
 use crate::{
@@ -33,6 +37,8 @@ use crate::{
     wg_config::{self, Config},
 };
 
+/// The hub's discard port, which the nudge goes to.
+const DISCARD_PORT: u16 = 9;
 /// `WIREGUARD_ADAPTER_STATE_UP`.
 const STATE_UP: i32 = 1;
 const STATE_DOWN: i32 = 0;
@@ -142,6 +148,23 @@ impl WireGuard {
                 None
             }
         }
+    }
+
+    /// Sends the hub one datagram through wg0, to its discard port. wgframe's stream was just
+    /// replaced, and the hub's WireGuard keeps sending to the old stream's endpoint until a
+    /// packet from this device shows it the new one (M0.4 measured 15 s of silence without it).
+    ///
+    /// # Errors
+    /// Returns why the adapter or the socket failed; wg0 not up is [`io::ErrorKind::NotFound`].
+    pub fn nudge(&self) -> io::Result<()> {
+        let interface = self
+            .interface()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "wg0 is not up"))?;
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        bind_interface(&socket, false, interface.index)?;
+        let hub = SocketAddr::from((SERVER_OVERLAY_ADDRESS, DISCARD_PORT));
+        socket.send_to(&[0], &hub.into())?;
+        Ok(())
     }
 
     /// Takes wg0 down, also one an earlier run left with the keeper; nothing to take down is no

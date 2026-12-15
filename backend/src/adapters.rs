@@ -18,6 +18,8 @@ use std::{collections::HashSet, net::Ipv4Addr};
 
 use shared::{AdapterId, AdapterKind};
 
+pub use crate::found::Found;
+
 /// The main routing table.
 pub const MAIN_TABLE: u32 = 254;
 const ARPHRD_ETHER: u16 = 1;
@@ -92,21 +94,6 @@ pub struct Records {
     pub links: Vec<LinkRecord>,
     pub addresses: Vec<AddressRecord>,
     pub routes: Vec<RouteRecord>,
-}
-
-/// One adapter, as the agent's table takes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Found {
-    pub index: u32,
-    pub name: String,
-    pub id: AdapterId,
-    pub kind: AdapterKind,
-    pub up: bool,
-    pub ipv4: Vec<Ipv4Addr>,
-    /// The gateway of the link's default route; the unspecified address for a default route
-    /// straight onto the link, which a bound socket follows all the same.
-    pub gateway: Option<Ipv4Addr>,
-    pub metric: Option<u32>,
 }
 
 /// Turns what the kernel listed into adapters, in the order of their link indexes.

@@ -5,6 +5,8 @@ use std::{io, path::PathBuf};
 
 #[cfg(target_os = "linux")]
 use agent::adapters::LinuxAdapters;
+#[cfg(windows)]
+use agent::adapters::WindowsAdapters;
 use agent::{
     Agent, Parts, Settings as AgentSettings, VpnExit,
     diagnostics::{DiagnosticsSources, LogRing},
@@ -329,6 +331,17 @@ where
     );
     #[cfg(target_os = "linux")]
     let (agent, _adapter_watch) = match LinuxAdapters::start(handle.signals()).await {
+        Ok((source, watch)) => (agent.with_adapter_source(source), Some(watch)),
+        Err(error) => {
+            tracing::warn!(%error, "the adapters cannot be read; adapter rules are only stored");
+            (
+                agent.with_adapter_enforcement(shared::AdapterEnforcement::NotYet),
+                None,
+            )
+        }
+    };
+    #[cfg(windows)]
+    let (agent, _adapter_watch) = match WindowsAdapters::start(handle.signals()) {
         Ok((source, watch)) => (agent.with_adapter_source(source), Some(watch)),
         Err(error) => {
             tracing::warn!(%error, "the adapters cannot be read; adapter rules are only stored");

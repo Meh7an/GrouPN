@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 use std::{fmt, io, sync::Arc, time::Duration};
 
 use overlay_core::TransportConfig;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use router::socket2::SockRef;
 use shared::{Exit, ExitFailure};
 use tokio::{
@@ -90,8 +90,17 @@ fn adapter_bind(index: u32) -> Bind {
     })
 }
 
-/// Windows and macOS read no adapter yet, so nothing asks for a bind there.
-#[cfg(not(target_os = "linux"))]
+/// Keeps a dial's socket on the adapter with interface `index`: `IP_UNICAST_IF` or
+/// `IPV6_UNICAST_IF`, which make Windows send the socket's traffic out of that interface.
+#[cfg(windows)]
+fn adapter_bind(index: u32) -> Bind {
+    Arc::new(move |socket, address| {
+        backend::windows::bind_interface(&SockRef::from(socket), address.is_ipv6(), index)
+    })
+}
+
+/// macOS reads no adapter yet, so nothing asks for a bind there.
+#[cfg(not(any(target_os = "linux", windows)))]
 fn adapter_bind(_index: u32) -> Bind {
     Arc::new(|_, _| {
         Err(io::Error::new(

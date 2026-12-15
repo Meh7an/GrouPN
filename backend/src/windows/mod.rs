@@ -1,6 +1,7 @@
 //! Windows: wg0 through WireGuardNT, the router's TUN through wintun, and the system checks. The
 //! keeper service holds both adapters, so they outlive an agent that restarts for an upgrade.
 
+mod adapters;
 mod network;
 mod platform;
 mod probe;
@@ -11,8 +12,10 @@ mod wireguard;
 
 use std::sync::Arc;
 
+pub use adapters::{Adapter, read_adapters};
 pub use keeper::Client as Keeper;
-pub use platform::{Settings, TunDevice, TunPlatform};
+pub use network::Watch;
+pub use platform::{Settings, TunDevice, TunPlatform, bind_interface};
 pub use probe::WindowsProbe;
 pub use wireguard::{Error, Stats, WireGuard};
 

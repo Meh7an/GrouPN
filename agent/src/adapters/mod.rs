@@ -10,8 +10,9 @@
 //! keeps to what a test can run on fakes.
 //!
 //! The OS sources sit beside it. Until an OS has its source, [`system_source`] reads no adapter,
-//! the status says so, and the rules are only stored. Linux has its source ([`LinuxAdapters`]);
-//! each OS's constant below says how far its agent enforces the rules.
+//! the status says so, and the rules are only stored. Linux (`LinuxAdapters`) and Windows
+//! (`WindowsAdapters`) have theirs; each OS's constant below says how far its agent enforces the
+//! rules.
 
 mod adapter;
 mod failover;
@@ -21,6 +22,8 @@ mod source;
 mod table;
 #[cfg(test)]
 pub(crate) mod testing;
+#[cfg(windows)]
+mod windows;
 
 use std::time::Instant;
 
@@ -35,6 +38,8 @@ use shared::{AdapterEnforcement, AdapterId, AdapterRules, AdapterStatus};
 pub use source::{AdapterSource, NoAdapters, system_source};
 pub use table::AdapterTable;
 use tracing::warn;
+#[cfg(windows)]
+pub use windows::WindowsAdapters;
 
 /// How far the Linux agent enforces adapter rules: exactly, for the sockets it makes. The
 /// tunnel's outer socket and the dial to the hub (one `transport::Client`) and every socket the
@@ -43,8 +48,10 @@ use tracing::warn;
 /// route. Connections already open keep the adapter they were made on.
 pub const LINUX_ADAPTER_ENFORCEMENT: AdapterEnforcement = AdapterEnforcement::Exact;
 
-/// The Windows agent reads no adapter and binds no socket yet.
-pub const WINDOWS_ADAPTER_ENFORCEMENT: AdapterEnforcement = AdapterEnforcement::NotYet;
+/// How far the Windows agent enforces adapter rules: exactly, for the sockets it makes, as on
+/// Linux, with `IP_UNICAST_IF`. The *never* applications' flows reach the router and leave on its
+/// direct sockets, so they follow the chosen adapter too.
+pub const WINDOWS_ADAPTER_ENFORCEMENT: AdapterEnforcement = AdapterEnforcement::Exact;
 
 /// The macOS agent reads no adapter and binds no socket yet.
 pub const MACOS_ADAPTER_ENFORCEMENT: AdapterEnforcement = AdapterEnforcement::NotYet;

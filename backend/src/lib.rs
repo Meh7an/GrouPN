@@ -20,6 +20,8 @@ mod app_rules;
 mod batch;
 #[cfg(any(target_os = "macos", test))]
 mod bsd_routes;
+#[cfg(any(target_os = "linux", windows, test))]
+mod found;
 #[cfg(any(target_os = "linux", test))]
 mod kernel_routes;
 #[cfg(target_os = "linux")]
@@ -46,6 +48,8 @@ mod uapi;
 mod wg_config;
 #[cfg(windows)]
 pub mod windows;
+#[cfg(any(windows, test))]
+mod windows_adapters;
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub use overlay::{OverlayInterface, RoutePolicy};
