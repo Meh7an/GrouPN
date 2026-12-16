@@ -652,8 +652,11 @@ async fn test_adapter_rules_are_set_by_name_or_id_listed_and_cleared() {
     );
     let json = fake.groupn(&["adapters", "list", "--json"]);
     let parsed: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(parsed[1]["id"], "{3F25}", "{parsed}");
-    assert_eq!(parsed[1]["rule"]["kind"], "prefer", "{parsed}");
+    let wifi = parsed
+        .as_array()
+        .and_then(|adapters| adapters.iter().find(|adapter| adapter["id"] == "{3F25}"))
+        .unwrap_or_else(|| panic!("no {{3F25}} in {parsed}"));
+    assert_eq!(wifi["rule"]["kind"], "prefer", "{parsed}");
     let status = stdout(&fake.groupn(&["status"]));
     assert!(status.contains("adapters    "), "{status}");
 
