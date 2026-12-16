@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use contract::{AgentError, Error, v1::UpdateResult};
+use contract::{AgentError, Error, ServiceLevelChange, v1::UpdateResult};
 use fake_agent::{
     FakeAgent, Options, Scenario, Timings,
     transport::{self, Endpoint},
@@ -24,8 +24,9 @@ use groupn_linux_core::{
     updates,
 };
 use shared::{
-    AdminAction, AuditOutcome, CdnPort, CdnSettings, ConnectionState, DeviceKind, DomainMatch,
-    Exit, HostNumber, Peer, Profile, Protocol, RoutingRule, RuleCounts, RuleListKind, ServiceSpec,
+    AccessLevel, AdapterId, AdapterRule, AdminAction, AuditOutcome, CdnPort, CdnSettings,
+    ConnectionState, DeviceKind, DomainMatch, Exit, HostNumber, Peer, Profile, Protocol,
+    RoutingRule, RuleCounts, RuleListKind, ServiceSpec,
     api::{ApiError, CDN_OFF_STEP, CDN_ON_STEP},
 };
 use ssh_key::{PrivateKey, Signature, SigningKey, private::Ed25519Keypair};
@@ -190,7 +191,43 @@ async fn test_lan_lists_need_a_connected_lan() {
     let (peers, services) = gateway.list_lan().await.unwrap();
     assert_eq!(peers.peers.len(), 6);
     // The sample's six, plus this device's announced Game server, which the app leaves out.
-    assert_eq!(services.services.len(), 7);
+    assert_eq!(services.len(), 7);
+}
+
+#[tokio::test]
+async fn test_a_service_level_and_adapter_rules_reach_the_agent() {
+    let (gateway, _socket) = start(Scenario::Connected, Duration::from_millis(50));
+
+    gateway
+        .set_service_level(ServiceLevelChange {
+            peer: "desk-01".parse().unwrap(),
+            protocol: Protocol::Tcp,
+            port: 3389.try_into().unwrap(),
+            level: Some(AccessLevel::Full),
+            profile: None,
+        })
+        .await
+        .unwrap();
+    let (_, services) = gateway.list_lan().await.unwrap();
+    let desktop = services
+        .iter()
+        .find(|view| view.entry.service.port.get() == 3389)
+        .unwrap();
+    assert_eq!(desktop.local_level, Some(AccessLevel::Full));
+    let live = gateway.list_services().await.unwrap();
+    assert_eq!(live.services.len(), services.len());
+
+    let id: AdapterId = "wlp2s0".parse().unwrap();
+    gateway
+        .set_adapter_rule(
+            &id,
+            AdapterRule::Prefer {
+                priority: 10.try_into().unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    gateway.clear_adapter_rule(&id).await.unwrap();
 }
 
 /// A fixed ed25519 key, made in memory for the test.
@@ -367,10 +404,9 @@ async fn test_a_peers_services_are_replaced_by_a_signed_whole_list() {
     assert_eq!(answer, Ok(AdminDone::Done));
     let (_, services) = gateway.list_lan().await.unwrap();
     let nas: Vec<&ServiceSpec> = services
-        .services
         .iter()
-        .filter(|entry| entry.peer.as_str() == "nas-04")
-        .map(|entry| &entry.service)
+        .filter(|view| view.entry.peer.as_str() == "nas-04")
+        .map(|view| &view.entry.service)
         .collect();
     assert_eq!(nas, [&web]);
 }

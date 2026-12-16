@@ -1,6 +1,9 @@
-//! The Rules view (design/screens/ScreenRules.dc.html): a line saying what the rules do now,
-//! Add Rule and the import and export menu, the Always, Never or All filter, and both lists as
-//! one, most specific first, each row with its tag and a menu to edit, move or remove it.
+//! The Rules view (design/screens/ScreenRules.dc.html and the M3.4 canvas's app rules): a line
+//! saying what the rules do now, the note on app rules while one exists, Add Rule (a domain or
+//! address, or an app) and the import and export menu, the All, Always, Never or Apps filter,
+//! and both lists as one, most specific first, each row with its tag and a menu to edit, move or
+//! remove it. An app rule's row shows the app's icon and name, where it is, and what to do when
+//! the app runs outside its rule or has no menu entry.
 
 use std::{
     cell::{Cell, RefCell},
@@ -9,7 +12,8 @@ use std::{
 
 use adw::prelude::*;
 use groupn_linux_core::{
-    rules::{RuleFilter, RuleRow, RulesModel},
+    apps::AppCatalog,
+    rules::{AppRowText, RuleFilter, RuleRow, RulesModel},
     shell::Read,
     strings,
 };
@@ -24,16 +28,27 @@ use crate::{
 };
 
 const ICON: &str = "view-list-symbolic";
+/// The icon of an app the menu has no entry or icon for.
+pub const GENERIC_APP_ICON: &str = "application-x-executable-symbolic";
+
+/// A row as drawn: the rule, and for an app rule its texts and icon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Drawn {
+    row: RuleRow,
+    app: Option<(AppRowText, Option<String>)>,
+}
 
 /// The Rules view.
 pub struct RulesView {
     pub root: gtk::Box,
     top: gtk::Box,
     state_line: gtk::Label,
+    apps_note: gtk::Label,
+    wrapper_error: gtk::Label,
     error: gtk::Label,
     notice: gtk::Label,
     controls: gtk::Box,
-    add: gtk::Button,
+    add: gtk::MenuButton,
     filter: adw::ToggleGroup,
     pages: gtk::Stack,
     failed: adw::StatusPage,
@@ -41,7 +56,7 @@ pub struct RulesView {
     filtered_empty: gtk::Label,
     sink: Sink,
     updating: Rc<Cell<bool>>,
-    shown: RefCell<Option<(Vec<RuleRow>, bool)>>,
+    shown: RefCell<Option<Vec<Drawn>>>,
 }
 
 impl RulesView {
@@ -61,12 +76,45 @@ impl RulesView {
             .wrap(true)
             .css_classes(["dim-label"])
             .build();
+        let apps_note = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["card", "groupn-note"])
+            .build();
+        let wrapper_error = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["groupn-error"])
+            .build();
 
-        let add = gtk::Button::builder()
+        let add_items = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let add_popover = gtk::Popover::builder()
+            .child(&add_items)
+            .css_classes(["menu"])
+            .build();
+        for (label, chosen) in [
+            (strings::ADD_RULE_DOMAIN, Intent::EditRule(None)),
+            (strings::ADD_RULE_APP, Intent::ShowAppPicker),
+        ] {
+            let item = gtk::Button::builder()
+                .child(&gtk::Label::builder().label(label).xalign(0.0).build())
+                .css_classes(["flat"])
+                .build();
+            let sink = sink.clone();
+            let shown = add_popover.clone();
+            item.connect_clicked(move |_| {
+                shown.popdown();
+                intent::send(&sink, chosen.clone());
+            });
+            add_items.append(&item);
+        }
+        let add = gtk::MenuButton::builder()
             .label(strings::ADD_RULE)
+            .popover(&add_popover)
             .css_classes(["suggested-action"])
             .build();
-        add.connect_clicked(intent::on(sink, Intent::EditRule(None)));
+        // Named alone, or a screen reader would read the menu's items into its name.
+        add.update_property(&[gtk::accessible::Property::Label(strings::ADD_RULE)]);
         let file_menu = gio::Menu::new();
         file_menu.append(Some(strings::IMPORT_RULES_MENU), Some("app.import-rules"));
         file_menu.append(Some(strings::EXPORT_RULES_MENU), Some("app.export-rules"));
@@ -99,6 +147,8 @@ impl RulesView {
         let top = column();
         top.set_margin_bottom(0);
         top.append(&state_line);
+        top.append(&apps_note);
+        top.append(&wrapper_error);
         top.append(&error);
         top.append(&notice);
         top.append(&controls);
@@ -155,6 +205,8 @@ impl RulesView {
             root,
             top,
             state_line,
+            apps_note,
+            wrapper_error,
             error,
             notice,
             controls,
@@ -192,7 +244,21 @@ impl RulesView {
         self.filter.set_orientation(stacked_orientation(stacked));
     }
 
-    pub fn render(&self, rules: &RulesModel) {
+    pub fn render(&self, rules: &RulesModel, apps: &AppCatalog) {
+        let note = rules.apps_note();
+        self.apps_note.set_visible(note.is_some());
+        if let Some(note) = &note {
+            self.apps_note.set_label(&note.text);
+            if note.is_warning {
+                self.apps_note.add_css_class("groupn-warning");
+            } else {
+                self.apps_note.remove_css_class("groupn-warning");
+            }
+        }
+        let wrapper_error = apps.wrapper_error.as_deref().filter(|_| note.is_some());
+        self.wrapper_error.set_visible(wrapper_error.is_some());
+        self.wrapper_error
+            .set_label(wrapper_error.unwrap_or_default());
         let page = if rules.is_load_failed() {
             "failed"
         } else if !rules.is_loaded() {
@@ -233,34 +299,94 @@ impl RulesView {
         self.updating.set(false);
         self.filtered_empty.set_visible(rules.is_filtered_empty());
 
-        let rows = rules.rows();
+        let rows: Vec<Drawn> = rules
+            .rows()
+            .into_iter()
+            .map(|row| {
+                let app = row.app().map(|id| {
+                    let look = apps.look(id);
+                    let text = row.app_text(
+                        &look,
+                        apps.runs_outside(id, row.list),
+                        rules.is_not_enforceable(id),
+                    );
+                    (text, look.icon)
+                });
+                Drawn { row, app }
+            })
+            .collect();
         self.list.set_visible(!rows.is_empty());
-        let shown = Some((rows, rules.can_edit()));
+        let shown = Some(rows);
         if *self.shown.borrow() == shown {
             return;
         }
+        // Drawing the list again (a move, a removal, new lists) would drop focus: it goes back to
+        // the same rule's row or menu, or to the first row when that rule is gone.
+        let had_focus = self.list.focus_child().is_some();
+        let focused = lan_view::focused_key(&self.list, MENU_PREFIX);
         self.list.remove_all();
-        if let Some((rows, can_edit)) = &shown {
-            for row in rows {
-                self.list.append(&rule_row(row, *can_edit, &self.sink));
-            }
+        for drawn in shown.iter().flatten() {
+            self.list.append(&rule_row(drawn, &self.sink));
         }
         *self.shown.borrow_mut() = shown;
+        let refocused = focused.is_some_and(|key| lan_view::focus_named(&self.list, &key));
+        if had_focus
+            && !refocused
+            && let Some(first) = self.list.first_child()
+        {
+            first.child_focus(gtk::DirectionType::TabForward);
+        }
     }
 }
 
+const MENU_PREFIX: &str = "rule-";
+
+/// An app's icon: a theme name, a file, or the generic one.
+pub fn app_icon(icon: Option<&str>) -> gtk::Image {
+    let image = match icon {
+        Some(path) if path.starts_with('/') => gtk::Image::from_file(path),
+        Some(name) => gtk::Image::from_icon_name(name),
+        None => gtk::Image::from_icon_name(GENERIC_APP_ICON),
+    };
+    image.set_pixel_size(24);
+    image.set_valign(gtk::Align::Center);
+    image.set_accessible_role(gtk::AccessibleRole::Presentation);
+    image
+}
+
 /// A rule's row: its tag, the value (monospace for an address), how it matches and what it
-/// overrides, and its menu.
-fn rule_row(row: &RuleRow, can_edit: bool, sink: &Sink) -> adw::ActionRow {
+/// overrides, and its menu; an app rule's row shows the app instead, and has no Edit.
+fn rule_row(drawn: &Drawn, sink: &Sink) -> adw::ActionRow {
+    let row = &drawn.row;
+    let (title, subtitle, name, options, remove) = match &drawn.app {
+        Some((text, _)) => (
+            text.title.clone(),
+            [Some(text.line.as_str()), text.note.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("\n"),
+            text.accessible_name.clone(),
+            text.options_name.clone(),
+            text.remove_label.clone(),
+        ),
+        None => (
+            row.value.clone(),
+            row.detail.clone(),
+            row.accessible_name.clone(),
+            row.options_name.clone(),
+            row.remove_label.clone(),
+        ),
+    };
     let widget = adw::ActionRow::builder()
-        .title(&row.value)
-        .subtitle(&row.detail)
+        .title(&title)
+        .subtitle(&subtitle)
         .use_markup(false)
         .build();
-    if row.is_address() {
+    if row.is_address() && drawn.app.is_none() {
         widget.add_css_class("groupn-address");
     }
-    name_row(&widget, &row.accessible_name);
+    name_row(&widget, &name);
     let tag = gtk::Label::builder()
         .label(row.tag)
         .valign(gtk::Align::Center)
@@ -270,31 +396,43 @@ fn rule_row(row: &RuleRow, can_edit: bool, sink: &Sink) -> adw::ActionRow {
         ])
         .build();
     tag.update_property(&[gtk::accessible::Property::Label(row.tag_name)]);
+    // Each prefix goes before the ones added earlier, so the icon comes first to sit after the
+    // tag.
+    if let Some((_, icon)) = &drawn.app {
+        widget.add_prefix(&app_icon(icon.as_deref()));
+    }
     widget.add_prefix(&tag);
-    let suffix = gtk::Box::builder()
-        .valign(gtk::Align::Center)
-        .sensitive(can_edit)
-        .build();
-    lan_view::attach_menu(
-        &widget,
-        &suffix,
-        &row.options_name,
-        vec![
-            MenuItem {
-                label: strings::RULE_EDIT.to_owned(),
-                intent: Intent::EditRule(Some(row.rule.clone())),
-            },
-            MenuItem {
-                label: row.move_label.clone(),
-                intent: Intent::MoveRule(row.rule.clone()),
-            },
-            MenuItem {
-                label: row.remove_label.clone(),
-                intent: Intent::RemoveRule(row.rule.clone()),
-            },
-        ],
-        sink,
-    );
+    // The menu button stays sensitive while a change is on its way, so focus can come back to
+    // it when the list is drawn again; its items do nothing until then.
+    let suffix = gtk::Box::builder().valign(gtk::Align::Center).build();
+    let mut items = Vec::new();
+    if drawn.app.is_none() {
+        items.push(MenuItem {
+            label: strings::RULE_EDIT.to_owned(),
+            intent: Intent::EditRule(Some(row.rule.clone())),
+        });
+    }
+    items.push(MenuItem {
+        label: row.move_label.clone(),
+        intent: Intent::MoveRule(row.rule.clone()),
+    });
+    items.push(MenuItem {
+        label: remove,
+        intent: Intent::RemoveRule(row.rule.clone()),
+    });
+    if let Some(command) = drawn
+        .app
+        .as_ref()
+        .and_then(|(text, _)| text.start_command.clone())
+    {
+        items.push(MenuItem {
+            label: strings::COPY_COMMAND.to_owned(),
+            intent: Intent::CopyCommand(command),
+        });
+    }
+    let menu = lan_view::attach_menu(&widget, &suffix, &options, items, sink);
+    menu.set_widget_name(&format!("{MENU_PREFIX}{}", row.value));
+    widget.set_widget_name(&format!("{MENU_PREFIX}row-{}", row.value));
     widget.add_suffix(&suffix);
     widget
 }

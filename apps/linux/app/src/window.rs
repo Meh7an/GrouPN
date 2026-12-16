@@ -1,6 +1,7 @@
 //! The main window: an AdwNavigationView whose root page holds the header bar with the view
 //! switcher and the primary menu, and the pages (starting, unreachable, first run, the views).
-//! Import Bundle, a peer's page, this device's services and Admin are pushed over it with Back;
+//! Import Bundle, a peer's page, this device's services, Admin, Diagnostics and Network Adapters
+//! are pushed over it with Back;
 //! an admin area is pushed over Admin's hub, and a peer's services over admin's Services.
 
 use std::cell::{Cell, RefCell};
@@ -15,6 +16,7 @@ use gtk::{gio, glib};
 use shared::PRODUCT_NAME;
 
 use crate::{
+    adapters_view::AdaptersPage,
     admin_view::{AdminPage, banner, reveal},
     diagnostics_view::DiagnosticsPage,
     first_run_view::FirstRunView,
@@ -42,6 +44,7 @@ const ADMIN_TAG: &str = "admin";
 const ADMIN_AREA_TAG: &str = "admin-area";
 const ADMIN_DETAIL_TAG: &str = "admin-detail";
 const DIAGNOSTICS_TAG: &str = "diagnostics";
+const ADAPTERS_TAG: &str = "adapters";
 
 /// The note over a page while the status stream comes back, and the page's content it dims.
 struct Grace {
@@ -64,6 +67,7 @@ pub struct Window {
     pub local: LocalServicesPage,
     pub admin: AdminPage,
     pub diagnostics: DiagnosticsPage,
+    pub adapters: AdaptersPage,
     pub navigation: adw::NavigationView,
     graces: Vec<Grace>,
     in_grace: Cell<bool>,
@@ -96,6 +100,7 @@ impl Window {
         let local = LocalServicesPage::new(sink, LOCAL_TAG);
         let admin = AdminPage::new(sink, ADMIN_TAG, ADMIN_AREA_TAG, ADMIN_DETAIL_TAG);
         let diagnostics = DiagnosticsPage::new(sink, DIAGNOSTICS_TAG);
+        let adapters = AdaptersPage::new(sink, ADAPTERS_TAG);
 
         // Each view and page is as narrow as its own content, not the widest one's, so large
         // text never asks for a wider window than the view on screen needs.
@@ -220,6 +225,7 @@ impl Window {
             &admin.area,
             &admin.detail,
             &diagnostics.page,
+            &adapters.page,
         ] {
             navigation.add(page);
         }
@@ -258,6 +264,7 @@ impl Window {
             &admin.area,
             &admin.detail,
             &diagnostics.page,
+            &adapters.page,
         ]
         .into_iter()
         .filter_map(|page| page.child().and_downcast::<adw::ToolbarView>())
@@ -283,6 +290,7 @@ impl Window {
             local,
             admin,
             diagnostics,
+            adapters,
             navigation,
             graces,
             in_grace: Cell::new(false),
@@ -337,6 +345,7 @@ impl Window {
                 | Page::LocalServices
                 | Page::Admin
                 | Page::Diagnostics
+                | Page::Adapters
         );
         let shown = match page {
             Page::Starting => "starting",
@@ -347,7 +356,8 @@ impl Window {
             | Page::PeerDetail
             | Page::LocalServices
             | Page::Admin
-            | Page::Diagnostics => "main",
+            | Page::Diagnostics
+            | Page::Adapters => "main",
         };
         let page_changed = self.pages.visible_child_name().as_deref() != Some(shown);
         self.pages.set_visible_child_name(shown);
@@ -374,10 +384,11 @@ impl Window {
         self.status.set_stacked(self.large.get());
         self.services.set_stacked(self.large.get());
         self.rules.set_stacked(self.large.get());
-        self.status.render(&shell.status);
+        self.status.render(&shell.status, &shell.adapter_names);
         self.peers.render(&shell.lan);
         self.services.render(&shell.lan, &shell.local);
-        self.rules.render(&shell.rules);
+        self.rules.render(&shell.rules, &shell.apps);
+        self.adapters.render(&shell.adapters, &shell.adapter_names);
         self.peer.render(&shell.lan);
         self.local.render(&shell.local);
         self.admin.render(&shell.admin);
@@ -452,6 +463,7 @@ impl Window {
                 }
             }
             Page::Diagnostics => wanted.push(self.diagnostics.page.clone()),
+            Page::Adapters => wanted.push(self.adapters.page.clone()),
             Page::Starting | Page::Unreachable | Page::FirstRun | Page::Main => {}
         }
         let stack = self.navigation.navigation_stack();
@@ -482,6 +494,7 @@ fn primary_menu(quit_section: &gio::Menu) -> gio::Menu {
     import.append(Some(strings::MENU_IMPORT_BUNDLE), Some("app.import-bundle"));
     menu.append_section(None, &import);
     let more = gio::Menu::new();
+    more.append(Some(strings::ADAPTERS_MENU), Some("app.adapters"));
     more.append(Some(strings::MENU_DIAGNOSTICS), Some("app.diagnostics"));
     more.append(Some(strings::MENU_ADMIN), Some("app.admin"));
     menu.append_section(None, &more);

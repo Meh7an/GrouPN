@@ -7,6 +7,8 @@
 //! `--ssh-agent-socket PATH`, else at `SSH_AUTH_SOCK`.
 
 #[cfg(target_os = "linux")]
+mod adapters_view;
+#[cfg(target_os = "linux")]
 mod admin_dialogs;
 #[cfg(target_os = "linux")]
 mod admin_services_view;
@@ -17,6 +19,8 @@ mod admin_view;
 #[cfg(target_os = "linux")]
 mod app;
 #[cfg(target_os = "linux")]
+mod app_picker;
+#[cfg(target_os = "linux")]
 mod diagnostics_view;
 #[cfg(target_os = "linux")]
 mod dialogs;
@@ -26,6 +30,8 @@ mod first_run_view;
 mod intent;
 #[cfg(target_os = "linux")]
 mod lan_view;
+#[cfg(target_os = "linux")]
+mod network_names;
 #[cfg(target_os = "linux")]
 mod peers_view;
 #[cfg(target_os = "linux")]

@@ -8,9 +8,14 @@
 //! - [`lan::LanModel`]: the Peers and Services views and a peer's page.
 //! - [`local::LocalServices`]: this device's services and the service dialog.
 //! - [`address::AddressChange`]: the Change My Address dialog.
-//! - [`rules::RulesModel`]: the Rules view, its rule dialog and the rules-file import preview.
+//! - [`rules::RulesModel`]: the Rules view, its rule dialog, the app picker and the rules-file
+//!   import preview.
+//! - [`apps`]: the menu's apps, the wrapper entries that make them follow their rules, and the
+//!   running programs.
 //! - [`admin::AdminModel`]: the Admin page, its dialogs and the SSH agent that signs.
 //! - [`diagnostics::DiagnosticsModel`]: the Diagnostics page and its export.
+//! - [`network::AdaptersModel`]: the Network Adapters page; [`network::summarize`], Status's
+//!   Network row.
 //! - [`updates::UpdatesModel`]: the Preferences dialog's automatic updates and versions.
 //! - [`agent`]: the agent's Unix socket, the calls the app makes, and the status stream with
 //!   its retry loop (Linux and macOS only, like `ipc::uds`).
@@ -26,12 +31,14 @@ pub mod address;
 pub mod admin;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod agent;
+pub mod apps;
 pub mod call;
 pub mod diagnostics;
 pub mod first_run;
 pub mod lan;
 pub mod local;
 pub mod names;
+pub mod network;
 pub mod rules;
 pub mod shell;
 pub mod status;

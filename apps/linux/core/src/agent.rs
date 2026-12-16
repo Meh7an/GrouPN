@@ -11,15 +11,15 @@ use std::{
 };
 
 use contract::{
-    BundleSummary, RuleImport,
+    BundleSummary, RuleImport, ServiceLevelChange, ServiceView,
     v1::{self, DiagnosticsReport, agent_client::AgentClient},
 };
 use shared::{
-    AddressLease, AdminAction, AgentStatus, DomainMatch, Exit, HostNumber, LocalService, Profile,
-    RoutingRule, RuleListKind, RuleLists,
+    AdapterId, AdapterRule, AddressLease, AdminAction, AgentStatus, DomainMatch, Exit, HostNumber,
+    LocalService, Profile, RoutingRule, RuleListKind, RuleLists,
     api::{
         AdminChallenge, AdminChallengeRequest, AdminSettings, AuditLog, FreeAddresses, Nonce,
-        PeerList, ServiceList, SignedAdminAction, SshSignature,
+        PeerList, SignedAdminAction, SshSignature,
     },
 };
 use tokio::{
@@ -34,6 +34,8 @@ use crate::{
         AdminAnswer, AdminDone, AdminFailure, AdminRequest,
         ssh::{self, SshAgentClient},
     },
+    lan::SavedServices,
+    network::AdapterChange,
     rules::{ChangeAnswer, RuleChange},
     updates::{self, UpdatesRead},
 };
@@ -232,12 +234,12 @@ impl Gateway {
         }))
     }
 
-    /// Reads every peer with its presence, then every announced service; the services are not
-    /// asked for when the peers were refused.
+    /// Reads every peer with its presence, then every announced service with this device's
+    /// level for it; the services are not asked for when the peers were refused.
     ///
     /// # Errors
     /// The first refusal (no LAN in this profile, the server away), or why it did not answer.
-    pub async fn list_lan(&self) -> Result<(PeerList, ServiceList), CallFailure> {
+    pub async fn list_lan(&self) -> Result<(PeerList, Vec<ServiceView>), CallFailure> {
         let peers = self
             .unary(|mut agent| async move { agent.list_peers(v1::ListPeersRequest {}).await })
             .await?;
@@ -245,14 +247,97 @@ impl Gateway {
             v1::list_peers_response::Result::Peers(peers) => Ok(peers),
             v1::list_peers_response::Result::Error(error) => Err(error),
         }))?;
-        let services = self
+        let services = self.list_services().await?;
+        Ok((peers, services.services))
+    }
+
+    /// Reads the announced services alone: while off or in the Internet profile the agent
+    /// answers with the list saved at its last sync, and says when that was.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn list_services(&self) -> Result<SavedServices, CallFailure> {
+        let response = self
             .unary(|mut agent| async move { agent.list_services(v1::ListServicesRequest {}).await })
             .await?;
-        let services = mapped(services.result.map(|result| match result {
+        let list = answer(response.result.map(|result| match result {
             v1::list_services_response::Result::Services(services) => Ok(services),
             v1::list_services_response::Result::Error(error) => Err(error),
         }))?;
-        Ok((peers, services))
+        let as_of = contract::service_list_as_of(&list).map_err(|_| CallFailure::Fault)?;
+        let services = Vec::<ServiceView>::try_from(list).map_err(|_| CallFailure::Fault)?;
+        Ok(SavedServices { services, as_of })
+    }
+
+    /// Sets this device's own level for a peer's service, or clears it so the announced one
+    /// applies again.
+    ///
+    /// # Errors
+    /// The agent's refusal (no such service), or why it did not answer.
+    pub async fn set_service_level(&self, change: ServiceLevelChange) -> Result<(), CallFailure> {
+        let request = v1::SetServiceLevelRequest::from(change);
+        let response = self
+            .unary(|mut agent| async move { agent.set_service_level(request).await })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::set_service_level_response::Result::Done(_) => Ok(()),
+            v1::set_service_level_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Sends an adapter change's rules in order, stopping at the first refusal.
+    ///
+    /// # Errors
+    /// The first refusal, or why the agent did not answer; the rules before it stay set.
+    pub async fn change_adapters(&self, change: &AdapterChange) -> Result<(), CallFailure> {
+        for write in &change.writes {
+            match write.rule {
+                Some(rule) => self.set_adapter_rule(&write.id, rule).await?,
+                None => self.clear_adapter_rule(&write.id).await?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets the rule for one adapter, present or not.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn set_adapter_rule(
+        &self,
+        id: &AdapterId,
+        rule: AdapterRule,
+    ) -> Result<(), CallFailure> {
+        let request = v1::SetAdapterRuleRequest {
+            id: id.to_string(),
+            rule: Some(rule.into()),
+            profile: None,
+        };
+        let response = self
+            .unary(|mut agent| async move { agent.set_adapter_rule(request).await })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::set_adapter_rule_response::Result::Entry(_) => Ok(()),
+            v1::set_adapter_rule_response::Result::Error(error) => Err(error),
+        }))
+    }
+
+    /// Clears the rule for one adapter, which makes it automatic.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn clear_adapter_rule(&self, id: &AdapterId) -> Result<(), CallFailure> {
+        let request = v1::ClearAdapterRuleRequest {
+            id: id.to_string(),
+            profile: None,
+        };
+        let response = self
+            .unary(|mut agent| async move { agent.clear_adapter_rule(request).await })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::clear_adapter_rule_response::Result::Cleared(_) => Ok(()),
+            v1::clear_adapter_rule_response::Result::Error(error) => Err(error),
+        }))
     }
 
     /// Reads the host numbers still free in the server's pool.

@@ -14,13 +14,14 @@ use adw::prelude::*;
 use groupn_linux_core::{
     address::AddressChange,
     admin::{AddPeerForm, AdminPeerRow, MoveForm},
+    lan::levels,
     local::{LocalServiceEditor, PROTOCOLS},
     names,
     rules::{LISTS, MATCHES, RuleEditor, RuleImportPreview},
     status::ExitPicker,
     strings,
 };
-use shared::{DeviceKind, DomainMatch, Exit, Protocol, RuleListKind};
+use shared::{AccessLevel, DeviceKind, DomainMatch, Exit, Protocol, RuleListKind};
 
 use crate::{
     admin_view::name_titled,
@@ -732,6 +733,8 @@ pub struct ServiceDialog {
     name: adw::EntryRow,
     port: adw::EntryRow,
     protocol: adw::ToggleGroup,
+    /// "Access for peers", on this device's dialog only.
+    levels: Vec<(AccessLevel, gtk::CheckButton)>,
     name_error: gtk::Label,
     port_error: gtk::Label,
     save_error: gtk::Label,
@@ -822,6 +825,37 @@ impl ServiceDialog {
         if kind == DialogKind::AdminService {
             content.append(&text(strings::ADMIN_SIGNS_NOTE, &["dim-label", "caption"]));
         }
+        // This device's own services carry the level peers get by default; admin's dialog
+        // keeps a service's level as it is.
+        let mut level_buttons: Vec<(AccessLevel, gtk::CheckButton)> = Vec::new();
+        if kind == DialogKind::Service {
+            let group = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(6)
+                .accessible_role(gtk::AccessibleRole::RadioGroup)
+                .build();
+            group.update_property(&[gtk::accessible::Property::Label(
+                strings::LEVEL_DIALOG_LABEL,
+            )]);
+            group.append(&text(strings::LEVEL_DIALOG_LABEL, &["heading"]));
+            group.append(&text(strings::LEVEL_DIALOG_HINT, &["dim-label", "caption"]));
+            for level in levels::LEVELS {
+                let button = gtk::CheckButton::with_label(&levels::peer_choice(level));
+                if let Some((_, first)) = level_buttons.first() {
+                    button.set_group(Some(first));
+                }
+                let picked = sink.clone();
+                let guard = Rc::clone(&updating);
+                button.connect_toggled(move |button| {
+                    if button.is_active() && !guard.get() {
+                        intent::send(&picked, Intent::ServiceLevel(level));
+                    }
+                });
+                group.append(&button);
+                level_buttons.push((level, button));
+            }
+            content.append(&group);
+        }
 
         let dialog = frame(&editor.title(), &save, &content, kind, sink);
         dialog.set_focus(Some(&name));
@@ -830,6 +864,7 @@ impl ServiceDialog {
             name,
             port,
             protocol,
+            levels: level_buttons,
             name_error,
             port_error,
             save_error,
@@ -858,12 +893,20 @@ impl ServiceDialog {
         self.updating.set(true);
         self.protocol
             .set_active_name(Some(protocol_key(editor.protocol())));
+        for (level, button) in &self.levels {
+            if *level == editor.level() && !button.is_active() {
+                button.set_active(true);
+            }
+        }
         self.updating.set(false);
         self.save.set_sensitive(editor.can_save());
         let saving = editor.is_saving();
         self.name.set_editable(!saving);
         self.port.set_editable(!saving);
         self.protocol.set_sensitive(!saving);
+        for (_, button) in &self.levels {
+            button.set_sensitive(!saving);
+        }
         if self.saving.replace(saving) && !saving {
             self.name.grab_focus();
         }

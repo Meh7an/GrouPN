@@ -10,6 +10,7 @@ use std::{
 use adw::prelude::*;
 use groupn_linux_core::{
     names,
+    network::AdapterNames,
     status::{HeroAction, HeroState, RouteLine, RoutePattern, StatusModel, Switch},
     strings,
     tokens::{Palette, Rgb},
@@ -58,6 +59,13 @@ pub struct StatusView {
     exit_value: gtk::Label,
     rules_row: gtk::ListBoxRow,
     rules_value: gtk::Label,
+    kept_row: gtk::ListBoxRow,
+    kept_value: gtk::Label,
+    network_row: gtk::ListBoxRow,
+    network_name: gtk::Label,
+    network_detail: gtk::Label,
+    network_warning: gtk::Label,
+    network_enforcement: gtk::Label,
     shown_routes: RefCell<Vec<RouteLine>>,
 }
 
@@ -223,13 +231,48 @@ impl StatusView {
             .build();
         rules_button.connect_clicked(intent::on(sink, Intent::EditRules));
         let rules_row = info_row(strings::RULES_TITLE, &[&rules_value], &rules_button);
+        let kept_value = value_label(&[]);
+        let kept_button = gtk::Button::builder()
+            .label(strings::SERVICES_LINK)
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        kept_button.connect_clicked(intent::on(sink, Intent::ShowServicesView));
+        let kept_row = info_row(strings::KEPT_SERVICES_TITLE, &[&kept_value], &kept_button);
+        let network_name = value_label(&[]);
+        let network_detail = value_label(&["dim-label", "caption"]);
+        let network_warning = value_label(&["caption", "groupn-bypassed-text"]);
+        let network_enforcement = value_label(&["dim-label", "caption"]);
+        let adapters_button = gtk::Button::builder()
+            .label(strings::ADAPTERS_BUTTON)
+            .valign(gtk::Align::Center)
+            .tooltip_text(strings::ADAPTERS_TITLE)
+            .css_classes(["flat"])
+            .build();
+        // Its visible label alone would name it; dropping that relation lets the fuller name hold.
+        adapters_button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+        adapters_button
+            .update_property(&[gtk::accessible::Property::Label(strings::ADAPTERS_TITLE)]);
+        adapters_button.connect_clicked(intent::on(sink, Intent::ShowAdapters));
+        let network_row = info_row(
+            strings::NETWORK_LABEL,
+            &[
+                &network_name,
+                &network_detail,
+                &network_warning,
+                &network_enforcement,
+            ],
+            &adapters_button,
+        );
         let info = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
             .build();
         info.append(&address_row);
         info.append(&exit_row);
+        info.append(&network_row);
         info.append(&rules_row);
+        info.append(&kept_row);
 
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -287,6 +330,13 @@ impl StatusView {
             exit_value,
             rules_row,
             rules_value,
+            kept_row,
+            kept_value,
+            network_row,
+            network_name,
+            network_detail,
+            network_warning,
+            network_enforcement,
             shown_routes: RefCell::new(Vec::new()),
         }
     }
@@ -296,14 +346,20 @@ impl StatusView {
     pub fn set_stacked(&self, stacked: bool) {
         let orientation = stacked_orientation(stacked);
         self.profiles.set_orientation(orientation);
-        for row in [&self.address_row, &self.exit_row, &self.rules_row] {
+        for row in [
+            &self.address_row,
+            &self.exit_row,
+            &self.rules_row,
+            &self.kept_row,
+            &self.network_row,
+        ] {
             if let Some(line) = row.child().and_downcast::<gtk::Box>() {
                 line.set_orientation(orientation);
             }
         }
     }
 
-    pub fn render(&self, status: &StatusModel) {
+    pub fn render(&self, status: &StatusModel, names: &AdapterNames) {
         reveal(&self.down_banner, status.is_down_banner_visible());
         reveal(&self.crash_banner, status.is_crash_banner_visible());
         match status.action_error() {
@@ -362,6 +418,28 @@ impl StatusView {
         self.exit_value.set_label(status.exit_name());
         self.rules_row.set_visible(status.is_rules_row_visible());
         self.rules_value.set_label(&status.rules_summary());
+        self.kept_row.set_visible(status.is_kept_row_visible());
+        self.kept_value.set_label(&status.kept_summary());
+
+        let network = status.network(names);
+        self.network_row.set_visible(network.is_some());
+        if let Some(network) = network {
+            self.network_name.set_label(&network.name);
+            for (label, text) in [
+                (&self.network_detail, Some(network.detail.as_str())),
+                (&self.network_warning, network.warning.as_deref()),
+                (&self.network_enforcement, network.enforcement),
+            ] {
+                let text = text.filter(|text| !text.is_empty());
+                label.set_visible(text.is_some());
+                label.set_label(text.unwrap_or_default());
+            }
+            if network.is_down {
+                self.network_name.add_css_class("groupn-error");
+            } else {
+                self.network_name.remove_css_class("groupn-error");
+            }
+        }
     }
 
     /// Draws the route lines again, as after a theme change.

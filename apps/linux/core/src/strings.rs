@@ -1426,3 +1426,278 @@ pub fn versions(app: &str, service: Option<&str>) -> String {
         None => format!("app {app}"),
     }
 }
+
+// Kept services (service levels) on Status
+pub const TITLE_OFF_KEPT_ONE: &str = "Off · 1 service kept";
+pub const SUBTITLE_OFF_KEPT: &str = "Kept services still use the VPN";
+pub const SUBTITLE_OFF_RULES_KEPT_ONE: &str = "Always rules and 1 kept service still use the VPN";
+pub const KEPT_SERVICES_ONE: &str = "1 kept service";
+pub const KEPT_WHILE_OFF_ONE: &str = "1 service kept while off";
+pub const KEPT_IN_INTERNET_ONE: &str = "1 service kept in the Internet profile";
+pub const SERVICES_LINK: &str = "Services";
+pub const KEPT_SERVICES_TITLE: &str = "Kept Services";
+
+pub fn title_off_kept_many(count: u32) -> String {
+    format!("Off · {count} services kept")
+}
+
+pub fn subtitle_off_rules_kept_many(count: u32) -> String {
+    format!("Always rules and {count} kept services still use the VPN")
+}
+
+pub fn kept_services_many(count: u32) -> String {
+    format!("{count} kept services")
+}
+
+pub fn kept_while_off_many(count: u32) -> String {
+    format!("{count} services kept while off")
+}
+
+pub fn kept_in_internet_many(count: u32) -> String {
+    format!("{count} services kept in the Internet profile")
+}
+
+// Service access levels
+pub const LEVEL_LAN: &str = "Follows the Profile";
+pub const LEVEL_INTERNET: &str = "Also in the Internet Profile";
+pub const LEVEL_PEER_LAN: &str = "Follows their profile";
+pub const LEVEL_PEER_INTERNET: &str = "Also in their Internet profile";
+pub const LEVEL_WORD_LAN: &str = "follows the profile";
+pub const LEVEL_WORD_INTERNET: &str = "also in the Internet profile";
+pub const ACCESS_MENU_HEADING: &str = "Access on This Device";
+pub const LEVEL_DIALOG_LABEL: &str = "Access for peers";
+pub const LEVEL_DIALOG_HINT: &str = "Each peer can change this for itself.";
+pub const SERVICE_KEPT: &str = "Kept reachable";
+pub const SERVICE_NOT_IN_PROFILE: &str = "Not in this profile";
+pub const SAVED_LIST_INTERNET: &str = "Internet profile. Only services set to also in the \
+                                       Internet profile, or always, are reachable now.";
+
+/// The Full level as a menu item.
+pub fn level_full() -> String {
+    format!("Always, Even While {PRODUCT_NAME} Is Off")
+}
+
+/// The Full level as the announcing device's dialog offers it.
+pub fn level_peer_full() -> String {
+    format!("Always, even while their {PRODUCT_NAME} is off")
+}
+
+/// The Full level mid-sentence.
+pub fn level_word_full() -> String {
+    format!("always, even while {PRODUCT_NAME} is off")
+}
+
+/// "Access: follows the profile".
+pub fn access_line(level: &str) -> String {
+    format!("Access: {level}")
+}
+
+/// "Access: always… · set by you", for this device's own level.
+pub fn access_line_set_by_you(line: &str) -> String {
+    format!("{line} · set by you")
+}
+
+/// The level menu's first choice: "desk-01's choice: follows the profile".
+pub fn level_default_choice(peer: &str, level: &str) -> String {
+    format!("{peer}'s choice: {level}")
+}
+
+pub fn service_not_while_off() -> String {
+    format!("Not while {PRODUCT_NAME} is off")
+}
+
+pub fn saved_list_off() -> String {
+    format!(
+        "Off. Only services set to always, even while {PRODUCT_NAME} is off, are reachable now."
+    )
+}
+
+/// The saved list's note with the time of the sync it is from.
+pub fn saved_list_as_of(note: &str, time: &str) -> String {
+    format!("{note} List as of {time}.")
+}
+
+// App rules
+pub const RULE_APP_INVALID: &str = "That isn't a valid app. Choose the app again.";
+pub const APP_NOT_FOUND: &str = "not found on this device";
+pub const APP_NOT_ENFORCEABLE: &str = "Rules can't be applied to this app on this device";
+pub const APPS_NOT_YET: &str = "App rules are saved, but this device does not apply them yet.";
+pub const APPS_BEST_EFFORT: &str = "App rules are best-effort on this device. A short burst \
+                                    of an app's traffic can miss its rule.";
+pub const ADD_RULE_DOMAIN: &str = "Domain or Address…";
+pub const ADD_RULE_APP: &str = "App…";
+pub const APP_PICKER_TITLE: &str = "Add an App Rule";
+pub const APP_SEARCH_LABEL: &str = "Search apps";
+pub const APPS_ON_DEVICE: &str = "Apps on this device";
+pub const APP_BROWSE: &str = "Browse…";
+pub const APP_BROWSE_TITLE: &str = "Choose a Program";
+pub const APPS_LOADING: &str = "Finding apps…";
+pub const APP_NONE_CHOSEN: &str = "Choose an app from the list, or browse for its program.";
+pub const APP_NO_MATCH_HINT: &str = "Apps not in the app menu and not running now are not \
+                                     listed. Browse for the app's program instead.";
+pub const APP_NOT_A_PROGRAM: &str = "That file isn't a program. Choose the app's program or \
+                                     its .desktop file.";
+pub const APP_ADD_TO: &str = "Add to";
+pub const APP_RUNNING_NOW: &str = "Running now. Quit it and open it again so the rule applies.";
+pub const APP_FLATPAK: &str = "Flatpak";
+pub const APP_SNAP: &str = "Snap";
+pub const APP_SNAP_NOT_HELD: &str = "Snap moves this app out of GrouPN's group as it starts, \
+                                     so rules can't hold it on Linux yet.";
+
+/// A Snap app's line in the picker: "Snap · firefox · rules can't hold it yet".
+pub fn app_snap_choice_line(name: &str) -> String {
+    format!("{APP_SNAP} · {name} · rules can't hold it yet")
+}
+pub const COPY_COMMAND: &str = "Copy Command";
+pub const COMMAND_COPIED: &str = "Command copied";
+pub const APPS_WRAPPER_FAILED: &str = "The app menu entry for this rule couldn't be written. \
+                                       Open the app with groupn run instead.";
+
+/// The Linux note above the rules while any app rule exists.
+pub fn apps_note_linux() -> String {
+    format!(
+        "An app follows its rule when it is opened from the app menu or with groupn run. \
+         {PRODUCT_NAME} changes the app's menu entry for that. An app that runs now keeps its \
+         route until it is opened again."
+    )
+}
+
+/// "App · /usr/bin/firefox".
+pub fn app_rule_line(detail: &str) -> String {
+    format!("App · {detail}")
+}
+
+/// "Apps · 2".
+pub fn rules_filter_apps(count: usize) -> String {
+    format!("Apps · {count}")
+}
+
+/// "Add Firefox".
+pub fn add_app(name: &str) -> String {
+    format!("Add {name}")
+}
+
+/// "No app matches "torrent"".
+pub fn app_no_match(query: &str) -> String {
+    format!("No app matches \"{query}\"")
+}
+
+/// "Running · /usr/bin/firefox".
+pub fn app_running_line(detail: &str) -> String {
+    format!("Running · {detail}")
+}
+
+/// "Flatpak · org.mozilla.firefox".
+pub fn app_packaged_line(kind: &str, name: &str) -> String {
+    format!("{kind} · {name}")
+}
+
+/// The row line of a program with no app menu entry: it follows its rule only through the
+/// command.
+pub fn app_start_with(command: &str) -> String {
+    format!("Start it with {command}")
+}
+
+// Network adapters on Status and their page
+pub const NETWORK_LABEL: &str = "Network";
+pub const NETWORK_NONE: &str = "No adapter can reach the network";
+pub const NETWORK_READY: &str = "Ready for when you connect";
+pub const NETWORK_CARRIES_BOTH: &str = "Carries the tunnel and direct traffic";
+pub const NETWORK_CARRIES_TUNNEL: &str = "Carries the tunnel";
+pub const NETWORK_CARRIES_DIRECT: &str = "Carries direct traffic";
+pub const PREFERRED_FAILING: &str = "the server did not answer through it";
+pub const PREFERRED_LINK_DOWN: &str = "it has no cable or network";
+pub const PREFERRED_NO_ADDRESS: &str = "it has no address yet";
+pub const PREFERRED_NO_ROUTE: &str = "it has no internet route";
+pub const PREFERRED_UNUSABLE: &str = "it can't be used now";
+pub const ADAPTERS_BUTTON: &str = "Adapters";
+pub const ADAPTERS_TITLE: &str = "Network Adapters";
+pub const ADAPTERS_MENU: &str = "Network Adapters";
+pub const ADAPTER_RULES_BEST_EFFORT_SHORT: &str = "Adapter rules are best-effort on this device";
+pub const ADAPTER_RULES_NOT_YET_SHORT: &str = "Adapter rules are saved, not applied yet";
+pub const ADAPTERS_EMPTY_TITLE: &str = "No Adapters Found";
+pub const ADAPTER_AUTOMATIC: &str = "Automatic";
+pub const ADAPTER_PREFERRED: &str = "Preferred";
+pub const ADAPTER_NEVER: &str = "Never";
+pub const ADAPTER_ABSENT: &str = "Not connected now";
+pub const ADAPTER_READY: &str = "Ready";
+pub const ADAPTER_IN_USE_BOTH: &str = "In use: tunnel and direct traffic";
+pub const ADAPTER_IN_USE_TUNNEL: &str = "In use: tunnel";
+pub const ADAPTER_IN_USE_DIRECT: &str = "In use: direct traffic";
+pub const SKIPPED_LINK_DOWN: &str = "Skipped: no cable or network";
+pub const SKIPPED_NO_ADDRESS: &str = "Skipped: no address yet";
+pub const SKIPPED_NO_ROUTE: &str = "Skipped: no internet route";
+pub const SKIPPED_LOOPBACK: &str = "Skipped: loopback";
+pub const SKIPPED_TAILSCALE: &str = "Skipped: Tailscale. Choose Preferred to use it.";
+pub const SKIPPED_VPN: &str = "Skipped: another VPN. Choose Preferred to use it.";
+pub const SKIPPED_VIRTUAL: &str = "Skipped: virtual adapter. Choose Preferred to use it.";
+pub const SKIPPED_NEVER: &str = "Skipped: set to never";
+pub const SKIPPED_FAILING: &str = "Passed over: the server did not answer through it";
+pub const KIND_ETHERNET: &str = "Ethernet";
+pub const KIND_WIFI: &str = "Wi-Fi";
+pub const MOVE_UP: &str = "Move Up";
+pub const MOVE_DOWN: &str = "Move Down";
+pub const SKIP_APP: &str = "not a valid app";
+pub const SKIP_ADAPTER: &str = "not a valid adapter";
+
+pub fn adapters_intro() -> String {
+    format!(
+        "{PRODUCT_NAME} tries these in order. The first one that works carries the tunnel and \
+         direct traffic."
+    )
+}
+
+pub fn adapter_rules_exact() -> String {
+    format!("{PRODUCT_NAME} keeps its traffic on the adapter these rules choose.")
+}
+
+pub fn adapter_rules_best_effort() -> String {
+    format!(
+        "{PRODUCT_NAME} keeps its own connections on the adapter these rules choose. The system \
+         may still send some traffic another way."
+    )
+}
+
+pub const ADAPTER_RULES_NOT_YET: &str = "Rules are saved, but this device does not apply them \
+                                         yet. They take effect after an update that adds \
+                                         adapter support here.";
+
+pub fn adapters_empty_body() -> String {
+    format!(
+        "This device does not list its network adapters to {PRODUCT_NAME} yet. Rules imported \
+         from a rules file still show here."
+    )
+}
+
+pub fn adapter_list_name() -> String {
+    format!("Adapters, in the order {PRODUCT_NAME} tries them")
+}
+
+pub fn skipped_own_tunnel() -> String {
+    format!("Skipped: {PRODUCT_NAME}'s own tunnel")
+}
+
+/// "Tunnel on Wi-Fi, direct traffic on Ethernet".
+pub fn network_split(tunnel: &str, direct: &str) -> String {
+    format!("Tunnel on {tunnel}, direct traffic on {direct}")
+}
+
+/// "Ethernet is preferred, but the server did not answer through it".
+pub fn network_preferred_skipped(name: &str, why: &str) -> String {
+    format!("{name} is preferred, but {why}")
+}
+
+/// "Preferred, 1st".
+pub fn adapter_preferred_place(place: &str) -> String {
+    format!("Preferred, {place}")
+}
+
+/// The row's menu button: "Rule for Wi-Fi".
+pub fn adapter_rule_for(name: &str) -> String {
+    format!("Rule for {name}")
+}
+
+/// Announced after a move: "Wi-Fi: Preferred, 1st".
+pub fn adapter_moved(name: &str, place: &str) -> String {
+    format!("{name}: {place}")
+}

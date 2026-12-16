@@ -100,6 +100,15 @@ const STYLESHEET: &str = "
 .groupn-address label.title {
   font-family: monospace;
 }
+.groupn-note {
+  padding: 10px 12px;
+}
+.groupn-app-icon {
+  -gtk-icon-size: 24px;
+}
+.groupn-bypassed-text {
+  color: var(--groupn-status-bypassed-fg);
+}
 ";
 
 /// The theme libadwaita shows now.

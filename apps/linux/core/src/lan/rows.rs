@@ -2,12 +2,13 @@
 
 use std::net::Ipv4Addr;
 
-use shared::{
-    PeerStatus, ServiceEntry,
-    api::{PeerList, ServiceList},
-};
+use contract::ServiceView;
+use shared::{PeerStatus, Protocol, ServiceEntry, api::PeerList};
 
-use super::text::{self, LanText, Reach};
+use super::{
+    levels::{self, LevelChoice},
+    text::{self, LanText, Reach},
+};
 use crate::strings;
 
 /// A service row's one button.
@@ -19,6 +20,9 @@ pub enum ServiceAction {
     Open,
     /// Reads the lists again for a service the last check did not reach.
     CheckAgain,
+    /// No button: from the saved list, a service not reachable now, or one whose peer's
+    /// address is not known.
+    None,
 }
 
 /// One row of the peers list.
@@ -53,12 +57,29 @@ pub struct ServiceRow {
     pub accessible_name: String,
     /// "TCP 445": a peer may announce the same port over TCP and UDP.
     pub port: String,
+    pub protocol: Protocol,
+    pub port_number: u16,
+    /// "Access: follows the profile", "· set by you" for this device's own level.
+    pub access_line: String,
+    /// The level menu's checked choice.
+    pub level_choice: LevelChoice,
+    /// The menu's first choice: the peer's level, named.
+    pub default_choice: String,
+    /// From the saved list: reachable now by its level.
+    pub is_kept: bool,
 }
 
 impl ServiceRow {
     /// "Copy 10.66.0.24:445", the row menu's copy item.
     pub fn copy_label(&self) -> String {
         strings::copy_endpoint(&self.endpoint)
+    }
+
+    /// The level menu's label for a choice: the default names the peer's level.
+    pub fn level_label(&self, choice: LevelChoice) -> String {
+        choice
+            .level()
+            .map_or_else(|| self.default_choice.clone(), levels::choice)
     }
 }
 
@@ -75,14 +96,14 @@ pub struct ServiceGroup {
 pub struct LanSnapshot {
     /// Every other peer: online first, then by name.
     pub peers: Vec<PeerStatus>,
-    /// Every service the other peers announce, in the server's order.
-    pub services: Vec<ServiceEntry>,
+    /// Every service the other peers announce, in the server's order, with this device's level.
+    pub services: Vec<ServiceView>,
 }
 
 impl LanSnapshot {
     /// Builds a snapshot. This device is the peer at `own`; it and its own services are left
     /// out, since "my address" and "my services" have their own places.
-    pub fn new(peers: PeerList, services: ServiceList, own: Option<Ipv4Addr>) -> Self {
+    pub fn new(peers: PeerList, services: Vec<ServiceView>, own: Option<Ipv4Addr>) -> Self {
         let own_names: Vec<String> = peers
             .peers
             .iter()
@@ -101,9 +122,8 @@ impl LanSnapshot {
                 .then_with(|| left.peer.name().cmp(right.peer.name()))
         });
         let services = services
-            .services
             .into_iter()
-            .filter(|entry| !is_own(entry.peer.as_str()))
+            .filter(|view| !is_own(view.entry.peer.as_str()))
             .collect();
         Self {
             peers: others,
@@ -117,10 +137,10 @@ impl LanSnapshot {
             .find(|status| status.peer.name().as_str() == name)
     }
 
-    pub fn services_of<'a>(&'a self, peer: &'a str) -> impl Iterator<Item = &'a ServiceEntry> {
+    pub fn services_of<'a>(&'a self, peer: &'a str) -> impl Iterator<Item = &'a ServiceView> {
         self.services
             .iter()
-            .filter(move |entry| entry.peer.as_str() == peer)
+            .filter(move |view| view.entry.peer.as_str() == peer)
     }
 
     /// A peer's row: "Node · Online · 1 subnet · 2 services" and its address.
@@ -160,13 +180,11 @@ impl LanSnapshot {
     }
 
     /// A service's row, with the one action its state calls for.
-    pub fn service_row(&self, entry: &ServiceEntry, text: LanText<'_>) -> ServiceRow {
+    pub fn service_row(&self, view: &ServiceView, text: LanText<'_>) -> ServiceRow {
+        let entry = &view.entry;
         let service = &entry.service;
         let name = service.name.as_str();
-        let address = self
-            .find(entry.peer.as_str())
-            .map(|status| status.peer.address().to_string())
-            .unwrap_or_default();
+        let address = self.address_of(entry);
         let endpoint = text::endpoint(&address, service.port.get());
         let reach = Reach::of(entry.reachability);
         let link = text::web_link(service, &address);
@@ -182,13 +200,17 @@ impl LanSnapshot {
                 (strings::ACTION_CHECK_AGAIN, strings::check_again_name(name))
             }
             ServiceAction::Open => (strings::ACTION_OPEN, strings::open_service_name(name)),
-            ServiceAction::Copy => (strings::ACTION_COPY, strings::copy_endpoint(&endpoint)),
+            ServiceAction::Copy | ServiceAction::None => {
+                (strings::ACTION_COPY, strings::copy_endpoint(&endpoint))
+            }
         };
         let port = text::port(service.protocol, service.port.get());
         let state = reach.name();
         let note = text.reach_note(entry.reachability);
+        let access = levels::access_line(view);
         let mut spoken = vec![name, port.as_str(), state];
         spoken.extend(note.as_deref());
+        spoken.push(&access);
         ServiceRow {
             peer: entry.peer.as_str().to_owned(),
             name: name.to_owned(),
@@ -202,6 +224,73 @@ impl LanSnapshot {
             endpoint,
             link,
             port,
+            protocol: service.protocol,
+            port_number: service.port.get(),
+            level_choice: levels::choice_of(view),
+            default_choice: levels::default_choice(view),
+            access_line: access,
+            is_kept: false,
         }
+    }
+
+    /// A service's row from the list saved at the last sync, while off or in the Internet
+    /// profile: whether its level keeps it reachable now, and Copy only then, and only with its
+    /// peer's address known.
+    pub fn saved_row(&self, view: &ServiceView, off: bool) -> ServiceRow {
+        let entry = &view.entry;
+        let service = &entry.service;
+        let name = service.name.as_str();
+        let address = self.address_of(entry);
+        let endpoint = text::endpoint(&address, service.port.get());
+        let kept = levels::reaches(view.effective_level(), off);
+        let port = text::port(service.protocol, service.port.get());
+        let not_now = if off {
+            strings::service_not_while_off()
+        } else {
+            strings::SERVICE_NOT_IN_PROFILE.to_owned()
+        };
+        let state = if kept {
+            strings::SERVICE_KEPT
+        } else {
+            &not_now
+        };
+        let access = levels::access_line(view);
+        let action = if kept && !address.is_empty() {
+            ServiceAction::Copy
+        } else {
+            ServiceAction::None
+        };
+        ServiceRow {
+            peer: entry.peer.as_str().to_owned(),
+            name: name.to_owned(),
+            detail: [port.as_str(), state].join(strings::LINE_SEPARATOR),
+            accessible_name: [name, port.as_str(), state, access.as_str()]
+                .join(strings::NAME_SEPARATOR),
+            note: None,
+            reach: if kept {
+                Reach::Reachable
+            } else {
+                Reach::NotChecked
+            },
+            action,
+            action_label: strings::ACTION_COPY,
+            action_name: strings::copy_endpoint(&endpoint),
+            endpoint,
+            link: None,
+            port,
+            protocol: service.protocol,
+            port_number: service.port.get(),
+            level_choice: levels::choice_of(view),
+            default_choice: levels::default_choice(view),
+            access_line: access,
+            is_kept: kept,
+        }
+    }
+
+    /// The peer's overlay address, empty when the snapshot does not hold the peer.
+    fn address_of(&self, entry: &ServiceEntry) -> String {
+        self.find(entry.peer.as_str())
+            .map(|status| status.peer.address().to_string())
+            .unwrap_or_default()
     }
 }

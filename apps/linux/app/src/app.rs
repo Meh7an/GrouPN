@@ -26,9 +26,15 @@ use groupn_linux_core::{
         ssh::{self, SshAgentClient},
     },
     agent::{self, Gateway, StatusEvent},
+    apps::{
+        self,
+        desktop::Places,
+        picker::{self, AppPicker},
+    },
     diagnostics::{DiagnosticsModel, DiagnosticsReport},
     lan::{self, LanModel, ServiceAction, ServiceFilter},
     local::LocalServiceEditor,
+    network::AdapterChange,
     rules::{ChangeAnswer, ExportedFile, RuleChange, RuleEditor, SaveOutcome},
     shell::{Page, Read, Shell, View},
     status::{HeroAction, StatusModel, Switch, TrayMark, TrayView},
@@ -37,7 +43,7 @@ use groupn_linux_core::{
 };
 use gtk::{gio, glib};
 use ksni::TrayMethods;
-use shared::{AdminAction, LocalService, PRODUCT_NAME, RoutingRule};
+use shared::{AdminAction, LocalService, PRODUCT_NAME, RoutingRule, RuleLists, api::ServiceList};
 use tokio::{
     runtime::Handle,
     sync::{Notify, mpsc, watch},
@@ -45,12 +51,14 @@ use tokio::{
 
 use crate::{
     admin_dialogs::{self, CdnDialog, SniDialog},
+    app_picker::AppPickerDialog,
     dialogs::{
         self, AddPeerDialog, AddressDialog, ExitDialog, MoveDialog, RuleDialog, RuleImportDialog,
         ServiceDialog,
     },
     first_run_view::FirstRunView,
     intent::{DialogKind, Intent},
+    network_names,
     preferences_view::PreferencesDialog,
     status_view::profile_from_key,
     style,
@@ -66,6 +74,11 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How long quitting waits for the tray and the open calls to wind down.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
 const RUNTIME_THREADS: usize = 2;
+/// How often the running apps are read again while the Rules view shows app rules, so a row's
+/// "Running now" follows an app that was quit.
+const APPS_INTERVAL: Duration = Duration::from_secs(5);
+/// Where the running programs are read.
+const PROC: &str = "/proc";
 
 /// Something that happened off the main loop, or that a widget asks for. No `Debug`: ksni's
 /// `Handle` has none.
@@ -164,6 +177,7 @@ struct Dialogs {
     cdn: Option<CdnDialog>,
     turn_off: Option<adw::AlertDialog>,
     preferences: Option<PreferencesDialog>,
+    app_picker: Option<AppPickerDialog>,
 }
 
 /// The running app. No `Debug`: ksni's `Handle` has none.
@@ -193,6 +207,12 @@ pub struct App {
     message_announced: RefCell<Option<String>>,
     reconnecting_announced: Cell<bool>,
     crash_announced: Cell<bool>,
+    apps_timer: RefCell<Option<glib::SourceId>>,
+    apps_reading: Cell<bool>,
+    apps_resync: Cell<bool>,
+    names_reading: Cell<bool>,
+    rules_asked: Cell<bool>,
+    moved_announced: Cell<u64>,
 }
 
 impl App {
@@ -240,6 +260,12 @@ impl App {
             message_announced: RefCell::new(None),
             reconnecting_announced: Cell::new(false),
             crash_announced: Cell::new(false),
+            apps_timer: RefCell::new(None),
+            apps_reading: Cell::new(false),
+            apps_resync: Cell::new(false),
+            names_reading: Cell::new(false),
+            rules_asked: Cell::new(false),
+            moved_announced: Cell::new(0),
         });
         app.wire();
         app.add_actions();
@@ -269,10 +295,16 @@ impl App {
     fn handle(self: &Rc<Self>, event: Event) {
         match event {
             Event::Status(StatusEvent::Status(status)) => {
+                let has_profile = status.selection.is_some();
                 let read = self.shell.borrow_mut().on_status(*status);
                 self.render();
+                self.read_adapter_names();
                 if let Some(read) = read {
                     self.read(read);
+                } else if has_profile && !self.rules_asked.replace(true) {
+                    // The rules are read once at start, so the wrappers follow them before the
+                    // Rules view is ever shown.
+                    self.read(Read::Rules);
                 }
             }
             Event::Status(StatusEvent::Lost) => {
@@ -317,6 +349,7 @@ impl App {
         self.set_enabled("refresh", shell.refresh().is_some());
         self.set_enabled("admin", shell.can_show_admin());
         self.set_enabled("diagnostics", shell.can_show_diagnostics());
+        self.set_enabled("adapters", shell.can_show_diagnostics());
         for action in ["import-rules", "export-rules"] {
             self.set_enabled(action, shell.rules.can_edit());
         }
@@ -326,8 +359,19 @@ impl App {
         let crash_loop = shell.status.is_crash_banner_visible();
         let view = shell.status.tray();
         let started = shell.page() != Page::Starting;
+        let moved = shell
+            .adapters
+            .moved()
+            .map(|moved| (moved.serial, moved.text.clone()));
         drop(shell);
         self.rendering.set(false);
+        if let Some((serial, text)) = moved
+            && self.moved_announced.replace(serial) != serial
+        {
+            self.window
+                .window
+                .announce(&text, gtk::AccessibleAnnouncementPriority::Medium);
+        }
 
         // Each note is announced once as its state begins, wherever the window is, apart from
         // the state title.
@@ -381,6 +425,8 @@ impl App {
             true
         });
         self.sync_lan_timer();
+        self.sync_saved_read();
+        self.sync_apps_timer();
         self.sync_stale_timer();
         let reads = self.shell.borrow_mut().admin.take_reads();
         for read in reads {
@@ -485,6 +531,14 @@ impl App {
         }
         if let (Some(dialog), Some(model)) = (&dialogs.preferences, &shell.preferences) {
             dialog.render(model, APP_VERSION);
+        }
+        if let Some(dialog) = &dialogs.app_picker {
+            match shell.rules.picker() {
+                Some(picker) => dialog.render(picker),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
         }
     }
 
@@ -608,8 +662,12 @@ impl App {
                 }
                 self.render();
                 self.call(async move { gateway.list_rules().await }, |app, answer| {
+                    let loaded = answer.is_ok();
                     app.shell.borrow_mut().rules.finish_load(answer);
                     app.render();
+                    if loaded {
+                        app.read_apps(true);
+                    }
                 });
             }
             Read::Admin(read) => self.read_admin(read),
@@ -655,10 +713,17 @@ impl App {
                 if !self.shell.borrow_mut().admin.begin_load_services() {
                     return;
                 }
-                self.call(async move { gateway.list_lan().await }, |app, answer| {
-                    app.shell.borrow_mut().admin.finish_load_services(answer);
-                    app.render();
-                });
+                self.call(
+                    async move {
+                        let (peers, services) = gateway.list_lan().await?;
+                        let services = services.into_iter().map(|view| view.entry).collect();
+                        Ok((peers, ServiceList { services }))
+                    },
+                    |app, answer| {
+                        app.shell.borrow_mut().admin.finish_load_services(answer);
+                        app.render();
+                    },
+                );
             }
             AdminRead::Settings => {
                 let started = self.shell.borrow_mut().admin.begin_load_settings();
@@ -769,6 +834,132 @@ impl App {
         }
     }
 
+    /// Reads the saved services list once a LAN page shows it while off or in the Internet
+    /// profile.
+    fn sync_saved_read(self: &Rc<Self>) {
+        if !self.shell.borrow().lan.wants_saved_read() {
+            return;
+        }
+        let Some(token) = self.shell.borrow_mut().lan.begin_saved_read() else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.list_services().await },
+            move |app, answer| {
+                app.shell.borrow_mut().lan.finish_saved_read(token, answer);
+                app.render();
+            },
+        );
+    }
+
+    /// Reads the running apps again every few seconds while the Rules view shows app rules.
+    fn sync_apps_timer(self: &Rc<Self>) {
+        let wants = {
+            let shell = self.shell.borrow();
+            shell.page() == Page::Main
+                && shell.view() == View::Rules
+                && shell.rules.apps_note().is_some()
+        };
+        let running = self.apps_timer.borrow().is_some();
+        if wants && !running {
+            let app = Rc::downgrade(self);
+            let timer = glib::timeout_add_local(APPS_INTERVAL, move || {
+                let Some(app) = app.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                app.read_apps(false);
+                glib::ControlFlow::Continue
+            });
+            *self.apps_timer.borrow_mut() = Some(timer);
+        } else if !wants && let Some(timer) = self.apps_timer.borrow_mut().take() {
+            timer.remove();
+        }
+    }
+
+    /// Reads the menu's apps and the running programs off the main loop; with `sync`, also brings
+    /// the wrapper entries in step with the rules shown.
+    fn read_apps(self: &Rc<Self>, sync: bool) {
+        if self.apps_reading.replace(true) {
+            // A sync asked for meanwhile runs once this read is back.
+            if sync {
+                self.apps_resync.set(true);
+            }
+            return;
+        }
+        let rules: Option<RuleLists> = sync.then(|| self.shell.borrow().rules.lists().clone());
+        self.call(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    apps::read_catalog(
+                        &Places::from_env(),
+                        std::path::Path::new(PROC),
+                        rules.as_ref(),
+                    )
+                })
+                .await
+                .map_err(|_| CallFailure::Fault)
+            },
+            move |app, answer| {
+                app.apps_reading.set(false);
+                if let Ok(mut catalog) = answer {
+                    let mut shell = app.shell.borrow_mut();
+                    if !sync {
+                        catalog.unwrappable = std::mem::take(&mut shell.apps.unwrappable);
+                        catalog.wrapper_error = shell.apps.wrapper_error.take();
+                    }
+                    shell.apps = catalog;
+                    let skip = Self::picker_skip();
+                    let choices =
+                        picker::choices(&shell.apps.entries, &shell.apps.processes, &skip);
+                    if let Some(picker) = shell.rules.picker_mut()
+                        && picker.is_loading()
+                    {
+                        picker.set_choices(choices);
+                    }
+                }
+                app.render();
+                if app.apps_resync.take() {
+                    app.read_apps(true);
+                }
+            },
+        );
+    }
+
+    /// The programs the picker leaves out of the running apps: shells, and this app.
+    fn picker_skip() -> Vec<std::path::PathBuf> {
+        let mut skip = std::fs::read_to_string("/etc/shells")
+            .map(|text| picker::shells(&text))
+            .unwrap_or_default();
+        skip.extend(std::env::current_exe().ok());
+        skip
+    }
+
+    /// Reads NetworkManager's adapter names when a present adapter has none yet.
+    fn read_adapter_names(self: &Rc<Self>) {
+        let wants = {
+            let shell = self.shell.borrow();
+            shell
+                .adapter_names
+                .wants_reload(shell.adapters.adapters(), std::time::Instant::now())
+        };
+        if !wants || self.names_reading.replace(true) {
+            return;
+        }
+        let app = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let names = network_names::read().await;
+            if let Some(app) = app.upgrade() {
+                app.names_reading.set(false);
+                app.shell
+                    .borrow_mut()
+                    .adapter_names
+                    .replace(names, std::time::Instant::now());
+                app.render();
+            }
+        });
+    }
+
     fn copy_address(&self) {
         let Some(address) = self.shell.borrow().status.address() else {
             return;
@@ -840,6 +1031,7 @@ impl App {
                 ServiceAction::Copy => self.act(Intent::CopyService(row)),
                 ServiceAction::Open => self.act(Intent::OpenService(row)),
                 ServiceAction::CheckAgain => self.read(Read::Lan),
+                ServiceAction::None => {}
             },
             Intent::CopyService(row) => {
                 self.copy(&row.endpoint, &strings::copied_endpoint(&row.endpoint));
@@ -874,6 +1066,37 @@ impl App {
                 self.edit_service(|editor| editor.set_protocol(protocol));
             }
             Intent::ServicePort(port) => self.edit_service(|editor| editor.set_port(&port)),
+            Intent::ServiceLevel(level) => self.edit_service(|editor| editor.set_level(level)),
+            Intent::SetServiceLevel(row, choice) => self.set_service_level(&row, choice),
+            Intent::ShowServicesView => {
+                if self.shell.borrow().is_switcher_visible() {
+                    self.window
+                        .views
+                        .set_visible_child_name(View::Services.key());
+                }
+            }
+            Intent::ShowAdapters => {
+                self.shell.borrow_mut().show_adapters();
+                self.render();
+            }
+            Intent::SetAdapterRule(id, choice) => {
+                let change = self.shell.borrow_mut().adapters.begin_set_rule(&id, choice);
+                self.change_adapters(change);
+            }
+            Intent::MoveAdapter(id, up) => {
+                let change = self.shell.borrow_mut().adapters.begin_move(&id, up);
+                self.change_adapters(change);
+            }
+            Intent::CopyCommand(command) => self.copy(&command, strings::COMMAND_COPIED),
+            Intent::ShowAppPicker => self.show_app_picker(),
+            Intent::AppQuery(query) => self.edit_picker(|picker| picker.set_query(&query)),
+            Intent::ChooseApp(id) => self.edit_picker(|picker| picker.choose(&id)),
+            Intent::AppList(list) => self.edit_picker(|picker| picker.set_list(list)),
+            Intent::BrowseApp => self.browse_app(),
+            Intent::AddApp => {
+                let change = self.shell.borrow_mut().rules.begin_add_app();
+                self.change_rules(change);
+            }
             Intent::SaveService if self.dialogs.borrow().admin_service.is_some() => {
                 let request = self.shell.borrow_mut().admin.begin_save_service();
                 self.run_admin(request, |admin, _, answer| {
@@ -1361,6 +1584,10 @@ impl App {
                 dialogs.turn_off = None;
                 shell.admin.settings.close_turn_off();
             }
+            DialogKind::AppPicker => {
+                dialogs.app_picker = None;
+                shell.rules.close_picker();
+            }
             DialogKind::Preferences => {
                 dialogs.preferences = None;
                 shell.preferences = None;
@@ -1416,7 +1643,119 @@ impl App {
                     change: Err(failure),
                     lists: None,
                 });
-                app.shell.borrow_mut().rules.finish_change(answer);
+                let kept = app.shell.borrow_mut().rules.finish_change(answer);
+                app.render();
+                if kept {
+                    app.read_apps(true);
+                }
+            },
+        );
+    }
+
+    // App rules and the picker
+
+    fn show_app_picker(self: &Rc<Self>) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            if !shell.rules.can_edit() {
+                return;
+            }
+            shell.rules.open_picker();
+            let Some(picker) = shell.rules.picker() else {
+                return;
+            };
+            AppPickerDialog::new(picker, &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().app_picker = Some(dialog);
+        self.read_apps(false);
+    }
+
+    fn edit_picker(self: &Rc<Self>, change: impl FnOnce(&mut AppPicker)) {
+        if let Some(picker) = self.shell.borrow_mut().rules.picker_mut() {
+            change(picker);
+        }
+        self.render();
+    }
+
+    /// Browse…: a program or a `.desktop` file, which becomes the choice.
+    fn browse_app(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::builder()
+            .title(strings::APP_BROWSE_TITLE)
+            .modal(true)
+            .build();
+        let parent = self.window.window.clone();
+        let app = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            // An error here means the dialog was dismissed.
+            let Ok(file) = dialog.open_future(Some(&parent)).await else {
+                return;
+            };
+            let Some(app) = app.upgrade() else {
+                return;
+            };
+            let picked = file
+                .path()
+                .ok_or_else(|| strings::APP_NOT_A_PROGRAM.to_owned())
+                .and_then(|path| picker::browsed(&path, &Places::from_env()));
+            app.edit_picker(|picker| picker.take_browsed(picked));
+        });
+    }
+
+    // Service levels and adapters
+
+    fn set_service_level(self: &Rc<Self>, row: &lan::ServiceRow, choice: lan::LevelChoice) {
+        let change = self.shell.borrow_mut().lan.begin_set_level(row, choice);
+        self.render();
+        let Some(change) = change else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.set_service_level(change).await },
+            |app, answer| {
+                let refused = answer.is_err();
+                app.shell.borrow_mut().lan.finish_set_level(answer);
+                if refused {
+                    let error = app.shell.borrow().lan.level_error().map(str::to_owned);
+                    if let Some(error) = error {
+                        app.window.toasts.add_toast(adw::Toast::new(&error));
+                        app.window
+                            .window
+                            .announce(&error, gtk::AccessibleAnnouncementPriority::Medium);
+                    }
+                }
+                app.render();
+                if !refused {
+                    app.read(Read::Lan);
+                }
+            },
+        );
+    }
+
+    /// Sends an adapter rule change; the page follows the agent's next status. A failure shows
+    /// on the page and is said aloud.
+    fn change_adapters(self: &Rc<Self>, change: Option<AdapterChange>) {
+        self.render();
+        let Some(change) = change else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        let sent = change.clone();
+        self.call(
+            async move { gateway.change_adapters(&sent).await },
+            move |app, answer| {
+                let error = {
+                    let mut shell = app.shell.borrow_mut();
+                    let shell = &mut *shell;
+                    shell.adapters.finish(change, answer, &shell.adapter_names);
+                    shell.adapters.error().map(str::to_owned)
+                };
+                if let Some(error) = &error {
+                    app.window
+                        .window
+                        .announce(error, gtk::AccessibleAnnouncementPriority::Medium);
+                }
                 app.render();
             },
         );
@@ -2072,6 +2411,10 @@ impl App {
             app.shell.borrow_mut().show_diagnostics();
             app.render();
         });
+        self.add_action("adapters", &[], |app| {
+            app.shell.borrow_mut().show_adapters();
+            app.render();
+        });
         self.add_action("preferences", &[], Self::show_preferences);
         self.add_action("import-rules", &[], Self::choose_rules_file);
         self.add_action("export-rules", &[], Self::export_rules);
@@ -2161,7 +2504,8 @@ fn announcement(shell: &Shell) -> Option<String> {
         | Page::PeerDetail
         | Page::LocalServices
         | Page::Admin
-        | Page::Diagnostics => None,
+        | Page::Diagnostics
+        | Page::Adapters => None,
     }
 }
 

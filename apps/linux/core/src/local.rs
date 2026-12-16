@@ -7,7 +7,7 @@
 use std::num::NonZeroU16;
 
 use shared::{
-    LocalService, Protocol, ServiceName, ServiceSpec, TextProblem, ValidationError,
+    AccessLevel, LocalService, Protocol, ServiceName, ServiceSpec, TextProblem, ValidationError,
     api::MAX_SERVICES,
 };
 
@@ -68,6 +68,7 @@ pub struct LocalServiceEditor {
     name: String,
     protocol: Protocol,
     port: String,
+    level: AccessLevel,
     name_typed: bool,
     port_typed: bool,
     save_error: Option<String>,
@@ -83,6 +84,7 @@ impl LocalServiceEditor {
             name: editing.map_or_else(String::new, |local| local.service.name.as_str().to_owned()),
             protocol: editing.map_or(Protocol::Tcp, |local| local.service.protocol),
             port: editing.map_or_else(String::new, |local| local.service.port.to_string()),
+            level: editing.map_or_else(AccessLevel::default, |local| local.service.level),
             name_typed: editing.is_some(),
             port_typed: editing.is_some(),
             save_error: None,
@@ -144,6 +146,15 @@ impl LocalServiceEditor {
         self.port_typed = true;
     }
 
+    /// The level peers get by default: "Access for peers".
+    pub fn level(&self) -> AccessLevel {
+        self.level
+    }
+
+    pub fn set_level(&mut self, level: AccessLevel) {
+        self.level = level;
+    }
+
     /// What is wrong with the name; shown once it was typed in.
     pub fn name_error(&self) -> Option<String> {
         self.name_problem().filter(|_| self.name_typed)
@@ -182,7 +193,7 @@ impl LocalServiceEditor {
                 name: self.name.trim().parse().ok()?,
                 protocol: self.protocol,
                 port: self.port_number()?,
-                level: Default::default(),
+                level: self.level,
             },
             announced: self.announced,
         })
@@ -754,5 +765,23 @@ mod tests {
             model.full_note(),
             "A device can announce at most 64 services."
         );
+    }
+
+    #[test]
+    fn test_the_editor_keeps_a_services_level_and_sets_a_new_one() {
+        let mut kept = service("SSH", Protocol::Tcp, 22, true);
+        kept.service.level = AccessLevel::Full;
+        let mut editing = LocalServiceEditor::new(Some(&kept), Vec::new());
+        assert_eq!(editing.level(), AccessLevel::Full);
+        assert_eq!(editing.build().unwrap().service.level, AccessLevel::Full);
+
+        let mut adding = LocalServiceEditor::new(None, Vec::new());
+        assert_eq!(adding.level(), AccessLevel::Lan);
+        adding.set_name("Web");
+        adding.set_port("8080");
+        adding.set_level(AccessLevel::Internet);
+        assert_eq!(adding.build().unwrap().service.level, AccessLevel::Internet);
+        editing.set_level(AccessLevel::Lan);
+        assert_eq!(editing.build().unwrap().service.level, AccessLevel::Lan);
     }
 }

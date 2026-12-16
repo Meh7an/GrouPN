@@ -12,16 +12,16 @@ pub mod text;
 /// A rules file the agent hands over to save: a suggested name and the content.
 pub use contract::v1::ExportedFile;
 use shared::{
-    AgentStatus, ConnectionState, DomainMatch, RouteState, RoutingRule, RuleCounts, RuleImport,
-    RuleListKind, RuleLists, most_specific_first,
+    AgentStatus, AppEnforcement, AppId, ConnectionState, DomainMatch, RouteState, RoutingRule,
+    RuleCounts, RuleImport, RuleListKind, RuleLists, most_specific_first,
 };
 
 pub use self::{
     editor::{LISTS, MATCHES, RuleEditor},
     import::{RuleImportPreview, reason},
-    row::RuleRow,
+    row::{AppRowText, RuleRow},
 };
-use crate::{CallFailure, names, strings};
+use crate::{CallFailure, apps::picker::AppPicker, names, strings};
 
 /// The largest rules file the app reads, as the agent takes; real ones are a few kilobytes.
 pub const MAX_FILE_BYTES: usize = 1024 * 1024;
@@ -33,10 +33,11 @@ pub enum RuleFilter {
     All,
     Always,
     Never,
+    Apps,
 }
 
 impl RuleFilter {
-    pub const ALL: [Self; 3] = [Self::All, Self::Always, Self::Never];
+    pub const ALL: [Self; 4] = [Self::All, Self::Always, Self::Never, Self::Apps];
 
     /// The filter's name in the view's toggle group.
     pub fn key(self) -> &'static str {
@@ -44,6 +45,7 @@ impl RuleFilter {
             Self::All => "all",
             Self::Always => "always",
             Self::Never => "never",
+            Self::Apps => "apps",
         }
     }
 
@@ -51,13 +53,22 @@ impl RuleFilter {
         Self::ALL.into_iter().find(|filter| filter.key() == key)
     }
 
-    fn shows(self, list: RuleListKind) -> bool {
+    fn shows(self, rule: &RoutingRule, list: RuleListKind) -> bool {
         match self {
             Self::All => true,
             Self::Always => list == RuleListKind::Always,
             Self::Never => list == RuleListKind::Never,
+            Self::Apps => matches!(rule, RoutingRule::App(_)),
         }
     }
+}
+
+/// The note above the rules while any app rule exists: how far this device applies them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppsNote {
+    pub text: String,
+    /// The rules are saved only: the note shows as a warning.
+    pub is_warning: bool,
 }
 
 /// A change to the lists, for the app to send.
@@ -110,15 +121,23 @@ pub struct RulesModel {
     notice: Option<String>,
     editor: Option<RuleEditor>,
     preview: Option<RuleImportPreview>,
+    picker: Option<AppPicker>,
+    app_enforcement: AppEnforcement,
+    not_enforceable: Vec<AppId>,
 }
 
 impl RulesModel {
+    /// The lists as the agent keeps them.
+    pub fn lists(&self) -> &RuleLists {
+        &self.saved
+    }
+
     /// The rows the filter shows, most specific first.
     pub fn rows(&self) -> Vec<RuleRow> {
         let ordered = most_specific_first(&self.saved);
         ordered
             .iter()
-            .filter(|(_, list)| self.filter.shows(*list))
+            .filter(|(rule, list)| self.filter.shows(rule, *list))
             .map(|&(rule, list)| {
                 let overridden = ordered
                     .iter()
@@ -131,7 +150,7 @@ impl RulesModel {
             .collect()
     }
 
-    /// The filter's labels: "All · 5", "Always · 3", "Never · 2".
+    /// The filter's labels: "All · 5", "Always · 3", "Never · 2", "Apps · 1".
     pub fn label(&self, filter: RuleFilter) -> String {
         let always = self.saved.list(RuleListKind::Always).len();
         let never = self.saved.list(RuleListKind::Never).len();
@@ -139,7 +158,42 @@ impl RulesModel {
             RuleFilter::All => strings::rules_filter_all(always + never),
             RuleFilter::Always => strings::rules_filter_always(always),
             RuleFilter::Never => strings::rules_filter_never(never),
+            RuleFilter::Apps => strings::rules_filter_apps(self.app_count()),
         }
+    }
+
+    fn app_count(&self) -> usize {
+        LISTS
+            .into_iter()
+            .flat_map(|list| self.saved.list(list))
+            .filter(|rule| matches!(rule, RoutingRule::App(_)))
+            .count()
+    }
+
+    /// The note above the rules while any app rule exists; `None` without one.
+    pub fn apps_note(&self) -> Option<AppsNote> {
+        if self.app_count() == 0 {
+            return None;
+        }
+        Some(match self.app_enforcement {
+            AppEnforcement::Exact => AppsNote {
+                text: strings::apps_note_linux(),
+                is_warning: false,
+            },
+            AppEnforcement::BestEffort => AppsNote {
+                text: strings::APPS_BEST_EFFORT.to_owned(),
+                is_warning: false,
+            },
+            AppEnforcement::NotYet => AppsNote {
+                text: strings::APPS_NOT_YET.to_owned(),
+                is_warning: true,
+            },
+        })
+    }
+
+    /// Whether the agent says it cannot apply a rule for this app at all.
+    pub fn is_not_enforceable(&self, app: &AppId) -> bool {
+        self.not_enforceable.contains(app)
     }
 
     /// What the rules do in the current state, as the line on top says it.
@@ -187,9 +241,12 @@ impl RulesModel {
     }
 
     pub fn has_rows(&self) -> bool {
-        LISTS
-            .into_iter()
-            .any(|list| self.filter.shows(list) && !self.saved.list(list).is_empty())
+        LISTS.into_iter().any(|list| {
+            self.saved
+                .list(list)
+                .iter()
+                .any(|rule| self.filter.shows(rule, list))
+        })
     }
 
     /// The filter shows once lists were read and hold a rule.
@@ -211,6 +268,9 @@ impl RulesModel {
     /// differ from the lists shown, such as after a change from the command line, so the app
     /// reads them again.
     pub fn apply(&mut self, status: &AgentStatus) -> bool {
+        self.app_enforcement = status.app_rules.enforcement;
+        self.not_enforceable
+            .clone_from(&status.app_rules.not_enforceable);
         let down = matches!(status.connection, ConnectionState::Down { .. });
         self.bypassed = down || status.routes.always == Some(RouteState::Bypassed);
         self.state_line = match &status.connection {
@@ -232,6 +292,39 @@ impl RulesModel {
     pub fn set_unreachable(&mut self) {
         self.editor = None;
         self.preview = None;
+        self.picker = None;
+    }
+
+    /// Opens the Add an App Rule dialog, adding to the list the filter shows.
+    pub fn open_picker(&mut self) {
+        self.picker = Some(AppPicker::new(self.start_list()));
+    }
+
+    pub fn close_picker(&mut self) {
+        self.picker = None;
+    }
+
+    pub fn picker(&self) -> Option<&AppPicker> {
+        self.picker.as_ref()
+    }
+
+    pub fn picker_mut(&mut self) -> Option<&mut AppPicker> {
+        self.picker.as_mut()
+    }
+
+    /// Adds the dialog's app: returns the change to send, or `None` with nothing chosen (the
+    /// dialog says so) or while another change is in flight.
+    pub fn begin_add_app(&mut self) -> Option<RuleChange> {
+        let (list, value) = self.picker.as_mut()?.begin()?;
+        let change = self.begin_change(RuleChange::Add {
+            list,
+            value,
+            domain_match: DomainMatch::WithSubdomains,
+        })?;
+        if let Some(picker) = &mut self.picker {
+            picker.start_saving();
+        }
+        Some(change)
     }
 
     /// Starts a read of the lists: false while a change is in flight.
@@ -263,11 +356,15 @@ impl RulesModel {
             .filter(|&(other, _)| Some(other) != rule)
             .map(|(other, list)| (other.clone(), list))
             .collect();
-        let start = match self.filter {
+        self.editor = Some(RuleEditor::new(row.as_ref(), self.start_list(), others));
+    }
+
+    /// The list a new rule goes to: the one the filter shows, else Always.
+    fn start_list(&self) -> RuleListKind {
+        match self.filter {
             RuleFilter::Never => RuleListKind::Never,
-            RuleFilter::All | RuleFilter::Always => RuleListKind::Always,
-        };
-        self.editor = Some(RuleEditor::new(row.as_ref(), start, others));
+            RuleFilter::All | RuleFilter::Always | RuleFilter::Apps => RuleListKind::Always,
+        }
     }
 
     pub fn close_editor(&mut self) {
@@ -361,6 +458,13 @@ impl RulesModel {
             .is_some_and(|preview| preview.importing)
         {
             self.preview = None;
+        }
+        if self.picker.as_ref().is_some_and(AppPicker::is_saving) {
+            if kept {
+                self.picker = None;
+            } else if let Some(picker) = &mut self.picker {
+                picker.fail(self.error.clone());
+            }
         }
         if let Some(lists) = answer.lists {
             self.take_lists(lists);
@@ -1245,5 +1349,117 @@ mod tests {
 
         assert_eq!(model.editor(), None);
         assert_eq!(model.preview(), None);
+    }
+
+    #[test]
+    fn test_the_apps_filter_lists_app_rules_and_counts_them() {
+        let mut model = loaded_with(lists(&["app:/usr/bin/firefox", "example.com"], &[]));
+
+        model.filter = RuleFilter::Apps;
+
+        assert_eq!(model.label(RuleFilter::Apps), "Apps · 1");
+        let rows = model.rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].app().unwrap().as_str(), "/usr/bin/firefox");
+        assert_eq!(RuleFilter::from_key("apps"), Some(RuleFilter::Apps));
+    }
+
+    #[test]
+    fn test_the_apps_note_follows_the_agents_enforcement() {
+        let mut model = loaded_with(lists(&["example.com"], &[]));
+        let mut status = off(1, 0);
+        status.app_rules.enforcement = AppEnforcement::Exact;
+        model.apply(&status);
+        assert_eq!(model.apps_note(), None);
+
+        let mut model = loaded_with(lists(&["app:/usr/bin/firefox"], &[]));
+        model.apply(&status);
+        let note = model.apps_note().unwrap();
+        assert!(
+            note.text
+                .starts_with("An app follows its rule when it is opened")
+        );
+        assert!(!note.is_warning);
+
+        status.app_rules.enforcement = AppEnforcement::NotYet;
+        model.apply(&status);
+        assert!(model.apps_note().unwrap().is_warning);
+    }
+
+    #[test]
+    fn test_an_app_from_the_picker_is_added_and_the_dialog_closes() {
+        let mut saved = lists(&[], &[]);
+        let mut model = loaded_with(saved.clone());
+        model.filter = RuleFilter::Never;
+        model.open_picker();
+        let picker = model.picker_mut().unwrap();
+        assert_eq!(picker.list(), RuleListKind::Never);
+        picker.set_choices(Vec::new());
+        assert_eq!(model.begin_add_app(), None, "nothing chosen yet");
+        assert_eq!(
+            model.picker().unwrap().error(),
+            Some(strings::APP_NONE_CHOSEN)
+        );
+
+        #[cfg(unix)]
+        {
+            let picker = model.picker_mut().unwrap();
+            picker.take_browsed(crate::apps::picker::browsed(
+                std::path::Path::new("/bin/sh"),
+                &crate::apps::desktop::Places::from_env(),
+            ));
+            let change = model.begin_add_app().unwrap();
+            assert!(model.picker().unwrap().is_saving());
+
+            assert!(model.finish_change(agent(&mut saved, change)));
+
+            assert_eq!(model.picker(), None);
+            assert_eq!(model.label(RuleFilter::Apps), "Apps · 1");
+        }
+    }
+
+    #[test]
+    fn test_an_app_rows_text_names_the_app_and_what_to_do() {
+        let model = loaded_with(lists(&["app:/opt/tool/tool"], &[]));
+        let rows = model.rows();
+        let look = crate::apps::AppLook {
+            name: "tool".to_owned(),
+            icon: None,
+            detail: "/opt/tool/tool".to_owned(),
+            has_entry: false,
+            is_missing: false,
+            is_snap: false,
+        };
+
+        let text = rows[0].app_text(&look, false, false);
+        let running = rows[0].app_text(&look, true, false);
+        let snap = rows[0].app_text(
+            &crate::apps::AppLook {
+                is_snap: true,
+                ..look.clone()
+            },
+            true,
+            false,
+        );
+        assert_eq!(snap.note.as_deref(), Some(strings::APP_SNAP_NOT_HELD));
+        assert_eq!(snap.start_command, None);
+
+        assert_eq!(text.title, "tool");
+        assert_eq!(text.line, "App · /opt/tool/tool");
+        assert_eq!(
+            text.note.as_deref(),
+            Some("Start it with groupn run -- /opt/tool/tool")
+        );
+        assert_eq!(
+            text.start_command.as_deref(),
+            Some("groupn run -- /opt/tool/tool")
+        );
+        assert_eq!(
+            text.accessible_name,
+            "Always via VPN, tool, App · /opt/tool/tool, Start it with groupn run -- \
+             /opt/tool/tool"
+        );
+        assert_eq!(text.remove_label, "Remove tool");
+        assert_eq!(running.note.as_deref(), Some(strings::APP_RUNNING_NOW));
     }
 }

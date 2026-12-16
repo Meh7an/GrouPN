@@ -10,6 +10,7 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail};
@@ -27,6 +28,10 @@ pub struct RunArgs {
     /// Keeps the application's traffic off the VPN, whatever the profile says.
     #[arg(long)]
     direct: bool,
+    /// Started by the app's menu entry: with --direct the application starts even when it
+    /// cannot be placed, outside the group; anything else still fails closed.
+    #[arg(long, hide = true)]
+    from_desktop: bool,
     /// The application and its arguments, after `--`.
     #[arg(last = true, required = true, value_name = "APP")]
     command: Vec<OsString>,
@@ -40,6 +45,12 @@ impl RunArgs {
             (_, true) => Some(RuleListKind::Never),
             _ => None,
         }
+    }
+
+    /// A menu entry's never-list app: it opens even when it cannot be placed, since outside the
+    /// group it only loses "direct". An always-list app stays closed, as its group fails closed.
+    fn opens_anyway(&self) -> bool {
+        self.from_desktop && self.forced() == Some(RuleListKind::Never)
     }
 }
 
@@ -59,7 +70,72 @@ struct Launch {
 /// Why the application was not found, no list suits it, the agent refused to place this
 /// process, or the exec failed.
 pub async fn run(client: &mut Client, args: RunArgs) -> Result<()> {
-    let launch = place(client, &args, &Surroundings::current()).await?;
+    let around = Surroundings::current();
+    if args.from_desktop {
+        wait_for_launcher_unit();
+    }
+    match place(client, &args, &around).await {
+        Ok(launch) => Err(exec(&launch)),
+        Err(error) => open_anyway(&args, &around, error),
+    }
+}
+
+/// How long a menu entry's start waits for its launcher to move it into the launcher's unit.
+const LAUNCHER_WAIT: Duration = Duration::from_millis(500);
+const LAUNCHER_POLL: Duration = Duration::from_millis(10);
+
+/// GNOME Shell moves an app it has just started into its own systemd scope, through the system
+/// manager, which would also move it out of the group the agent put it in. So a menu entry's
+/// start waits for that move before asking to be placed, and the agent's move comes last. A
+/// launcher that starts the app as a unit of its own (Plasma) has done so already; one that
+/// makes none costs at most [`LAUNCHER_WAIT`]. Nothing else runs yet, so it simply sleeps.
+fn wait_for_launcher_unit() {
+    let start = Instant::now();
+    while start.elapsed() < LAUNCHER_WAIT {
+        let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        if in_launcher_unit(&cgroup) {
+            return;
+        }
+        std::thread::sleep(LAUNCHER_POLL);
+    }
+}
+
+/// Whether a `/proc/<pid>/cgroup` text puts the process in a unit a desktop launcher made for
+/// an app: GNOME Shell's `app-gnome-<id>-<pid>.scope`, Plasma's `app-<id>@<n>.service`.
+fn in_launcher_unit(cgroup: &str) -> bool {
+    cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .and_then(|path| path.rsplit('/').next())
+        .is_some_and(|unit| {
+            unit.starts_with("app-") && (unit.ends_with(".scope") || unit.ends_with(".service"))
+        })
+}
+
+/// The agent could not be reached: only a menu entry's never-list app still opens.
+///
+/// # Errors
+/// `error` when the application must not open, or why it could not start.
+pub fn unreachable(args: &RunArgs, error: anyhow::Error) -> Result<()> {
+    open_anyway(args, &Surroundings::current(), error)
+}
+
+/// Starts the application outside any group when [`RunArgs::opens_anyway`] allows it, saying
+/// why on stderr (the journal, for a menu entry); otherwise returns `error`.
+fn open_anyway(args: &RunArgs, around: &Surroundings, error: anyhow::Error) -> Result<()> {
+    if !args.opens_anyway() {
+        return Err(error);
+    }
+    eprintln!("groupn: starting it outside its group: {error:#}");
+    let (name, rest) = args
+        .command
+        .split_first()
+        .context("name the application after `--`")?;
+    let launch = Launch {
+        program: find_program(name, around)?,
+        name: name.clone(),
+        args: rest.to_vec(),
+    };
     Err(exec(&launch))
 }
 
@@ -408,12 +484,56 @@ mod tests {
         let args = |via_vpn, direct| RunArgs {
             via_vpn,
             direct,
+            from_desktop: false,
             command: Vec::new(),
         };
 
         assert_eq!(args(true, false).forced(), Some(RuleListKind::Always));
         assert_eq!(args(false, true).forced(), Some(RuleListKind::Never));
         assert_eq!(args(false, false).forced(), None);
+    }
+
+    #[test]
+    fn test_a_launchers_app_unit_is_told_from_its_own_unit() {
+        let unit = |path: &str| in_launcher_unit(&format!("0::{path}\n"));
+
+        assert!(unit(
+            "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.gnome.TextEditor-4886.scope"
+        ));
+        assert!(unit(
+            "/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Calculator@fd32.service"
+        ));
+        assert!(!unit(
+            "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@wayland.service"
+        ));
+        assert!(!unit("/user.slice/user-1000.slice/session-3.scope"));
+        assert!(!unit("/groupn-always"));
+        assert!(!in_launcher_unit(""));
+    }
+
+    #[test]
+    fn test_only_a_menu_entrys_never_app_opens_when_it_cannot_be_placed() {
+        let args = |via_vpn, direct, from_desktop| RunArgs {
+            via_vpn,
+            direct,
+            from_desktop,
+            command: vec![OsString::from("/no/such/program")],
+        };
+
+        assert!(args(false, true, true).opens_anyway());
+        assert!(!args(true, false, true).opens_anyway());
+        assert!(!args(false, false, true).opens_anyway());
+        assert!(!args(false, true, false).opens_anyway());
+
+        let refused = unreachable(&args(true, false, true), anyhow::anyhow!("agent away"));
+        assert_eq!(refused.unwrap_err().to_string(), "agent away");
+        let missing = unreachable(&args(false, true, true), anyhow::anyhow!("agent away"));
+        assert!(
+            missing
+                .unwrap_err()
+                .to_string()
+                .contains("not an executable")
+        );
     }
 
     #[test]

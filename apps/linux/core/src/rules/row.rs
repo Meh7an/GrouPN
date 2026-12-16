@@ -1,9 +1,9 @@
 //! One rule on the Rules view.
 
-use shared::{RoutingRule, RuleListKind};
+use shared::{AppId, RoutingRule, RuleListKind};
 
 use super::text;
-use crate::{names, strings};
+use crate::{apps::AppLook, names, strings};
 
 /// One rule on the Rules view, in the order the router decides.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +64,75 @@ impl RuleRow {
         self.list == RuleListKind::Always
     }
 
+    /// The app an app rule names; `None` for a domain or address rule.
+    pub fn app(&self) -> Option<&AppId> {
+        match &self.rule {
+            RoutingRule::App(app) => Some(app.id()),
+            _ => None,
+        }
+    }
+
+    /// How an app rule's row reads, from how its app looks on this device. `running_outside`
+    /// says a process of the app runs outside its list's group; `not_enforceable` that the agent
+    /// cannot apply the rule here at all.
+    pub fn app_text(
+        &self,
+        look: &AppLook,
+        running_outside: bool,
+        not_enforceable: bool,
+    ) -> AppRowText {
+        let line = strings::app_rule_line(&look.detail);
+        let note = if not_enforceable {
+            Some(strings::APP_NOT_ENFORCEABLE.to_owned())
+        } else if look.is_snap {
+            Some(strings::APP_SNAP_NOT_HELD.to_owned())
+        } else if running_outside {
+            Some(strings::APP_RUNNING_NOW.to_owned())
+        } else {
+            self.app()
+                .and_then(|app| look.start_command(app))
+                .map(|command| strings::app_start_with(&command))
+        };
+        let spoken = [
+            Some(self.tag_name),
+            Some(look.name.as_str()),
+            Some(line.as_str()),
+        ]
+        .into_iter()
+        .chain([note.as_deref()])
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(strings::NAME_SEPARATOR);
+        AppRowText {
+            accessible_name: spoken,
+            options_name: strings::rule_options(&look.name),
+            remove_label: strings::rule_remove(&look.name),
+            start_command: self.app().and_then(|app| look.start_command(app)),
+            title: look.name.clone(),
+            line,
+            note,
+        }
+    }
+}
+
+/// An app rule's row texts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppRowText {
+    /// "Firefox".
+    pub title: String,
+    /// "App · /usr/bin/firefox".
+    pub line: String,
+    /// "Running now. Quit it and open it again so the rule applies.", or how to start a
+    /// program that has no menu entry.
+    pub note: Option<String>,
+    /// The command a Copy Command item copies, for a program without a menu entry.
+    pub start_command: Option<String>,
+    pub accessible_name: String,
+    pub options_name: String,
+    pub remove_label: String,
+}
+
+impl RuleRow {
     /// An address or range, which the row sets in a monospace face.
     pub fn is_address(&self) -> bool {
         !self.rule.is_domain()

@@ -35,10 +35,12 @@ pub struct ServicesView {
     filter: adw::ToggleGroup,
     groups: gtk::Box,
     none_reachable: gtk::Label,
+    saved_note: gtk::Label,
+    refresh: gtk::Button,
     link: adw::ActionRow,
     sink: Sink,
     updating: Rc<Cell<bool>>,
-    shown: RefCell<Vec<ServiceGroup>>,
+    shown: RefCell<(Vec<ServiceGroup>, bool)>,
 }
 
 impl ServicesView {
@@ -57,7 +59,14 @@ impl ServicesView {
         let top = gtk::Box::builder().spacing(8).build();
         filter.set_hexpand(true);
         top.append(&filter);
-        top.append(&lan_view::refresh_button(sink));
+        let refresh = lan_view::refresh_button(sink);
+        top.append(&refresh);
+        let saved_note = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["card", "groupn-note"])
+            .accessible_role(gtk::AccessibleRole::Status)
+            .build();
 
         let groups = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -73,6 +82,7 @@ impl ServicesView {
             .css_classes(["dim-label"])
             .build();
         let content = column();
+        content.append(&saved_note);
         content.append(&top);
         content.append(&groups);
         content.append(&none_reachable);
@@ -131,10 +141,12 @@ impl ServicesView {
             filter,
             groups,
             none_reachable,
+            saved_note,
+            refresh,
             link,
             sink: sink.clone(),
             updating: Rc::new(Cell::new(false)),
-            shown: RefCell::new(Vec::new()),
+            shown: RefCell::new((Vec::new(), true)),
         };
         view.wire_filter();
         view
@@ -160,7 +172,7 @@ impl ServicesView {
     pub fn render(&self, lan: &LanModel, local: &LocalServices) {
         self.message.render(lan);
         render_stale(&self.stale, lan);
-        let page = if lan.is_message_visible() {
+        let page = if lan.is_services_message_visible() {
             "message"
         } else if lan.is_services_empty() {
             "empty"
@@ -169,6 +181,10 @@ impl ServicesView {
         };
         self.pages.set_visible_child_name(page);
         self.link.set_subtitle(&local.link_subtitle());
+        let saved = lan.is_saved_list();
+        self.saved_note.set_visible(saved);
+        self.saved_note.set_label(lan.saved_note());
+        self.refresh.set_visible(!saved);
 
         self.updating.set(true);
         if let Some(toggle) = self.filter.toggle_by_name(FILTER_ALL) {
@@ -185,20 +201,28 @@ impl ServicesView {
         self.none_reachable.set_visible(lan.is_none_reachable());
 
         let groups = lan.service_groups();
-        if *self.shown.borrow() == groups {
+        let levels = !lan.is_changing_level();
+        let shown = (groups, levels);
+        if *self.shown.borrow() == shown {
             return;
         }
+        // Drawing the list again (a level change, a refresh) would drop focus: it goes back to
+        // the same row's menu button.
+        let focused = lan_view::focused_key(&self.groups, lan_view::SERVICE_MENU_PREFIX);
         lan_view::clear(&self.groups);
-        for group in &groups {
+        for group in &shown.0 {
             let widget = adw::PreferencesGroup::builder()
                 .title(&group.heading)
                 .build();
             for row in &group.rows {
-                widget.add(&lan_view::service_row(row, &self.sink));
+                widget.add(&lan_view::service_row(row, levels, &self.sink));
             }
             self.groups.append(&widget);
         }
-        *self.shown.borrow_mut() = groups;
+        if let Some(key) = focused {
+            lan_view::focus_named(&self.groups, &key);
+        }
+        *self.shown.borrow_mut() = shown;
     }
 }
 

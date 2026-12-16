@@ -5,10 +5,12 @@ use shared::AgentStatus;
 use crate::{
     address::AddressChange,
     admin::{AdminModel, AdminRead},
+    apps::AppCatalog,
     diagnostics::DiagnosticsModel,
     first_run::FirstRun,
     lan::LanModel,
     local::LocalServices,
+    network::{AdapterNames, AdaptersModel},
     rules::RulesModel,
     status::{ExitPicker, Link, StatusModel},
     updates::UpdatesModel,
@@ -35,6 +37,8 @@ pub enum Page {
     Admin,
     /// The primary menu's Diagnostics, or the crash-loop banner's Open Diagnostics, with Back.
     Diagnostics,
+    /// The primary menu's Network Adapters, or Status's Adapters button, with Back.
+    Adapters,
 }
 
 /// The views the switcher picks, in its order (Ctrl+1 to Ctrl+4).
@@ -88,6 +92,11 @@ pub struct Shell {
     pub rules: RulesModel,
     pub admin: AdminModel,
     pub diagnostics: DiagnosticsModel,
+    pub adapters: AdaptersModel,
+    /// NetworkManager's names for the adapters, which Status and the adapters page show.
+    pub adapter_names: AdapterNames,
+    /// The menu's apps and the running programs, for app rule rows and the picker.
+    pub apps: AppCatalog,
     /// The exit route dialog while it is open.
     pub exit_picker: Option<ExitPicker>,
     /// The Change My Address dialog while it is open.
@@ -113,6 +122,9 @@ impl Shell {
             rules: RulesModel::default(),
             admin,
             diagnostics,
+            adapters: AdaptersModel::default(),
+            adapter_names: AdapterNames::default(),
+            apps: AppCatalog::default(),
             exit_picker: None,
             address_change: None,
             preferences: None,
@@ -143,6 +155,7 @@ impl Shell {
                 | Page::LocalServices
                 | Page::Admin
                 | Page::Diagnostics
+                | Page::Adapters
         )
     }
 
@@ -177,6 +190,7 @@ impl Shell {
         self.lan.apply(&status);
         self.admin.apply(&status);
         self.diagnostics.apply(&status);
+        self.adapters.apply(&status);
         let rules_drifted = self.rules.apply(&status);
         self.status.apply(status);
         if !has_profile {
@@ -253,6 +267,14 @@ impl Shell {
         }
     }
 
+    /// Opens Network Adapters from the primary menu or Status's Network row.
+    pub fn show_adapters(&mut self) {
+        if self.page == Page::Main {
+            self.page = Page::Adapters;
+            self.update_lan_active();
+        }
+    }
+
     /// Opens a peer's page from the Peers view.
     pub fn open_peer(&mut self, name: &str) {
         if self.page == Page::Main {
@@ -287,7 +309,8 @@ impl Shell {
             | Page::Unreachable
             | Page::FirstRun
             | Page::ImportBundle
-            | Page::Diagnostics => None,
+            | Page::Diagnostics
+            | Page::Adapters => None,
         }
     }
 
@@ -603,5 +626,24 @@ mod tests {
             assert_eq!(View::from_key(view.key()), Some(view));
         }
         assert_eq!(View::from_key("admin"), None);
+    }
+
+    #[test]
+    fn test_network_adapters_open_from_the_views_with_back_and_follow_the_status() {
+        let mut shell = shell();
+        shell.on_status(first_run_status());
+        shell.show_adapters();
+        assert_eq!(shell.page(), Page::FirstRun);
+
+        let mut status = connected();
+        status.adapter_enforcement = shared::AdapterEnforcement::Exact;
+        shell.on_status(status);
+        shell.show_adapters();
+
+        assert_eq!(shell.page(), Page::Adapters);
+        assert!(shell.is_back_visible());
+        assert!(!shell.adapters.is_not_applied());
+        shell.back();
+        assert_eq!(shell.page(), Page::Main);
     }
 }

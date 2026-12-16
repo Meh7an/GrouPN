@@ -234,7 +234,11 @@ async fn run(cli: Cli) -> Result<()> {
         .map_or_else(Endpoint::agent, Endpoint::named);
     let channel = ipc::channel(&endpoint)
         .await
-        .with_context(|| format!("cannot reach the agent at {endpoint}"))?;
+        .with_context(|| format!("cannot reach the agent at {endpoint}"));
+    let channel = match (channel, &cli.command) {
+        (Err(error), Command::Run(args)) => return run::unreachable(args, error),
+        (channel, _) => channel?,
+    };
     let mut client = Client::new(channel);
     match cli.command {
         Command::Info => info(&mut client).await,

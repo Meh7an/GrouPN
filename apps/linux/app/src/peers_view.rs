@@ -302,7 +302,7 @@ impl PeerPage {
         }
         self.services.set_visible(detail.is_services_visible);
         for service in &detail.services {
-            let row = lan_view::service_row(service, &self.sink);
+            let row = lan_view::service_row(service, true, &self.sink);
             self.services.add(&row);
             self.service_rows.borrow_mut().push(row.upcast());
         }

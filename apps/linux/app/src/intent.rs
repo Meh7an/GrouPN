@@ -3,9 +3,17 @@
 //! the shell's models.
 
 use groupn_linux_core::{
-    admin::Section, lan::ServiceRow, rules::RuleFilter, shell::Read, status::Switch,
+    admin::Section,
+    lan::{LevelChoice, ServiceRow},
+    network::AdapterChoice,
+    rules::RuleFilter,
+    shell::Read,
+    status::Switch,
 };
-use shared::{DeviceKind, DomainMatch, Exit, Protocol, RoutingRule, RuleListKind};
+use shared::{
+    AccessLevel, AdapterId, AppId, DeviceKind, DomainMatch, Exit, Protocol, RoutingRule,
+    RuleListKind,
+};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::Event;
@@ -29,6 +37,7 @@ pub enum DialogKind {
     Cdn,
     TurnOffCdn,
     Preferences,
+    AppPicker,
 }
 
 #[derive(Debug, Clone)]
@@ -61,7 +70,27 @@ pub enum Intent {
     ServiceName(String),
     ServiceProtocol(Protocol),
     ServicePort(String),
+    /// This device's service dialog's "Access for peers".
+    ServiceLevel(AccessLevel),
     SaveService,
+    /// A peer service row's access level menu.
+    SetServiceLevel(Box<ServiceRow>, LevelChoice),
+    /// Status's kept services row: shows the Services view.
+    ShowServicesView,
+    /// Status's Network row and the primary menu: the Network Adapters page.
+    ShowAdapters,
+    SetAdapterRule(AdapterId, AdapterChoice),
+    /// Moves a preferred adapter up (true) or down.
+    MoveAdapter(AdapterId, bool),
+    /// Add Rule's App…: the app picker.
+    ShowAppPicker,
+    AppQuery(String),
+    ChooseApp(AppId),
+    BrowseApp,
+    AppList(RuleListKind),
+    AddApp,
+    /// Copies the command that starts a program in its rule's group.
+    CopyCommand(String),
     /// Status's Edit Rules: shows the Rules view.
     EditRules,
     RuleFilter(RuleFilter),

@@ -27,9 +27,10 @@ commands:
   lan sample | lan empty                         the sample peers and services, or none
   local sample | local empty                     this device's sample services, or none
   health ok | crash-loop | stale-stream          the health the status reports
-  adapters sample | failover | mac | none        the machine's adapters: the design's sample,
+  adapters sample | failover | mac | linux | none
+                                                 the machine's adapters: the design's sample,
                                                  the same with Ethernet passed over, a Mac's,
-                                                 or none
+                                                 a Linux machine's, or none
   apps exact | best-effort | not-yet             how far app rules are enforced
   adapter-rules exact | best-effort | not-yet    how far adapter rules are enforced
   status            print the status
@@ -116,6 +117,7 @@ impl FromStr for Command {
             ["adapters", "sample"] => Self::Adapters(SampleAdapters::Sample),
             ["adapters", "failover"] => Self::Adapters(SampleAdapters::Failover),
             ["adapters", "mac"] => Self::Adapters(SampleAdapters::Mac),
+            ["adapters", "linux"] => Self::Adapters(SampleAdapters::Linux),
             ["adapters", "none"] => Self::Adapters(SampleAdapters::None),
             ["apps", level] => Self::Apps(match enforcement(level)? {
                 Enforcement::Exact => AppEnforcement::Exact,
@@ -151,6 +153,10 @@ pub enum SampleAdapters {
     /// A Mac's: BSD names and MAC ids, the USB Ethernet carrying everything, Wi-Fi, Tailscale's
     /// utun and a VM bridge; the macOS app names them as System Settings does.
     Mac,
+    /// A Linux machine's: kernel names and MAC ids, wired carrying everything, Wi-Fi, Tailscale,
+    /// Docker's bridge and a USB adapter a never rule names that is unplugged; the Linux app
+    /// names them as NetworkManager does.
+    Linux,
     None,
 }
 
@@ -186,6 +192,30 @@ impl SampleAdapters {
                 AdapterStatus {
                     skipped: Some(AdapterSkip::Virtual),
                     ..adapter("bridge100", "bridge100", AdapterKind::Virtual)
+                },
+            ],
+            Self::Linux => vec![
+                AdapterStatus {
+                    carries_tunnel: true,
+                    carries_direct: true,
+                    ..adapter("00:1c:42:0a:0b:0c", "enp0s5", AdapterKind::Wired)
+                },
+                adapter("3c:22:fb:0d:0e:0f", "wlp2s0", AdapterKind::Wireless),
+                AdapterStatus {
+                    skipped: Some(AdapterSkip::Tailscale),
+                    ..adapter("tailscale0", "tailscale0", AdapterKind::Tunnel)
+                },
+                AdapterStatus {
+                    skipped: Some(AdapterSkip::Virtual),
+                    ..adapter("02:42:ac:11:00:01", "docker0", AdapterKind::Virtual)
+                },
+                AdapterStatus {
+                    name: String::new(),
+                    kind: None,
+                    present: false,
+                    usable: false,
+                    rule: AdapterRule::Never,
+                    ..adapter("00:e0:4c:68:00:01", "", AdapterKind::Wired)
                 },
             ],
             Self::Sample | Self::Failover => vec![
@@ -425,6 +455,19 @@ mod tests {
         assert_eq!(
             "adapters mac".parse(),
             Ok(Command::Adapters(SampleAdapters::Mac))
+        );
+        let linux = SampleAdapters::Linux.adapters();
+        assert_eq!(
+            linux
+                .iter()
+                .map(|adapter| adapter.name.as_str())
+                .collect::<Vec<_>>(),
+            ["enp0s5", "wlp2s0", "tailscale0", "docker0", ""]
+        );
+        assert!(!linux[4].present && linux[4].rule == AdapterRule::Never);
+        assert_eq!(
+            "adapters linux".parse(),
+            Ok(Command::Adapters(SampleAdapters::Linux))
         );
     }
 

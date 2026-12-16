@@ -1,19 +1,21 @@
 //! The peers and services lists that the Peers view, the Services view and a peer's page share
 //! (design/screens/ScreenPeers.dc.html, ScreenServices.dc.html). They are read only while
 //! connected in LAN or Full, and again every [`REFRESH_INTERVAL`] while one of those pages
-//! shows; the app runs the timer and makes the calls.
+//! shows; the app runs the timer and makes the calls. While off or in the Internet profile the
+//! Services view shows the list the agent saved at its last sync instead, with each service's
+//! level saying whether it is reachable now.
 
+pub mod levels;
 pub mod rows;
 pub mod text;
 
 use std::{net::Ipv4Addr, time::Duration};
 
-use shared::{
-    AgentStatus, ConnectionState, DeviceKind, Profile,
-    api::{PeerList, ServiceList},
-};
+use contract::{ServiceLevelChange, ServiceView};
+use shared::{AgentStatus, ConnectionState, DeviceKind, Profile, Timestamp, api::PeerList};
 
 pub use self::{
+    levels::LevelChoice,
     rows::{LanSnapshot, PeerRow, ServiceAction, ServiceGroup, ServiceRow},
     text::{LanText, Reach},
 };
@@ -52,6 +54,20 @@ pub struct LanRead {
     generation: u64,
 }
 
+/// A read of the saved services list for [`LanModel::begin_saved_read`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedRead {
+    generation: u64,
+}
+
+/// The services list as `ListServices` answers it: live, or saved at the last sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedServices {
+    pub services: Vec<ServiceView>,
+    /// When the saved list was read from the server; `None` for a list read just now.
+    pub as_of: Option<Timestamp>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     None,
@@ -75,6 +91,16 @@ pub struct LanModel {
     snapshot: Option<LanSnapshot>,
     error: Option<String>,
     detail: Option<String>,
+    /// The peers of the last live read, for the saved list's addresses.
+    known_peers: Option<PeerList>,
+    saved_generation: u64,
+    saved_reading: Option<u64>,
+    saved: Option<LanSnapshot>,
+    /// The saved list shown is older than a change made since: it stays until read again.
+    saved_stale: bool,
+    saved_note: String,
+    level_busy: bool,
+    level_error: Option<String>,
     /// The Peers view's search: a peer matches by name, ignoring case, or by address.
     pub query: String,
     pub filter: ServiceFilter,
@@ -107,6 +133,14 @@ impl LanModel {
             snapshot: None,
             error: None,
             detail: None,
+            known_peers: None,
+            saved_generation: 0,
+            saved_reading: None,
+            saved: None,
+            saved_stale: false,
+            saved_note: String::new(),
+            level_busy: false,
+            level_error: None,
             query: String::new(),
             filter: ServiceFilter::All,
         }
@@ -147,6 +181,11 @@ impl LanModel {
     /// Whether a page shows a message instead of the lists.
     pub fn is_message_visible(&self) -> bool {
         self.state() != LanState::Ready
+    }
+
+    /// Whether the Services view shows a message: no live list and no saved one.
+    pub fn is_services_message_visible(&self) -> bool {
+        self.is_message_visible() && !self.is_saved_list()
     }
 
     /// A failed read while the lists from an earlier one still show.
@@ -201,6 +240,7 @@ impl LanModel {
     /// Takes a status from the agent's stream.
     pub fn apply(&mut self, status: &AgentStatus) {
         let selection = status.connection.selection().or(status.selection);
+        let saved_before = self.saved_mode();
         self.own = status.address;
         self.phase = match status.connection {
             ConnectionState::Off => Phase::Off,
@@ -211,6 +251,9 @@ impl LanModel {
         };
         self.internet = selection.is_some_and(|selection| selection.profile == Profile::Internet);
         self.set_connected(self.phase == Phase::Connected && !self.internet);
+        if self.saved_mode() != saved_before {
+            self.drop_saved();
+        }
     }
 
     /// The agent stopped answering: the window shows its own page; stop reading.
@@ -218,6 +261,141 @@ impl LanModel {
         self.phase = Phase::None;
         self.internet = false;
         self.set_connected(false);
+        self.drop_saved();
+    }
+
+    // The saved list, while off or in the Internet profile
+
+    /// Off, or connected in the Internet profile: the services list is the saved one.
+    /// `Some(true)` while off.
+    fn saved_mode(&self) -> Option<bool> {
+        match self.phase {
+            Phase::Off => Some(true),
+            Phase::Connected if self.internet => Some(false),
+            Phase::None
+            | Phase::Connecting
+            | Phase::Connected
+            | Phase::Reconnecting
+            | Phase::Down => None,
+        }
+    }
+
+    fn drop_saved(&mut self) {
+        self.saved_generation += 1;
+        self.saved_stale = false;
+        self.saved = None;
+        self.saved_note.clear();
+    }
+
+    /// Whether the app should read the saved list now: a LAN page shows in its states and it
+    /// was not read since they began.
+    pub fn wants_saved_read(&self) -> bool {
+        self.active && self.saved_mode().is_some() && (self.saved.is_none() || self.saved_stale)
+    }
+
+    /// Starts a read of the saved list, or `None` outside its states or while one is on its way.
+    pub fn begin_saved_read(&mut self) -> Option<SavedRead> {
+        if self.saved_mode().is_none() || self.saved_reading == Some(self.saved_generation) {
+            return None;
+        }
+        self.saved_reading = Some(self.saved_generation);
+        self.saved_stale = false;
+        Some(SavedRead {
+            generation: self.saved_generation,
+        })
+    }
+
+    /// Takes the saved list. An answer from before a change of state is dropped, and a failed
+    /// read leaves the message page.
+    pub fn finish_saved_read(
+        &mut self,
+        read: SavedRead,
+        answer: Result<SavedServices, CallFailure>,
+    ) {
+        if self.saved_reading == Some(read.generation) {
+            self.saved_reading = None;
+        }
+        let (Some(off), true) = (self.saved_mode(), read.generation == self.saved_generation)
+        else {
+            return;
+        };
+        let Ok(list) = answer else {
+            return;
+        };
+        let peers = self
+            .known_peers
+            .clone()
+            .unwrap_or(PeerList { peers: Vec::new() });
+        self.saved = Some(LanSnapshot::new(peers, list.services, self.own));
+        let note = if off {
+            strings::saved_list_off()
+        } else {
+            strings::SAVED_LIST_INTERNET.to_owned()
+        };
+        self.saved_note = match list.as_of {
+            Some(as_of) => strings::saved_list_as_of(&note, &self.time.describe(as_of)),
+            None => note,
+        };
+    }
+
+    /// The Services view shows the saved list, under its note.
+    pub fn is_saved_list(&self) -> bool {
+        self.state() != LanState::Ready && self.saved_mode().is_some() && self.saved.is_some()
+    }
+
+    /// The line above the saved list: what is reachable now, and when it was saved.
+    pub fn saved_note(&self) -> &str {
+        &self.saved_note
+    }
+
+    // Levels
+
+    /// A level change is on its way: the level menus are off.
+    pub fn is_changing_level(&self) -> bool {
+        self.level_busy
+    }
+
+    /// Why the last level change failed; `None` after one that worked.
+    pub fn level_error(&self) -> Option<&str> {
+        self.level_error.as_deref()
+    }
+
+    /// Sets this device's own level for a row's service from its menu; the default choice
+    /// clears it. Returns the change to send, or `None` when it is the row's choice already or
+    /// another change is on its way.
+    pub fn begin_set_level(
+        &mut self,
+        row: &ServiceRow,
+        choice: LevelChoice,
+    ) -> Option<ServiceLevelChange> {
+        if self.level_busy || row.level_choice == choice {
+            return None;
+        }
+        let change = ServiceLevelChange {
+            peer: row.peer.parse().ok()?,
+            protocol: row.protocol,
+            port: row.port_number.try_into().ok()?,
+            level: choice.level(),
+            profile: None,
+        };
+        self.level_busy = true;
+        self.level_error = None;
+        Some(change)
+    }
+
+    /// Takes the answer to a level change. Once it went through, the list is read again: the
+    /// saved one in its states, so the row shows what the agent keeps.
+    pub fn finish_set_level(&mut self, answer: Result<(), CallFailure>) {
+        self.level_busy = false;
+        match answer {
+            Ok(()) => {
+                self.level_error = None;
+                if self.saved_mode().is_some() {
+                    self.saved_stale = true;
+                }
+            }
+            Err(failure) => self.level_error = Some(names::describe(&failure)),
+        }
     }
 
     /// Tells whether the Peers view, the Services view or a peer's page shows.
@@ -247,7 +425,7 @@ impl LanModel {
     pub fn finish_refresh(
         &mut self,
         read: LanRead,
-        answer: Result<(PeerList, ServiceList), CallFailure>,
+        answer: Result<(PeerList, Vec<ServiceView>), CallFailure>,
     ) {
         if self.fetching == Some(read.generation) {
             self.fetching = None;
@@ -258,6 +436,7 @@ impl LanModel {
         match answer {
             Ok((peers, services)) => {
                 self.error = None;
+                self.known_peers = Some(peers.clone());
                 self.snapshot = Some(LanSnapshot::new(peers, services, self.own));
             }
             Err(failure) => self.error = Some(names::describe(&failure)),
@@ -328,14 +507,36 @@ impl LanModel {
 
     // The Services view
 
+    /// The snapshot the Services view lists: the live one, else the saved one.
+    fn shown(&self) -> Option<&LanSnapshot> {
+        if self.state() == LanState::Ready {
+            self.snapshot.as_ref()
+        } else if self.is_saved_list() {
+            self.saved.as_ref()
+        } else {
+            None
+        }
+    }
+
     fn service_rows(&self) -> Vec<ServiceRow> {
-        let Some(snapshot) = &self.snapshot else {
+        if let Some(snapshot) = self
+            .snapshot
+            .as_ref()
+            .filter(|_| self.state() == LanState::Ready)
+        {
+            return snapshot
+                .services
+                .iter()
+                .map(|view| snapshot.service_row(view, self.text()))
+                .collect();
+        }
+        let (Some(saved), Some(off)) = (self.shown(), self.saved_mode()) else {
             return Vec::new();
         };
-        snapshot
+        saved
             .services
             .iter()
-            .map(|entry| snapshot.service_row(entry, self.text()))
+            .map(|view| saved.saved_row(view, off))
             .collect()
     }
 
@@ -356,7 +557,7 @@ impl LanModel {
 
     /// The shown services grouped by peer, peers by name.
     pub fn service_groups(&self) -> Vec<ServiceGroup> {
-        let Some(snapshot) = &self.snapshot else {
+        let Some(snapshot) = self.shown() else {
             return Vec::new();
         };
         let mut shown = self.service_rows();
@@ -391,7 +592,7 @@ impl LanModel {
 
     /// No peer announces a service: "No services yet".
     pub fn is_services_empty(&self) -> bool {
-        self.snapshot.is_some() && self.service_rows().is_empty()
+        self.shown().is_some() && self.service_rows().is_empty()
     }
 
     /// Services exist, but none answered the last check.
@@ -425,7 +626,7 @@ impl LanModel {
         let subnets: Vec<String> = peer.subnets().iter().map(ToString::to_string).collect();
         let services: Vec<ServiceRow> = snapshot
             .services_of(name)
-            .map(|entry| snapshot.service_row(entry, text))
+            .map(|view| snapshot.service_row(view, text))
             .collect();
         Some(PeerDetail {
             name: name.to_owned(),
@@ -489,6 +690,7 @@ mod tests {
     use fake_agent::lan::Lan;
     use shared::{
         ConnectionState, Exit, Presence, Reachability, Routes, Selection, ServiceSpec, Timestamp,
+        api::ServiceList,
     };
 
     use super::*;
@@ -542,6 +744,18 @@ mod tests {
         (lan.peers(NOW), lan.services())
     }
 
+    /// The lists as the agent answers them, with no level of this device's own.
+    fn live((peers, services): (PeerList, ServiceList)) -> (PeerList, Vec<ServiceView>) {
+        (
+            peers,
+            services
+                .services
+                .into_iter()
+                .map(ServiceView::from)
+                .collect(),
+        )
+    }
+
     fn model(status: &AgentStatus) -> LanModel {
         let mut model = LanModel::new(Box::new(UtcClock));
         model.apply(status);
@@ -552,7 +766,7 @@ mod tests {
     fn read(answer: Result<(PeerList, ServiceList), CallFailure>) -> LanModel {
         let mut model = model(&connected());
         let read = model.begin_refresh().unwrap();
-        model.finish_refresh(read, answer);
+        model.finish_refresh(read, answer.map(live));
         model
     }
 
@@ -701,7 +915,8 @@ mod tests {
         assert_eq!(photos.link.as_deref(), Some("http://10.66.0.24:8080/"));
         assert_eq!(
             photos.accessible_name,
-            "Photos web app, TCP 8080, Not reachable, No answer at 09:29"
+            "Photos web app, TCP 8080, Not reachable, No answer at 09:29, Access: follows the \
+             profile"
         );
 
         let media = row(&model, 8096);
@@ -836,7 +1051,7 @@ mod tests {
         }
 
         let read = model.begin_refresh().unwrap();
-        model.finish_refresh(read, Ok((peers.clone(), services.clone())));
+        model.finish_refresh(read, Ok(live((peers.clone(), services.clone()))));
         let phone = model.detail().unwrap();
         assert_eq!(phone.subtitle, "Phone · Online · seen 10 s ago");
         assert!(!phone.is_gone);
@@ -845,7 +1060,7 @@ mod tests {
             .peers
             .retain(|status| status.peer.name().as_str() != "phone-03");
         let read = model.begin_refresh().unwrap();
-        model.finish_refresh(read, Ok((peers, services)));
+        model.finish_refresh(read, Ok(live((peers, services))));
         let phone = model.detail().unwrap();
         assert!(phone.is_gone);
         assert_eq!(
@@ -877,7 +1092,7 @@ mod tests {
         assert!(model.is_refreshing());
         assert_eq!(model.begin_refresh(), None);
 
-        model.finish_refresh(read, Ok(sample()));
+        model.finish_refresh(read, Ok(live(sample())));
         assert!(!model.is_refreshing());
         assert!(model.begin_refresh().is_some());
     }
@@ -968,7 +1183,7 @@ mod tests {
         assert!(model.is_try_again_visible());
 
         let read = model.begin_refresh().unwrap();
-        model.finish_refresh(read, Ok(sample()));
+        model.finish_refresh(read, Ok(live(sample())));
         assert_eq!(model.state(), LanState::Ready);
         assert_eq!(model.error(), None);
     }
@@ -992,7 +1207,7 @@ mod tests {
         let read = model.begin_refresh().unwrap();
 
         model.apply(&status(ConnectionState::Off, Routes::default()));
-        model.finish_refresh(read, Ok(sample()));
+        model.finish_refresh(read, Ok(live(sample())));
 
         assert!(!model.is_refreshing());
         assert_eq!(model.snapshot(), None);
@@ -1015,5 +1230,162 @@ mod tests {
             text.presence_line(Presence::Offline { last_seen: None }),
             "Never seen"
         );
+    }
+
+    /// The sample's services as the agent saves them, Remote desktop on desk-01 set to Full by
+    /// this device.
+    fn saved(as_of: Option<Timestamp>) -> SavedServices {
+        let (_, services) = live(sample());
+        let services = services
+            .into_iter()
+            .map(|mut view| {
+                if view.entry.service.port.get() == 3389 {
+                    view.local_level = Some(shared::AccessLevel::Full);
+                }
+                view
+            })
+            .collect();
+        SavedServices { services, as_of }
+    }
+
+    fn off() -> AgentStatus {
+        status(ConnectionState::Off, Routes::default())
+    }
+
+    #[test]
+    fn test_rows_carry_the_level_and_its_menu() {
+        let model = read(Ok(sample()));
+
+        let desktop = row(&model, 3389);
+        let ssh = row(&model, 22);
+
+        assert_eq!(desktop.access_line, "Access: follows the profile");
+        assert_eq!(desktop.level_choice, LevelChoice::Default);
+        assert_eq!(
+            desktop.level_label(LevelChoice::Default),
+            "desk-01's choice: follows the profile"
+        );
+        assert_eq!(
+            desktop.level_label(LevelChoice::Level(shared::AccessLevel::Full)),
+            "Always, Even While GrouPN Is Off"
+        );
+        assert_eq!(ssh.access_line, "Access: always, even while GrouPN is off");
+    }
+
+    #[test]
+    fn test_off_shows_the_saved_list_with_what_is_kept_and_when() {
+        let mut model = read(Ok(sample()));
+        model.set_active(true);
+        model.apply(&off());
+
+        assert!(model.wants_saved_read());
+        assert!(model.is_services_message_visible());
+        let read = model.begin_saved_read().unwrap();
+        assert_eq!(model.begin_saved_read(), None);
+        model.finish_saved_read(read, Ok(saved(Some(NOW))));
+
+        assert!(model.is_saved_list());
+        assert!(!model.is_services_message_visible());
+        assert!(!model.wants_saved_read());
+        assert_eq!(
+            model.saved_note(),
+            "Off. Only services set to always, even while GrouPN is off, are reachable now. \
+             List as of 09:30."
+        );
+        let desktop = row(&model, 3389);
+        assert!(desktop.is_kept);
+        assert_eq!(desktop.detail, "TCP 3389 · Kept reachable");
+        assert_eq!(desktop.action, ServiceAction::Copy);
+        assert_eq!(
+            desktop.access_line,
+            "Access: always, even while GrouPN is off · set by you"
+        );
+        let share = row(&model, 445);
+        assert!(!share.is_kept);
+        assert_eq!(share.detail, "TCP 445 · Not while GrouPN is off");
+        assert_eq!(share.action, ServiceAction::None);
+    }
+
+    #[test]
+    fn test_the_internet_profile_keeps_internet_and_full_services() {
+        let mut model = model(&with_profile(connected(), Profile::Internet));
+        model.set_active(true);
+
+        let read = model.begin_saved_read().unwrap();
+        model.finish_saved_read(read, Ok(saved(None)));
+
+        assert_eq!(model.saved_note(), strings::SAVED_LIST_INTERNET);
+        assert_eq!(row(&model, 27015).detail, "UDP 27015 · Not in this profile");
+        assert!(row(&model, 445).is_kept);
+        let desktop = row(&model, 3389);
+        assert!(desktop.is_kept);
+        assert_eq!(
+            desktop.action,
+            ServiceAction::None,
+            "no live read gave the peer's address"
+        );
+    }
+
+    #[test]
+    fn test_a_saved_list_from_another_state_is_dropped() {
+        let mut model = model(&off());
+        model.set_active(true);
+        let read = model.begin_saved_read().unwrap();
+
+        model.apply(&with_profile(connected(), Profile::Internet));
+        model.finish_saved_read(read, Ok(saved(None)));
+
+        assert!(!model.is_saved_list());
+        assert!(model.wants_saved_read());
+    }
+
+    #[test]
+    fn test_a_level_change_is_sent_once_and_read_again_after() {
+        let mut model = model(&off());
+        model.set_active(true);
+        let read = model.begin_saved_read().unwrap();
+        model.finish_saved_read(read, Ok(saved(None)));
+        let desktop = row(&model, 3389);
+
+        assert_eq!(
+            model.begin_set_level(&desktop, LevelChoice::Level(shared::AccessLevel::Full)),
+            None,
+            "the row's own choice changes nothing"
+        );
+        let change = model
+            .begin_set_level(&desktop, LevelChoice::Default)
+            .unwrap();
+        assert_eq!(change.peer.as_str(), "desk-01");
+        assert_eq!(change.port.get(), 3389);
+        assert_eq!(change.level, None);
+        assert!(model.is_changing_level());
+        assert_eq!(model.begin_set_level(&desktop, LevelChoice::Default), None);
+
+        model.finish_set_level(Ok(()));
+
+        assert!(!model.is_changing_level());
+        assert!(model.wants_saved_read());
+        assert!(
+            model.is_saved_list(),
+            "the list stays on screen until it is read again"
+        );
+        let read = model.begin_saved_read().unwrap();
+        assert!(!model.wants_saved_read());
+        model.finish_saved_read(read, Ok(saved(None)));
+        assert!(model.is_saved_list());
+    }
+
+    #[test]
+    fn test_a_refused_level_change_says_why() {
+        let mut model = read(Ok(sample()));
+        let ssh = row(&model, 22);
+        model
+            .begin_set_level(&ssh, LevelChoice::Level(shared::AccessLevel::Internet))
+            .unwrap();
+
+        model.finish_set_level(Err(CallFailure::Unavailable));
+
+        assert!(model.level_error().is_some());
+        assert!(!model.is_changing_level());
     }
 }

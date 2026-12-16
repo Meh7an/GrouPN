@@ -156,10 +156,24 @@ What to know:
   the group's traffic is marked, whatever the program. Changing or removing one rule does not
   move a program that is running; restart it to change its group. Once a list's last application
   rule is gone, its group is no longer marked, and what still runs in it follows the profile.
-- A program that is already running is not moved. Start it again with `groupn run`. A desktop
-  launcher, a shortcut or a program started by another program is in no group and follows the
-  domain and address rules and the profile, as before; launcher entries for the desktop are a
-  later step.
+- A program that is already running is not moved. Quit it and start it again, from the app menu
+  or with `groupn run`; the app's Rules view says "Running now" while it runs outside its group.
+- Apps opened from the app menu, the dock or a file follow their rule too. For each app rule
+  whose program an app menu entry starts, the GrouPN app writes a copy of that entry to
+  `~/.local/share/applications/` under the same name, so it takes the original's place. Each
+  command in the copy runs the program through `groupn run --from-desktop`, D-Bus activation is
+  off (it would skip the command), and the key `X-GrouPN-Rule` marks the file as GrouPN's. The
+  app writes, updates and removes these copies as the rules change, each time it reads them (at
+  start and after every change), and never touches a file without that key. Only the user who
+  runs the app gets them. With `--from-desktop`, an *always* app that cannot be placed (the
+  agent is stopped, or its rule is gone) does not open, and a *never* app opens outside the
+  group; the reason goes to the journal (`journalctl --user`). It also waits up to half a
+  second for the desktop to move the new process into its own unit (GNOME Shell does that just
+  after a start), so the agent's placement comes last.
+- A program started some other way (a shortcut file of its own, another program) is in no group
+  and follows the domain and address rules and the profile, as before.
+- Snap apps are not held by a rule yet: snapd moves a Snap app into its own group as it starts.
+  The app says so on the rule's row and writes no copy for it.
 - Rules are matched by the executable's path, exactly. A rule for `/usr/bin/firefox` does not
   match a copy at another path, and a program that starts another through a different path
   keeps the group of its parent anyway.

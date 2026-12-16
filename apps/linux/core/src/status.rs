@@ -8,7 +8,13 @@ use shared::{
     RouteState, RuleCounts, Selection, StreamHealth, Timestamp,
 };
 
-use crate::{CallFailure, address::AddressChange, names, strings};
+use crate::{
+    CallFailure,
+    address::AddressChange,
+    names,
+    network::{self, AdapterNames, NetworkSummary},
+    strings,
+};
 
 /// The status hero's look, one per state the design draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,7 +249,9 @@ impl StatusModel {
     /// nothing gets through until the agent replaces the stream.
     pub fn hero_state(&self) -> HeroState {
         match self.connection() {
-            ConnectionState::Off if self.rules().always > 0 => HeroState::OffRules,
+            ConnectionState::Off if self.rules().always > 0 || self.kept() > 0 => {
+                HeroState::OffRules
+            }
             ConnectionState::Off => HeroState::Off,
             ConnectionState::Connecting { .. } => HeroState::Connecting,
             ConnectionState::Connected { .. } if self.stale_since().is_some() => {
@@ -287,6 +295,11 @@ impl StatusModel {
     pub fn title(&self) -> String {
         let rules = self.rules();
         match self.hero_state() {
+            HeroState::OffRules if rules.always == 0 => plural(
+                self.kept(),
+                strings::TITLE_OFF_KEPT_ONE,
+                strings::title_off_kept_many,
+            ),
             HeroState::OffRules => plural(
                 rules.always,
                 strings::TITLE_OFF_RULES_ONE,
@@ -317,10 +330,18 @@ impl StatusModel {
             ConnectionState::Down { since, .. } => {
                 strings::subtitle_down(name, &self.time.describe(since))
             }
-            ConnectionState::Off if self.hero_state() == HeroState::OffRules => {
-                strings::SUBTITLE_OFF_RULES.to_owned()
+            ConnectionState::Off if self.hero_state() == HeroState::Off => {
+                strings::SUBTITLE_OFF.to_owned()
             }
-            ConnectionState::Off => strings::SUBTITLE_OFF.to_owned(),
+            ConnectionState::Off => match (self.rules().always, self.kept()) {
+                (_, 0) => strings::SUBTITLE_OFF_RULES.to_owned(),
+                (0, _) => strings::SUBTITLE_OFF_KEPT.to_owned(),
+                (_, kept) => plural(
+                    kept,
+                    strings::SUBTITLE_OFF_RULES_KEPT_ONE,
+                    strings::subtitle_off_rules_kept_many,
+                ),
+            },
         }
     }
 
@@ -506,9 +527,47 @@ impl StatusModel {
         self.is_off() || self.hero_state() == HeroState::Connected
     }
 
-    /// Whether any of the address, exit route and rules rows shows.
+    /// "1 service kept while off", beside a link to Services.
+    pub fn kept_summary(&self) -> String {
+        if self.is_off() {
+            plural(
+                self.kept(),
+                strings::KEPT_WHILE_OFF_ONE,
+                strings::kept_while_off_many,
+            )
+        } else {
+            plural(
+                self.kept(),
+                strings::KEPT_IN_INTERNET_ONE,
+                strings::kept_in_internet_many,
+            )
+        }
+    }
+
+    pub fn is_kept_row_visible(&self) -> bool {
+        self.kept() > 0 && (self.is_off() || self.hero_state() == HeroState::Connected)
+    }
+
+    /// The Network row; `None` while the agent lists no adapter, or before a profile.
+    pub fn network(&self, names: &AdapterNames) -> Option<NetworkSummary> {
+        let status = self.status.as_ref().filter(|_| self.has_profile())?;
+        network::summarize(&status.adapters, status.adapter_enforcement, names)
+    }
+
+    pub fn is_network_row_visible(&self) -> bool {
+        self.has_profile()
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|status| !status.adapters.is_empty())
+    }
+
+    /// Whether any of the address, exit route, rules and network rows shows.
     pub fn is_info_card_visible(&self) -> bool {
-        self.is_address_row_visible() || self.is_exit_row_visible() || self.is_rules_row_visible()
+        self.is_address_row_visible()
+            || self.is_exit_row_visible()
+            || self.is_rules_row_visible()
+            || self.is_network_row_visible()
     }
 
     pub fn is_down_banner_visible(&self) -> bool {
@@ -601,9 +660,19 @@ impl StatusModel {
             && !(always == Some(RouteState::Through) && internet == Some(RouteState::Through));
         let show_never = never.is_some() && internet == Some(RouteState::Through);
 
+        let kept = self.kept();
         let mut lines = Vec::new();
         if let Some(lan) = routes.lan {
             lines.push(self.line(strings::SUBJECT_LAN, lan, true));
+        }
+        // Kept services ride the tunnel by pin where the profile would not route them.
+        if kept > 0 && (self.is_off() || self.hero_state() == HeroState::Connected) {
+            let subject = plural(
+                kept,
+                strings::KEPT_SERVICES_ONE,
+                strings::kept_services_many,
+            );
+            lines.push(self.line(&subject, RouteState::Through, true));
         }
         if let Some(always) = always.filter(|_| show_always) {
             let subject = plural(
@@ -614,7 +683,7 @@ impl StatusModel {
             lines.push(self.line(&subject, always, false));
         }
         if let Some(internet) = internet {
-            let subject = match (self.is_off(), show_always) {
+            let subject = match (self.is_off(), show_always || kept > 0) {
                 (true, true) => strings::SUBJECT_EVERYTHING_ELSE,
                 (true, false) => strings::SUBJECT_EVERYTHING,
                 (false, _) => strings::SUBJECT_INTERNET,
@@ -771,6 +840,13 @@ impl StatusModel {
         self.status
             .as_ref()
             .map_or(RuleCounts::default(), |status| status.rules)
+    }
+
+    /// Peer services the tunnel carries by pin where the profile would not route them.
+    fn kept(&self) -> u32 {
+        self.status
+            .as_ref()
+            .map_or(0, |status| status.services_kept)
     }
 
     fn tray_state(&self) -> String {
@@ -1682,5 +1758,65 @@ pub(crate) mod tests {
             model.routes()[0].label,
             "Internet · through the CDN fallback"
         );
+    }
+
+    #[test]
+    fn test_off_with_kept_services_alone_says_so() {
+        let mut off = off_with_rules(0);
+        off.routes.always = None;
+        off.services_kept = 1;
+        let model = model(off);
+
+        assert_eq!(model.hero_state(), HeroState::OffRules);
+        assert_eq!(model.title(), "Off · 1 service kept");
+        assert_eq!(model.subtitle(), "Kept services still use the VPN");
+        assert_eq!(model.kept_summary(), "1 service kept while off");
+        assert!(model.is_kept_row_visible());
+        let labels: Vec<String> = model.routes().into_iter().map(|line| line.label).collect();
+        assert_eq!(
+            labels,
+            [
+                "1 kept service · through the VPN",
+                "Everything else · direct"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_off_with_rules_and_kept_services_names_both() {
+        let mut off = off_with_rules(3);
+        off.services_kept = 2;
+        let model = model(off);
+
+        assert_eq!(model.title(), "Off · 3 rules active");
+        assert_eq!(
+            model.subtitle(),
+            "Always rules and 2 kept services still use the VPN"
+        );
+        assert_eq!(model.kept_summary(), "2 services kept while off");
+    }
+
+    #[test]
+    fn test_the_network_row_shows_once_the_agent_lists_adapters() {
+        let mut connected = connected();
+        assert!(!model(connected.clone()).is_network_row_visible());
+        connected.adapters = vec![shared::AdapterStatus {
+            id: "enp0s5".parse().unwrap(),
+            name: "enp0s5".to_owned(),
+            kind: Some(shared::AdapterKind::Wired),
+            present: true,
+            usable: true,
+            rule: shared::AdapterRule::Automatic,
+            skipped: None,
+            carries_tunnel: true,
+            carries_direct: true,
+        }];
+        connected.adapter_enforcement = shared::AdapterEnforcement::Exact;
+        let model = model(connected);
+
+        assert!(model.is_network_row_visible());
+        let network = model.network(&AdapterNames::default()).unwrap();
+        assert_eq!(network.name, "Ethernet");
+        assert_eq!(network.detail, "Carries the tunnel and direct traffic");
     }
 }
