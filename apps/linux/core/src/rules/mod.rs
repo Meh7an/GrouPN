@@ -1388,7 +1388,7 @@ mod tests {
 
     #[test]
     fn test_an_app_from_the_picker_is_added_and_the_dialog_closes() {
-        let mut saved = lists(&[], &[]);
+        let saved = lists(&[], &[]);
         let mut model = loaded_with(saved.clone());
         model.filter = RuleFilter::Never;
         model.open_picker();
@@ -1403,6 +1403,7 @@ mod tests {
 
         #[cfg(unix)]
         {
+            let mut saved = saved;
             let picker = model.picker_mut().unwrap();
             picker.take_browsed(crate::apps::picker::browsed(
                 std::path::Path::new("/bin/sh"),
