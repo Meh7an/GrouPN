@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Network adapters (design canvas "GrouPN desktop routing screens"), a secondary page with Back:
+  how far adapter rules apply here, then the adapters in the order GrouPN tries them.
+-->
+<UserControl
+    x:Class="GrouPN.Views.AdaptersView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:net="using:GrouPN.ViewModels.Network"
+    xmlns:vm="using:GrouPN.ViewModels">
+
+    <ScrollViewer>
+        <StackPanel Padding="16,12,16,16" Spacing="12">
+            <StackPanel Spacing="4">
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level1"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AdaptersTitle}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind net:AdaptersViewModel.Intro}"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="True"
+                Message="{x:Bind Adapters.EnforcementNote, Mode=OneWay}"
+                Severity="{x:Bind local:AdaptersView.NoteSeverity(Adapters.IsNotApplied), Mode=OneWay}" />
+
+            <InfoBar
+                local:Live.Setting="Assertive"
+                IsClosable="False"
+                IsOpen="{x:Bind Adapters.HasError, Mode=OneWay}"
+                Message="{x:Bind Adapters.Error, Mode=OneWay}"
+                Severity="Error" />
+
+            <StackPanel Spacing="8" Visibility="{x:Bind Adapters.IsEmpty, Mode=OneWay}">
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AdaptersEmptyTitle}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind net:AdaptersViewModel.EmptyBody}"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
+
+            <Border
+                Style="{StaticResource GrouPNCardStyle}"
+                Visibility="{x:Bind Adapters.HasRows, Mode=OneWay}">
+                <ItemsControl
+                    x:Name="List"
+                    AutomationProperties.Name="{x:Bind vm:Strings.AdaptersTitle}"
+                    IsEnabled="{x:Bind Adapters.CanEdit, Mode=OneWay}"
+                    IsTabStop="False"
+                    ItemsSource="{x:Bind Adapters.Rows, Mode=OneWay}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="net:AdapterRow">
+                            <local:AdapterRowView Row="{x:Bind}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -131,6 +131,42 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
             cancellationToken);
     }
 
+    public Task<SetServiceLevelResponse> SetServiceLevelAsync(
+        string peer,
+        Transport transport,
+        uint port,
+        AccessLevel? level,
+        CancellationToken cancellationToken)
+    {
+        var request = new SetServiceLevelRequest { Peer = peer, Transport = transport, Port = port };
+        if (level is { } set)
+        {
+            request.Level = set;
+        }
+        return Invoke(
+            options => _client.SetServiceLevelAsync(request, options),
+            cancellationToken);
+    }
+
+    public Task<SetAdapterRuleResponse> SetAdapterRuleAsync(
+        string id,
+        AdapterRule rule,
+        CancellationToken cancellationToken)
+    {
+        var request = new SetAdapterRuleRequest { Id = id, Rule = rule };
+        return Invoke(options => _client.SetAdapterRuleAsync(request, options), cancellationToken);
+    }
+
+    public Task<ClearAdapterRuleResponse> ClearAdapterRuleAsync(
+        string id,
+        CancellationToken cancellationToken)
+    {
+        var request = new ClearAdapterRuleRequest { Id = id };
+        return Invoke(
+            options => _client.ClearAdapterRuleAsync(request, options),
+            cancellationToken);
+    }
+
     public Task<ListRulesResponse> ListRulesAsync(CancellationToken cancellationToken) =>
         Invoke(
             options => _client.ListRulesAsync(new ListRulesRequest(), options),
@@ -326,6 +362,6 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
             StatusCode.Unavailable or StatusCode.DeadlineExceeded or StatusCode.Cancelled =>
                 new AgentUnavailableException(error.Status.Detail, error),
             StatusCode.Unimplemented => new AgentOutdatedException(error.Status.Detail, error),
-            _ =>new AgentFaultException(error.Status.Detail, error),
+            _ => new AgentFaultException(error.Status.Detail, error),
         };
 }

@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  One network adapter (design canvas "GrouPN desktop routing screens", Network adapters): its
+  kind's icon, name, rule ("Preferred, 1st"), what it carries or why it is skipped, and a menu
+  with Automatic, Preferred and Never, then Move up and Move down for a preferred one.
+-->
+<UserControl
+    x:Class="GrouPN.Views.AdapterRowView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:vm="using:GrouPN.ViewModels">
+
+    <Grid
+        MinHeight="64"
+        Padding="0,6"
+        AutomationProperties.Name="{x:Bind Row.AccessibleName, Mode=OneWay}"
+        ColumnSpacing="12"
+        Style="{StaticResource GrouPNRowStyle}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <Grid VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
+            <FontIcon
+                FontSize="20"
+                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                Glyph="{x:Bind local:AdapterRowView.Glyph(Row.Kind), Mode=OneWay}"
+                Visibility="{x:Bind Row.IsPresent, Mode=OneWay}" />
+            <FontIcon
+                FontSize="20"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Glyph="{x:Bind local:AdapterRowView.Glyph(Row.Kind), Mode=OneWay}"
+                Visibility="{x:Bind local:LanFormat.Unless(Row.IsPresent), Mode=OneWay}" />
+        </Grid>
+
+        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+            <TextBlock
+                FontWeight="SemiBold"
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind Row.Name, Mode=OneWay}"
+                TextWrapping="Wrap" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Row.RuleLine, Mode=OneWay}"
+                TextWrapping="WrapWholeWords" />
+            <TextBlock
+                FontWeight="SemiBold"
+                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Row.StateLine, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Row.IsInUse, Mode=OneWay}" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Row.StateLine, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind local:LanFormat.Unless(Row.IsInUse), Mode=OneWay}" />
+        </StackPanel>
+
+        <Button
+            x:Name="MenuButton"
+            Grid.Column="2"
+            Width="32"
+            Height="32"
+            Padding="0"
+            VerticalAlignment="Center"
+            AutomationProperties.Name="{x:Bind Row.MenuName, Mode=OneWay}"
+            Background="Transparent"
+            BorderThickness="0"
+            ToolTipService.ToolTip="{x:Bind Row.MenuName, Mode=OneWay}">
+            <Button.KeyboardAccelerators>
+                <KeyboardAccelerator Invoked="OnMoveUpKey" Key="Up" Modifiers="Menu" />
+                <KeyboardAccelerator Invoked="OnMoveDownKey" Key="Down" Modifiers="Menu" />
+            </Button.KeyboardAccelerators>
+            <FontIcon FontSize="16" Glyph="&#xE712;" />
+            <Button.Flyout>
+                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                    <RadioMenuFlyoutItem
+                        Click="OnRule"
+                        GroupName="{x:Bind Row.Id, Mode=OneWay}"
+                        IsChecked="{x:Bind local:AdapterRowView.Is(Row.RuleIndex, 0), Mode=OneWay}"
+                        Tag="0"
+                        Text="{x:Bind vm:Strings.AdapterAutomatic}" />
+                    <RadioMenuFlyoutItem
+                        Click="OnRule"
+                        GroupName="{x:Bind Row.Id, Mode=OneWay}"
+                        IsChecked="{x:Bind local:AdapterRowView.Is(Row.RuleIndex, 1), Mode=OneWay}"
+                        Tag="1"
+                        Text="{x:Bind vm:Strings.AdapterPreferred}" />
+                    <RadioMenuFlyoutItem
+                        Click="OnRule"
+                        GroupName="{x:Bind Row.Id, Mode=OneWay}"
+                        IsChecked="{x:Bind local:AdapterRowView.Is(Row.RuleIndex, 2), Mode=OneWay}"
+                        Tag="2"
+                        Text="{x:Bind vm:Strings.AdapterNever}" />
+                    <MenuFlyoutSeparator Visibility="{x:Bind Row.IsPreferred, Mode=OneWay}" />
+                    <MenuFlyoutItem
+                        Click="OnMoveUp"
+                        IsEnabled="{x:Bind Row.CanMoveUp, Mode=OneWay}"
+                        KeyboardAcceleratorTextOverride="Alt+Up"
+                        Text="{x:Bind vm:Strings.MoveUp}"
+                        Visibility="{x:Bind Row.IsPreferred, Mode=OneWay}" />
+                    <MenuFlyoutItem
+                        Click="OnMoveDown"
+                        IsEnabled="{x:Bind Row.CanMoveDown, Mode=OneWay}"
+                        KeyboardAcceleratorTextOverride="Alt+Down"
+                        Text="{x:Bind vm:Strings.MoveDown}"
+                        Visibility="{x:Bind Row.IsPreferred, Mode=OneWay}" />
+                </MenuFlyout>
+            </Button.Flyout>
+        </Button>
+    </Grid>
+</UserControl>

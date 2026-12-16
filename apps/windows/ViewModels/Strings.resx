@@ -640,4 +640,117 @@
   <data name="AboutHeading" xml:space="preserve"><value>About</value></data>
   <data name="ProductVersion" xml:space="preserve"><value>{0} {1}</value><comment>product; a version, as "0.2.0"</comment></data>
   <data name="AboutLine" xml:space="preserve"><value>{0} {1} · service {2}</value><comment>product; the app's version; the service's version</comment></data>
+  <data name="RuleAppInvalid" xml:space="preserve"><value>That isn't a valid app. Choose the app again.</value></data>
+  <data name="AppNotFound" xml:space="preserve"><value>not found on this device</value></data>
+  <data name="AppRuleLine" xml:space="preserve"><value>App · {0}</value><comment>{0}: the executable's path, or "not found on this device"</comment></data>
+  <data name="AppNotEnforceable" xml:space="preserve"><value>This device can't apply this rule</value></data>
+  <data name="RulesFilterApps" xml:space="preserve"><value>Apps · {0}</value></data>
+  <data name="AppsBestEffort" xml:space="preserve"><value>App rules are best-effort on Windows. {0} looks up which app owns each connection, so a short burst can miss its rule.</value><comment>product</comment></data>
+  <data name="AppsNotYet" xml:space="preserve"><value>App rules are saved, but this device does not apply them yet.</value></data>
+  <data name="AddRuleDomain" xml:space="preserve"><value>Domain or address…</value></data>
+  <data name="AddRuleApp" xml:space="preserve"><value>App…</value></data>
+  <data name="AppPickerTitle" xml:space="preserve"><value>Add an app rule</value></data>
+  <data name="AppSearchLabel" xml:space="preserve"><value>App</value></data>
+  <data name="AppSearchExample" xml:space="preserve"><value>firefox</value><comment>an example value in the search box</comment></data>
+  <data name="AppsOnDevice" xml:space="preserve"><value>Apps on this device</value></data>
+  <data name="AppBrowse" xml:space="preserve"><value>Browse for an app…</value></data>
+  <data name="AppsLoading" xml:space="preserve"><value>Finding apps…</value></data>
+  <data name="AddApp" xml:space="preserve"><value>Add {0}</value><comment>{0}: the app's name</comment></data>
+  <data name="AppNoneChosen" xml:space="preserve"><value>Choose an app from the list, or browse for its .exe file.</value></data>
+  <data name="AppNoMatch" xml:space="preserve"><value>No app matches "{0}"</value><comment>{0}: the search text</comment></data>
+  <data name="AppNoMatchHint" xml:space="preserve"><value>Apps not in the Start menu and not running now are not listed. Browse for the app's .exe file instead.</value></data>
+  <data name="AppStoreNote" xml:space="preserve"><value>Store app · add it again after it updates</value></data>
+  <data name="AppRunningLine" xml:space="preserve"><value>Running · {0}</value><comment>{0}: the executable's path</comment></data>
+  <data name="AppInList" xml:space="preserve"><value>In {0}</value><comment>{0}: the list's name, "Always via VPN"</comment></data>
+  <data name="AppIconName" xml:space="preserve"><value>{0} icon</value><comment>{0}: the app's name</comment></data>
+  <data name="SkipApp" xml:space="preserve"><value>not a valid app</value></data>
+  <data name="SkipAdapter" xml:space="preserve"><value>not a valid adapter</value></data>
+  <data name="SkipAdapterLine" xml:space="preserve"><value>not a valid adapter rule</value></data>
+  <data name="ErrorServiceNotFound" xml:space="preserve"><value>{0} no longer announces this service. Check again to read the list.</value><comment>{0}: the peer's name</comment></data>
+  <data name="NetworkLabel" xml:space="preserve"><value>Network</value></data>
+  <data name="NetworkNone" xml:space="preserve"><value>No adapter can reach the network</value></data>
+  <data name="NetworkReady" xml:space="preserve"><value>Ready for when you connect</value></data>
+  <data name="NetworkCarriesBoth" xml:space="preserve"><value>Carries the tunnel and direct traffic</value></data>
+  <data name="NetworkCarriesTunnel" xml:space="preserve"><value>Carries the tunnel</value></data>
+  <data name="NetworkCarriesDirect" xml:space="preserve"><value>Carries direct traffic</value></data>
+  <data name="NetworkSplit" xml:space="preserve"><value>Tunnel on {0}, direct traffic on {1}</value><comment>adapter names</comment></data>
+  <data name="NetworkPreferredSkipped" xml:space="preserve"><value>{0} is preferred, but {1}</value><comment>{0}: an adapter's name; {1}: why it is not used, as PreferredFailing</comment></data>
+  <data name="PreferredFailing" xml:space="preserve"><value>the server did not answer through it</value></data>
+  <data name="PreferredLinkDown" xml:space="preserve"><value>it has no cable or network</value></data>
+  <data name="PreferredNoAddress" xml:space="preserve"><value>it has no address yet</value></data>
+  <data name="PreferredNoRoute" xml:space="preserve"><value>it has no internet route</value></data>
+  <data name="PreferredUnusable" xml:space="preserve"><value>it can't be used now</value></data>
+  <data name="AdaptersButton" xml:space="preserve"><value>Adapters</value></data>
+  <data name="AdaptersTitle" xml:space="preserve"><value>Network adapters</value></data>
+  <data name="AdaptersMenu" xml:space="preserve"><value>Network adapters</value></data>
+  <data name="AdaptersIntro" xml:space="preserve"><value>{0} tries these in order. The first one that works carries the tunnel and direct traffic.</value><comment>product</comment></data>
+  <data name="AdapterRulesExact" xml:space="preserve"><value>{0} keeps its traffic on the adapter these rules choose.</value><comment>product</comment></data>
+  <data name="AdapterRulesBestEffort" xml:space="preserve"><value>{0} keeps its own connections on the adapter these rules choose. The system may still send some traffic another way.</value><comment>product</comment></data>
+  <data name="AdapterRulesNotYet" xml:space="preserve"><value>Rules are saved, but this device does not apply them yet. They take effect after an update that adds adapter support here.</value></data>
+  <data name="AdapterRulesBestEffortShort" xml:space="preserve"><value>Adapter rules are best-effort on this device</value></data>
+  <data name="AdapterRulesNotYetShort" xml:space="preserve"><value>Adapter rules are saved, not applied yet</value></data>
+  <data name="AdaptersEmptyTitle" xml:space="preserve"><value>No adapters found</value></data>
+  <data name="AdaptersEmptyBody" xml:space="preserve"><value>This device does not list its network adapters to {0} yet. Rules imported from a rules file still show here.</value><comment>product</comment></data>
+  <data name="AdapterAutomatic" xml:space="preserve"><value>Automatic</value></data>
+  <data name="AdapterPreferred" xml:space="preserve"><value>Preferred</value></data>
+  <data name="AdapterNever" xml:space="preserve"><value>Never</value></data>
+  <data name="AdapterPreferredPlace" xml:space="preserve"><value>Preferred, {0}</value><comment>{0}: its place, as "1st"</comment></data>
+  <data name="OrdinalSt" xml:space="preserve"><value>{0}st</value></data>
+  <data name="OrdinalNd" xml:space="preserve"><value>{0}nd</value></data>
+  <data name="OrdinalRd" xml:space="preserve"><value>{0}rd</value></data>
+  <data name="OrdinalTh" xml:space="preserve"><value>{0}th</value></data>
+  <data name="AdapterAbsent" xml:space="preserve"><value>Not connected now</value></data>
+  <data name="AdapterReady" xml:space="preserve"><value>Ready</value></data>
+  <data name="AdapterInUseBoth" xml:space="preserve"><value>In use: tunnel and direct traffic</value></data>
+  <data name="AdapterInUseTunnel" xml:space="preserve"><value>In use: tunnel</value></data>
+  <data name="AdapterInUseDirect" xml:space="preserve"><value>In use: direct traffic</value></data>
+  <data name="SkippedLinkDown" xml:space="preserve"><value>Skipped: no cable or network</value></data>
+  <data name="SkippedNoAddress" xml:space="preserve"><value>Skipped: no address yet</value></data>
+  <data name="SkippedNoRoute" xml:space="preserve"><value>Skipped: no internet route</value></data>
+  <data name="SkippedLoopback" xml:space="preserve"><value>Skipped: loopback</value></data>
+  <data name="SkippedOwnTunnel" xml:space="preserve"><value>Skipped: {0}'s own tunnel</value><comment>product</comment></data>
+  <data name="SkippedTailscale" xml:space="preserve"><value>Skipped: Tailscale. Choose Preferred to use it.</value></data>
+  <data name="SkippedVpn" xml:space="preserve"><value>Skipped: another VPN. Choose Preferred to use it.</value></data>
+  <data name="SkippedVirtual" xml:space="preserve"><value>Skipped: virtual adapter. Choose Preferred to use it.</value></data>
+  <data name="SkippedNever" xml:space="preserve"><value>Skipped: set to never</value></data>
+  <data name="SkippedFailing" xml:space="preserve"><value>Passed over: the server did not answer through it</value></data>
+  <data name="SkippedOther" xml:space="preserve"><value>Skipped</value></data>
+  <data name="AdapterRuleFor" xml:space="preserve"><value>Rule for {0}</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AdapterMoved" xml:space="preserve"><value>{0}: {1}</value><comment>{0}: an adapter's name; {1}: its rule, as "Preferred, 1st"</comment></data>
+  <data name="MoveUp" xml:space="preserve"><value>Move up</value></data>
+  <data name="MoveDown" xml:space="preserve"><value>Move down</value></data>
+  <data name="TitleOffKeptOne" xml:space="preserve"><value>Off · 1 service kept</value></data>
+  <data name="TitleOffKeptMany" xml:space="preserve"><value>Off · {0} services kept</value></data>
+  <data name="SubtitleOffKept" xml:space="preserve"><value>Kept services still use the VPN</value></data>
+  <data name="SubtitleOffRulesKeptOne" xml:space="preserve"><value>Always rules and 1 kept service still use the VPN</value></data>
+  <data name="SubtitleOffRulesKeptMany" xml:space="preserve"><value>Always rules and {0} kept services still use the VPN</value></data>
+  <data name="KeptServicesOne" xml:space="preserve"><value>1 kept service</value></data>
+  <data name="KeptServicesMany" xml:space="preserve"><value>{0} kept services</value></data>
+  <data name="KeptWhileOffOne" xml:space="preserve"><value>1 service kept while off</value></data>
+  <data name="KeptWhileOffMany" xml:space="preserve"><value>{0} services kept while off</value></data>
+  <data name="KeptInInternetOne" xml:space="preserve"><value>1 service kept in the Internet profile</value></data>
+  <data name="KeptInInternetMany" xml:space="preserve"><value>{0} services kept in the Internet profile</value></data>
+  <data name="ServicesLink" xml:space="preserve"><value>Services</value></data>
+  <data name="LevelLan" xml:space="preserve"><value>Follows the profile</value></data>
+  <data name="LevelInternet" xml:space="preserve"><value>Also in the Internet profile</value></data>
+  <data name="LevelFull" xml:space="preserve"><value>Always, even while {0} is off</value><comment>product</comment></data>
+  <data name="LevelPeerLan" xml:space="preserve"><value>Follows their profile</value></data>
+  <data name="LevelPeerInternet" xml:space="preserve"><value>Also in their Internet profile</value></data>
+  <data name="LevelPeerFull" xml:space="preserve"><value>Always, even while their {0} is off</value><comment>product</comment></data>
+  <data name="LevelWordLan" xml:space="preserve"><value>follows the profile</value></data>
+  <data name="LevelWordInternet" xml:space="preserve"><value>also in the Internet profile</value></data>
+  <data name="LevelWordFull" xml:space="preserve"><value>always, even while {0} is off</value><comment>product</comment></data>
+  <data name="AccessLine" xml:space="preserve"><value>Access: {0}</value><comment>{0}: a level, as LevelWordLan</comment></data>
+  <data name="AccessLineSetByYou" xml:space="preserve"><value>{0} · set by you</value><comment>{0}: an access line</comment></data>
+  <data name="LevelDefaultChoice" xml:space="preserve"><value>{0}'s choice: {1}</value><comment>{0}: the peer's name; {1}: a level, as LevelWordLan</comment></data>
+  <data name="AccessMenuHeading" xml:space="preserve"><value>Access on this device</value></data>
+  <data name="LevelDialogLabel" xml:space="preserve"><value>Access for peers</value></data>
+  <data name="LevelDialogHint" xml:space="preserve"><value>Each peer can change this for itself.</value></data>
+  <data name="ServiceMore" xml:space="preserve"><value>More for {0}</value><comment>{0}: the service's name</comment></data>
+  <data name="ServiceKept" xml:space="preserve"><value>Kept reachable</value></data>
+  <data name="ServiceNotWhileOff" xml:space="preserve"><value>Not while {0} is off</value><comment>product</comment></data>
+  <data name="ServiceNotInProfile" xml:space="preserve"><value>Not in this profile</value></data>
+  <data name="SavedListOff" xml:space="preserve"><value>Off. Only services set to always, even while {0} is off, are reachable now.</value><comment>product</comment></data>
+  <data name="SavedListInternet" xml:space="preserve"><value>Internet profile. Only services set to also in the Internet profile, or always, are reachable now.</value></data>
+  <data name="SavedListAsOf" xml:space="preserve"><value>{0} List as of {1}.</value><comment>{0}: SavedListOff or SavedListInternet; {1}: a time or day</comment></data>
 </root>

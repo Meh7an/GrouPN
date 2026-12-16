@@ -1,0 +1,192 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using GrouPN.Agent.V1;
+
+namespace GrouPN.ViewModels.Rules;
+
+/// <summary>One application in the picker's list.</summary>
+/// <param name="Line">"Running · C:\…\Discord.exe", or the Store app note.</param>
+/// <param name="AccessibleName">The row as a screen reader says it.</param>
+public sealed record AppChoice(AppCandidate App, string Line, string AccessibleName)
+{
+    public string Name => App.Name;
+
+    public string Path => App.Path;
+}
+
+/// <summary>
+/// The Add an app rule dialog: the Start menu's apps and the running ones in one list with a
+/// search, Browse for an app…, and the list to add the rule to. Nothing chosen is said when Add
+/// is pressed, not before; an app either list holds already is refused with where it is.
+/// </summary>
+public sealed partial class AppPicker : ObservableObject
+{
+    public const int AlwaysIndex = 0;
+
+    public const int NeverIndex = 1;
+
+    private readonly IAppCatalog _catalog;
+    private readonly IReadOnlyList<(RoutingRule Rule, RuleList List)> _existing;
+    private IReadOnlyList<AppCandidate> _all = [];
+
+    internal AppPicker(
+        IAppCatalog catalog,
+        IReadOnlyList<(RoutingRule Rule, RuleList List)> existing,
+        RuleList startList)
+    {
+        _catalog = catalog;
+        _existing = existing;
+        ListIndex = startList == RuleList.Never ? NeverIndex : AlwaysIndex;
+    }
+
+    public IReadOnlyList<string> ListNames { get; } =
+        [ProductInfo.Fill(Strings.RuleAddToAlways), Strings.RuleAddToNever];
+
+    [ObservableProperty]
+    public partial string Search { get; set; } = "";
+
+    [ObservableProperty]
+    public partial IReadOnlyList<AppChoice> Choices { get; private set; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SaveLabel))]
+    public partial AppChoice? Chosen { get; set; }
+
+    [ObservableProperty]
+    public partial int ListIndex { get; set; }
+
+    /// <summary>The list is being read: "Finding apps…".</summary>
+    [ObservableProperty]
+    public partial bool IsLoading { get; private set; }
+
+    /// <summary>The search matches nothing: "No app matches "torrent"".</summary>
+    [ObservableProperty]
+    public partial string? NoMatch { get; private set; }
+
+    public bool HasNoMatch => NoMatch is not null;
+
+    /// <summary>Why the app can't be added: nothing chosen, or it is in a list already.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasChoiceError))]
+    public partial string? ChoiceError { get; private set; }
+
+    public bool HasChoiceError => ChoiceError is not null;
+
+    /// <summary>Why the agent refused the last save; null before one.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSaveError))]
+    public partial string? SaveError { get; internal set; }
+
+    public bool HasSaveError => SaveError is not null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSave))]
+    public partial bool IsSaving { get; internal set; }
+
+    public bool CanSave => !IsSaving;
+
+    /// <summary>"Add Firefox" once an app is chosen, else "Add rule".</summary>
+    public string SaveLabel =>
+        Chosen is { } chosen ? Names.Format(Strings.AddApp, chosen.Name) : Strings.AddRule;
+
+    public RuleList List => ListIndex == NeverIndex ? RuleList.Never : RuleList.Always;
+
+    partial void OnSearchChanged(string value) => Filter();
+
+    partial void OnChosenChanged(AppChoice? value) => ChoiceError = null;
+
+    partial void OnListIndexChanged(int value) => ChoiceError = null;
+
+    /// <summary>Reads the device's applications once, when the dialog opens.</summary>
+    [RelayCommand]
+    private async Task LoadAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            _all = [.. (await _catalog.ListAsync())
+                .OrderBy(app => app.Name, StringComparer.CurrentCultureIgnoreCase)];
+        }
+        finally
+        {
+            IsLoading = false;
+            Filter();
+        }
+    }
+
+    /// <summary>Browse for an app…: the executable picked joins the list, chosen.</summary>
+    [RelayCommand]
+    private async Task BrowseAsync()
+    {
+        if (await _catalog.BrowseAsync() is not { } app)
+        {
+            return;
+        }
+        if (!_all.Any(known => RuleText.SameApp(known.Path, app.Path)))
+        {
+            _all = [app, .. _all];
+        }
+        Search = "";
+        Filter();
+        Chosen = Choices.FirstOrDefault(choice => RuleText.SameApp(choice.Path, app.Path));
+    }
+
+    /// <summary>The value to add, "app:" and the path; null, with the reason shown, when none.</summary>
+    internal string? Build()
+    {
+        if (Chosen is not { } chosen)
+        {
+            ChoiceError = Strings.AppNoneChosen;
+            return null;
+        }
+        foreach (var (rule, list) in _existing)
+        {
+            if (RuleText.IsApp(rule) && RuleText.SameApp(rule.App.Id, chosen.Path))
+            {
+                ChoiceError = Names.Format(
+                    list == List ? Strings.RuleAlreadyInSame : Strings.RuleAlreadyInOther,
+                    chosen.Name,
+                    RuleText.ListName(list));
+                return null;
+            }
+        }
+        ChoiceError = null;
+        return RuleText.AppPrefix + chosen.Path;
+    }
+
+    private void Filter()
+    {
+        var search = Search.Trim();
+        var shown = search.Length == 0
+            ? _all
+            : _all.Where(app =>
+                app.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+                || app.Path.Contains(search, StringComparison.OrdinalIgnoreCase)).ToList();
+        Choices = [.. shown.Select(Choice)];
+        NoMatch = !IsLoading && search.Length > 0 && Choices.Count == 0
+            ? Names.Format(Strings.AppNoMatch, search)
+            : null;
+        OnPropertyChanged(nameof(HasNoMatch));
+        if (Chosen is { } chosen && !Choices.Any(choice => choice.Path == chosen.Path))
+        {
+            Chosen = null;
+        }
+    }
+
+    private AppChoice Choice(AppCandidate app)
+    {
+        var line = app.IsStoreApp ? Strings.AppStoreNote
+            : app.IsRunning ? Names.Format(Strings.AppRunningLine, app.Path)
+            : app.Path;
+        var inList = _existing
+            .Where(entry => RuleText.IsApp(entry.Rule)
+                && RuleText.SameApp(entry.Rule.App.Id, app.Path))
+            .Select(entry => Names.Format(Strings.AppInList, RuleText.ListName(entry.List)))
+            .FirstOrDefault();
+        if (inList is not null)
+        {
+            line = string.Join(Strings.LineSeparator, inList, line);
+        }
+        return new AppChoice(app, line, string.Join(Strings.NameSeparator, app.Name, line));
+    }
+}

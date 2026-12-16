@@ -11,6 +11,7 @@ public enum RuleFilter
     All,
     Always,
     Never,
+    Apps,
 }
 
 /// <summary>
@@ -25,15 +26,40 @@ public sealed partial class RulesViewModel : ObservableObject
     private readonly IAgentGateway _gateway;
     private readonly IFilePicker _picker;
     private readonly IFileSaver _saver;
+    private readonly IAppCatalog _apps;
     private RuleLists _saved = new();
+    private AppRuleStatus _appStatus = new();
 
-    public RulesViewModel(IAgentGateway gateway, IFilePicker picker, IFileSaver saver)
+    public RulesViewModel(
+        IAgentGateway gateway,
+        IFilePicker picker,
+        IFileSaver saver,
+        IAppCatalog? apps = null)
     {
         _gateway = gateway;
         _picker = picker;
         _saver = saver;
+        _apps = apps ?? new NoApps();
         Render();
     }
+
+    /// <summary>"Apps · 2".</summary>
+    [ObservableProperty]
+    public partial string AppsLabel { get; private set; } = "";
+
+    /// <summary>
+    /// The note above the list while an app rule exists and this device does not apply app rules
+    /// exactly: best-effort, or saved only.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAppsNote))]
+    public partial string? AppsNote { get; private set; }
+
+    public bool HasAppsNote => AppsNote is not null;
+
+    /// <summary>The note says app rules are not applied at all: it shows as a warning.</summary>
+    [ObservableProperty]
+    public partial bool IsAppsNoteWarning { get; private set; }
 
     [ObservableProperty]
     public partial IReadOnlyList<RuleRow> Rows { get; private set; } = [];
@@ -140,10 +166,45 @@ public sealed partial class RulesViewModel : ObservableObject
                 or ConnectionState.StateOneofCase.Reconnecting => Strings.RulesLineConnecting,
             _ => Strings.RulesLineOff,
         };
+        var apps = status.AppRules ?? new AppRuleStatus();
+        if (!apps.Equals(_appStatus))
+        {
+            _appStatus = apps;
+            Render();
+        }
         if (IsLoaded && !IsBusy && status.Rules is { } counts && !Matches(counts))
         {
             LoadCommand.Execute(null);
         }
+    }
+
+    /// <summary>The Add an app rule dialog, adding to the list the filter shows.</summary>
+    public AppPicker CreateAppPicker() =>
+        new(
+            _apps,
+            RuleText.MostSpecificFirst(_saved),
+            Filter == RuleFilter.Never ? RuleList.Never : RuleList.Always);
+
+    /// <summary>
+    /// Adds the picker's app to its list. Returns true once the agent kept it; otherwise the
+    /// dialog shows why and stays open.
+    /// </summary>
+    public async Task<bool> SaveAppPickerAsync(AppPicker picker)
+    {
+        if (picker.Build() is not { } value)
+        {
+            return false;
+        }
+        picker.IsSaving = true;
+        picker.SaveError = null;
+        var refusal = await ChangeAsync(async () => (await _gateway.AddRuleAsync(
+            picker.List,
+            value,
+            DomainMatch.WithSubdomains,
+            CancellationToken.None)).Error);
+        picker.IsSaving = false;
+        picker.SaveError = refusal;
+        return refusal is null;
     }
 
     /// <summary>Reads the lists again; nothing happens while a change is in flight.</summary>
@@ -408,20 +469,38 @@ public sealed partial class RulesViewModel : ObservableObject
                 {
                     RuleFilter.Always => entry.List == RuleList.Always,
                     RuleFilter.Never => entry.List == RuleList.Never,
+                    RuleFilter.Apps => RuleText.IsApp(entry.Rule),
                     _ => true,
                 })
-                .Select(entry => RuleRow.From(
-                    entry.Rule,
-                    entry.List,
-                    ordered.FirstOrDefault(other =>
-                        other.List != entry.List
-                        && RuleText.Overrides(entry.Rule, other.Rule)).Rule)),
+                .Select(entry => RuleText.IsApp(entry.Rule)
+                    ? RuleRow.ForApp(
+                        entry.Rule,
+                        entry.List,
+                        _apps.Describe(entry.Rule.App.Id),
+                        _appStatus.NotEnforceable.Any(id =>
+                            RuleText.SameApp(id, entry.Rule.App.Id)))
+                    : RuleRow.From(
+                        entry.Rule,
+                        entry.List,
+                        ordered.FirstOrDefault(other =>
+                            other.List != entry.List
+                            && RuleText.Overrides(entry.Rule, other.Rule)).Rule)),
         ];
         var always = _saved.Always.Count;
         var never = _saved.Never.Count;
+        var apps = ordered.Count(entry => RuleText.IsApp(entry.Rule));
         AllLabel = Names.Format(Strings.RulesFilterAll, always + never);
         AlwaysLabel = Names.Format(Strings.RulesFilterAlways, always);
         NeverLabel = Names.Format(Strings.RulesFilterNever, never);
+        AppsLabel = Names.Format(Strings.RulesFilterApps, apps);
+        AppsNote = apps == 0 ? null : _appStatus.Enforcement switch
+        {
+            AppEnforcement.Exact => null,
+            AppEnforcement.BestEffort => ProductInfo.Fill(Strings.AppsBestEffort),
+            _ => Strings.AppsNotYet,
+        };
+        IsAppsNoteWarning = AppsNote is not null
+            && _appStatus.Enforcement is not AppEnforcement.BestEffort;
         IsEmpty = IsLoaded && always + never == 0;
         IsFilterShown = IsLoaded && !IsEmpty;
         HasRows = Rows.Count > 0;

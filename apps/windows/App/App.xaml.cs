@@ -75,7 +75,8 @@ public partial class App : Application
         var rules = new RulesViewModel(
             _gateway,
             new FilePicker(() => _main!.AppWindow.Id, FilePicker.RulesExtension),
-            saver);
+            saver,
+            new AppCatalog(() => _main!.AppWindow.Id));
         var diagnostics = new DiagnosticsViewModel(
             _gateway,
             saver,

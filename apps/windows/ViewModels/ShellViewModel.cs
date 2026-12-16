@@ -6,6 +6,7 @@ using GrouPN.ViewModels.Agent;
 using GrouPN.ViewModels.Diagnostics;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Local;
+using GrouPN.ViewModels.Network;
 using GrouPN.ViewModels.Rules;
 using GrouPN.ViewModels.Settings;
 using GrouPN.ViewModels.Status;
@@ -44,6 +45,8 @@ public enum ShellPage
     Diagnostics,
     /// <summary>More, then Settings: updates and About, with Back.</summary>
     Settings,
+    /// <summary>More, then Network adapters, or Adapters on Status's Network row, with Back.</summary>
+    Adapters,
 }
 
 /// <summary>
@@ -91,6 +94,7 @@ public sealed partial class ShellViewModel : ObservableObject
         Diagnostics = diagnostics;
         Settings = settings;
         Local = new LocalServicesViewModel(gateway);
+        Adapters = new AdaptersViewModel(gateway);
         FirstRun.Imported += (_, _) =>
         {
             if (Page == ShellPage.Import)
@@ -129,12 +133,14 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public SettingsViewModel Settings { get; }
 
+    public AdaptersViewModel Adapters { get; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSwitcherVisible), nameof(IsBackVisible), nameof(Heading))]
     [NotifyPropertyChangedFor(nameof(IsServicesViewShown))]
     [NotifyCanExecuteChangedFor(nameof(ShowImportCommand), nameof(ShowLocalServicesCommand))]
     [NotifyCanExecuteChangedFor(nameof(ShowAdminCommand), nameof(ShowDiagnosticsCommand))]
-    [NotifyCanExecuteChangedFor(nameof(ShowSettingsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ShowSettingsCommand), nameof(ShowAdaptersCommand))]
     public partial ShellPage Page { get; private set; }
 
     /// <summary>The view the switcher shows while <see cref="Page"/> is the main page.</summary>
@@ -155,7 +161,8 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public bool IsBackVisible =>
         Page is ShellPage.Import or ShellPage.PeerDetail or ShellPage.LocalServices
-            or ShellPage.Admin or ShellPage.Diagnostics or ShellPage.Settings;
+            or ShellPage.Admin or ShellPage.Diagnostics or ShellPage.Settings
+            or ShellPage.Adapters;
 
     /// <summary>
     /// What to announce when the page changes from <paramref name="from"/> to
@@ -237,6 +244,16 @@ public sealed partial class ShellViewModel : ObservableObject
         if (Page == ShellPage.Main)
         {
             View = ShellView.Rules;
+        }
+    }
+
+    /// <summary>Status's Services link beside the kept services: the Services view.</summary>
+    [RelayCommand]
+    private void ShowServices()
+    {
+        if (Page == ShellPage.Main)
+        {
+            View = ShellView.Services;
         }
     }
 
@@ -412,6 +429,12 @@ public sealed partial class ShellViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanShowSettings))]
     private void ShowSettings() => Page = ShellPage.Settings;
 
+    private bool CanShowAdapters() => Page == ShellPage.Main;
+
+    /// <summary>Opens Network adapters from More or from Status's Network row.</summary>
+    [RelayCommand(CanExecute = nameof(CanShowAdapters))]
+    private void ShowAdapters() => Page = ShellPage.Adapters;
+
     /// <summary>
     /// Back: an admin area goes to the admin hub first, any other page to the views.
     /// </summary>
@@ -434,6 +457,7 @@ public sealed partial class ShellViewModel : ObservableObject
         Status.Apply(status);
         Lan.Apply(status);
         Rules.Apply(status);
+        Adapters.Apply(status);
         Admin.Apply(status);
         Diagnostics.Apply(status);
         if (status.Selection is null)

@@ -35,6 +35,9 @@ public sealed partial class LanViewModel : ObservableObject
     private int _fetching = -1;
     private int _notices;
     private CancellationTokenSource? _loop;
+    private bool _savedMode;
+    private bool _readingSaved;
+    private PeerList _knownPeers = new();
 
     public LanViewModel(
         IAgentGateway gateway,
@@ -114,6 +117,34 @@ public sealed partial class LanViewModel : ObservableObject
 
     public bool HasNotice => Notice is not null;
 
+    /// <summary>
+    /// The services list the agent saved at its last sync, read while off or in the Internet
+    /// profile; null in any other state and before a read. The peers in it are the ones last
+    /// read live, for their addresses only.
+    /// </summary>
+    public LanSnapshot? SavedSnapshot { get; private set; }
+
+    /// <summary>Whether <see cref="SavedSnapshot"/> is for the off state, else Internet.</summary>
+    public bool IsSavedOff { get; private set; }
+
+    /// <summary>The line above the saved list: what is reachable now, and when it was saved.</summary>
+    [ObservableProperty]
+    public partial string SavedNote { get; private set; } = "";
+
+    /// <summary>A level change is in flight: the level menus are off.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChangeLevel))]
+    public partial bool IsChangingLevel { get; private set; }
+
+    public bool CanChangeLevel => !IsChangingLevel;
+
+    /// <summary>Why the last level change failed; null after one that worked.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasLevelError))]
+    public partial string? LevelError { get; private set; }
+
+    public bool HasLevelError => LevelError is not null;
+
     /// <summary>The page of the peer the user picked; null before one is picked.</summary>
     [ObservableProperty]
     public partial PeerDetailViewModel? Detail { get; private set; }
@@ -127,7 +158,46 @@ public sealed partial class LanViewModel : ObservableObject
         _phase = connection.StateCase;
         _internet = profile == Profile.Internet;
         SetConnected(_phase == Phase.Connected && !_internet);
+        SetSavedMode(_phase == Phase.Off || (_phase == Phase.Connected && _internet));
         Render();
+    }
+
+    /// <summary>
+    /// Sets this device's own access level for a row's service from its menu; the default
+    /// choice clears it. The list is read again after, so the row shows what the agent keeps.
+    /// </summary>
+    public async Task SetLevelAsync(ServiceRow row, int index)
+    {
+        if (row.LevelIndex == index || IsChangingLevel)
+        {
+            return;
+        }
+        IsChangingLevel = true;
+        LevelError = null;
+        try
+        {
+            var response = await _gateway.SetServiceLevelAsync(
+                row.Peer,
+                row.Transport,
+                row.Port,
+                LevelText.LevelAt(index),
+                CancellationToken.None);
+            if (response.Error is { } error)
+            {
+                LevelError = Names.For(error);
+                return;
+            }
+        }
+        catch (AgentException)
+        {
+            LevelError = ProductInfo.Fill(Strings.ErrorUnavailable);
+            return;
+        }
+        finally
+        {
+            IsChangingLevel = false;
+        }
+        await (_connected ? FetchAsync() : FetchSavedAsync());
     }
 
     /// <summary>The agent stopped answering: the shell shows its own page; stop reading.</summary>
@@ -136,6 +206,7 @@ public sealed partial class LanViewModel : ObservableObject
         _phase = Phase.None;
         _internet = false;
         SetConnected(false);
+        SetSavedMode(false);
         Render();
     }
 
@@ -145,8 +216,13 @@ public sealed partial class LanViewModel : ObservableObject
     /// </summary>
     public void SetActive(bool active)
     {
+        var shown = active && !_active;
         _active = active;
         UpdateLoop();
+        if (shown && _savedMode)
+        {
+            _ = FetchSavedAsync();
+        }
     }
 
     /// <summary>Opens the page of the peer named <paramref name="name"/>.</summary>
@@ -158,7 +234,7 @@ public sealed partial class LanViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private Task RefreshAsync() => FetchAsync();
+    private Task RefreshAsync() => _savedMode ? FetchSavedAsync() : FetchAsync();
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task CopyAddressAsync(string address)
@@ -314,7 +390,8 @@ public sealed partial class LanViewModel : ObservableObject
             else
             {
                 Error = null;
-                SetSnapshot(LanSnapshot.From(peers.Peers, services!.Services, _ownAddress));
+                _knownPeers = peers.Peers ?? new PeerList();
+                SetSnapshot(LanSnapshot.From(_knownPeers, services!.Services, _ownAddress));
             }
         }
         catch (AgentException)
@@ -342,6 +419,67 @@ public sealed partial class LanViewModel : ObservableObject
     {
         Snapshot = snapshot;
         SnapshotChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Entering the off state or the Internet profile, or switching between them, drops the
+    /// saved list shown and reads it again while a page shows it.
+    /// </summary>
+    private void SetSavedMode(bool saved)
+    {
+        var off = _phase == Phase.Off;
+        if (saved == _savedMode && off == IsSavedOff)
+        {
+            return;
+        }
+        _savedMode = saved;
+        IsSavedOff = off;
+        SavedSnapshot = null;
+        SavedNote = "";
+        SnapshotChanged?.Invoke(this, EventArgs.Empty);
+        if (saved && _active)
+        {
+            _ = FetchSavedAsync();
+        }
+    }
+
+    /// <summary>
+    /// Reads the services list the agent saved, which it answers without the server while off
+    /// or in the Internet profile; one read at a time.
+    /// </summary>
+    private async Task FetchSavedAsync()
+    {
+        if (!_savedMode || _readingSaved)
+        {
+            return;
+        }
+        _readingSaved = true;
+        IsRefreshing = true;
+        try
+        {
+            var response = await _gateway.ListServicesAsync(CancellationToken.None);
+            if (!_savedMode || response.Error is not null)
+            {
+                return;
+            }
+            var services = response.Services ?? new ServiceList();
+            SavedSnapshot = LanSnapshot.From(_knownPeers, services, _ownAddress);
+            var asOf = services.AsOf is { } at ? Text.When(at) : null;
+            var note = IsSavedOff
+                ? ProductInfo.Fill(Strings.SavedListOff)
+                : Strings.SavedListInternet;
+            SavedNote = asOf is null ? note : Names.Format(Strings.SavedListAsOf, note, asOf);
+            SnapshotChanged?.Invoke(this, EventArgs.Empty);
+        }
+        catch (AgentException)
+        {
+            // The saved list stays as it was; the status stream says when the agent is away.
+        }
+        finally
+        {
+            _readingSaved = false;
+            IsRefreshing = _fetching != -1;
+        }
     }
 
     private async Task ShowNoticeAsync(string notice)

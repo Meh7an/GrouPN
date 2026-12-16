@@ -38,6 +38,43 @@ public interface IFilePicker
     Task<PickedFile?> PickAsync();
 }
 
+/// <summary>An application the app picker offers, as the OS names it.</summary>
+/// <param name="Path">The executable's full path: the id an application rule stores.</param>
+/// <param name="Name">The name people know it by: the shortcut's, else the file's description.</param>
+/// <param name="IsRunning">Whether a process runs it now.</param>
+/// <param name="IsStoreApp">
+/// Whether it is a Store app, whose path holds its version, so a rule stops matching after an
+/// update.
+/// </param>
+public sealed record AppCandidate(string Path, string Name, bool IsRunning, bool IsStoreApp);
+
+/// <summary>The applications on this device, for application rules.</summary>
+public interface IAppCatalog
+{
+    /// <summary>Start menu apps and running apps, one entry per executable.</summary>
+    Task<IReadOnlyList<AppCandidate>> ListAsync();
+
+    /// <summary>Asks the user for an executable; null when they cancelled.</summary>
+    Task<AppCandidate?> BrowseAsync();
+
+    /// <summary>
+    /// The name to show for a rule's executable, and whether it is on this device; a rule can
+    /// come from another device's rules file.
+    /// </summary>
+    AppCandidate? Describe(string path);
+}
+
+/// <summary>No applications: for places with no catalog, such as tests that need none.</summary>
+public sealed class NoApps : IAppCatalog
+{
+    public Task<IReadOnlyList<AppCandidate>> ListAsync() =>
+        Task.FromResult<IReadOnlyList<AppCandidate>>([]);
+
+    public Task<AppCandidate?> BrowseAsync() => Task.FromResult<AppCandidate?>(null);
+
+    public AppCandidate? Describe(string path) => null;
+}
+
 /// <summary>How saving an exported file ended.</summary>
 public enum SaveResult
 {

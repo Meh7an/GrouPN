@@ -63,6 +63,9 @@
                             Command="{x:Bind Shell.ShowImportCommand}"
                             Text="{x:Bind vm:Strings.MoreImportBundle}" />
                         <MenuFlyoutItem
+                            Command="{x:Bind Shell.ShowAdaptersCommand}"
+                            Text="{x:Bind vm:Strings.AdaptersMenu}" />
+                        <MenuFlyoutItem
                             Command="{x:Bind Shell.ShowDiagnosticsCommand}"
                             Text="{x:Bind vm:Strings.MoreDiagnostics}" />
                         <MenuFlyoutItem
@@ -117,8 +120,10 @@
                     ViewModel="{x:Bind Shell.FirstRun}"
                     Visibility="{x:Bind local:MainPage.IsBundlePage(Shell.Page), Mode=OneWay}" />
                 <views:StatusView
+                    ShowAdapters="{x:Bind Shell.ShowAdaptersCommand}"
                     ShowDiagnostics="{x:Bind Shell.ShowDiagnosticsCommand}"
                     ShowRules="{x:Bind Shell.ShowRulesCommand}"
+                    ShowServices="{x:Bind Shell.ShowServicesCommand}"
                     ViewModel="{x:Bind Shell.Status}"
                     Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 0), Mode=OneWay}" />
                 <views:PeersView
@@ -145,6 +150,9 @@
                 <views:SettingsView
                     Settings="{x:Bind Shell.Settings}"
                     Visibility="{x:Bind local:MainPage.Is(Shell.Page, 9), Mode=OneWay}" />
+                <views:AdaptersView
+                    Adapters="{x:Bind Shell.Adapters}"
+                    Visibility="{x:Bind local:MainPage.Is(Shell.Page, 10), Mode=OneWay}" />
             </Grid>
         </ContentControl>
     </Grid>

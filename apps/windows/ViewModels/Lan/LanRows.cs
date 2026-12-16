@@ -1,3 +1,5 @@
+using GrouPN.Agent.V1;
+
 namespace GrouPN.ViewModels.Lan;
 
 /// <summary>What the Peers and Services views show instead of, or with, their lists.</summary>
@@ -33,6 +35,11 @@ public enum ServiceAction
     Open,
     /// <summary>Reads the lists again for a service the last check did not reach.</summary>
     CheckAgain,
+    /// <summary>
+    /// No button: from the saved list, a service not reachable now, or one whose peer's address
+    /// is not known.
+    /// </summary>
+    None,
 }
 
 /// <summary>One row of the peers list.</summary>
@@ -50,6 +57,10 @@ public sealed record PeerRow(
 /// <param name="Note">"No answer at 09:02" for a service the last check did not reach.</param>
 /// <param name="Endpoint">"10.66.0.24:445", what Copy puts on the clipboard.</param>
 /// <param name="Link">The browser link for a web service; null otherwise.</param>
+/// <param name="AccessLine">"Access: follows the profile", "· set by you" for an override.</param>
+/// <param name="LevelIndex">The level menu's checked choice, as <see cref="LevelText"/>'s.</param>
+/// <param name="DefaultChoice">The menu's first choice: the peer's level, named.</param>
+/// <param name="IsKept">From the saved list: reachable now by its level.</param>
 public sealed record ServiceRow(
     string Peer,
     string Name,
@@ -61,13 +72,27 @@ public sealed record ServiceRow(
     string ActionName,
     string Endpoint,
     Uri? Link,
-    string AccessibleName)
+    string AccessibleName,
+    Transport Transport = Transport.Tcp,
+    uint Port = 0,
+    string AccessLine = "",
+    int LevelIndex = LevelText.DefaultIndex,
+    string DefaultChoice = "",
+    bool IsKept = false)
 {
     public bool HasNote => Note is not null;
 
     public bool CanOpen => Link is not null;
 
+    public bool HasAction => Action != ServiceAction.None;
+
     public string CopyLabel => Names.Format(Strings.CopyEndpoint, Endpoint);
+
+    /// <summary>The row's More button: "More for Remote desktop".</summary>
+    public string MoreName => Names.Format(Strings.ServiceMore, Name);
+
+    /// <summary>The level menu's radio group, one per service across every menu.</summary>
+    public string LevelGroup => $"level:{Peer}/{Transport}/{Port}";
 }
 
 /// <summary>A peer's services under its heading, "nas-04 · 10.66.0.24".</summary>

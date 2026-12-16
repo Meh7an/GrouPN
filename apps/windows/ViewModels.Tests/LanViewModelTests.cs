@@ -136,7 +136,8 @@ public sealed class LanViewModelTests
         Assert.AreEqual("Check Photos web app again", photos.ActionName);
         Assert.AreEqual(new Uri("http://10.66.0.24:8080/"), photos.Link);
         Assert.AreEqual(
-            "Photos web app, TCP 8080, Not reachable, No answer at 09:02",
+            "Photos web app, TCP 8080, Not reachable, No answer at 09:02, "
+                + "Access: follows the profile",
             photos.AccessibleName);
 
         var media = Row(model, 8096);

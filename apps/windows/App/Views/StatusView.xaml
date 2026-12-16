@@ -161,6 +161,89 @@
 
                     <Grid
                         Style="{StaticResource GrouPNRowStyle}"
+                        Visibility="{x:Bind ViewModel.IsNetworkRowVisible, Mode=OneWay}">
+                        <!-- From large Text sizes the link moves to the second row (code). -->
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Style="{StaticResource GrouPNRowLabelStyle}"
+                            Text="{x:Bind vm:Strings.NetworkLabel}" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                Text="{x:Bind ViewModel.NetworkName, Mode=OneWay}"
+                                TextWrapping="WrapWholeWords"
+                                Visibility="{x:Bind local:LanFormat.Unless(ViewModel.IsNetworkDown), Mode=OneWay}" />
+                            <Grid
+                                ColumnSpacing="4"
+                                Visibility="{x:Bind ViewModel.IsNetworkDown, Mode=OneWay}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    Margin="0,4,0,0"
+                                    VerticalAlignment="Top"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                                    Glyph="&#xE7BA;" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Text="{x:Bind ViewModel.NetworkName, Mode=OneWay}"
+                                    TextWrapping="WrapWholeWords" />
+                            </Grid>
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.NetworkDetail, Mode=OneWay}"
+                                TextWrapping="WrapWholeWords" />
+                            <Grid
+                                ColumnSpacing="4"
+                                Visibility="{x:Bind ViewModel.HasNetworkWarning, Mode=OneWay}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    Margin="0,2,0,0"
+                                    VerticalAlignment="Top"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource GrouPNStatusBypassedForegroundBrush}"
+                                    Glyph="&#xE7BA;" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Foreground="{ThemeResource GrouPNStatusBypassedForegroundBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind ViewModel.NetworkWarning, Mode=OneWay}"
+                                    TextWrapping="WrapWholeWords" />
+                            </Grid>
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.NetworkEnforcement, Mode=OneWay}"
+                                TextWrapping="WrapWholeWords"
+                                Visibility="{x:Bind ViewModel.HasNetworkEnforcement, Mode=OneWay}" />
+                        </StackPanel>
+                        <HyperlinkButton
+                            x:Name="NetworkLink"
+                            Grid.Column="2"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="{x:Bind vm:Strings.AdaptersTitle}"
+                            Command="{x:Bind ShowAdapters, Mode=OneWay}"
+                            Content="{x:Bind vm:Strings.AdaptersButton}" />
+                    </Grid>
+
+                    <Grid
+                        Style="{StaticResource GrouPNRowStyle}"
                         Visibility="{x:Bind ViewModel.IsRulesRowVisible, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -175,6 +258,24 @@
                             Grid.Column="1"
                             Command="{x:Bind ShowRules, Mode=OneWay}"
                             Content="{x:Bind vm:Strings.EditRules}" />
+                    </Grid>
+
+                    <Grid
+                        Style="{StaticResource GrouPNRowStyle}"
+                        Visibility="{x:Bind ViewModel.IsKeptRowVisible, Mode=OneWay}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="{x:Bind ViewModel.KeptSummary, Mode=OneWay}"
+                            TextWrapping="WrapWholeWords" />
+                        <HyperlinkButton
+                            Grid.Column="1"
+                            Command="{x:Bind ShowServices, Mode=OneWay}"
+                            Content="{x:Bind vm:Strings.ServicesLink}" />
                     </Grid>
                 </StackPanel>
             </Border>

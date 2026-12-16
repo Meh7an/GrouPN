@@ -107,6 +107,8 @@ public sealed class LanSnapshot
         {
             spoken.Add(note);
         }
+        var access = LevelText.AccessLine(entry);
+        spoken.Add(access);
         return new ServiceRow(
             entry.Peer,
             service.Name,
@@ -118,7 +120,52 @@ public sealed class LanSnapshot
             name,
             endpoint,
             link,
-            string.Join(Strings.NameSeparator, spoken));
+            string.Join(Strings.NameSeparator, spoken),
+            service.Transport,
+            service.Port,
+            access,
+            LevelText.IndexOf(entry),
+            LevelText.DefaultChoice(entry));
+    }
+
+    /// <summary>
+    /// A service's row from the list saved at the last sync, while off or in the Internet
+    /// profile: whether its level keeps it reachable now, and Copy only then, and only with its
+    /// peer's address known.
+    /// </summary>
+    public ServiceRow SavedRow(ServiceEntry entry, bool off)
+    {
+        var service = entry.Service;
+        var address = Find(entry.Peer) is { } status ? AddressOf(status) : "";
+        var endpoint = LanText.Endpoint(address, service.Port);
+        var kept = LevelText.Reaches(entry.EffectiveLevel, off);
+        var port = Names.Format(
+            Strings.ServicePort,
+            LanText.TransportName(service.Transport),
+            service.Port);
+        var state = kept ? Strings.ServiceKept
+            : off ? ProductInfo.Fill(Strings.ServiceNotWhileOff)
+            : Strings.ServiceNotInProfile;
+        var action = kept && address.Length > 0 ? ServiceAction.Copy : ServiceAction.None;
+        var access = LevelText.AccessLine(entry);
+        return new ServiceRow(
+            entry.Peer,
+            service.Name,
+            string.Join(Strings.LineSeparator, port, state),
+            null,
+            kept ? ReachabilityKind.Reachable : ReachabilityKind.NotChecked,
+            action,
+            Strings.ActionCopy,
+            Names.Format(Strings.CopyEndpoint, endpoint),
+            endpoint,
+            null,
+            string.Join(Strings.NameSeparator, service.Name, port, state, access),
+            service.Transport,
+            service.Port,
+            access,
+            LevelText.IndexOf(entry),
+            LevelText.DefaultChoice(entry),
+            kept);
     }
 
     public static string AddressOf(PeerStatus status) => status.Peer?.Host?.Address ?? "";

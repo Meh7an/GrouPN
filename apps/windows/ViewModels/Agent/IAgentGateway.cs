@@ -57,6 +57,28 @@ public interface IAgentGateway
         IEnumerable<LocalService> services,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Sets this device's own access level for a peer's service; a null level clears it, so the
+    /// level the peer announces applies again.
+    /// </summary>
+    Task<SetServiceLevelResponse> SetServiceLevelAsync(
+        string peer,
+        Transport transport,
+        uint port,
+        AccessLevel? level,
+        CancellationToken cancellationToken);
+
+    /// <summary>Sets one adapter's rule: preferred with a priority, or never.</summary>
+    Task<SetAdapterRuleResponse> SetAdapterRuleAsync(
+        string id,
+        AdapterRule rule,
+        CancellationToken cancellationToken);
+
+    /// <summary>Takes one adapter's rule away, which leaves it automatic.</summary>
+    Task<ClearAdapterRuleResponse> ClearAdapterRuleAsync(
+        string id,
+        CancellationToken cancellationToken);
+
     /// <summary>Returns both rule lists, each in the order its rules were added.</summary>
     Task<ListRulesResponse> ListRulesAsync(CancellationToken cancellationToken);
 

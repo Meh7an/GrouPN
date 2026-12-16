@@ -17,6 +17,12 @@ public readonly record struct ParsedRule(RoutingRule? Rule, string? Error);
 /// </summary>
 public static class RuleText
 {
+    /// <summary>How an application rule's value starts, as the agent and rules file take it.</summary>
+    public const string AppPrefix = "app:";
+
+    /// <summary>The longest application id the agent takes, in characters.</summary>
+    public const int MaxAppIdLength = 1024;
+
     private const int MaxDomainLength = 253;
     private const int AddressBits = 32;
 
@@ -30,6 +36,10 @@ public static class RuleText
         if (input.Length == 0)
         {
             return Invalid(Strings.RuleValueEmpty);
+        }
+        if (input.StartsWith(AppPrefix, StringComparison.Ordinal))
+        {
+            return ParseApp(input[AppPrefix.Length..]);
         }
         if (input.Contains('/'))
         {
@@ -59,7 +69,7 @@ public static class RuleText
             RoutingRule.RuleOneofCase.DomainSuffix => rule.DomainSuffix,
             RoutingRule.RuleOneofCase.Ip => rule.Ip,
             RoutingRule.RuleOneofCase.Cidr => rule.Cidr,
-            RoutingRule.RuleOneofCase.App => "app:" + rule.App.Id,
+            RoutingRule.RuleOneofCase.App => AppPrefix + rule.App.Id,
             _ => "",
         };
 
@@ -262,6 +272,36 @@ public static class RuleText
 
     private static string FormatRange(uint network, int prefix) =>
         string.Create(CultureInfo.InvariantCulture, $"{FormatAddress(network)}/{prefix}");
+
+    public static bool IsApp(RoutingRule rule) => rule.RuleCase == RoutingRule.RuleOneofCase.App;
+
+    /// <summary>
+    /// Whether two application ids name the same rule, as the agent compares them: without
+    /// regard to case, and with "/" the same as "\".
+    /// </summary>
+    public static bool SameApp(string left, string right) =>
+        string.Equals(
+            left.Replace('/', '\\'),
+            right.Replace('/', '\\'),
+            StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether <paramref name="rule"/> is the same rule as <paramref name="other"/>.</summary>
+    public static bool SameRule(RoutingRule rule, RoutingRule other) =>
+        IsApp(rule) && IsApp(other) ? SameApp(rule.App.Id, other.App.Id) : rule.Equals(other);
+
+    /// <summary>The checks the agent makes on an application id.</summary>
+    private static ParsedRule ParseApp(string id)
+    {
+        if (id.Length == 0 || id.Length > MaxAppIdLength)
+        {
+            return Invalid(Strings.RuleAppInvalid);
+        }
+        if (id.Any(char.IsControl) || char.IsWhiteSpace(id[0]) || char.IsWhiteSpace(id[^1]))
+        {
+            return Invalid(Strings.RuleAppInvalid);
+        }
+        return new ParsedRule(new RoutingRule { App = new AppRule { Id = id } }, null);
+    }
 
     private static ParsedRule Invalid(string error) => new(null, error);
 }

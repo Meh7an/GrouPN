@@ -3,7 +3,10 @@
 use std::{fmt, str::FromStr};
 
 use contract::AgentError;
-use shared::{AgentStatus, ConnectionState, RuleCounts, Selection};
+use shared::{
+    AdapterEnforcement, AdapterKind, AdapterRule, AdapterSkip, AdapterStatus, AgentStatus,
+    AppEnforcement, ConnectionState, RuleCounts, Selection,
+};
 
 use crate::{
     FakeAgent, Fault, HealthMode, ParseError, Phase,
@@ -24,6 +27,10 @@ commands:
   lan sample | lan empty                         the sample peers and services, or none
   local sample | local empty                     this device's sample services, or none
   health ok | crash-loop | stale-stream          the health the status reports
+  adapters sample | failover | none              the machine's adapters: the design's sample,
+                                                 the same with Ethernet passed over, or none
+  apps exact | best-effort | not-yet             how far app rules are enforced
+  adapter-rules exact | best-effort | not-yet    how far adapter rules are enforced
   status            print the status
   help               print this text
   quit               stop the fake agent";
@@ -58,6 +65,12 @@ pub enum Command {
     Local(bool),
     /// Reports this health from now on: a crash loop, a stale stream, or all well.
     Health(HealthMode),
+    /// Gives the machine these adapters.
+    Adapters(SampleAdapters),
+    /// Says app rules are enforced this far.
+    Apps(AppEnforcement),
+    /// Says adapter rules are enforced this far.
+    AdapterRules(AdapterEnforcement),
     Status,
     Help,
     Quit,
@@ -99,6 +112,19 @@ impl FromStr for Command {
             ["local", "sample"] => Self::Local(true),
             ["local", "empty"] => Self::Local(false),
             ["health", mode] => Self::Health(mode.parse()?),
+            ["adapters", "sample"] => Self::Adapters(SampleAdapters::Sample),
+            ["adapters", "failover"] => Self::Adapters(SampleAdapters::Failover),
+            ["adapters", "none"] => Self::Adapters(SampleAdapters::None),
+            ["apps", level] => Self::Apps(match enforcement(level)? {
+                Enforcement::Exact => AppEnforcement::Exact,
+                Enforcement::BestEffort => AppEnforcement::BestEffort,
+                Enforcement::NotYet => AppEnforcement::NotYet,
+            }),
+            ["adapter-rules", level] => Self::AdapterRules(match enforcement(level)? {
+                Enforcement::Exact => AdapterEnforcement::Exact,
+                Enforcement::BestEffort => AdapterEnforcement::BestEffort,
+                Enforcement::NotYet => AdapterEnforcement::NotYet,
+            }),
             ["status"] => Self::Status,
             ["help"] => Self::Help,
             ["quit" | "exit"] => Self::Quit,
@@ -111,6 +137,80 @@ impl FromStr for Command {
 fn count(word: &str) -> Result<u32, ParseError> {
     word.parse()
         .map_err(|_| ParseError::new(format!("{word:?} is not a rule count")))
+}
+
+/// The machine adapters the console can set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SampleAdapters {
+    /// The design's page: Ethernet carrying everything, Wi-Fi, Tailscale and a VM switch.
+    Sample,
+    /// The same with Ethernet passed over and Wi-Fi carrying the tunnel.
+    Failover,
+    None,
+}
+
+impl SampleAdapters {
+    fn adapters(self) -> Vec<AdapterStatus> {
+        let failover = self == Self::Failover;
+        let adapter = |id: &str, name: &str, kind: AdapterKind| AdapterStatus {
+            id: id
+                .parse()
+                .unwrap_or_else(|_| unreachable!("sample ids are valid")),
+            name: name.to_owned(),
+            kind: Some(kind),
+            present: true,
+            usable: true,
+            rule: AdapterRule::Automatic,
+            skipped: None,
+            carries_tunnel: false,
+            carries_direct: false,
+        };
+        match self {
+            Self::None => Vec::new(),
+            Self::Sample | Self::Failover => vec![
+                AdapterStatus {
+                    skipped: failover.then_some(AdapterSkip::Failing),
+                    carries_tunnel: !failover,
+                    carries_direct: true,
+                    ..adapter("{E7A1-ETHERNET}", "Ethernet", AdapterKind::Wired)
+                },
+                AdapterStatus {
+                    carries_tunnel: failover,
+                    ..adapter("{51F0-WIFI}", "Wi-Fi", AdapterKind::Wireless)
+                },
+                AdapterStatus {
+                    skipped: Some(AdapterSkip::Tailscale),
+                    ..adapter("{7A11-TAILSCALE}", "Tailscale", AdapterKind::Tunnel)
+                },
+                AdapterStatus {
+                    skipped: Some(AdapterSkip::Virtual),
+                    ..adapter(
+                        "{0D5E-VSWITCH}",
+                        "vEthernet (Default Switch)",
+                        AdapterKind::Virtual,
+                    )
+                },
+            ],
+        }
+    }
+}
+
+/// How far a kind of rule is enforced, as the console's words name it.
+enum Enforcement {
+    Exact,
+    BestEffort,
+    NotYet,
+}
+
+fn enforcement(word: &str) -> Result<Enforcement, ParseError> {
+    match word {
+        "exact" => Ok(Enforcement::Exact),
+        "best-effort" => Ok(Enforcement::BestEffort),
+        "not-yet" => Ok(Enforcement::NotYet),
+        _ => Err(ParseError::new(format!(
+            "{word:?} is not exact, best-effort or not-yet"
+        ))),
+    }
 }
 
 fn probe(word: &str) -> Result<Probe, ParseError> {
@@ -188,6 +288,18 @@ pub fn apply(agent: &FakeAgent, command: Command) -> Result<String, Refusal> {
             agent.set_health(mode);
             return Ok(format!("health {mode}"));
         }
+        Command::Adapters(sample) => {
+            agent.set_adapters(sample.adapters());
+            return Ok(format!("adapters {sample:?}"));
+        }
+        Command::Apps(enforcement) => {
+            agent.set_app_enforcement(enforcement);
+            return Ok(format!("app rules {enforcement:?}"));
+        }
+        Command::AdapterRules(enforcement) => {
+            agent.set_adapter_enforcement(enforcement);
+            return Ok(format!("adapter rules {enforcement:?}"));
+        }
         Command::Help => return Ok(HELP.to_owned()),
         Command::Status | Command::Quit => {}
     }
@@ -255,7 +367,31 @@ mod tests {
         );
         assert_eq!("lan empty".parse(), Ok(Command::Lan(false)));
         assert_eq!("local sample".parse(), Ok(Command::Local(true)));
+        assert_eq!(
+            "adapters failover".parse(),
+            Ok(Command::Adapters(SampleAdapters::Failover))
+        );
+        assert_eq!(
+            "apps best-effort".parse(),
+            Ok(Command::Apps(AppEnforcement::BestEffort))
+        );
+        assert_eq!(
+            "adapter-rules not-yet".parse(),
+            Ok(Command::AdapterRules(AdapterEnforcement::NotYet))
+        );
         assert_eq!("exit".parse(), Ok(Command::Quit));
+    }
+
+    #[test]
+    fn test_sample_adapters_carry_by_the_design() {
+        let sample = SampleAdapters::Sample.adapters();
+        assert_eq!(sample.len(), 4);
+        assert!(sample[0].carries_tunnel && sample[0].carries_direct);
+        let failover = SampleAdapters::Failover.adapters();
+        assert_eq!(failover[0].skipped, Some(AdapterSkip::Failing));
+        assert!(!failover[0].carries_tunnel && failover[0].carries_direct);
+        assert!(failover[1].carries_tunnel);
+        assert!(SampleAdapters::None.adapters().is_empty());
     }
 
     #[test]
@@ -265,6 +401,8 @@ mod tests {
         assert!("peer phone-03 away".parse::<Command>().is_err());
         assert!("service nas-04 70000 reachable".parse::<Command>().is_err());
         assert!("service nas-04 8080 maybe".parse::<Command>().is_err());
+        assert!("apps sometimes".parse::<Command>().is_err());
+        assert!("adapters many".parse::<Command>().is_err());
         assert!("connect".parse::<Command>().is_err());
     }
 }

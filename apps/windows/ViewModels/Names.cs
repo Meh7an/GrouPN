@@ -39,7 +39,7 @@ public static class Names
                 Format(Strings.ErrorRuleInvalid, ProblemWith(error.Invalid)),
             Error.KindOneofCase.Rule when error.Rule.AlreadyInList is { } taken => Format(
                 Strings.RuleAlreadyInOther,
-                Rules.RuleText.Value(taken.Rule ?? new RoutingRule()),
+                Shown(taken.Rule ?? new RoutingRule()),
                 Rules.RuleText.ListName(taken.List)),
             _ => ProductInfo.Fill(Strings.ErrorRefused),
         };
@@ -58,6 +58,9 @@ public static class Names
             ValidationError.ProblemOneofCase.Domain => Strings.SkipDomain,
             ValidationError.ProblemOneofCase.RuleListHeader => Strings.SkipHeader,
             ValidationError.ProblemOneofCase.RuleOutsideList => Strings.SkipOutsideList,
+            ValidationError.ProblemOneofCase.AppId => Strings.SkipApp,
+            ValidationError.ProblemOneofCase.AdapterId => Strings.SkipAdapter,
+            ValidationError.ProblemOneofCase.AdapterLine => Strings.SkipAdapterLine,
             _ => Strings.SkipInvalid,
         };
 
@@ -110,8 +113,16 @@ public static class Names
                 ? Format(Strings.ErrorPortInUseUnknown, error.PortInUse.Port)
                 : Format(Strings.ErrorPortInUse, error.PortInUse.Port, error.PortInUse.By),
             AgentError.KindOneofCase.RuleNotFound => Strings.ErrorRuleNotFound,
-            _ =>ProductInfo.Fill(Strings.ErrorRefused),
+            AgentError.KindOneofCase.ServiceNotFound =>
+                Format(Strings.ErrorServiceNotFound, error.ServiceNotFound.Peer),
+            _ => ProductInfo.Fill(Strings.ErrorRefused),
         };
+
+    /// <summary>A rule as an error names it: an application by its file name.</summary>
+    private static string Shown(RoutingRule rule) =>
+        Rules.RuleText.IsApp(rule)
+            ? Rules.RuleRow.FileName(rule.App.Id)
+            : Rules.RuleText.Value(rule);
 
     internal static string Format(string format, params object[] args) =>
         string.Format(CultureInfo.CurrentCulture, format, args);

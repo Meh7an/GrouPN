@@ -3,8 +3,9 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace GrouPN.ViewModels.Lan;
 
 /// <summary>
-/// The Services view: the peers' services grouped by peer, with an All or Reachable filter.
-/// This device's own services are M5.3's.
+/// The Services view: the peers' services grouped by peer, with an All or Reachable filter and
+/// each service's access level. While off or in the Internet profile it shows the list the
+/// agent saved, marking the services their level keeps reachable now.
 /// </summary>
 public sealed partial class ServicesViewModel : ObservableObject
 {
@@ -19,6 +20,13 @@ public sealed partial class ServicesViewModel : ObservableObject
     {
         _lan = lan;
         _lan.SnapshotChanged += (_, _) => Render();
+        _lan.PropertyChanged += (_, changed) =>
+        {
+            if (changed.PropertyName == nameof(LanViewModel.State))
+            {
+                Render();
+            }
+        };
         Render();
     }
 
@@ -44,14 +52,29 @@ public sealed partial class ServicesViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsNoneReachable { get; private set; }
 
+    /// <summary>The list shown is the agent's saved one, under its note.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsMessageVisible), nameof(IsListVisible))]
+    public partial bool IsSavedList { get; private set; }
+
+    /// <summary>The view shows the LAN message page instead of a list.</summary>
+    public bool IsMessageVisible => _lan.IsMessageVisible && !IsSavedList;
+
+    public bool IsListVisible => _lan.IsReady || IsSavedList;
+
     partial void OnFilterIndexChanged(int value) => Render();
 
     private void Render()
     {
-        var snapshot = _lan.Snapshot;
-        var rows = snapshot is null
-            ? []
-            : snapshot.Services.Select(entry => snapshot.Row(entry, _lan.Text)).ToList();
+        var live = _lan.Snapshot;
+        var saved = _lan.IsReady ? null : _lan.SavedSnapshot;
+        var rows = live is not null && _lan.IsReady
+            ? live.Services.Select(entry => live.Row(entry, _lan.Text)).ToList()
+            : saved is not null
+                ? saved.Services.Select(entry => saved.SavedRow(entry, _lan.IsSavedOff)).ToList()
+                : [];
+        var snapshot = _lan.IsReady ? live : saved;
+        IsSavedList = !_lan.IsReady && saved is not null;
         var reachable = rows.Count(row => row.Reach == ReachabilityKind.Reachable);
         AllLabel = Names.Format(Strings.FilterAll, rows.Count);
         ReachableLabel = Names.Format(Strings.FilterReachable, reachable);
@@ -64,6 +87,8 @@ public sealed partial class ServicesViewModel : ObservableObject
             .Select(group => new ServiceGroup(Heading(snapshot!, group.Key), [.. group]))];
         IsEmpty = snapshot is not null && rows.Count == 0;
         IsNoneReachable = rows.Count > 0 && Groups.Count == 0;
+        OnPropertyChanged(nameof(IsMessageVisible));
+        OnPropertyChanged(nameof(IsListVisible));
     }
 
     private static string Heading(LanSnapshot snapshot, string peer) =>

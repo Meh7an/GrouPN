@@ -28,6 +28,18 @@ public sealed partial class StatusView : UserControl
             typeof(StatusView),
             new PropertyMetadata(null));
 
+    public static readonly DependencyProperty ShowAdaptersProperty = DependencyProperty.Register(
+        nameof(ShowAdapters),
+        typeof(ICommand),
+        typeof(StatusView),
+        new PropertyMetadata(null));
+
+    public static readonly DependencyProperty ShowServicesProperty = DependencyProperty.Register(
+        nameof(ShowServices),
+        typeof(ICommand),
+        typeof(StatusView),
+        new PropertyMetadata(null));
+
     private readonly UISettings _settings = new();
 
     public StatusView()
@@ -51,6 +63,20 @@ public sealed partial class StatusView : UserControl
         set => SetValue(ViewModelProperty, value);
     }
 
+    /// <summary>The Network row's Adapters, which opens the Network adapters page.</summary>
+    public ICommand? ShowAdapters
+    {
+        get => (ICommand?)GetValue(ShowAdaptersProperty);
+        set => SetValue(ShowAdaptersProperty, value);
+    }
+
+    /// <summary>The kept services row's Services, which opens the Services view.</summary>
+    public ICommand? ShowServices
+    {
+        get => (ICommand?)GetValue(ShowServicesProperty);
+        set => SetValue(ShowServicesProperty, value);
+    }
+
     /// <summary>The rules row's Edit rules, which opens the Rules view.</summary>
     public ICommand? ShowRules
     {
@@ -59,15 +85,18 @@ public sealed partial class StatusView : UserControl
     }
 
     /// <summary>
-    /// Change exit route sits beside the exit's name, or under it once large text would squeeze
-    /// the name out.
+    /// Change exit route and Adapters sit beside their rows' text, or under it once large text
+    /// would squeeze the text out.
     /// </summary>
     private void PlaceExitLink()
     {
         var stacked = TextScale.IsLarge(_settings);
-        Grid.SetRow(ExitLink, stacked ? 1 : 0);
-        Grid.SetColumn(ExitLink, stacked ? 0 : 2);
-        Grid.SetColumnSpan(ExitLink, stacked ? 3 : 1);
+        foreach (var link in new[] { ExitLink, NetworkLink })
+        {
+            Grid.SetRow(link, stacked ? 1 : 0);
+            Grid.SetColumn(link, stacked ? 0 : 2);
+            Grid.SetColumnSpan(link, stacked ? 3 : 1);
+        }
     }
 
     private void OnProfilePicked(object sender, SelectionChangedEventArgs args)

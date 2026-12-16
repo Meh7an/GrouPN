@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Google.Protobuf.WellKnownTypes;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Agent;
+using GrouPN.ViewModels.Network;
 using State = GrouPN.Agent.V1.ConnectionState.StateOneofCase;
 
 namespace GrouPN.ViewModels.Status;
@@ -144,6 +145,41 @@ public sealed partial class StatusViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool IsRulesRowVisible { get; private set; }
+
+    /// <summary>"1 service kept while off", beside a link to Services.</summary>
+    [ObservableProperty]
+    public partial string KeptSummary { get; private set; } = "";
+
+    [ObservableProperty]
+    public partial bool IsKeptRowVisible { get; private set; }
+
+    /// <summary>The Network row: hidden while the agent lists no adapter.</summary>
+    [ObservableProperty]
+    public partial bool IsNetworkRowVisible { get; private set; }
+
+    [ObservableProperty]
+    public partial string NetworkName { get; private set; } = "";
+
+    [ObservableProperty]
+    public partial string NetworkDetail { get; private set; } = "";
+
+    /// <summary>No adapter can carry anything: the row reads as an error.</summary>
+    [ObservableProperty]
+    public partial bool IsNetworkDown { get; private set; }
+
+    /// <summary>The preferred adapter is passed over, and why.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNetworkWarning))]
+    public partial string? NetworkWarning { get; private set; }
+
+    public bool HasNetworkWarning => NetworkWarning is not null;
+
+    /// <summary>How far adapter rules apply here; null where they apply exactly.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNetworkEnforcement))]
+    public partial string? NetworkEnforcement { get; private set; }
+
+    public bool HasNetworkEnforcement => NetworkEnforcement is not null;
 
     /// <summary>Whether any of the address, exit route and rules rows shows.</summary>
     [ObservableProperty]
@@ -355,7 +391,8 @@ public sealed partial class StatusViewModel : ObservableObject
         var rules = status.Rules ?? new RuleCounts();
         var selection = ActiveSelection(connection) ?? status.Selection;
         var profile = selection?.Profile;
-        var hero = Hero(connection.StateCase, rules);
+        var kept = status.ServicesKept;
+        var hero = Hero(connection.StateCase, rules, kept);
         // While the app asks the agent again, the tray keeps showing the last status.
         var away = !_reachable && !_reconnecting;
         var crashLoop = status.Health?.Processes.Any(
@@ -377,15 +414,15 @@ public sealed partial class StatusViewModel : ObservableObject
             HeroAction.Cancel => Strings.ActionCancel,
             _ => Strings.ActionDisconnect,
         };
-        Title = HeroTitle(hero, rules);
+        Title = HeroTitle(hero, rules, kept);
         Subtitle = StaleSince(connection, status.Health) is { } since
             ? Names.Format(Strings.SubtitleNoReply, When(since))
-            : HeroSubtitle(hero, connection, profile);
+            : HeroSubtitle(hero, connection, profile, rules, kept);
 
         Exit = selection?.Exit ?? Exit.Reality;
         ExitName = Names.For(Exit);
         Exits = [.. status.Exits];
-        Routes = RouteLines(hero, status.Routes ?? new Routes(), rules);
+        Routes = RouteLines(hero, status.Routes ?? new Routes(), rules, kept);
         RoutesName = Names.Format(
             Strings.RoutesName,
             string.Join(Strings.RoutesSeparator, Routes.Select(line => line.Label)));
@@ -413,7 +450,21 @@ public sealed partial class StatusViewModel : ObservableObject
             hero is HeroState.Connected or HeroState.Connecting or HeroState.Reconnecting;
         RulesSummary = Summary(rules);
         IsRulesRowVisible = off || hero == HeroState.Connected;
-        IsInfoCardVisible = IsAddressRowVisible || IsExitRowVisible || IsRulesRowVisible;
+        IsKeptRowVisible = kept > 0 && (off || hero == HeroState.Connected);
+        KeptSummary = off
+            ? Plural(kept, Strings.KeptWhileOffOne, Strings.KeptWhileOffMany)
+            : Plural(kept, Strings.KeptInInternetOne, Strings.KeptInInternetMany);
+        var network = HasProfile
+            ? AdapterText.Summarize([.. status.Adapters], status.AdapterEnforcement)
+            : null;
+        IsNetworkRowVisible = network is not null;
+        NetworkName = network?.Name ?? "";
+        NetworkDetail = network?.Detail ?? "";
+        IsNetworkDown = network?.IsDown == true;
+        NetworkWarning = network?.Warning;
+        NetworkEnforcement = network?.Enforcement;
+        IsInfoCardVisible = IsAddressRowVisible || IsExitRowVisible || IsRulesRowVisible
+            || IsNetworkRowVisible;
         IsDownBannerVisible = hero == HeroState.Down;
         IsCrashLoopBannerVisible = !away && HasProfile && crashLoop;
 
@@ -443,14 +494,15 @@ public sealed partial class StatusViewModel : ObservableObject
             _ => null,
         };
 
-    private static HeroState Hero(State state, RuleCounts rules) =>
+    /// <summary>Off with always rules or kept services is the off state that uses the VPN.</summary>
+    private static HeroState Hero(State state, RuleCounts rules, uint kept) =>
         state switch
         {
             State.Connecting => HeroState.Connecting,
             State.Connected => HeroState.Connected,
             State.Reconnecting => HeroState.Reconnecting,
             State.Down => HeroState.Down,
-            _ => rules.Always > 0 ? HeroState.OffRules : HeroState.Off,
+            _ => rules.Always > 0 || kept > 0 ? HeroState.OffRules : HeroState.Off,
         };
 
     private static TrayMark Mark(HeroState hero) =>
@@ -463,9 +515,13 @@ public sealed partial class StatusViewModel : ObservableObject
             _ => TrayMark.Off,
         };
 
-    private static string HeroTitle(HeroState hero, RuleCounts rules) =>
+    private static string HeroTitle(HeroState hero, RuleCounts rules, uint kept) =>
         hero switch
         {
+            HeroState.OffRules when rules.Always == 0 => Plural(
+                kept,
+                Strings.TitleOffKeptOne,
+                Strings.TitleOffKeptMany),
             HeroState.OffRules => Plural(
                 rules.Always,
                 Strings.TitleOffRulesOne,
@@ -477,13 +533,23 @@ public sealed partial class StatusViewModel : ObservableObject
             _ => Strings.TitleOff,
         };
 
-    private string HeroSubtitle(HeroState hero, ConnectionState connection, Profile? profile)
+    private string HeroSubtitle(
+        HeroState hero,
+        ConnectionState connection,
+        Profile? profile,
+        RuleCounts rules,
+        uint kept)
     {
         var name = profile is { } known ? Names.For(known) : "";
         return hero switch
         {
             HeroState.Off => Strings.SubtitleOff,
-            HeroState.OffRules => Strings.SubtitleOffRules,
+            HeroState.OffRules when kept == 0 => Strings.SubtitleOffRules,
+            HeroState.OffRules when rules.Always == 0 => Strings.SubtitleOffKept,
+            HeroState.OffRules => Plural(
+                kept,
+                Strings.SubtitleOffRulesKeptOne,
+                Strings.SubtitleOffRulesKeptMany),
             HeroState.Connecting => Names.Format(Strings.SubtitleProfile, name),
             HeroState.Connected => Names.Format(
                 Strings.SubtitleConnected,
@@ -537,7 +603,11 @@ public sealed partial class StatusViewModel : ObservableObject
             : local.ToString("M", _culture);
     }
 
-    private IReadOnlyList<RouteLine> RouteLines(HeroState hero, Routes routes, RuleCounts rules)
+    private IReadOnlyList<RouteLine> RouteLines(
+        HeroState hero,
+        Routes routes,
+        RuleCounts rules,
+        uint kept)
     {
         if (hero == HeroState.Connecting)
         {
@@ -557,6 +627,12 @@ public sealed partial class StatusViewModel : ObservableObject
         {
             lines.Add(Line(Strings.SubjectLan, routes.Lan, lan: true));
         }
+        // Kept services ride the tunnel by pin where the profile would not route them.
+        if (kept > 0 && hero is HeroState.Off or HeroState.OffRules or HeroState.Connected)
+        {
+            var subject = Plural(kept, Strings.KeptServicesOne, Strings.KeptServicesMany);
+            lines.Add(Line(subject, RouteState.Through, lan: true));
+        }
         if (showAlways && always is { } alwaysRoute)
         {
             var subject = Plural(rules.Always, Strings.AlwaysRulesOne, Strings.AlwaysRulesMany);
@@ -565,7 +641,9 @@ public sealed partial class StatusViewModel : ObservableObject
         if (internet is { } internetRoute)
         {
             var subject = hero is HeroState.Off or HeroState.OffRules
-                ? showAlways ? Strings.SubjectEverythingElse : Strings.SubjectEverything
+                ? showAlways || kept > 0
+                    ? Strings.SubjectEverythingElse
+                    : Strings.SubjectEverything
                 : Strings.SubjectInternet;
             lines.Add(Line(subject, internetRoute, lan: false));
         }

@@ -15,12 +15,12 @@
     <Grid>
         <local:LanMessageView
             Shell="{x:Bind Shell, Mode=OneWay}"
-            Visibility="{x:Bind Shell.Lan.IsMessageVisible, Mode=OneWay}" />
+            Visibility="{x:Bind Shell.Lan.Services.IsMessageVisible, Mode=OneWay}" />
 
         <Grid
             Padding="16,12,16,0"
             RowSpacing="8"
-            Visibility="{x:Bind Shell.Lan.IsReady, Mode=OneWay}">
+            Visibility="{x:Bind Shell.Lan.Services.IsListVisible, Mode=OneWay}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -57,9 +57,20 @@
             <StackPanel Grid.Row="1" Spacing="8">
                 <InfoBar
                     IsClosable="False"
+                    IsOpen="{x:Bind Shell.Lan.Services.IsSavedList, Mode=OneWay}"
+                    Message="{x:Bind Shell.Lan.SavedNote, Mode=OneWay}"
+                    Severity="Informational" />
+                <InfoBar
+                    IsClosable="False"
                     IsOpen="{x:Bind Shell.Lan.HasStaleError, Mode=OneWay}"
                     Message="{x:Bind Shell.Lan.Error, Mode=OneWay}"
                     Severity="Warning" />
+                <InfoBar
+                    local:Live.Setting="Assertive"
+                    IsClosable="False"
+                    IsOpen="{x:Bind Shell.Lan.HasLevelError, Mode=OneWay}"
+                    Message="{x:Bind Shell.Lan.LevelError, Mode=OneWay}"
+                    Severity="Error" />
                 <InfoBar
                     local:Live.Setting="Polite"
                     IsClosable="False"

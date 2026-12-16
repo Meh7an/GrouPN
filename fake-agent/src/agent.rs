@@ -233,9 +233,9 @@ impl World {
         }
     }
 
-    /// The adapters with this device's rules laid over them, then an entry for each rule that
-    /// names an adapter that is not present, as the real agent lists them. A *never* rule leaves
-    /// the adapter out and so carries nothing.
+    /// The adapters with this device's rules laid over them, preferred ones first by priority as
+    /// the real agent tries them, then an entry for each rule that names an adapter that is not
+    /// present. A *never* rule leaves the adapter out and so carries nothing.
     fn adapters(&self) -> Vec<AdapterStatus> {
         let mut adapters: Vec<AdapterStatus> = self
             .machine_adapters
@@ -256,6 +256,10 @@ impl World {
                 }
             })
             .collect();
+        adapters.sort_by_key(|adapter| match adapter.rule {
+            AdapterRule::Prefer { priority } => (0, priority.get()),
+            AdapterRule::Automatic | AdapterRule::Never => (1, 0),
+        });
         let mut absent: Vec<&AdapterId> = self
             .adapter_rules
             .entries()
@@ -2633,8 +2637,10 @@ mod tests {
         );
         let adapters = agent.status().adapters;
         assert_eq!(adapters.len(), 2);
-        assert_eq!(adapters[0].rule, AdapterRule::Automatic);
-        assert!(adapters[0].carries_tunnel);
+        assert_eq!(adapters[0].id.as_str(), "wlan0");
+        let eth0 = adapters.iter().find(|a| a.id.as_str() == "eth0").unwrap();
+        assert_eq!(eth0.rule, AdapterRule::Automatic);
+        assert!(eth0.carries_tunnel);
     }
 
     #[tokio::test]

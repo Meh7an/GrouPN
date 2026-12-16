@@ -19,4 +19,22 @@ internal static class Ancestors
         }
         return node as T;
     }
+
+    /// <summary>The first element under <paramref name="root"/> that is a T and matches.</summary>
+    public static T? Below<T>(DependencyObject root, Func<T, bool> match)
+        where T : class
+    {
+        if (root is T found && match(found))
+        {
+            return found;
+        }
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            if (Below(VisualTreeHelper.GetChild(root, index), match) is { } inner)
+            {
+                return inner;
+            }
+        }
+        return null;
+    }
 }

@@ -86,6 +86,20 @@ internal sealed class FakeGateway : IAgentGateway
 
     public int LocalReads { get; private set; }
 
+    /// <summary>Each SetServiceLevel as (peer, port, level); a null level clears it.</summary>
+    public List<(string Peer, uint Port, AccessLevel? Level)> LevelsSet { get; } = [];
+
+    /// <summary>Answers SetServiceLevel instead of making the change.</summary>
+    public Error? LevelRefusal { get; set; }
+
+    /// <summary>Each adapter rule change as "prefer 10 ID", "never ID", "auto ID".</summary>
+    public List<string> AdapterChanges { get; } = [];
+
+    /// <summary>Answers adapter rule changes after the first <see cref="AdapterRefuseAfter"/>.</summary>
+    public Error? AdapterRefusal { get; set; }
+
+    public int AdapterRefuseAfter { get; set; }
+
     /// <summary>The lists ListRules answers; the rule calls change them as the agent would.</summary>
     public RuleLists Rules { get; set; } = SampleRules.Lists();
 
@@ -265,6 +279,46 @@ internal sealed class FakeGateway : IAgentGateway
         var sent = services.Select(service => service.Clone()).ToList();
         LocalSaves.Add(sent);
         return SetLocalReply(sent);
+    }
+
+    public Task<SetServiceLevelResponse> SetServiceLevelAsync(
+        string peer,
+        Transport transport,
+        uint port,
+        AccessLevel? level,
+        CancellationToken cancellationToken)
+    {
+        LevelsSet.Add((peer, port, level));
+        return Task.FromResult(LevelRefusal is { } refusal
+            ? new SetServiceLevelResponse { Error = refusal }
+            : new SetServiceLevelResponse { Done = new Done() });
+    }
+
+    public Task<SetAdapterRuleResponse> SetAdapterRuleAsync(
+        string id,
+        AdapterRule rule,
+        CancellationToken cancellationToken)
+    {
+        var word = rule.Kind == AdapterRuleKind.Never ? "never" : $"prefer {rule.Priority}";
+        AdapterChanges.Add($"{word} {id}");
+        if (AdapterRefusal is { } refusal && AdapterChanges.Count > AdapterRefuseAfter)
+        {
+            return Task.FromResult(new SetAdapterRuleResponse { Error = refusal });
+        }
+        return Task.FromResult(new SetAdapterRuleResponse
+        {
+            Entry = new AdapterRuleEntry { Id = id, Rule = rule.Clone() },
+        });
+    }
+
+    public Task<ClearAdapterRuleResponse> ClearAdapterRuleAsync(
+        string id,
+        CancellationToken cancellationToken)
+    {
+        AdapterChanges.Add($"auto {id}");
+        return Task.FromResult(AdapterRefusal is { } refusal && AdapterChanges.Count > AdapterRefuseAfter
+            ? new ClearAdapterRuleResponse { Error = refusal }
+            : new ClearAdapterRuleResponse { Cleared = true });
     }
 
     public Task<ListRulesResponse> ListRulesAsync(CancellationToken cancellationToken)

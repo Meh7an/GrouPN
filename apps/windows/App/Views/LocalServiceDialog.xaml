@@ -61,5 +61,20 @@
                 TextWrapping="WrapWholeWords"
                 Visibility="{x:Bind Editor.HasPortError, Mode=OneWay}" />
         </StackPanel>
+
+        <StackPanel Spacing="4">
+            <TextBlock
+                Style="{StaticResource BodyStrongTextBlockStyle}"
+                Text="{x:Bind vm:Strings.LevelDialogLabel}" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind vm:Strings.LevelDialogHint}"
+                TextWrapping="WrapWholeWords" />
+            <RadioButtons
+                AutomationProperties.Name="{x:Bind vm:Strings.LevelDialogLabel}"
+                ItemsSource="{x:Bind Editor.LevelNames}"
+                SelectedIndex="{x:Bind Editor.LevelIndex, Mode=TwoWay}" />
+        </StackPanel>
     </StackPanel>
 </ContentDialog>

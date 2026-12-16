@@ -1,5 +1,7 @@
 using CommunityToolkit.Mvvm.Input;
+using GrouPN.ViewModels;
 using GrouPN.ViewModels.Lan;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -28,6 +30,35 @@ public sealed partial class ServiceRowView : UserControl
     {
         get => (ServiceRow?)GetValue(RowProperty);
         set => SetValue(RowProperty, value);
+    }
+
+    /// <summary>The level menu's last choice, with the product's name.</summary>
+    public static string FullChoice => ProductInfo.Fill(Strings.LevelFull);
+
+    /// <summary>Puts focus on the row's More button.</summary>
+    public void FocusMore() => MoreButton.Focus(FocusState.Programmatic);
+
+    /// <summary>
+    /// Sets the level, then puts focus back on the same service's More button: reading the list
+    /// again rebuilds the rows, which took focus away with this one.
+    /// </summary>
+    private async void OnLevel(object sender, RoutedEventArgs args)
+    {
+        if (Row is not { } row
+            || sender is not FrameworkElement { Tag: string tag }
+            || !int.TryParse(tag, out var index)
+            || Ancestors.Find<ILanHost>(this) is not { Lan: { } lan } host)
+        {
+            return;
+        }
+        await lan.SetLevelAsync(row, index);
+        if (host is DependencyObject page)
+        {
+            // Low priority runs after the layout pass that builds the new rows.
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => Ancestors
+                .Below<ServiceRowView>(page, view => view.Row?.LevelGroup == row.LevelGroup)
+                ?.FocusMore());
+        }
     }
 
     private void OnAction(object sender, RoutedEventArgs args) =>

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
-  The Rules view (design/screens/ScreenRules.dc.html): what the rules do now, Add rule with
-  Import and Export behind More rule options, the All, Always and Never filter, then one list
-  most specific first, or the empty page.
+  The Rules view (design/screens/ScreenRules.dc.html): what the rules do now, how far app rules
+  apply here, Add rule (a domain or address, or an app) with Import and Export behind More rule
+  options, the All, Always, Never and Apps filter, then one list most specific first, or the
+  empty page.
 -->
 <UserControl
     x:Class="GrouPN.Views.RulesView"
@@ -21,6 +22,12 @@
                 IsOpen="True"
                 Message="{x:Bind Rules.StateLine, Mode=OneWay}"
                 Severity="{x:Bind local:RulesView.StateSeverity(Rules.IsBypassed), Mode=OneWay}" />
+
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind Rules.HasAppsNote, Mode=OneWay}"
+                Message="{x:Bind Rules.AppsNote, Mode=OneWay}"
+                Severity="{x:Bind local:RulesView.StateSeverity(Rules.IsAppsNoteWarning), Mode=OneWay}" />
 
             <InfoBar
                 local:Live.Setting="Assertive"
@@ -57,13 +64,19 @@
                 </Grid.ColumnDefinitions>
                 <Button
                     AutomationProperties.Name="{x:Bind vm:Strings.AddRule}"
-                    Click="OnAdd"
                     IsEnabled="{x:Bind Rules.CanEdit, Mode=OneWay}"
                     Style="{StaticResource AccentButtonStyle}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <FontIcon FontSize="14" Glyph="&#xE710;" />
                         <TextBlock Text="{x:Bind vm:Strings.AddRule}" />
+                        <FontIcon FontSize="12" Glyph="&#xE70D;" />
                     </StackPanel>
+                    <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                            <MenuFlyoutItem Click="OnAdd" Text="{x:Bind vm:Strings.AddRuleDomain}" />
+                            <MenuFlyoutItem Click="OnAddApp" Text="{x:Bind vm:Strings.AddRuleApp}" />
+                        </MenuFlyout>
+                    </Button.Flyout>
                 </Button>
                 <Button
                     Grid.Column="2"
@@ -100,11 +113,27 @@
                     TextWrapping="WrapWholeWords" />
             </StackPanel>
 
-            <controls:Segmented
+            <!--
+              Four filters with their counts fit beside each other only at normal Text sizes;
+              from large ones the same choices are a drop-down (code).
+            -->
+            <ComboBox
+                x:Name="FilterBox"
                 HorizontalAlignment="Stretch"
                 AutomationProperties.Name="{x:Bind vm:Strings.RulesFilterName}"
                 SelectedIndex="{x:Bind Rules.FilterIndex, Mode=TwoWay}"
-                Visibility="{x:Bind Rules.IsFilterShown, Mode=OneWay}">
+                Visibility="Collapsed">
+                <ComboBoxItem Content="{x:Bind Rules.AllLabel, Mode=OneWay}" />
+                <ComboBoxItem Content="{x:Bind Rules.AlwaysLabel, Mode=OneWay}" />
+                <ComboBoxItem Content="{x:Bind Rules.NeverLabel, Mode=OneWay}" />
+                <ComboBoxItem Content="{x:Bind Rules.AppsLabel, Mode=OneWay}" />
+            </ComboBox>
+
+            <controls:Segmented
+                x:Name="FilterBar"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.Name="{x:Bind vm:Strings.RulesFilterName}"
+                SelectedIndex="{x:Bind Rules.FilterIndex, Mode=TwoWay}">
                 <controls:SegmentedItem>
                     <TextBlock
                         Text="{x:Bind Rules.AllLabel, Mode=OneWay}"
@@ -120,6 +149,12 @@
                 <controls:SegmentedItem>
                     <TextBlock
                         Text="{x:Bind Rules.NeverLabel, Mode=OneWay}"
+                        TextAlignment="Center"
+                        TextWrapping="WrapWholeWords" />
+                </controls:SegmentedItem>
+                <controls:SegmentedItem>
+                    <TextBlock
+                        Text="{x:Bind Rules.AppsLabel, Mode=OneWay}"
                         TextAlignment="Center"
                         TextWrapping="WrapWholeWords" />
                 </controls:SegmentedItem>

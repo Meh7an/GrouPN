@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using GrouPN.Agent.V1;
+using GrouPN.ViewModels.Lan;
 
 namespace GrouPN.ViewModels.Local;
 
@@ -53,6 +54,7 @@ public sealed partial class LocalServiceEditor : ObservableObject
             Name = service.Name;
             TransportIndex = service.Transport == Transport.Udp ? UdpIndex : TcpIndex;
             Port = service.Port.ToString(CultureInfo.CurrentCulture);
+            LevelIndex = LevelText.DialogIndex(service.Level);
             _nameTyped = true;
             _portTyped = true;
         }
@@ -80,6 +82,14 @@ public sealed partial class LocalServiceEditor : ObservableObject
 
     [ObservableProperty]
     public partial string Port { get; set; } = "";
+
+    /// <summary>The level peers get by default, as <see cref="LevelText.Levels"/> indexes.</summary>
+    [ObservableProperty]
+    public partial int LevelIndex { get; set; }
+
+    /// <summary>The level picker's labels: "Follows their profile" and on.</summary>
+    public IReadOnlyList<string> LevelNames { get; } =
+        [.. LevelText.Levels.Select(LevelText.PeerChoice)];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNameError))]
@@ -133,7 +143,13 @@ public sealed partial class LocalServiceEditor : ObservableObject
     /// <summary>The service's name, protocol and port; null while a field is not valid.</summary>
     internal ServiceSpec? BuildSpec() =>
         IsValid && PortNumber() is { } port
-            ? new ServiceSpec { Name = Name.Trim(), Transport = ChosenTransport(), Port = port }
+            ? new ServiceSpec
+            {
+                Name = Name.Trim(),
+                Transport = ChosenTransport(),
+                Port = port,
+                Level = LevelText.Levels[Math.Clamp(LevelIndex, 0, LevelText.Levels.Count - 1)],
+            }
             : null;
 
     private void Check()
