@@ -208,7 +208,7 @@ struct ServicesView: View {
     private var lan: LanModel { shell.lan }
 
     var body: some View {
-        if lan.isMessageVisible {
+        if lan.services.isMessageVisible {
             LanMessageView(shell: shell)
         } else {
             list
@@ -232,6 +232,12 @@ struct ServicesView: View {
                     RefreshButton(lan: lan)
                 }
                 StaleErrorBanner(lan: lan)
+                if services.isSavedList {
+                    Banner(text: lan.savedNote, kind: .info)
+                }
+                if let error = lan.levelError {
+                    Banner(text: error, kind: .error)
+                }
             }
             .padding(Layout.margin)
             ScrollView {
@@ -279,8 +285,9 @@ private struct ServiceRows: View {
     }
 }
 
-/// One service: "TCP 445 · Reachable", a note for one the last check did not reach, and its
-/// button: Copy, Open in Browser or Check Again. Right-click offers Copy and Open as well.
+/// One service: "TCP 445 · Reachable", a note for one the last check did not reach, its access
+/// level, its button (Copy, Open in Browser or Check Again) and its More menu, which sets this
+/// device's level. Right-click offers Copy and Open as well.
 private struct ServiceRowView: View {
     let lan: LanModel
     let row: ServiceRow
@@ -297,6 +304,10 @@ private struct ServiceRowView: View {
                         .font(.caption)
                         .foregroundStyle(Tokens.statusDownForeground)
                 }
+                Text(row.accessLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(row.accessibleName)
@@ -306,23 +317,44 @@ private struct ServiceRowView: View {
                     .controlSize(.small)
                     .accessibilityHidden(true)
             }
-            Button(row.actionLabel) {
-                Task { await lan.performAction(row) }
+            if row.hasAction {
+                Button(row.actionLabel) {
+                    Task { await lan.performAction(row) }
+                }
+                .accessibilityLabel(row.actionName)
             }
-            .accessibilityLabel(row.actionName)
+            IconMenu(name: row.moreName, systemImage: "ellipsis") {
+                Picker(Strings.accessMenuHeading, selection: level) {
+                    ForEach(LevelChoice.all) { choice in
+                        Text(row.label(choice)).tag(choice)
+                    }
+                }
+                .pickerStyle(.inline)
+            }
+            .disabled(lan.isChangingLevel)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(minHeight: 52)
         .contextMenu {
-            Button(row.copyLabel) {
-                Task { await lan.copyService(row) }
+            if row.hasAction {
+                Button(row.copyLabel) {
+                    Task { await lan.copyService(row) }
+                }
             }
             if row.link != nil {
                 Button(Strings.actionOpen) {
                     Task { await lan.openService(row) }
                 }
             }
+        }
+    }
+
+    private var level: Binding<LevelChoice> {
+        Binding {
+            row.levelChoice
+        } set: { choice in
+            Task { await lan.setLevel(row, choice) }
         }
     }
 }

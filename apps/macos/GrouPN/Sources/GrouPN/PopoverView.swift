@@ -30,7 +30,8 @@ struct PopoverView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            case .main, .importBundle, .peerDetail, .localServices, .admin, .diagnostics:
+            case .main, .importBundle, .peerDetail, .localServices, .admin, .diagnostics,
+                .adapters:
                 if shell.isReconnectingToService {
                     Text(Strings.reconnectingToService)
                         .font(.callout)

@@ -12,6 +12,9 @@ public enum ServiceAction: Sendable, Equatable {
     case open
     /// Reads the lists again for a service the last check did not reach.
     case checkAgain
+    /// No button: from the saved list, a service not reachable now, or one whose peer's
+    /// address is not known.
+    case none
 }
 
 /// One row of the peers list.
@@ -46,11 +49,35 @@ public struct ServiceRow: Sendable, Equatable, Identifiable {
     public var accessibleName: String
     /// "TCP 445": a peer may announce the same port over TCP and UDP.
     public var port: String
+    public var transport: Transport
+    public var portNumber: UInt32
+    /// "Access: follows the profile", "· set by you" for an override.
+    public var accessLine: String
+    /// The level menu's checked choice.
+    public var levelChoice: LevelChoice
+    /// The menu's first choice: the peer's level, named.
+    public var defaultChoice: String
+    /// From the saved list: reachable now by its level.
+    public var isKept = false
 
     public var id: String { "\(peer) \(port)" }
 
+    public var hasAction: Bool {
+        action != .none
+    }
+
     public var copyLabel: String {
         Strings.copyEndpoint(endpoint)
+    }
+
+    /// The row's More menu: "More for Remote desktop".
+    public var moreName: String {
+        Strings.serviceMore(name)
+    }
+
+    /// The level menu's label for a choice: the default names the peer's level.
+    public func label(_ choice: LevelChoice) -> String {
+        choice.level.map(LevelText.choice) ?? defaultChoice
     }
 }
 
@@ -154,11 +181,12 @@ public struct LanSnapshot: Sendable {
             switch action {
             case .checkAgain: (Strings.actionCheckAgain, Strings.checkAgainName(service.name))
             case .open: (Strings.actionOpen, Strings.openServiceName(service.name))
-            case .copy: (Strings.actionCopy, Strings.copyEndpoint(endpoint))
+            case .copy, .none: (Strings.actionCopy, Strings.copyEndpoint(endpoint))
             }
         let port = LanText.port(service.transport, service.port)
         let state = LanText.reachName(reach)
         let note = text.reachNote(entry.reachability)
+        let access = LevelText.accessLine(entry)
         return ServiceRow(
             peer: entry.peer,
             name: service.name,
@@ -170,9 +198,50 @@ public struct LanSnapshot: Sendable {
             actionName: name,
             endpoint: endpoint,
             link: link,
-            accessibleName: ([service.name, port, state] + [note].compactMap { $0 })
+            accessibleName: ([service.name, port, state] + [note].compactMap { $0 } + [access])
                 .joined(separator: Strings.nameSeparator),
-            port: port
+            port: port,
+            transport: service.transport,
+            portNumber: service.port,
+            accessLine: access,
+            levelChoice: LevelText.choiceOf(entry),
+            defaultChoice: LevelText.defaultChoice(entry)
+        )
+    }
+
+    /// A service's row from the list saved at the last sync, while off or in the Internet
+    /// profile: whether its level keeps it reachable now, and Copy only then, and only with
+    /// its peer's address known.
+    public func savedRow(_ entry: ServiceEntry, off: Bool) -> ServiceRow {
+        let service = entry.service
+        let address = find(entry.peer).map(Self.addressOf) ?? ""
+        let endpoint = LanText.endpoint(address, service.port)
+        let kept = LevelText.reaches(entry.effectiveLevel, off: off)
+        let port = LanText.port(service.transport, service.port)
+        let state =
+            kept
+            ? Strings.serviceKept : off ? Strings.serviceNotWhileOff : Strings.serviceNotInProfile
+        let access = LevelText.accessLine(entry)
+        return ServiceRow(
+            peer: entry.peer,
+            name: service.name,
+            detail: [port, state].joined(separator: Strings.lineSeparator),
+            note: nil,
+            reach: kept ? .reachable : .notChecked,
+            action: kept && !address.isEmpty ? .copy : .none,
+            actionLabel: Strings.actionCopy,
+            actionName: Strings.copyEndpoint(endpoint),
+            endpoint: endpoint,
+            link: nil,
+            accessibleName: [service.name, port, state, access]
+                .joined(separator: Strings.nameSeparator),
+            port: port,
+            transport: service.transport,
+            portNumber: service.port,
+            accessLine: access,
+            levelChoice: LevelText.choiceOf(entry),
+            defaultChoice: LevelText.defaultChoice(entry),
+            isKept: kept
         )
     }
 }

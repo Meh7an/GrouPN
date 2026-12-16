@@ -20,6 +20,8 @@ public enum ShellPage: Sendable, Equatable {
     case admin
     /// More, then Diagnostics (or a banner's Open Diagnostics), with Back.
     case diagnostics
+    /// More, then Network Adapters, or Adapters on Status's Network row, with Back.
+    case adapters
 }
 
 /// The view the switcher shows on the main page.
@@ -58,6 +60,7 @@ public final class ShellModel {
     public let rules: RulesModel
     public let admin: AdminModel
     public let diagnostics: DiagnosticsModel
+    public let adapters: AdaptersModel
 
     public private(set) var page = ShellPage.starting {
         didSet { pageChanged(from: oldValue) }
@@ -91,6 +94,7 @@ public final class ShellModel {
         self.admin = admin
         self.diagnostics = diagnostics
         local = LocalServicesModel(gateway: gateway)
+        adapters = AdaptersModel(gateway: gateway, names: status.adapterNames)
         firstRun.onImported = { [weak self] in
             guard let self, page == .importBundle else { return }
             page = .main
@@ -103,7 +107,8 @@ public final class ShellModel {
     }
 
     public var isBackVisible: Bool {
-        [.importBundle, .peerDetail, .localServices, .admin, .diagnostics].contains(page)
+        [.importBundle, .peerDetail, .localServices, .admin, .diagnostics, .adapters]
+            .contains(page)
     }
 
     /// The Services view shows, so its message page keeps the way to this device's services,
@@ -201,6 +206,22 @@ public final class ShellModel {
         view = .rules
     }
 
+    /// Status's Services link beside the kept services: the Services view.
+    public func showServices() {
+        guard page == .main else { return }
+        view = .services
+    }
+
+    public var canShowAdapters: Bool {
+        page == .main
+    }
+
+    /// More, then Network Adapters, or Adapters on Status's Network row.
+    public func showAdapters() {
+        guard canShowAdapters else { return }
+        page = .adapters
+    }
+
     public func showImport() {
         guard canShowImport else { return }
         firstRun.reset()
@@ -263,6 +284,7 @@ public final class ShellModel {
         self.status.apply(status)
         lan.apply(status)
         rules.apply(status)
+        adapters.apply(status)
         admin.apply(status)
         diagnostics.apply(status)
         if !status.hasSelection {

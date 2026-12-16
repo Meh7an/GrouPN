@@ -48,6 +48,9 @@ public final class LanModel {
     @ObservationIgnored private var fetching: Int?
     @ObservationIgnored private var notices = 0
     @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var knownPeers = Groupn_Agent_V1_PeerList()
+    @ObservationIgnored private var readingSaved = false
+    @ObservationIgnored private var savedMode = false
 
     private var phase = Phase.none
     private var internet = false
@@ -66,6 +69,18 @@ public final class LanModel {
     public private(set) var notice: String?
     /// The page of the peer the user picked; nil before one is picked.
     public private(set) var detail: PeerDetailModel?
+    /// The services list the agent saved at its last sync, read while off or in the Internet
+    /// profile; nil in any other state and before a read. The peers in it are the ones last
+    /// read live, for their addresses only.
+    public private(set) var savedSnapshot: LanSnapshot?
+    /// Whether `savedSnapshot` is for the off state, else the Internet profile.
+    public private(set) var isSavedOff = false
+    /// The line above the saved list: what is reachable now, and when it was saved.
+    public private(set) var savedNote = ""
+    /// A level change is on its way: the level menus are off.
+    public private(set) var isChangingLevel = false
+    /// Why the last level change failed; nil after one that worked.
+    public private(set) var levelError: String?
 
     public init(
         gateway: any AgentGateway,
@@ -166,6 +181,7 @@ public final class LanModel {
             }
         internet = selection?.profile == .internet
         setConnected(phase == .connected && !internet)
+        setSavedMode(phase == .off || (phase == .connected && internet))
     }
 
     /// The agent stopped answering: the shell shows its own page; stop reading.
@@ -173,13 +189,49 @@ public final class LanModel {
         phase = .none
         internet = false
         setConnected(false)
+        setSavedMode(false)
     }
 
     /// Tells whether the Peers view, the Services view or a peer's page shows. While one does
-    /// and the LAN can be read, the lists are read now and every `refreshInterval`.
+    /// and the LAN can be read, the lists are read now and every `refreshInterval`; in the
+    /// saved-list states the saved list is read once as a page shows.
     public func setActive(_ active: Bool) {
+        let shown = active && !self.active
         self.active = active
         updateLoop()
+        if shown && savedMode {
+            Task { await fetchSaved() }
+        }
+    }
+
+    /// Sets this device's own access level for a row's service from its menu; the default
+    /// choice clears it. The list is read again after, so the row shows what the agent keeps.
+    public func setLevel(_ row: ServiceRow, _ choice: LevelChoice) async {
+        guard row.levelChoice != choice, !isChangingLevel else { return }
+        isChangingLevel = true
+        levelError = nil
+        do {
+            let response = try await gateway.setServiceLevel(
+                peer: row.peer,
+                transport: row.transport,
+                port: row.portNumber,
+                level: choice.level
+            )
+            isChangingLevel = false
+            if case .error(let refusal)? = response.result {
+                levelError = Names.describe(refusal)
+                return
+            }
+        } catch {
+            isChangingLevel = false
+            levelError = Names.describe(error)
+            return
+        }
+        if savedMode {
+            await fetchSaved()
+        } else {
+            await refresh()
+        }
     }
 
     /// Opens the page of the peer named `name`.
@@ -190,8 +242,12 @@ public final class LanModel {
         return page
     }
 
-    /// Reads both lists now; one read at a time per generation.
+    /// Reads both lists now, or the saved list in its states; one read at a time per generation.
     public func refresh() async {
+        if savedMode {
+            await fetchSaved()
+            return
+        }
         let generation = self.generation
         guard connected, fetching != generation else { return }
         fetching = generation
@@ -210,6 +266,7 @@ public final class LanModel {
             switch (peers.result, services?.result) {
             case (.peers(let peers)?, .services(let services)?):
                 error = nil
+                knownPeers = peers
                 snapshot = LanSnapshot(peers: peers, services: services, ownAddress: ownAddress)
             case (.error(let refusal)?, _), (_, .error(let refusal)?):
                 error = Names.describe(refusal)
@@ -244,7 +301,42 @@ public final class LanModel {
         case .open: await openService(row)
         case .checkAgain: await refresh()
         case .copy: await copyService(row)
+        case .none: break
         }
+    }
+
+    /// Entering the off state or the Internet profile, or switching between them, drops the
+    /// saved list shown and reads it again while a page shows it.
+    private func setSavedMode(_ saved: Bool) {
+        let off = phase == .off
+        guard saved != savedMode || off != isSavedOff else { return }
+        savedMode = saved
+        isSavedOff = off
+        savedSnapshot = nil
+        savedNote = ""
+        if saved && active {
+            Task { await fetchSaved() }
+        }
+    }
+
+    /// Reads the services list the agent saved, which it answers without the server while off
+    /// or in the Internet profile; one read at a time.
+    private func fetchSaved() async {
+        guard savedMode, !readingSaved else { return }
+        readingSaved = true
+        isRefreshing = true
+        defer {
+            readingSaved = false
+            isRefreshing = fetching != nil
+        }
+        guard
+            let response = try? await gateway.listServices(),
+            savedMode,
+            case .services(let services)? = response.result
+        else { return }
+        savedSnapshot = LanSnapshot(peers: knownPeers, services: services, ownAddress: ownAddress)
+        let note = isSavedOff ? Strings.savedListOff : Strings.savedListInternet
+        savedNote = services.hasAsOf ? Strings.savedListAsOf(note, text.when(services.asOf)) : note
     }
 
     /// Leaving or reaching a readable LAN starts a new generation: older lists are dropped, so
@@ -360,9 +452,30 @@ public final class ServicesModel {
 
     public var filter = Filter.all
 
+    /// The list shown is the agent's saved one, under its note.
+    public var isSavedList: Bool {
+        guard let lan else { return false }
+        return lan.state != .ready && lan.savedSnapshot != nil
+    }
+
+    /// The view shows the LAN message page instead of a list.
+    public var isMessageVisible: Bool {
+        (lan?.isMessageVisible ?? true) && !isSavedList
+    }
+
+    /// The snapshot the rows come from: the live one, else the saved one.
+    private var shown: LanSnapshot? {
+        guard let lan else { return nil }
+        return lan.state == .ready ? lan.snapshot : lan.savedSnapshot
+    }
+
     private var allRows: [ServiceRow] {
-        guard let lan, let snapshot = lan.snapshot else { return [] }
-        return snapshot.services.map { snapshot.row($0, lan.text) }
+        guard let lan else { return [] }
+        if lan.state == .ready, let snapshot = lan.snapshot {
+            return snapshot.services.map { snapshot.row($0, lan.text) }
+        }
+        guard let saved = lan.savedSnapshot else { return [] }
+        return saved.services.map { saved.savedRow($0, off: lan.isSavedOff) }
     }
 
     /// "All · 5".
@@ -376,7 +489,7 @@ public final class ServicesModel {
     }
 
     public var groups: [ServiceGroup] {
-        guard let snapshot = lan?.snapshot else { return [] }
+        guard let snapshot = shown else { return [] }
         let shown = filter == .reachable ? allRows.filter { $0.reach == .reachable } : allRows
         let byPeer = Dictionary(grouping: shown, by: \.peer)
         return byPeer.keys
@@ -392,7 +505,7 @@ public final class ServicesModel {
 
     /// No peer announces a service: "No services yet".
     public var isEmpty: Bool {
-        lan?.snapshot != nil && allRows.isEmpty
+        shown != nil && allRows.isEmpty
     }
 
     /// Services exist, but none answered the last check.

@@ -17,6 +17,7 @@ public final class StatusModel {
     @ObservationIgnored private let clipboard: any Clipboard
     @ObservationIgnored private let delay: Delay
     @ObservationIgnored private let clock: StatusClock
+    @ObservationIgnored public let adapterNames: AdapterNames
     @ObservationIgnored private var copies = 0
     @ObservationIgnored private var staleCheck: Task<Void, Never>?
     /// Counts the stale-stream checks that came due, so the values read from the clock are
@@ -43,12 +44,14 @@ public final class StatusModel {
         gateway: any AgentGateway,
         clipboard: any Clipboard,
         delay: @escaping Delay = realDelay,
-        clock: StatusClock = .system
+        clock: StatusClock = .system,
+        adapterNames: AdapterNames = AdapterNames()
     ) {
         self.gateway = gateway
         self.clipboard = clipboard
         self.delay = delay
         self.clock = clock
+        self.adapterNames = adapterNames
     }
 
     /// Takes a status from the agent's stream.
@@ -122,8 +125,13 @@ public final class StatusModel {
         case .connected: isStreamStale ? .reconnecting : .connected
         case .reconnecting: .reconnecting
         case .down: .down
-        case .off, nil: status.rules.always > 0 ? .offRules : .off
+        case .off, nil: status.rules.always > 0 || kept > 0 ? .offRules : .off
         }
+    }
+
+    /// Peer services the tunnel carries by pin where the profile would not route them.
+    private var kept: UInt32 {
+        status.servicesKept
     }
 
     public var heroAction: HeroAction {
@@ -149,6 +157,8 @@ public final class StatusModel {
     public var title: String {
         let rules = status.rules
         switch heroState {
+        case .offRules where rules.always == 0:
+            return plural(kept, Strings.titleOffKeptOne, Strings.titleOffKeptMany)
         case .offRules:
             return plural(rules.always, Strings.titleOffRulesOne, Strings.titleOffRulesMany)
         case .connecting: return Strings.titleConnecting
@@ -172,7 +182,16 @@ public final class StatusModel {
         case .down(let down):
             return Strings.subtitleDown(name, when(down.since, down.hasSince))
         case .off, nil:
-            return heroState == .offRules ? Strings.subtitleOffRules : Strings.subtitleOff
+            if heroState == .off {
+                return Strings.subtitleOff
+            }
+            if kept == 0 {
+                return Strings.subtitleOffRules
+            }
+            if status.rules.always == 0 {
+                return Strings.subtitleOffKept
+            }
+            return plural(kept, Strings.subtitleOffRulesKeptOne, Strings.subtitleOffRulesKeptMany)
         }
     }
 
@@ -361,9 +380,26 @@ public final class StatusModel {
         isOff || heroState == .connected
     }
 
-    /// Whether any of the address, exit route and rules rows shows.
+    /// "1 service kept while off", beside a link to Services.
+    public var keptSummary: String {
+        isOff
+            ? plural(kept, Strings.keptWhileOffOne, Strings.keptWhileOffMany)
+            : plural(kept, Strings.keptInInternetOne, Strings.keptInInternetMany)
+    }
+
+    public var isKeptRowVisible: Bool {
+        kept > 0 && (isOff || heroState == .connected)
+    }
+
+    /// The Network row; nil while the agent lists no adapter, or before a profile.
+    public var network: NetworkSummary? {
+        guard hasProfile else { return nil }
+        return AdapterText.summarize(status.adapters, status.adapterEnforcement, names: adapterNames)
+    }
+
+    /// Whether any of the address, exit route, rules and network rows shows.
     public var isInfoCardVisible: Bool {
-        isAddressRowVisible || isExitRowVisible || isRulesRowVisible
+        isAddressRowVisible || isExitRowVisible || isRulesRowVisible || network != nil
     }
 
     public var isDownBannerVisible: Bool {
@@ -391,6 +427,11 @@ public final class StatusModel {
         if routes.hasLan {
             lines.append(line(Strings.subjectLan, routes.lan, lan: true))
         }
+        // Kept services ride the tunnel by pin where the profile would not route them.
+        if kept > 0, isOff || hero == .connected {
+            let subject = plural(kept, Strings.keptServicesOne, Strings.keptServicesMany)
+            lines.append(line(subject, .through, lan: true))
+        }
         if showAlways, let always {
             let subject = plural(rules.always, Strings.alwaysRulesOne, Strings.alwaysRulesMany)
             lines.append(line(subject, always, lan: false))
@@ -398,7 +439,8 @@ public final class StatusModel {
         if let internet {
             let subject =
                 if isOff {
-                    showAlways ? Strings.subjectEverythingElse : Strings.subjectEverything
+                    showAlways || kept > 0
+                        ? Strings.subjectEverythingElse : Strings.subjectEverything
                 } else {
                     Strings.subjectInternet
                 }

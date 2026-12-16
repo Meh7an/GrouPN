@@ -453,6 +453,156 @@ public enum Strings {
     static let rulesExported = "Rules exported."
     public static let rulesFileType = "\(product) rules"
 
+    // Kept services (M3.1's levels) on Status
+    public static let titleOffKeptOne = "Off · 1 service kept"
+    static func titleOffKeptMany(_ count: UInt32) -> String { "Off · \(count) services kept" }
+    static let subtitleOffKept = "Kept services still use the VPN"
+    static let subtitleOffRulesKeptOne = "Always rules and 1 kept service still use the VPN"
+    static func subtitleOffRulesKeptMany(_ count: UInt32) -> String {
+        "Always rules and \(count) kept services still use the VPN"
+    }
+    static let keptServicesOne = "1 kept service"
+    static func keptServicesMany(_ count: UInt32) -> String { "\(count) kept services" }
+    static let keptWhileOffOne = "1 service kept while off"
+    static func keptWhileOffMany(_ count: UInt32) -> String { "\(count) services kept while off" }
+    static let keptInInternetOne = "1 service kept in the Internet profile"
+    static func keptInInternetMany(_ count: UInt32) -> String {
+        "\(count) services kept in the Internet profile"
+    }
+    public static let servicesLink = "Services"
+
+    // Service access levels
+    static let levelLan = "Follows the Profile"
+    static let levelInternet = "Also in the Internet Profile"
+    static let levelFull = "Always, Even While \(product) Is Off"
+    static let levelPeerLan = "Follows their profile"
+    static let levelPeerInternet = "Also in their Internet profile"
+    static let levelPeerFull = "Always, even while their \(product) is off"
+    static let levelWordLan = "follows the profile"
+    static let levelWordInternet = "also in the Internet profile"
+    static let levelWordFull = "always, even while \(product) is off"
+    static func accessLine(_ level: String) -> String { "Access: \(level)" }
+    static func accessLineSetByYou(_ line: String) -> String { "\(line) · set by you" }
+    static func levelDefaultChoice(_ peer: String, _ level: String) -> String {
+        "\(peer)'s choice: \(level)"
+    }
+    public static let accessMenuHeading = "Access on This Device"
+    public static let levelDialogLabel = "Access for peers"
+    public static let levelDialogHint = "Each peer can change this for itself."
+    static func serviceMore(_ name: String) -> String { "More for \(name)" }
+    static let serviceKept = "Kept reachable"
+    static let serviceNotWhileOff = "Not while \(product) is off"
+    static let serviceNotInProfile = "Not in this profile"
+    static let savedListOff =
+        "Off. Only services set to always, even while \(product) is off, are reachable now."
+    static let savedListInternet = """
+        Internet profile. Only services set to also in the Internet profile, or always, are \
+        reachable now.
+        """
+    static func savedListAsOf(_ note: String, _ time: String) -> String {
+        "\(note) List as of \(time)."
+    }
+
+    // App rules
+    static let ruleAppInvalid = "That isn't a valid app. Choose the app again."
+    static let appNotFound = "not found on this Mac"
+    static func appRuleLine(_ detail: String) -> String { "App · \(detail)" }
+    static let appNotEnforceable = "Rules can't be applied to this app on this Mac"
+    static func rulesFilterApps(_ count: Int) -> String { "Apps · \(count)" }
+    public static let appsBestEffort = """
+        App rules are best-effort on macOS. \(product) looks up which app owns each \
+        connection, so a short burst can miss its rule. Rules can't single out Safari, or web \
+        pages that other apps show through it.
+        """
+    public static let appsNotYet = "App rules are saved, but this device does not apply them yet."
+    public static let addRuleDomain = "Domain or Address…"
+    public static let addRuleApp = "App…"
+    public static let appPickerTitle = "Add an App Rule"
+    public static let appSearchLabel = "Search apps"
+    public static let appsOnDevice = "Apps on this Mac"
+    public static let appBrowse = "Browse…"
+    public static let appsLoading = "Finding apps…"
+    static func addApp(_ name: String) -> String { "Add \(name)" }
+    public static let appNoneChosen = "Choose an app from the list, or browse for it."
+    static func appNoMatch(_ query: String) -> String { "No app matches \"\(query)\"" }
+    public static let appNoMatchHint = """
+        Apps outside the Applications folders and not running now are not listed. Browse for \
+        the app instead.
+        """
+    static func appRunningLine(_ path: String) -> String { "Running · \(path)" }
+    static let appSafariNote = "Rules can't be applied to Safari on this Mac"
+    static func appInList(_ list: String) -> String { "In \(list)" }
+    static let skipApp = "not a valid app"
+    static let skipAdapter = "not a valid adapter"
+    static let skipAdapterLine = "not a valid adapter rule"
+
+    // Network adapters (M3.3) on Status and their page
+    public static let networkLabel = "Network"
+    static let networkNone = "No adapter can reach the network"
+    static let networkReady = "Ready for when you connect"
+    static let networkCarriesBoth = "Carries the tunnel and direct traffic"
+    static let networkCarriesTunnel = "Carries the tunnel"
+    static let networkCarriesDirect = "Carries direct traffic"
+    static func networkSplit(_ tunnel: String, _ direct: String) -> String {
+        "Tunnel on \(tunnel), direct traffic on \(direct)"
+    }
+    static func networkPreferredSkipped(_ name: String, _ why: String) -> String {
+        "\(name) is preferred, but \(why)"
+    }
+    static let preferredFailing = "the server did not answer through it"
+    static let preferredLinkDown = "it has no cable or network"
+    static let preferredNoAddress = "it has no address yet"
+    static let preferredNoRoute = "it has no internet route"
+    static let preferredUnusable = "it can't be used now"
+    public static let adaptersButton = "Adapters"
+    public static let adaptersTitle = "Network Adapters"
+    public static let adaptersMenu = "Network Adapters"
+    static let adaptersIntro = """
+        \(product) tries these in order. The first one that works carries the tunnel and direct \
+        traffic.
+        """
+    static let adapterRulesExact = "\(product) keeps its traffic on the adapter these rules choose."
+    static let adapterRulesBestEffort = """
+        \(product) keeps its own connections on the adapter these rules choose. macOS may still \
+        send some traffic another way.
+        """
+    static let adapterRulesNotYet = """
+        Rules are saved, but this device does not apply them yet. They take effect after an \
+        update that adds adapter support here.
+        """
+    static let adapterRulesBestEffortShort = "Adapter rules are best-effort on this Mac"
+    static let adapterRulesNotYetShort = "Adapter rules are saved, not applied yet"
+    static let adaptersEmptyTitle = "No adapters found"
+    static let adaptersEmptyBody = """
+        This device does not list its network adapters to \(product) yet. Rules imported from a \
+        rules file still show here.
+        """
+    public static let adapterListName = "Adapters, in the order \(product) tries them"
+    static let adapterAutomatic = "Automatic"
+    static let adapterPreferred = "Preferred"
+    static let adapterNever = "Never"
+    static func adapterPreferredPlace(_ place: String) -> String { "Preferred, \(place)" }
+    static let adapterAbsent = "Not connected now"
+    static let adapterReady = "Ready"
+    static let adapterInUseBoth = "In use: tunnel and direct traffic"
+    static let adapterInUseTunnel = "In use: tunnel"
+    static let adapterInUseDirect = "In use: direct traffic"
+    static let skippedLinkDown = "Skipped: no cable or network"
+    static let skippedNoAddress = "Skipped: no address yet"
+    static let skippedNoRoute = "Skipped: no internet route"
+    static let skippedLoopback = "Skipped: loopback"
+    static let skippedOwnTunnel = "Skipped: \(product)'s own tunnel"
+    static let skippedTailscale = "Skipped: Tailscale. Choose Preferred to use it."
+    static let skippedVpn = "Skipped: another VPN. Choose Preferred to use it."
+    static let skippedVirtual = "Skipped: virtual adapter. Choose Preferred to use it."
+    static let skippedNever = "Skipped: set to never"
+    static let skippedFailing = "Passed over: the server did not answer through it"
+    static let skippedOther = "Skipped"
+    static func adapterRuleFor(_ name: String) -> String { "Rule for \(name)" }
+    static func adapterMoved(_ name: String, _ place: String) -> String { "\(name): \(place)" }
+    public static let moveUp = "Move Up"
+    public static let moveDown = "Move Down"
+
     // Diagnostics (technical terms allowed, D018)
     public static let diagnosticsTitle = "Diagnostics"
     static let diagConnection = "Connection"

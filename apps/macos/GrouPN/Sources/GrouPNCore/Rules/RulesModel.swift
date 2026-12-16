@@ -6,6 +6,7 @@ public enum RuleFilter: Sendable, CaseIterable {
     case all
     case always
     case never
+    case apps
 }
 
 /// The Rules view (design/screens/ScreenRules.dc.html): both lists as one, most specific first,
@@ -22,8 +23,11 @@ public final class RulesModel {
     @ObservationIgnored private let gateway: any AgentGateway
     @ObservationIgnored private let picker: any FilePicker
     @ObservationIgnored private let saver: any FileSaver
+    @ObservationIgnored private let apps: any AppCatalog
 
     private var saved = RuleLists()
+    private var appEnforcement = AppEnforcement.unspecified
+    private var notEnforceable: Set<String> = []
 
     public var filter = RuleFilter.all
     /// What the rules do in the current state, as the line on top says it.
@@ -39,10 +43,16 @@ public final class RulesModel {
     /// What the last import or export did, until the next change.
     public private(set) var notice: String?
 
-    public init(gateway: any AgentGateway, picker: any FilePicker, saver: any FileSaver) {
+    public init(
+        gateway: any AgentGateway,
+        picker: any FilePicker,
+        saver: any FileSaver,
+        apps: any AppCatalog = NoAppCatalog()
+    ) {
         self.gateway = gateway
         self.picker = picker
         self.saver = saver
+        self.apps = apps
     }
 
     public var rows: [RuleRow] {
@@ -51,17 +61,75 @@ public final class RulesModel {
             let overridden = ordered.first { other in
                 other.list != entry.list && RuleText.overrides(entry.rule, other.rule)
             }
-            return RuleRow(entry.rule, list: entry.list, overrides: overridden?.rule)
+            return RuleRow(
+                entry.rule,
+                list: entry.list,
+                overrides: overridden?.rule,
+                apps: apps,
+                notEnforceable: notEnforceable
+            )
         }
     }
 
-    /// The filter's labels: "All · 5", "Always · 3", "Never · 2".
+    /// The filter's labels: "All · 5", "Always · 3", "Never · 2", "Apps · 1".
     public func label(of filter: RuleFilter) -> String {
         switch filter {
         case .all: Strings.rulesFilterAll(saved.always.count + saved.never.count)
         case .always: Strings.rulesFilterAlways(saved.always.count)
         case .never: Strings.rulesFilterNever(saved.never.count)
+        case .apps: Strings.rulesFilterApps(appCount)
         }
+    }
+
+    private var appCount: Int {
+        (saved.always + saved.never).filter(RuleText.isApp).count
+    }
+
+    /// The note above the list while any app rule exists: best-effort on macOS, or saved but
+    /// not applied by an agent that does not enforce them; nil otherwise.
+    public var appNote: String? {
+        guard appCount > 0 else { return nil }
+        switch appEnforcement {
+        case .exact: return nil
+        case .bestEffort: return Strings.appsBestEffort
+        default: return Strings.appsNotYet
+        }
+    }
+
+    /// The app rules are saved only: the note shows as a warning.
+    public var isAppNoteWarning: Bool {
+        appEnforcement != .exact && appEnforcement != .bestEffort
+    }
+
+    /// The Add an App Rule sheet, starting in the list the filter shows.
+    public func makeAppPicker() -> AppPickerModel {
+        var existing: [String: RuleList] = [:]
+        for entry in RuleText.mostSpecificFirst(saved) {
+            if case .app(let app)? = entry.rule.rule {
+                existing[app.id] = entry.list
+            }
+        }
+        return AppPickerModel(
+            catalog: apps,
+            list: filter == .never ? .never : .always,
+            existing: existing
+        )
+    }
+
+    /// Adds the picker's app to its list. Returns true once the agent kept it; otherwise the
+    /// sheet shows why and stays open.
+    public func addApp(_ picker: AppPickerModel) async -> Bool {
+        guard let app = picker.chosen, picker.canAdd else { return false }
+        let gateway = gateway
+        let list = picker.list
+        picker.isSaving = true
+        picker.saveError = nil
+        let refusal = await change { () throws(AgentCallError) in
+            try await gateway.addRule(list, "app:" + app.id, .withSubdomains).result?.refusal
+        }
+        picker.isSaving = false
+        picker.saveError = refusal
+        return refusal == nil
     }
 
     public var isFirstLoad: Bool {
@@ -105,6 +173,8 @@ public final class RulesModel {
             down = true
         }
         isBypassed = (status.routes.hasAlways && status.routes.always == .bypassed) || down
+        appEnforcement = status.appRules.enforcement
+        notEnforceable = Set(status.appRules.notEnforceable)
         stateLine =
             switch connection {
             case _ where isBypassed: Strings.rulesLineDown
@@ -312,6 +382,7 @@ public final class RulesModel {
         case .all: true
         case .always: entry.list == .always
         case .never: entry.list == .never
+        case .apps: RuleText.isApp(entry.rule)
         }
     }
 

@@ -125,6 +125,18 @@ final class FakeGateway: AgentGateway {
         /// What Check Now finds, and how many reads after it still answer the old state.
         var checkFinds: (lag: Int, updates: Updates)?
         var pendingCheck: (lag: Int, updates: Updates)?
+        /// Each SetServiceLevel as "desk-01 tcp/3389 full", or "... default" when cleared.
+        var levelChanges: [String] = []
+        /// Answers SetServiceLevel; by default it is done.
+        var levelReply: Reply<Groupn_Agent_V1_SetServiceLevelResponse> = {
+            .with { $0.done = Groupn_Agent_V1_Done() }
+        }
+        /// Each adapter rule change as "prefer en0 10", "never bridge100", "auto en0".
+        var adapterChanges: [String] = []
+        /// Answers an adapter rule change instead of making it, such as a refusal.
+        var adapterRefusal: ResponseError?
+        /// While set, the adapter rule calls fail with it, such as UNIMPLEMENTED.
+        var adapterFault: AgentCallError?
     }
 
     typealias Reply<Response> = @Sendable () async throws(AgentCallError) -> Response
@@ -298,7 +310,9 @@ final class FakeGateway: AgentGateway {
             if let refusal = $0.ruleRefusal {
                 return .with { $0.error = refusal }
             }
-            let rule = SampleRules.parse(value, match)
+            let rule = value.hasPrefix("app:")
+                ? SampleRules.app(String(value.dropFirst(4)))
+                : SampleRules.parse(value, match)
             Self.append(rule, to: list, in: &$0.rules)
             return .with { $0.rule = rule }
         }
@@ -498,6 +512,63 @@ final class FakeGateway: AgentGateway {
         }
         return .with { $0.done = Groupn_Agent_V1_Done() }
     }
+
+    var levelChanges: [String] { state.withLock { $0.levelChanges } }
+    var adapterChanges: [String] { state.withLock { $0.adapterChanges } }
+
+    func setServiceLevel(peer: String, transport: Transport, port: UInt32, level: AccessLevel?)
+        async throws(AgentCallError) -> Groupn_Agent_V1_SetServiceLevelResponse
+    {
+        let reply = state.withLock {
+            let word = level.map { "\($0)" } ?? "default"
+            let protocolName = transport == .udp ? "udp" : "tcp"
+            $0.levelChanges.append("\(peer) \(protocolName)/\(port) \(word)")
+            return $0.levelReply
+        }
+        return try await reply()
+    }
+
+    func listAdapterRules() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListAdapterRulesResponse
+    {
+        .with { $0.rules = Groupn_Agent_V1_AdapterRules() }
+    }
+
+    func setAdapterRule(id: String, rule: AdapterRule) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetAdapterRuleResponse
+    {
+        let (refusal, fault) = state.withLock {
+            let change = rule.kind == .never ? "never \(id)" : "prefer \(id) \(rule.priority)"
+            $0.adapterChanges.append(change)
+            return ($0.adapterRefusal, $0.adapterFault)
+        }
+        if let fault {
+            throw fault
+        }
+        if let refusal {
+            return .with { $0.error = refusal }
+        }
+        return .with {
+            $0.entry.id = id
+            $0.entry.rule = rule
+        }
+    }
+
+    func clearAdapterRule(id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ClearAdapterRuleResponse
+    {
+        let (refusal, fault) = state.withLock {
+            $0.adapterChanges.append("auto \(id)")
+            return ($0.adapterRefusal, $0.adapterFault)
+        }
+        if let fault {
+            throw fault
+        }
+        if let refusal {
+            return .with { $0.error = refusal }
+        }
+        return .with { $0.cleared = true }
+    }
 }
 
 /// A file picker that hands over what the test set; nil is a cancelled pick.
@@ -547,6 +618,11 @@ enum SampleRules {
             preconditionFailure("not a rule: \(value)")
         }
         return rule
+    }
+
+    /// An application rule as the agent stores it.
+    static func app(_ id: String) -> RoutingRule {
+        .with { $0.app = AppRule.with { $0.id = id } }
     }
 }
 

@@ -8,6 +8,8 @@ struct StatusView: View {
     let status: StatusModel
     let editRules: () -> Void
     let openDiagnostics: () -> Void
+    let openServices: () -> Void
+    let openAdapters: () -> Void
 
     @State private var exitPicker: ExitPicker?
     @State private var addressChange: AddressChange?
@@ -66,7 +68,9 @@ struct StatusView: View {
                         status: status,
                         changeExit: { exitPicker = status.makeExitPicker() },
                         changeAddress: { addressChange = status.makeAddressChange() },
-                        editRules: editRules
+                        editRules: editRules,
+                        openServices: openServices,
+                        openAdapters: openAdapters
                     )
                 }
 
@@ -106,12 +110,14 @@ struct ProfilePicker: View {
     }
 }
 
-/// The address, exit route and rules rows, in one card.
+/// The address, exit route, network, rules and kept-services rows, in one card.
 private struct InfoCard: View {
     let status: StatusModel
     let changeExit: () -> Void
     let changeAddress: () -> Void
     let editRules: () -> Void
+    let openServices: () -> Void
+    let openAdapters: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -151,6 +157,10 @@ private struct InfoCard: View {
                         .disabled(!status.canSwitch)
                 }
             }
+            if let network = status.network {
+                divider
+                NetworkRow(network: network, openAdapters: openAdapters)
+            }
             if status.isRulesRowVisible {
                 divider
                 Row(title: Strings.rulesTitle) {
@@ -160,12 +170,65 @@ private struct InfoCard: View {
                         .capsuleButton()
                 }
             }
+            if status.isKeptRowVisible {
+                divider
+                Row(title: Strings.viewServices) {
+                    Text(status.keptSummary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } action: {
+                    Button(Strings.servicesLink, action: openServices)
+                        .capsuleButton()
+                }
+            }
         }
         .groupedCard()
     }
 
     private var divider: some View {
         Divider().padding(.leading, 16)
+    }
+}
+
+/// The Network row: the adapter that carries the tunnel and direct traffic, a warning when the
+/// preferred one is passed over, how far adapter rules apply here, and the way to the adapters.
+private struct NetworkRow: View {
+    let network: NetworkSummary
+    let openAdapters: () -> Void
+
+    var body: some View {
+        Row(title: Strings.networkLabel) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(network.name)
+                    .foregroundStyle(
+                        network.isDown
+                            ? AnyShapeStyle(Tokens.statusDownForeground) : AnyShapeStyle(.primary)
+                    )
+                if !network.detail.isEmpty {
+                    caption(network.detail)
+                }
+                if let warning = network.warning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(Tokens.statusBypassedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let enforcement = network.enforcement {
+                    caption(enforcement)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(network.accessibleName)
+        } action: {
+            Button(Strings.adaptersButton, action: openAdapters)
+                .capsuleButton()
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -202,6 +265,8 @@ struct Banner<Action: View>: View {
         case error
         case warning
         case success
+        /// A neutral note, such as what a saved list shows.
+        case info
     }
 
     let text: String
@@ -230,6 +295,7 @@ struct Banner<Action: View>: View {
         case .error: "exclamationmark.circle.fill"
         case .warning: "exclamationmark.triangle.fill"
         case .success: "checkmark.circle.fill"
+        case .info: "info.circle.fill"
         }
     }
 
@@ -238,6 +304,7 @@ struct Banner<Action: View>: View {
         case .error: Tokens.statusDownForeground
         case .warning: Tokens.statusBypassedForeground
         case .success: Tokens.tunnelForeground
+        case .info: Tokens.borderControl
         }
     }
 
@@ -245,7 +312,7 @@ struct Banner<Action: View>: View {
         switch kind {
         case .error: Tokens.statusDownBackground
         case .warning: Tokens.statusBypassedBackground
-        case .success: Color(nsColor: .controlBackgroundColor)
+        case .success, .info: Color(nsColor: .controlBackgroundColor)
         }
     }
 }

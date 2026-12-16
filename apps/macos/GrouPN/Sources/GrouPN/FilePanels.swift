@@ -72,13 +72,15 @@ struct ExportedFileSaver: FileSaver {
 }
 
 /// Runs a panel as a sheet on the GrouPN window, which every caller is a page of, even when
-/// another app is in front (M6.2). Only with no window at all does it run on its own.
+/// another app is in front (M6.2), or on the sheet the window shows, such as the app picker's.
+/// Only with no window at all does it run on its own.
 @MainActor
-private func run(_ panel: NSSavePanel) async -> NSApplication.ModalResponse {
-    guard let window = WindowFronting.shared.mainWindow else {
+func run(_ panel: NSSavePanel) async -> NSApplication.ModalResponse {
+    guard let main = WindowFronting.shared.mainWindow else {
         return panel.runModal()
     }
-    window.makeKeyAndOrderFront(nil)
+    let window = main.attachedSheet ?? main
+    main.makeKeyAndOrderFront(nil)
     return await withCheckedContinuation { continuation in
         panel.beginSheetModal(for: window) { response in
             continuation.resume(returning: response)

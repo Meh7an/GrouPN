@@ -27,8 +27,9 @@ commands:
   lan sample | lan empty                         the sample peers and services, or none
   local sample | local empty                     this device's sample services, or none
   health ok | crash-loop | stale-stream          the health the status reports
-  adapters sample | failover | none              the machine's adapters: the design's sample,
-                                                 the same with Ethernet passed over, or none
+  adapters sample | failover | mac | none        the machine's adapters: the design's sample,
+                                                 the same with Ethernet passed over, a Mac's,
+                                                 or none
   apps exact | best-effort | not-yet             how far app rules are enforced
   adapter-rules exact | best-effort | not-yet    how far adapter rules are enforced
   status            print the status
@@ -114,6 +115,7 @@ impl FromStr for Command {
             ["health", mode] => Self::Health(mode.parse()?),
             ["adapters", "sample"] => Self::Adapters(SampleAdapters::Sample),
             ["adapters", "failover"] => Self::Adapters(SampleAdapters::Failover),
+            ["adapters", "mac"] => Self::Adapters(SampleAdapters::Mac),
             ["adapters", "none"] => Self::Adapters(SampleAdapters::None),
             ["apps", level] => Self::Apps(match enforcement(level)? {
                 Enforcement::Exact => AppEnforcement::Exact,
@@ -146,6 +148,9 @@ pub enum SampleAdapters {
     Sample,
     /// The same with Ethernet passed over and Wi-Fi carrying the tunnel.
     Failover,
+    /// A Mac's: BSD names and MAC ids, the USB Ethernet carrying everything, Wi-Fi, Tailscale's
+    /// utun and a VM bridge; the macOS app names them as System Settings does.
+    Mac,
     None,
 }
 
@@ -167,6 +172,22 @@ impl SampleAdapters {
         };
         match self {
             Self::None => Vec::new(),
+            Self::Mac => vec![
+                AdapterStatus {
+                    carries_tunnel: true,
+                    carries_direct: true,
+                    ..adapter("a0:ce:c8:01:02:03", "en11", AdapterKind::Wired)
+                },
+                adapter("3c:22:fb:04:05:06", "en0", AdapterKind::Wireless),
+                AdapterStatus {
+                    skipped: Some(AdapterSkip::Tailscale),
+                    ..adapter("utun5", "utun5", AdapterKind::Tunnel)
+                },
+                AdapterStatus {
+                    skipped: Some(AdapterSkip::Virtual),
+                    ..adapter("bridge100", "bridge100", AdapterKind::Virtual)
+                },
+            ],
             Self::Sample | Self::Failover => vec![
                 AdapterStatus {
                     skipped: failover.then_some(AdapterSkip::Failing),
@@ -392,6 +413,19 @@ mod tests {
         assert!(!failover[0].carries_tunnel && failover[0].carries_direct);
         assert!(failover[1].carries_tunnel);
         assert!(SampleAdapters::None.adapters().is_empty());
+        let mac = SampleAdapters::Mac.adapters();
+        assert_eq!(
+            mac.iter()
+                .map(|adapter| adapter.name.as_str())
+                .collect::<Vec<_>>(),
+            ["en11", "en0", "utun5", "bridge100"]
+        );
+        assert!(mac[0].carries_tunnel && mac[0].carries_direct);
+        assert_eq!(mac[2].skipped, Some(AdapterSkip::Tailscale));
+        assert_eq!(
+            "adapters mac".parse(),
+            Ok(Command::Adapters(SampleAdapters::Mac))
+        );
     }
 
     #[test]

@@ -70,7 +70,9 @@ struct MainWindowView: View {
                 StatusView(
                     status: shell.status,
                     editRules: shell.showRules,
-                    openDiagnostics: shell.showDiagnostics
+                    openDiagnostics: shell.showDiagnostics,
+                    openServices: shell.showServices,
+                    openAdapters: shell.showAdapters
                 )
             case .peers: PeersView(shell: shell)
             case .services: ServicesView(shell: shell)
@@ -86,6 +88,8 @@ struct MainWindowView: View {
             AdminView(admin: shell.admin)
         case .diagnostics:
             DiagnosticsView(diagnostics: shell.diagnostics)
+        case .adapters:
+            AdaptersView(adapters: shell.adapters)
         }
     }
 
@@ -111,6 +115,9 @@ struct MainWindowView: View {
                         shell.showDiagnostics()
                     }
                     .disabled(!shell.canShowDiagnostics)
+                    Button(Strings.adaptersMenu) {
+                        shell.showAdapters()
+                    }
                     Button(Strings.moreAdmin) {
                         Task { await shell.showAdmin() }
                     }

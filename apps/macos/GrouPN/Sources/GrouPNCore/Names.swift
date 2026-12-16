@@ -51,6 +51,9 @@ public enum Names {
         case .domain: Strings.skipDomain
         case .ruleListHeader: Strings.skipHeader
         case .ruleOutsideList: Strings.skipOutsideList
+        case .appID: Strings.skipApp
+        case .adapterID: Strings.skipAdapter
+        case .adapterLine: Strings.skipAdapterLine
         default: Strings.skipInvalid
         }
     }

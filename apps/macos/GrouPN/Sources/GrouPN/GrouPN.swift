@@ -50,13 +50,18 @@ final class AppState {
         updates = UpdatesModel(gateway: gateway)
         shell = ShellModel(
             gateway: gateway,
-            status: StatusModel(gateway: gateway, clipboard: Pasteboard()),
+            status: StatusModel(
+                gateway: gateway,
+                clipboard: Pasteboard(),
+                adapterNames: AdapterNames(load: SystemInterfaceNames.load)
+            ),
             firstRun: FirstRunModel(gateway: gateway),
             lan: LanModel(gateway: gateway, clipboard: Pasteboard(), launcher: Browser()),
             rules: RulesModel(
                 gateway: gateway,
                 picker: RulesFilePicker(),
-                saver: ExportedFileSaver()
+                saver: ExportedFileSaver(),
+                apps: WorkspaceAppCatalog()
             ),
             admin: AdminModel(
                 gateway: gateway,

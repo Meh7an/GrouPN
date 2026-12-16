@@ -71,6 +71,9 @@ public final class LocalServiceEditor {
         }
     }
 
+    /// The level peers get by default; an edit keeps the service's own.
+    public var level = AccessLevel.lan
+
     public private(set) var nameError: String?
     public private(set) var portError: String?
     /// Why the agent refused the last save; nil before one.
@@ -99,6 +102,7 @@ public final class LocalServiceEditor {
             name = service.name
             transport = service.transport == .udp ? .udp : .tcp
             port = String(service.port)
+            level = LevelText.known(service.level)
             nameTyped = true
             portTyped = true
         }
@@ -137,7 +141,18 @@ public final class LocalServiceEditor {
             $0.name = trimmedName
             $0.transport = transport
             $0.port = number
+            // Unspecified reads as LAN, so LAN is left unset as before levels.
+            if LevelText.known(level) != .lan {
+                $0.level = level
+            }
         }
+    }
+
+    /// The sheet's level choices: "Follows their profile" and on.
+    public static let levels = LevelText.levels
+
+    public static func levelName(_ level: AccessLevel) -> String {
+        LevelText.peerChoice(level)
     }
 
     private var trimmedName: String {

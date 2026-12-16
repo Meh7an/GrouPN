@@ -292,6 +292,56 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
+    public func setServiceLevel(
+        peer: String,
+        transport: Transport,
+        port: UInt32,
+        level: AccessLevel?
+    ) async throws(AgentCallError) -> Groupn_Agent_V1_SetServiceLevelResponse {
+        var request = Groupn_Agent_V1_SetServiceLevelRequest()
+        request.peer = peer
+        request.transport = transport
+        request.port = port
+        if let level {
+            request.level = level
+        }
+        return try await unary { [request] agent, options in
+            try await agent.setServiceLevel(request, options: options)
+        }
+    }
+
+    public func listAdapterRules() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListAdapterRulesResponse
+    {
+        try await unary { agent, options in
+            try await agent.listAdapterRules(
+                Groupn_Agent_V1_ListAdapterRulesRequest(),
+                options: options
+            )
+        }
+    }
+
+    public func setAdapterRule(id: String, rule: AdapterRule) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetAdapterRuleResponse
+    {
+        var request = Groupn_Agent_V1_SetAdapterRuleRequest()
+        request.id = id
+        request.rule = rule
+        return try await unary { [request] agent, options in
+            try await agent.setAdapterRule(request, options: options)
+        }
+    }
+
+    public func clearAdapterRule(id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ClearAdapterRuleResponse
+    {
+        var request = Groupn_Agent_V1_ClearAdapterRuleRequest()
+        request.id = id
+        return try await unary { [request] agent, options in
+            try await agent.clearAdapterRule(request, options: options)
+        }
+    }
+
     private typealias Agent = Groupn_Agent_V1_Agent.Client<HTTP2ClientTransport.Posix>
 
     private func unary<Response: Sendable>(

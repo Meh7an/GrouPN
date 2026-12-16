@@ -118,7 +118,10 @@ struct LanModelTests {
         #expect(photos.link == URL(string: "http://10.66.0.24:8080/"))
         #expect(
             photos.accessibleName
-                == "Photos web app, TCP 8080, Not reachable, No answer at \(at0902)"
+                == """
+                Photos web app, TCP 8080, Not reachable, No answer at \(at0902), \
+                Access: follows the profile
+                """
         )
 
         let media = try #require(row(model, 8096))

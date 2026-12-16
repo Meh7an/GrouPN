@@ -18,6 +18,15 @@ public typealias AuditEntry = Groupn_Agent_V1_AuditEntry
 public typealias AuditLog = Groupn_Agent_V1_AuditLog
 public typealias ServerSettings = Groupn_Agent_V1_ServerSettings
 public typealias CdnSettings = Groupn_Agent_V1_CdnSettings
+public typealias AccessLevel = Groupn_Agent_V1_AccessLevel
+public typealias AppRule = Groupn_Agent_V1_AppRule
+public typealias AppEnforcement = Groupn_Agent_V1_AppEnforcement
+public typealias AdapterStatus = Groupn_Agent_V1_AdapterStatus
+public typealias AdapterKind = Groupn_Agent_V1_AdapterKind
+public typealias AdapterRule = Groupn_Agent_V1_AdapterRule
+public typealias AdapterRuleKind = Groupn_Agent_V1_AdapterRuleKind
+public typealias AdapterSkip = Groupn_Agent_V1_AdapterSkip
+public typealias AdapterEnforcement = Groupn_Agent_V1_AdapterEnforcement
 /// The typed error a unary response carries instead of its result.
 public typealias ResponseError = Groupn_Agent_V1_Error
 
@@ -133,6 +142,23 @@ public protocol AgentGateway: Sendable {
     /// Checks for a newer release now; it returns at once and `getUpdates` shows how it went
     /// (revision 10).
     func checkForUpdates() async throws(AgentCallError) -> Groupn_Agent_V1_CheckForUpdatesResponse
+
+    /// Sets this device's own level for a peer's service, or with `nil` clears it so the
+    /// announced level applies again (revision 11).
+    func setServiceLevel(peer: String, transport: Transport, port: UInt32, level: AccessLevel?)
+        async throws(AgentCallError) -> Groupn_Agent_V1_SetServiceLevelResponse
+
+    /// Every stored adapter rule (revision 19).
+    func listAdapterRules() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListAdapterRulesResponse
+
+    /// Sets an adapter's rule: preferred with a priority, or never (revision 19).
+    func setAdapterRule(id: String, rule: AdapterRule) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetAdapterRuleResponse
+
+    /// Makes an adapter automatic again (revision 19).
+    func clearAdapterRule(id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ClearAdapterRuleResponse
 }
 
 /// A call that failed below the contract.

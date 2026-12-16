@@ -41,7 +41,7 @@ struct LocalServicesView: View {
             .padding(Layout.margin)
         }
         .sheet(item: $editing) { editing in
-            LocalServiceSheet(editor: editing.editor) {
+            LocalServiceSheet(editor: editing.editor, showsLevel: true) {
                 await local.saveEditor(editing.editor, editing.row)
             }
         }
@@ -143,10 +143,12 @@ struct LocalServicesView: View {
     }
 }
 
-/// The Add a Service and Edit sheets: name, TCP or UDP, and port, with inline errors. Admin's
-/// Services pages use it for another peer's list.
+/// The Add a Service and Edit sheets: name, TCP or UDP, port, and on this device the access
+/// level peers get by default, with inline errors. Admin's Services pages use it for another
+/// peer's list.
 struct LocalServiceSheet: View {
     @Bindable var editor: LocalServiceEditor
+    var showsLevel = false
     let save: () async -> Bool
 
     @Environment(\.dismiss) private var dismiss
@@ -178,6 +180,25 @@ struct LocalServiceSheet: View {
                 TextField(Strings.servicePortLabel, text: $editor.port)
                     .font(.body.monospacedDigit())
                     .frame(width: 100)
+            }
+            if showsLevel {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(Strings.levelDialogLabel)
+                        .font(.headline)
+                    Text(Strings.levelDialogHint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Picker(Strings.levelDialogLabel, selection: $editor.level) {
+                        ForEach(LocalServiceEditor.levels, id: \.self) { level in
+                            Text(LocalServiceEditor.levelName(level)).tag(level)
+                        }
+                    }
+                    .pickerStyle(.radioGroup)
+                    .labelsHidden()
+                    .accessibilityLabel(Strings.levelDialogLabel)
+                    .accessibilityHint(Strings.levelDialogHint)
+                }
             }
             SheetButtons {
                 Button(Strings.cancel, role: .cancel) { dismiss() }

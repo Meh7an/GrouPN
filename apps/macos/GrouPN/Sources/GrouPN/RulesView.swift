@@ -12,6 +12,7 @@ struct RulesView: View {
 
     @State private var editing: RuleEditor?
     @State private var preview: RuleImportPreview?
+    @State private var picking: AppPickerModel?
 
     var body: some View {
         ScrollView {
@@ -38,6 +39,11 @@ struct RulesView: View {
         .sheet(item: $preview) { preview in
             RuleImportSheet(preview: preview) {
                 Task { await rules.importRules(preview) }
+            }
+        }
+        .sheet(item: $picking) { picker in
+            AppPickerSheet(picker: picker) {
+                await rules.addApp(picker)
             }
         }
     }
@@ -68,15 +74,34 @@ struct RulesView: View {
             Spacer(minLength: 0)
             moreMenu
         }
+        if let note = rules.appNote {
+            Banner(text: note, kind: rules.isAppNoteWarning ? .warning : .info)
+        }
         if rules.isEmpty {
             EmptyText(title: Strings.rulesEmptyTitle, text: Strings.rulesEmptyBody)
         }
-        Button {
-            editing = rules.makeEditor(nil)
+        Menu {
+            Button(Strings.addRuleDomain) {
+                editing = rules.makeEditor(nil)
+            }
+            Button(Strings.addRuleApp) {
+                picking = rules.makeAppPicker()
+            }
         } label: {
+            // A menu ignores the prominent button styles, so its label draws the capsule.
             Label(Strings.addRule, systemImage: "plus")
+                .font(.body.weight(.medium))
+                .foregroundStyle(Tokens.onTunnel)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(Tokens.tunnelFill))
+                .opacity(rules.canEdit ? 1 : 0.5)
+                .contentShape(Capsule())
         }
-        .prominentButton(tint: Tokens.tunnelFill)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
         .disabled(!rules.canEdit)
         if rules.isFilteredEmpty {
             Text(Strings.rulesFilteredEmpty)
@@ -112,13 +137,18 @@ struct RulesView: View {
     private func rowView(_ row: RuleRow) -> some View {
         HStack(spacing: 10) {
             RuleTag(isAlways: row.isAlways, word: row.tag)
+            if row.isApp {
+                AppIcon(path: row.appPath)
+            }
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.value)
+                Text(row.title)
                     .font(row.isAddress ? .body.monospaced() : .body)
                     .fontWeight(.semibold)
                 Text(row.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .truncationMode(.middle)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(row.accessibleName)
@@ -136,10 +166,12 @@ struct RulesView: View {
     }
 
     @ViewBuilder private func rowActions(_ row: RuleRow) -> some View {
-        Button(Strings.ruleEdit) {
-            editing = rules.makeEditor(row)
+        if !row.isApp {
+            Button(Strings.ruleEdit) {
+                editing = rules.makeEditor(row)
+            }
+            .disabled(!rules.canEdit)
         }
-        .disabled(!rules.canEdit)
         Button(row.moveLabel) {
             Task { await rules.move(row) }
         }
@@ -152,19 +184,29 @@ struct RulesView: View {
     }
 }
 
-/// All, Always and Never, each with its count.
+/// All, Always, Never and Apps, each with its count: segments while they fit, else a pop-up.
 private struct FilterPicker: View {
     @Bindable var rules: RulesModel
 
     var body: some View {
-        GlassSegmentedPicker(
-            name: Strings.rulesFilterName,
-            values: RuleFilter.allCases,
-            label: rules.label(of:),
-            selection: $rules.filter,
-            minSegmentWidth: 72
-        )
-        .fixedSize()
+        ViewThatFits(in: .horizontal) {
+            GlassSegmentedPicker(
+                name: Strings.rulesFilterName,
+                values: RuleFilter.allCases,
+                label: rules.label(of:),
+                selection: $rules.filter,
+                minSegmentWidth: 60
+            )
+            .fixedSize()
+            Picker(Strings.rulesFilterName, selection: $rules.filter) {
+                ForEach(RuleFilter.allCases, id: \.self) { filter in
+                    Text(rules.label(of: filter)).tag(filter)
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+        }
     }
 }
 
