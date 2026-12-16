@@ -323,7 +323,7 @@ private struct ServiceRowView: View {
                 }
                 .accessibilityLabel(row.actionName)
             }
-            IconMenu(name: row.moreName, systemImage: "ellipsis") {
+            IconMenu(name: row.moreName, systemImage: "ellipsis", size: iconButtonSize) {
                 Picker(Strings.accessMenuHeading, selection: level) {
                     ForEach(LevelChoice.all) { choice in
                         Text(row.label(choice)).tag(choice)
@@ -332,6 +332,7 @@ private struct ServiceRowView: View {
                 .pickerStyle(.inline)
             }
             .disabled(lan.isChangingLevel)
+            .accessibilityValue(row.label(row.levelChoice))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -354,7 +355,11 @@ private struct ServiceRowView: View {
         Binding {
             row.levelChoice
         } set: { choice in
-            Task { await lan.setLevel(row, choice) }
+            Task {
+                if let level = await lan.setLevel(row, choice) {
+                    AccessibilityNotification.Announcement(level).post()
+                }
+            }
         }
     }
 }

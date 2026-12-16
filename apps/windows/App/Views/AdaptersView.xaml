@@ -46,7 +46,7 @@
                 <TextBlock
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Style="{StaticResource BodyTextBlockStyle}"
-                    Text="{x:Bind net:AdaptersViewModel.EmptyBody}"
+                    Text="{x:Bind Adapters.EmptyBody, Mode=OneWay}"
                     TextWrapping="WrapWholeWords" />
             </StackPanel>
 

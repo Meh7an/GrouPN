@@ -159,6 +159,11 @@ public final class RulesModel {
         isLoaded && !isEmpty && !hasRows
     }
 
+    /// The line an empty filter shows: Apps is not a list of its own.
+    public var filteredEmptyText: String {
+        filter == .apps ? Strings.rulesAppsEmpty : Strings.rulesFilteredEmpty
+    }
+
     /// No read worked yet: the view shows the error with Try Again.
     public var isLoadFailed: Bool {
         !isLoaded && error != nil

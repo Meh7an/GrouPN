@@ -28,6 +28,8 @@ use crate::{
 };
 
 const ICON: &str = "view-list-symbolic";
+/// The action group Add Rule's menu uses.
+const ADD_ACTIONS: &str = "add-rule";
 /// The icon of an app the menu has no entry or icon for.
 pub const GENERIC_APP_ICON: &str = "application-x-executable-symbolic";
 
@@ -87,32 +89,24 @@ impl RulesView {
             .css_classes(["groupn-error"])
             .build();
 
-        let add_items = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let add_popover = gtk::Popover::builder()
-            .child(&add_items)
-            .css_classes(["menu"])
-            .build();
-        for (label, chosen) in [
-            (strings::ADD_RULE_DOMAIN, Intent::EditRule(None)),
-            (strings::ADD_RULE_APP, Intent::ShowAppPicker),
+        let add_menu = gio::Menu::new();
+        let add_actions = gio::SimpleActionGroup::new();
+        for (name, label, chosen) in [
+            ("domain", strings::ADD_RULE_DOMAIN, Intent::EditRule(None)),
+            ("app", strings::ADD_RULE_APP, Intent::ShowAppPicker),
         ] {
-            let item = gtk::Button::builder()
-                .child(&gtk::Label::builder().label(label).xalign(0.0).build())
-                .css_classes(["flat"])
-                .build();
+            let action = gio::SimpleAction::new(name, None);
             let sink = sink.clone();
-            let shown = add_popover.clone();
-            item.connect_clicked(move |_| {
-                shown.popdown();
-                intent::send(&sink, chosen.clone());
-            });
-            add_items.append(&item);
+            action.connect_activate(move |_, _| intent::send(&sink, chosen.clone()));
+            add_actions.add_action(&action);
+            add_menu.append(Some(label), Some(&format!("{ADD_ACTIONS}.{name}")));
         }
         let add = gtk::MenuButton::builder()
             .label(strings::ADD_RULE)
-            .popover(&add_popover)
+            .menu_model(&add_menu)
             .css_classes(["suggested-action"])
             .build();
+        add.insert_action_group(ADD_ACTIONS, Some(&add_actions));
         // Named alone, or a screen reader would read the menu's items into its name.
         add.update_property(&[gtk::accessible::Property::Label(strings::ADD_RULE)]);
         let file_menu = gio::Menu::new();
@@ -160,7 +154,6 @@ impl RulesView {
             .build();
         list.update_property(&[gtk::accessible::Property::Label(strings::RULES_LIST_NAME)]);
         let filtered_empty = gtk::Label::builder()
-            .label(strings::RULES_FILTERED_EMPTY)
             .xalign(0.0)
             .wrap(true)
             .css_classes(["dim-label"])
@@ -298,6 +291,7 @@ impl RulesView {
         self.filter.set_active_name(Some(rules.filter.key()));
         self.updating.set(false);
         self.filtered_empty.set_visible(rules.is_filtered_empty());
+        self.filtered_empty.set_label(rules.filtered_empty_text());
 
         let rows: Vec<Drawn> = rules
             .rows()

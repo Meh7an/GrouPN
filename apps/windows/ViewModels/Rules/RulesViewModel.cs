@@ -140,6 +140,10 @@ public sealed partial class RulesViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsFilteredEmpty { get; private set; }
 
+    /// <summary>What the chosen list says while it holds no rule; Apps says how to add one.</summary>
+    [ObservableProperty]
+    public partial string FilteredEmpty { get; private set; } = Strings.RulesFilteredEmpty;
+
     /// <summary>No read worked yet: the view shows the error with Try again.</summary>
     [ObservableProperty]
     public partial bool IsLoadFailed { get; private set; }
@@ -505,6 +509,9 @@ public sealed partial class RulesViewModel : ObservableObject
         IsFilterShown = IsLoaded && !IsEmpty;
         HasRows = Rows.Count > 0;
         IsFilteredEmpty = IsLoaded && !IsEmpty && !HasRows;
+        FilteredEmpty = Filter == RuleFilter.Apps
+            ? Strings.AppRulesEmpty
+            : Strings.RulesFilteredEmpty;
         IsLoadFailed = !IsLoaded && Error is not null;
     }
 }

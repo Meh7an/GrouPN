@@ -350,6 +350,7 @@ public enum Strings {
         Or add one that should never use it.
         """
     public static let rulesFilteredEmpty = "No rules in this list."
+    static let rulesAppsEmpty = "No app rules yet."
     public static let rulesFailedTitle = "Rules can't be read"
     static let ruleTagAlways = "Always"
     static let ruleTagNever = "Never"
@@ -470,6 +471,7 @@ public enum Strings {
         "\(count) services kept in the Internet profile"
     }
     public static let servicesLink = "Services"
+    public static let showServices = "Show Services"
 
     // Service access levels
     static let levelLan = "Follows the Profile"
@@ -484,7 +486,7 @@ public enum Strings {
     static func accessLine(_ level: String) -> String { "Access: \(level)" }
     static func accessLineSetByYou(_ line: String) -> String { "\(line) · set by you" }
     static func levelDefaultChoice(_ peer: String, _ level: String) -> String {
-        "\(peer)'s choice: \(level)"
+        "\(peer)'s Choice: \(level)"
     }
     public static let accessMenuHeading = "Access on This Device"
     public static let levelDialogLabel = "Access for peers"
@@ -521,7 +523,10 @@ public enum Strings {
     public static let appSearchLabel = "Search apps"
     public static let appsOnDevice = "Apps on this Mac"
     public static let appBrowse = "Browse…"
+    public static let appBrowsePrompt = "Choose"
     public static let appsLoading = "Finding apps…"
+    public static let appsNoneFound = "No apps found"
+    static func appChosen(_ name: String) -> String { "\(name) chosen" }
     static func addApp(_ name: String) -> String { "Add \(name)" }
     public static let appNoneChosen = "Choose an app from the list, or browse for it."
     static func appNoMatch(_ query: String) -> String { "No app matches \"\(query)\"" }
@@ -555,6 +560,7 @@ public enum Strings {
     static let preferredNoRoute = "it has no internet route"
     static let preferredUnusable = "it can't be used now"
     public static let adaptersButton = "Adapters"
+    public static let showAdapters = "Show Network Adapters"
     public static let adaptersTitle = "Network Adapters"
     public static let adaptersMenu = "Network Adapters"
     static let adaptersIntro = """
@@ -600,6 +606,7 @@ public enum Strings {
     static let skippedOther = "Skipped"
     static func adapterRuleFor(_ name: String) -> String { "Rule for \(name)" }
     static func adapterMoved(_ name: String, _ place: String) -> String { "\(name): \(place)" }
+    static func adapterGone(_ name: String) -> String { "\(name): rule cleared, no longer listed" }
     public static let moveUp = "Move Up"
     public static let moveDown = "Move Down"
 

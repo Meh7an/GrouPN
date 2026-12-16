@@ -164,13 +164,46 @@ struct AppRuleTests {
         let rules = await model()
         let picker = rules.makeAppPicker()
         await picker.load()
+        picker.query = "firefox"
 
-        await picker.browse()
+        #expect(await picker.browse() == "aria2c chosen")
 
         #expect(picker.chosen?.id == "/usr/local/bin/aria2c")
+        #expect(picker.query.isEmpty)
         #expect(picker.shown.first?.name == "aria2c")
+        #expect(picker.hint == nil)
         #expect(await rules.addApp(picker))
         #expect(gateway.ruleChanges == ["add always app:/usr/local/bin/aria2c"])
+    }
+
+    @Test func browsingAnAppAlreadyInAListSaysWhyItCannotBeAdded() async {
+        catalog.browsed = AppInfo(id: "org.mozilla.firefox", name: "Firefox", path: "/Applications/Firefox.app")
+        let picker = await model().makeAppPicker()
+        await picker.load()
+
+        let said = await picker.browse()
+
+        #expect(picker.chosen?.isRunning == true)
+        #expect(picker.shown.count == 4)
+        #expect(!picker.canAdd)
+        #expect(picker.list == .always)
+        #expect(said == "Firefox is already in Always via VPN.")
+        picker.list = .never
+        #expect(
+            picker.hint
+                == "Firefox is already in Always via VPN. A rule can be in one list only: edit it there, or remove it first."
+        )
+    }
+
+    @Test func aMacWithNoAppsFoundSaysSoAfterLoading() async {
+        catalog.apps = []
+        let picker = await model().makeAppPicker()
+        #expect(!picker.isNoneFound)
+
+        await picker.load()
+
+        #expect(picker.isNoneFound)
+        #expect(!picker.isNoMatch)
     }
 
     @Test func aRefusedAddKeepsTheSheetOpenWithWhy() async {

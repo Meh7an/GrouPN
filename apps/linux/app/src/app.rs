@@ -212,7 +212,8 @@ pub struct App {
     apps_resync: Cell<bool>,
     names_reading: Cell<bool>,
     rules_asked: Cell<bool>,
-    moved_announced: Cell<u64>,
+    adapter_announced: Cell<u64>,
+    carrier_announced: RefCell<Option<String>>,
 }
 
 impl App {
@@ -265,7 +266,8 @@ impl App {
             apps_resync: Cell::new(false),
             names_reading: Cell::new(false),
             rules_asked: Cell::new(false),
-            moved_announced: Cell::new(0),
+            adapter_announced: Cell::new(0),
+            carrier_announced: RefCell::new(None),
         });
         app.wire();
         app.add_actions();
@@ -359,18 +361,32 @@ impl App {
         let crash_loop = shell.status.is_crash_banner_visible();
         let view = shell.status.tray();
         let started = shell.page() != Page::Starting;
-        let moved = shell
+        let adapter_changed = shell
             .adapters
-            .moved()
-            .map(|moved| (moved.serial, moved.text.clone()));
+            .changed()
+            .map(|changed| (changed.serial, changed.text.clone()));
+        let network = shell
+            .status
+            .network(&shell.adapter_names)
+            .map(|summary| (summary.name.clone(), summary.announcement()));
         drop(shell);
         self.rendering.set(false);
-        if let Some((serial, text)) = moved
-            && self.moved_announced.replace(serial) != serial
+        if let Some((serial, text)) = adapter_changed
+            && self.adapter_announced.replace(serial) != serial
         {
             self.window
                 .window
                 .announce(&text, gtk::AccessibleAnnouncementPriority::Medium);
+        }
+        // Another adapter carrying the traffic is said; the row showing up is not.
+        let carrier = network.as_ref().map(|(name, _)| name.clone());
+        let before = self.carrier_announced.replace(carrier.clone());
+        if let (Some(before), Some((name, text))) = (before, &network)
+            && before != *name
+        {
+            self.window
+                .window
+                .announce(text, gtk::AccessibleAnnouncementPriority::Medium);
         }
 
         // Each note is announced once as its state begins, wherever the window is, apart from
@@ -1724,6 +1740,13 @@ impl App {
                             .window
                             .announce(&error, gtk::AccessibleAnnouncementPriority::Medium);
                     }
+                } else {
+                    let changed = app.shell.borrow().lan.level_changed().map(str::to_owned);
+                    if let Some(changed) = changed {
+                        app.window
+                            .window
+                            .announce(&changed, gtk::AccessibleAnnouncementPriority::Medium);
+                    }
                 }
                 app.render();
                 if !refused {
@@ -2510,13 +2533,20 @@ fn announcement(shell: &Shell) -> Option<String> {
 }
 
 /// What a screen reader hears when a change ends: on the Rules view the notice or the error of
-/// a change, an import or an export; on Admin why it locked or refused, or what a change did;
-/// on Diagnostics how the export ended.
+/// a change, an import or an export, or an app menu entry that couldn't be written; on Admin
+/// why it locked or refused, or what a change did; on Diagnostics how the export ended.
 fn message_announcement(shell: &Shell) -> Option<String> {
     let rules = &shell.rules;
     let admin = &shell.admin;
+    let wrapper_error = shell
+        .apps
+        .wrapper_error
+        .as_deref()
+        .filter(|_| rules.apps_note().is_some());
     let message = match shell.page() {
-        Page::Main if shell.view() == View::Rules => rules.notice().or(rules.error()),
+        Page::Main if shell.view() == View::Rules => {
+            rules.notice().or(rules.error()).or(wrapper_error)
+        }
         Page::Admin => match admin.section() {
             Section::Unlock => admin.unlock_error(),
             Section::Hub | Section::Peers | Section::Bundles => {

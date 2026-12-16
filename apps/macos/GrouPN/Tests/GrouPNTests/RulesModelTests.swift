@@ -84,7 +84,13 @@ struct RulesModelTests {
 
         #expect(model.rows.isEmpty)
         #expect(model.isFilteredEmpty)
+        #expect(model.filteredEmptyText == "No rules in this list.")
         #expect(!model.isEmpty)
+
+        model.filter = .apps
+
+        #expect(model.isFilteredEmpty)
+        #expect(model.filteredEmptyText == "No app rules yet.")
 
         model.filter = .always
 
@@ -467,8 +473,10 @@ struct RulesModelTests {
     @Test func theAgentsRefusalsReadByKind() {
         let notFound = ResponseError.with { $0.agent.ruleNotFound = .init() }
         let invalid = ResponseError.with { $0.invalid.ruleOutsideList = .init() }
+        let app = ResponseError.with { $0.invalid.appID = .init() }
 
         #expect(Names.describe(notFound) == "That rule is no longer in either list.")
         #expect(Names.describe(invalid) == "This rule isn't valid: not under [always] or [never].")
+        #expect(Names.describe(app) == "That isn't a valid app. Choose the app again.")
     }
 }

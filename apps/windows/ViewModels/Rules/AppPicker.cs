@@ -28,6 +28,7 @@ public sealed partial class AppPicker : ObservableObject
     private readonly IAppCatalog _catalog;
     private readonly IReadOnlyList<(RoutingRule Rule, RuleList List)> _existing;
     private IReadOnlyList<AppCandidate> _all = [];
+    private bool _failed;
 
     internal AppPicker(
         IAppCatalog catalog,
@@ -65,6 +66,23 @@ public sealed partial class AppPicker : ObservableObject
 
     public bool HasNoMatch => NoMatch is not null;
 
+    /// <summary>
+    /// The list is read and holds no app, with no search: "No apps found", or "Couldn't list
+    /// the apps on this device" when reading them failed.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoApps))]
+    [NotifyPropertyChangedFor(nameof(NoAppsHint))]
+    public partial string? NoApps { get; private set; }
+
+    public bool HasNoApps => NoApps is not null;
+
+    /// <summary>What to do instead, under <see cref="NoApps"/>.</summary>
+    public string NoAppsHint => _failed ? Strings.AppsFailedHint : Strings.AppNoMatchHint;
+
+    /// <summary>A sentence for a screen reader: how many apps were found, or the app Browse chose.</summary>
+    public event EventHandler<string>? Announced;
+
     /// <summary>Why the app can't be added: nothing chosen, or it is in a list already.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasChoiceError))]
@@ -97,7 +115,10 @@ public sealed partial class AppPicker : ObservableObject
 
     partial void OnListIndexChanged(int value) => ChoiceError = null;
 
-    /// <summary>Reads the device's applications once, when the dialog opens.</summary>
+    /// <summary>
+    /// Reads the device's applications once, when the dialog opens; a read that fails leaves
+    /// Browse as the way to add an app.
+    /// </summary>
     [RelayCommand]
     private async Task LoadAsync()
     {
@@ -106,12 +127,31 @@ public sealed partial class AppPicker : ObservableObject
         {
             _all = [.. (await _catalog.ListAsync())
                 .OrderBy(app => app.Name, StringComparer.CurrentCultureIgnoreCase)];
+            _failed = false;
+        }
+        catch (Exception error) when (error is IOException
+            or UnauthorizedAccessException
+            or InvalidOperationException
+            or System.ComponentModel.Win32Exception
+            or System.Security.SecurityException)
+        {
+            _all = [];
+            _failed = true;
         }
         finally
         {
             IsLoading = false;
             Filter();
         }
+        Announced?.Invoke(this, _all.Count switch
+        {
+            0 => Names.Format(
+                Strings.AppsNoteSpoken,
+                _failed ? Strings.AppsFailed : Strings.AppsNone,
+                NoAppsHint),
+            1 => Strings.AppsFoundOne,
+            var count => Names.Format(Strings.AppsFoundMany, count),
+        });
     }
 
     /// <summary>Browse for an app…: the executable picked joins the list, chosen.</summary>
@@ -129,6 +169,10 @@ public sealed partial class AppPicker : ObservableObject
         Search = "";
         Filter();
         Chosen = Choices.FirstOrDefault(choice => RuleText.SameApp(choice.Path, app.Path));
+        if (Chosen is { } chosen)
+        {
+            Announced?.Invoke(this, Names.Format(Strings.AppBrowsed, chosen.Name));
+        }
     }
 
     /// <summary>The value to add, "app:" and the path; null, with the reason shown, when none.</summary>
@@ -167,6 +211,9 @@ public sealed partial class AppPicker : ObservableObject
             ? Names.Format(Strings.AppNoMatch, search)
             : null;
         OnPropertyChanged(nameof(HasNoMatch));
+        NoApps = !IsLoading && search.Length == 0 && _all.Count == 0
+            ? (_failed ? Strings.AppsFailed : Strings.AppsNone)
+            : null;
         if (Chosen is { } chosen && !Choices.Any(choice => choice.Path == chosen.Path))
         {
             Chosen = null;

@@ -89,8 +89,8 @@ struct ServiceLevelTests {
         let desktop = try #require(all.first { $0.name == "Remote desktop" })
         #expect(desktop.accessLine == "Access: always, even while GrouPN is off · set by you")
         #expect(desktop.levelChoice == .level(.full))
-        #expect(desktop.defaultChoice == "desk-01's choice: follows the profile")
-        #expect(desktop.label(.byDefault) == "desk-01's choice: follows the profile")
+        #expect(desktop.defaultChoice == "desk-01's Choice: Follows the Profile")
+        #expect(desktop.label(.byDefault) == "desk-01's Choice: Follows the Profile")
         #expect(desktop.label(.level(.internet)) == "Also in the Internet Profile")
         #expect(desktop.moreName == "More for Remote desktop")
 
@@ -108,9 +108,9 @@ struct ServiceLevelTests {
         let desktop = try #require(rows(model).first { $0.name == "Remote desktop" })
         let ssh = try #require(rows(model).first { $0.name == "SSH" })
 
-        await model.setLevel(desktop, .byDefault)
-        await model.setLevel(ssh, .level(.internet))
-        await model.setLevel(ssh, .byDefault)
+        #expect(await model.setLevel(desktop, .byDefault) == "Remote desktop, desk-01's Choice: Follows the Profile")
+        #expect(await model.setLevel(ssh, .level(.internet)) == "SSH, Also in the Internet Profile")
+        #expect(await model.setLevel(ssh, .byDefault) == nil)
 
         #expect(gateway.levelChanges == ["desk-01 tcp/3389 default", "desk-01 tcp/22 internet"])
         #expect(gateway.serviceReads == reads + 2)
@@ -126,7 +126,7 @@ struct ServiceLevelTests {
         let reads = gateway.serviceReads
         let ssh = try #require(rows(model).first { $0.name == "SSH" })
 
-        await model.setLevel(ssh, .level(.full))
+        #expect(await model.setLevel(ssh, .level(.full)) == nil)
 
         #expect(model.levelError == "That service is no longer announced.")
         #expect(gateway.serviceReads == reads)

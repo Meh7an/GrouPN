@@ -149,8 +149,38 @@ struct AdapterTests {
         await model.moveUp(model.rows[1])
 
         #expect(gateway.adapterChanges == ["prefer 3c:22:fb:04:05:06 10", "prefer a0:ce:c8:01:02:03 20"])
-        #expect(model.moved?.id == "3c:22:fb:04:05:06")
-        #expect(model.moved?.text == "Wi-Fi: Preferred, 1st")
+        #expect(model.changed?.id == "3c:22:fb:04:05:06")
+        #expect(model.changed?.text == "Wi-Fi: Preferred, 1st")
+    }
+
+    @Test func eachRuleChangeHandsTheFocusBackAndSaysTheNewPlace() async {
+        let model = page()
+        let rows = model.rows
+
+        await model.setRule(rows[2], .preferred)
+        #expect(model.changed?.id == "utun5")
+        #expect(model.changed?.text == "utun5: Preferred, 3rd")
+
+        await model.setRule(rows[1], .never)
+        #expect(model.changed?.id == "3c:22:fb:04:05:06")
+        #expect(model.changed?.text == "Wi-Fi: Never")
+
+        await model.setRule(rows[0], .automatic)
+        #expect(model.changed?.text == "USB 10/100/1000 LAN: Automatic")
+        #expect(model.changed?.serial == 3)
+    }
+
+    @Test func aMissingAdapterSetToAutomaticLeavesTheListAndTheFocusMovesOn() async {
+        var adapters = SampleAdapters.mac()
+        adapters.append(SampleAdapters.adapter("old-wifi", "", nil, rule: SampleAdapters.prefer(30)))
+        let model = page(SampleAdapters.status(adapters))
+
+        await model.setRule(model.rows[4], .automatic)
+        #expect(model.changed?.id == "old-wifi")
+        #expect(model.changed?.text == "dock-eth: rule cleared, no longer listed")
+
+        await model.setRule(model.rows[5], .automatic)
+        #expect(model.changed?.id == "dock-eth")
     }
 
     @Test func aMoveWritesOnlyThePrioritiesThatChange() async {
@@ -175,7 +205,8 @@ struct AdapterTests {
 
         #expect(gateway.adapterChanges == ["prefer 3c:22:fb:04:05:06 10"])
         #expect(model.error == "GrouPN is busy with another change. Try again in a moment.")
-        #expect(model.moved == nil)
+        #expect(model.changed?.id == "3c:22:fb:04:05:06")
+        #expect(model.changed?.text == "")
     }
 
     @Test func anOlderAgentWithoutAdapterCallsSaysTheServiceFailed() async {
@@ -224,6 +255,7 @@ struct AdapterTests {
             network.warning
                 == "USB 10/100/1000 LAN is preferred, but the server did not answer through it"
         )
+        #expect(network.alert == network.warning)
     }
 
     @Test func statusHidesTheRowWithoutAdaptersAndFlagsNoneUsable() throws {
@@ -234,6 +266,7 @@ struct AdapterTests {
         let none = try #require(status(SampleAdapters.status(down)).network)
         #expect(none.isDown)
         #expect(none.name == "No adapter can reach the network")
+        #expect(none.alert == "No adapter can reach the network")
 
         var off = SampleAdapters.status()
         off.connection.off = Groupn_Agent_V1_ConnectionState.Off()
@@ -244,6 +277,7 @@ struct AdapterTests {
         let ready = try #require(status(off).network)
         #expect(ready.name == "USB 10/100/1000 LAN")
         #expect(ready.detail == "Ready for when you connect")
+        #expect(ready.alert.isEmpty)
     }
 
     @Test func aNameNotFoundIsLookedUpAgainAfterAWhile() {

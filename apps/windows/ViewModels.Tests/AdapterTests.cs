@@ -105,7 +105,14 @@ public sealed class AdapterTests
         var page = Page(Sample());
 
         CollectionAssert.AreEqual(
-            new[] { "Ethernet", "Wi-Fi", "Tailscale", "vEthernet (Default Switch)", "{5E1A-DOCK}" },
+            new[]
+            {
+                "Ethernet",
+                "Wi-Fi",
+                "Tailscale",
+                "vEthernet (Default Switch)",
+                "Adapter not on this device",
+            },
             page.Rows.Select(row => row.Name).ToList());
         CollectionAssert.AreEqual(
             new[] { "Preferred, 1st", "Preferred, 2nd", "Automatic", "Automatic", "Never" },
@@ -128,6 +135,11 @@ public sealed class AdapterTests
         Assert.IsFalse(page.Rows[2].CanMoveUp || page.Rows[2].CanMoveDown);
         Assert.AreEqual("Rule for Wi-Fi", page.Rows[1].MenuName);
         Assert.AreEqual("Wi-Fi, Preferred, 2nd, Ready", page.Rows[1].AccessibleName);
+        Assert.IsFalse(page.Rows[1].HasIdLine);
+        Assert.AreEqual("{5E1A-DOCK}", page.Rows[4].IdLine);
+        Assert.AreEqual(
+            "Adapter not on this device, Never, Not connected now",
+            page.Rows[4].AccessibleName);
         Assert.AreEqual(
             "GrouPN keeps its traffic on the adapter these rules choose.",
             page.EnforcementNote);
@@ -144,10 +156,57 @@ public sealed class AdapterTests
         Assert.IsTrue(page.IsEmpty);
         Assert.IsTrue(page.IsNotApplied);
         StringAssert.StartsWith(page.EnforcementNote, "Rules are saved, but this device does not");
+        StringAssert.StartsWith(page.EmptyBody, "This device does not list its network adapters");
 
         page.Apply(WithAdapters(Statuses.Off(), Sample(), AdapterEnforcement.BestEffort));
         StringAssert.Contains(page.EnforcementNote, "may still send some traffic another way");
         Assert.IsFalse(page.IsNotApplied);
+    }
+
+    [TestMethod]
+    public void A_device_that_applies_rules_but_lists_no_adapter_says_none_was_found()
+    {
+        var page = new AdaptersViewModel(_gateway);
+        page.Apply(WithAdapters(Statuses.Off(), [], AdapterEnforcement.Exact));
+
+        Assert.IsTrue(page.IsEmpty);
+        StringAssert.StartsWith(page.EmptyBody, "GrouPN found no network adapters on this device.");
+    }
+
+    [TestMethod]
+    public async Task A_rule_change_says_the_rule_now_and_picking_the_same_one_changes_nothing()
+    {
+        var page = Page(Sample());
+        var said = new List<(string Id, string Text)>();
+        page.Changed += (_, args) => said.Add(args);
+
+        Assert.IsTrue(await page.SetRuleAsync(page.Rows[2], AdaptersViewModel.PreferredIndex));
+        Assert.IsTrue(await page.SetRuleAsync(page.Rows[1], AdaptersViewModel.NeverIndex));
+        Assert.IsTrue(await page.SetRuleAsync(page.Rows[4], AdaptersViewModel.AutomaticIndex));
+        Assert.IsFalse(await page.SetRuleAsync(page.Rows[0], AdaptersViewModel.PreferredIndex));
+
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                ("ts", "Tailscale: Preferred, 3rd"),
+                ("wifi", "Wi-Fi: Never"),
+                ("{5E1A-DOCK}", "Adapter not on this device: Automatic"),
+            },
+            said);
+    }
+
+    [TestMethod]
+    public async Task A_refused_rule_change_says_nothing_and_reports_false()
+    {
+        _gateway.AdapterRefusal = Bundles.AgentError(new AgentError { Busy = new() });
+        var page = Page(Sample());
+        var said = false;
+        page.Changed += (_, _) => said = true;
+
+        Assert.IsFalse(await page.SetRuleAsync(page.Rows[2], AdaptersViewModel.NeverIndex));
+
+        Assert.IsFalse(said);
+        Assert.IsTrue(page.HasError);
     }
 
     [TestMethod]
@@ -171,12 +230,13 @@ public sealed class AdapterTests
     {
         var page = Page(Sample());
         (string Id, string Text)? moved = null;
-        page.Moved += (_, args) => moved = args;
+        page.Changed += (_, args) => moved = args;
 
         await page.MoveUpCommand.ExecuteAsync(page.Rows[1]);
 
         CollectionAssert.AreEqual(new[] { "prefer 10 wifi", "prefer 20 eth" }, _gateway.AdapterChanges);
         Assert.AreEqual(("wifi", "Wi-Fi: Preferred, 1st"), moved);
+        Assert.IsFalse(await page.MoveAsync(page.Rows[0], -1));
     }
 
     [TestMethod]
@@ -199,7 +259,7 @@ public sealed class AdapterTests
         _gateway.AdapterRefuseAfter = 1;
         var page = Page(Sample());
         var moved = false;
-        page.Moved += (_, _) => moved = true;
+        page.Changed += (_, _) => moved = true;
 
         await page.MoveDownCommand.ExecuteAsync(page.Rows[0]);
 

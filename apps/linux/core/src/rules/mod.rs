@@ -259,6 +259,16 @@ impl RulesModel {
         self.is_filter_shown() && !self.has_rows()
     }
 
+    /// What shows in place of the rows the filter hides: Apps is not a list.
+    pub fn filtered_empty_text(&self) -> &'static str {
+        match self.filter {
+            RuleFilter::Apps => strings::RULES_APPS_EMPTY,
+            RuleFilter::All | RuleFilter::Always | RuleFilter::Never => {
+                strings::RULES_FILTERED_EMPTY
+            }
+        }
+    }
+
     /// No read worked yet: the view shows the error with Try Again.
     pub fn is_load_failed(&self) -> bool {
         !self.loaded && self.error.is_some()
@@ -770,6 +780,12 @@ mod tests {
         assert!(!model.has_rows());
         assert!(model.is_filtered_empty());
         assert!(!model.is_empty());
+        assert_eq!(model.filtered_empty_text(), strings::RULES_FILTERED_EMPTY);
+
+        model.filter = RuleFilter::Apps;
+
+        assert!(model.is_filtered_empty());
+        assert_eq!(model.filtered_empty_text(), strings::RULES_APPS_EMPTY);
 
         model.filter = RuleFilter::Always;
 

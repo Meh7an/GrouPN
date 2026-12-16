@@ -27,7 +27,12 @@ public enum Names {
         switch error.kind {
         case .agent(let agent): describe(agent)
         case .server(let server): describe(server)
-        case .invalid(let invalid): Strings.errorRuleInvalid(problem(with: invalid))
+        case .invalid(let invalid):
+            if case .appID? = invalid.problem {
+                Strings.ruleAppInvalid
+            } else {
+                Strings.errorRuleInvalid(problem(with: invalid))
+            }
         case .rule(let rule):
             switch rule.kind {
             case .alreadyInList(let taken):

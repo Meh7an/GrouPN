@@ -178,6 +178,7 @@ private struct InfoCard: View {
                 } action: {
                     Button(Strings.servicesLink, action: openServices)
                         .capsuleButton()
+                        .accessibilityLabel(Strings.showServices)
                 }
             }
         }
@@ -218,9 +219,11 @@ private struct NetworkRow: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(network.accessibleName)
+            .announced(network.alert)
         } action: {
             Button(Strings.adaptersButton, action: openAdapters)
                 .capsuleButton()
+                .accessibilityLabel(Strings.showAdapters)
         }
     }
 
@@ -257,9 +260,9 @@ private struct Row<Value: View, Action: View>: View {
     }
 }
 
-/// An inline banner, announced as it appears. GrouPN's own status colors stand in for the
-/// native severity colors, which SwiftUI on macOS has no banner for (design D017 allows
-/// either).
+/// An inline banner, announced as it appears unless it is a neutral note, which shows on every
+/// visit. GrouPN's own status colors stand in for the native severity colors, which SwiftUI on
+/// macOS has no banner for (design D017 allows either).
 struct Banner<Action: View>: View {
     enum Kind {
         case error
@@ -287,7 +290,7 @@ struct Banner<Action: View>: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(background))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(foreground))
         .accessibilityElement(children: .combine)
-        .announced(text)
+        .announced(kind == .info ? "" : text)
     }
 
     private var symbol: String {

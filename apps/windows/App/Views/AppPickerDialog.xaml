@@ -57,17 +57,19 @@
                     Height="20"
                     IsActive="{x:Bind Picker.IsLoading, Mode=OneWay}" />
                 <TextBlock
+                    local:Live.Setting="Polite"
                     Style="{StaticResource BodyTextBlockStyle}"
-                    Text="{x:Bind vm:Strings.AppsLoading}" />
+                    Text="{x:Bind vm:Strings.AppsLoading}"
+                    Visibility="{x:Bind Picker.IsLoading, Mode=OneWay}" />
             </StackPanel>
             <StackPanel
                 Padding="24,0"
                 VerticalAlignment="Center"
-                local:Live.Setting="Polite"
                 Spacing="4"
                 Visibility="{x:Bind Picker.HasNoMatch, Mode=OneWay}">
                 <TextBlock
                     HorizontalAlignment="Center"
+                    local:Live.Setting="Polite"
                     Style="{StaticResource BodyStrongTextBlockStyle}"
                     Text="{x:Bind Picker.NoMatch, Mode=OneWay}"
                     TextAlignment="Center"
@@ -79,7 +81,26 @@
                     TextAlignment="Center"
                     TextWrapping="WrapWholeWords" />
             </StackPanel>
+            <StackPanel
+                Padding="24,0"
+                VerticalAlignment="Center"
+                Spacing="4"
+                Visibility="{x:Bind Picker.HasNoApps, Mode=OneWay}">
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind Picker.NoApps, Mode=OneWay}"
+                    TextAlignment="Center"
+                    TextWrapping="WrapWholeWords" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind Picker.NoAppsHint, Mode=OneWay}"
+                    TextAlignment="Center"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
             <ListView
+                x:Name="AppList"
                 AutomationProperties.Name="{x:Bind vm:Strings.AppsOnDevice}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"

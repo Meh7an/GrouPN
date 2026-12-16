@@ -94,6 +94,14 @@ public sealed class RulesViewModelTests
         Assert.AreEqual(0, model.Rows.Count);
         Assert.IsTrue(model.IsFilteredEmpty);
         Assert.IsFalse(model.IsEmpty);
+        Assert.AreEqual("No rules in this list.", model.FilteredEmpty);
+
+        model.Filter = RuleFilter.Apps;
+
+        Assert.IsTrue(model.IsFilteredEmpty);
+        Assert.AreEqual(
+            "No app rules yet. To add one, choose Add rule, then App.",
+            model.FilteredEmpty);
 
         model.Filter = RuleFilter.Always;
 

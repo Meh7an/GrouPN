@@ -30,8 +30,15 @@ they offer, and decide which sites should always or never go through the VPN.
   the services each one announces, with ports and a reachability check.
 - **My address and my services.** Move this device to another free address, and choose which
   of its services the other peers see.
-- **Routing rules.** Two lists, *always via VPN* and *never via VPN*, of domains, addresses and
-  ranges. Always rules keep working while GrouPN is off.
+- **Routing rules.** Two lists, *always via VPN* and *never via VPN*, of domains, addresses,
+  ranges and applications. Always rules keep working while GrouPN is off.
+- **Service levels.** A peer's service can stay reachable in the Internet profile, or even while
+  GrouPN is off, while the rest of the network follows the profile.
+- **Network adapters.** Choose which adapter carries the VPN, prefer one over another, or never
+  use one; the tunnel fails over to the next adapter and comes back by priority.
+- **Updates that keep the connection.** Devices install new, signed releases by themselves, and
+  an upgrade hands the tunnel over, so SSH and RDP sessions over the VPN stay up. A failed
+  upgrade puts the previous version back.
 - **Admin mode.** Add, revoke and move peers, export their bundles, edit services and change
   server settings. Each change is signed with an SSH key the server knows, and written to an
   audit log.
@@ -52,8 +59,9 @@ they offer, and decide which sites should always or never go through the VPN.
 The app never touches the network. It talks to the agent, a privileged service written in
 Rust, over a local pipe or socket. The agent runs WireGuard for the LAN, carries it to the hub
 as one framed TCP stream inside a TLS connection, and routes internet traffic and the routing
-rules through its own TUN device. On the hub, a companion service keeps the list of peers,
-their keys, addresses and services, and answers the agents over the private network.
+rules through its own TUN device. On the hub, GrouPN's own server, `groupn-hub`, takes the
+REALITY and CDN connections, and a companion service keeps the list of peers, their keys,
+addresses and services, and answers the agents over the private network.
 
 [docs/architecture.md](docs/architecture.md) covers the pieces in detail.
 
@@ -66,7 +74,8 @@ their keys, addresses and services, and answers the agents over the private netw
 | Linux | Ubuntu 26.04, Debian 13, Fedora 44 and 45; amd64 and arm64; GTK 4.18 and libadwaita 1.7 or later | `.deb`, `.rpm` |
 | Android, iOS | The sing-box app, with a profile from your admin | No GrouPN app |
 
-The hub is a Linux server with WireGuard and sing-box.
+The hub is a Linux server (x86_64 or arm64) with WireGuard and GrouPN's server package (`.deb`,
+`.rpm`); [docs/new-hub.md](docs/new-hub.md) sets one up.
 
 ## Install
 
@@ -86,21 +95,25 @@ groupn import laptop.groupn --profile lan --connect
 groupn status --watch
 ```
 
-[docs/usage.md](docs/usage.md) explains profiles, exit routes, peers, rules and the full
-command line. [docs/admin.md](docs/admin.md) covers admin mode and running the hub, and
-[docs/runbook.md](docs/runbook.md) covers backups, upgrades, adding devices, the CDN fallback and
+[docs/usage.md](docs/usage.md) explains profiles, exit routes, peers and the full command line,
+[docs/routing.md](docs/routing.md) the rules, service levels and adapters, and
+[docs/updates.md](docs/updates.md) automatic updates. [docs/admin.md](docs/admin.md) covers admin
+mode and running the hub, [docs/new-hub.md](docs/new-hub.md) setting up a new one, and
+[docs/runbook.md](docs/runbook.md) backups, upgrades, adding devices, the CDN fallback and
 recovery.
 
 ## Project status
 
-GrouPN is at version 0.1. Everything listed under Features is built and tested in all three
+GrouPN is at version 0.2. Everything listed under Features is built and tested in all three
 apps. Not yet:
 
-- Setting up a new hub from scratch. The hub companion takes over a server that already runs
-  the WireGuard and sing-box layout GrouPN expects.
-- Signed installers, and package repositories for apt and dnf.
+- Exact application rules on Windows and macOS: they are best-effort there, and the apps say so.
+  Exact ones need a signed driver on Windows and a network extension on macOS.
+- Signed installers, and package repositories for apt and dnf. Releases are checked by a signed
+  `SHA256SUMS`.
 - A GrouPN app for phones; phones use the sing-box app.
-- More than one hub, and a kill switch that blocks *always* traffic while the VPN is down.
+- More than one hub at once, and a kill switch that blocks *always* traffic while the VPN is
+  down.
 
 ## Building from source
 
@@ -119,12 +132,14 @@ work on the apps without a tunnel.
 | --- | --- |
 | `agent/` | The agent service, `groupn-agent`: supervisor, health checks, local API |
 | `cli/` | `groupn`, the command line |
-| `transport/` | VLESS, Vision and the REALITY client, and the CDN exit |
+| `transport/` | VLESS, Vision, XUDP and WebSocket for client and server, the REALITY client, and the CDN exit |
 | `router/` | The TUN router: FakeIP DNS, traffic sniffing, routing rules |
 | `backend/` | WireGuard, routes and DNS for Windows, Linux and macOS |
 | `wgframe/` | WireGuard's UDP as one framed TCP stream, as a library and a binary |
 | `ipc/` | The agent's named pipe or Unix socket, with caller checks |
 | `server/` | `groupn-server`, the hub companion (Axum, Diesel, SQLite) |
+| `hub/` | `groupn-hub`, the hub's REALITY, VLESS and CDN server |
+| `keeper/` | `groupn-keeper`, the Windows service that keeps the tunnel's adapters across upgrades |
 | `core/` | Config and key generation for the hub and the devices |
 | `shared/` | Types shared by every crate |
 | `proto/`, `contract/` | The app-to-agent gRPC contract, and its Rust side |

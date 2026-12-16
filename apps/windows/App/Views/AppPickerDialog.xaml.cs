@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using GrouPN.ViewModels.Rules;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -14,9 +15,22 @@ public sealed partial class AppPickerDialog : ContentDialog
         _save = save;
         Picker = picker;
         InitializeComponent();
+        picker.Announced += OnAnnounced;
+        picker.PropertyChanged += OnPickerChanged;
     }
 
     public AppPicker Picker { get; }
+
+    private void OnAnnounced(object? sender, string text) =>
+        Live.Announce(Search, text, "GrouPNApps", important: false);
+
+    private void OnPickerChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(AppPicker.Chosen) && Picker.Chosen is { } chosen)
+        {
+            AppList.ScrollIntoView(chosen);
+        }
+    }
 
     private async void OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
     {

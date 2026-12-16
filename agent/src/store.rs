@@ -12,8 +12,13 @@
 //! Adapter rules (M3.3) are a list of their own, `adapter_rules`, which a file saved before them
 //! lacks and reads as empty, so the format stays the same. A build from before them refuses the
 //! unknown field and sets the file aside as damaged.
+//!
+//! From v0.2's routing release on, a field this build does not know is kept and written back
+//! unchanged, so a newer build can add fields without a new format, and going back to this build
+//! and forward again loses none of them.
 
 use std::{
+    fmt,
     fs::{self, OpenOptions},
     io::{self, Write},
     num::NonZeroU16,
@@ -57,10 +62,28 @@ impl Directory {
     }
 }
 
+/// The fields of the file that this build does not know, written by a newer one. `Debug` shows
+/// only their names, since a newer build may keep a secret in one.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Unknown(serde_json::Map<String, serde_json::Value>);
+
+impl Unknown {
+    /// Whether the file held no field this build does not know.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl fmt::Debug for Unknown {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_list().entries(self.0.keys()).finish()
+    }
+}
+
 /// The agent's saved state. The profile holds the WireGuard private key and the VLESS UUID,
 /// which `Debug` redacts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Saved {
     pub format: String,
     pub profile: Option<ClientProfile>,
@@ -83,6 +106,9 @@ pub struct Saved {
     /// levels.
     #[serde(default)]
     pub directory: Directory,
+    /// Fields a newer build wrote, kept for it.
+    #[serde(flatten)]
+    pub unknown: Unknown,
 }
 
 impl Default for Saved {
@@ -97,6 +123,7 @@ impl Default for Saved {
             services: Vec::new(),
             service_levels: Vec::new(),
             directory: Directory::default(),
+            unknown: Unknown::default(),
         }
     }
 }
@@ -337,6 +364,28 @@ mod tests {
         assert_eq!(first["id"], "{3F25}");
         assert_eq!(first["kind"], "prefer");
         assert!(first.get("profile").is_none(), "{first}");
+    }
+
+    #[test]
+    fn test_a_field_from_a_newer_build_is_kept_and_written_back_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        let mut newer = serde_json::to_value(saved()).unwrap();
+        newer["coming_list"] = serde_json::json!([{ "secret": "kept-value" }]);
+        fs::write(store.path(), serde_json::to_vec(&newer).unwrap()).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert!(!dir.path().join("agent.json.bad").exists());
+        assert_eq!(loaded.profile, saved().profile);
+        assert!(!loaded.unknown.is_empty());
+        let shown = format!("{loaded:?}");
+        assert!(shown.contains("coming_list"), "{shown}");
+        assert!(!shown.contains("kept-value"), "{shown}");
+        store.save(&loaded).unwrap();
+        let written: serde_json::Value =
+            serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        assert_eq!(written, newer);
     }
 
     #[test]

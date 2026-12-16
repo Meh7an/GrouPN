@@ -196,6 +196,7 @@
                                     Glyph="&#xE7BA;" />
                                 <TextBlock
                                     Grid.Column="1"
+                                    local:Live.Setting="Assertive"
                                     Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
                                     Style="{StaticResource BodyTextBlockStyle}"
                                     Text="{x:Bind ViewModel.NetworkName, Mode=OneWay}"
@@ -221,6 +222,7 @@
                                     Glyph="&#xE7BA;" />
                                 <TextBlock
                                     Grid.Column="1"
+                                    local:Live.Setting="Polite"
                                     Foreground="{ThemeResource GrouPNStatusBypassedForegroundBrush}"
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Text="{x:Bind ViewModel.NetworkWarning, Mode=OneWay}"

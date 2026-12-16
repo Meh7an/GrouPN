@@ -17,8 +17,13 @@ through its local endpoint:
   group. The agent also checks each caller's credentials and admits only root and members of
   that group.
 
-Anyone who may use the endpoint can connect and disconnect, change the profile, exit route and
-rules, and import a bundle. Admin changes need more than that; see below.
+Anyone who may use the endpoint can connect and disconnect, change the profile, exit route,
+rules, service levels and adapter rules, import a bundle, and turn automatic updates on or off.
+Admin changes need more than that; see below.
+
+On Linux, `groupn run` asks the agent to place its own process in a rule's control group before
+it starts the program. The agent takes the process from the socket's peer credentials, so a
+caller can place only itself.
 
 ## Between a device and the hub
 
@@ -29,6 +34,11 @@ rules, and import a bundle. Admin changes need more than that; see below.
   ID, and REALITY authenticates the hub with its public key and a short ID from the bundle. The
   CDN fallback uses VLESS over a WebSocket in ordinary TLS to Cloudflare, with the certificate
   checked.
+- **The hub server** (`groupn-hub`) answers only clients whose REALITY handshake carries a known
+  short ID and whose VLESS ID is a current peer's. Any other connection is relayed unchanged to
+  the site the hub poses as, so a probe sees that site. It refuses to connect clients to loopback
+  or unspecified addresses on the hub. Its logs name peers,
+  never keys, short IDs or VLESS IDs.
 - **The companion** listens only on the hub's overlay address, inside WireGuard. It identifies
   a caller by the source address, which WireGuard ties to that device's key. Subnets that a
   computer publishes never count as identity. The API is plain HTTP, because WireGuard already
@@ -67,9 +77,17 @@ Releases are built by GitHub Actions from version tags, with every action pinned
 release lists the SHA-256 of every file in `SHA256SUMS`, and each file has a build provenance
 attestation ([install.md](install.md#checking-a-download)).
 
-The installers are not signed by a publisher yet. Windows SmartScreen and macOS Gatekeeper warn
-before the first install, and the Linux packages carry no signature. Check the checksums and the
-attestation before installing.
+The release workflow signs `SHA256SUMS` with the release key, a minisign Ed25519 key kept as a
+secret of the repository. The agent has the public half built in, and installs an update only
+when the signature verifies with it and every file's checksum matches; it never installs an
+older or equal version, a draft or a prerelease ([updates.md](updates.md)). Updates are
+downloaded into the agent's root-only folder and installed by the system's installer, as root or
+SYSTEM.
+
+The installers themselves are not signed by a publisher yet. Windows SmartScreen and macOS
+Gatekeeper warn before the first install, and the Linux packages carry no signature. Check the
+checksums, the signature and the attestation before installing
+([install.md](install.md#checking-a-download)).
 
 ## Limits
 
@@ -77,5 +95,13 @@ attestation before installing.
 - Anyone in the `groupn` group, or any interactive user on Windows, can change the device's
   connection and rules.
 - When the hub cannot be reached, *always via VPN* rules go direct until it is back. There is no
-  kill switch yet.
+  kill switch yet. The exception is an *always* application on Linux: if the agent crashes, that
+  application's traffic is dropped, not sent direct.
+- Application rules on Windows and macOS are best-effort: a connection whose program the agent
+  cannot find in time follows the other rules, and if the agent crashes, all traffic goes direct
+  until it is back. Do not rely on them to keep an application's traffic off the physical
+  network ([routing.md](routing.md#what-each-os-does)).
+- Whoever holds the release key can publish an update that every device with automatic updates
+  on installs as root or SYSTEM. A lost key means no further update can be signed with a key the
+  installed agents trust; each device then needs one release installed by hand.
 - The hub holds every key. Whoever controls the hub controls the network.

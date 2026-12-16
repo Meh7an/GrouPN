@@ -19,11 +19,12 @@ public enum AdapterChoice: Sendable, CaseIterable, Identifiable {
     }
 }
 
-/// A preferred adapter that moved: its row's id and "Wi-Fi: Preferred, 1st".
-public struct AdapterMove: Sendable, Equatable {
+/// A rule change or a move that finished: the row whose menu gets the focus back, and what
+/// VoiceOver says, "Wi-Fi: Preferred, 1st"; empty after a failure, whose error says why.
+public struct AdapterChange: Sendable, Equatable {
     public var id: String
     public var text: String
-    /// Counts the moves, so the same move twice is two changes.
+    /// Counts the changes, so the same change twice is two.
     public var serial: Int
 }
 
@@ -83,8 +84,8 @@ public final class AdaptersModel {
     public private(set) var isBusy = false
     /// Why the last change failed; nil after one that worked.
     public private(set) var error: String?
-    /// The last move, for focus and VoiceOver.
-    public private(set) var moved: AdapterMove?
+    /// The last change that finished, for focus and VoiceOver.
+    public private(set) var changed: AdapterChange?
 
     public init(gateway: any AgentGateway, names: AdapterNames) {
         self.gateway = gateway
@@ -145,13 +146,28 @@ public final class AdaptersModel {
         enforcement = status.adapterEnforcement
     }
 
-    /// The row's menu picked a rule; picking the one it has changes nothing.
+    /// The row's menu picked a rule; picking the one it has changes nothing. A new preferred
+    /// adapter goes last among them; a missing adapter set to automatic leaves the list, so
+    /// the focus goes to the row after it.
     public func setRule(_ row: AdapterRow, _ choice: AdapterChoice) async {
         guard row.choice != choice, !isBusy else { return }
-        switch choice {
-        case .automatic: _ = await change([(row.id, nil)])
-        case .never: _ = await change([(row.id, Self.never())])
-        case .preferred: _ = await change([(row.id, Self.prefer(nextPriority()))])
+        let place = preferredIds().count + 1
+        let ids = adapters.map(\.id)
+        let (rule, kind): (AdapterRule?, AdapterRuleKind) =
+            switch choice {
+            case .automatic: (nil, .automatic)
+            case .never: (Self.never(), .never)
+            case .preferred: (Self.prefer(nextPriority()), .prefer)
+            }
+        guard await change([(row.id, rule)]) else {
+            finish(row.id, "")
+            return
+        }
+        if choice == .automatic && !row.isPresent, let at = ids.firstIndex(of: row.id) {
+            let next = ids.indices.contains(at + 1) ? ids[at + 1] : ids[max(at - 1, 0)]
+            finish(next, Strings.adapterGone(row.name))
+        } else {
+            finish(row.id, Strings.adapterMoved(row.name, AdapterText.ruleLine(kind, place: place)))
         }
     }
 
@@ -180,13 +196,16 @@ public final class AdaptersModel {
             let priority = UInt32(index + 1) * Self.priorityStep
             return current[id] == priority ? nil : (id, Self.prefer(priority))
         }
-        if await change(writes) {
-            moved = AdapterMove(
-                id: row.id,
-                text: Strings.adapterMoved(row.name, AdapterText.ruleLine(.prefer, place: to + 1)),
-                serial: (moved?.serial ?? 0) + 1
-            )
-        }
+        let worked = await change(writes)
+        finish(
+            row.id,
+            worked ? Strings.adapterMoved(row.name, AdapterText.ruleLine(.prefer, place: to + 1)) : ""
+        )
+    }
+
+    /// Hands the focus back to a row's menu, which was off while the change was on its way.
+    private func finish(_ id: String, _ text: String) {
+        changed = AdapterChange(id: id, text: text, serial: (changed?.serial ?? 0) + 1)
     }
 
     /// Sends the changes in order, stopping at the first refusal; nil clears a rule. The rows

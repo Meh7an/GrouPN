@@ -642,6 +642,7 @@ pub const EXPORT_RULES_MENU: &str = "Export Rules…";
 pub const ADD_RULE: &str = "Add Rule";
 pub const RULES_EMPTY_TITLE: &str = "No Rules Yet";
 pub const RULES_FILTERED_EMPTY: &str = "No rules in this list.";
+pub const RULES_APPS_EMPTY: &str = "No app rules yet.";
 pub const RULES_FAILED_TITLE: &str = "Rules Can't Be Read";
 pub const RULE_TAG_ALWAYS: &str = "Always";
 pub const RULE_TAG_NEVER: &str = "Never";
@@ -1434,7 +1435,7 @@ pub const SUBTITLE_OFF_RULES_KEPT_ONE: &str = "Always rules and 1 kept service s
 pub const KEPT_SERVICES_ONE: &str = "1 kept service";
 pub const KEPT_WHILE_OFF_ONE: &str = "1 service kept while off";
 pub const KEPT_IN_INTERNET_ONE: &str = "1 service kept in the Internet profile";
-pub const SERVICES_LINK: &str = "Services";
+pub const SERVICES_LINK: &str = "Show Kept Services";
 pub const KEPT_SERVICES_TITLE: &str = "Kept Services";
 
 pub fn title_off_kept_many(count: u32) -> String {
@@ -1465,7 +1466,7 @@ pub const LEVEL_PEER_INTERNET: &str = "Also in their Internet profile";
 pub const LEVEL_WORD_LAN: &str = "follows the profile";
 pub const LEVEL_WORD_INTERNET: &str = "also in the Internet profile";
 pub const ACCESS_MENU_HEADING: &str = "Access on This Device";
-pub const LEVEL_DIALOG_LABEL: &str = "Access for peers";
+pub const LEVEL_DIALOG_LABEL: &str = "Access for Peers";
 pub const LEVEL_DIALOG_HINT: &str = "Each peer can change this for itself.";
 pub const SERVICE_KEPT: &str = "Kept reachable";
 pub const SERVICE_NOT_IN_PROFILE: &str = "Not in this profile";
@@ -1497,9 +1498,14 @@ pub fn access_line_set_by_you(line: &str) -> String {
     format!("{line} · set by you")
 }
 
-/// The level menu's first choice: "desk-01's choice: follows the profile".
+/// The level menu's first choice: "desk-01's Choice: Follows the Profile".
 pub fn level_default_choice(peer: &str, level: &str) -> String {
-    format!("{peer}'s choice: {level}")
+    format!("{peer}'s Choice: {level}")
+}
+
+/// Announced after a level change went through: "Remote desktop access: follows the profile".
+pub fn level_changed(service: &str, level: &str) -> String {
+    format!("{service} access: {level}")
 }
 
 pub fn service_not_while_off() -> String {
@@ -1532,6 +1538,7 @@ pub const APPS_ON_DEVICE: &str = "Apps on this device";
 pub const APP_BROWSE: &str = "Browse…";
 pub const APP_BROWSE_TITLE: &str = "Choose a Program";
 pub const APPS_LOADING: &str = "Finding apps…";
+pub const APPS_NONE_FOUND: &str = "No Apps Found";
 pub const APP_NONE_CHOSEN: &str = "Choose an app from the list, or browse for its program.";
 pub const APP_NO_MATCH_HINT: &str = "Apps not in the app menu and not running now are not \
                                      listed. Browse for the app's program instead.";
@@ -1541,8 +1548,8 @@ pub const APP_ADD_TO: &str = "Add to";
 pub const APP_RUNNING_NOW: &str = "Running now. Quit it and open it again so the rule applies.";
 pub const APP_FLATPAK: &str = "Flatpak";
 pub const APP_SNAP: &str = "Snap";
-pub const APP_SNAP_NOT_HELD: &str = "Snap moves this app out of GrouPN's group as it starts, \
-                                     so rules can't hold it on Linux yet.";
+pub const APP_SNAP_NOT_HELD: &str = "Snap starts this app where GrouPN can't follow it, so \
+                                     rules can't hold it on Linux yet.";
 
 /// A Snap app's line in the picker: "Snap · firefox · rules can't hold it yet".
 pub fn app_snap_choice_line(name: &str) -> String {
@@ -1580,6 +1587,11 @@ pub fn add_app(name: &str) -> String {
 /// "No app matches "torrent"".
 pub fn app_no_match(query: &str) -> String {
     format!("No app matches \"{query}\"")
+}
+
+/// Announced after Browse picked an app: "Firefox chosen".
+pub fn app_chosen(name: &str) -> String {
+    format!("{name} chosen")
 }
 
 /// "Running · /usr/bin/firefox".
@@ -1697,7 +1709,12 @@ pub fn adapter_rule_for(name: &str) -> String {
     format!("Rule for {name}")
 }
 
-/// Announced after a move: "Wi-Fi: Preferred, 1st".
-pub fn adapter_moved(name: &str, place: &str) -> String {
-    format!("{name}: {place}")
+/// Announced after a rule change or a move: "Wi-Fi: Preferred, 1st".
+pub fn adapter_changed(name: &str, rule: &str) -> String {
+    format!("{name}: {rule}")
+}
+
+/// Announced when another adapter carries the traffic: "Network: Wi-Fi, Carries the tunnel".
+pub fn network_changed(value: &str) -> String {
+    format!("{NETWORK_LABEL}: {value}")
 }

@@ -16,7 +16,9 @@ Releases are tagged `vX.Y.Z`.
 | The hub's binaries, Linux | `groupn-server-<version>-<x86_64 or aarch64>-linux-musl.tar.gz`, `groupn-hub-<version>-<x86_64 or aarch64>-linux-musl.tar.gz`, `wgframe-<version>-<x86_64 or aarch64>-linux-musl.tar.gz` |
 
 Every installer puts the agent service, the `groupn` command and the app on the device. After
-installing, import the bundle your admin made for this device ([usage.md](usage.md)).
+installing, import the bundle your admin made for this device ([usage.md](usage.md)). From then
+on, GrouPN installs new releases by itself, and an upgrade keeps the connection
+([updates.md](updates.md)).
 
 ## Checking a download
 
@@ -28,6 +30,15 @@ shasum -a 256 -c --ignore-missing SHA256SUMS    # macOS
 ```
 
 On Windows, compare the output of `Get-FileHash <file>` with the file's line in `SHA256SUMS`.
+
+`SHA256SUMS` is signed with the release key, the same key the agent checks before it installs an
+update. With [minisign](https://jedisct1.github.io/minisign/), the release's
+`SHA256SUMS.minisig` beside it, and the public key from this repository
+(`packaging/release/minisign.pub`):
+
+```sh
+minisign -V -p minisign.pub -m SHA256SUMS
+```
 
 Each file also has a build provenance attestation from this repository's release workflow:
 
@@ -43,12 +54,13 @@ The MSI is not signed by a publisher yet, so Windows asks first:
 - SmartScreen's "Windows protected your PC": choose **More info**, then **Run anyway**.
 - Or "Open File - Security Warning" with "Unknown Publisher": choose **Run**.
 
-The MSI installs the agent as the `GrouPNAgent` service, the app, and `groupn` on the system
-`PATH`. The app starts at sign-in and sits in the notification area. Install the MSI that
-matches the machine, x64 or ARM64: it installs the WireGuardNT and wintun drivers for that
-architecture.
+The MSI installs the agent as the `GrouPNAgent` service, the `GrouPNKeeper` service that holds
+the tunnel's adapters across upgrades, the app, and `groupn` on the system `PATH`. The app
+starts at sign-in and sits in the notification area. Install the MSI that matches the machine,
+x64 or ARM64: it installs the WireGuardNT and wintun drivers for that architecture.
 
-- **Upgrade:** run the newer MSI. Settings and keys stay.
+- **Upgrade:** GrouPN updates itself; or run the newer MSI. Settings and keys stay, and the
+  connection stays up through the upgrade, RDP over the VPN included.
 - **Uninstall:** Settings > Apps > Installed apps > GrouPN > Uninstall. This device's profile,
   keys and logs stay in `C:\ProgramData\GrouPN`, so a reinstall keeps its identity and address.
 - **Purge:** to delete those too, uninstall with `msiexec /x <file>.msi PURGE=1` from an
@@ -75,7 +87,8 @@ The pkg installs the menu-bar app in Applications, the agent as a launchd daemon
 in `/usr/local/bin`. It adds the signed-in user to the `_groupn` group, which may use the agent.
 macOS shows a "Background item added" notice for the agent.
 
-- **Upgrade:** install the newer pkg over the old one. Settings and keys stay.
+- **Upgrade:** GrouPN updates itself; or install the newer pkg over the old one. Settings and
+  keys stay, and the connection stays up through the upgrade.
 - **Uninstall:** `sudo "/Library/Application Support/GrouPN/uninstall.sh"`. The device's
   profile and keys stay for a reinstall.
 - **Purge:** add `--purge` to delete them too.
@@ -107,8 +120,9 @@ The tray icon needs a StatusNotifierItem host. KDE Plasma and Ubuntu's GNOME hav
 GNOME, as on Fedora Workstation, needs the AppIndicator extension; without it the app runs as a
 window only.
 
-- **Upgrade:** install the newer packages the same way. The agent restarts on the new version;
-  a running app keeps the old one until you quit and reopen it.
+- **Upgrade:** GrouPN updates itself; or install the newer packages the same way. The agent
+  restarts on the new version and keeps the connection up; a running app keeps the old version
+  until you quit and reopen it.
 - **Uninstall:** `sudo apt remove groupn-desktop groupn` or `sudo dnf remove groupn-desktop
   groupn`. The device's profile and keys stay in `/var/lib/groupn`.
 - **Purge:** `sudo apt purge groupn-desktop groupn` on Ubuntu and Debian. Fedora steps are in

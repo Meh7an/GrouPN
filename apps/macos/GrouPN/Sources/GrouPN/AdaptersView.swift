@@ -7,7 +7,8 @@ import SwiftUI
 struct AdaptersView: View {
     let adapters: AdaptersModel
 
-    /// The menu of the row that moved keeps the focus, as the list is drawn again.
+    /// The menu of the row that changed gets the focus back after its call, as the list is
+    /// drawn again.
     @FocusState private var focused: String?
 
     var body: some View {
@@ -40,10 +41,12 @@ struct AdaptersView: View {
             }
             .padding(Layout.margin)
         }
-        .onChange(of: adapters.moved) { _, move in
-            guard let move else { return }
-            focused = move.id
-            AccessibilityNotification.Announcement(move.text).post()
+        .onChange(of: adapters.changed) { _, change in
+            guard let change else { return }
+            focused = change.id
+            if !change.text.isEmpty {
+                AccessibilityNotification.Announcement(change.text).post()
+            }
         }
     }
 }

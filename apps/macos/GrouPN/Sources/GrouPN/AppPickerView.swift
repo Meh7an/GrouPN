@@ -56,7 +56,7 @@ final class WorkspaceAppCatalog: AppCatalog {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.directoryURL = URL(filePath: "/Applications")
-        panel.prompt = Strings.addRuleApp.replacingOccurrences(of: "…", with: "")
+        panel.prompt = Strings.appBrowsePrompt
         guard await run(panel) == .OK, let url = panel.url else { return nil }
         return Self.info(url, id: nil)
     }
@@ -160,7 +160,11 @@ struct AppPickerSheet: View {
             list
             HStack {
                 Button(Strings.appBrowse) {
-                    Task { await picker.browse() }
+                    Task {
+                        if let chosen = await picker.browse() {
+                            AccessibilityNotification.Announcement(chosen).post()
+                        }
+                    }
                 }
                 Spacer()
             }
@@ -208,15 +212,10 @@ struct AppPickerSheet: View {
                         Text(Strings.appsLoading).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if picker.isNoneFound {
+                    empty(Strings.appsNoneFound)
                 } else if picker.isNoMatch {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(picker.noMatchText).font(.headline)
-                        Text(Strings.appNoMatchHint)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    empty(picker.noMatchText)
                 } else {
                     List(picker.shown, selection: $picker.chosen) { app in
                         AppPickerRow(app: app, line: picker.line(app))
@@ -229,6 +228,19 @@ struct AppPickerSheet: View {
             }
             .frame(height: 220)
         }
+    }
+
+    /// "No app matches …" or "No apps found", with the way to Browse….
+    private func empty(_ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.headline)
+            Text(Strings.appNoMatchHint)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .announced(title)
     }
 
     private func submit() {

@@ -13,7 +13,8 @@ public sealed partial class AdaptersView : UserControl
         typeof(AdaptersView),
         new PropertyMetadata(null, OnAdaptersChanged));
 
-    private string? _movedId;
+    private string? _followId;
+    private bool _rebuilt;
 
     public AdaptersView()
     {
@@ -30,10 +31,25 @@ public sealed partial class AdaptersView : UserControl
         notApplied ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
 
     /// <summary>
-    /// A row's rule is about to change: the list the agent sends next is rebuilt, so focus goes
-    /// back to that row's menu once it is.
+    /// Changes one row's rule or place. The agent's status rebuilds the list, which takes focus
+    /// from the row's menu, and can come before or after the agent's answer: focus goes back to
+    /// the row after every rebuild while the change runs, and after the first one past it when
+    /// none came sooner. A change that did not happen follows nothing.
     /// </summary>
-    public void FollowFocus(string id) => _movedId = id;
+    public async Task ChangeAsync(string id, Func<AdaptersViewModel, Task<bool>> change)
+    {
+        if (Adapters is not { IsBusy: false } page)
+        {
+            return;
+        }
+        _followId = id;
+        _rebuilt = false;
+        var changed = await change(page);
+        if (_followId == id && (!changed || _rebuilt))
+        {
+            _followId = null;
+        }
+    }
 
     private static void OnAdaptersChanged(
         DependencyObject owner,
@@ -42,38 +58,42 @@ public sealed partial class AdaptersView : UserControl
         var view = (AdaptersView)owner;
         if (args.OldValue is AdaptersViewModel old)
         {
-            old.Moved -= view.OnMoved;
+            old.Changed -= view.OnChanged;
             old.PropertyChanged -= view.OnPageChanged;
         }
         if (args.NewValue is AdaptersViewModel page)
         {
-            page.Moved += view.OnMoved;
+            page.Changed += view.OnChanged;
             page.PropertyChanged += view.OnPageChanged;
         }
     }
 
-    /// <summary>A move went through: say the new place now, and follow the row once it moves.</summary>
-    private void OnMoved(object? sender, (string Id, string Text) moved)
-    {
-        _movedId = moved.Id;
-        Live.Announce(this, moved.Text, "GrouPNAdapterMoved", important: false);
-    }
+    /// <summary>
+    /// A rule change or a move went through: say the rule now, from the list, which has a peer a
+    /// screen reader hears where the page has none.
+    /// </summary>
+    private void OnChanged(object? sender, (string Id, string Text) changed) =>
+        Live.Announce(List, changed.Text, "GrouPNAdapterChanged", important: false);
 
     /// <summary>
-    /// The agent's next status reorders the rows: focus goes back to the moved row's menu, which
-    /// the list's rebuild took it from.
+    /// The agent's status rebuilt the rows: focus goes back to the changed row's menu, which the
+    /// rebuild took it from.
     /// </summary>
     private void OnPageChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName != nameof(AdaptersViewModel.Rows) || _movedId is not { } id)
+        if (args.PropertyName != nameof(AdaptersViewModel.Rows) || _followId is not { } id)
         {
             return;
+        }
+        _rebuilt = true;
+        if (Adapters is not { IsBusy: true })
+        {
+            _followId = null;
         }
         DispatcherQueue.TryEnqueue(() =>
         {
             if (Ancestors.Below<AdapterRowView>(List, view => view.Row?.Id == id) is { } row)
             {
-                _movedId = null;
                 row.FocusMenu();
             }
         });

@@ -645,6 +645,7 @@
   <data name="AppRuleLine" xml:space="preserve"><value>App · {0}</value><comment>{0}: the executable's path, or "not found on this device"</comment></data>
   <data name="AppNotEnforceable" xml:space="preserve"><value>This device can't apply this rule</value></data>
   <data name="RulesFilterApps" xml:space="preserve"><value>Apps · {0}</value></data>
+  <data name="AppRulesEmpty" xml:space="preserve"><value>No app rules yet. To add one, choose Add rule, then App.</value></data>
   <data name="AppsBestEffort" xml:space="preserve"><value>App rules are best-effort on Windows. {0} looks up which app owns each connection, so a short burst can miss its rule.</value><comment>product</comment></data>
   <data name="AppsNotYet" xml:space="preserve"><value>App rules are saved, but this device does not apply them yet.</value></data>
   <data name="AddRuleDomain" xml:space="preserve"><value>Domain or address…</value></data>
@@ -659,10 +660,16 @@
   <data name="AppNoneChosen" xml:space="preserve"><value>Choose an app from the list, or browse for its .exe file.</value></data>
   <data name="AppNoMatch" xml:space="preserve"><value>No app matches "{0}"</value><comment>{0}: the search text</comment></data>
   <data name="AppNoMatchHint" xml:space="preserve"><value>Apps not in the Start menu and not running now are not listed. Browse for the app's .exe file instead.</value></data>
+  <data name="AppsFoundOne" xml:space="preserve"><value>1 app found</value></data>
+  <data name="AppsFoundMany" xml:space="preserve"><value>{0} apps found</value></data>
+  <data name="AppsNone" xml:space="preserve"><value>No apps found</value></data>
+  <data name="AppsFailed" xml:space="preserve"><value>Couldn't list the apps on this device</value></data>
+  <data name="AppsFailedHint" xml:space="preserve"><value>Browse for the app's .exe file instead. To try the list again, close this dialog and open it again.</value></data>
+  <data name="AppsNoteSpoken" xml:space="preserve"><value>{0}. {1}</value><comment>{0}: a title without its period, as AppsNone; {1}: the hint under it</comment></data>
+  <data name="AppBrowsed" xml:space="preserve"><value>{0} chosen</value><comment>{0}: the app's name, after Browse</comment></data>
   <data name="AppStoreNote" xml:space="preserve"><value>Store app · add it again after it updates</value></data>
   <data name="AppRunningLine" xml:space="preserve"><value>Running · {0}</value><comment>{0}: the executable's path</comment></data>
   <data name="AppInList" xml:space="preserve"><value>In {0}</value><comment>{0}: the list's name, "Always via VPN"</comment></data>
-  <data name="AppIconName" xml:space="preserve"><value>{0} icon</value><comment>{0}: the app's name</comment></data>
   <data name="SkipApp" xml:space="preserve"><value>not a valid app</value></data>
   <data name="SkipAdapter" xml:space="preserve"><value>not a valid adapter</value></data>
   <data name="SkipAdapterLine" xml:space="preserve"><value>not a valid adapter rule</value></data>
@@ -691,6 +698,7 @@
   <data name="AdapterRulesNotYetShort" xml:space="preserve"><value>Adapter rules are saved, not applied yet</value></data>
   <data name="AdaptersEmptyTitle" xml:space="preserve"><value>No adapters found</value></data>
   <data name="AdaptersEmptyBody" xml:space="preserve"><value>This device does not list its network adapters to {0} yet. Rules imported from a rules file still show here.</value><comment>product</comment></data>
+  <data name="AdaptersNoneFound" xml:space="preserve"><value>{0} found no network adapters on this device. Turn one on in Network and internet settings, and it shows here.</value><comment>product</comment></data>
   <data name="AdapterAutomatic" xml:space="preserve"><value>Automatic</value></data>
   <data name="AdapterPreferred" xml:space="preserve"><value>Preferred</value></data>
   <data name="AdapterNever" xml:space="preserve"><value>Never</value></data>
@@ -700,6 +708,7 @@
   <data name="OrdinalRd" xml:space="preserve"><value>{0}rd</value></data>
   <data name="OrdinalTh" xml:space="preserve"><value>{0}th</value></data>
   <data name="AdapterAbsent" xml:space="preserve"><value>Not connected now</value></data>
+  <data name="AdapterNotHere" xml:space="preserve"><value>Adapter not on this device</value><comment>names an adapter a rule names that has no name here; its id shows under it</comment></data>
   <data name="AdapterReady" xml:space="preserve"><value>Ready</value></data>
   <data name="AdapterInUseBoth" xml:space="preserve"><value>In use: tunnel and direct traffic</value></data>
   <data name="AdapterInUseTunnel" xml:space="preserve"><value>In use: tunnel</value></data>
@@ -716,9 +725,11 @@
   <data name="SkippedFailing" xml:space="preserve"><value>Passed over: the server did not answer through it</value></data>
   <data name="SkippedOther" xml:space="preserve"><value>Skipped</value></data>
   <data name="AdapterRuleFor" xml:space="preserve"><value>Rule for {0}</value><comment>{0}: an adapter's name</comment></data>
-  <data name="AdapterMoved" xml:space="preserve"><value>{0}: {1}</value><comment>{0}: an adapter's name; {1}: its rule, as "Preferred, 1st"</comment></data>
+  <data name="AdapterMoved" xml:space="preserve"><value>{0}: {1}</value><comment>said after a rule change or a move. {0}: an adapter's name; {1}: its rule now, as "Preferred, 1st"</comment></data>
   <data name="MoveUp" xml:space="preserve"><value>Move up</value></data>
   <data name="MoveDown" xml:space="preserve"><value>Move down</value></data>
+  <data name="MoveUpKeys" xml:space="preserve"><value>Alt+Up</value><comment>Move up's shortcut, as its menu item shows it</comment></data>
+  <data name="MoveDownKeys" xml:space="preserve"><value>Alt+Down</value><comment>Move down's shortcut, as its menu item shows it</comment></data>
   <data name="TitleOffKeptOne" xml:space="preserve"><value>Off · 1 service kept</value></data>
   <data name="TitleOffKeptMany" xml:space="preserve"><value>Off · {0} services kept</value></data>
   <data name="SubtitleOffKept" xml:space="preserve"><value>Kept services still use the VPN</value></data>

@@ -97,6 +97,13 @@ public static class AdapterText
     public static string NameOf(AdapterStatus adapter) =>
         string.IsNullOrEmpty(adapter.Name) ? adapter.Id : adapter.Name;
 
+    /// <summary>
+    /// An adapter a rule names that is not here and has no name: its row reads "Adapter not on
+    /// this device", so a screen reader does not spell its id.
+    /// </summary>
+    public static bool IsNameless(AdapterStatus adapter) =>
+        !adapter.Present && string.IsNullOrEmpty(adapter.Name);
+
     public static AdapterRuleKind KindOf(AdapterStatus adapter) =>
         adapter.Rule?.Kind is AdapterRuleKind.Prefer or AdapterRuleKind.Never
             ? adapter.Rule.Kind

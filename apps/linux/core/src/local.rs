@@ -146,7 +146,7 @@ impl LocalServiceEditor {
         self.port_typed = true;
     }
 
-    /// The level peers get by default: "Access for peers".
+    /// The level peers get by default: "Access for Peers".
     pub fn level(&self) -> AccessLevel {
         self.level
     }

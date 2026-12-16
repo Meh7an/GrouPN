@@ -70,7 +70,7 @@ pub enum Intent {
     ServiceName(String),
     ServiceProtocol(Protocol),
     ServicePort(String),
-    /// This device's service dialog's "Access for peers".
+    /// This device's service dialog's "Access for Peers".
     ServiceLevel(AccessLevel),
     SaveService,
     /// A peer service row's access level menu.

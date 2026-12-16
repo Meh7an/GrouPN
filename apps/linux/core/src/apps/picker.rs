@@ -158,6 +158,8 @@ pub struct AppPicker {
     tried: bool,
     browse_error: Option<String>,
     save_error: Option<String>,
+    /// Browse's last pick as said aloud, with a count so the same pick twice is said twice.
+    browsed: Option<(u64, String)>,
     pub(crate) saving: bool,
 }
 
@@ -172,6 +174,7 @@ impl AppPicker {
             tried: false,
             browse_error: None,
             save_error: None,
+            browsed: None,
             saving: false,
         }
     }
@@ -212,8 +215,14 @@ impl AppPicker {
         !self.is_loading() && self.visible().is_empty()
     }
 
+    /// "No app matches "torrent"", or "No Apps Found" when there is no app to search.
     pub fn no_match_title(&self) -> String {
-        strings::app_no_match(self.query.trim())
+        let query = self.query.trim();
+        if query.is_empty() {
+            strings::APPS_NONE_FOUND.to_owned()
+        } else {
+            strings::app_no_match(query)
+        }
     }
 
     pub fn chosen(&self) -> Option<&AppChoice> {
@@ -237,11 +246,21 @@ impl AppPicker {
     pub fn take_browsed(&mut self, picked: Result<AppChoice, String>) {
         match picked {
             Ok(choice) => {
+                let serial = self.browsed.as_ref().map_or(0, |(serial, _)| serial + 1);
+                self.browsed = Some((serial, strings::app_chosen(&choice.name)));
                 self.chosen = Some(choice);
                 self.browse_error = None;
             }
             Err(why) => self.browse_error = Some(why),
         }
+    }
+
+    /// Browse's last pick as a screen reader hears it, "Firefox chosen", with a count that
+    /// changes on each pick.
+    pub fn browse_pick(&self) -> Option<(u64, &str)> {
+        self.browsed
+            .as_ref()
+            .map(|(serial, text)| (*serial, text.as_str()))
     }
 
     pub fn list(&self) -> RuleListKind {
@@ -269,7 +288,16 @@ impl AppPicker {
         if let Some(error) = self.save_error.as_deref().or(self.browse_error.as_deref()) {
             return Some(error);
         }
-        (self.tried && self.chosen.is_none()).then_some(strings::APP_NONE_CHOSEN)
+        self.is_none_chosen().then_some(strings::APP_NONE_CHOSEN)
+    }
+
+    /// The error is that Add was pressed with nothing chosen, which the search field shows too;
+    /// Browse's and the agent's errors are not about the search.
+    pub fn is_none_chosen(&self) -> bool {
+        self.tried
+            && self.chosen.is_none()
+            && self.save_error.is_none()
+            && self.browse_error.is_none()
     }
 
     /// The rule to add, as the agent parses it; `None` with nothing chosen, which shows the
@@ -397,6 +425,33 @@ mod tests {
     }
 
     #[test]
+    fn test_no_match_with_no_apps_to_search_says_none_were_found() {
+        let mut picker = AppPicker::new(RuleListKind::Always);
+        picker.set_choices(Vec::new());
+
+        assert!(picker.is_no_match());
+        assert_eq!(picker.no_match_title(), strings::APPS_NONE_FOUND);
+    }
+
+    #[test]
+    fn test_none_chosen_marks_the_search_but_browse_and_save_errors_do_not() {
+        let mut picker = AppPicker::new(RuleListKind::Always);
+        picker.set_choices(sample());
+        assert_eq!(picker.begin(), None);
+        assert!(picker.is_none_chosen());
+
+        picker.take_browsed(Err(strings::APP_NOT_A_PROGRAM.to_owned()));
+        assert!(!picker.is_none_chosen());
+
+        picker.choose(&"/usr/bin/firefox".parse().unwrap());
+        picker.begin().unwrap();
+        picker.start_saving();
+        picker.fail(Some("refused".to_owned()));
+        assert_eq!(picker.error(), Some("refused"));
+        assert!(!picker.is_none_chosen());
+    }
+
+    #[test]
     fn test_adding_needs_a_choice_and_names_it() {
         let mut picker = AppPicker::new(RuleListKind::Never);
         picker.set_choices(sample());
@@ -426,6 +481,7 @@ mod tests {
 
         picker.take_browsed(browsed(Path::new("/no/such/file"), &places));
         assert_eq!(picker.error(), Some(strings::APP_NOT_A_PROGRAM));
+        assert_eq!(picker.browse_pick(), None);
 
         #[cfg(unix)]
         {
@@ -433,5 +489,21 @@ mod tests {
             assert_eq!(picker.chosen().unwrap().id.as_str(), "/bin/sh");
             assert_eq!(picker.error(), None);
         }
+    }
+
+    #[test]
+    fn test_each_browse_pick_is_said_with_a_new_count() {
+        let mut picker = AppPicker::new(RuleListKind::Always);
+        let tool = AppChoice::program(Path::new("/opt/tool/tool"), false).unwrap();
+
+        picker.take_browsed(Ok(tool.clone()));
+        let first = picker.browse_pick().map(|(serial, _)| serial);
+        picker.take_browsed(Ok(tool));
+
+        assert_eq!(
+            picker.browse_pick().map(|(_, text)| text),
+            Some("tool chosen")
+        );
+        assert_ne!(picker.browse_pick().map(|(serial, _)| serial), first);
     }
 }

@@ -113,6 +113,11 @@ impl NetworkSummary {
             .collect::<Vec<_>>()
             .join(strings::NAME_SEPARATOR)
     }
+
+    /// Said when another adapter starts carrying the traffic: "Network: Wi-Fi, Carries…".
+    pub fn announcement(&self) -> String {
+        strings::network_changed(&self.accessible_name())
+    }
 }
 
 /// The Network row; `None` while the agent lists no adapter, which hides it.
@@ -347,16 +352,16 @@ pub struct AdapterWrite {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdapterChange {
     pub writes: Vec<AdapterWrite>,
-    /// For a move: the row and its new place, announced once it went through.
-    moved: Option<(AdapterId, usize)>,
+    /// The row, its new rule and a preferred adapter's place, announced once it went through.
+    said: (AdapterId, AdapterChoice, usize),
 }
 
-/// A preferred adapter that moved: its row's id and "Wi-Fi: Preferred, 1st".
+/// An adapter whose rule or place changed: its row's id and "Wi-Fi: Preferred, 1st".
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdapterMove {
+pub struct AdapterChanged {
     pub id: AdapterId,
     pub text: String,
-    /// Counts the moves, so the same move twice is two changes.
+    /// Counts the changes, so the same change twice is said twice.
     pub serial: u64,
 }
 
@@ -367,7 +372,7 @@ pub struct AdaptersModel {
     enforcement: AdapterEnforcement,
     busy: bool,
     error: Option<String>,
-    moved: Option<AdapterMove>,
+    changed: Option<AdapterChanged>,
 }
 
 impl AdaptersModel {
@@ -405,9 +410,9 @@ impl AdaptersModel {
         self.error.as_deref()
     }
 
-    /// The last move, for focus and the screen reader.
-    pub fn moved(&self) -> Option<&AdapterMove> {
-        self.moved.as_ref()
+    /// The last rule change or move that went through, for the screen reader.
+    pub fn changed(&self) -> Option<&AdapterChanged> {
+        self.changed.as_ref()
     }
 
     pub fn rows(&self, names: &AdapterNames) -> Vec<AdapterRow> {
@@ -461,12 +466,13 @@ impl AdaptersModel {
             AdapterChoice::Never => Some(AdapterRule::Never),
             AdapterChoice::Preferred => Some(prefer(self.next_priority())),
         };
+        let place = self.preferred_ids().len() + 1;
         self.start(AdapterChange {
             writes: vec![AdapterWrite {
                 id: id.clone(),
                 rule,
             }],
-            moved: None,
+            said: (id.clone(), choice, place),
         })
     }
 
@@ -503,7 +509,7 @@ impl AdaptersModel {
             .collect();
         self.start(AdapterChange {
             writes,
-            moved: Some((id.clone(), to + 1)),
+            said: (id.clone(), AdapterChoice::Preferred, to + 1),
         })
     }
 
@@ -519,22 +525,18 @@ impl AdaptersModel {
         match answer {
             Ok(()) => {
                 self.error = None;
-                if let Some((id, place)) = change.moved {
-                    let name = self
-                        .adapters
-                        .iter()
-                        .find(|adapter| adapter.id == id)
-                        .map_or_else(|| id.to_string(), |adapter| names.title(adapter));
-                    let serial = self.moved.as_ref().map_or(0, |moved| moved.serial) + 1;
-                    self.moved = Some(AdapterMove {
-                        text: strings::adapter_moved(
-                            &name,
-                            &rule_line(AdapterChoice::Preferred, place),
-                        ),
-                        id,
-                        serial,
-                    });
-                }
+                let (id, choice, place) = change.said;
+                let name = self
+                    .adapters
+                    .iter()
+                    .find(|adapter| adapter.id == id)
+                    .map_or_else(|| id.to_string(), |adapter| names.title(adapter));
+                let serial = self.changed.as_ref().map_or(0, |changed| changed.serial) + 1;
+                self.changed = Some(AdapterChanged {
+                    text: strings::adapter_changed(&name, &rule_line(choice, place)),
+                    id,
+                    serial,
+                });
             }
             Err(failure) => self.error = Some(names::describe(&failure)),
         }
@@ -695,6 +697,10 @@ mod tests {
             summary.accessible_name(),
             "Ethernet, Carries the tunnel and direct traffic"
         );
+        assert_eq!(
+            summary.announcement(),
+            "Network: Ethernet, Carries the tunnel and direct traffic"
+        );
     }
 
     #[test]
@@ -840,10 +846,36 @@ mod tests {
         );
         page.finish(change, Ok(()), &names);
 
-        let moved = page.moved().unwrap();
+        let moved = page.changed().unwrap();
         assert_eq!(moved.id, wifi);
         assert_eq!(moved.text, "Wi-Fi: Preferred, 1st");
         assert!(!page.is_busy());
+    }
+
+    #[test]
+    fn test_a_rule_change_that_went_through_is_announced_with_its_place() {
+        let mut page = model(vec![
+            preferred("enp0s5", 10),
+            adapter("wlp2s0", AdapterKind::Wireless, AdapterRule::Automatic),
+        ]);
+        let wifi: AdapterId = "id-wlp2s0".parse().unwrap();
+        let wired: AdapterId = "id-enp0s5".parse().unwrap();
+        let names = named(&[]);
+
+        let change = page
+            .begin_set_rule(&wifi, AdapterChoice::Preferred)
+            .unwrap();
+        page.finish(change, Ok(()), &names);
+        let preferred = page.changed().unwrap().clone();
+        let change = page.begin_set_rule(&wired, AdapterChoice::Never).unwrap();
+        page.finish(change, Ok(()), &names);
+        let never = page.changed().unwrap();
+
+        assert_eq!(preferred.id, wifi);
+        assert_eq!(preferred.text, "Wi-Fi: Preferred, 2nd");
+        assert_eq!(never.id, wired);
+        assert_eq!(never.text, "Ethernet: Never");
+        assert_eq!(never.serial, preferred.serial + 1);
     }
 
     #[test]
@@ -881,7 +913,7 @@ mod tests {
         page.finish(change, Err(CallFailure::Unavailable), &named(&[]));
 
         assert!(page.error().is_some());
-        assert!(page.moved().is_none());
+        assert!(page.changed().is_none());
         assert!(!page.is_busy());
     }
 

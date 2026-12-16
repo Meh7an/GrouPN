@@ -16,7 +16,7 @@ use shared::RuleListKind;
 
 use crate::{
     admin_view::name_row,
-    dialogs::{content, frame, primary, show_error, text},
+    dialogs::{announce, content, frame, primary, show_error, text},
     intent::{self, DialogKind, Intent, Sink},
     rules_view::app_icon,
 };
@@ -36,6 +36,7 @@ pub struct AppPickerDialog {
     add: gtk::Button,
     updating: Rc<Cell<bool>>,
     shown: RefCell<Option<Vec<AppChoice>>>,
+    browsed: Cell<Option<u64>>,
 }
 
 impl AppPickerDialog {
@@ -170,6 +171,7 @@ impl AppPickerDialog {
             add,
             updating,
             shown: RefCell::new(None),
+            browsed: Cell::new(None),
         };
         view.render(picker);
         view
@@ -184,13 +186,23 @@ impl AppPickerDialog {
         } else {
             "list"
         };
+        let appears = page == "none" && self.stack.visible_child_name().as_deref() != Some(page);
         self.stack.set_visible_child_name(page);
-        self.no_match.set_label(&picker.no_match_title());
+        let title = picker.no_match_title();
+        self.no_match.set_label(&title);
+        if appears {
+            announce(&self.no_match, &title);
+        }
         show_error(&self.error, picker.error());
-        if picker.error().is_some() {
+        if picker.is_none_chosen() {
             self.search.add_css_class("error");
         } else {
             self.search.remove_css_class("error");
+        }
+        if let Some((serial, text)) = picker.browse_pick()
+            && self.browsed.replace(Some(serial)) != Some(serial)
+        {
+            announce(&self.dialog, text);
         }
 
         let visible: Vec<AppChoice> = picker.visible().into_iter().cloned().collect();
@@ -203,15 +215,21 @@ impl AppPickerDialog {
             *self.shown.borrow_mut() = shown;
         }
         let chosen = picker.chosen().map(|choice| choice.id.to_string());
+        let mut listed = false;
         let mut row = self.list.first_child();
         while let Some(widget) = row {
             if let Some(list_row) = widget.downcast_ref::<gtk::ListBoxRow>()
                 && Some(list_row.widget_name().as_str()) == chosen.as_deref()
-                && !list_row.is_selected()
             {
-                self.list.select_row(Some(list_row));
+                listed = true;
+                if !list_row.is_selected() {
+                    self.list.select_row(Some(list_row));
+                }
             }
             row = widget.next_sibling();
+        }
+        if !listed {
+            self.list.unselect_all();
         }
 
         let (on, off) = match picker.list() {

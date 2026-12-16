@@ -2,23 +2,43 @@
 
 Day-to-day tasks for whoever runs a GrouPN network: checking the hub, backups, upgrades, adding
 devices, the CDN fallback, and recovering from the usual failures. It builds on
-[admin.md](admin.md) (admin mode, the companion's files), [install.md](install.md) (installers
-and checking downloads) and [usage.md](usage.md) (the apps and the `groupn` command).
+[admin.md](admin.md) (admin mode, the companion's files), [new-hub.md](new-hub.md) (a new hub),
+[install.md](install.md) (installers and checking downloads), [usage.md](usage.md) (the apps and
+the `groupn` command) and [updates.md](updates.md) (how computers update).
 
 Commands marked `sudo` run on the hub as root. `groupn admin` commands run on any device that is
 connected with the LAN or Full profile and holds an admin key.
 
+A hub is one of two kinds, and some steps differ:
+
+- **Packaged:** set up with the server package and `groupn-server init` ([new-hub.md](new-hub.md)).
+  The binaries are in `/usr/bin`, and the package manager upgrades them.
+- **Taken over:** a hub from the earlier generator that the companion took over
+  ([admin.md](admin.md#taking-over-a-hub)), with the binaries installed by hand in
+  `/usr/local/bin`. It runs sing-box and `wgframe` until it is switched to `groupn-hub`
+  ([admin.md](admin.md#switching-from-sing-box-to-groupn-hub)).
+
+`cat /etc/groupn/engine` says which server the hub runs: `hub` for `groupn-hub`; `sing-box`, or no
+file, for sing-box.
+
 ## Checking the hub
 
 ```sh
-systemctl is-active wg-quick@wg0 wgframe sing-box groupn-server
+systemctl is-active wg-quick@wg0 groupn-hub groupn-server          # groupn-hub
+systemctl is-active wg-quick@wg0 wgframe sing-box groupn-server    # sing-box
 sudo wg show wg0 latest-handshakes
 sudo groupn-server check
+sudo journalctl -u groupn-hub.service -n 50 --no-pager
 sudo journalctl -u groupn-server.service -n 50 --no-pager
 ```
 
-All four units are active on a healthy hub, and `check` prints nothing and exits with 0. From a
-device, `groupn peers` lists every peer with its last handshake, phones included.
+Every unit is active on a healthy hub, and `check` reports the files equal and exits with 0. From
+a device, `groupn peers` lists every peer with its last handshake, phones included.
+
+`groupn-hub` logs each refused client with the peer's name and the reason, never a key. When the
+site REALITY borrows cannot be reached from the hub, it logs one warning, keeps serving known
+devices from the last handshake it saw, and logs once more when the site is back. A hub that
+started during such an outage has nothing saved yet, so devices wait until the site answers.
 
 ## Backing up
 
@@ -30,25 +50,40 @@ up; only admin changes and the peer list wait.
 sudo systemctl stop groupn-server.service
 sudo install -d -m 0700 /root/groupn-backup-YYYY-MM-DD
 sudo tar -C / -cpzf /root/groupn-backup-YYYY-MM-DD/hub.tgz \
-    var/lib/groupn etc/wireguard etc/groupn \
-    etc/systemd/system/sing-box.service etc/systemd/system/wgframe.service \
-    etc/systemd/system/groupn-server.service \
-    usr/local/bin/groupn-server usr/local/bin/wgframe
+    var/lib/groupn etc/wireguard etc/groupn etc/systemd/system/groupn-hub.service
 sudo systemctl start groupn-server.service
 sudo tar -tvzf /root/groupn-backup-YYYY-MM-DD/hub.tgz
 ```
 
-With the CDN fallback on, add `etc/systemd/system/cdn-firewall.service` to the list. Keep a
-copy off the hub, as carefully as a password: it holds every private key of the network.
+Add to the list what the hub has, since `tar` stops at a path that does not exist:
 
-## Upgrading the companion or wgframe
+- a taken-over hub: `etc/systemd/system/groupn-server.service` and the binaries,
+  `usr/local/bin/groupn-server` and `usr/local/bin/groupn-hub`;
+- a hub that has sing-box: `etc/systemd/system/sing-box.service`,
+  `etc/systemd/system/wgframe.service` and `usr/local/bin/wgframe`;
+- with the CDN fallback on: `etc/systemd/system/cdn-firewall.service`.
 
-Download `groupn-server-<version>-x86_64-linux-musl.tar.gz` or
-`wgframe-<version>-x86_64-linux-musl.tar.gz` from the release and check it
-([install.md](install.md#checking-a-download)). Read the release notes first: a release that
-changes the hub's files or units says so there.
+Keep a copy off the hub, as carefully as a password: it holds every private key of the network.
 
-The companion, keeping the old binary for a rollback:
+## Upgrading the hub
+
+Computers update themselves ([updates.md](updates.md)); the hub is upgraded by hand. Download the
+files from the release and check them ([install.md](install.md#checking-a-download)). Read the
+release notes first: a release that changes the hub's files or units says so there. Upgrade the
+hub before the computers when the notes ask for it.
+
+**A packaged hub.** Install the newer package over the old one:
+
+```sh
+sudo apt install ./groupn-server_<version>-1_amd64.deb          # Debian, Ubuntu
+sudo dnf install ./groupn-server-<version>-1.x86_64.rpm         # Fedora
+sudo groupn-server check
+```
+
+The package restarts the companion and `groupn-hub` if they were running. Devices redial within
+about a second, and their WireGuard sessions, SSH over the VPN included, carry on.
+
+**A taken-over hub.** Upgrade the companion first, keeping the old binary for a rollback:
 
 ```sh
 tar -xzf groupn-server-<version>-x86_64-linux-musl.tar.gz
@@ -62,16 +97,40 @@ sudo systemctl start groupn-server.service
 If `check` lists a file or the service does not stay up, put the old binary back the same way
 from `/root/groupn-server.before` and start it again.
 
-wgframe carries every computer's WireGuard stream, so restarting it drops each computer for a
-few seconds; they reconnect on their own. Phones do not use it.
+Then `groupn-hub`. Restarting it drops each device's stream for about a second; they redial on
+their own.
 
 ```sh
-tar -xzf wgframe-<version>-x86_64-linux-musl.tar.gz
-sudo cp -p /usr/local/bin/wgframe /root/wgframe.before
-sudo install -m 0755 wgframe /usr/local/bin/wgframe.new
-sudo mv /usr/local/bin/wgframe.new /usr/local/bin/wgframe
-sudo systemctl restart wgframe.service
+tar -xzf groupn-hub-<version>-x86_64-linux-musl.tar.gz
+sudo cp -p /usr/local/bin/groupn-hub /root/groupn-hub.before
+sudo install -m 0755 groupn-hub /usr/local/bin/groupn-hub.new
+sudo mv /usr/local/bin/groupn-hub.new /usr/local/bin/groupn-hub
+sudo groupn-hub check
+sudo systemctl restart groupn-hub.service
 ```
+
+A hub that still runs sing-box upgrades `wgframe` instead, the same way, with
+`wgframe-<version>-x86_64-linux-musl.tar.gz` and `sudo systemctl restart wgframe.service`; phones
+do not use it.
+
+## Removing sing-box after the switch
+
+A hub switched to `groupn-hub` keeps sing-box and `wgframe` installed but stopped, so
+`groupn-server switch --to sing-box` can go back. Once the hub has run well on `groupn-hub` for a
+while (a week, say), remove them:
+
+```sh
+cat /etc/groupn/engine                       # must say hub
+sudo systemctl disable --now sing-box.service wgframe.service
+sudo rm /etc/systemd/system/sing-box.service /etc/systemd/system/wgframe.service \
+    /usr/local/bin/wgframe /etc/groupn/sing-box.json
+sudo systemctl daemon-reload
+sudo groupn-server check
+```
+
+Remove sing-box itself the way it was installed (its package, or its binary). Take a backup
+first. Afterwards, going back to sing-box needs it installed again before `switch --to sing-box`,
+which renders its files from the database.
 
 ## Adding a device
 
@@ -123,32 +182,41 @@ on the hub, and new bundles again.
 ([usage.md](usage.md#diagnostics)). Check that no other device or older setup runs the same
 bundle, and that the hub's units are active.
 
-**The companion is down.** Tunnels keep working: WireGuard, sing-box and wgframe do not depend on
-it. Only the peer list, services and admin mode are unavailable. Read its journal and start it
-again. It listens on `10.66.0.1`, which exists only once `wg-quick@wg0` is up, so after a reboot
-it starts after WireGuard.
+**A device lost its connection after an update.** The update rolls back by itself when the new
+version cannot reach the hub; `groupn update` says how the last install ended
+([updates.md](updates.md#when-an-upgrade-fails)). A device whose saved state was set aside
+(`agent.json.bad` in the agent's folder, after installing an older version by hand) needs its
+bundle imported again.
+
+**The companion is down.** Tunnels keep working: WireGuard and `groupn-hub` (or sing-box and
+`wgframe`) do not depend on it. Only the peer list, services and admin mode are unavailable. Read
+its journal and start it again. It listens on `10.66.0.1`, which exists only once
+`wg-quick@wg0` is up, so after a reboot it starts after WireGuard. A first start may log one
+`database is locked` error and recover within a second.
 
 **`check` lists files.** A hub file no longer matches the database, usually after a hand edit.
 The companion refuses changes to the hub until they match again. Undo the edit, or restore that
 file from the last backup, and run `check` again.
 
-**A device is lost or stolen.** Revoke it: `groupn admin peer revoke NAME`. Its keys are wiped
-and it leaves WireGuard and sing-box at once. Its name and address are free again, so the same
-name can be added back later with new keys and a new bundle.
+**A device is lost or stolen.** Revoke it: `groupn admin peer revoke NAME`. Its keys are wiped,
+it leaves WireGuard at once, and the hub closes its open connections. Its name and address are
+free again, so the same name can be added back later with new keys and a new bundle.
 
 **An admin key is lost.** On the hub, add a new key and remove the old one with
 `groupn-server admin-key` ([admin.md](admin.md#admin-keys)).
 
-**The hub is lost.** Restore the last backup onto a new Linux server with WireGuard's tools and
-sing-box 1.14, then enable the units:
+**The hub is lost.** Restore the last backup onto a new Linux server with the same public IPv4
+address: the address is part of every bundle and phone profile, and this version has no action
+to change it. Install the server package first ([new-hub.md](new-hub.md#1-install-the-package)),
+or for a taken-over hub WireGuard's tools and the binaries from the backup, then:
 
 ```sh
 sudo tar -C / -xpzf hub.tgz
 sudo systemctl daemon-reload
-sudo systemctl enable --now wg-quick@wg0 wgframe.service sing-box.service groupn-server.service
+sudo systemctl enable --now wg-quick@wg0 groupn-hub.service groupn-server.service
 sudo groupn-server check
 ```
 
-The hub's public IPv4 address is part of every bundle and phone profile, and this version has
-no action to change it, so the new server needs the old address. Setting up a hub from nothing
-is not supported yet ([admin.md](admin.md#taking-over-a-hub)).
+A hub that still ran sing-box enables `wgframe.service` and `sing-box.service` instead of
+`groupn-hub.service`, with sing-box 1.14 installed. With no backup, set up a new hub
+([new-hub.md](new-hub.md)) and give every device a new bundle.

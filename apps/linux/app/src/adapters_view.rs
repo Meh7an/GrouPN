@@ -170,6 +170,15 @@ fn adapter_row(row: &AdapterRow, enabled: bool, sink: &Sink) -> adw::ActionRow {
     widget.add_suffix(&suffix);
 
     let (up, down) = (row.can_move_up, row.can_move_down);
+    let shortcuts: Vec<&str> = [(up, "Alt+ArrowUp"), (down, "Alt+ArrowDown")]
+        .into_iter()
+        .filter_map(|(offered, keys)| offered.then_some(keys))
+        .collect();
+    if !shortcuts.is_empty() {
+        widget.update_property(&[gtk::accessible::Property::KeyShortcuts(
+            &shortcuts.join(" "),
+        )]);
+    }
     let keys = gtk::EventControllerKey::new();
     let moves = sink.clone();
     keys.connect_key_pressed(move |_, key, _, modifiers| {

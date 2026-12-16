@@ -20,6 +20,11 @@ public struct NetworkSummary: Sendable, Equatable {
             .filter { !$0.isEmpty }
             .joined(separator: Strings.nameSeparator)
     }
+
+    /// What VoiceOver says as the row turns down or warns; empty while it does neither.
+    public var alert: String {
+        isDown ? name : warning ?? ""
+    }
 }
 
 /// The names macOS shows for its network interfaces in System Settings, by BSD name: "en0" is

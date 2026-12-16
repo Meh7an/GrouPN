@@ -1,8 +1,8 @@
 # Architecture
 
 GrouPN connects a small group of devices through one hub. The hub runs Linux with WireGuard,
-sing-box and the GrouPN companion. Computers run the GrouPN agent and app. Phones run the
-sing-box app.
+GrouPN's own server (`groupn-hub`) and the GrouPN companion. Computers run the GrouPN agent and
+app. Phones run the sing-box app.
 
 ```
 Computer
@@ -11,8 +11,8 @@ Computer
     internet traffic:  TUN router ----------------------------+--> transport --> TCP 443
                                                                    (REALITY, or the CDN exit)
 Hub
-  TCP 443 -> sing-box -> wgframe server -> WireGuard (10.66.0.1/24)
-                     \-> internet
+  TCP 443 -> groupn-hub -> wgframe (in-process) -> WireGuard (10.66.0.1/24)
+                       \-> internet
   groupn-server (the companion) on 10.66.0.1, inside WireGuard only
 ```
 
@@ -21,11 +21,12 @@ Hub
 | Piece | Runs on | Does |
 | --- | --- | --- |
 | App | Each computer, per user | Shows state and sends intents to the agent; never touches the network |
-| Agent (`groupn-agent`) | Each computer, as a service | Owns WireGuard, the transport, the TUN router and the rules; supervises and health-checks them |
+| Agent (`groupn-agent`) | Each computer, as a service | Owns WireGuard, the transport, the TUN router, the rules and the updates; supervises and health-checks them |
+| Keeper (`groupn-keeper`) | Windows computers, as a service | Holds the WireGuard and Wintun adapters, so an upgrade of the agent keeps them |
 | `groupn` | Each computer | The command line, on the same API as the apps |
-| Companion (`groupn-server`) | The hub | Keeps peers, keys, addresses, services and settings in SQLite; renders and applies the hub's WireGuard and sing-box configs |
-| `wgframe` | The hub | Turns the framed TCP stream back into WireGuard UDP |
-| sing-box | The hub and phones | REALITY server on the hub; the whole client on phones |
+| `groupn-hub` | The hub | REALITY, VLESS and Vision on TCP 443, the CDN origin, and the hub end of wgframe |
+| Companion (`groupn-server`) | The hub | Keeps peers, keys, addresses, services and settings in SQLite; renders and applies the hub's WireGuard and server configs; sets up a new hub |
+| sing-box | Phones | The whole client on phones (and the hub's server on hubs that have not switched yet) |
 
 ## The path a packet takes
 
@@ -33,17 +34,24 @@ WireGuard carries the private LAN, `10.66.0.0/24`. On a computer, WireGuard send
 the agent's wgframe client on `127.0.0.1:51821`. wgframe puts each packet on one TCP stream,
 prefixed with its length, and the agent's transport carries that stream to the hub inside a
 VLESS connection over REALITY with Vision, on TCP 443. The TLS ClientHello has the same shape
-as current Chrome's. On the hub, sing-box passes the stream to the wgframe server on
-`127.0.0.1:7001`, which hands each packet to WireGuard on UDP 51820. The hub's firewall drops
-the WireGuard and wgframe ports unless they come from the hub itself, so only TCP 443 is open
-to the internet.
+as current Chrome's. On the hub, `groupn-hub` checks the client, takes the stream, and hands
+each packet to WireGuard on UDP 51820 from inside its own process. A connection that is not a
+known client is relayed to the real site the hub poses as, unchanged, so a probe sees that site.
+The hub's firewall drops the WireGuard port unless traffic comes from the hub itself, so only
+TCP 443 is open to the internet.
 
 This keeps WireGuard's MTU at 60000 on computers, which is much faster than WireGuard over UDP
-relayed through a proxy. Phones run WireGuard inside the sing-box app at MTU 9000.
+relayed through a proxy. Phones run WireGuard inside the sing-box app at MTU 9000, and send its
+UDP to the hub as XUDP over the same REALITY connection; the wire is the one sing-box's own
+server speaks, so phones and older agents need no change.
 
 When the hub has a CDN fallback set up, the transport can instead reach it as VLESS over a
 WebSocket and TLS through Cloudflare, to an origin port that the hub opens to Cloudflare's
 addresses only.
+
+`groupn-hub` keeps the site it poses as healthy in mind: it tries every address the site's name
+resolves to, and while the site cannot be reached it answers known clients from a recent
+handshake it saw, so a site outage does not cut the network off.
 
 ## Profiles
 
@@ -55,30 +63,48 @@ addresses only.
 
 Internet traffic never goes through WireGuard. The agent's TUN router captures it and sends
 each connection to the hub through the transport. DNS goes to a DNS-over-HTTPS resolver through
-the same path and answers with IPv4 addresses only. Private address ranges always go direct. Switching profile or exit route reconfigures the agent in place.
+the same path and answers with IPv4 addresses only. Private address ranges always go direct.
+Switching profile or exit route reconfigures the agent in place.
 
 In the Internet profile there is no WireGuard path to the companion, so peers, services and
 admin mode show as unavailable rather than failing.
 
-## Routing rules
+## Routing
 
-Each device keeps two lists: *always via VPN* and *never via VPN*. An entry is a domain (with
-its subdomains, or exactly that name), an IPv4 address, or an IPv4 range.
+Users' view of routing is in [routing.md](routing.md). Underneath, one ordered list decides each
+connection: pinned services, then application rules, then domain and address rules (the more
+specific first), then the profile. Adapter rules then decide where it leaves.
 
-- While connected, *never* entries go direct.
-- While GrouPN is off, the agent keeps a capture-only TUN. It takes only the *always* entries
-  and sends them through the hub; everything else is untouched.
-- In the LAN profile, *always* entries go through the hub and the rest of the internet stays
-  direct.
-- When the hub cannot be reached, *always* entries go direct until it is back. The status says
-  so ("VPN down, rules bypassed").
-- When entries overlap, the more specific one wins. The same entry in both lists is refused.
-- With both lists empty, GrouPN behaves as if rules did not exist.
-
-To match domains, the router answers DNS for *always* domains with addresses from a private
-FakeIP range, and reads the name from the traffic itself: the TLS server name, the HTTP Host
-header, or the QUIC handshake. Protocols that carry none of these need an address or range
-entry.
+- **Pinned services.** A service at the Internet or Full level is a pinned `/32` and port. While
+  the profile would not reach it (Internet, or off), the agent keeps WireGuard up without its
+  routes, with only the device's own overlay address, and carries just those addresses and
+  ports through the router's TUN to it; anything else to that address is refused. With Full
+  pins while off, WireGuard, the exit stream and the TUN stay up ("off, N services kept").
+- **Domain and address rules.** While connected, *never* entries go direct. While GrouPN is off,
+  the agent keeps a capture-only TUN that takes only the *always* entries and sends them through
+  the hub. In the LAN profile, *always* entries go through the hub and the rest of the internet
+  stays direct. When the hub cannot be reached, *always* entries go direct until it is back.
+  With both lists empty, GrouPN behaves as if rules did not exist.
+- **Matching domains.** The router answers DNS for the domains on the lists with addresses from
+  a private FakeIP range, and reads the name from the traffic itself: the TLS server name, the
+  HTTP Host header, or the QUIC handshake. Protocols that carry none of these need an address or
+  range entry.
+- **Application rules.** On Linux the agent keeps one cgroup per list (`groupn-always`,
+  `groupn-never`) and marks their packets with nftables (`socket cgroupv2`), with `ip` rules
+  that send each mark its own way; an *always* group's table ends in a blackhole, so it fails
+  closed. `groupn run` and the app's menu entries start programs in a group. On Windows and
+  macOS, while an *always* application rule exists, the TUN takes all traffic and the router
+  asks the OS which process owns each new connection (IP Helper's tables on Windows, the process
+  descriptors through libproc on macOS), retrying for up to 250 ms; what no rule claims goes
+  straight back out. This is best-effort, and labelled so.
+- **Adapters.** The agent keeps a table of the device's adapters with stable IDs (the GUID on
+  Windows, else the MAC address, else the name), watches them (netlink, IP Helper notices,
+  SystemConfiguration and a route socket), and binds the tunnel's outer connection, the dial to
+  the hub and the router's direct connections to the adapter chosen (`SO_BINDTOIFINDEX`,
+  `IP_UNICAST_IF`, `IP_BOUND_IF`). A link event moves them at once; a probe through the exit
+  every 5 seconds catches a path that is up but dead; an adapter that returns takes over again
+  after 10 seconds and a probe of its own. GrouPN's own tunnels and other VPN or virtual
+  adapters are never chosen automatically.
 
 ## The agent
 
@@ -92,14 +118,36 @@ parts with backoff, detects crash loops, and keeps rotated logs. Its health chec
 device, the frame port, the WireGuard handshake age, failed exit handshakes, and a stream that
 sends but receives nothing, which it replaces. It reconnects after network changes and sleep.
 
-The agent saves the imported profile, the selection, the rules and whether it was connected,
-and connects again at start if it was:
+The agent saves the imported profile, the selection, the rules, the adapter rules, this device's
+service levels and its own services, the peers and services last read from the hub, and whether
+it was connected, and connects again at start if it was. It keeps fields of that file that a
+newer version wrote and it does not know.
 
 | OS | State | Logs |
 | --- | --- | --- |
 | Windows | `C:\ProgramData\GrouPN\agent.json` | `C:\ProgramData\GrouPN\logs\` |
 | macOS | `/Library/Application Support/GrouPN/state/` | `/Library/Logs/GrouPN/` |
 | Linux | `/var/lib/groupn/agent.json` | The systemd journal |
+
+## Upgrades
+
+An upgrade restarts the agent without taking the tunnel down ([updates.md](updates.md)). The
+installer writes a hand-over marker in the agent's run folder just before the restart; the old
+agent then stops without removing the tunnel, and the new one takes it over:
+
+- **Linux:** systemd keeps the kernel WireGuard link and the router's TUN in the unit's file
+  descriptor store across the restart.
+- **macOS:** `wireguard-go` keeps running and its utun with it; the new agent takes it over
+  through its control socket.
+- **Windows:** the keeper service made the adapters and holds them; the agent asks it to keep
+  them over a pipe only SYSTEM may open, and the new agent opens them by name. The MSI replaces
+  the old product after copying the files, moves the running agent's file aside and restarts it
+  at once.
+
+The package scripts keep the old agent and give the new one 10 seconds to mark itself ready
+(and, for an automatic update of a connected device, to reach the hub); otherwise they put the
+old one back. Automatic updates read the latest release's `SHA256SUMS` and its minisign
+signature, check them against the key built into the agent, and run the same installers.
 
 ## The app-to-agent API
 
@@ -121,18 +169,24 @@ check of the caller's credentials both apply.
 The companion listens on `10.66.0.1:8066`, inside WireGuard only. A caller is the peer whose own
 overlay address matches the connection's source; subnets a node publishes never count as
 identity. The agent polls it with backoff for peers, presence, services and exit routes,
-announces this device's services, and relays address changes and signed admin actions. The
-shared request and response types live in the `shared` crate.
+announces this device's services, and relays address changes and signed admin actions. It does
+so only in the LAN and Full profiles; in Internet and while off it answers from the list saved at
+the last sync. The shared request and response types live in the `shared` crate.
 
 Presence comes from WireGuard's handshake times on the hub. Each announced service gets a TCP
 reachability check from the hub.
 
-The companion owns the hub's state. It renders WireGuard's `wg0.conf` and sing-box's config from
-its database and applies changes with `wg syncconf`, which keeps the other tunnels up. sing-box
-reloads only when its own config changed, since a reload drops its live connections.
+The companion owns the hub's state. It renders WireGuard's `wg0.conf`, `groupn-hub`'s
+`/etc/groupn/hub.json` and its unit from its database, and applies changes with `wg syncconf`,
+which keeps the other tunnels up. It reloads `groupn-hub` with `SIGHUP` only when its config or
+the CDN certificate changed; a reload keeps live connections and closes only those of removed
+peers.
 
 ## Compatibility
 
 The hub layout, the framing, the ports, the keys and the phone profiles are compatible with the
-setup GrouPN grew out of, so a hub and phones from that setup work unchanged. The companion
-takes such a hub over once with `groupn-server import`, and then owns its files.
+setup GrouPN grew out of, so phones from that setup work unchanged. The companion takes such a
+hub over once with `groupn-server import`, and then owns its files. Such a hub keeps sing-box
+until it is switched to `groupn-hub` with `groupn-server switch --to hub`, and can switch back
+with `--to sing-box` while sing-box is still installed ([admin.md](admin.md)). A new hub is set
+up with `groupn-hub` from the start ([new-hub.md](new-hub.md)).

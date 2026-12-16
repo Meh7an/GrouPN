@@ -45,6 +45,12 @@
             <TextBlock
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Row.IdLine, Mode=OneWay}"
+                TextWrapping="Wrap"
+                Visibility="{x:Bind Row.HasIdLine, Mode=OneWay}" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
                 Text="{x:Bind Row.RuleLine, Mode=OneWay}"
                 TextWrapping="WrapWholeWords" />
             <TextBlock
@@ -102,13 +108,13 @@
                     <MenuFlyoutItem
                         Click="OnMoveUp"
                         IsEnabled="{x:Bind Row.CanMoveUp, Mode=OneWay}"
-                        KeyboardAcceleratorTextOverride="Alt+Up"
+                        KeyboardAcceleratorTextOverride="{x:Bind vm:Strings.MoveUpKeys}"
                         Text="{x:Bind vm:Strings.MoveUp}"
                         Visibility="{x:Bind Row.IsPreferred, Mode=OneWay}" />
                     <MenuFlyoutItem
                         Click="OnMoveDown"
                         IsEnabled="{x:Bind Row.CanMoveDown, Mode=OneWay}"
-                        KeyboardAcceleratorTextOverride="Alt+Down"
+                        KeyboardAcceleratorTextOverride="{x:Bind vm:Strings.MoveDownKeys}"
                         Text="{x:Bind vm:Strings.MoveDown}"
                         Visibility="{x:Bind Row.IsPreferred, Mode=OneWay}" />
                 </MenuFlyout>

@@ -37,7 +37,7 @@ Admin locks after 15 minutes, and when the profile leaves LAN or Full.
 | Revoke a peer for good | Admin > Peers | `groupn admin peer revoke NAME` |
 | Move a peer to another address | Admin > Peers | `groupn admin peer readdress NAME N` |
 | Export a peer's bundle: a node's `.groupn` file, or a phone's sing-box profiles | Admin > Bundles | `groupn admin bundle NAME [--out DIR]` |
-| Replace the services a peer announces | Admin > Services | `groupn admin services NAME tcp/22=SSH ...` |
+| Replace the services a peer announces | Admin > Services | `groupn admin services NAME tcp/22=SSH@internet ...` (no `@` is the LAN level) |
 | Change the site REALITY presents | Admin > Server settings | `groupn admin sni DOMAIN` |
 | Set up, change or remove the CDN fallback | Admin > Server settings | `groupn admin cdn set DOMAIN --port P [--edge HOST]`, `groupn admin cdn off` |
 | Read the audit log | Admin > Audit log | `groupn admin unlock`, then `groupn admin audit [--limit N]` |
@@ -56,13 +56,17 @@ and asks before signing; `--yes` skips the question.
 
 ## Running the hub
 
-The hub is a Linux server with WireGuard (`wg-quick@wg0`), sing-box and wgframe as systemd units,
-and the companion, `groupn-server`. Only TCP 443 is open to the internet, plus the CDN origin
-port to Cloudflare's addresses when the CDN fallback is on.
+The hub is a Linux server with WireGuard (`wg-quick@wg0`), GrouPN's server `groupn-hub`, and
+the companion, `groupn-server`, as systemd units. A hub taken over from the earlier generator
+runs sing-box and wgframe instead of `groupn-hub` until it is switched (below). Only TCP 443 is
+open to the internet, plus the CDN origin port to Cloudflare's addresses when the CDN fallback
+is on.
 
 ### The companion
 
-Install the binary as `/usr/local/bin/groupn-server` and the unit from
+The server package installs it with its unit, and `groupn-server init` sets it up on a new hub
+([new-hub.md](new-hub.md)). On a hub taken over by hand, install the binary as
+`/usr/local/bin/groupn-server` and the unit from
 [server/dist/groupn-server.service](../server/dist/groupn-server.service), then:
 
 ```sh
@@ -73,13 +77,15 @@ sudo systemctl enable --now groupn-server.service
 It listens on `10.66.0.1:8066`, which exists only once WireGuard is up, and keeps its database
 in `/var/lib/groupn/server.db`, readable by root alone. It runs as root with only the rights it
 needs: writing `/etc/wireguard` and `/etc/groupn`, changing WireGuard and routes, and reloading
-sing-box.
+the hub's server.
 
 The companion owns these files and rewrites them when the network changes:
 
 - `/etc/wireguard/wg0.conf`
-- `/etc/groupn/sing-box.json`
-- the sing-box and wgframe units in `/etc/systemd/system/`
+- with `groupn-hub`: `/etc/groupn/hub.json` and `/etc/systemd/system/groupn-hub.service`;
+  `groupn-hub` reloads on `SIGHUP`, keeping live connections
+- with sing-box: `/etc/groupn/sing-box.json` and the sing-box and wgframe units in
+  `/etc/systemd/system/`
 - with the CDN fallback on: `/etc/groupn/cdn.crt`, `cdn.key` and `cdn-firewall.sh`
 
 The CDN fallback also needs a firewall unit, which the companion cannot install itself. After

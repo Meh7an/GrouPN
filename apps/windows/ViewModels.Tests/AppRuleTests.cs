@@ -22,8 +22,13 @@ internal sealed class FakeApps : IAppCatalog
 
     public AppCandidate? Browsed { get; set; }
 
+    /// <summary>What ListAsync throws, as the device's catalog can.</summary>
+    public Exception? Failure { get; set; }
+
     public Task<IReadOnlyList<AppCandidate>> ListAsync() =>
-        Task.FromResult<IReadOnlyList<AppCandidate>>([.. Apps]);
+        Failure is { } failure
+            ? Task.FromException<IReadOnlyList<AppCandidate>>(failure)
+            : Task.FromResult<IReadOnlyList<AppCandidate>>([.. Apps]);
 
     public Task<AppCandidate?> BrowseAsync() => Task.FromResult(Browsed);
 
@@ -139,8 +144,12 @@ public sealed class AppRuleTests
     {
         var model = await Loaded();
         var picker = model.CreateAppPicker();
+        var said = new List<string>();
+        picker.Announced += (_, text) => said.Add(text);
         await picker.LoadCommand.ExecuteAsync(null);
 
+        CollectionAssert.AreEqual(new[] { "3 apps found" }, said);
+        Assert.IsFalse(picker.HasNoApps);
         CollectionAssert.AreEqual(
             new[] { "Discord", "Firefox", "Windows Terminal" },
             picker.Choices.Select(choice => choice.Name).ToList());
@@ -155,6 +164,52 @@ public sealed class AppRuleTests
         picker.Search = "torrent";
         Assert.AreEqual("No app matches \"torrent\"", picker.NoMatch);
         Assert.AreEqual(0, picker.Choices.Count);
+    }
+
+    [TestMethod]
+    public async Task A_device_with_no_apps_says_so_and_points_to_browse()
+    {
+        _apps.Apps.Clear();
+        var model = await Loaded();
+        var picker = model.CreateAppPicker();
+        var said = new List<string>();
+        picker.Announced += (_, text) => said.Add(text);
+
+        await picker.LoadCommand.ExecuteAsync(null);
+
+        Assert.AreEqual("No apps found", picker.NoApps);
+        StringAssert.EndsWith(picker.NoAppsHint, "Browse for the app's .exe file instead.");
+        CollectionAssert.AreEqual(
+            new[] { "No apps found. Apps not in the Start menu and not running now are not listed. Browse for the app's .exe file instead." },
+            said);
+
+        picker.Search = "torrent";
+        Assert.IsFalse(picker.HasNoApps);
+        Assert.IsTrue(picker.HasNoMatch);
+    }
+
+    [TestMethod]
+    public async Task A_list_that_cannot_be_read_says_so_and_browse_still_adds()
+    {
+        _apps.Failure = new UnauthorizedAccessException();
+        _apps.Browsed = new AppCandidate(@"E:\Tools\putty.exe", "PuTTY", false, false);
+        var model = await Loaded();
+        var picker = model.CreateAppPicker();
+        var said = new List<string>();
+        picker.Announced += (_, text) => said.Add(text);
+
+        await picker.LoadCommand.ExecuteAsync(null);
+
+        Assert.IsFalse(picker.IsLoading);
+        Assert.AreEqual("Couldn't list the apps on this device", picker.NoApps);
+        StringAssert.StartsWith(picker.NoAppsHint, "Browse for the app's .exe file instead.");
+        StringAssert.StartsWith(said.Single(), "Couldn't list the apps on this device. Browse for");
+
+        await picker.BrowseCommand.ExecuteAsync(null);
+
+        Assert.IsFalse(picker.HasNoApps);
+        Assert.AreEqual("PuTTY", picker.Chosen?.Name);
+        Assert.AreEqual("PuTTY chosen", said.Last());
     }
 
     [TestMethod]

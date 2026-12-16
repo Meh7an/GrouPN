@@ -3,7 +3,7 @@
 use std::net::Ipv4Addr;
 
 use contract::ServiceView;
-use shared::{PeerStatus, Protocol, ServiceEntry, api::PeerList};
+use shared::{AccessLevel, PeerStatus, Protocol, ServiceEntry, api::PeerList};
 
 use super::{
     levels::{self, LevelChoice},
@@ -65,6 +65,8 @@ pub struct ServiceRow {
     pub level_choice: LevelChoice,
     /// The menu's first choice: the peer's level, named.
     pub default_choice: String,
+    /// The level the peer announces, which the first choice gives.
+    pub default_level: AccessLevel,
     /// From the saved list: reachable now by its level.
     pub is_kept: bool,
 }
@@ -80,6 +82,11 @@ impl ServiceRow {
         choice
             .level()
             .map_or_else(|| self.default_choice.clone(), levels::choice)
+    }
+
+    /// The level a choice gives, mid-sentence: the first choice gives the peer's.
+    pub fn level_word(&self, choice: LevelChoice) -> String {
+        levels::word(choice.level().unwrap_or(self.default_level))
     }
 }
 
@@ -228,6 +235,7 @@ impl LanSnapshot {
             port_number: service.port.get(),
             level_choice: levels::choice_of(view),
             default_choice: levels::default_choice(view),
+            default_level: view.announced_level(),
             access_line: access,
             is_kept: false,
         }
@@ -282,6 +290,7 @@ impl LanSnapshot {
             port_number: service.port.get(),
             level_choice: levels::choice_of(view),
             default_choice: levels::default_choice(view),
+            default_level: view.announced_level(),
             access_line: access,
             is_kept: kept,
         }

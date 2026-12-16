@@ -101,6 +101,9 @@ pub struct LanModel {
     saved_note: String,
     level_busy: bool,
     level_error: Option<String>,
+    /// What the level change on its way sets, said once it went through.
+    level_pending: Option<String>,
+    level_changed: Option<String>,
     /// The Peers view's search: a peer matches by name, ignoring case, or by address.
     pub query: String,
     pub filter: ServiceFilter,
@@ -141,6 +144,8 @@ impl LanModel {
             saved_note: String::new(),
             level_busy: false,
             level_error: None,
+            level_pending: None,
+            level_changed: None,
             query: String::new(),
             filter: ServiceFilter::All,
         }
@@ -360,6 +365,12 @@ impl LanModel {
         self.level_error.as_deref()
     }
 
+    /// What a screen reader hears after the last level change went through: "Remote desktop
+    /// access: follows the profile".
+    pub fn level_changed(&self) -> Option<&str> {
+        self.level_changed.as_deref()
+    }
+
     /// Sets this device's own level for a row's service from its menu; the default choice
     /// clears it. Returns the change to send, or `None` when it is the row's choice already or
     /// another change is on its way.
@@ -380,6 +391,8 @@ impl LanModel {
         };
         self.level_busy = true;
         self.level_error = None;
+        self.level_changed = None;
+        self.level_pending = Some(strings::level_changed(&row.name, &row.level_word(choice)));
         Some(change)
     }
 
@@ -387,9 +400,11 @@ impl LanModel {
     /// saved one in its states, so the row shows what the agent keeps.
     pub fn finish_set_level(&mut self, answer: Result<(), CallFailure>) {
         self.level_busy = false;
+        let pending = self.level_pending.take();
         match answer {
             Ok(()) => {
                 self.level_error = None;
+                self.level_changed = pending;
                 if self.saved_mode().is_some() {
                     self.saved_stale = true;
                 }
@@ -1263,11 +1278,19 @@ mod tests {
         assert_eq!(desktop.level_choice, LevelChoice::Default);
         assert_eq!(
             desktop.level_label(LevelChoice::Default),
-            "desk-01's choice: follows the profile"
+            "desk-01's Choice: Follows the Profile"
         );
         assert_eq!(
             desktop.level_label(LevelChoice::Level(shared::AccessLevel::Full)),
             "Always, Even While GrouPN Is Off"
+        );
+        assert_eq!(
+            desktop.level_word(LevelChoice::Default),
+            "follows the profile"
+        );
+        assert_eq!(
+            desktop.level_word(LevelChoice::Level(shared::AccessLevel::Full)),
+            "always, even while GrouPN is off"
         );
         assert_eq!(ssh.access_line, "Access: always, even while GrouPN is off");
     }
@@ -1360,9 +1383,14 @@ mod tests {
         assert_eq!(change.level, None);
         assert!(model.is_changing_level());
         assert_eq!(model.begin_set_level(&desktop, LevelChoice::Default), None);
+        assert_eq!(model.level_changed(), None);
 
         model.finish_set_level(Ok(()));
 
+        assert_eq!(
+            model.level_changed(),
+            Some("Remote desktop access: follows the profile")
+        );
         assert!(!model.is_changing_level());
         assert!(model.wants_saved_read());
         assert!(
@@ -1386,6 +1414,7 @@ mod tests {
         model.finish_set_level(Err(CallFailure::Unavailable));
 
         assert!(model.level_error().is_some());
+        assert_eq!(model.level_changed(), None);
         assert!(!model.is_changing_level());
     }
 }

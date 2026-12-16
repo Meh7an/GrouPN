@@ -104,7 +104,7 @@ struct RulesView: View {
         .fixedSize()
         .disabled(!rules.canEdit)
         if rules.isFilteredEmpty {
-            Text(Strings.rulesFilteredEmpty)
+            Text(rules.filteredEmptyText)
                 .foregroundStyle(.secondary)
         }
         if rules.hasRows {

@@ -72,6 +72,7 @@
                 Text="{x:Bind vm:Strings.LevelDialogHint}"
                 TextWrapping="WrapWholeWords" />
             <RadioButtons
+                AutomationProperties.HelpText="{x:Bind vm:Strings.LevelDialogHint}"
                 AutomationProperties.Name="{x:Bind vm:Strings.LevelDialogLabel}"
                 ItemsSource="{x:Bind Editor.LevelNames}"
                 SelectedIndex="{x:Bind Editor.LevelIndex, Mode=TwoWay}" />

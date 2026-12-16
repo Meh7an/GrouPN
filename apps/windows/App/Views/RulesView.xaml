@@ -163,7 +163,8 @@
             <TextBlock
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 Style="{StaticResource BodyTextBlockStyle}"
-                Text="{x:Bind vm:Strings.RulesFilteredEmpty}"
+                Text="{x:Bind Rules.FilteredEmpty, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
                 Visibility="{x:Bind Rules.IsFilteredEmpty, Mode=OneWay}" />
 
             <Border

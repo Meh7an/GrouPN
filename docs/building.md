@@ -127,11 +127,13 @@ Some tests need outside binaries and are ignored by default:
 
 ```sh
 SING_BOX_BIN=/path/to/sing-box cargo test -p transport -- --ignored
+SING_BOX_BIN=/path/to/sing-box cargo test -p hub -- --ignored
 WGFRAME_GO_BIN=/path/to/go/wgframe cargo test -p wgframe --test relay -- --ignored
 ```
 
 The transport's tests run against sing-box 1.14, with keys and certificates they make
-themselves; the REALITY ones reach a public site for the handshake. The wgframe tests run
+themselves; the REALITY ones reach a public site for the handshake. The hub's run sing-box 1.14.4
+as a client against `groupn-hub`, over REALITY and the CDN origin, TCP and XUDP. The wgframe tests run
 against the original Go implementation, and two of them idle past its 5-minute timeout.
 
 ## Installers

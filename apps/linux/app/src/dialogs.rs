@@ -733,7 +733,7 @@ pub struct ServiceDialog {
     name: adw::EntryRow,
     port: adw::EntryRow,
     protocol: adw::ToggleGroup,
-    /// "Access for peers", on this device's dialog only.
+    /// "Access for Peers", on this device's dialog only.
     levels: Vec<(AccessLevel, gtk::CheckButton)>,
     name_error: gtk::Label,
     port_error: gtk::Label,

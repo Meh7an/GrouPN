@@ -83,9 +83,9 @@ pub fn access_line(view: &ServiceView) -> String {
     }
 }
 
-/// The menu's first choice: "desk-01's choice: follows the profile".
+/// The menu's first choice: "desk-01's Choice: Follows the Profile".
 pub fn default_choice(view: &ServiceView) -> String {
-    strings::level_default_choice(view.entry.peer.as_str(), &word(view.announced_level()))
+    strings::level_default_choice(view.entry.peer.as_str(), &choice(view.announced_level()))
 }
 
 /// The menu's checked choice: the default unless this device set its own.
@@ -144,7 +144,7 @@ mod tests {
 
         assert_eq!(
             default_choice(&service),
-            "desk-01's choice: also in the Internet profile"
+            "desk-01's Choice: Also in the Internet Profile"
         );
         assert_eq!(choice_of(&service), LevelChoice::Level(AccessLevel::Lan));
         assert_eq!(

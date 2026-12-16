@@ -46,44 +46,41 @@ public sealed partial class AdapterRowView : UserControl
         if (Row is { } row
             && sender is FrameworkElement { Tag: string tag }
             && int.TryParse(tag, out var index)
-            && Page() is { } page)
+            && Ancestors.Find<AdaptersView>(this) is { } view)
         {
-            Ancestors.Find<AdaptersView>(this)?.FollowFocus(row.Id);
-            await page.SetRuleAsync(row, index);
+            await view.ChangeAsync(row.Id, page => page.SetRuleAsync(row, index));
         }
     }
 
-    private void OnMoveUp(object sender, RoutedEventArgs args) => Move(up: true);
+    private async void OnMoveUp(object sender, RoutedEventArgs args) => await MoveAsync(up: true);
 
-    private void OnMoveDown(object sender, RoutedEventArgs args) => Move(up: false);
+    private async void OnMoveDown(object sender, RoutedEventArgs args) =>
+        await MoveAsync(up: false);
 
-    private void OnMoveUpKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    private async void OnMoveUpKey(
+        KeyboardAccelerator sender,
+        KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = Row?.CanMoveUp == true;
-        Move(up: true);
+        await MoveAsync(up: true);
     }
 
-    private void OnMoveDownKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    private async void OnMoveDownKey(
+        KeyboardAccelerator sender,
+        KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = Row?.CanMoveDown == true;
-        Move(up: false);
+        await MoveAsync(up: false);
     }
 
-    private void Move(bool up)
+    private Task MoveAsync(bool up)
     {
-        if (Row is not { } row || Page() is not { } page)
+        if (Row is not { } row
+            || !(up ? row.CanMoveUp : row.CanMoveDown)
+            || Ancestors.Find<AdaptersView>(this) is not { } view)
         {
-            return;
+            return Task.CompletedTask;
         }
-        if (up && row.CanMoveUp)
-        {
-            page.MoveUpCommand.Execute(row);
-        }
-        else if (!up && row.CanMoveDown)
-        {
-            page.MoveDownCommand.Execute(row);
-        }
+        return view.ChangeAsync(row.Id, page => page.MoveAsync(row, up ? -1 : 1));
     }
-
-    private AdaptersViewModel? Page() => Ancestors.Find<AdaptersView>(this)?.Adapters;
 }

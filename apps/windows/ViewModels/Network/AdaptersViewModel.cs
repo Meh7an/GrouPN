@@ -6,13 +6,16 @@ using GrouPN.ViewModels.Agent;
 namespace GrouPN.ViewModels.Network;
 
 /// <summary>One adapter on the Network adapters page.</summary>
+/// <param name="Name">"Adapter not on this device" for one a rule names that has no name here.</param>
+/// <param name="IdLine">That adapter's id, under its name; null for every other adapter.</param>
 /// <param name="RuleIndex">The rule menu's choice, as AdaptersViewModel's indexes.</param>
 /// <param name="RuleLine">"Preferred, 1st".</param>
 /// <param name="StateLine">"In use: tunnel and direct traffic", "Skipped: Tailscale…".</param>
-/// <param name="AccessibleName">The row as a screen reader says it.</param>
+/// <param name="AccessibleName">The row as a screen reader says it, without the id.</param>
 public sealed record AdapterRow(
     string Id,
     string Name,
+    string? IdLine,
     AdapterKind? Kind,
     bool IsPresent,
     bool IsInUse,
@@ -24,6 +27,8 @@ public sealed record AdapterRow(
     string AccessibleName)
 {
     public bool IsPreferred => RuleIndex == AdaptersViewModel.PreferredIndex;
+
+    public bool HasIdLine => IdLine is not null;
 
     /// <summary>The row's menu button: "Rule for Wi-Fi".</summary>
     public string MenuName => Names.Format(Strings.AdapterRuleFor, Name);
@@ -55,12 +60,17 @@ public sealed partial class AdaptersViewModel : ObservableObject
         Render(AdapterEnforcement.Unspecified);
     }
 
-    /// <summary>A row moved: its id and where it is now, for focus and a screen reader.</summary>
-    public event EventHandler<(string Id, string Text)>? Moved;
+    /// <summary>
+    /// A row's rule changed or the row moved: its id and its rule now, "Wi-Fi: Preferred, 1st",
+    /// for a screen reader.
+    /// </summary>
+    public event EventHandler<(string Id, string Text)>? Changed;
 
     public static string Intro => ProductInfo.Fill(Strings.AdaptersIntro);
 
-    public static string EmptyBody => ProductInfo.Fill(Strings.AdaptersEmptyBody);
+    /// <summary>Under "No adapters found": this device does not list them yet, or it found none.</summary>
+    [ObservableProperty]
+    public partial string EmptyBody { get; private set; } = "";
 
     [ObservableProperty]
     public partial IReadOnlyList<AdapterRow> Rows { get; private set; } = [];
@@ -100,20 +110,33 @@ public sealed partial class AdaptersViewModel : ObservableObject
         Render(status.AdapterEnforcement);
     }
 
-    /// <summary>The row's menu picked a rule; picking the one it has changes nothing.</summary>
-    public Task SetRuleAsync(AdapterRow row, int index)
+    /// <summary>
+    /// The row's menu picked a rule; picking the one it has changes nothing. True when the agent
+    /// took the change.
+    /// </summary>
+    public async Task<bool> SetRuleAsync(AdapterRow row, int index)
     {
         if (row.RuleIndex == index || IsBusy)
         {
-            return Task.CompletedTask;
+            return false;
         }
-        return index switch
+        var place = Preferred().Count() + 1;
+        var (rule, kind) = index switch
         {
-            AutomaticIndex => ChangeAsync([(row.Id, null)]),
-            NeverIndex => ChangeAsync([(row.Id, Never())]),
-            PreferredIndex => ChangeAsync([(row.Id, Prefer(NextPriority()))]),
-            _ => Task.CompletedTask,
+            AutomaticIndex => ((AdapterRule?)null, AdapterRuleKind.Automatic),
+            NeverIndex => (Never(), AdapterRuleKind.Never),
+            PreferredIndex => (Prefer(NextPriority()), AdapterRuleKind.Prefer),
+            _ => ((AdapterRule?)null, AdapterRuleKind.Unspecified),
         };
+        if (kind == AdapterRuleKind.Unspecified || !await ChangeAsync([(row.Id, rule)]))
+        {
+            return false;
+        }
+        Changed?.Invoke(this, (row.Id, Names.Format(
+            Strings.AdapterMoved,
+            row.Name,
+            AdapterText.RuleLine(kind, place))));
+        return true;
     }
 
     [RelayCommand]
@@ -123,21 +146,22 @@ public sealed partial class AdaptersViewModel : ObservableObject
     private Task MoveDownAsync(AdapterRow? row) => MoveAsync(row, 1);
 
     /// <summary>
-    /// Swaps a preferred adapter with its preferred neighbour, then writes 10, 20, 30 for every
-    /// preferred adapter whose priority changes: one or two calls once they are numbered so.
+    /// Swaps a preferred adapter with its preferred neighbour, one place up for a step of -1,
+    /// then writes 10, 20, 30 for every preferred adapter whose priority changes: one or two
+    /// calls once they are numbered so. True when the agent took every write.
     /// </summary>
-    private async Task MoveAsync(AdapterRow? row, int step)
+    public async Task<bool> MoveAsync(AdapterRow? row, int step)
     {
         if (row is null || IsBusy)
         {
-            return;
+            return false;
         }
         var order = Preferred().Select(adapter => adapter.Id).ToList();
         var at = order.IndexOf(row.Id);
         var to = at + step;
         if (at < 0 || to < 0 || to >= order.Count)
         {
-            return;
+            return false;
         }
         (order[at], order[to]) = (order[to], order[at]);
         var current = Preferred()
@@ -147,13 +171,15 @@ public sealed partial class AdaptersViewModel : ObservableObject
             .Where(entry => current[entry.Id] != entry.Priority)
             .Select(entry => (entry.Id, (AdapterRule?)Prefer(entry.Priority)))
             .ToList();
-        if (await ChangeAsync(writes))
+        if (!await ChangeAsync(writes))
         {
-            Moved?.Invoke(this, (row.Id, Names.Format(
-                Strings.AdapterMoved,
-                row.Name,
-                AdapterText.RuleLine(AdapterRuleKind.Prefer, to + 1))));
+            return false;
         }
+        Changed?.Invoke(this, (row.Id, Names.Format(
+            Strings.AdapterMoved,
+            row.Name,
+            AdapterText.RuleLine(AdapterRuleKind.Prefer, to + 1))));
+        return true;
     }
 
     /// <summary>
@@ -215,12 +241,14 @@ public sealed partial class AdaptersViewModel : ObservableObject
         {
             var kind = AdapterText.KindOf(adapter);
             var place = preferred.IndexOf(adapter.Id);
-            var name = AdapterText.NameOf(adapter);
+            var nameless = AdapterText.IsNameless(adapter);
+            var name = nameless ? Strings.AdapterNotHere : AdapterText.NameOf(adapter);
             var rule = AdapterText.RuleLine(kind, place + 1);
             var state = AdapterText.StateLine(adapter);
             return new AdapterRow(
                 adapter.Id,
                 name,
+                nameless ? adapter.Id : null,
                 adapter.HasKind ? adapter.Kind : null,
                 adapter.Present,
                 adapter.CarriesTunnel || adapter.CarriesDirect,
@@ -245,6 +273,8 @@ public sealed partial class AdaptersViewModel : ObservableObject
         EnforcementNote = AdapterText.PageEnforcement(enforcement);
         IsNotApplied =
             enforcement is not (AdapterEnforcement.Exact or AdapterEnforcement.BestEffort);
+        EmptyBody = ProductInfo.Fill(
+            IsNotApplied ? Strings.AdaptersEmptyBody : Strings.AdaptersNoneFound);
         IsEmpty = Rows.Count == 0;
         HasRows = Rows.Count > 0;
     }

@@ -206,8 +206,10 @@ public final class LanModel {
 
     /// Sets this device's own access level for a row's service from its menu; the default
     /// choice clears it. The list is read again after, so the row shows what the agent keeps.
-    public func setLevel(_ row: ServiceRow, _ choice: LevelChoice) async {
-        guard row.levelChoice != choice, !isChangingLevel else { return }
+    /// Returns what VoiceOver says once the agent took it: the service and its new level.
+    @discardableResult
+    public func setLevel(_ row: ServiceRow, _ choice: LevelChoice) async -> String? {
+        guard row.levelChoice != choice, !isChangingLevel else { return nil }
         isChangingLevel = true
         levelError = nil
         do {
@@ -220,18 +222,19 @@ public final class LanModel {
             isChangingLevel = false
             if case .error(let refusal)? = response.result {
                 levelError = Names.describe(refusal)
-                return
+                return nil
             }
         } catch {
             isChangingLevel = false
             levelError = Names.describe(error)
-            return
+            return nil
         }
         if savedMode {
             await fetchSaved()
         } else {
             await refresh()
         }
+        return [row.name, row.label(choice)].joined(separator: Strings.nameSeparator)
     }
 
     /// Opens the page of the peer named `name`.

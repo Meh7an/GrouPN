@@ -60,9 +60,10 @@ public enum LevelText {
         return entry.hasLocalLevel ? Strings.accessLineSetByYou(line) : line
     }
 
-    /// The menu's first choice: "desk-01's choice: follows the profile".
+    /// The menu's first choice, in title case as macOS menu items are: "desk-01's Choice:
+    /// Follows the Profile".
     public static func defaultChoice(_ entry: ServiceEntry) -> String {
-        Strings.levelDefaultChoice(entry.peer, word(entry.announcedLevel))
+        Strings.levelDefaultChoice(entry.peer, choice(entry.announcedLevel))
     }
 
     /// The menu's checked choice: the default unless this device set its own.

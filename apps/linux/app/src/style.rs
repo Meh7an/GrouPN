@@ -103,9 +103,6 @@ const STYLESHEET: &str = "
 .groupn-note {
   padding: 10px 12px;
 }
-.groupn-app-icon {
-  -gtk-icon-size: 24px;
-}
 .groupn-bypassed-text {
   color: var(--groupn-status-bypassed-fg);
 }

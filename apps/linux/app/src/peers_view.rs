@@ -148,7 +148,7 @@ pub struct PeerPage {
     services: adw::PreferencesGroup,
     phone_note: gtk::Label,
     sink: Sink,
-    shown: RefCell<Option<PeerDetail>>,
+    shown: RefCell<Option<(PeerDetail, bool)>>,
     address_text: Rc<RefCell<String>>,
     subnet_rows: RefCell<Vec<gtk::Widget>>,
     service_rows: RefCell<Vec<gtk::Widget>>,
@@ -263,16 +263,18 @@ impl PeerPage {
             Some(_) | None => "detail",
         };
         self.pages.set_visible_child_name(page);
-        if *self.shown.borrow() == detail {
+        let levels = !lan.is_changing_level();
+        let shown = detail.map(|detail| (detail, levels));
+        if *self.shown.borrow() == shown {
             return;
         }
-        if let Some(detail) = &detail {
-            self.show(detail);
+        if let Some((detail, levels)) = &shown {
+            self.show(detail, *levels);
         }
-        *self.shown.borrow_mut() = detail;
+        *self.shown.borrow_mut() = shown;
     }
 
-    fn show(&self, detail: &PeerDetail) {
+    fn show(&self, detail: &PeerDetail, levels: bool) {
         self.page.set_title(&detail.name);
         self.gone.set_title(&detail.name);
         self.gone.set_description(Some(&detail.gone_text));
@@ -297,12 +299,15 @@ impl PeerPage {
             self.subnet_rows.borrow_mut().push(row.upcast());
         }
 
+        // Drawing the services again (a level change, a refresh) would drop focus: it goes back
+        // to the same row's menu button.
+        let focused = lan_view::focused_key(&self.services, lan_view::SERVICE_MENU_PREFIX);
         for row in self.service_rows.borrow_mut().drain(..) {
             self.services.remove(&row);
         }
         self.services.set_visible(detail.is_services_visible);
         for service in &detail.services {
-            let row = lan_view::service_row(service, true, &self.sink);
+            let row = lan_view::service_row(service, levels, &self.sink);
             self.services.add(&row);
             self.service_rows.borrow_mut().push(row.upcast());
         }
@@ -313,6 +318,9 @@ impl PeerPage {
                 .build();
             self.services.add(&row);
             self.service_rows.borrow_mut().push(row.upcast());
+        }
+        if let Some(key) = focused {
+            lan_view::focus_named(&self.services, &key);
         }
         self.phone_note.set_visible(detail.is_phone);
     }

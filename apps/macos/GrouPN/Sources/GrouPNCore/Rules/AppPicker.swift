@@ -65,6 +65,7 @@ public final class AppPickerModel: Identifiable {
     public var list: RuleList
     public private(set) var apps: [AppInfo] = []
     public private(set) var isLoading = false
+    private var isLoaded = false
     public internal(set) var isSaving = false
     /// Why the agent refused the last add; nil before one.
     public internal(set) var saveError: String?
@@ -82,15 +83,22 @@ public final class AppPickerModel: Identifiable {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
         isLoading = false
+        isLoaded = true
     }
 
-    /// Browse…: the picked app joins the list, chosen.
-    public func browse() async {
-        guard let app = await catalog.browse() else { return }
-        if !apps.contains(where: { $0.id == app.id }) {
+    /// Browse…: the picked app joins the list, chosen, and the search clears so it shows.
+    /// Returns what VoiceOver says: the app chosen, or why it can't be added; nil when cancelled.
+    @discardableResult
+    public func browse() async -> String? {
+        guard let app = await catalog.browse() else { return nil }
+        let listed = apps.first { $0.id == app.id }
+        if listed == nil {
             apps.insert(app, at: 0)
         }
-        chosen = app
+        let picked = listed ?? app
+        chosen = picked
+        query = ""
+        return hint ?? Strings.appChosen(picked.name)
     }
 
     /// The apps the search matches, by name or path, ignoring case.
@@ -105,6 +113,11 @@ public final class AppPickerModel: Identifiable {
 
     public var isNoMatch: Bool {
         !isLoading && !apps.isEmpty && shown.isEmpty
+    }
+
+    /// The catalog found no app: the sheet says so and points to Browse….
+    public var isNoneFound: Bool {
+        isLoaded && !isLoading && apps.isEmpty
     }
 
     public var noMatchText: String {
@@ -136,9 +149,15 @@ public final class AppPickerModel: Identifiable {
         chosen.map { !isTaken($0) } == true && !isSaving
     }
 
-    /// The hint under the list while nothing is chosen.
+    /// The hint under the list: what to do while nothing is chosen, or why a browsed app already
+    /// in a list can't be added.
     public var hint: String? {
-        chosen == nil ? Strings.appNoneChosen : nil
+        guard let chosen else { return Strings.appNoneChosen }
+        return existing[chosen.id].map { taken in
+            taken == list
+                ? Strings.ruleAlreadyInSame(chosen.name, RuleText.listName(taken))
+                : Strings.ruleAlreadyInOther(chosen.name, RuleText.listName(taken))
+        }
     }
 
     private var trimmedQuery: String {

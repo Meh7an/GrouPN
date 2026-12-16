@@ -99,18 +99,14 @@ internal sealed class AppCatalog(Func<WindowId> owner) : IAppCatalog
             Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu),
             Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
         };
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+        };
         foreach (var folder in folders.Where(Directory.Exists))
         {
-            IEnumerable<string> links;
-            try
-            {
-                links = Directory.EnumerateFiles(folder, "*.lnk", SearchOption.AllDirectories);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                continue;
-            }
-            foreach (var link in links)
+            foreach (var link in Directory.EnumerateFiles(folder, "*.lnk", options))
             {
                 if (Target(link) is { } target)
                 {
