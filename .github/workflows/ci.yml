@@ -141,7 +141,7 @@ jobs:
       # Both packages compile grpc-swift-2, swift-protobuf and (the app) swift-nio from source,
       # which is most of the job's time. A saved .build is reused until a Package.resolved changes;
       # the restore key takes the newest one from the same toolchain after such a change.
-      - uses: actions/cache@v5
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
             apps/macos/AgentContract/.build
