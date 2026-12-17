@@ -48,6 +48,13 @@ impl Transport for Client {
         })
     }
 
+    async fn check_exit(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
+        Client::check(self, config, exit).await.map_err(|error| {
+            warn!(?exit, ?error, "the exit's check failed");
+            error.failure()
+        })
+    }
+
     async fn disconnect(&self) {
         Client::disconnect(self);
     }

@@ -12,6 +12,9 @@
 //! - A path that is up but dead raises no event, so the carrier is probed every
 //!   [`FailoverConfig::probe_every`]; a probe that fails passes the adapter over for
 //!   [`FailoverConfig::failing_for`].
+//! - The carrier is probed only while another adapter could take over. With nowhere to move, a
+//!   probe would change nothing: the agent's own check of the exit after a failed dial is all
+//!   the tunnel needs then.
 //! - A better adapter, one that comes back or that a rule now puts first, takes over only when it
 //!   has been ready for [`FailoverConfig::return_after`] and then answers a probe asked on a
 //!   client of its own, so the carrier keeps running meanwhile. One that flaps starts its time
@@ -26,10 +29,11 @@ use shared::AdapterId;
 
 use super::AdapterTable;
 
-/// How often the carrier's exit is probed, to catch a path that is up but dead.
+/// How often the carrier's exit is probed, to catch a path that is up but dead, while another
+/// adapter could take over.
 pub const EXIT_PROBE_EVERY: Duration = Duration::from_secs(5);
-/// How long a probe may take before its adapter counts as dead.
-pub const EXIT_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a probe may take before its adapter counts as dead: as long as a dial to the exit.
+pub const EXIT_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a better adapter must have been ready before the tunnel moves back to it.
 pub const RETURN_AFTER: Duration = Duration::from_secs(10);
 /// How long an adapter the exit did not answer through is passed over.
@@ -184,10 +188,10 @@ impl Failover {
             }
             None => {
                 // A carrier that is passed over is not probed until the pass ends.
-                let probed = self
-                    .carrier
-                    .as_ref()
-                    .is_some_and(|carrier| !self.failing.iter().any(|(id, _)| id == carrier));
+                let probed = self.carrier.as_ref().is_some_and(|carrier| {
+                    !self.failing.iter().any(|(id, _)| id == carrier)
+                        && has_alternative(table, carrier)
+                });
                 if probed {
                     wakes.extend(self.next_carrier_probe);
                 }
@@ -345,7 +349,8 @@ impl Failover {
         }
         match best {
             Some(candidate) if candidate != carrier => self.consider(&carrier, candidate, now),
-            _ => self.probe_carrier(&carrier, now),
+            _ if has_alternative(table, &carrier) => self.probe_carrier(&carrier, now),
+            _ => Decision::Stay,
         }
     }
 
@@ -440,6 +445,12 @@ impl Failover {
         }
         self.evaluate(table, now)
     }
+}
+
+/// Whether an adapter other than `carrier` may be chosen, so a probe of the carrier could move
+/// the tunnel.
+fn has_alternative(table: &AdapterTable, carrier: &AdapterId) -> bool {
+    table.choose(std::slice::from_ref(carrier)).is_some()
 }
 
 #[cfg(test)]
@@ -593,7 +604,7 @@ mod tests {
 
     #[test]
     fn test_a_stable_carrier_with_nothing_better_only_gets_a_probe_every_five_seconds() {
-        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        let mut bench = Bench::new(two_adapters());
         bench.changed();
 
         assert_eq!(bench.run(4), Decision::Stay);
@@ -662,7 +673,7 @@ mod tests {
         bench.changed();
         assert_eq!(bench.run(5), probe("eth0", ProbeRole::Carrier));
 
-        assert_eq!(bench.run(4), Decision::Stay);
+        assert_eq!(bench.run(6), Decision::Stay);
         bench.elapsed += SECOND;
         let decision = bench.tick();
 
@@ -673,15 +684,41 @@ mod tests {
     }
 
     #[test]
-    fn test_a_failing_carrier_with_nowhere_to_go_stays_and_keeps_being_probed() {
+    fn test_a_single_adapter_is_never_probed_since_a_probe_could_move_nothing() {
         let mut bench = Bench::new(vec![wired("eth0", 100)]);
         bench.changed();
+
+        assert_eq!(bench.run(60), Decision::Stay);
+        assert_eq!(bench.send(Event::DialFailed), Decision::Stay);
+        assert_eq!(bench.run(60), Decision::Stay);
+        assert_eq!(bench.wake_in(), None);
+        assert_eq!(bench.carrier(), Some("eth0"));
+    }
+
+    #[test]
+    fn test_a_failing_carrier_whose_alternative_left_stays_and_is_probed_no_more() {
+        let mut bench = Bench::new(two_adapters());
+        bench.changed();
         assert_eq!(bench.run(5), probe("eth0", ProbeRole::Carrier));
+        bench.set_adapters(vec![wired("eth0", 100)]);
+        assert_eq!(bench.changed(), Decision::Stay);
 
         assert_eq!(bench.probed("eth0", false), Decision::Stay);
 
         assert_eq!(bench.carrier(), Some("eth0"));
-        assert_eq!(bench.run(10), probe("eth0", ProbeRole::Carrier));
+        assert_eq!(bench.run(60), Decision::Stay);
+    }
+
+    #[test]
+    fn test_a_second_adapter_starts_the_carriers_probes_again() {
+        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        bench.changed();
+        bench.elapsed += 60 * SECOND;
+        assert_eq!(bench.tick(), Decision::Stay);
+
+        bench.set_adapters(two_adapters());
+
+        assert_eq!(bench.changed(), probe("eth0", ProbeRole::Carrier));
     }
 
     #[test]
@@ -1016,6 +1053,12 @@ mod tests {
         bench.set_adapters(two_adapters());
 
         let decision = bench.changed();
+        assert_eq!(
+            decision,
+            probe("wlan0", ProbeRole::Carrier),
+            "the carrier's probe waited while there was no alternative"
+        );
+        let decision = bench.probed("wlan0", true);
 
         assert!(matches!(decision, Decision::Pending { .. }), "{decision:?}");
     }
@@ -1090,7 +1133,7 @@ mod tests {
 
     #[test]
     fn test_a_new_carrier_wakes_the_machine_when_its_probe_is_due() {
-        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        let mut bench = Bench::new(two_adapters());
         bench.changed();
 
         assert_eq!(bench.wake_in(), Some(5 * SECOND));
@@ -1100,11 +1143,11 @@ mod tests {
 
     #[test]
     fn test_a_probe_in_flight_wakes_the_machine_when_its_report_is_overdue() {
-        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        let mut bench = Bench::new(two_adapters());
         bench.changed();
         assert_eq!(bench.run(5), probe("eth0", ProbeRole::Carrier));
 
-        assert_eq!(bench.wake_in(), Some(5 * SECOND));
+        assert_eq!(bench.wake_in(), Some(7 * SECOND));
         bench.probed("eth0", true);
         assert_eq!(bench.wake_in(), Some(5 * SECOND));
     }
@@ -1123,24 +1166,30 @@ mod tests {
         assert_eq!(bench.tick(), probe("wlan0", ProbeRole::Candidate));
         assert_eq!(
             bench.wake_in(),
-            Some(5 * SECOND),
+            Some(7 * SECOND),
             "the wait for the report, not the passed ready time"
         );
     }
 
     #[test]
     fn test_a_passed_over_adapter_wakes_the_machine_when_the_pass_ends() {
-        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        let mut bench = Bench::quiet(two_adapters());
         bench.changed();
-        assert_eq!(bench.run(5), probe("eth0", ProbeRole::Carrier));
-        bench.probed("eth0", false);
+        assert_eq!(
+            bench.send(Event::DialFailed),
+            probe("eth0", ProbeRole::Carrier)
+        );
+        assert_eq!(
+            bench.probed("eth0", false),
+            moved("wlan0", Some("eth0"), MoveReason::CarrierFailing)
+        );
 
         assert_eq!(bench.wake_in(), Some(10 * SECOND));
     }
 
     #[test]
     fn test_a_cancelled_probe_leaves_no_verdict_and_the_next_tick_asks_again() {
-        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        let mut bench = Bench::new(two_adapters());
         bench.changed();
         assert_eq!(bench.run(5), probe("eth0", ProbeRole::Carrier));
 
@@ -1153,7 +1202,7 @@ mod tests {
 
     #[test]
     fn test_a_wake_that_has_passed_is_acted_on_by_the_tick_it_asks_for_and_does_not_repeat() {
-        let mut bench = Bench::new(vec![wired("eth0", 100)]);
+        let mut bench = Bench::new(two_adapters());
         bench.changed();
         bench.elapsed += 30 * SECOND;
 

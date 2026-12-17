@@ -21,12 +21,28 @@ pub struct Event {
 
 /// The agent's recent events: connects, drops, recoveries, network changes, wakes and crash
 /// loops. Clones share one log.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct EventLog {
     events: Arc<Mutex<VecDeque<Event>>>,
+    /// When the log was made, at the agent's start: it holds nothing older.
+    started: Timestamp,
+}
+
+impl Default for EventLog {
+    fn default() -> Self {
+        Self {
+            events: Arc::default(),
+            started: Timestamp::now(),
+        }
+    }
 }
 
 impl EventLog {
+    /// When the log began, which is when the agent started.
+    pub fn started(&self) -> Timestamp {
+        self.started
+    }
+
     /// Records `text` as happening now.
     pub fn record(&self, text: impl Into<String>) {
         self.record_at(Timestamp::now(), text);

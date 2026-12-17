@@ -74,7 +74,10 @@ too, unless you mark it exact. When two domain or address rules overlap, the mor
 wins, and the same rule cannot be in both lists.
 
 When GrouPN is off but has always rules, it says so ("Off · 3 rules active"). When the hub cannot
-be reached, always rules go direct until it is back ("VPN down, rules bypassed").
+be reached, always rules go direct until it is back ("VPN down, rules bypassed"). One connection
+through the hub that fails or takes over 5 seconds is not enough for that: the agent first asks
+the hub for a handshake of its own, and the hub counts as unreachable only if that fails too.
+Connections that fail meanwhile share that one check.
 
 ## Application rules
 
@@ -444,9 +447,12 @@ How the agent follows the adapters:
 - When the adapter in use loses its link or goes away, the tunnel moves to the next adapter at
   once, without waiting for a probe. In the labs the overlay was silent for about a second, and an
   open SSH session stayed up.
-- A path that is up but carries nothing raises no event, so while the exit is in use the agent
-  asks it for a handshake through the adapter every 5 seconds (3 seconds to answer), and at once
-  when a connection through the exit fails. One that fails is passed over for 10 seconds.
+- A path that is up but carries nothing raises no event, so while the exit is in use and another
+  adapter could take the tunnel, the agent asks the exit for a handshake through the adapter
+  every 5 seconds (5 seconds to answer), and at once when a connection through the exit fails.
+  One that fails is passed over for 10 seconds. With only one adapter that can carry the tunnel
+  there is nowhere to move, so the agent asks nothing through it; a failed connection still
+  makes it check the exit itself (see below).
 - When every path is dead (the hub is down, say), the tunnel moves at most once and then stays,
   so it does not swap adapters every 10 seconds; an adapter that failed takes the tunnel again
   only after it answers a probe.

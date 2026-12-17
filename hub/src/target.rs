@@ -25,7 +25,9 @@ use tracing::{info, warn};
 
 use crate::cache::{self, HelloCache};
 
-/// Under the client's own 5 s dial timeout, so a slow target fails the target leg first.
+/// How long the target's dial may take, and then how long its ServerHello. Each is under the
+/// client's own 5 s dial timeout, but the two together can pass it: a client may give up on a
+/// handshake the hub still finishes. The hub's slow-handshake line shows which leg took the time.
 pub(crate) const DIAL_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a dial waits for an address before it also tries the next one.
 const STAGGER: Duration = Duration::from_millis(250);

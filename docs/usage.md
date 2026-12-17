@@ -67,8 +67,9 @@ in **Settings** (**Preferences** on Linux), **Updates**. See [updates.md](update
 
 **Diagnostics** shows the agent's health checks: the tunnel, the stream to the hub, the exit
 route, and whether a part keeps restarting. **Export diagnostics** saves a report to share when asking for
-help: status, health, recent events and logs, with keys, IDs, tokens and the server's address
-taken out.
+help: status, health, recent events and logs, with keys, IDs, tokens, the server's address and
+the names of the sites traffic went to taken out. The events and logs it holds begin at the
+agent's last start.
 
 ## The command line
 

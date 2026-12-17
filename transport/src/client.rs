@@ -200,6 +200,20 @@ impl Client {
         Ok(())
     }
 
+    /// Whether `exit` answers a handshake within [`DIAL_TIMEOUT`], asked on a connection of its
+    /// own made through this client's bind, so the exit that is connected and its flows are not
+    /// touched.
+    ///
+    /// # Errors
+    /// Returns why the exit did not answer.
+    pub async fn check(&self, config: &TransportConfig, exit: Exit) -> Result<(), Error> {
+        let check = self.fresh();
+        check.set_bind(self.bind());
+        let answered = check.connect(config, exit).await;
+        check.disconnect();
+        answered
+    }
+
     /// Drops the exit's connections; dials fail until the next connect.
     pub fn disconnect(&self) {
         if let Some(active) = self.active_lock().take() {

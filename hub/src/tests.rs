@@ -51,7 +51,7 @@ use crate::{
     auth::Rejection,
     cdn::Origin,
     hello,
-    server::{Accepted, Error, Fallback, Server, Settings},
+    server::{Accepted, Error, Fallback, Legs, Server, Settings},
     target::{HUNG, Health, Target, Tuning},
 };
 
@@ -355,7 +355,7 @@ async fn lab_tuned(target: SocketAddr, wireguard: SocketAddr, mode: Mode, tuning
             let sender = sender.clone();
             tokio::spawn(async move {
                 if mode == Mode::Report {
-                    let _ = sender.send(server.accept(stream).await);
+                    let _ = sender.send(server.accept(stream, &mut Legs::default()).await);
                 } else {
                     server.handle(stream, from).await;
                 }
@@ -449,6 +449,49 @@ async fn test_unknown_short_id_is_relayed_to_the_target() {
 async fn test_vless_vision_carries_a_tcp_stream_both_ways() {
     let lab = lab(rustls_target(), Mode::Serve).await;
     let client = connected(&lab, Client::new(None)).await;
+    let (echo, _) = echo_tcp().await;
+    let stream = client
+        .connect_tcp(&transport::Target::from(echo))
+        .await
+        .unwrap();
+    echoes(stream).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_check_answers_and_leaves_the_connected_exits_streams_running() {
+    let lab = lab(rustls_target(), Mode::Serve).await;
+    let client = connected(&lab, Client::new(None)).await;
+    let (echo, _) = echo_tcp().await;
+    let open = client
+        .connect_tcp(&transport::Target::from(echo))
+        .await
+        .unwrap();
+
+    client
+        .check(&client_config(&lab, SHORT_ID), Exit::Reality)
+        .await
+        .unwrap();
+
+    echoes(open).await;
+    let after = client
+        .connect_tcp(&transport::Target::from(echo))
+        .await
+        .unwrap();
+    echoes(after).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_check_that_fails_leaves_the_connected_exit_in_place() {
+    let lab = lab(rustls_target(), Mode::Serve).await;
+    let client = connected(&lab, Client::new(None)).await;
+    let mut other = SHORT_ID;
+    other[0] ^= 1;
+
+    let checked = client
+        .check(&client_config(&lab, other), Exit::Reality)
+        .await;
+
+    assert!(checked.is_err());
     let (echo, _) = echo_tcp().await;
     let stream = client
         .connect_tcp(&transport::Target::from(echo))

@@ -66,8 +66,9 @@ Changes to anyone else, or to the hub, need an admin signature:
 - **On the hub:** the companion's database holds every key, in `/var/lib/groupn`, readable by
   root alone.
 - **In memory and logs:** keys, IDs and certificates have their own types, which print as
-  `[redacted]` and are wiped when dropped. The diagnostics export removes keys, IDs, tokens and
-  the server's address.
+  `[redacted]` and are wiped when dropped. The diagnostics export removes keys, IDs, tokens,
+  the server's address and the names of the sites traffic went to. The agent's log on the
+  device keeps those names.
 - **Bundles** hold a device's private keys. Move them like passwords, and revoke a device whose
   bundle leaked.
 

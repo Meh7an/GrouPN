@@ -175,13 +175,19 @@ impl Adapters {
     /// to the OS's routing, which is what they did before adapter rules existed.
     ///
     /// Sockets follow the OS while nothing asks otherwise: no rule is set, the exit answers
-    /// through every adapter, and the carrier is the adapter the OS itself routes by. Any rule, a
-    /// carrier the OS would not pick (a tunnel holds its default route, a dead path is passed
-    /// over) or two adapters the OS cannot be told apart by bind them to the carrier.
+    /// through every adapter but perhaps the carrier, and the carrier is the adapter the OS itself
+    /// routes by. Any rule, a carrier the OS would not pick (a tunnel holds its default route, a
+    /// dead path is passed over) or two adapters the OS cannot be told apart by bind them to the
+    /// carrier. A carrier that is failing but still carries had nowhere to go, so binding to it
+    /// would change nothing.
     pub fn binding(&self) -> Option<u32> {
         let carrier = self.table.get(self.failover.carrier()?)?;
         let follows_os = self.table.rules().is_empty()
-            && self.failover.failing().is_empty()
+            && self
+                .failover
+                .failing()
+                .iter()
+                .all(|failing| *failing == carrier.id)
             && self
                 .table
                 .os_default()
@@ -344,6 +350,41 @@ mod tests {
 
         assert!(matches!(decision, Decision::Move { .. }), "{decision:?}");
         assert_eq!(adapters.binding(), Some(3));
+    }
+
+    #[test]
+    fn test_a_failing_carrier_with_nowhere_to_go_is_left_unbound() {
+        let source = two_indexed();
+        let mut adapters = Adapters::new(Box::new(source.clone()));
+        let now = Instant::now();
+        adapters.refresh(now);
+        let later = now + Duration::from_secs(5);
+        let decision = adapters.tick(later);
+        assert!(matches!(decision, Decision::Probe { .. }), "{decision:?}");
+
+        source.set(vec![indexed(wired("eth0", 100), 2)]);
+        adapters.refresh(later);
+        let decision = adapters.probed(id("eth0"), false, later);
+
+        assert_eq!(decision, Decision::Stay);
+        assert_eq!(carriers(&adapters), ["eth0"]);
+        assert_eq!(adapters.binding(), None);
+    }
+
+    #[test]
+    fn test_a_single_adapter_is_never_probed() {
+        let mut adapters = Adapters::new(Box::new(FakeSource::new(vec![indexed(
+            wired("eth0", 100),
+            2,
+        )])));
+        let now = Instant::now();
+        adapters.refresh(now);
+
+        let decision = adapters.dial_failed(now + Duration::from_secs(1));
+
+        assert_eq!(decision, Decision::Stay);
+        assert_eq!(adapters.next_wake(), None);
+        assert_eq!(adapters.binding(), None);
     }
 
     #[test]

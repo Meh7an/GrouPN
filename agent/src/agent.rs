@@ -452,6 +452,9 @@ struct State {
     stream_adapter: Option<u32>,
     /// A probe of the exit through an adapter, a task of its own that ends with a report.
     adapter_probe: Option<Scoped>,
+    /// A check of the exit after a dial through it failed, a task of its own that ends with a
+    /// report. The dials that fail while it runs share it.
+    exit_check: Option<Scoped>,
     /// The earliest the adapter failover is ticked again.
     adapter_floor: Option<Instant>,
     /// Whether the hub is owed a datagram through WireGuard once wgframe's replaced stream is open.
@@ -463,6 +466,14 @@ struct State {
 struct ProbeReport {
     adapter: AdapterId,
     answered: bool,
+}
+
+/// A check of the exit, as its task reports it.
+#[derive(Debug)]
+struct CheckReport {
+    exit: Exit,
+    outcome: Result<(), ExitFailure>,
+    elapsed: Duration,
 }
 
 /// A router plan the platform refused.
@@ -525,6 +536,7 @@ impl Default for State {
             bound_adapter: None,
             stream_adapter: None,
             adapter_probe: None,
+            exit_check: None,
             adapter_floor: None,
             nudge_owed: false,
         }
@@ -547,6 +559,8 @@ pub struct Agent<T, R, W, S, C> {
     adapters: Adapters,
     probe_reports: mpsc::Receiver<ProbeReport>,
     probe_sender: mpsc::Sender<ProbeReport>,
+    check_reports: mpsc::Receiver<CheckReport>,
+    check_sender: mpsc::Sender<CheckReport>,
 }
 
 enum Event {
@@ -562,6 +576,8 @@ enum Event {
     AdapterWake,
     /// A probe of the exit through an adapter ended.
     AdapterProbed(ProbeReport),
+    /// A check of the exit after a failed dial ended.
+    ExitChecked(CheckReport),
     Closed,
 }
 
@@ -578,6 +594,7 @@ where
         let (command_tx, commands) = mpsc::channel(COMMAND_QUEUE);
         let (signal_tx, signals) = mpsc::channel(SIGNAL_QUEUE);
         let (probe_sender, probe_reports) = mpsc::channel(PROBE_REPORT_QUEUE);
+        let (check_sender, check_reports) = mpsc::channel(PROBE_REPORT_QUEUE);
         let state = State {
             path: parts.router.physical(),
             ..State::default()
@@ -613,6 +630,8 @@ where
             adapters: Adapters::new(system_source()),
             probe_reports,
             probe_sender,
+            check_reports,
+            check_sender,
         };
         let handle = AgentHandle {
             commands: command_tx,
@@ -685,6 +704,7 @@ where
                 () = repair => Event::Repair,
                 () = adapter_wake => Event::AdapterWake,
                 Some(report) = self.probe_reports.recv() => Event::AdapterProbed(report),
+                Some(report) = self.check_reports.recv() => Event::ExitChecked(report),
             };
             match event {
                 Event::Command(command) => self.handle(command).await,
@@ -729,6 +749,10 @@ where
                 Event::AdapterProbed(report) => {
                     self.adapter_probed(report).await;
                     self.publish();
+                }
+                Event::ExitChecked(report) => {
+                    self.exit_checked(report).await;
+                    self.health_pass().await;
                 }
                 Event::Closed => {
                     self.shut_down().await;
@@ -1177,14 +1201,13 @@ where
     async fn on_signal(&mut self, signal: Signal) {
         match signal {
             Signal::ExitFailed(failure) => {
-                if self.state.exit.target.is_none() {
+                let Some(exit) = self.state.exit.target else {
                     return;
-                }
-                let was_up = self.state.exit.up;
-                self.record_exit(Err(failure));
-                if was_up {
-                    warn!(?failure, "the exit went down; rules fail open");
-                    self.after_exit_change().await;
+                };
+                if self.state.exit.up {
+                    self.check_exit(exit, failure).await;
+                } else {
+                    self.record_exit(Err(failure));
                 }
                 let decision = self.adapters.dial_failed(Instant::now().into_std());
                 self.apply_adapter_decision(decision).await;
@@ -1222,6 +1245,82 @@ where
             }
             Signal::AdaptersChanged => self.refresh_adapters().await,
         }
+    }
+
+    /// Asks, on a task of its own, whether `exit` still answers after a dial through it failed,
+    /// unless a check already runs. The exit stays up meanwhile: one slow dial is not enough to
+    /// fail every rule open.
+    async fn check_exit(&mut self, exit: Exit, failure: ExitFailure) {
+        if self.state.exit_check.is_some() {
+            return;
+        }
+        let Some(config) = self.state.transport_config.clone() else {
+            return;
+        };
+        info!(
+            ?exit,
+            ?failure,
+            "a dial through the exit failed; checking the exit"
+        );
+        let Some(config) = self.with_edge(config, exit).await else {
+            self.exit_down(ExitFailure::Other).await;
+            return;
+        };
+        let transport = self.parts.transport.clone();
+        let reports = self.check_sender.clone();
+        self.state.exit_check = Some(Scoped::spawn(async move {
+            let started = std::time::Instant::now();
+            let outcome = transport.check_exit(&config, exit).await;
+            let elapsed = started.elapsed();
+            let _ = reports
+                .send(CheckReport {
+                    exit,
+                    outcome,
+                    elapsed,
+                })
+                .await;
+        }));
+    }
+
+    /// Takes the check's answer: the exit is down only if it did not answer either.
+    async fn exit_checked(&mut self, report: CheckReport) {
+        self.state.exit_check = None;
+        let CheckReport {
+            exit,
+            outcome,
+            elapsed,
+        } = report;
+        info!(
+            ?exit,
+            ms = elapsed.as_millis(),
+            up = outcome.is_ok(),
+            "the exit's check ended"
+        );
+        if self.state.exit.target != Some(exit) || !self.state.exit.up {
+            return;
+        }
+        match outcome {
+            Ok(()) => {
+                self.record_exit(Ok(()));
+            }
+            Err(failure) => self.exit_down(failure).await,
+        }
+    }
+
+    /// Records the exit's failure; an exit that was up goes down, and the rules fail open.
+    async fn exit_down(&mut self, failure: ExitFailure) {
+        let was_up = self.state.exit.up;
+        self.record_exit(Err(failure));
+        if was_up {
+            warn!(?failure, "the exit went down; rules fail open");
+            self.after_exit_change().await;
+        }
+    }
+
+    /// Stops the check in flight and forgets it: its answer is about an exit no longer held.
+    fn stop_exit_check(&mut self) {
+        self.state.exit_check = None;
+        while self.check_reports.try_recv().is_ok() {}
     }
 
     /// Reads the physical path; a path that moved since the last read starts the recovery.
@@ -1555,6 +1654,7 @@ where
         };
         let replaces = self.state.exit.target.is_some_and(|held| held != exit);
         if self.state.exit.target != Some(exit) {
+            self.stop_exit_check();
             self.state.exit = ExitTrack::default();
             self.state.exit.target = Some(exit);
         }
@@ -1638,6 +1738,7 @@ where
             self.state.exit = ExitTrack::default();
         }
         self.stop_adapter_probe();
+        self.stop_exit_check();
     }
 
     /// Brings wgframe and WireGuard up, WireGuard routing what `routes` says. WireGuard that is
@@ -1954,8 +2055,9 @@ where
         };
         let previous = self.status.borrow().connection;
         if std::mem::discriminant(&previous) != std::mem::discriminant(&status.connection) {
-            self.events
-                .record(connection_event(status.connection, &state.exit));
+            let event = connection_event(status.connection, &state.exit);
+            info!(connection = %event, "the connection changed");
+            self.events.record(event);
         }
         self.status.send_if_modified(|current| {
             let changed = *current != status;
@@ -2477,6 +2579,62 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn test_a_failed_dial_with_a_check_that_answers_leaves_the_exit_up() {
+        let agent = Harness::imported(Profile::Internet).await;
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+        agent.handle.connect(None).await.unwrap();
+        agent.until(is_connected).await;
+        let plans = agent.router.plans().len();
+
+        agent.signal(Signal::ExitFailed(ExitFailure::Timeout)).await;
+        sleep(SETTLED).await;
+
+        assert_eq!(agent.transport.checks(), [Exit::Reality]);
+        let status = agent.status();
+        assert!(is_connected(&status), "{:?}", status.connection);
+        assert_eq!(status.routes.always, Some(RouteState::Through));
+        assert_eq!(
+            agent.router.plans().len(),
+            plans,
+            "the router's plan is unchanged"
+        );
+        let exit = status.health.unwrap().exit.unwrap();
+        assert_eq!(exit.failures, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_failed_dial_with_a_check_that_fails_takes_the_exit_down() {
+        let agent = Harness::imported(Profile::Internet).await;
+        agent.handle.set_rules(always("203.0.113.7")).await.unwrap();
+        agent.handle.connect(None).await.unwrap();
+        agent.until(is_connected).await;
+
+        agent.transport.fail_with(Some(ExitFailure::Timeout));
+        agent.signal(Signal::ExitFailed(ExitFailure::Timeout)).await;
+        let down = agent.until(is_down).await;
+
+        assert_eq!(agent.transport.checks(), [Exit::Reality]);
+        assert_eq!(down.routes.always, Some(RouteState::Bypassed));
+        assert_eq!(agent.router.last_plan().entries[0].route, Route::Direct);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_burst_of_failed_dials_shares_one_check() {
+        let agent = Harness::imported(Profile::Full).await;
+        agent.handle.connect(None).await.unwrap();
+        agent.until(is_connected).await;
+        agent.transport.slow_checks(Duration::from_secs(2));
+
+        for _ in 0..5 {
+            agent.signal(Signal::ExitFailed(ExitFailure::Timeout)).await;
+        }
+        sleep(SETTLED).await;
+
+        assert_eq!(agent.transport.checks().len(), 1);
+        assert!(is_connected(&agent.status()));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn test_probes_slow_after_a_minute_down_and_speed_up_on_a_network_change() {
         let agent = Harness::imported(Profile::Full).await;
         agent.handle.connect(None).await.unwrap();
@@ -2711,6 +2869,7 @@ mod tests {
         assert_eq!(agent.router.lookups(), 1);
 
         agent.router.resolve_to(Some(second));
+        agent.transport.fail_checks(Some(ExitFailure::Refused));
         agent.signal(Signal::ExitFailed(ExitFailure::Refused)).await;
         agent
             .until(|status| is_connected(status) && agent.router.lookups() > 1)
@@ -3138,6 +3297,7 @@ mod tests {
         agent.router.refuse_plans(Some("ip is not installed"));
         let base = agent.router.refused();
 
+        agent.transport.fail_checks(Some(ExitFailure::Timeout));
         agent.signal(Signal::ExitFailed(ExitFailure::Timeout)).await;
         sleep(Duration::from_millis(3200)).await;
 
@@ -3178,6 +3338,7 @@ mod tests {
             .router
             .refuse_plans(Some("setting the TUN's routes failed"));
 
+        agent.transport.fail_checks(Some(ExitFailure::Timeout));
         agent.signal(Signal::ExitFailed(ExitFailure::Timeout)).await;
         sleep(Duration::from_millis(100)).await;
         assert_eq!(

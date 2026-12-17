@@ -15,6 +15,9 @@ const PUBLIC_IP: &str = "[public-ip]";
 const HEX: &str = "[hex]";
 const SID: &str = "[sid]";
 const BLOCK: &str = "[redacted block]";
+const DESTINATION: &str = "[name]";
+/// What follows a destination's name in the router's flow lines.
+const DESTINATION_MARKERS: [&str; 2] = [" (sniffed)", " (fakeip)"];
 /// A Windows account SID starts so; the numbers after it identify the machine and the user.
 const ACCOUNT_SID_PREFIX: &str = "S-1-5-21-";
 /// Field names whose value is taken out whatever it looks like.
@@ -106,8 +109,29 @@ impl Redactor {
                 text = text.replace(value.as_str(), label);
             }
         }
-        patterns(&text)
+        patterns(&destination_names(&text))
     }
+}
+
+/// Takes out the names of the sites a flow went to, as the router's flow lines give them
+/// ("example.com (sniffed)", "example.com (fakeip)"): browsing history, not a fault.
+fn destination_names(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some((at, marker)) = DESTINATION_MARKERS
+        .iter()
+        .filter_map(|marker| rest.find(marker).map(|at| (at, *marker)))
+        .min()
+    {
+        let before = &rest[..at];
+        let name_start = before.rfind(' ').map_or(0, |space| space + 1);
+        out.push_str(&before[..name_start]);
+        out.push_str(if name_start < at { DESTINATION } else { "" });
+        out.push_str(marker);
+        rest = &rest[at + marker.len()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Whether `c` can be part of a token the patterns look at.
@@ -389,5 +413,25 @@ mod tests {
                     path=/Library/Logs/GrouPN/wireguard-go.log mtu=1420";
 
         assert_eq!(redact(line), line);
+    }
+
+    #[test]
+    fn test_redactor_removes_sniffed_and_fakeip_destination_names() {
+        let sniffed = "WARN router::core: a dial through the exit failed error=timed out \
+                       flow=10.1.2.3:443 chat.example.org (sniffed) -> Exit";
+        let fakeip = "WARN router::core: a dial through the exit failed error=timed out \
+                      flow=198.18.0.7:443 video.example.net (fakeip) -> Exit";
+        let unnamed =
+            "WARN router::core: a dial through the exit failed flow=10.1.2.3:443 - -> Exit";
+
+        assert_eq!(
+            redact(sniffed),
+            "WARN router::core: a dial through the exit failed error=timed out \
+             flow=10.1.2.3:443 [name] (sniffed) -> Exit"
+        );
+        let fakeip = redact(fakeip);
+        assert!(fakeip.ends_with(" [name] (fakeip) -> Exit"), "{fakeip}");
+        assert!(!fakeip.contains("example"), "{fakeip}");
+        assert_eq!(redact(unnamed), unnamed);
     }
 }

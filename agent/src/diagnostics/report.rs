@@ -6,7 +6,7 @@ use std::fmt::Write;
 use router::PhysicalPath;
 use shared::{AgentStatus, Timestamp, status_text};
 
-use super::{Event, Redactor};
+use super::{EVENT_AGE_SECS, Event, LOG_LINES, Redactor};
 use crate::agent::describe_path;
 
 /// The largest report; the oldest log lines are dropped to stay under it.
@@ -32,6 +32,8 @@ pub struct ReportInput<'a> {
     /// The app asking, as it names itself.
     pub client: &'a str,
     pub now: Timestamp,
+    /// When the agent started: the events and the log kept in memory begin there.
+    pub started: Timestamp,
     /// This OS and its version, as the agent read it.
     pub system: &'a str,
     pub status: &'a AgentStatus,
@@ -85,7 +87,7 @@ pub fn build(input: &ReportInput<'_>, redactor: &Redactor) -> Report {
         section(&mut head, "Updates");
         head.push_str(updates);
     }
-    section(&mut head, "Events, oldest first (last 24 h)");
+    section(&mut head, &events_title(input.now, input.started));
     for event in input.events {
         let _ = writeln!(head, "{} UTC  {}", utc(event.at), event.text);
     }
@@ -100,6 +102,7 @@ pub fn build(input: &ReportInput<'_>, redactor: &Redactor) -> Report {
         log_section(
             &mut logs,
             &format!("{} log", child.name),
+            None,
             lines,
             child_budget,
             redactor,
@@ -107,9 +110,15 @@ pub fn build(input: &ReportInput<'_>, redactor: &Redactor) -> Report {
     }
     let agent_budget = budget.saturating_sub(logs.len());
     let mut agent = String::new();
+    let note = format!(
+        "The agent keeps its last {LOG_LINES} lines in memory, from its start at {} UTC; older \
+         lines are only in agent.log on the device.",
+        utc(input.started)
+    );
     log_section(
         &mut agent,
         "Agent log",
+        Some(&note),
         input.agent_log,
         agent_budget,
         redactor,
@@ -131,10 +140,24 @@ fn newest(lines: &[String], count: usize) -> &[String] {
     &lines[lines.len().saturating_sub(count)..]
 }
 
-/// Adds a log's section: its newest redacted lines that fit in `budget` bytes, oldest first.
+/// The events' heading: they are kept for a day, but only from the agent's start.
+fn events_title(now: Timestamp, started: Timestamp) -> String {
+    if now.seconds_since(started) < EVENT_AGE_SECS {
+        format!(
+            "Events, oldest first (since the agent started, {} UTC)",
+            utc(started)
+        )
+    } else {
+        "Events, oldest first (last 24 h)".to_owned()
+    }
+}
+
+/// Adds a log's section: its newest redacted lines that fit in `budget` bytes, oldest first,
+/// under `note` when there is one.
 fn log_section(
     text: &mut String,
     title: &str,
+    note: Option<&str>,
     lines: &[String],
     budget: usize,
     redactor: &Redactor,
@@ -154,6 +177,9 @@ fn log_section(
         text,
         &format!("{title}, oldest first ({} lines)", kept.len()),
     );
+    if let Some(note) = note {
+        let _ = writeln!(text, "{note}");
+    }
     if dropped > 0 {
         let _ = writeln!(
             text,
@@ -267,6 +293,7 @@ mod tests {
         let input = ReportInput {
             client: "GrouPN for macOS 0.1.0\n",
             now: at(1_796_634_840),
+            started: at(1_796_634_700),
             system: "macos aarch64",
             status: &off(),
             events: &events,
@@ -307,6 +334,16 @@ mod tests {
                 .text
                 .contains("2026-12-07 09:13:20 UTC  connected (full via reality)")
         );
+        assert!(
+            report.text.contains(
+                "Events, oldest first (since the agent started, 2026-12-07 09:11:40 UTC)"
+            )
+        );
+        assert!(
+            report
+                .text
+                .contains("in memory, from its start at 2026-12-07 09:11:40 UTC")
+        );
         for secret in [server, uuid, profile.server.wg_public_key.to_text()] {
             assert!(
                 !report.text.contains(&secret),
@@ -316,12 +353,27 @@ mod tests {
     }
 
     #[test]
+    fn test_events_heading_says_last_day_only_once_the_agent_ran_that_long() {
+        let started = at(1_796_634_700);
+
+        assert_eq!(
+            events_title(at(1_796_634_700 + 3600), started),
+            "Events, oldest first (since the agent started, 2026-12-07 09:11:40 UTC)"
+        );
+        assert_eq!(
+            events_title(at(1_796_634_700 + EVENT_AGE_SECS), started),
+            "Events, oldest first (last 24 h)"
+        );
+    }
+
+    #[test]
     fn test_report_drops_the_oldest_log_lines_past_its_limit() {
         let line = "x".repeat(1000);
         let agent_log: Vec<String> = (0..3000).map(|index| format!("{index} {line}")).collect();
         let input = ReportInput {
             client: "test",
             now: at(0),
+            started: at(0),
             system: "test",
             status: &off(),
             events: &[],

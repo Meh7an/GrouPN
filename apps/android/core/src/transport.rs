@@ -42,6 +42,10 @@ impl Transport for ProtectedTransport {
         Transport::connect(&self.0, config, exit).await
     }
 
+    async fn check_exit(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
+        Transport::check_exit(&self.0, config, exit).await
+    }
+
     async fn disconnect(&self) {
         Transport::disconnect(&self.0).await;
     }

@@ -72,9 +72,102 @@ fn os_version() -> Option<String> {
     Some(format!("macOS {}", &after[start..end]))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+fn os_version() -> Option<String> {
+    let name = registry::text("ProductName")?;
+    let build = registry::text("CurrentBuildNumber")?;
+    let display = registry::text("DisplayVersion");
+    Some(windows_version(
+        &name,
+        &build,
+        display.as_deref(),
+        registry::number("UBR"),
+    ))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn os_version() -> Option<String> {
     None
+}
+
+/// The first build of Windows 11, whose registry still names it Windows 10.
+#[cfg(any(windows, test))]
+const WINDOWS_11_BUILD: u32 = 22_000;
+
+/// Windows' name with its version and build, as "Windows 11 Pro 24H2 (26100.2605)".
+#[cfg(any(windows, test))]
+fn windows_version(name: &str, build: &str, display: Option<&str>, update: Option<u32>) -> String {
+    let eleven = build
+        .parse::<u32>()
+        .is_ok_and(|number| number >= WINDOWS_11_BUILD);
+    let mut text = if eleven {
+        name.replacen("Windows 10", "Windows 11", 1)
+    } else {
+        name.to_owned()
+    };
+    if let Some(display) = display {
+        text = format!("{text} {display}");
+    }
+    match update {
+        Some(update) => format!("{text} ({build}.{update})"),
+        None => format!("{text} ({build})"),
+    }
+}
+
+/// Values of the key where Windows keeps its name and build.
+#[cfg(windows)]
+mod registry {
+    use std::{ffi::c_void, ptr};
+
+    use windows_sys::Win32::{
+        Foundation::ERROR_SUCCESS,
+        System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
+    };
+
+    const KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    /// Longer than any value read here, in UTF-16 units.
+    const TEXT_LIMIT: usize = 256;
+
+    pub fn text(value: &str) -> Option<String> {
+        let mut buffer = [0u16; TEXT_LIMIT];
+        let mut size = u32::try_from(size_of_val(&buffer)).ok()?;
+        read(value, RRF_RT_REG_SZ, buffer.as_mut_ptr().cast(), &mut size)?;
+        let units = usize::try_from(size).ok()? / size_of::<u16>();
+        let text = String::from_utf16_lossy(&buffer[..units.min(TEXT_LIMIT)]);
+        Some(text.trim_end_matches('\0').to_owned())
+    }
+
+    pub fn number(value: &str) -> Option<u32> {
+        let mut number = 0u32;
+        let mut size = u32::try_from(size_of::<u32>()).ok()?;
+        read(value, RRF_RT_REG_DWORD, (&raw mut number).cast(), &mut size)?;
+        Some(number)
+    }
+
+    /// Reads `value` of the type `kind` into `data`, which holds `size` bytes; `size` becomes the
+    /// bytes written.
+    fn read(value: &str, kind: u32, data: *mut c_void, size: &mut u32) -> Option<()> {
+        let key = wide(KEY);
+        let value = wide(value);
+        // SAFETY: the key and value names are NUL-terminated and outlive the call, and `data`
+        // holds the `size` bytes the call may write.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key.as_ptr(),
+                value.as_ptr(),
+                kind,
+                ptr::null_mut(),
+                data,
+                size,
+            )
+        };
+        (status == ERROR_SUCCESS).then_some(())
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(Some(0)).collect()
+    }
 }
 
 #[cfg(test)]
@@ -113,5 +206,30 @@ mod tests {
 
         assert!(text.starts_with(std::env::consts::OS), "{text}");
         assert!(text.ends_with(std::env::consts::ARCH), "{text}");
+    }
+
+    #[test]
+    fn test_windows_version_names_windows_11_by_its_build() {
+        assert_eq!(
+            windows_version("Windows 10 Pro", "26100", Some("24H2"), Some(2605)),
+            "Windows 11 Pro 24H2 (26100.2605)"
+        );
+        assert_eq!(
+            windows_version("Windows 10 Pro", "19045", Some("22H2"), Some(5737)),
+            "Windows 10 Pro 22H2 (19045.5737)"
+        );
+        assert_eq!(
+            windows_version("Windows Server 2022 Datacenter", "20348", None, None),
+            "Windows Server 2022 Datacenter (20348)"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_system_text_names_the_windows_build() {
+        let text = system_text();
+
+        assert!(text.contains("Windows"), "{text}");
+        assert!(text.contains(" ("), "{text}");
     }
 }

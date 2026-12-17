@@ -184,6 +184,18 @@ pub trait Transport: Clone + Send + Sync + 'static {
         exit: Exit,
     ) -> impl Future<Output = Result<(), ExitFailure>> + Send;
 
+    /// Whether `exit` still answers a handshake, asked on a connection of its own made the way
+    /// the exit's dials are (the same adapter, the same socket protection), so the exit that is
+    /// connected and its flows are not touched.
+    ///
+    /// # Errors
+    /// Returns why the handshake failed.
+    fn check_exit(
+        &self,
+        config: &TransportConfig,
+        exit: Exit,
+    ) -> impl Future<Output = Result<(), ExitFailure>> + Send;
+
     /// Drops the exit's connections; new flows are refused until the next connect.
     fn disconnect(&self) -> impl Future<Output = ()> + Send;
 

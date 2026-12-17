@@ -101,9 +101,10 @@ specific first), then the profile. Adapter rules then decide where it leaves.
   Windows, else the MAC address, else the name), watches them (netlink, IP Helper notices,
   SystemConfiguration and a route socket), and binds the tunnel's outer connection, the dial to
   the hub and the router's direct connections to the adapter chosen (`SO_BINDTOIFINDEX`,
-  `IP_UNICAST_IF`, `IP_BOUND_IF`). A link event moves them at once; a probe through the exit
-  every 5 seconds catches a path that is up but dead; an adapter that returns takes over again
-  after 10 seconds and a probe of its own. GrouPN's own tunnels and other VPN or virtual
+  `IP_UNICAST_IF`, `IP_BOUND_IF`). A link event moves them at once; while another adapter could
+  take over, a probe through the exit every 5 seconds catches a path that is up but dead (with
+  one adapter there is nowhere to move, so nothing is probed); an adapter that returns takes
+  over again after 10 seconds and a probe of its own. GrouPN's own tunnels and other VPN or virtual
   adapters are never chosen automatically.
 
 ## The agent

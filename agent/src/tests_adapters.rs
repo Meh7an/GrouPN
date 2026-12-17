@@ -280,6 +280,21 @@ async fn test_a_single_automatic_adapter_is_the_os_default_and_stays_unbound() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn test_a_single_adapter_is_never_probed_and_a_failed_dial_asks_one_check() {
+    let lab = Lab::connected(vec![eth0()]).await;
+    sleep(Duration::from_secs(60)).await;
+    assert!(lab.transport.probes().is_empty());
+
+    lab.signal(Signal::ExitFailed(ExitFailure::Timeout)).await;
+    sleep(Duration::from_secs(10)).await;
+
+    assert!(lab.transport.probes().is_empty());
+    assert_eq!(lab.transport.checks(), [Exit::Reality]);
+    assert!(lab.transport.binds().is_empty());
+    assert!(is_connected(&lab.status()));
+}
+
+#[tokio::test(start_paused = true)]
 async fn test_a_rule_that_chooses_another_adapter_binds_all_three_socket_kinds_together() {
     let lab = Lab::connected(vec![eth0(), wlan0()]).await;
     sleep(Duration::from_secs(11)).await;

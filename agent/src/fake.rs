@@ -85,6 +85,11 @@ pub struct FakeTransport {
     dead: Mutex<Vec<u32>>,
     /// How long each probe takes to answer.
     probe_delay: Mutex<Duration>,
+    checks: Mutex<Vec<Exit>>,
+    /// Why every check of the exit fails while connects may still answer, while set.
+    check_failing: Mutex<Option<ExitFailure>>,
+    /// How long each check of the exit takes to answer.
+    check_delay: Mutex<Duration>,
 }
 
 impl FakeTransport {
@@ -126,6 +131,21 @@ impl FakeTransport {
         *lock(&self.probe_delay) = delay;
     }
 
+    /// Each check of the exit, as the exit checked.
+    pub fn checks(&self) -> Vec<Exit> {
+        lock(&self.checks).clone()
+    }
+
+    /// Makes every check of the exit fail with `failure`, or follow the connects again.
+    pub fn fail_checks(&self, failure: Option<ExitFailure>) {
+        *lock(&self.check_failing) = failure;
+    }
+
+    /// Makes every check of the exit take `delay` to answer.
+    pub fn slow_checks(&self, delay: Duration) {
+        *lock(&self.check_delay) = delay;
+    }
+
     /// Makes the probes through the adapter with interface `index` fail, or succeed again.
     pub fn kill_path(&self, index: u32, dead: bool) {
         let mut paths = lock(&self.dead);
@@ -155,6 +175,19 @@ impl Transport for Arc<FakeTransport> {
             lock(&self.edges).push(cdn.server.clone());
         }
         match *lock(&self.failing) {
+            Some(failure) => Err(failure),
+            None => Ok(()),
+        }
+    }
+
+    async fn check_exit(&self, _config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
+        lock(&self.checks).push(exit);
+        let delay = *lock(&self.check_delay);
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        let failing = lock(&self.check_failing).or(*lock(&self.failing));
+        match failing {
             Some(failure) => Err(failure),
             None => Ok(()),
         }

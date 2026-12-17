@@ -603,6 +603,7 @@ impl AgentService {
         let input = diagnostics::ReportInput {
             client,
             now: Timestamp::now(),
+            started: handle.events().started(),
             system: &diagnostics::system_text(),
             status: &status,
             events: &handle.events().snapshot(),

@@ -13,10 +13,10 @@
 use std::{
     collections::HashMap,
     error::Error as _,
-    future, io,
+    fmt, future, io,
     net::SocketAddr,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use rustls::{
@@ -26,6 +26,7 @@ use rustls::{
     version::TLS13,
 };
 use shared::{Host, PeerName, hub::HubConfig};
+use socket2::{SockRef, TcpKeepalive};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt, copy_bidirectional, copy_bidirectional_with_sizes},
     net::{TcpListener, TcpStream},
@@ -60,6 +61,51 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 const RECORD_OVERHEAD: usize = 22;
 const ENCRYPTED_EXTENSIONS_LEN: usize = 6;
 const CERTIFICATE_VERIFY_LEN: usize = 4 + 2 + 2 + 64;
+/// A handshake at least this slow is logged with the time of each leg, well before the client's
+/// own 5 s dial timeout.
+const SLOW_HANDSHAKE: Duration = Duration::from_secs(2);
+/// How long a client's connection may sit idle before TCP asks whether its far end is still
+/// there, then how often and how many times, so an idle stream whose device is gone ends in about
+/// 90 s.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+const KEEPALIVE_RETRIES: u32 = 3;
+/// How long data sent to a client may go unacknowledged before Linux drops the connection, where
+/// it would otherwise retransmit for about 16 minutes. Keepalive only covers an idle stream.
+#[cfg(target_os = "linux")]
+const UNACKNOWLEDGED_LIMIT: Duration = Duration::from_secs(90);
+
+/// How long each leg of one connection's handshake took, as far as it got.
+#[derive(Debug, Default)]
+pub(crate) struct Legs {
+    target_dial: Option<Duration>,
+    client_hello: Option<Duration>,
+    server_hello: Option<Duration>,
+    client_handshake: Option<Duration>,
+}
+
+impl fmt::Display for Legs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let legs = [
+            ("target dial", self.target_dial),
+            ("ClientHello", self.client_hello),
+            ("target ServerHello", self.server_hello),
+            ("client handshake", self.client_handshake),
+        ];
+        let mut first = true;
+        for (name, took) in legs {
+            let Some(took) = took else {
+                continue;
+            };
+            if !first {
+                f.write_str(", ")?;
+            }
+            first = false;
+            write!(f, "{name} {} ms", took.as_millis())?;
+        }
+        Ok(())
+    }
+}
 
 /// Why the server could not start, or one connection ended badly. No variant carries a key, a
 /// short id or a UUID.
@@ -334,7 +380,20 @@ impl Server {
 
     /// Runs one connection to its end and logs how it went.
     pub async fn handle(self: Arc<Self>, client: TcpStream, from: SocketAddr) {
-        match self.accept(client).await {
+        let started = Instant::now();
+        let mut legs = Legs::default();
+        let accepted = self.accept(client, &mut legs).await;
+        // A relay runs inside the accept, so only a handshake's own time is judged.
+        let took = started.elapsed();
+        if matches!(accepted, Ok(Accepted::Reality { .. }) | Err(_)) && took >= SLOW_HANDSHAKE {
+            warn!(
+                %from,
+                ms = took.as_millis(),
+                %legs,
+                "a slow handshake"
+            );
+        }
+        match accepted {
             Ok(Accepted::Reality { stream, flight }) => {
                 debug!(%from, ?flight, "REALITY handshake done");
                 self.serve(*stream, from).await;
@@ -373,6 +432,7 @@ impl Server {
             return Err(Error::Config("the CDN origin is off"));
         };
         let _ = client.set_nodelay(true);
+        watch_far_end(&client);
         let connection = ServerConnection::new(Arc::clone(&origin.tls))?;
         let upgraded = async {
             let tls = ServerTls::accept(client, connection).await?;
@@ -383,13 +443,22 @@ impl Server {
             .map_err(|_| Error::Timeout)?
     }
 
-    /// Runs the handshake or the relay for one client connection, with the settings of now.
-    pub(crate) async fn accept(&self, client: TcpStream) -> Result<Accepted, Error> {
+    /// Runs the handshake or the relay for one client connection, with the settings of now, and
+    /// notes in `legs` how long each leg of the handshake took.
+    pub(crate) async fn accept(
+        &self,
+        client: TcpStream,
+        legs: &mut Legs,
+    ) -> Result<Accepted, Error> {
         let settings = Arc::clone(&self.settings.borrow());
         let _ = client.set_nodelay(true);
-        match settings.target.dial().await {
-            Some(target) => self.accept_live(&settings, client, target).await,
-            None => self.accept_without_target(&settings, client).await,
+        watch_far_end(&client);
+        let dialed = Instant::now();
+        let target = settings.target.dial().await;
+        legs.target_dial = Some(dialed.elapsed());
+        match target {
+            Some(target) => self.accept_live(&settings, client, target, legs).await,
+            None => self.accept_without_target(&settings, client, legs).await,
         }
     }
 
@@ -400,9 +469,13 @@ impl Server {
         settings: &Settings,
         mut client: TcpStream,
         mut target: TcpStream,
+        legs: &mut Legs,
     ) -> Result<Accepted, Error> {
         let mut raw = Vec::new();
-        let hello = match read_hello_forwarding(&mut client, &mut target, &mut raw).await? {
+        let read = Instant::now();
+        let hello = read_hello_forwarding(&mut client, &mut target, &mut raw).await;
+        legs.client_hello = Some(read.elapsed());
+        let hello = match hello? {
             Hello::Message(hello) => hello,
             Hello::NotTls => return relay(client, target, &[], Fallback::NotTls).await,
             Hello::TargetSpoke => {
@@ -422,17 +495,19 @@ impl Server {
             authenticated,
         };
         let mut target_raw = Vec::new();
+        let waited = Instant::now();
         let read = timeout(
             DIAL_TIMEOUT,
             read_handshake_message(&mut target, &mut target_raw),
         )
         .await;
+        legs.server_hello = Some(waited.elapsed());
         let server_hello = match read {
             Ok(Ok(server_hello)) => server_hello,
-            Ok(Err(error)) => return self.accept_stalled(settings, admitted, &error).await,
+            Ok(Err(error)) => return self.accept_stalled(settings, admitted, &error, legs).await,
             Err(_) => {
                 let error = io::Error::new(io::ErrorKind::TimedOut, "no ServerHello came");
-                return self.accept_stalled(settings, admitted, &error).await;
+                return self.accept_stalled(settings, admitted, &error, legs).await;
             }
         };
         let Some(server_hello) = server_hello else {
@@ -458,7 +533,7 @@ impl Server {
             &server_hello,
             lengths.as_deref(),
         );
-        self.handshake(admitted, prepared, lengths).await
+        self.handshake(admitted, prepared, lengths, legs).await
     }
 
     /// The target is down: no dial, no relay. Only an authenticated client is served, from the
@@ -467,14 +542,17 @@ impl Server {
         &self,
         settings: &Settings,
         mut client: TcpStream,
+        legs: &mut Legs,
     ) -> Result<Accepted, Error> {
         let mut raw = Vec::new();
+        let started = Instant::now();
         let read = timeout(
             CLIENT_TIMEOUT,
             read_handshake_message(&mut client, &mut raw),
         )
-        .await
-        .map_err(|_| Error::Timeout)??;
+        .await;
+        legs.client_hello = Some(started.elapsed());
+        let read = read.map_err(|_| Error::Timeout)??;
         let Some(hello) = read else {
             return Ok(Accepted::Closed(Fallback::NotTls));
         };
@@ -488,7 +566,7 @@ impl Server {
             hello,
             authenticated,
         };
-        self.accept_cached(settings, admitted).await
+        self.accept_cached(settings, admitted, legs).await
     }
 
     /// The target took the connection but sent no ServerHello: it is marked down, and the client
@@ -498,9 +576,10 @@ impl Server {
         settings: &Settings,
         admitted: Admitted,
         error: &io::Error,
+        legs: &mut Legs,
     ) -> Result<Accepted, Error> {
         settings.target.mark_down(error);
-        self.accept_cached(settings, admitted).await
+        self.accept_cached(settings, admitted, legs).await
     }
 
     /// Finishes the handshake of an authenticated client with the newest cached ServerHello that
@@ -512,13 +591,14 @@ impl Server {
         &self,
         settings: &Settings,
         admitted: Admitted,
+        legs: &mut Legs,
     ) -> Result<Accepted, Error> {
         let (prepared, lengths) = settings
             .target
             .cache()
             .prepare(&admitted.hello, &self.provider)
             .ok_or(Error::NoCachedHello)?;
-        self.handshake(admitted, prepared, lengths).await
+        self.handshake(admitted, prepared, lengths, legs).await
     }
 
     /// Runs the REALITY handshake with the client of `admitted`, shaping our first flight like the
@@ -528,6 +608,7 @@ impl Server {
         admitted: Admitted,
         prepared: PreparedServerHello,
         lengths: Option<Vec<usize>>,
+        legs: &mut Legs,
     ) -> Result<Accepted, Error> {
         let flight = lengths.filter(|lengths| self.fits(lengths, prepared.cipher_suite()));
         let prepared = match flight
@@ -540,12 +621,14 @@ impl Server {
         let mut tls = self.tls.clone();
         tls.cert_resolver = self.identity.resolver(&admitted.authenticated.auth_key);
         let connection = ServerConnection::new_reality(Arc::new(tls), prepared)?;
+        let started = Instant::now();
         let stream = timeout(
             CLIENT_TIMEOUT,
             ServerTls::handshake(admitted.stream, connection, admitted.raw),
         )
-        .await
-        .map_err(|_| Error::Timeout)??;
+        .await;
+        legs.client_handshake = Some(started.elapsed());
+        let stream = stream.map_err(|_| Error::Timeout)??;
         Ok(Accepted::Reality {
             stream: Box::new(stream),
             flight,
@@ -734,6 +817,23 @@ impl Server {
     }
 }
 
+/// Makes a client's connection end when its far end is gone: TCP keepalive while the stream is
+/// idle, and on Linux a limit on how long sent data may go unacknowledged.
+fn watch_far_end(stream: &TcpStream) {
+    let socket = SockRef::from(stream);
+    let keepalive = TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL)
+        .with_retries(KEEPALIVE_RETRIES);
+    if let Err(error) = socket.set_tcp_keepalive(&keepalive) {
+        debug!(%error, "TCP keepalive could not be set");
+    }
+    #[cfg(target_os = "linux")]
+    if let Err(error) = socket.set_tcp_user_timeout(Some(UNACKNOWLEDGED_LIMIT)) {
+        debug!(%error, "the TCP user timeout could not be set");
+    }
+}
+
 /// Spawns `handle` for every connection `listener` accepts.
 async fn accept_loop<F, H>(listener: TcpListener, handle: F)
 where
@@ -760,12 +860,13 @@ where
 {
     match timeout(CLIENT_TIMEOUT, read).await {
         Ok(Ok(request)) => Some(request),
+        // Agents end their handshake-only checks this way, so it is no news.
         Ok(Err(error)) => {
-            info!(%from, %error, "an authenticated client sent no request");
+            debug!(%from, %error, "an authenticated client sent no request");
             None
         }
         Err(_) => {
-            info!(%from, error = %Error::Timeout, "an authenticated client sent no request");
+            debug!(%from, error = %Error::Timeout, "an authenticated client sent no request");
             None
         }
     }
@@ -823,6 +924,45 @@ mod tests {
             ],
             cdn: None,
         }
+    }
+
+    #[tokio::test]
+    async fn test_watch_far_end_sets_keepalive_and_on_linux_the_user_timeout() {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let _client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (accepted, _) = listener.accept().await.unwrap();
+
+        watch_far_end(&accepted);
+
+        let socket = SockRef::from(&accepted);
+        assert!(socket.keepalive().unwrap());
+        #[cfg(unix)]
+        assert_eq!(socket.tcp_keepalive_time().unwrap(), KEEPALIVE_IDLE);
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            socket.tcp_user_timeout().unwrap(),
+            Some(UNACKNOWLEDGED_LIMIT)
+        );
+    }
+
+    #[test]
+    fn test_legs_name_each_leg_reached_in_milliseconds() {
+        let legs = Legs {
+            target_dial: Some(Duration::from_millis(2950)),
+            client_hello: Some(Duration::from_millis(4)),
+            server_hello: Some(Duration::from_millis(1800)),
+            client_handshake: None,
+        };
+
+        assert_eq!(
+            legs.to_string(),
+            "target dial 2950 ms, ClientHello 4 ms, target ServerHello 1800 ms"
+        );
+        assert_eq!(Legs::default().to_string(), "");
     }
 
     #[test]
