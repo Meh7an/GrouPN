@@ -25,7 +25,7 @@ mod error;
 mod exit;
 #[cfg(test)]
 mod fake;
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod iface;
 #[cfg(target_os = "linux")]
 mod linux;

@@ -8,8 +8,8 @@ import android.net.VpnService
 import android.util.Log
 import java.io.File
 import java.net.Inet4Address
-import uniffi.mobile_core.Host
-import uniffi.mobile_core.TunRequest
+import uniffi.mobile_core_spike.Host
+import uniffi.mobile_core_spike.TunRequest
 
 /** Hands the TUN to the Rust core; started by the app, by always-on, or again by the system. */
 class SpikeVpnService : VpnService() {

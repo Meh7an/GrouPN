@@ -17,7 +17,7 @@ pub enum Launched {
     #[cfg(target_os = "linux")]
     Detached,
     /// Running as this agent's child, whose exit code shows a failure before the restart.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "macos", windows))]
     Child(std::process::Child),
 }
 
@@ -83,13 +83,19 @@ fn installed() -> Option<(Package, bool)> {
     (exe.parent()? == folder).then_some((Package::Msi, false))
 }
 
+/// An Android device updates through its app store, never through the agent.
+#[cfg(target_os = "android")]
+fn installed() -> Option<(Package, bool)> {
+    None
+}
+
 /// Starts the installer on `files` (the agent's package first), logging beside them in `dir`
 /// where the installer does not log on its own.
 ///
 /// # Errors
 /// Returns the OS error from starting it.
 pub fn launch(device: Device, files: &[PathBuf], dir: &Path) -> io::Result<Launched> {
-    let _ = dir;
+    let _ = (files, dir);
     match device.package {
         #[cfg(target_os = "linux")]
         Package::Deb | Package::Rpm => linux(device.package, files),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds libmobile_core.so for the app's ABIs, generates the Kotlin bindings next to the app's
+# Builds libmobile_core_spike.so for the app's ABIs, generates the Kotlin bindings next to the app's
 # sources, then assembles the debug APK. Run from anywhere on royalmac.
 set -euo pipefail
 
@@ -20,10 +20,10 @@ for abi in $abis; do
 done
 
 cd "$repo"
-cargo ndk "${targets[@]}" -P 29 -o "$app/app/src/main/jniLibs" build --release -p mobile-core --lib
+cargo ndk "${targets[@]}" -P 29 -o "$app/app/src/main/jniLibs" build --release -p mobile-core-spike --lib
 first_abi="${abis%% *}"
-cargo run -q -p mobile-core --bin uniffi-bindgen -- generate \
-    --library "$app/app/src/main/jniLibs/$first_abi/libmobile_core.so" \
+cargo run -q -p mobile-core-spike --bin uniffi-bindgen-spike -- generate \
+    --library "$app/app/src/main/jniLibs/$first_abi/libmobile_core_spike.so" \
     --language kotlin --no-format --out-dir "$app/app/src/main/java"
 
 cd "$app"

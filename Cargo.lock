@@ -2686,6 +2686,24 @@ dependencies = [
 name = "mobile-core"
 version = "0.1.0"
 dependencies = [
+ "agent",
+ "gotatun",
+ "libc",
+ "overlay-core",
+ "router",
+ "shared",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "transport",
+ "uniffi",
+]
+
+[[package]]
+name = "mobile-core-spike"
+version = "0.1.0"
+dependencies = [
  "anyhow",
  "gotatun",
  "libc",

@@ -65,6 +65,57 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+  # mobile-core for the Android app: both ABIs built as the app ships them, then the Kotlin
+  # bindings generated from the arm64 library, which fails if the release build lost UniFFI's
+  # metadata (the workspace strips release builds, so only debug info is stripped here). Its
+  # unit tests run in the Rust jobs on the host.
+  android:
+    name: Android core (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NDK_VERSION: 28.2.13676358
+      CARGO_NDK_VERSION: 4.1.2
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain and the Android targets
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android x86_64-linux-android
+
+      - name: Install the NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+      # The agent's binary is desktop-only; mobile-core uses its library.
+      - name: Clippy
+        run: >-
+          cargo ndk -t arm64-v8a -t x86_64 clippy --locked
+          -p mobile-core -p agent -p ipc -p router --lib -- -D warnings
+
+      - name: Build
+        run: >-
+          cargo ndk -t arm64-v8a -t x86_64 -P 29 -o "$RUNNER_TEMP/jniLibs"
+          build --release --locked -p mobile-core --lib
+
+      - name: Generate the Kotlin bindings
+        run: |
+          ls -l "$RUNNER_TEMP"/jniLibs/*/libmobile_core.so
+          cargo run --locked -p mobile-core --bin uniffi-bindgen -- generate \
+            --library "$RUNNER_TEMP/jniLibs/arm64-v8a/libmobile_core.so" \
+            --language kotlin --no-format --out-dir "$RUNNER_TEMP/kotlin"
+          grep -q "class Core" "$RUNNER_TEMP/kotlin/uniffi/mobile_core/mobile_core.kt"
+
   # The server's schema.rs must be what diesel_cli generates from the migrations:
   # --locked-schema fails instead of rewriting it, and redo runs every down.sql and up.sql.
   schema:

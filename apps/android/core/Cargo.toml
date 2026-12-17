@@ -1,0 +1,32 @@
+[package]
+name = "mobile-core"
+version = "0.1.0"
+edition = "2024"
+description = "The GrouPN agent inside Android's VpnService, exposed to Kotlin through UniFFI"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+uniffi = { version = "0.33.0", features = ["cli"] }
+
+[target."cfg(unix)".dependencies]
+agent = { version = "0.2.3", path = "../../../agent" }
+gotatun = { version = "0.11.0", features = ["device"] }
+libc = "0.2.191"
+overlay-core = { version = "0.1.0", path = "../../../core" }
+router = { version = "0.1.0", path = "../../../router" }
+shared = { version = "0.1.0", path = "../../../shared" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+transport = { version = "0.1.0", path = "../../../transport" }
+
+[dev-dependencies]
+tempfile = "3.27.0"

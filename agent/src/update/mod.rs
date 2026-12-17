@@ -43,7 +43,6 @@ use crate::{
     resume::RunDir,
     update::{
         fetch::{FetchError, Fetcher, SMALL_LIMIT},
-        install::Launched,
         release::{ReleaseError, Version},
         state::{Outcome, PENDING_LIMIT_SECS, Pending, Settled, StateFile, UpdateState, Verdict},
         verify::VerifyError,
@@ -93,7 +92,7 @@ const BACK_WAIT: Duration = Duration::from_secs(60);
 /// that still runs.
 const ACCEPT_AFTER: Duration = Duration::from_secs(15);
 /// How often an installer this agent started is looked at.
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "macos", windows))]
 const INSTALLER_POLL: Duration = Duration::from_secs(1);
 /// How long a new agent may take to reach the hub before it stops writing its mark.
 const CONNECTED_WAIT: Duration = Duration::from_secs(5 * 60);
@@ -514,9 +513,9 @@ impl Updates {
         .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())));
         match launched {
             #[cfg(target_os = "linux")]
-            Ok(Launched::Detached) => Round::Done,
-            #[cfg(not(target_os = "linux"))]
-            Ok(Launched::Child(child)) => {
+            Ok(install::Launched::Detached) => Round::Done,
+            #[cfg(any(target_os = "macos", windows))]
+            Ok(install::Launched::Child(child)) => {
                 tokio::spawn(self.clone().watch_installer(child, version));
                 Round::Done
             }
@@ -530,7 +529,7 @@ impl Updates {
     /// An installer that ends while this agent still runs failed before its restart. It is
     /// polled, never waited on from a blocking thread: the runtime cannot shut down while such a
     /// thread runs, so the agent could not stop for the very restart the installer waits for.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "macos", windows))]
     async fn watch_installer(self, mut child: std::process::Child, version: Version) {
         let status = loop {
             match child.try_wait() {

@@ -3,7 +3,7 @@ package tech.mehran.groupn.spike
 import android.util.Log
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import uniffi.mobile_core.Tunnel
+import uniffi.mobile_core_spike.Tunnel
 
 const val TAG = "GroupnSpike"
 const val BUNDLE_FILE = "lab.groupn"

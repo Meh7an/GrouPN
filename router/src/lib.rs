@@ -56,7 +56,7 @@ pub use platform::{
     AppMarks, Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform,
     TunConfig, Wake,
 };
-pub use router::{Event, MAX_TCP_FLOWS, Router, TUN};
+pub use router::{Event, Limits, MAX_TCP_FLOWS, Router, TUN};
 pub use socket2;
 
 /// Locks a mutex whose data stays whole even when a holder panicked.

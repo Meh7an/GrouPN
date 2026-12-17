@@ -48,6 +48,23 @@ const TCP_BUFFER: usize = 256 * 1024;
 pub const MAX_TCP_FLOWS: usize = 2048;
 const PACKET_QUEUE: usize = 1024;
 
+/// How much memory the stack may take: each TCP flow holds `tcp_buffer` bytes in each direction
+/// from its first segment, so the worst case is `2 * tcp_buffer * max_flows`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub tcp_buffer: usize,
+    /// TCP connections open at once; SYNs past them are dropped.
+    pub max_flows: usize,
+}
+
+impl Limits {
+    /// A desktop's: 256 KiB and 2048 flows, about 1 GiB at worst.
+    pub const DESKTOP: Self = Self {
+        tcp_buffer: TCP_BUFFER,
+        max_flows: MAX_TCP_FLOWS,
+    };
+}
+
 /// How much a closing TUN takes with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Teardown {
@@ -74,6 +91,7 @@ pub struct Router<P: Platform, E: Exit> {
     /// Whether the last plan needs a TUN.
     wanted: AtomicBool,
     alive: Arc<AtomicBool>,
+    limits: Limits,
 }
 
 #[derive(Default)]
@@ -141,7 +159,15 @@ impl<P: Platform, E: Exit> Router<P, E> {
             life: tokio::sync::Mutex::default(),
             wanted: AtomicBool::new(false),
             alive: Arc::new(AtomicBool::new(false)),
+            limits: Limits::DESKTOP,
         }
+    }
+
+    /// Caps the stack's memory at `limits` from the next TUN it opens.
+    #[must_use]
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
     }
 
     /// Switches to `plan`: new flows follow it at once, live ones only when a change of mode or
@@ -255,8 +281,8 @@ impl<P: Platform, E: Exit> Router<P, E> {
             mtu: usize::from(TUN.mtu),
             address: TUN.resolver,
             prefix_len: TUN.prefix_len,
-            tcp_buffer: TCP_BUFFER,
-            max_flows: MAX_TCP_FLOWS,
+            tcp_buffer: self.limits.tcp_buffer,
+            max_flows: self.limits.max_flows,
         };
         let stop = Arc::new(AtomicBool::new(false));
         let guard = EndGuard {

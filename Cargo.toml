@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "agent",
+    "apps/android/core",
     "apps/linux/app",
     "apps/linux/core",
     "backend",

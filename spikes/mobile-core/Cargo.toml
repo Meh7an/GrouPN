@@ -1,5 +1,5 @@
 [package]
-name = "mobile-core"
+name = "mobile-core-spike"
 version = "0.1.0"
 edition = "2024"
 description = "Research prototype: the Rust core inside Android's VpnService through UniFFI"
@@ -10,7 +10,7 @@ publish = false
 crate-type = ["cdylib", "lib"]
 
 [[bin]]
-name = "uniffi-bindgen"
+name = "uniffi-bindgen-spike"
 path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]

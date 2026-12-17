@@ -1,7 +1,9 @@
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use std::fmt;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::path::{Path, PathBuf};
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use tonic::transport::Channel;
 
 /// The namespace every Windows pipe path starts with.

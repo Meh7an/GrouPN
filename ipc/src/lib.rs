@@ -20,9 +20,11 @@ pub mod uds;
 #[cfg(windows)]
 pub mod win_security;
 
+pub use endpoint::Endpoint;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub use endpoint::channel;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use endpoint::{AGENT_GROUP, DEFAULT_SOCKET};
 #[cfg(windows)]
 pub use endpoint::{DEFAULT_PIPE, PIPE_PREFIX};
-pub use endpoint::{Endpoint, channel};
 pub use peer::{PeerConn, PeerInfo};
