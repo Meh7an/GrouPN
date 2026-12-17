@@ -1,10 +1,10 @@
 Third-party Rust crates in GrouPN
-Cargo.lock stamp: 4747cd0008d6d1983f967181044523d21b8492f2cbff4ceda49cb25113a752ed
+Cargo.lock stamp: ea708f001fd0d49e6575a81f17c2283970ac1f8ba4d7a2a6cbea56cfa60ab789
 
 The Rust crates linked into groupn-agent, groupn, groupn-linux, groupn-server and wgframe, by
 license. Each license's text follows the crates that use it.
 
-  Apache License 2.0: 288 crates
+  Apache License 2.0: 289 crates
   MIT License: 117 crates
   ISC License: 27 crates
   BSD 3-Clause "New" or "Revised" License: 13 crates
@@ -65,6 +65,7 @@ Used by:
   encoding_rs 0.8.44 https://github.com/hsivonen/encoding_rs
   flagset 0.4.7 https://github.com/enarx/flagset
   multiversion_no_op 1.0.0 https://github.com/hsivonen/multiversion_no_op
+  qrcode 0.15.0 https://github.com/kennytm/qrcode-rust
   siphasher 1.0.5 https://github.com/jedisct1/rust-siphash
   static_assertions 1.1.0 https://github.com/nvzqz/static-assertions-rs
   zeroize 1.9.2 https://github.com/RustCrypto/utils
