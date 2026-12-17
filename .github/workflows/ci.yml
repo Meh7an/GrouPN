@@ -155,12 +155,12 @@ jobs:
         working-directory: apps/macos/AgentContract
         run: swift test
 
+      # swift test does not build the executable target, and a later swift build compiles protoc
+      # again, so one build covers the app and its tests and swift test only runs them.
+      - name: Build the app and its tests
+        working-directory: apps/macos/GrouPN
+        run: swift build --build-tests
+
       - name: Test the view models
         working-directory: apps/macos/GrouPN
-        run: swift test
-
-      # The tests above already built the executable; this is seconds, and keeps the app target
-      # built whatever swift test builds.
-      - name: Build the app
-        working-directory: apps/macos/GrouPN
-        run: swift build
+        run: swift test --skip-build
