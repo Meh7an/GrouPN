@@ -55,6 +55,7 @@ diesel::table! {
         wg_public_key -> Binary,
         created_at -> BigInt,
         revoked_at -> Nullable<BigInt>,
+        phone_app -> Text,
     }
 }
 

@@ -38,6 +38,7 @@ pub enum DialogKind {
     TurnOffCdn,
     Preferences,
     AppPicker,
+    BundleCode,
 }
 
 #[derive(Debug, Clone)]
@@ -125,6 +126,8 @@ pub enum Intent {
     /// The confirmation's Revoke, for this peer.
     AdminRevoke(String),
     AdminSaveBundle(String),
+    /// Shows a GrouPN phone's bundle as a code to scan.
+    AdminShowCode(String),
     /// Saves the bundle of the peer just added.
     AdminSaveAdded,
     AdminDismissAdded,

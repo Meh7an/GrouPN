@@ -733,7 +733,7 @@ impl Gateway {
                 } else {
                     bundle.files
                 };
-                Ok(AdminDone::BundleExported(files))
+                Ok(AdminDone::BundleExported(files, bundle.qr))
             }
             Some(Outcome::SettingsChanged(changed)) => {
                 Ok(AdminDone::SettingsChanged(changed.root_step))

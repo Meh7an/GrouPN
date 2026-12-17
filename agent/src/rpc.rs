@@ -396,11 +396,17 @@ impl AgentService {
         let signed = SignedAdminAction::try_from(request)?;
         self.check_overlay()?;
         let outcome = self.companion.run_admin_action(&signed).await?;
-        let files = match &outcome {
-            AdminOutcome::BundleExported { profile } => exported_files(profile)?,
-            _ => Vec::new(),
+        let (files, qr) = match &outcome {
+            AdminOutcome::BundleExported { profile } => {
+                (exported_files(profile)?, exported_qr(profile)?)
+            }
+            _ => (Vec::new(), None),
         };
-        Ok(admin_outcome_to_proto(outcome, |_| files))
+        let mut proto = admin_outcome_to_proto(outcome, |_| files);
+        if let Some(v1::admin_outcome::Outcome::BundleExported(exported)) = &mut proto.outcome {
+            exported.qr = qr;
+        }
+        Ok(proto)
     }
 
     async fn audit_log_now(&self, request: v1::GetAuditLogRequest) -> Result<v1::AuditLog, Fault> {
@@ -871,37 +877,46 @@ fn required_rule(rule: Option<v1::RoutingRule>, field: &'static str) -> Result<R
     Ok(RoutingRule::try_from(rule)?)
 }
 
-/// Renders an exported profile as the files to save: a node's `.groupn` bundle, or a phone's
-/// sing-box profiles, as the server would make them.
+fn export_failed(error: &dyn std::fmt::Display) -> Fault {
+    error!(%error, "cannot render an exported bundle");
+    Fault::from(AgentError::AgentFailure)
+}
+
+/// Renders an exported profile as the files to save: a `.groupn` bundle for a node or a GrouPN
+/// phone, or a sing-box phone's profiles, as the server would make them.
 fn exported_files(profile: &ClientProfile) -> Result<Vec<v1::ExportedFile>, Fault> {
-    let failed = |error: &dyn std::fmt::Display| {
-        error!(%error, "cannot render an exported bundle");
-        Fault::from(AgentError::AgentFailure)
-    };
-    match profile.peer.kind() {
-        DeviceKind::Node => {
-            let content = BundleFile::new(profile.clone())
-                .to_json()
-                .map_err(|error| failed(&error))?;
-            Ok(vec![v1::ExportedFile {
-                name: format!("{}.{BUNDLE_EXTENSION}", profile.peer.name()),
-                content: content.into_bytes(),
-            }])
-        }
-        DeviceKind::App => Ok(overlay_core::client_files(profile, &RuleLists::new())
-            .map_err(|error| failed(&error))?
-            .into_iter()
-            .map(|file| v1::ExportedFile {
-                name: file
-                    .path
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&file.path)
-                    .to_owned(),
-                content: file.contents.into_bytes(),
-            })
-            .collect()),
+    if profile.peer.kind() == DeviceKind::Node || profile.peer.is_groupn_phone() {
+        let content = BundleFile::new(profile.clone())
+            .to_json()
+            .map_err(|error| export_failed(&error))?;
+        return Ok(vec![v1::ExportedFile {
+            name: format!("{}.{BUNDLE_EXTENSION}", profile.peer.name()),
+            content: content.into_bytes(),
+        }]);
     }
+    Ok(overlay_core::client_files(profile, &RuleLists::new())
+        .map_err(|error| export_failed(&error))?
+        .into_iter()
+        .map(|file| v1::ExportedFile {
+            name: file
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or(&file.path)
+                .to_owned(),
+            content: file.contents.into_bytes(),
+        })
+        .collect())
+}
+
+/// A GrouPN phone's bundle as a QR code for its app to scan; `None` for any other peer.
+fn exported_qr(profile: &ClientProfile) -> Result<Option<v1::QrCode>, Fault> {
+    if !profile.peer.is_groupn_phone() {
+        return Ok(None);
+    }
+    crate::qr::bundle_qr(&BundleFile::new(profile.clone()))
+        .map(Some)
+        .map_err(|error| export_failed(&error))
 }
 
 #[tonic::async_trait]

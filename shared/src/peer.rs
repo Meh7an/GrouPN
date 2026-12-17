@@ -90,6 +90,42 @@ impl fmt::Display for DeviceKind {
     }
 }
 
+/// The app a phone runs. A node runs none and is always [`PhoneApp::SingBox`], the default, so
+/// peers from before the field existed read as they always behaved.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
+pub enum PhoneApp {
+    /// The sing-box app, with the sing-box profiles gen.py makes.
+    #[default]
+    SingBox,
+    /// GrouPN's Android app: a `.groupn` bundle, and routes toward it capped at
+    /// [`GROUPN_PHONE_MTU`].
+    Groupn,
+}
+
+impl PhoneApp {
+    /// The JSON and database spelling: `sing-box` or `groupn`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SingBox => "sing-box",
+            Self::Groupn => "groupn",
+        }
+    }
+
+    const fn is_sing_box(&self) -> bool {
+        matches!(self, Self::SingBox)
+    }
+}
+
+/// The largest packet GrouPN's Android app takes over WireGuard: GotaTun reads into 4096-byte
+/// buffers, less WireGuard's 32 bytes (M0.5, M4.1).
+pub const GROUPN_PHONE_MTU: u16 = 4064;
+
 /// One device on the overlay: one row of gen.py's `CLIENTS` list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "UncheckedPeer")]
@@ -98,6 +134,8 @@ pub struct Peer {
     kind: DeviceKind,
     host: HostNumber,
     subnets: Vec<Ipv4Network>,
+    #[serde(default, skip_serializing_if = "PhoneApp::is_sing_box")]
+    phone_app: PhoneApp,
 }
 
 impl Peer {
@@ -119,7 +157,27 @@ impl Peer {
             kind,
             host,
             subnets,
+            phone_app: PhoneApp::SingBox,
         })
+    }
+
+    /// Sets the app a phone runs. A node keeps [`PhoneApp::SingBox`]: it runs no phone app.
+    #[must_use]
+    pub fn with_phone_app(mut self, app: PhoneApp) -> Self {
+        if self.kind == DeviceKind::App {
+            self.phone_app = app;
+        }
+        self
+    }
+
+    /// Returns the app the peer runs if it is a phone; [`PhoneApp::SingBox`] for a node.
+    pub fn phone_app(&self) -> PhoneApp {
+        self.phone_app
+    }
+
+    /// Whether the peer is a phone running GrouPN's Android app.
+    pub fn is_groupn_phone(&self) -> bool {
+        self.phone_app == PhoneApp::Groupn
     }
 
     /// Returns the peer's name.
@@ -155,13 +213,18 @@ struct UncheckedPeer {
     host: HostNumber,
     #[serde(default)]
     subnets: Vec<Ipv4Network>,
+    #[serde(default)]
+    phone_app: PhoneApp,
 }
 
 impl TryFrom<UncheckedPeer> for Peer {
     type Error = ValidationError;
 
     fn try_from(peer: UncheckedPeer) -> Result<Self, Self::Error> {
-        Self::new(peer.name, peer.kind, peer.host, peer.subnets)
+        Ok(
+            Self::new(peer.name, peer.kind, peer.host, peer.subnets)?
+                .with_phone_app(peer.phone_app),
+        )
     }
 }
 
@@ -285,6 +348,35 @@ mod tests {
             r#"{"name":"nas-04","kind":"node","host":24,"subnets":["192.168.50.0/24"]}"#
         );
         assert_eq!(serde_json::from_str::<Peer>(&json).unwrap(), peer);
+    }
+
+    #[test]
+    fn test_peer_phone_app_is_written_only_for_a_groupn_phone() {
+        let phone = Peer::new(name("phone-03"), DeviceKind::App, host(23), Vec::new()).unwrap();
+        let sing_box = serde_json::to_string(&phone).unwrap();
+        assert_eq!(
+            sing_box,
+            r#"{"name":"phone-03","kind":"app","host":23,"subnets":[]}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Peer>(&sing_box).unwrap().phone_app(),
+            PhoneApp::SingBox
+        );
+
+        let groupn = phone.with_phone_app(PhoneApp::Groupn);
+        let json = serde_json::to_string(&groupn).unwrap();
+        assert_eq!(
+            json,
+            r#"{"name":"phone-03","kind":"app","host":23,"subnets":[],"phone_app":"groupn"}"#
+        );
+        assert_eq!(serde_json::from_str::<Peer>(&json).unwrap(), groupn);
+        assert!(groupn.is_groupn_phone());
+
+        let node = r#"{"name":"nas-04","kind":"node","host":24,"phone_app":"groupn"}"#;
+        assert_eq!(
+            serde_json::from_str::<Peer>(node).unwrap().phone_app(),
+            PhoneApp::SingBox
+        );
     }
 
     #[test]

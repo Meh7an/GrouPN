@@ -38,8 +38,9 @@ and the tools they need (`wireguard-tools`, `iproute2`, `iptables`). It starts n
 ## 2. Set up the hub
 
 `groupn-server init` makes the keys and the database, writes the configuration and units, and
-starts the hub. Name at least one device to join first: a computer (`node`) or a phone (`app`),
-with the host number it gets on the overlay (2 to 254; the hub is 1).
+starts the hub. Name at least one device to join first: a computer (`node`), a phone with the
+sing-box app (`app`) or a phone with GrouPN's Android app (`android`), with the host number it
+gets on the overlay (2 to 254; the hub is 1).
 
 ```sh
 sudo groupn-server init --address 203.0.113.10 \
@@ -54,7 +55,7 @@ nothing. Run the same command without `--plan` when it reads right. The other op
 | Option | Meaning |
 | --- | --- |
 | `--address IPV4` | The hub's public address; devices dial it. Required. |
-| `--peer NAME:node\|app:HOST` | A device to create now, with its keys and bundle. Repeat for more. At least one is required, so a device can join. |
+| `--peer NAME:node\|app\|android:HOST` | A device to create now, with its keys and bundle. Repeat for more. At least one is required, so a device can join. |
 | `--admin-key FILE` | An SSH public key for the admin list. Repeat for more. Add one later with `groupn-server admin-key add FILE`. |
 | `--bundles DIR` | Where the devices' bundles go (root-only; default `./groupn-bundles`). |
 | `--sni DOMAIN` | The site REALITY borrows (default `www.microsoft.com`). |
@@ -91,8 +92,10 @@ On a computer: install GrouPN from the release ([install.md](install.md)), then
 groupn import laptop-02.groupn --connect
 ```
 
-On a phone, import the `sing-box-*.json` profiles from the peer's folder in the bundle
-directory into the sing-box app.
+On a phone with the sing-box app, import the `sing-box-*.json` profiles from the peer's folder
+in the bundle directory into the sing-box app. On a phone with GrouPN, open its `.groupn` file
+in the app, or show its code with `groupn admin bundle NAME --qr` from a connected computer and
+scan it.
 
 Once the first computer is connected with the LAN or Full profile, add more devices from it
 with `groupn admin peer add` and unlock admin with your SSH key ([admin.md](admin.md)).

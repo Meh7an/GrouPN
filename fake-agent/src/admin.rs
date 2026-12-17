@@ -212,12 +212,14 @@ fn bundle_of(name: &PeerName, kind: Option<DeviceKind>) -> v1::AdminOutcome {
                 .iter()
                 .map(|profile| fake_file(format!("{name}-{profile}.json")))
                 .collect(),
+            qr: None,
         },
         Some(DeviceKind::Node) | None => {
             let file = fake_file(format!("{name}.groupn"));
             v1::admin_outcome::BundleExported {
                 file: Some(file.clone()),
                 files: vec![file],
+                qr: None,
             }
         }
     };

@@ -4,6 +4,7 @@
 mod adapters;
 mod admin;
 mod overlay;
+mod qr;
 mod run;
 mod show;
 

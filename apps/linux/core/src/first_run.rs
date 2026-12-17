@@ -273,11 +273,7 @@ mod tests {
         page.finish_load(bytes, Err(CallFailure::Refused(phone)));
 
         assert_eq!(page.step(), FirstRunStep::FileError);
-        assert!(
-            page.file_error()
-                .unwrap()
-                .contains("sing-box app on phone-03")
-        );
+        assert!(page.file_error().unwrap().contains("Import it on phone-03"));
         assert!(!page.can_import());
     }
 

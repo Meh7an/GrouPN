@@ -39,6 +39,18 @@ public sealed partial class AdminPeerRowView : UserControl
     public static Visibility Unless(bool value) =>
         value ? Visibility.Collapsed : Visibility.Visible;
 
+    /// <summary>A GrouPN phone's row also shows its bundle as a code.</summary>
+    public static Visibility ShowsCode(AdminPeerRow? row) =>
+        row is { GroupnApp: true } ? Visibility.Visible : Visibility.Collapsed;
+
+    private async void OnShowCode(object sender, RoutedEventArgs args)
+    {
+        if (Row is { } row && Host() is { } host)
+        {
+            await host.ShowCodeAsync(row);
+        }
+    }
+
     private async void OnMove(object sender, RoutedEventArgs args)
     {
         if (Row is { } row && Host() is { } host)

@@ -1,6 +1,6 @@
-//! What the signed `ExportBundle` action hands out (Mehran, 2026-12-04): a node gets one
-//! `.groupn` file holding its [`ClientProfile`] (`shared::bundle`), a phone its sing-box
-//! profiles, as gen.py makes them.
+//! What the signed `ExportBundle` action hands out (Mehran, 2026-12-04): a node, and a phone
+//! running GrouPN's app (M4.2), gets one `.groupn` file holding its [`ClientProfile`]
+//! (`shared::bundle`); a sing-box phone its sing-box profiles, as gen.py makes them.
 
 use std::fmt;
 
@@ -17,14 +17,10 @@ use crate::{error::Error, render};
 /// A peer's bundle. It holds the peer's private key and UUID: `Debug` prints names only.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Bundle {
-    Node {
-        file_name: String,
-        contents: String,
-    },
+    /// A node's or a GrouPN phone's `.groupn` file.
+    Node { file_name: String, contents: String },
     /// `clients/<name>/sing-box-*.json`, for the sing-box app.
-    Phone {
-        files: Vec<GeneratedFile>,
-    },
+    Phone { files: Vec<GeneratedFile> },
 }
 
 impl fmt::Debug for Bundle {
@@ -63,15 +59,15 @@ pub fn client_profile(
 /// As [`client_profile`], and [`Error::Render`] when a file cannot be encoded.
 pub fn export_bundle(conn: &mut SqliteConnection, name: &PeerName) -> Result<Bundle, Error> {
     let profile = client_profile(conn, name)?;
-    match profile.peer.kind() {
-        DeviceKind::Node => Ok(Bundle::Node {
-            file_name: format!("{name}.{BUNDLE_EXTENSION}"),
-            contents: encode_node_bundle(profile)?,
-        }),
-        DeviceKind::App => Ok(Bundle::Phone {
+    if profile.peer.kind() == DeviceKind::App && !profile.peer.is_groupn_phone() {
+        return Ok(Bundle::Phone {
             files: overlay_core::client_files(&profile, &RuleLists::new())?,
-        }),
+        });
     }
+    Ok(Bundle::Node {
+        file_name: format!("{name}.{BUNDLE_EXTENSION}"),
+        contents: encode_node_bundle(profile)?,
+    })
 }
 
 /// Writes a node bundle file: pretty JSON with a final newline.
@@ -149,6 +145,31 @@ mod tests {
             );
             assert_eq!(file.contents, case_file(case, &file.path), "{}", file.path);
         }
+    }
+
+    #[test]
+    fn test_groupn_phone_bundle_is_one_groupn_file() {
+        use diesel::{ExpressionMethods, QueryDsl, RunQueryDsl};
+
+        use crate::db::schema::peers;
+
+        let case = "cdn-edge-subnets";
+        let (mut db, _) = imported(case);
+        diesel::update(peers::table.filter(peers::name.eq(name("phone-03"))))
+            .set(peers::phone_app.eq(shared::PhoneApp::Groupn))
+            .execute(&mut db.conn)
+            .unwrap();
+        let Bundle::Node {
+            file_name,
+            contents,
+        } = export_bundle(&mut db.conn, &name("phone-03")).unwrap()
+        else {
+            panic!("expected one .groupn file");
+        };
+        assert_eq!(file_name, "phone-03.groupn");
+        let mut golden = golden_profile(case, "phone-03");
+        golden.peer = golden.peer.with_phone_app(shared::PhoneApp::Groupn);
+        assert_eq!(BundleFile::read(contents.as_bytes()).unwrap(), golden);
     }
 
     #[test]

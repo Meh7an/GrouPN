@@ -70,6 +70,7 @@ pub fn insert_peer(
             wg_private_key: keys.wg_private_key.as_ref(),
             wg_public_key: &keys.wg_public_key,
             created_at: at,
+            phone_app: peer.phone_app(),
         };
         let peer_id: i32 = diesel::insert_into(peers::table)
             .values(&row)
@@ -274,7 +275,8 @@ fn with_subnets(
 
 fn stored_peer(row: PeerRow, subnets: Vec<Ipv4Network>) -> Result<StoredPeer, DbError> {
     let peer = Peer::new(row.name, row.kind, row.host, subnets)
-        .map_err(|_| corrupt("peer_subnets", "network"))?;
+        .map_err(|_| corrupt("peer_subnets", "network"))?
+        .with_phone_app(row.phone_app);
     Ok(StoredPeer {
         peer,
         keys: PeerKeys {

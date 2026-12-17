@@ -7,7 +7,7 @@
 use diesel::{Insertable, Queryable, Selectable, sqlite::Sqlite};
 use shared::{
     AccessLevel, AdminAction, AdminKeyAlgorithm, CdnPath, CdnPort, CertificatePem, DeviceKind,
-    DomainName, Host, HostNumber, Ipv4Network, KeyFingerprint, PeerName, Protocol,
+    DomainName, Host, HostNumber, Ipv4Network, KeyFingerprint, PeerName, PhoneApp, Protocol,
     RealityPrivateKey, RealityPublicKey, ServiceName, ShortId, Timestamp, TlsPrivateKeyPem,
     VlessUuid, WgPrivateKey, WgPublicKey,
     api::{ApiError, Nonce},
@@ -86,6 +86,7 @@ pub struct PeerRow {
     pub wg_public_key: WgPublicKey,
     pub created_at: Timestamp,
     pub revoked_at: Option<Timestamp>,
+    pub phone_app: PhoneApp,
 }
 
 #[derive(Debug, Insertable)]
@@ -98,6 +99,7 @@ pub struct NewPeer<'a> {
     pub wg_private_key: Option<&'a WgPrivateKey>,
     pub wg_public_key: &'a WgPublicKey,
     pub created_at: Timestamp,
+    pub phone_app: PhoneApp,
 }
 
 #[derive(Debug, Queryable, Selectable)]

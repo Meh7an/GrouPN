@@ -15,7 +15,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use contract::v1;
 use shared::{
-    AddressLease, AdminAction, CdnPort, CdnSettings, DeviceKind, HostNumber, Peer, Timestamp,
+    AddressLease, AdminAction, CdnPort, CdnSettings, DeviceKind, HostNumber, Peer, PhoneApp,
+    Timestamp,
     api::{ADMIN_SIGNATURE_NAMESPACE, AdminChallenge, AuditLog},
 };
 
@@ -54,12 +55,16 @@ enum AdminCommand {
     /// Adds, revokes or moves a peer.
     #[command(subcommand)]
     Peer(PeerCommand),
-    /// Saves a peer's bundle: a node's `.groupn` file, or a phone's sing-box profiles.
+    /// Saves a peer's bundle: a `.groupn` file for a node or a GrouPN phone, or a sing-box
+    /// phone's profiles.
     Bundle {
         name: String,
         /// The folder to write into; files that exist are never overwritten.
         #[arg(long, default_value = ".")]
         out: PathBuf,
+        /// Shows a GrouPN phone's bundle as a QR code for its app to scan, and saves nothing.
+        #[arg(long)]
+        qr: bool,
     },
     /// Replaces the services a peer announces, as `tcp/22=SSH` or `tcp/22=SSH@full` (the level
     /// peers get by default: lan, internet or full); none withdraws them all.
@@ -84,6 +89,9 @@ enum PeerCommand {
         /// A subnet the node publishes; repeat for more.
         #[arg(long = "subnet")]
         subnets: Vec<String>,
+        /// The app a phone runs.
+        #[arg(long, value_enum, default_value = "sing-box")]
+        app: AppArg,
     },
     /// Removes a peer's access for good.
     Revoke { name: String },
@@ -113,6 +121,12 @@ enum KindArg {
     App,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum AppArg {
+    SingBox,
+    Groupn,
+}
+
 /// Runs one `groupn admin` command.
 ///
 /// # Errors
@@ -123,16 +137,20 @@ pub async fn run(client: &mut Client, args: AdminArgs) -> Result<()> {
         yes,
         command,
     } = args;
+    let mut show_qr = false;
     let (action, out) = match command {
         AdminCommand::Audit { limit } => return audit(client, limit).await,
         AdminCommand::Unlock => (AdminAction::Unlock, None),
         AdminCommand::Peer(command) => (peer_action(client, command).await?, None),
-        AdminCommand::Bundle { name, out } => (
-            AdminAction::ExportBundle {
-                name: name.parse()?,
-            },
-            Some(out),
-        ),
+        AdminCommand::Bundle { name, out, qr } => {
+            show_qr = qr;
+            (
+                AdminAction::ExportBundle {
+                    name: name.parse()?,
+                },
+                Some(out),
+            )
+        }
         AdminCommand::Services { name, services } => (
             AdminAction::SetPeerServices {
                 name: name.parse()?,
@@ -157,8 +175,28 @@ pub async fn run(client: &mut Client, args: AdminArgs) -> Result<()> {
     if needs_confirmation(&action) && !yes && !confirm(&action)? {
         bail!("not signed");
     }
+    let exported = match &action {
+        AdminAction::ExportBundle { name } => name.to_string(),
+        _ => String::new(),
+    };
     let outcome = signed(client, &key, action).await?;
+    if show_qr {
+        return show_bundle_qr(outcome, &exported);
+    }
     report(outcome, out.as_deref())
+}
+
+fn show_bundle_qr(outcome: v1::AdminOutcome, name: &str) -> Result<()> {
+    match outcome.outcome {
+        Some(v1::admin_outcome::Outcome::BundleExported(v1::admin_outcome::BundleExported {
+            qr: Some(qr),
+            ..
+        })) => crate::qr::show(&qr, name),
+        Some(v1::admin_outcome::Outcome::BundleExported(_)) => {
+            bail!("{name} is not a phone running GrouPN; save its bundle without --qr")
+        }
+        _ => bail!("the agent sent an outcome other than a bundle"),
+    }
 }
 
 async fn peer_action(client: &mut Client, command: PeerCommand) -> Result<AdminAction> {
@@ -168,10 +206,16 @@ async fn peer_action(client: &mut Client, command: PeerCommand) -> Result<AdminA
             kind,
             host,
             subnets,
+            app,
         } => {
             let kind = match kind {
                 KindArg::Node => DeviceKind::Node,
                 KindArg::App => DeviceKind::App,
+            };
+            let app = match app {
+                AppArg::SingBox => PhoneApp::SingBox,
+                AppArg::Groupn if kind == DeviceKind::App => PhoneApp::Groupn,
+                AppArg::Groupn => bail!("--app groupn is for a phone (--kind app)"),
             };
             let subnets = subnets
                 .iter()
@@ -185,7 +229,7 @@ async fn peer_action(client: &mut Client, command: PeerCommand) -> Result<AdminA
                     .context("the server has no free address left")?,
             };
             AdminAction::AddPeer {
-                peer: Peer::new(name.parse()?, kind, host, subnets)?,
+                peer: Peer::new(name.parse()?, kind, host, subnets)?.with_phone_app(app),
             }
         }
         PeerCommand::Revoke { name } => AdminAction::RevokePeer {

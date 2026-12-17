@@ -80,6 +80,7 @@ dependencies = [
  "libc",
  "minisign-verify",
  "overlay-core",
+ "qrcode",
  "router",
  "serde",
  "serde_json",
@@ -3413,6 +3414,12 @@ checksum = "84bbb29c624230c4bd1047bbdb2aa47e41c860e9665ce62ba9504eebe91bf867"
 dependencies = [
  "pulldown-cmark",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quote"

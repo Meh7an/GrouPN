@@ -236,6 +236,7 @@ fn test_typed_value_is_refused_with_its_validation_error() {
             address: String::new(),
         }),
         subnets: vec![],
+        groupn_app: false,
     };
     let error = Peer::try_from(peer).unwrap_err();
     assert_eq!(
@@ -259,6 +260,7 @@ fn test_phone_with_subnets_is_refused() {
             address: String::new(),
         }),
         subnets: vec!["192.168.50.0/24".to_owned()],
+        groupn_app: false,
     };
     assert!(matches!(
         Peer::try_from(phone),

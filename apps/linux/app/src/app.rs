@@ -22,7 +22,7 @@ use groupn_linux_core::{
     CallFailure,
     admin::{
         self, AddPeerForm, AdminAnswer, AdminFailure, AdminModel, AdminRead, AdminRequest,
-        BundleFiles, BundleSave, CdnForm, Section, SshAgentError,
+        BundleCode, BundleFiles, BundleSave, CdnForm, Section, SshAgentError,
         ssh::{self, SshAgentClient},
     },
     agent::{self, Gateway, StatusEvent},
@@ -178,6 +178,7 @@ struct Dialogs {
     turn_off: Option<adw::AlertDialog>,
     preferences: Option<PreferencesDialog>,
     app_picker: Option<AppPickerDialog>,
+    bundle_code: Option<adw::Dialog>,
 }
 
 /// The running app. No `Debug`: ksni's `Handle` has none.
@@ -795,6 +796,7 @@ impl App {
                 if let Some(bundle) = bundle {
                     app.save_bundle(bundle);
                 }
+                app.sync_bundle_code();
             },
         );
     }
@@ -1225,6 +1227,7 @@ impl App {
                 });
             }
             Intent::AdminSaveBundle(name) => self.export_bundle(&name),
+            Intent::AdminShowCode(name) => self.show_bundle_code(&name),
             Intent::AdminSaveAdded => {
                 let added = self.shell.borrow().admin.added().map(str::to_owned);
                 if let Some(name) = added {
@@ -1365,6 +1368,32 @@ impl App {
         let request = self.shell.borrow_mut().admin.begin_export(name);
         self.run_admin(request, |admin, request, answer| {
             admin.finish_export(&Self::peer_of(&request), answer)
+        });
+    }
+
+    /// Exports a GrouPN phone's bundle and shows it as a code until Done or two minutes.
+    fn show_bundle_code(self: &Rc<Self>, name: &str) {
+        let request = self.shell.borrow_mut().admin.begin_export(name);
+        self.run_admin(request, |admin, request, answer| {
+            admin.finish_show_code(&Self::peer_of(&request), answer);
+            None
+        });
+    }
+
+    /// Opens the code dialog once the model has a code, and closes it after two minutes.
+    fn sync_bundle_code(self: &Rc<Self>) {
+        let code = self.shell.borrow().admin.code().cloned();
+        let Some(code) = code else {
+            return;
+        };
+        if self.dialogs.borrow().bundle_code.is_some() {
+            return;
+        }
+        let dialog = dialogs::bundle_code_dialog(&code, &self.events);
+        dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().bundle_code = Some(dialog.clone());
+        glib::timeout_add_local_once(BundleCode::SHOWN_FOR, move || {
+            dialog.close();
         });
     }
 
@@ -1603,6 +1632,10 @@ impl App {
             DialogKind::AppPicker => {
                 dialogs.app_picker = None;
                 shell.rules.close_picker();
+            }
+            DialogKind::BundleCode => {
+                dialogs.bundle_code = None;
+                shell.admin.hide_code();
             }
             DialogKind::Preferences => {
                 dialogs.preferences = None;

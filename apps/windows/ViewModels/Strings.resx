@@ -176,7 +176,7 @@
   <data name="ImportAndConnect" xml:space="preserve"><value>Import and connect</value></data>
   <data name="ImportOnly" xml:space="preserve"><value>Import only</value></data>
   <data name="BundleFileType" xml:space="preserve"><value>{0} bundle</value><comment>product; the file picker's filter name</comment></data>
-  <data name="ErrorBundleForPhone" xml:space="preserve"><value>This bundle is for a phone. Import it in the sing-box app on {0}, and choose the bundle made for this computer here.</value><comment>{0}: the phone's name</comment></data>
+  <data name="ErrorBundleForPhone" xml:space="preserve"><value>This bundle is for a phone. Import it on {0}, and choose the bundle made for this computer here.</value><comment>{0}: the phone's name</comment></data>
   <data name="ErrorNotABundle" xml:space="preserve"><value>This file isn't a {0} bundle. Choose the .groupn file your admin sent.</value><comment>product</comment></data>
   <data name="ErrorServiceNotRunning" xml:space="preserve"><value>The {0} service isn't running on this device, so the bundle can't be imported. Start the service, then try again.</value><comment>product</comment></data>
   <data name="ErrorFileUnreadable" xml:space="preserve"><value>This file can't be read. Choose another copy of the bundle.</value></data>
@@ -186,6 +186,7 @@
   <data name="NameSeparator" xml:space="preserve"><value>, </value><comment>joins the parts of a row's spoken name</comment></data>
   <data name="KindNode" xml:space="preserve"><value>Node</value></data>
   <data name="KindPhone" xml:space="preserve"><value>Phone</value></data>
+  <data name="KindAndroidPhone" xml:space="preserve"><value>Android phone</value></data>
   <data name="PresenceOnline" xml:space="preserve"><value>Online</value></data>
   <data name="PresenceOnlineSeen" xml:space="preserve"><value>Online · seen {0}</value><comment>{0}: how long ago, such as "48 s ago"</comment></data>
   <data name="PresenceLastSeen" xml:space="preserve"><value>Last seen {0}</value><comment>{0}: how long ago, or a date</comment></data>
@@ -374,8 +375,13 @@
   <data name="AdminRevokeButton" xml:space="preserve"><value>Revoke {0}</value><comment>{0}: the peer's name</comment></data>
   <data name="AdminRevoked" xml:space="preserve"><value>Revoked {0}</value><comment>{0}: the peer's name</comment></data>
   <data name="AdminPeerOptions" xml:space="preserve"><value>More options for {0}</value><comment>{0}: the peer's name</comment></data>
-  <data name="AdminBundlesIntro" xml:space="preserve"><value>A node gets one .groupn bundle; a phone gets a sing-box profile for each profile and exit route. They hold the device's keys, so send them only to that device.</value></data>
+  <data name="AdminBundlesIntro" xml:space="preserve"><value>A node or an Android phone with GrouPN gets one .groupn bundle, which the phone can also scan as a code; a sing-box phone gets a profile for each profile and exit route. They hold the device's keys, so send them only to that device.</value></data>
   <data name="AdminBundleSaved" xml:space="preserve"><value>Saved the bundle for {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminShowCode" xml:space="preserve"><value>Show code…</value></data>
+  <data name="AdminCodeTitle" xml:space="preserve"><value>Scan this code on {0}</value><comment>{0}: the phone's name</comment></data>
+  <data name="AdminCodeBody" xml:space="preserve"><value>Open GrouPN on the phone and point its camera at the code. The code holds the phone's keys, so it closes by itself after 2 minutes.</value></data>
+  <data name="AdminCodeImage" xml:space="preserve"><value>Bundle code for {0}</value><comment>{0}: the phone's name</comment></data>
+  <data name="AdminCodeDone" xml:space="preserve"><value>Done</value></data>
   <data name="AdminBundleExists" xml:space="preserve"><value>A file with that name is there already. Pick another folder; bundles never replace a file.</value></data>
   <data name="AdminBundleFailed" xml:space="preserve"><value>Couldn't save the bundle. Check the folder, then try again.</value></data>
   <data name="AdminHubServices" xml:space="preserve"><value>Services</value></data>

@@ -80,6 +80,9 @@ struct AdminPeersView: View {
         .sheet(item: $moving) { moving in
             MovePeerSheet(row: moving.row, field: moving.field, peers: peers)
         }
+        .sheet(item: shownCode) { code in
+            BundleCodeSheet(code: code) { peers.hideCode() }
+        }
         .alert(
             revoking?.revokeTitle ?? "",
             isPresented: isRevoking,
@@ -108,10 +111,7 @@ struct AdminPeersView: View {
             .accessibilityLabel(row.accessibleName)
             Spacer(minLength: 8)
             if isBundles {
-                Button(Strings.adminSaveBundle) {
-                    Task { await peers.saveBundle(row.name) }
-                }
-                .disabled(!peers.canChange)
+                bundleActions(row)
             } else {
                 IconMenu(name: row.optionsName) {
                     rowActions(row)
@@ -124,14 +124,24 @@ struct AdminPeersView: View {
         .frame(minHeight: 52)
         .contextMenu {
             if isBundles {
-                Button(Strings.adminSaveBundle) {
-                    Task { await peers.saveBundle(row.name) }
-                }
-                .disabled(!peers.canChange)
+                bundleActions(row)
             } else {
                 rowActions(row)
             }
         }
+    }
+
+    @ViewBuilder private func bundleActions(_ row: AdminPeerRow) -> some View {
+        if row.groupnApp {
+            Button(Strings.adminShowCode) {
+                Task { await peers.showCode(row.name) }
+            }
+            .disabled(!peers.canChange)
+        }
+        Button(Strings.adminSaveBundle) {
+            Task { await peers.saveBundle(row.name) }
+        }
+        .disabled(!peers.canChange)
     }
 
     @ViewBuilder private func rowActions(_ row: AdminPeerRow) -> some View {
@@ -143,6 +153,16 @@ struct AdminPeersView: View {
             revoking = row
         }
         .disabled(!peers.canChange)
+    }
+
+    private var shownCode: Binding<BundleCode?> {
+        Binding {
+            peers.code
+        } set: { code in
+            if code == nil {
+                peers.hideCode()
+            }
+        }
     }
 
     private var isRevoking: Binding<Bool> {
@@ -230,6 +250,48 @@ private struct AddPeerSheet: View {
                 dismiss()
             }
         }
+    }
+}
+
+/// A GrouPN phone's bundle code, black on white whatever the appearance, so any camera reads it.
+private struct BundleCodeSheet: View {
+    let code: BundleCode
+    let done: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SheetTitle(text: code.title)
+            Text(Strings.adminCodeBody)
+                .fixedSize(horizontal: false, vertical: true)
+            Canvas { context, size in
+                let side = code.size + 2 * BundleCode.quietZone
+                let module = min(size.width, size.height) / CGFloat(side)
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+                for row in 0..<code.size {
+                    for column in 0..<code.size where code.isDark(row: row, column: column) {
+                        let rect = CGRect(
+                            x: CGFloat(column + BundleCode.quietZone) * module,
+                            y: CGFloat(row + BundleCode.quietZone) * module,
+                            width: module,
+                            height: module
+                        )
+                        context.fill(Path(rect), with: .color(.black))
+                    }
+                }
+            }
+            .frame(width: 320, height: 320)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement()
+            .accessibilityLabel(Strings.adminCodeImage(code.name))
+            .accessibilityAddTraits(.isImage)
+            SheetButtons {
+                Button(Strings.adminCodeDone, action: done)
+                    .keyboardShortcut(.defaultAction)
+                    .prominentButton()
+            }
+        }
+        .padding(20)
+        .frame(width: Layout.sheetWidth)
     }
 }
 

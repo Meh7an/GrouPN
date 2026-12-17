@@ -233,7 +233,11 @@ pub fn admin_outcome_to_proto(
                 [only] => Some(only.clone()),
                 _ => None,
             };
-            Outcome::BundleExported(BundleExported { file, files })
+            Outcome::BundleExported(BundleExported {
+                file,
+                files,
+                qr: None,
+            })
         }
         AdminOutcome::PeerServicesSet { name } => Outcome::PeerServicesSet(PeerServicesSet {
             name: name.to_string(),

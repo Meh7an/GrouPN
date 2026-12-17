@@ -118,7 +118,6 @@ fn test_service_level_migration_makes_existing_services_lan_and_down_keeps_them(
     };
     let lan = |name: &str| (name.to_owned(), "lan".to_owned());
     assert_eq!(levels(&mut conn), [lan("SSH"), lan("DNS")]);
-    assert!(!conn.has_pending_migration(MIGRATIONS).unwrap());
 
     conn.revert_last_migration(MIGRATIONS).unwrap();
     let names: Vec<String> = sql_query("SELECT name, 'x' AS level FROM services ORDER BY id")
@@ -130,6 +129,61 @@ fn test_service_level_migration_makes_existing_services_lan_and_down_keeps_them(
     assert_eq!(names, ["SSH", "DNS"]);
     conn.run_next_migration(MIGRATIONS).unwrap();
     assert_eq!(levels(&mut conn), [lan("SSH"), lan("DNS")]);
+}
+
+#[derive(QueryableByName)]
+struct PhoneAppRow {
+    #[diesel(sql_type = Text)]
+    name: String,
+    #[diesel(sql_type = Text)]
+    phone_app: String,
+}
+
+#[test]
+fn test_phone_app_migration_makes_existing_peers_sing_box_and_refuses_other_apps() {
+    let dir = TempDir::new().unwrap();
+    let mut conn =
+        SqliteConnection::establish(dir.path().join("groupn.db").to_str().unwrap()).unwrap();
+    // The four migrations before the one that adds peers.phone_app.
+    for _ in 0..4 {
+        conn.run_next_migration(MIGRATIONS).unwrap();
+    }
+    sql_query(
+        "INSERT INTO peers (id, name, kind, host, vless_uuid, wg_public_key, created_at) \
+         VALUES (1, 'desk-01', 'node', 2, zeroblob(16), zeroblob(32), 0), \
+                (2, 'phone-03', 'app', 3, randomblob(16), randomblob(32), 0)",
+    )
+    .execute(&mut conn)
+    .unwrap();
+
+    conn.run_next_migration(MIGRATIONS).unwrap();
+    let apps = |conn: &mut SqliteConnection| -> Vec<(String, String)> {
+        sql_query("SELECT name, phone_app FROM peers ORDER BY id")
+            .load::<PhoneAppRow>(conn)
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.name, row.phone_app))
+            .collect()
+    };
+    let sing_box = |name: &str| (name.to_owned(), "sing-box".to_owned());
+    assert_eq!(apps(&mut conn), [sing_box("desk-01"), sing_box("phone-03")]);
+    assert!(
+        sql_query("UPDATE peers SET phone_app = 'other' WHERE id = 2")
+            .execute(&mut conn)
+            .is_err()
+    );
+    sql_query("UPDATE peers SET phone_app = 'groupn' WHERE id = 2")
+        .execute(&mut conn)
+        .unwrap();
+
+    conn.revert_last_migration(MIGRATIONS).unwrap();
+    assert!(
+        sql_query("SELECT phone_app FROM peers")
+            .execute(&mut conn)
+            .is_err()
+    );
+    conn.run_next_migration(MIGRATIONS).unwrap();
+    assert_eq!(apps(&mut conn), [sing_box("desk-01"), sing_box("phone-03")]);
 }
 
 #[test]

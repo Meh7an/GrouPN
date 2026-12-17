@@ -16,7 +16,10 @@ pub mod services;
 pub mod settings;
 pub mod ssh;
 
-use contract::{Error, v1::ExportedFile};
+use contract::{
+    Error,
+    v1::{ExportedFile, QrCode},
+};
 use shared::{
     AdminAction, AgentStatus, ConnectionState, PeerName, Profile, Timestamp,
     api::{AdminSettings, ApiError, AuditLog, FreeAddresses, PeerList, ServiceList},
@@ -94,8 +97,9 @@ pub struct AdminRequest {
 pub enum AdminDone {
     /// A peer was added under this name.
     PeerAdded(Option<String>),
-    /// The files to save: one bundle for a node, a phone's sing-box profiles.
-    BundleExported(Vec<ExportedFile>),
+    /// The files to save: one bundle for a node or a GrouPN phone, a sing-box phone's profiles;
+    /// and a GrouPN phone's bundle as a code to scan.
+    BundleExported(Vec<ExportedFile>, Option<QrCode>),
     /// The server settings changed, with the root step the server needs next, if any.
     SettingsChanged(Option<String>),
     Done,
@@ -127,6 +131,43 @@ pub enum BundleSave {
 pub struct BundleFiles {
     pub peer: String,
     pub files: Vec<ExportedFile>,
+}
+
+/// A GrouPN phone's bundle code, ready to draw: `size` rows of `size` modules, true for dark,
+/// with a light margin of [`BundleCode::QUIET_ZONE`] modules around it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleCode {
+    pub peer: String,
+    pub size: usize,
+    modules: Vec<bool>,
+}
+
+impl BundleCode {
+    pub const QUIET_ZONE: usize = 4;
+    /// How long the code stays up.
+    pub const SHOWN_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
+    /// `None` when the agent's code is not a square of 0 and 1 bytes.
+    pub fn new(peer: &str, qr: &QrCode) -> Option<Self> {
+        let size = usize::try_from(qr.size).ok()?;
+        let square = size > 0 && qr.modules.len() == size * size;
+        if !square || qr.modules.iter().any(|module| *module > 1) {
+            return None;
+        }
+        Some(Self {
+            peer: peer.to_owned(),
+            size,
+            modules: qr.modules.iter().map(|module| *module == 1).collect(),
+        })
+    }
+
+    pub fn is_dark(&self, row: usize, column: usize) -> bool {
+        self.modules[row * self.size + column]
+    }
+
+    pub fn title(&self) -> String {
+        strings::admin_code_title(&self.peer)
+    }
 }
 
 impl BundleFiles {
@@ -195,6 +236,8 @@ pub struct AdminModel {
     busy: bool,
     notice: Option<String>,
     added: Option<String>,
+    /// A GrouPN phone's bundle code while it is shown; it holds the phone's keys.
+    code: Option<BundleCode>,
     /// The Add a Peer dialog while it is open.
     pub add_form: Option<AddPeerForm>,
     /// The Move dialog while it is open.
@@ -246,6 +289,7 @@ impl AdminModel {
             busy: false,
             notice: None,
             added: None,
+            code: None,
             add_form: None,
             move_form: None,
             revoking: None,
@@ -791,7 +835,7 @@ impl AdminModel {
             return None;
         }
         match answer {
-            Ok(AdminDone::BundleExported(files)) if !files.is_empty() => Some(BundleFiles {
+            Ok(AdminDone::BundleExported(files, _)) if !files.is_empty() => Some(BundleFiles {
                 peer: peer.to_owned(),
                 files: files.clone(),
             }),
@@ -814,6 +858,34 @@ impl AdminModel {
             BundleSave::Failed => self.peers_error = Some(strings::ADMIN_BUNDLE_FAILED.to_owned()),
             BundleSave::Cancelled => self.notice = None,
         }
+    }
+
+    /// Shows a GrouPN phone's bundle as a code, or why there is none. Nothing is saved.
+    pub fn finish_show_code(&mut self, peer: &str, answer: &AdminAnswer) {
+        if !self.finish_change(answer) {
+            return;
+        }
+        let code = match answer {
+            Ok(AdminDone::BundleExported(_, Some(qr))) => BundleCode::new(peer, qr),
+            _ => None,
+        };
+        match code {
+            Some(code) => {
+                self.code = Some(code);
+                if self.added.as_deref() == Some(peer) {
+                    self.added = None;
+                }
+            }
+            None => self.peers_error = Some(strings::error_refused()),
+        }
+    }
+
+    pub fn code(&self) -> Option<&BundleCode> {
+        self.code.as_ref()
+    }
+
+    pub fn hide_code(&mut self) {
+        self.code = None;
     }
 
     pub fn dismiss_added(&mut self) {
@@ -1457,7 +1529,7 @@ mod tests {
             content: vec![1],
         };
         let bundle = admin
-            .finish_export("test-01", &Ok(AdminDone::BundleExported(vec![file])))
+            .finish_export("test-01", &Ok(AdminDone::BundleExported(vec![file], None)))
             .unwrap();
         assert!(bundle.is_single());
         admin.finish_save_bundle("test-01", BundleSave::Saved);
@@ -1571,7 +1643,7 @@ mod tests {
 
         admin.begin_export("phone-05").unwrap();
         let bundle = admin
-            .finish_export("phone-05", &Ok(AdminDone::BundleExported(files)))
+            .finish_export("phone-05", &Ok(AdminDone::BundleExported(files, None)))
             .unwrap();
         assert!(!bundle.is_single());
         admin.finish_save_bundle("phone-05", BundleSave::Exists);
@@ -1585,6 +1657,37 @@ mod tests {
         );
         admin.finish_save_bundle("phone-05", BundleSave::Failed);
         assert_eq!(admin.peers_error(), Some(strings::ADMIN_BUNDLE_FAILED));
+    }
+
+    #[test]
+    fn test_a_groupn_phones_code_is_shown_until_hidden() {
+        let mut fixture = Fixture::unlocked();
+        let admin = &mut fixture.admin;
+        admin.open_section(Section::Bundles);
+        let file = ExportedFile {
+            name: "phone-06.groupn".to_owned(),
+            content: Vec::new(),
+        };
+        let qr = QrCode {
+            size: 2,
+            modules: vec![1, 0, 0, 1],
+        };
+
+        admin.begin_export("phone-06").unwrap();
+        admin.finish_show_code(
+            "phone-06",
+            &Ok(AdminDone::BundleExported(vec![file.clone()], Some(qr))),
+        );
+        let code = admin.code().unwrap();
+        assert_eq!(code.title(), "Scan this code on phone-06");
+        assert!(code.is_dark(1, 1) && !code.is_dark(0, 1));
+        admin.hide_code();
+        assert_eq!(admin.code(), None);
+
+        admin.begin_export("phone-05").unwrap();
+        admin.finish_show_code("phone-05", &Ok(AdminDone::BundleExported(vec![file], None)));
+        assert_eq!(admin.code(), None);
+        assert_eq!(admin.peers_error(), Some(strings::error_refused().as_str()));
     }
 
     #[test]

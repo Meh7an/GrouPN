@@ -7,13 +7,18 @@ public struct AdminPeerRow: Sendable, Hashable, Identifiable {
     public var kind: DeviceKind
     public var address: String
     public var subnets: String
+    /// A phone that runs GrouPN's Android app: its bundle is also shown as a code to scan.
+    public var groupnApp = false
 
     public var id: String {
         name
     }
 
     public var kindLabel: String {
-        kind == .app ? Strings.kindPhone : Strings.kindNode
+        if groupnApp {
+            return Strings.kindAndroidPhone
+        }
+        return kind == .app ? Strings.kindPhone : Strings.kindNode
     }
 
     /// " · Node", after the name on the row's first line.
@@ -74,6 +79,8 @@ public final class AdminPeersModel {
     public private(set) var notice: String?
     /// The peer just added, whose bundle the page offers; nil otherwise.
     public private(set) var added: String?
+    /// A GrouPN phone's bundle code while it is shown; it holds the phone's keys.
+    public private(set) var code: BundleCode?
 
     public init(gateway: any AgentGateway, session: AdminSession, saver: any FileSaver) {
         self.gateway = gateway
@@ -228,6 +235,35 @@ public final class AdminPeersModel {
         }
     }
 
+    /// Exports a GrouPN phone's bundle and shows it as a code for two minutes, never saving it.
+    public func showCode(_ name: String) async {
+        guard !isBusy else { return }
+        let result = await run(.with { $0.exportBundle.name = name }, reload: false)
+        guard let outcome = result.outcome else {
+            error = result.error
+            return
+        }
+        guard case .bundleExported(let bundle)? = outcome.outcome,
+            bundle.hasQr,
+            let shown = BundleCode(name: name, qr: bundle.qr)
+        else {
+            error = Strings.errorRefused
+            return
+        }
+        code = shown
+        if added == name {
+            added = nil
+        }
+        try? await Task.sleep(for: BundleCode.shownFor)
+        if code?.id == shown.id {
+            code = nil
+        }
+    }
+
+    public func hideCode() {
+        code = nil
+    }
+
     public func dismissAdded() {
         added = nil
     }
@@ -256,7 +292,8 @@ public final class AdminPeersModel {
             name: peer.name,
             kind: peer.kind,
             address: peer.hasHost ? Names.name(of: peer.host) : "",
-            subnets: peer.subnets.joined(separator: ", ")
+            subnets: peer.subnets.joined(separator: ", "),
+            groupnApp: peer.groupnApp
         )
     }
 }

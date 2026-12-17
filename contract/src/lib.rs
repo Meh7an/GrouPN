@@ -63,7 +63,9 @@ pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
 /// `ValidationError.AdapterId` and `AdapterLine`, and the rules file `groupn-rules/3`.
 /// Revision 20 adds `AgentStatus.adapter_enforcement` with `AdapterEnforcement`: whether the
 /// agent acts on adapter rules or only stores them (v0.2 M3.3).
-pub const CONTRACT_REVISION: u32 = 20;
+/// Revision 21 adds `Peer.groupn_app`, a phone running GrouPN's Android app, and
+/// `BundleExported.qr` with `QrCode`, its bundle as a QR code to scan (v0.2 M4.2).
+pub const CONTRACT_REVISION: u32 = 21;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

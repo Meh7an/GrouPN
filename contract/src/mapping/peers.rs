@@ -1,7 +1,7 @@
 //! Peers, presence and addresses.
 
 use shared::{
-    AddressLease, DeviceKind, HostNumber, Peer, PeerStatus, Presence,
+    AddressLease, DeviceKind, HostNumber, Peer, PeerStatus, PhoneApp, Presence,
     api::{AddressChangeRequest, FreeAddresses, PeerList},
 };
 
@@ -49,6 +49,7 @@ impl From<Peer> for v1::Peer {
             kind: peer.kind().encode(),
             host: Some(peer.host().into()),
             subnets: peer.subnets().iter().map(ToString::to_string).collect(),
+            groupn_app: peer.is_groupn_phone(),
         }
     }
 }
@@ -66,6 +67,13 @@ impl TryFrom<v1::Peer> for Peer {
         .map_err(|source| MappingError::Invalid {
             field: "Peer.subnets",
             source,
+        })
+        .map(|checked| {
+            checked.with_phone_app(if peer.groupn_app {
+                PhoneApp::Groupn
+            } else {
+                PhoneApp::SingBox
+            })
         })
     }
 }

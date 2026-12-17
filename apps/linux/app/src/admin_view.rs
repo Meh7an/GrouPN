@@ -430,6 +430,18 @@ impl AdminPage {
         name_row(&row, &peer.accessible_name());
         let suffix = gtk::Box::builder().spacing(6).build();
         if bundles {
+            if peer.groupn_app {
+                let show = gtk::Button::builder()
+                    .label(strings::ADMIN_SHOW_CODE)
+                    .valign(gtk::Align::Center)
+                    .sensitive(can_change)
+                    .build();
+                show.connect_clicked(intent::on(
+                    &self.sink,
+                    Intent::AdminShowCode(peer.name.clone()),
+                ));
+                suffix.append(&show);
+            }
             let save = gtk::Button::builder()
                 .label(strings::ADMIN_SAVE_BUNDLE)
                 .valign(gtk::Align::Center)

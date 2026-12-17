@@ -35,6 +35,7 @@ mod macos;
 pub mod parts;
 pub mod pins;
 mod process;
+mod qr;
 mod restart;
 pub mod resume;
 mod routes;

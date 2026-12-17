@@ -244,6 +244,36 @@ public sealed class AdminTests
     }
 
     [TestMethod]
+    public async Task A_groupn_phones_code_is_shown_and_never_saved()
+    {
+        var admin = await UnlockedAdmin();
+        _gateway.RunReply = action =>
+        {
+            var outcome = Admins.Outcome(action);
+            outcome.BundleExported.Qr = new QrCode
+            {
+                Size = 2,
+                Modules = Google.Protobuf.ByteString.CopyFrom(1, 0, 0, 1),
+            };
+            return Task.FromResult(new RunAdminActionResponse { Outcome = outcome });
+        };
+
+        var code = await admin.Peers.ShowCodeAsync("phone-06");
+
+        Assert.IsNotNull(code);
+        Assert.AreEqual("Scan this code on phone-06", code.Title);
+        Assert.IsTrue(code.IsDark(1, 1));
+        Assert.IsFalse(code.IsDark(0, 1));
+        Assert.AreEqual(0, _saver.Saves.Count);
+        Assert.AreEqual("phone-06", _gateway.Challenges[^1].ExportBundle.Name);
+
+        _gateway.RunReply = action =>
+            Task.FromResult(new RunAdminActionResponse { Outcome = Admins.Outcome(action) });
+        Assert.IsNull(await admin.Peers.ShowCodeAsync("desk-01"));
+        Assert.IsTrue(admin.Peers.HasError);
+    }
+
+    [TestMethod]
     public async Task A_bundle_is_never_saved_over_a_file()
     {
         var admin = await UnlockedAdmin();

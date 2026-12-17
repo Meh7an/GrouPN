@@ -19,7 +19,6 @@ use agent::{
 use router::Limits;
 use shared::{
     AdapterEnforcement, AdapterRules, AppEnforcement, AppPlatform, Exit, Profile, RuleLists,
-    bundle::BundleFile,
 };
 use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
 use tracing::warn;
@@ -128,9 +127,7 @@ impl Engine {
         bundle: &[u8],
         selection: shared::Selection,
     ) -> Result<(), CoreError> {
-        let profile = BundleFile::read(bundle).map_err(|_| CoreError::Invalid {
-            reason: "not a GrouPN device bundle".to_owned(),
-        })?;
+        let profile = crate::bundle::phone_profile(bundle)?;
         self.handle()?.import(profile.clone(), selection).await?;
         self.save(|saved| {
             saved.profile = Some(profile);
@@ -277,13 +274,22 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use std::net::Ipv4Addr;
 
-    use shared::{ClientProfile, DeviceKind, HostNumber, Peer, ServerEndpoint};
+    use shared::{
+        ClientProfile, DeviceKind, HostNumber, Peer, PhoneApp, ServerEndpoint, bundle::BundleFile,
+    };
 
     use super::*;
-    use crate::{LogLevel, TunRequest};
+    use crate::{
+        LogLevel, TunRequest,
+        bundle::{BundleKind, preview_bundle},
+    };
 
-    /// A phone's bundle with the REALITY exit only, as in the agent's tests.
+    /// A GrouPN phone's bundle with the REALITY exit only, as in the agent's tests.
     fn phone_bundle() -> Vec<u8> {
+        bundle_for(PhoneApp::Groupn)
+    }
+
+    fn bundle_for(app: PhoneApp) -> Vec<u8> {
         let host = |number| HostNumber::new(number).unwrap();
         let peer = Peer::new(
             "phone-03".parse().unwrap(),
@@ -291,7 +297,8 @@ mod tests {
             host(13),
             vec![],
         )
-        .unwrap();
+        .unwrap()
+        .with_phone_app(app);
         let profile = ClientProfile {
             peer,
             wg_private_key: format!("{}d3c=", "d3d3".repeat(10)).parse().unwrap(),
@@ -376,6 +383,30 @@ mod tests {
         let refused = engine.import(b"{}", lan_over_reality()).await;
 
         assert!(matches!(refused, Err(CoreError::Invalid { .. })));
+        engine.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_a_sing_box_phones_bundle_is_previewed_and_refused() {
+        let state = tempfile::tempdir().unwrap();
+        let engine = Engine::start(state.path().to_owned(), Arc::new(NoTun))
+            .await
+            .unwrap();
+        let sing_box = bundle_for(PhoneApp::SingBox);
+
+        let preview = preview_bundle(sing_box.clone()).unwrap();
+        let refused = engine.import(&sing_box, lan_over_reality()).await;
+
+        assert_eq!(preview.kind, BundleKind::SingBoxPhone);
+        assert_eq!(preview.name, "phone-03");
+        assert_eq!(preview.address, "10.66.0.13");
+        assert_eq!(preview.exits, [crate::ExitRoute::Reality]);
+        assert!(matches!(refused, Err(CoreError::Invalid { .. })));
+        assert_eq!(
+            preview_bundle(phone_bundle()).unwrap().kind,
+            BundleKind::GroupnPhone
+        );
+        assert!(preview_bundle(b"not json".to_vec()).is_err());
         engine.shutdown().await;
     }
 

@@ -57,7 +57,8 @@ pub use keys::{
 };
 pub use net::{DomainName, Host, HostNumber, Ipv4Network};
 pub use peer::{
-    AddressLease, DeviceKind, ONLINE_WINDOW_SECONDS, Peer, PeerName, PeerStatus, Presence,
+    AddressLease, DeviceKind, GROUPN_PHONE_MTU, ONLINE_WINDOW_SECONDS, Peer, PeerName, PeerStatus,
+    PhoneApp, Presence,
 };
 pub use profile::{
     CdnEndpoint, CdnPath, CdnPort, CdnSettings, ClientProfile, Exit, Profile, ServerEndpoint,

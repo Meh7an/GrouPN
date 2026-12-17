@@ -340,7 +340,7 @@ async fn test_admin_actions_are_signed_by_the_ssh_agent_and_verified() {
     );
     assert_eq!(gateway.list_peers().await.unwrap().peers.len(), 7);
     let name: shared::PeerName = "test-01".parse().unwrap();
-    let Ok(AdminDone::BundleExported(files)) =
+    let Ok(AdminDone::BundleExported(files, None)) =
         run(AdminAction::ExportBundle { name: name.clone() }).await
     else {
         panic!("no bundle came back");

@@ -194,6 +194,7 @@ public enum Strings {
     static let nameSeparator = ", "
     static let kindNode = "Node"
     static let kindPhone = "Phone"
+    static let kindAndroidPhone = "Android phone"
     static let presenceOnline = "Online"
     static func presenceOnlineSeen(_ ago: String) -> String { "Online · seen \(ago)" }
     static func presenceLastSeen(_ ago: String) -> String { "Last seen \(ago)" }
@@ -753,7 +754,7 @@ public enum Strings {
     public static let importOnly = "Import Only"
     public static let bundleFileType = "\(product) bundle"
     static func errorBundleForPhone(_ name: String) -> String {
-        "This bundle is for a phone. Import it in the sing-box app on \(name), and choose the bundle made for this computer here."
+        "This bundle is for a phone. Import it on \(name), and choose the bundle made for this computer here."
     }
     static let errorNotABundle =
         "This file isn't a \(product) bundle. Choose the .groupn file your admin sent."
@@ -880,8 +881,14 @@ public enum Strings {
     static func adminRevoked(_ name: String) -> String { "Revoked \(name)" }
     static func adminPeerOptions(_ name: String) -> String { "More options for \(name)" }
     public static let adminBundlesIntro =
-        "A node gets one .groupn bundle; a phone gets a sing-box profile for each profile and exit route. They hold the device's keys, so send them only to that device."
+        "A node or an Android phone with GrouPN gets one .groupn bundle, which the phone can also scan as a code; a sing-box phone gets a profile for each profile and exit route. They hold the device's keys, so send them only to that device."
     static func adminBundleSaved(_ name: String) -> String { "Saved the bundle for \(name)" }
+    public static let adminShowCode = "Show Code…"
+    static func adminCodeTitle(_ name: String) -> String { "Scan this code on \(name)" }
+    public static let adminCodeBody =
+        "Open GrouPN on the phone and point its camera at the code. The code holds the phone's keys, so it closes by itself after 2 minutes."
+    public static func adminCodeImage(_ name: String) -> String { "Bundle code for \(name)" }
+    public static let adminCodeDone = "Done"
     static let adminBundleExists =
         "A file with that name is there already. Pick another folder; bundles never replace a file."
     static let adminBundleFailed = "Couldn't save the bundle. Check the folder, then try again."

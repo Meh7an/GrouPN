@@ -1,7 +1,7 @@
 //! WireGuard configs: the hub's `wg0.conf`, and each node's `wg0.conf` and `wg0-linux.conf`.
 
 use shared::{
-    ClientProfile, DeviceKind, HostNumber, Peer, WgPrivateKey, WgPublicKey,
+    ClientProfile, DeviceKind, GROUPN_PHONE_MTU, HostNumber, Peer, WgPrivateKey, WgPublicKey,
     method::{
         FRAME_PORT, LOCAL_FRAME_UDP_PORT, OVERLAY_PREFIX_LEN, SERVER_OVERLAY_ADDRESS, WG_PORT,
     },
@@ -35,11 +35,16 @@ pub(crate) fn server_conf(
         format!("iptables -I INPUT -p udp --dport {WG_PORT} ! -i lo -j DROP"),
         format!("iptables -I INPUT -p tcp --dport {FRAME_PORT} ! -i lo -j DROP"),
     ];
-    let app_hosts = peers
-        .iter()
-        .filter(|(peer, _)| peer.kind() == DeviceKind::App)
-        .map(|(peer, _)| peer.host());
-    post_up.extend(app_route_mtu(app_hosts, app_mtu));
+    let phones = |groupn: bool| {
+        peers
+            .iter()
+            .filter(move |(peer, _)| {
+                peer.kind() == DeviceKind::App && peer.is_groupn_phone() == groupn
+            })
+            .map(|(peer, _)| peer.host())
+    };
+    post_up.extend(app_route_mtu(phones(false), app_mtu));
+    post_up.extend(app_route_mtu(phones(true), app_mtu.min(GROUPN_PHONE_MTU)));
 
     let mut lines = vec![
         "[Interface]".to_owned(),
@@ -108,4 +113,37 @@ pub(crate) fn node_confs(profile: &ClientProfile) -> (String, String) {
         .chain(peer.iter().cloned())
         .collect::<Vec<_>>();
     (plain.join("\n"), linux.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use shared::PhoneApp;
+
+    use super::*;
+
+    fn phone(name: &str, host: u8, app: PhoneApp) -> Peer {
+        Peer::new(
+            name.parse().unwrap(),
+            DeviceKind::App,
+            HostNumber::new(host).unwrap(),
+            Vec::new(),
+        )
+        .unwrap()
+        .with_phone_app(app)
+    }
+
+    #[test]
+    fn test_hub_caps_groupn_phones_at_the_gotatun_mtu() {
+        let sing_box = phone("phone-03", 23, PhoneApp::SingBox);
+        let groupn = phone("phone-04", 24, PhoneApp::Groupn);
+        let key = WgPublicKey::from_bytes([1; 32]);
+        let conf = server_conf(
+            &WgPrivateKey::from_bytes([2; 32]),
+            60000,
+            9000,
+            &[(&sing_box, &key), (&groupn, &key)],
+        );
+        assert!(conf.contains("ip route replace 10.66.0.23/32 dev %i mtu 9000"));
+        assert!(conf.contains("ip route replace 10.66.0.24/32 dev %i mtu 4064"));
+    }
 }

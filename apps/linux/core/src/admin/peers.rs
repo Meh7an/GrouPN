@@ -13,6 +13,8 @@ pub struct AdminPeerRow {
     pub host: HostNumber,
     /// "192.168.50.0/24, 10.1.0.0/16"; empty for a peer that routes none.
     pub subnets: String,
+    /// A phone that runs GrouPN's Android app: its bundle is also shown as a code to scan.
+    pub groupn_app: bool,
 }
 
 impl AdminPeerRow {
@@ -28,6 +30,7 @@ impl AdminPeerRow {
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(", "),
+            groupn_app: peer.is_groupn_phone(),
         }
     }
 
@@ -36,6 +39,9 @@ impl AdminPeerRow {
     }
 
     pub fn kind_label(&self) -> &'static str {
+        if self.groupn_app {
+            return strings::KIND_ANDROID_PHONE;
+        }
         kind_name(self.kind)
     }
 

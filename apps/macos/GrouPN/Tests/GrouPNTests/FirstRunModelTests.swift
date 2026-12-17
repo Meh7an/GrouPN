@@ -57,7 +57,7 @@ struct FirstRunModelTests {
         #expect(model.fileName == "phone-03.groupn")
         #expect(
             model.fileError
-                == "This bundle is for a phone. Import it in the sing-box app on phone-03, and choose the bundle made for this computer here."
+                == "This bundle is for a phone. Import it on phone-03, and choose the bundle made for this computer here."
         )
         #expect(!model.canImport)
     }

@@ -17,7 +17,7 @@ use diesel::{
 
 use crate::{
     AccessLevel, AdminAction, AdminKeyAlgorithm, CdnPath, CdnPort, CertificatePem, DeviceKind,
-    DomainName, Host, HostNumber, Ipv4Network, KeyFingerprint, PeerName, Protocol,
+    DomainName, Host, HostNumber, Ipv4Network, KeyFingerprint, PeerName, PhoneApp, Protocol,
     RealityPrivateKey, RealityPublicKey, ServiceName, ShortId, Timestamp, TlsPrivateKeyPem,
     VlessUuid, WgPrivateKey, WgPublicKey,
     api::{ApiError, Nonce},
@@ -129,6 +129,10 @@ text_sql!(Host, to_string);
 enum_sql!(DeviceKind {
     Node => "node",
     App => "app",
+});
+enum_sql!(PhoneApp {
+    SingBox => "sing-box",
+    Groupn => "groupn",
 });
 enum_sql!(Protocol {
     Tcp => "tcp",

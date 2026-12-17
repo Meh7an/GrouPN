@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The GrouPN mark for the status bar: the route G and its node, white on transparent. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:pathData="M33.9,14.1A14,14 0,1 0,38 24M38,24H24"
+        android:strokeWidth="5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M24,20a4,4 0,1 1,0 8a4,4 0,1 1,0 -8z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

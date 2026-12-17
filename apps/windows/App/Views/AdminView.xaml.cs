@@ -2,7 +2,9 @@ using GrouPN.ViewModels;
 using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Local;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace GrouPN.Views;
 
@@ -14,6 +16,9 @@ public interface IAdminPeersHost
     Task MoveAsync(AdminPeerRow row);
 
     Task RevokeAsync(AdminPeerRow row);
+
+    /// <summary>Shows a GrouPN phone's bundle as a code until Done or two minutes.</summary>
+    Task ShowCodeAsync(AdminPeerRow row);
 
     /// <summary>Opens the edit dialog for an open peer's service; null opens Add.</summary>
     Task EditServiceAsync(AdminServiceRow? row);
@@ -94,6 +99,75 @@ public sealed partial class AdminView : UserControl, IAdminPeersHost
         {
             await peers.RevokeAsync(row);
         }
+    }
+
+    public async Task ShowCodeAsync(AdminPeerRow row)
+    {
+        if (Admin?.Peers is not { CanChange: true } peers
+            || await peers.ShowCodeAsync(row.Name) is not { } code)
+        {
+            return;
+        }
+        var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(Paragraph(Strings.AdminCodeBody));
+        body.Children.Add(CodeImage(code));
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+            Title = code.Title,
+            Content = body,
+            CloseButtonText = Strings.AdminCodeDone,
+            DefaultButton = ContentDialogButton.Close,
+        };
+        var timer = new DispatcherTimer { Interval = BundleCode.ShownFor };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            dialog.Hide();
+        };
+        timer.Start();
+        await dialog.ShowAsync();
+        timer.Stop();
+    }
+
+    /// <summary>The code black on white whatever the theme, so any camera reads it.</summary>
+    private static Border CodeImage(BundleCode code)
+    {
+        const double side = 320;
+        var module = side / (code.Size + (2 * BundleCode.QuietZone));
+        var dark = new GeometryGroup();
+        for (var row = 0; row < code.Size; row++)
+        {
+            for (var column = 0; column < code.Size; column++)
+            {
+                if (code.IsDark(row, column))
+                {
+                    dark.Children.Add(new RectangleGeometry
+                    {
+                        Rect = new Windows.Foundation.Rect(
+                            (column + BundleCode.QuietZone) * module,
+                            (row + BundleCode.QuietZone) * module,
+                            module,
+                            module),
+                    });
+                }
+            }
+        }
+        var image = new Border
+        {
+            Width = side,
+            Height = side,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Child = new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = dark,
+                Fill = new SolidColorBrush(Microsoft.UI.Colors.Black),
+            },
+        };
+        AutomationProperties.SetName(image, code.ImageName);
+        return image;
     }
 
     public async Task EditServiceAsync(AdminServiceRow? row)

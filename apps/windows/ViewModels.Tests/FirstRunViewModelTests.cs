@@ -66,8 +66,8 @@ public sealed class FirstRunViewModelTests
         Assert.AreEqual(FirstRunStep.FileError, model.Step);
         Assert.AreEqual("phone-03.groupn", model.FileName);
         Assert.AreEqual(
-            "This bundle is for a phone. Import it in the sing-box app on phone-03, and choose "
-                + "the bundle made for this computer here.",
+            "This bundle is for a phone. Import it on phone-03, and choose the bundle made for "
+                + "this computer here.",
             model.FileError);
         Assert.IsFalse(model.ImportAndConnectCommand.CanExecute(null));
     }

@@ -140,6 +140,13 @@ message ExportedFile {
   bytes content = 2;
 }
 
+// A QR code's modules, ready to draw: `size` rows of `size` modules, row by row from the top
+// left, one byte each (1 dark, 0 light). Draw a light quiet zone of 4 modules around it.
+message QrCode {
+  uint32 size = 1;
+  bytes modules = 2;
+}
+
 // ----------------------------------------------------------------------------------------------
 // Profiles, exit routes and the status
 // ----------------------------------------------------------------------------------------------
@@ -468,6 +475,9 @@ message Peer {
   OverlayHost host = 3;
   // The real subnets a node routes into the overlay, such as "192.168.50.0/24".
   repeated string subnets = 4;
+  // A phone that runs GrouPN's Android app, not the sing-box app (revision 21). Always false
+  // for a node.
+  bool groupn_app = 5;
 }
 
 // Whether a peer is online: a WireGuard handshake at the hub in the last 3 minutes.
@@ -904,13 +914,17 @@ message AdminOutcome {
   message PeerReaddressed {
     AddressLease lease = 1;
   }
-  // The files to save. A node gets one `.groupn` bundle; a phone gets its sing-box profiles,
-  // one per profile and exit.
+  // The files to save. A node and a GrouPN phone get one `.groupn` bundle; a sing-box phone
+  // gets its sing-box profiles, one per profile and exit.
   message BundleExported {
-    // The bundle when it is a single file (a node's); unset for a phone.
+    // The bundle when it is a single file (a node's or a GrouPN phone's); unset for a sing-box
+    // phone.
     ExportedFile file = 1;
     // Every file, the node's bundle included.
     repeated ExportedFile files = 2;
+    // A GrouPN phone's bundle as a QR code, for its app to scan (revision 21). It holds the
+    // phone's private key: show it only while asked, never save it.
+    QrCode qr = 3;
   }
   message PeerServicesSet {
     string name = 1;

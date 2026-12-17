@@ -5,10 +5,20 @@ using GrouPN.ViewModels.Agent;
 
 namespace GrouPN.ViewModels.Admin;
 
-/// <summary>A peer on the admin lists, this device included.</summary>
-public sealed record AdminPeerRow(string Name, DeviceKind Kind, string Address, string Subnets)
+/// <summary>
+/// A peer on the admin lists, this device included. <paramref name="GroupnApp"/> marks a phone
+/// that runs GrouPN's Android app, whose bundle also shows as a code to scan.
+/// </summary>
+public sealed record AdminPeerRow(
+    string Name,
+    DeviceKind Kind,
+    string Address,
+    string Subnets,
+    bool GroupnApp = false)
 {
-    public string KindLabel => Kind == DeviceKind.App ? Strings.KindPhone : Strings.KindNode;
+    public string KindLabel => GroupnApp
+        ? Strings.KindAndroidPhone
+        : Kind == DeviceKind.App ? Strings.KindPhone : Strings.KindNode;
 
     /// <summary>" · Node", after the name on the row's first line.</summary>
     public string KindSuffix => $" · {KindLabel}";
@@ -258,6 +268,40 @@ public sealed partial class AdminPeersViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Exports a GrouPN phone's bundle as a code for the page to show; null, with the reason in
+    /// <see cref="Error"/>, when there is none. Nothing is saved.
+    /// </summary>
+    public async Task<BundleCode?> ShowCodeAsync(string name)
+    {
+        if (IsBusy)
+        {
+            return null;
+        }
+        var result = await RunAsync(
+            new AdminAction
+            {
+                ExportBundle = new AdminAction.Types.ExportBundle { Name = name },
+            },
+            reload: false);
+        if (!result.Succeeded)
+        {
+            Error = result.Error;
+            return null;
+        }
+        var qr = result.Outcome!.BundleExported?.Qr;
+        if (qr is null || BundleCode.From(name, qr) is not { } code)
+        {
+            Error = ProductInfo.Fill(Strings.ErrorRefused);
+            return null;
+        }
+        if (Added == name)
+        {
+            Added = null;
+        }
+        return code;
+    }
+
     [RelayCommand]
     private void DismissAdded() => Added = null;
 
@@ -301,5 +345,36 @@ public sealed partial class AdminPeersViewModel : ObservableObject
             peer.Name,
             peer.Kind,
             peer.Host is { } host ? Names.For(host) : "",
-            string.Join(", ", peer.Subnets));
+            string.Join(", ", peer.Subnets),
+            peer.GroupnApp);
+}
+
+/// <summary>
+/// A GrouPN phone's bundle as a QR code, ready to draw: <see cref="Size"/> rows of
+/// <see cref="Size"/> modules, true for dark, with a light margin of
+/// <see cref="QuietZone"/> modules. It holds the phone's keys: shown, never saved.
+/// </summary>
+public sealed record BundleCode(string Name, int Size, IReadOnlyList<bool> Modules)
+{
+    public const int QuietZone = 4;
+
+    public static readonly TimeSpan ShownFor = TimeSpan.FromMinutes(2);
+
+    public string Title => Names.Format(Strings.AdminCodeTitle, Name);
+
+    public string ImageName => Names.Format(Strings.AdminCodeImage, Name);
+
+    public bool IsDark(int row, int column) => Modules[(row * Size) + column];
+
+    /// <summary>Null when the agent's code is not a square of 0 and 1 bytes.</summary>
+    internal static BundleCode? From(string name, QrCode qr)
+    {
+        var size = (int)qr.Size;
+        var modules = qr.Modules.ToByteArray();
+        if (size <= 0 || modules.Length != size * size || modules.Any(module => module > 1))
+        {
+            return null;
+        }
+        return new(name, size, [.. modules.Select(module => module == 1)]);
+    }
 }

@@ -13,7 +13,7 @@ use std::{
 use adw::prelude::*;
 use groupn_linux_core::{
     address::AddressChange,
-    admin::{AddPeerForm, AdminPeerRow, MoveForm},
+    admin::{AddPeerForm, AdminPeerRow, BundleCode, MoveForm},
     lan::levels,
     local::{LocalServiceEditor, PROTOCOLS},
     names,
@@ -714,6 +714,71 @@ pub fn revoke_dialog(row: &AdminPeerRow, sink: &Sink) -> adw::AlertDialog {
         }
     });
     dialog.connect_closed(intent::on(sink, Intent::DialogClosed(DialogKind::Revoke)));
+    dialog
+}
+
+/// A GrouPN phone's bundle code, black on white whatever the theme, so any camera reads it.
+pub fn bundle_code_dialog(code: &BundleCode, sink: &Sink) -> adw::Dialog {
+    const SIDE: i32 = 320;
+    let done = gtk::Button::with_label(strings::ADMIN_CODE_DONE);
+    done.add_css_class("suggested-action");
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .show_end_title_buttons(false)
+        .build();
+    header.pack_end(&done);
+    let content = content();
+    let body = gtk::Label::builder()
+        .label(strings::ADMIN_CODE_BODY)
+        .wrap(true)
+        .xalign(0.0)
+        .build();
+    let area = gtk::DrawingArea::builder()
+        .content_width(SIDE)
+        .content_height(SIDE)
+        .halign(gtk::Align::Center)
+        .build();
+    area.update_property(&[gtk::accessible::Property::Label(
+        &strings::admin_code_image(&code.peer),
+    )]);
+    let drawn = code.clone();
+    area.set_draw_func(move |_, cairo, width, height| {
+        let side = drawn.size + 2 * BundleCode::QUIET_ZONE;
+        let module = f64::from(width.min(height)) / side as f64;
+        cairo.set_source_rgb(1.0, 1.0, 1.0);
+        cairo.paint().ok();
+        cairo.set_source_rgb(0.0, 0.0, 0.0);
+        for row in 0..drawn.size {
+            for column in (0..drawn.size).filter(|column| drawn.is_dark(row, *column)) {
+                cairo.rectangle(
+                    (column + BundleCode::QUIET_ZONE) as f64 * module,
+                    (row + BundleCode::QUIET_ZONE) as f64 * module,
+                    module,
+                    module,
+                );
+            }
+        }
+        cairo.fill().ok();
+    });
+    content.append(&body);
+    content.append(&area);
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&header);
+    view.set_content(Some(&content));
+    let dialog = adw::Dialog::builder()
+        .title(code.title())
+        .content_width(WIDTH)
+        .child(&view)
+        .default_widget(&done)
+        .build();
+    let closing = dialog.clone();
+    done.connect_clicked(move |_| {
+        closing.close();
+    });
+    dialog.connect_closed(intent::on(
+        sink,
+        Intent::DialogClosed(DialogKind::BundleCode),
+    ));
     dialog
 }
 

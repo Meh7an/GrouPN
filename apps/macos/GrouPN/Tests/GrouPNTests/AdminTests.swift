@@ -249,6 +249,39 @@ struct AdminTests {
         #expect(peers.notice == "Moved nas-04 to 10.66.0.31")
     }
 
+    @Test func aGroupnPhonesCodeIsShownAndNeverSaved() async {
+        let admin = await fixture.unlockedAdmin()
+        gateway.set {
+            $0.runReply = { action in
+                if case .exportBundle? = action.action {
+                    return .with {
+                        $0.outcome = .with {
+                            $0.bundleExported.qr = .with {
+                                $0.size = 2
+                                $0.modules = Data([1, 0, 0, 1])
+                            }
+                        }
+                    }
+                }
+                return .with { $0.outcome = Admins.outcome(action) }
+            }
+        }
+
+        let showing = Task { await admin.peers.showCode("phone-06") }
+        while admin.peers.code == nil && !showing.isCancelled {
+            await Task.yield()
+        }
+
+        let code = admin.peers.code
+        #expect(code?.title == "Scan this code on phone-06")
+        #expect(code?.isDark(row: 1, column: 1) == true)
+        #expect(code?.isDark(row: 0, column: 1) == false)
+        #expect(saver.saves.isEmpty && saver.folderSaves.isEmpty)
+        admin.peers.hideCode()
+        #expect(admin.peers.code == nil)
+        showing.cancel()
+    }
+
     @Test func aPhonesProfilesGoIntoAFolderAndNeverOverAFile() async {
         let admin = await fixture.unlockedAdmin()
         gateway.set {

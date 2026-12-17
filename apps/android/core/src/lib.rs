@@ -7,6 +7,7 @@
 //! [`Core`]; the status reaches it through a [`StatusListener`], the logs through [`Host::log`].
 #![cfg(unix)]
 
+mod bundle;
 mod engine;
 mod logging;
 mod platform;
@@ -24,9 +25,12 @@ use std::{
 use tokio::{runtime::Runtime, task::JoinHandle};
 
 use crate::engine::Engine;
-pub use crate::status::{
-    Connection, ExitRoute, Profile, ReconnectCause, RouteState, Routes, Selection, Status,
-    TunnelStatus,
+pub use crate::{
+    bundle::{BundleKind, BundlePreview, preview_bundle},
+    status::{
+        Connection, ExitRoute, Profile, ReconnectCause, RouteState, Routes, Selection, Status,
+        TunnelStatus,
+    },
 };
 
 uniffi::setup_scaffolding!();

@@ -285,8 +285,8 @@ pub fn error_port_in_use_unknown(port: u16) -> String {
 
 pub fn error_bundle_for_phone(name: &str) -> String {
     format!(
-        "This bundle is for a phone. Import it in the sing-box app on {name}, and choose the \
-         bundle made for this computer here."
+        "This bundle is for a phone. Import it on {name}, and choose the bundle made for this \
+         computer here."
     )
 }
 
@@ -362,6 +362,7 @@ pub const LINE_SEPARATOR: &str = " · ";
 pub const NAME_SEPARATOR: &str = ", ";
 pub const KIND_NODE: &str = "Node";
 pub const KIND_PHONE: &str = "Phone";
+pub const KIND_ANDROID_PHONE: &str = "Android phone";
 pub const PRESENCE_ONLINE: &str = "Online";
 pub const PRESENCE_NEVER_SEEN: &str = "Never seen";
 pub const SUBNETS_ONE: &str = "1 subnet";
@@ -943,9 +944,16 @@ pub const ADMIN_MOVE_SAME_ADDRESS: &str = "The peer is at this address already."
 pub const ADMIN_REVOKE: &str = "Revoke…";
 pub const ADMIN_SIGNS_NOTE: &str =
     "Your key signs this change when you confirm, and it is written to the audit log.";
-pub const ADMIN_BUNDLES_INTRO: &str = "A node gets one .groupn bundle; a phone gets a sing-box \
-                                       profile for each profile and exit route. They hold the \
-                                       device's keys, so send them only to that device.";
+pub const ADMIN_BUNDLES_INTRO: &str = "A node or an Android phone with GrouPN gets one .groupn \
+                                       bundle, which the phone can also scan as a code; a \
+                                       sing-box phone gets a profile for each profile and exit \
+                                       route. They hold the device's keys, so send them only to \
+                                       that device.";
+pub const ADMIN_SHOW_CODE: &str = "Show Code…";
+pub const ADMIN_CODE_BODY: &str = "Open GrouPN on the phone and point its camera at the code. \
+                                   The code holds the phone's keys, so it closes by itself \
+                                   after 2 minutes.";
+pub const ADMIN_CODE_DONE: &str = "Done";
 pub const ADMIN_BUNDLE_EXISTS: &str =
     "A file with that name is there already. Pick another folder; bundles never replace a file.";
 pub const ADMIN_BUNDLE_FAILED: &str = "Couldn't save the bundle. Check the folder, then try again.";
@@ -1012,6 +1020,14 @@ pub fn admin_peer_row_name(name: &str, kind: &str, detail: &str) -> String {
 
 pub fn admin_bundle_saved(name: &str) -> String {
     format!("Saved the bundle for {name}")
+}
+
+pub fn admin_code_title(name: &str) -> String {
+    format!("Scan this code on {name}")
+}
+
+pub fn admin_code_image(name: &str) -> String {
+    format!("Bundle code for {name}")
 }
 
 /// The save dialog's filter name for a node bundle.
