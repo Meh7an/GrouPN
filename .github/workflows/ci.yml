@@ -130,21 +130,37 @@ jobs:
         with:
           persist-credentials: false
 
+      # The toolchain hash goes into the cache key: a new Xcode on the runner image changes the
+      # compiler, and a .build from another compiler is rebuilt in full anyway.
       - name: Show the toolchain
-        run: swift --version
+        id: toolchain
+        run: |
+          swift --version
+          echo "hash=$(swift --version | shasum -a 256 | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
-      - name: Build
-        working-directory: apps/macos/AgentContract
-        run: swift build
+      # Both packages compile grpc-swift-2, swift-protobuf and (the app) swift-nio from source,
+      # which is most of the job's time. A saved .build is reused until a Package.resolved changes;
+      # the restore key takes the newest one from the same toolchain after such a change.
+      - uses: actions/cache@v5
+        with:
+          path: |
+            apps/macos/AgentContract/.build
+            apps/macos/GrouPN/.build
+          key: swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('apps/macos/AgentContract/Package.resolved', 'apps/macos/GrouPN/Package.resolved') }}
+          restore-keys: |
+            swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.hash }}-
 
+      # swift test builds the library and its tests, so the contract has no separate build step.
       - name: Test
         working-directory: apps/macos/AgentContract
         run: swift test
 
-      - name: Build the app
-        working-directory: apps/macos/GrouPN
-        run: swift build
-
       - name: Test the view models
         working-directory: apps/macos/GrouPN
         run: swift test
+
+      # The tests above already built the executable; this is seconds, and keeps the app target
+      # built whatever swift test builds.
+      - name: Build the app
+        working-directory: apps/macos/GrouPN
+        run: swift build
