@@ -67,5 +67,5 @@ pub use process::{ChildError, ChildExit, ChildSpec, ProcessRunner, RunningChild,
 pub use restart::{RestartTracker, Scoped, supervise};
 pub use routes::routes;
 pub use routing::{VpnExit, VpnReceiver, VpnSender, relay_network_changes, relay_router_events};
-pub use rpc::AgentService;
+pub use rpc::{AgentService, Fault};
 pub use serve::{STOP_WAIT, ServeError, serve};

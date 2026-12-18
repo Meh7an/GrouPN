@@ -1,0 +1,294 @@
+package tech.mehran.groupn.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import tech.mehran.groupn.core.NetworkGateway
+import tech.mehran.groupn.vpn.NetworkChoice
+import tech.mehran.groupn.vpn.NetworkNow
+import tech.mehran.groupn.vpn.NetworkWatch
+import uniffi.mobile_core.CoreException
+import uniffi.mobile_core.DiagnosticsReport
+import uniffi.mobile_core.Level
+import uniffi.mobile_core.LocalServiceRecord
+import uniffi.mobile_core.PeerKind
+import uniffi.mobile_core.PeerRecord
+import uniffi.mobile_core.RuleList
+import uniffi.mobile_core.RuleRecord
+import uniffi.mobile_core.RulesImport
+import uniffi.mobile_core.ServiceList
+import uniffi.mobile_core.ServiceProtocol
+import uniffi.mobile_core.ServiceReach
+import uniffi.mobile_core.ServiceRecord
+
+/** The M4.3 models against a fake core; every call runs at once. */
+class FeaturesTest {
+    private val now: Background = { it() }
+
+    private class FakeNetwork : NetworkGateway {
+        var offline = false
+        var peers = listOf(peer("nas-04", "10.66.0.24"), peer("desk-01", "10.66.0.22"))
+        var services = ServiceList(
+            listOf(service("desk-01", "SSH", 22u), service("desk-01", "Remote desktop", 3389u), service("nas-04", "Files", 445u)),
+            null,
+        )
+        val levels = mutableListOf<Pair<String, Level?>>()
+        var local = listOf<LocalServiceRecord>()
+        var rules = listOf<RuleRecord>()
+        var taken: String? = null
+        var moved: UInt? = null
+
+        override fun peers(): List<PeerRecord> {
+            if (offline) throw CoreException.Offline("not connected")
+            return peers
+        }
+
+        override fun services(): ServiceList = services
+
+        override fun setServiceLevel(peer: String, protocol: ServiceProtocol, port: UShort, level: Level?) {
+            levels += "$peer/$port" to level
+        }
+
+        override fun localServices() = local
+
+        override fun setLocalServices(services: List<LocalServiceRecord>): List<LocalServiceRecord> {
+            local = services
+            return services
+        }
+
+        override fun freeAddresses(): List<UInt> = listOf(30u, 31u, 32u)
+
+        override fun requestAddress(host: UInt): String {
+            taken?.let { throw CoreException.AddressTaken(it) }
+            moved = host
+            return "10.66.0.$host"
+        }
+
+        override fun rules() = rules
+
+        override fun addRule(list: RuleList, value: String, subdomains: Boolean) {
+            if (rules.any { it.value == value }) throw CoreException.Invalid("$value is in a list already")
+            rules = rules + RuleRecord(list, value, subdomains, false)
+        }
+
+        override fun removeRule(rule: RuleRecord) {
+            rules = rules - rule
+        }
+
+        override fun setApps(list: RuleList, packages: List<String>) {
+            rules = rules.filterNot { it.app } + packages.map { RuleRecord(list, it, false, true) }
+        }
+
+        override fun importRules(file: String): RulesImport = RulesImport(1u, 2u, emptyList())
+
+        override fun rulesFile(): String = "groupn-rules/3\n"
+
+        override fun diagnostics(client: String) = DiagnosticsReport("report.txt", client)
+    }
+
+    @Test
+    fun peersAreSortedSearchedAndOfflineIsSaid() {
+        val gateway = FakeNetwork()
+        val model = NetworkModel(gateway, now)
+
+        model.refreshPeers()
+        val peers = (model.peers.value as Loaded.Ready).value
+        assertEquals(listOf("desk-01", "nas-04"), peers.map { it.name })
+        assertEquals(listOf("nas-04"), NetworkModel.visible(peers, "NAS").map { it.name })
+        assertEquals(listOf("desk-01"), NetworkModel.visible(peers, "10.66.0.22").map { it.name })
+
+        gateway.offline = true
+        model.refreshPeers()
+        assertTrue((model.peers.value as Loaded.Failed).offline)
+    }
+
+    @Test
+    fun servicesAreGroupedByPeerAndALevelIsSetThenRead() {
+        val gateway = FakeNetwork()
+        val model = NetworkModel(gateway, now)
+        model.refreshServices()
+        val list = (model.services.value as Loaded.Ready).value
+
+        val groups = NetworkModel.byPeer(list)
+        assertEquals(listOf("desk-01", "nas-04"), groups.map { it.first })
+        assertEquals(listOf("Remote desktop", "SSH"), groups[0].second.map { it.name })
+        assertEquals(Level.LAN, NetworkModel.effective(list.services[0]))
+        assertEquals(Level.FULL, NetworkModel.effective(list.services[0].copy(local = Level.FULL)))
+
+        model.setLevel(list.services[1], Level.FULL)
+        model.setLevel(list.services[1], null)
+        assertEquals(listOf("desk-01/3389" to Level.FULL, "desk-01/3389" to null), gateway.levels)
+    }
+
+    @Test
+    fun aLocalServiceOnTheSamePortReplacesTheOneBefore() {
+        val gateway = FakeNetwork()
+        val model = NetworkModel(gateway, now)
+        var refusal: String? = "unset"
+
+        model.addLocal(LocalServiceRecord("Files", ServiceProtocol.TCP, 8080u, Level.LAN, true)) { refusal = it }
+        model.addLocal(LocalServiceRecord("Share", ServiceProtocol.TCP, 8080u, Level.FULL, true)) {}
+        model.setAnnounced(model.local.value[0], false)
+
+        assertNull(refusal)
+        assertEquals(1, gateway.local.size)
+        assertEquals("Share", gateway.local[0].name)
+        assertFalse(gateway.local[0].announced)
+    }
+
+    @Test
+    fun anAddressIsCheckedThenMovedOrRefusedWithWhoHasIt() {
+        val gateway = FakeNetwork()
+        val change = AddressChange(gateway, now, "10.66.0.21")
+        change.load()
+        assertEquals("10.66.0.", change.prefix)
+        assertEquals(listOf(30u, 31u, 32u), change.free.value)
+
+        change.type("300")
+        change.submit()
+        assertEquals(tech.mehran.groupn.Strings.HOST_RANGE, change.error.value)
+        change.type("21")
+        change.submit()
+        assertTrue(change.error.value!!.contains("10.66.0.21"))
+
+        gateway.taken = "desk-01"
+        change.type("22")
+        change.submit()
+        assertEquals("desk-01 already uses 10.66.0.22. Choose another number.", change.error.value)
+
+        gateway.taken = null
+        change.type("3x0")
+        change.submit()
+        assertEquals(30u, gateway.moved)
+        assertEquals("10.66.0.30", change.moved.value)
+    }
+
+    @Test
+    fun rulesAreFilteredAndADomainNotesWhatItOverrides() {
+        val rules = listOf(
+            RuleRecord(RuleList.ALWAYS, "example.com", true, false),
+            RuleRecord(RuleList.NEVER, "media.example.com", true, false),
+            RuleRecord(RuleList.NEVER, "203.0.113.7", false, false),
+            RuleRecord(RuleList.NEVER, "com.discord", false, true),
+        )
+
+        assertEquals(4, RulesModel.count(rules, RuleFilter.ALL))
+        assertEquals(1, RulesModel.count(rules, RuleFilter.ALWAYS))
+        assertEquals(3, RulesModel.count(rules, RuleFilter.NEVER))
+        assertEquals(1, RulesModel.count(rules, RuleFilter.APPS))
+        assertEquals("Overrides example.com", RulesModel.note(rules[1], rules))
+        assertEquals("And subdomains", RulesModel.note(rules[0], rules))
+        assertEquals("This name only", RulesModel.note(rules[2], rules))
+    }
+
+    @Test
+    fun addingARuleTwiceIsRefusedWithTheCoresReason() {
+        val gateway = FakeNetwork()
+        val model = RulesModel(gateway, now)
+        val answers = mutableListOf<String?>()
+
+        model.add(RuleList.ALWAYS, " example.com ", true) { answers += it }
+        model.add(RuleList.NEVER, "example.com", true) { answers += it }
+
+        assertNull(answers[0])
+        assertEquals("example.com is in a list already", answers[1])
+        assertEquals(1, model.rules.value.size)
+    }
+
+    @Test
+    fun theAppModeFollowsTheRulesAndASwitchWithAppsAsksFirst() {
+        val gateway = FakeNetwork()
+        val model = RulesModel(gateway, now)
+        model.refresh()
+        assertEquals(AppMode.ALL_EXCEPT, model.mode.value)
+
+        model.pickMode(AppMode.ONLY_THESE)
+        assertEquals(AppMode.ONLY_THESE, model.mode.value)
+        model.saveApps(listOf("org.mozilla.firefox"))
+        assertEquals(RuleList.ALWAYS, gateway.rules.single().list)
+
+        model.pickMode(AppMode.ALL_EXCEPT)
+        assertEquals(AppMode.ALL_EXCEPT, model.pendingMode.value)
+        assertEquals(AppMode.ONLY_THESE, model.mode.value)
+        model.confirmMode()
+        assertEquals(AppMode.ALL_EXCEPT, model.mode.value)
+        assertTrue(gateway.rules.isEmpty())
+    }
+
+    @Test
+    fun thePickerHidesSystemAppsUnlessChosenOrAsked() {
+        val apps = listOf(
+            InstalledApp("Firefox", "org.mozilla.firefox", false),
+            InstalledApp("Phone services", "com.android.phone", true),
+            InstalledApp("Bluetooth", "com.android.bluetooth", true),
+        )
+
+        assertEquals(listOf("Firefox"), AppPickerModel.visible(apps, emptySet(), "", false).map { it.label })
+        assertEquals(2, AppPickerModel.visible(apps, setOf("com.android.phone"), "", false).size)
+        assertEquals(3, AppPickerModel.visible(apps, emptySet(), "", true).size)
+        assertEquals(listOf("Bluetooth"), AppPickerModel.visible(apps, emptySet(), "blue", true).map { it.label })
+
+        val picker = AppPickerModel({ apps + InstalledApp("GrouPN", "tech.mehran.groupn", false) }, now, setOf("org.mozilla.firefox"), "tech.mehran.groupn")
+        picker.load()
+        picker.toggle("org.mozilla.firefox")
+        picker.toggle("com.android.phone")
+        assertEquals(3, picker.apps.value!!.size)
+        assertEquals(setOf("com.android.phone"), picker.chosen.value)
+    }
+
+    @Test
+    fun chosenNetworksAllowOnlyTheirWifiNamesAndMobileData() {
+        val choice = NetworkChoice(onlyChosen = true, wifi = setOf("Home Wi-Fi"), mobile = false)
+
+        assertTrue(NetworkChoice().allows(NetworkNow.Wifi("Office Wi-Fi")))
+        assertTrue(choice.allows(NetworkNow.Wifi("Home Wi-Fi")))
+        assertFalse(choice.allows(NetworkNow.Wifi("Office Wi-Fi")))
+        assertTrue(choice.allows(NetworkNow.Wifi(null)))
+        assertFalse(choice.allows(NetworkNow.Mobile))
+        assertTrue(choice.copy(mobile = true).allows(NetworkNow.Mobile))
+        assertTrue(choice.allows(NetworkNow.Other))
+        assertTrue(choice.allows(NetworkNow.None))
+    }
+
+    @Test
+    fun wifiNamesLoseAndroidsQuotesAndHiddenOnesAreUnknown() {
+        assertEquals("Home Wi-Fi", NetworkWatch.cleanName("\"Home Wi-Fi\""))
+        assertEquals("plain", NetworkWatch.cleanName("plain"))
+        assertNull(NetworkWatch.cleanName("<unknown ssid>"))
+        assertNull(NetworkWatch.cleanName(null))
+    }
+
+    @Test
+    fun thePausedStatusSaysWhereGroupnRuns() {
+        val choice = NetworkChoice(onlyChosen = true, wifi = setOf("Home Wi-Fi"), mobile = true)
+
+        assertEquals("Runs on Home Wi-Fi and Mobile data only", runsOnLine(choice))
+        assertEquals(NetworkCard("Office Wi-Fi", "Not one of yours"), networkCard(NetworkNow.Wifi("Office Wi-Fi"), paused = true))
+        assertEquals(NetworkCard("Wi-Fi", "Tunnel and direct"), networkCard(NetworkNow.Wifi(null), paused = false))
+    }
+
+    @Test
+    fun theTileIsUnavailableWithoutABundleAndOpensTheAppBeforeConsent() {
+        val full = uniffi.mobile_core.Selection(uniffi.mobile_core.Profile.FULL, uniffi.mobile_core.ExitRoute.REALITY)
+        val off = AppModelTest.status(full)
+        val connected = off.copy(connection = uniffi.mobile_core.Connection.Connected(full, 1_800_000_000))
+
+        val none = tech.mehran.groupn.vpn.GroupnTileService.look(AppModelTest.status(null), paused = false, needsConsent = false)
+        assertEquals(android.service.quicksettings.Tile.STATE_UNAVAILABLE, none.state)
+        assertTrue(none.opensApp)
+        assertTrue(tech.mehran.groupn.vpn.GroupnTileService.look(off, paused = false, needsConsent = true).opensApp)
+        val on = tech.mehran.groupn.vpn.GroupnTileService.look(connected, paused = false, needsConsent = false)
+        assertEquals(android.service.quicksettings.Tile.STATE_ACTIVE, on.state)
+        assertEquals("Connected · Full", on.subtitle)
+        assertEquals("Off on this network", tech.mehran.groupn.vpn.GroupnTileService.look(off, paused = true, needsConsent = false).subtitle)
+    }
+
+    companion object {
+        fun peer(name: String, address: String) = PeerRecord(name, address, PeerKind.COMPUTER, true, 1_800_000_000, emptyList())
+
+        fun service(peer: String, name: String, port: UShort) =
+            ServiceRecord(peer, name, ServiceProtocol.TCP, port, ServiceReach.REACHABLE, Level.LAN, null)
+    }
+}

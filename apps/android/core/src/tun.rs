@@ -36,6 +36,11 @@ const ROUTER_QUEUE: usize = 1024;
 /// Packets one wake of the reader takes before it looks at its wake pipe again.
 const READ_BATCH: usize = 64;
 const READ_BUFFER: usize = 65_535;
+/// What takes the allowed applications' traffic into the router.
+const DEFAULT_ROUTE: Network = Network {
+    address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+    prefix_len: 0,
+};
 
 /// What WireGuard wants of the interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,19 +64,33 @@ struct RouterWants {
     dns: bool,
 }
 
+/// The applications the VpnService takes, by package name: VpnService takes one list, so at
+/// most one of them is used, `allowed` first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppLists {
+    /// Only these applications use the VPN, every route of it: the *always* list's.
+    pub allowed: Vec<String>,
+    /// Every application but these uses the VPN: the *never* list's.
+    pub disallowed: Vec<String>,
+}
+
 #[derive(Debug, Default)]
 struct Wants {
     overlay: Option<OverlayWants>,
     router: Option<RouterWants>,
+    apps: AppLists,
 }
 
 impl Wants {
-    /// The interface both sides want together; `None` when neither wants one.
+    /// The interface both sides want together; `None` when neither wants one. While the router
+    /// runs, the allowed applications' traffic all enters it, so the router decides it by their
+    /// rule whatever the routes.
     fn request(&self) -> Option<TunRequest> {
+        let always_apps = !self.apps.allowed.is_empty();
         let router = self
             .router
             .as_ref()
-            .filter(|wants| !wants.routes.is_empty());
+            .filter(|wants| always_apps || !wants.routes.is_empty());
         if self.overlay.is_none() && router.is_none() {
             return None;
         }
@@ -81,6 +100,12 @@ impl Wants {
             excluded_routes: Vec::new(),
             dns_servers: Vec::new(),
             mtu: WIREGUARD_MTU,
+            allowed_apps: self.apps.allowed.clone(),
+            disallowed_apps: if always_apps {
+                Vec::new()
+            } else {
+                self.apps.disallowed.clone()
+            },
         };
         if let Some(overlay) = &self.overlay {
             request
@@ -93,6 +118,9 @@ impl Wants {
                 .addresses
                 .push(format!("{}/{}", router.tun.address, router.tun.prefix_len));
             add_networks(&mut request.routes, &router.routes);
+            if always_apps {
+                add_networks(&mut request.routes, &[DEFAULT_ROUTE]);
+            }
             add_networks(&mut request.excluded_routes, &router.excluded);
             if router.dns {
                 request.dns_servers.push(router.tun.resolver.to_string());
@@ -269,6 +297,16 @@ impl Tun {
             router.excluded = excluded;
             router.dns = dns;
         }
+        self.apply(&wants)
+    }
+
+    /// Sets the applications the interface takes, then makes the interface match.
+    ///
+    /// # Errors
+    /// Returns why Android refused the interface.
+    pub fn set_apps(&self, apps: AppLists) -> io::Result<()> {
+        let mut wants = lock(&self.wants);
+        wants.apps = apps;
         self.apply(&wants)
     }
 
@@ -807,6 +845,7 @@ mod tests {
                 excluded: vec![network("203.0.113.7/32")],
                 dns: true,
             }),
+            apps: AppLists::default(),
         };
 
         let request = wants.request().unwrap();
@@ -828,12 +867,72 @@ mod tests {
                 excluded: Vec::new(),
                 dns: true,
             }),
+            apps: AppLists::default(),
         };
 
         let request = wants.request().unwrap();
 
         assert_eq!(request.addresses, ["10.66.0.202/24"]);
         assert!(request.dns_servers.is_empty());
+    }
+
+    #[test]
+    fn test_allowed_apps_take_the_router_with_a_default_route_and_win_over_disallowed() {
+        let wants = Wants {
+            overlay: None,
+            router: Some(RouterWants {
+                tun: router::TUN,
+                routes: Vec::new(),
+                excluded: Vec::new(),
+                dns: false,
+            }),
+            apps: AppLists {
+                allowed: vec!["com.example.mail".to_owned()],
+                disallowed: vec!["com.example.bank".to_owned()],
+            },
+        };
+
+        let request = wants.request().unwrap();
+
+        assert_eq!(request.addresses, ["198.19.0.1/30"]);
+        assert_eq!(request.routes, ["0.0.0.0/0"]);
+        assert_eq!(request.allowed_apps, ["com.example.mail"]);
+        assert!(request.disallowed_apps.is_empty());
+    }
+
+    #[test]
+    fn test_disallowed_apps_ride_any_interface_and_add_no_route() {
+        let wants = Wants {
+            overlay: Some(overlay()),
+            router: None,
+            apps: AppLists {
+                allowed: Vec::new(),
+                disallowed: vec!["com.example.bank".to_owned()],
+            },
+        };
+
+        let request = wants.request().unwrap();
+
+        assert_eq!(request.routes, ["10.66.0.0/24"]);
+        assert_eq!(request.disallowed_apps, ["com.example.bank"]);
+    }
+
+    #[test]
+    fn test_a_change_of_apps_replaces_the_open_interface() {
+        let host = Arc::new(FakeHost::default());
+        let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
+        let (to_wireguard, _wireguard) = mpsc::channel(8);
+        tun.set_overlay(Some((overlay(), to_wireguard))).unwrap();
+
+        tun.set_apps(AppLists {
+            allowed: Vec::new(),
+            disallowed: vec!["com.example.bank".to_owned()],
+        })
+        .unwrap();
+
+        let requests = host.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1].disallowed_apps, ["com.example.bank"]);
     }
 
     #[test]

@@ -8,7 +8,7 @@
 
 use std::num::NonZeroU16;
 
-use contract::ServiceView;
+pub use contract::ServiceView;
 use overlay_core::{Mode, ServicePin};
 use shared::{
     AccessLevel, Peer, PeerName, Protocol, ServiceEntry, ServiceLevelOverride, api::SERVER_SOCKET,

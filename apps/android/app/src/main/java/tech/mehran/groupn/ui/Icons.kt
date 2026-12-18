@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
 /**
- * The few line icons the M4.2 screens use, drawn from the canvas's strokes on a 24-unit grid
+ * The line icons the screens use, drawn from the canvas's strokes on a 24-unit grid
  * (stand-ins for Material Symbols, as on the canvas); `Icon` tints them.
  */
 object GroupnIcons {
@@ -22,6 +22,21 @@ object GroupnIcons {
     val Key = line("m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4", "m21 2-9.6 9.6", "M13 15.5a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z")
     val Alert = line("M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0z", "M12 8v4", "M12 16h.01")
     val External = line("M15 3h6v6", "M10 14 21 3", "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6")
+    val Peers = line(
+        "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2",
+        "M13 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0z",
+        "M22 21v-2a4 4 0 0 0-3-3.87",
+        "M16 3.13a4 4 0 0 1 0 7.75",
+    )
+    val Services = line("M3 3h7v7H3z", "M14 3h7v7h-7z", "M14 14h7v7h-7z", "M3 14h7v7H3z")
+    val Rules = line("M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01")
+    val Search = line("M19 11a8 8 0 1 1-16 0a8 8 0 1 1 16 0z", "m21 21-4.3-4.3")
+    val Plus = line("M5 12h14", "M12 5v14", width = 2.25f)
+    val Check = line("M20 6 9 17l-5-5", width = 2.5f)
+    val Wifi = line("M12 20h.01", "M2 8.82a15 15 0 0 1 20 0", "M5 12.86a10 10 0 0 1 14 0", "M8.5 16.43a5 5 0 0 1 7 0")
+    val ImportExport = line("m21 16-4 4-4-4", "M17 20V4", "m3 8 4-4 4 4", "M7 4v16")
+    val Chevron = line("m9 18 6-6-6-6")
+    val Delete = line("M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2")
 
     private fun line(vararg paths: String, width: Float = 2f): ImageVector {
         val builder = ImageVector.Builder(

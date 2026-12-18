@@ -1,5 +1,6 @@
-//! The agent on Android's parts, and the state it keeps across a restart of the app's process:
-//! the agent's own state file, in the app's private folder.
+//! The agent on Android's parts, served by the agent's own [`AgentService`] as the desktop apps
+//! are, without its RPC server: the saved state in the app's private folder, the sync with the
+//! companion, peers, services, addresses and rules.
 
 use std::{
     path::PathBuf,
@@ -8,27 +9,30 @@ use std::{
 };
 
 use agent::{
-    Agent, AgentHandle, Parts, Resumed, Settings, VpnExit,
-    apps::AppRuleSupport,
-    parts::SystemClock,
-    pins::Known,
-    relay_events, relay_network_changes, relay_router_events,
-    resume::Left,
-    store::{Saved, Store},
+    Agent, AgentHandle, AgentService, Parts, Resumed, Scoped, Settings, VpnExit,
+    apps::AppRuleSupport, diagnostics::DiagnosticsSources, parts::SystemClock, pins::Known,
+    relay_events, relay_network_changes, relay_router_events, resume::Left, store::Store,
 };
 use router::Limits;
 use shared::{
-    AdapterEnforcement, AdapterRules, AppEnforcement, AppPlatform, Exit, Profile, RuleLists,
+    AdapterEnforcement, AppEnforcement, AppPlatform, AppRule, Exit, HostNumber, Profile,
+    RoutingRule, RuleImport, RuleListKind, RuleLists, api::AddressChangeRequest,
 };
 use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
 use tracing::warn;
 use transport::Client;
 
 use crate::{
-    CoreError, Host, PhysicalNetwork, RulesImport, SkippedRule, Status, StatusListener,
+    CoreError, DiagnosticsReport, Host, PhysicalNetwork, RulesImport, SkippedRule, Status,
+    StatusListener,
+    directory::{
+        Level, LocalServiceRecord, PeerRecord, RuleList, RuleRecord, ServiceList, ServiceProtocol,
+        ServiceRecord, parse_rule,
+    },
+    logging,
     platform::{AndroidPlatform, Physical, Protector},
     transport::{AndroidProbe, ProtectedTransport},
-    tun::Tun,
+    tun::{AppLists, Tun},
     wireguard::GotaTun,
 };
 
@@ -42,17 +46,19 @@ const EVENT_QUEUE: usize = 16;
 /// How long the agent may take to take the tunnel down at shutdown.
 const STOP_WAIT: Duration = Duration::from_secs(10);
 
-/// The running agent, its handle and its saved state.
+/// The running agent, the service over it, and the sync that keeps it current.
 pub struct Engine {
     handle: RwLock<Option<AgentHandle>>,
+    service: RwLock<Option<AgentService>>,
+    sync: Mutex<Option<Scoped>>,
     running: Mutex<Option<JoinHandle<()>>>,
     physical: Arc<Physical>,
-    store: Store,
-    saved: Mutex<Saved>,
+    tun: Arc<Tun>,
 }
 
 impl Engine {
-    /// Builds the parts, starts the agent off, and gives it the saved profile and rules.
+    /// Builds the parts, starts the agent off, gives it the saved profile and rules, and starts
+    /// the sync, which waits until the overlay is up.
     ///
     /// # Errors
     /// Returns why the TUN's reader could not start or the saved state could not be read.
@@ -74,7 +80,7 @@ impl Engine {
         let settings = Settings {
             apps: AppRuleSupport {
                 platform: AppPlatform::Linux,
-                enforcement: AppEnforcement::NotYet,
+                enforcement: AppEnforcement::Exact,
                 needs_capture: false,
             },
             adapter_enforcement: AdapterEnforcement::NotYet,
@@ -98,6 +104,9 @@ impl Engine {
 
         let store = Store::in_dir(&state_dir);
         let saved = store.load()?;
+        if let Err(error) = tun.set_apps(app_lists(&saved.rules)) {
+            warn!(%error, "the saved application lists were refused");
+        }
         let resumed = Resumed {
             profile: saved.profile.clone(),
             selection: saved.selection.unwrap_or(shared::Selection {
@@ -113,12 +122,20 @@ impl Engine {
         if let Err(error) = handle.resume(resumed).await {
             warn!(%error, "the saved state was refused");
         }
+        let service = AgentService::embedded(handle.clone(), store, saved).with_diagnostics(
+            DiagnosticsSources {
+                log_ring: logging::ring().clone(),
+                child_logs: Vec::new(),
+            },
+        );
+        let sync = service.spawn_sync();
         Ok(Self {
             handle: RwLock::new(Some(handle)),
+            service: RwLock::new(Some(service)),
+            sync: Mutex::new(Some(sync)),
             running: Mutex::new(Some(running)),
             physical,
-            store,
-            saved: Mutex::new(saved),
+            tun,
         })
     }
 
@@ -128,65 +145,195 @@ impl Engine {
         selection: shared::Selection,
     ) -> Result<(), CoreError> {
         let profile = crate::bundle::phone_profile(bundle)?;
-        self.handle()?.import(profile.clone(), selection).await?;
-        self.save(|saved| {
-            saved.profile = Some(profile);
-            saved.selection = Some(selection);
-        })
+        Ok(self.service()?.import_profile(profile, selection).await?)
     }
 
     pub async fn connect(&self, selection: Option<shared::Selection>) -> Result<(), CoreError> {
-        self.handle()?.connect(selection).await?;
-        self.save(|saved| {
-            saved.connected = true;
-            if selection.is_some() {
-                saved.selection = selection;
-            }
-        })
+        self.service()?.connect_with(selection).await?;
+        Ok(())
     }
 
     pub async fn disconnect(&self) -> Result<(), CoreError> {
-        self.handle()?.disconnect().await?;
-        self.save(|saved| saved.connected = false)
+        self.service()?.disconnect_now().await?;
+        Ok(())
     }
 
     pub async fn select(&self, selection: shared::Selection) -> Result<(), CoreError> {
-        self.handle()?.select(selection).await?;
-        self.save(|saved| saved.selection = Some(selection))
+        self.service()?
+            .change_selection(|current| *current = selection)
+            .await?;
+        Ok(())
     }
 
-    /// Replaces both rule lists and the adapter rules with a rules file's.
-    pub async fn set_rules(&self, rules_file: &[u8]) -> Result<RulesImport, CoreError> {
-        let mut lists = RuleLists::new();
-        let import = lists.import(rules_file);
-        let mut adapter_rules = AdapterRules::new();
-        let adapter_import = adapter_rules.import(rules_file);
-        let handle = self.handle()?;
-        handle.set_rules(lists.clone()).await?;
-        handle.set_adapter_rules(adapter_rules.clone()).await?;
-        self.save(|saved| {
-            saved.rules = lists;
-            saved.adapter_rules = adapter_rules;
-        })?;
-        Ok(RulesImport {
-            always: import.added.always,
-            never: import.added.never,
-            skipped: import
-                .skipped
-                .into_iter()
-                .chain(adapter_import.skipped)
-                .map(|line| SkippedRule {
-                    line: line.line,
-                    text: line.text,
-                    reason: format!("{:?}", line.reason),
-                })
+    pub async fn rules(&self) -> Result<Vec<RuleRecord>, CoreError> {
+        Ok(records(&self.service()?.rule_lists().await))
+    }
+
+    pub async fn rules_file(&self) -> Result<String, CoreError> {
+        Ok(self.service()?.rules_file().await)
+    }
+
+    /// Adds a domain, address or range rule; applications go through [`Engine::set_apps`].
+    pub async fn add_rule(
+        &self,
+        list: RuleList,
+        value: &str,
+        subdomains: bool,
+    ) -> Result<(), CoreError> {
+        let rule = parse_rule(value, subdomains, false)?;
+        let result = self
+            .service()?
+            .edit_rules(|rules| Ok(rules.add(list.into(), rule)?))
+            .await;
+        self.follow_apps().await;
+        Ok(result?)
+    }
+
+    /// Removes the rule `record` names from whichever list holds it.
+    pub async fn remove_rule(&self, record: &RuleRecord) -> Result<(), CoreError> {
+        let rule = record.rule()?;
+        let removed = self
+            .service()?
+            .edit_rules(|rules| Ok(rules.remove(&rule)))
+            .await;
+        self.follow_apps().await;
+        match removed? {
+            Some(_) => Ok(()),
+            None => Err(CoreError::Invalid {
+                reason: format!("no list holds {rule}"),
+            }),
+        }
+    }
+
+    /// Makes `packages` the only application rules, all in `list`: VpnService takes one list,
+    /// so the other list's applications go.
+    pub async fn set_apps(&self, list: RuleList, packages: &[String]) -> Result<(), CoreError> {
+        let rules = packages
+            .iter()
+            .map(|package| parse_rule(package, false, true))
+            .collect::<Result<Vec<_>, _>>()?;
+        let result = self
+            .service()?
+            .edit_rules(|lists| {
+                remove_apps(lists, RuleListKind::Always);
+                remove_apps(lists, RuleListKind::Never);
+                for rule in rules {
+                    lists.add(list.into(), rule)?;
+                }
+                Ok(())
+            })
+            .await;
+        self.follow_apps().await;
+        Ok(result?)
+    }
+
+    /// Adds a rules file's rules to the lists. Where the file leaves applications in both lists,
+    /// the *never* ones are skipped: VpnService takes one list.
+    pub async fn import_rules(&self, content: &[u8]) -> Result<RulesImport, CoreError> {
+        let result = self
+            .service()?
+            .edit_rules(|rules| {
+                let import = rules.import(content);
+                let dropped = if has_apps(rules, RuleListKind::Always) {
+                    remove_apps(rules, RuleListKind::Never)
+                } else {
+                    Vec::new()
+                };
+                Ok((import, dropped))
+            })
+            .await;
+        self.follow_apps().await;
+        let (import, dropped) = result?;
+        Ok(rules_import(import, &dropped, content))
+    }
+
+    /// The other peers; this phone has its own place on the Status tab.
+    pub async fn peers(&self) -> Result<Vec<PeerRecord>, CoreError> {
+        let service = self.service()?;
+        let me = service.own_name().await;
+        let peers = service.peers().await?;
+        Ok(peers
+            .peers
+            .iter()
+            .filter(|status| Some(status.peer.name()) != me.as_ref())
+            .map(PeerRecord::from)
+            .collect())
+    }
+
+    /// The other peers' services; this phone's own come from [`Engine::local_services`].
+    pub async fn services(&self) -> Result<ServiceList, CoreError> {
+        let service = self.service()?;
+        let me = service.own_name().await;
+        let (views, as_of) = service.services().await?;
+        Ok(ServiceList {
+            services: views
+                .iter()
+                .filter(|view| Some(&view.entry.peer) != me.as_ref())
+                .map(ServiceRecord::from)
                 .collect(),
+            as_of: as_of.map(shared::Timestamp::unix_seconds),
         })
     }
 
-    pub fn rules(&self) -> String {
-        let saved = self.saved();
-        saved.rules.to_rules_file_with(&saved.adapter_rules)
+    pub async fn set_service_level(
+        &self,
+        peer: &str,
+        protocol: ServiceProtocol,
+        port: u16,
+        level: Option<Level>,
+    ) -> Result<(), CoreError> {
+        let peer = peer.parse().map_err(invalid)?;
+        let port = std::num::NonZeroU16::new(port).ok_or_else(|| CoreError::Invalid {
+            reason: "the port must be 1 to 65535".to_owned(),
+        })?;
+        self.service()?
+            .set_level_for(peer, protocol.into(), port, level.map(Into::into))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn local_services(&self) -> Result<Vec<LocalServiceRecord>, CoreError> {
+        let services = self.service()?.local_services().await;
+        Ok(services.iter().map(LocalServiceRecord::from).collect())
+    }
+
+    pub async fn set_local_services(
+        &self,
+        records: Vec<LocalServiceRecord>,
+    ) -> Result<Vec<LocalServiceRecord>, CoreError> {
+        let services = records
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<Result<Vec<_>, CoreError>>()?;
+        let saved = self.service()?.replace_local_services(services).await?;
+        Ok(saved.iter().map(LocalServiceRecord::from).collect())
+    }
+
+    pub async fn free_addresses(&self) -> Result<Vec<u32>, CoreError> {
+        let free = self.service()?.free_addresses().await?;
+        Ok(free
+            .hosts
+            .iter()
+            .map(|host| u32::from(host.get()))
+            .collect())
+    }
+
+    /// Moves this phone to `10.66.0.<host>` and returns its new address.
+    pub async fn request_address(&self, host: u32) -> Result<String, CoreError> {
+        let host = u8::try_from(host)
+            .map_err(invalid)
+            .and_then(|host| HostNumber::new(host).map_err(invalid))?;
+        let request = AddressChangeRequest { host };
+        let lease = self.service()?.move_to_address(&request).await?;
+        Ok(lease.host.address().to_string())
+    }
+
+    pub async fn diagnostics(&self, client: &str) -> Result<DiagnosticsReport, CoreError> {
+        let report = self.service()?.diagnostics_report(client).await;
+        Ok(DiagnosticsReport {
+            file_name: report.file_name,
+            text: report.text,
+        })
     }
 
     pub fn set_network(&self, network: Option<&PhysicalNetwork>) -> Result<(), CoreError> {
@@ -222,8 +369,16 @@ impl Engine {
         }
     }
 
-    /// Disconnects, then drops the handle so the agent takes its parts down and stops.
+    /// Stops the sync, disconnects (leaving the saved choice to connect as it was: the app
+    /// decides at the next start), then drops every handle so the agent takes its parts down and
+    /// stops.
     pub async fn shutdown(&self) {
+        drop(lock(&self.sync).take());
+        let service = self
+            .service
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         let handle = self
             .handle
             .write()
@@ -232,6 +387,7 @@ impl Engine {
         let Some(handle) = handle else {
             return;
         };
+        drop(service);
         if let Err(error) = handle.disconnect().await {
             warn!(%error, "disconnecting at shutdown failed");
         }
@@ -244,30 +400,140 @@ impl Engine {
         }
     }
 
+    /// Gives the interface the application lists the saved rules hold now.
+    async fn follow_apps(&self) {
+        let Ok(service) = self.service() else {
+            return;
+        };
+        let lists = app_lists(&service.rule_lists().await);
+        if let Err(error) = self.tun.set_apps(lists) {
+            warn!(%error, "the interface with the new application lists was refused");
+        }
+    }
+
     fn handle(&self) -> Result<AgentHandle, CoreError> {
         self.handle
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-            .ok_or_else(|| CoreError::Failed {
-                reason: "the core was shut down".to_owned(),
-            })
+            .ok_or_else(shut_down)
     }
 
-    fn saved(&self) -> MutexGuard<'_, Saved> {
-        lock(&self.saved)
+    fn service(&self) -> Result<AgentService, CoreError> {
+        self.service
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or_else(shut_down)
     }
+}
 
-    fn save(&self, change: impl FnOnce(&mut Saved)) -> Result<(), CoreError> {
-        let mut saved = self.saved();
-        change(&mut saved);
-        self.store.save(&saved)?;
-        Ok(())
+fn shut_down() -> CoreError {
+    CoreError::Failed {
+        reason: "the core was shut down".to_owned(),
+    }
+}
+
+fn invalid(error: impl std::fmt::Display) -> CoreError {
+    CoreError::Invalid {
+        reason: error.to_string(),
     }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn records(rules: &RuleLists) -> Vec<RuleRecord> {
+    [RuleListKind::Always, RuleListKind::Never]
+        .into_iter()
+        .flat_map(|kind| {
+            rules
+                .list(kind)
+                .iter()
+                .map(move |rule| RuleRecord::new(kind, rule))
+        })
+        .collect()
+}
+
+fn apps_of(rules: &RuleLists, kind: RuleListKind) -> Vec<&AppRule> {
+    rules
+        .list(kind)
+        .iter()
+        .filter_map(|rule| match rule {
+            RoutingRule::App(app) => Some(app),
+            _ => None,
+        })
+        .collect()
+}
+
+fn has_apps(rules: &RuleLists, kind: RuleListKind) -> bool {
+    !apps_of(rules, kind).is_empty()
+}
+
+/// Removes every application rule of `kind`'s list, and returns their package names.
+fn remove_apps(rules: &mut RuleLists, kind: RuleListKind) -> Vec<String> {
+    let apps: Vec<RoutingRule> = apps_of(rules, kind)
+        .into_iter()
+        .map(|app| RoutingRule::App(app.clone()))
+        .collect();
+    for app in &apps {
+        rules.remove(app);
+    }
+    apps.iter()
+        .filter_map(|rule| match rule {
+            RoutingRule::App(app) => Some(app.id().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The packages VpnService takes or leaves for `rules`.
+fn app_lists(rules: &RuleLists) -> AppLists {
+    let ids = |kind| {
+        apps_of(rules, kind)
+            .into_iter()
+            .map(|app| app.id().to_string())
+            .collect()
+    };
+    AppLists {
+        allowed: ids(RuleListKind::Always),
+        disallowed: ids(RuleListKind::Never),
+    }
+}
+
+/// What an import took, with the *never* applications it dropped reported at their lines.
+fn rules_import(import: RuleImport, dropped: &[String], content: &[u8]) -> RulesImport {
+    let text = String::from_utf8_lossy(content);
+    let mut skipped: Vec<SkippedRule> = import
+        .skipped
+        .into_iter()
+        .map(|line| SkippedRule {
+            line: line.line,
+            text: line.text,
+            reason: format!("{:?}", line.reason),
+        })
+        .collect();
+    for package in dropped {
+        let wanted = format!("{}{package}", shared::APP_RULE_PREFIX);
+        let line = text
+            .lines()
+            .position(|line| line.split('#').next().unwrap_or("").trim() == wanted)
+            .and_then(|index| u32::try_from(index + 1).ok())
+            .unwrap_or(0);
+        skipped.push(SkippedRule {
+            line,
+            text: wanted,
+            reason: "OneAppList".to_owned(),
+        });
+    }
+    skipped.sort_by_key(|rule| rule.line);
+    let never_dropped = u32::try_from(dropped.len()).unwrap_or(u32::MAX);
+    RulesImport {
+        always: import.added.always,
+        never: import.added.never.saturating_sub(never_dropped),
+        skipped,
+    }
 }
 
 #[cfg(test)]
@@ -342,19 +608,23 @@ mod tests {
         }
     }
 
+    async fn started(state: &tempfile::TempDir) -> Engine {
+        Engine::start(state.path().to_owned(), Arc::new(NoTun))
+            .await
+            .unwrap()
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_bundle_and_rules_are_kept_across_a_restart() {
         let state = tempfile::tempdir().unwrap();
-        let engine = Engine::start(state.path().to_owned(), Arc::new(NoTun))
-            .await
-            .unwrap();
+        let engine = started(&state).await;
 
         engine
             .import(&phone_bundle(), lan_over_reality())
             .await
             .unwrap();
         let import = engine
-            .set_rules(b"[never]\nexample.com\nnot a rule\n")
+            .import_rules(b"[never]\nexample.com\nnot a rule\n")
             .await
             .unwrap();
         let address = engine.status().address;
@@ -363,22 +633,139 @@ mod tests {
         assert_eq!((import.always, import.never), (0, 1));
         assert_eq!(import.skipped.len(), 1);
         assert!(address.is_some());
-        let again = Engine::start(state.path().to_owned(), Arc::new(NoTun))
-            .await
-            .unwrap();
+        let again = started(&state).await;
         let status = again.status();
         assert_eq!(status.address, address);
         assert_eq!(status.selection, Some(lan_over_reality().into()));
-        assert!(again.rules().contains("example.com"));
+        assert!(again.rules_file().await.unwrap().contains("example.com"));
         again.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_domain_rules_are_added_listed_and_removed() {
+        let state = tempfile::tempdir().unwrap();
+        let engine = started(&state).await;
+
+        engine
+            .add_rule(RuleList::Always, "example.com", true)
+            .await
+            .unwrap();
+        engine
+            .add_rule(RuleList::Never, "203.0.113.7", false)
+            .await
+            .unwrap();
+        let twice = engine.add_rule(RuleList::Never, "example.com", true).await;
+        let listed = engine.rules().await.unwrap();
+        engine.remove_rule(&listed[0]).await.unwrap();
+        let after = engine.rules().await.unwrap();
+        engine.shutdown().await;
+
+        assert!(twice.is_err());
+        assert_eq!(listed.len(), 2);
+        assert_eq!(
+            (
+                listed[0].list,
+                listed[0].value.as_str(),
+                listed[0].subdomains
+            ),
+            (RuleList::Always, "example.com", true)
+        );
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].value, "203.0.113.7");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_apps_live_in_one_list_at_a_time() {
+        let state = tempfile::tempdir().unwrap();
+        let engine = started(&state).await;
+        let packages = |names: &[&str]| {
+            names
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        engine
+            .set_apps(
+                RuleList::Never,
+                &packages(&["com.discord", "com.example.bank"]),
+            )
+            .await
+            .unwrap();
+        engine
+            .set_apps(RuleList::Always, &packages(&["org.mozilla.firefox"]))
+            .await
+            .unwrap();
+        let rules = engine.rules().await.unwrap();
+        let lists = app_lists(&engine.service().unwrap().rule_lists().await);
+        engine.shutdown().await;
+
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].app);
+        assert_eq!(rules[0].list, RuleList::Always);
+        assert_eq!(lists.allowed, ["org.mozilla.firefox"]);
+        assert!(lists.disallowed.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_import_with_apps_in_both_lists_keeps_the_always_ones() {
+        let state = tempfile::tempdir().unwrap();
+        let engine = started(&state).await;
+
+        let import = engine
+            .import_rules(
+                b"[always]\napp:org.mozilla.firefox\n[never]\napp:com.discord\nexample.com\n",
+            )
+            .await
+            .unwrap();
+        let rules = engine.rules().await.unwrap();
+        engine.shutdown().await;
+
+        assert_eq!((import.always, import.never), (1, 1));
+        assert_eq!(import.skipped.len(), 1);
+        assert_eq!(
+            (import.skipped[0].line, import.skipped[0].text.as_str()),
+            (4, "app:com.discord")
+        );
+        assert_eq!(rules.iter().filter(|rule| rule.app).count(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_server_calls_while_off_are_offline_and_local_services_are_kept() {
+        let state = tempfile::tempdir().unwrap();
+        let engine = started(&state).await;
+        engine
+            .import(&phone_bundle(), lan_over_reality())
+            .await
+            .unwrap();
+
+        let peers = engine.peers().await;
+        let free = engine.free_addresses().await;
+        let services = engine.services().await.unwrap();
+        let saved = engine
+            .set_local_services(vec![LocalServiceRecord {
+                name: "Phone file share".to_owned(),
+                protocol: ServiceProtocol::Tcp,
+                port: 8080,
+                level: Level::Lan,
+                announced: true,
+            }])
+            .await
+            .unwrap();
+        let listed = engine.local_services().await.unwrap();
+        engine.shutdown().await;
+
+        assert!(matches!(peers, Err(CoreError::Offline { .. })));
+        assert!(matches!(free, Err(CoreError::Offline { .. })));
+        assert!(services.services.is_empty());
+        assert_eq!(saved, listed);
+        assert_eq!(listed[0].port, 8080);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_bytes_that_are_not_a_bundle_are_invalid() {
         let state = tempfile::tempdir().unwrap();
-        let engine = Engine::start(state.path().to_owned(), Arc::new(NoTun))
-            .await
-            .unwrap();
+        let engine = started(&state).await;
 
         let refused = engine.import(b"{}", lan_over_reality()).await;
 
@@ -389,9 +776,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_a_sing_box_phones_bundle_is_previewed_and_refused() {
         let state = tempfile::tempdir().unwrap();
-        let engine = Engine::start(state.path().to_owned(), Arc::new(NoTun))
-            .await
-            .unwrap();
+        let engine = started(&state).await;
         let sing_box = bundle_for(PhoneApp::SingBox);
 
         let preview = preview_bundle(sing_box.clone()).unwrap();
@@ -413,9 +798,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_a_core_shut_down_refuses_calls_and_reports_off() {
         let state = tempfile::tempdir().unwrap();
-        let engine = Engine::start(state.path().to_owned(), Arc::new(NoTun))
-            .await
-            .unwrap();
+        let engine = started(&state).await;
 
         engine.shutdown().await;
 

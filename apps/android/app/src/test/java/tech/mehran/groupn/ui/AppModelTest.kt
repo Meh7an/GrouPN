@@ -42,12 +42,15 @@ class AppModelTest {
         var localNetwork: Boolean = false,
         var vpnConsent: Boolean = true,
         var notifications: Boolean = true,
+        var other: AnotherVpn? = null,
     ) : Permissions {
         override fun needsLocalNetwork() = localNetwork
 
         override fun needsVpnConsent() = vpnConsent
 
         override fun shouldAskNotifications() = notifications
+
+        override fun anotherVpn() = other
     }
 
     @Test
@@ -139,14 +142,54 @@ class AppModelTest {
     }
 
     @Test
-    fun theProfileButtonsSelectInPlace() {
+    fun theProfileButtonsAndTheExitSheetSelectInPlace() {
         val core = FakeCore()
         core.flow.value = status(Selection(Profile.LAN, ExitRoute.CDN))
         val model = AppModel(core, FakePermissions())
 
         model.select(Profile.INTERNET)
+        model.selectExit(ExitRoute.REALITY)
 
-        assertEquals(Selection(Profile.INTERNET, ExitRoute.CDN), core.status.value?.selection)
+        assertEquals(Selection(Profile.INTERNET, ExitRoute.REALITY), core.status.value?.selection)
+    }
+
+    @Test
+    fun aRefusalWhileAnotherVpnIsUpAsksToTurnItOff() {
+        val core = FakeCore()
+        core.flow.value = status(Selection(Profile.LAN, ExitRoute.REALITY))
+        val model = AppModel(core, FakePermissions(other = AnotherVpn("sing-box")))
+        model.open()
+        model.connect()
+
+        model.vpnAnswered(false)
+
+        assertEquals(Screen.Status, model.screen.value)
+        assertEquals(AnotherVpn("sing-box"), model.anotherVpn.value)
+        model.dismissAnotherVpn()
+        assertNull(model.anotherVpn.value)
+    }
+
+    @Test
+    fun backLeavesDetailScreensThenTabsThenTheApp() {
+        val core = FakeCore()
+        core.flow.value = status(Selection(Profile.LAN, ExitRoute.REALITY))
+        val model = AppModel(core, FakePermissions())
+        model.open()
+
+        model.openTab(Tab.PEERS)
+        model.open(Screen.Peer("desk-01"))
+        assertTrue(model.back())
+        assertEquals(Screen.Status, model.screen.value)
+        assertEquals(Tab.PEERS, model.tab.value)
+        assertTrue(model.back())
+        assertEquals(Tab.STATUS, model.tab.value)
+
+        model.openSettings()
+        model.open(Screen.Network)
+        assertTrue(model.back())
+        assertEquals(Screen.Settings, model.screen.value)
+        assertTrue(model.back())
+        assertFalse(model.back())
     }
 
     companion object {

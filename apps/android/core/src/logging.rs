@@ -2,15 +2,18 @@
 
 use std::{
     fmt::{self, Write},
+    io::Write as _,
     sync::{Arc, OnceLock, PoisonError, RwLock},
 };
 
+use agent::diagnostics::{self, LogRing};
+use shared::Timestamp;
 use tracing::{
     Event, Level, Subscriber,
     field::{Field, Visit},
 };
 use tracing_subscriber::{
-    Layer, filter::LevelFilter, layer::Context, prelude::*, registry::Registry,
+    Layer, filter::LevelFilter, fmt::MakeWriter, layer::Context, prelude::*, registry::Registry,
 };
 
 use crate::{Host, LogLevel};
@@ -42,12 +45,24 @@ impl<S: Subscriber> Layer<S> for ToHost {
         let metadata = event.metadata();
         let mut line = Line::default();
         event.record(&mut line);
-        host.log(
-            level(*metadata.level()),
-            metadata.target().to_owned(),
-            line.finish(),
+        let line = line.finish();
+        let mut kept = ring().make_writer();
+        let _ = writeln!(
+            kept,
+            "{} {} {}: {line}",
+            diagnostics::utc(Timestamp::now()),
+            metadata.level(),
+            metadata.target()
         );
+        drop(kept);
+        host.log(level(*metadata.level()), metadata.target().to_owned(), line);
     }
+}
+
+/// The core's recent lines, for the diagnostics report: the same ring the desktop agent keeps.
+pub fn ring() -> &'static LogRing {
+    static RING: OnceLock<LogRing> = OnceLock::new();
+    RING.get_or_init(LogRing::default)
 }
 
 fn level(level: Level) -> LogLevel {

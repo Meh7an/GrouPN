@@ -32,60 +32,51 @@ import tech.mehran.groupn.Strings
 /** Android's own always-on and lockdown settings, as the service last read them. */
 data class AlwaysOn(val alwaysOn: Boolean, val lockdown: Boolean)
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Settings' "Keep GrouPN on": always-on and lockdown as Android has them, and the way there. */
 @Composable
-fun SettingsScreen(alwaysOn: AlwaysOn?, back: () -> Unit, openVpnSettings: () -> Unit) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(Strings.SETTINGS) },
-                navigationIcon = { IconButton(back) { Icon(GroupnIcons.Back, null) } },
+fun KeepOnSection(alwaysOn: AlwaysOn?, openVpnSettings: () -> Unit) {
+    Column {
+        Text(
+            Strings.KEEP_GROUPN_ON,
+            Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        if (alwaysOn == null) {
+            SettingRow(Strings.ALWAYS_ON_UNKNOWN, null, RoundedCornerShape(24.dp, 24.dp, 8.dp, 8.dp))
+        } else {
+            SettingRow(
+                if (alwaysOn.alwaysOn) Strings.ALWAYS_ON_ON else Strings.ALWAYS_ON_OFF,
+                Strings.ALWAYS_ON_BODY,
+                RoundedCornerShape(24.dp, 24.dp, 8.dp, 8.dp),
             )
-        },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-            Text(
-                Strings.KEEP_GROUPN_ON,
-                Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            if (alwaysOn == null) {
-                SettingRow(Strings.ALWAYS_ON_UNKNOWN, null, RoundedCornerShape(24.dp, 24.dp, 8.dp, 8.dp))
-            } else {
-                SettingRow(
-                    if (alwaysOn.alwaysOn) Strings.ALWAYS_ON_ON else Strings.ALWAYS_ON_OFF,
-                    Strings.ALWAYS_ON_BODY,
-                    RoundedCornerShape(24.dp, 24.dp, 8.dp, 8.dp),
-                )
-                Spacer(Modifier.height(2.dp))
-                SettingRow(
-                    if (alwaysOn.lockdown) Strings.LOCKDOWN_ON else Strings.LOCKDOWN_OFF,
-                    Strings.LOCKDOWN_BODY,
-                    RoundedCornerShape(8.dp),
-                )
-            }
             Spacer(Modifier.height(2.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(8.dp, 8.dp, 24.dp, 24.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .clickable(role = Role.Button, onClick = openVpnSettings),
+            SettingRow(
+                if (alwaysOn.lockdown) Strings.LOCKDOWN_ON else Strings.LOCKDOWN_OFF,
+                Strings.LOCKDOWN_BODY,
+                RoundedCornerShape(8.dp),
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(8.dp, 8.dp, 24.dp, 24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clickable(role = Role.Button, onClick = openVpnSettings),
+        ) {
+            Row(
+                Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        Strings.CHANGE_IN_VPN_SETTINGS,
-                        Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Icon(GroupnIcons.External, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                }
+                Text(
+                    Strings.CHANGE_IN_VPN_SETTINGS,
+                    Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Icon(GroupnIcons.External, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
             }
         }
     }

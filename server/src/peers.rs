@@ -5,7 +5,9 @@
 //! keypair and VLESS UUID here.
 
 use diesel::{Connection, SqliteConnection};
-use shared::{AddressLease, DeviceKind, HostNumber, Peer, PeerName, Timestamp, api::ApiError};
+use shared::{
+    AddressLease, DeviceKind, HostNumber, Peer, PeerName, PhoneApp, Timestamp, api::ApiError,
+};
 
 use crate::{
     apply::{RouteChange, apply},
@@ -45,7 +47,10 @@ pub fn add_peer(
             revoked_at: None,
         })
     })?;
-    let set = [RouteChange::Set(stored.peer.host())];
+    let set = [RouteChange::Set(
+        stored.peer.host(),
+        stored.peer.phone_app(),
+    )];
     apply(conn, host, phone_routes(&stored.peer, &set))?;
     Ok(stored)
 }
@@ -104,6 +109,7 @@ pub struct Readdress {
     /// The peer's old address, `None` when it asked for the address it has.
     from: Option<HostNumber>,
     kind: DeviceKind,
+    app: PhoneApp,
 }
 
 impl Readdress {
@@ -121,7 +127,10 @@ impl Readdress {
             return Ok(());
         };
         let routes = match self.kind {
-            DeviceKind::App => vec![RouteChange::Remove(from), RouteChange::Set(self.lease.host)],
+            DeviceKind::App => vec![
+                RouteChange::Remove(from),
+                RouteChange::Set(self.lease.host, self.app),
+            ],
             DeviceKind::Node => Vec::new(),
         };
         apply(conn, host, &routes).map(drop)
@@ -151,6 +160,7 @@ pub fn commit_readdress(
                 lease,
                 from: None,
                 kind: peer.kind(),
+                app: peer.phone_app(),
             });
         }
         let active = repo::active_peers(conn)?;
@@ -164,27 +174,28 @@ pub fn commit_readdress(
             lease,
             from: Some(peer.host()),
             kind: peer.kind(),
+            app: peer.phone_app(),
         })
     })
 }
 
-/// A peer's own request to move to a free address (`AddressChangeRequest`). Nodes may, since
-/// their agent rewrites their `wg0.conf`; a phone cannot rewrite its sing-box profile, so
-/// only an admin moves it (Mehran, 2026-12-04).
+/// A peer's own request to move to a free address (`AddressChangeRequest`). Nodes and GrouPN
+/// phones may, since their agent rewrites their profile; a sing-box phone cannot rewrite its
+/// profile, so only an admin moves it (Mehran, 2026-12-04; GrouPN phones 2026-12-18).
 ///
 /// Only the database changes here. The hub drops replies to the old address once it applies
 /// the move, so the caller answers the request first and applies afterwards (Mehran,
 /// 2026-12-04).
 ///
 /// # Errors
-/// [`ApiError::AdminOnly`] for a phone; otherwise as [`commit_readdress`].
+/// [`ApiError::AdminOnly`] for a sing-box phone; otherwise as [`commit_readdress`].
 pub fn request_address(
     conn: &mut SqliteConnection,
     caller: &StoredPeer,
     new_host: HostNumber,
     now: Timestamp,
 ) -> Result<Readdress, Error> {
-    if caller.peer.kind() == DeviceKind::App {
+    if caller.peer.kind() == DeviceKind::App && !caller.peer.is_groupn_phone() {
         return Err(Error::Refused(ApiError::AdminOnly));
     }
     commit_readdress(conn, caller.peer.name(), new_host, now)
@@ -347,6 +358,19 @@ mod tests {
     }
 
     #[test]
+    fn test_add_groupn_phone_caps_its_live_route_as_wg_conf_does() {
+        let (mut db, hub) = imported("base");
+        let phone = peer("phone-09", DeviceKind::App, 21, &[]).with_phone_app(PhoneApp::Groupn);
+        add_peer(&mut db.conn, &hub, phone, NOW).unwrap();
+        assert!(
+            hub.file(WG_CONF)
+                .unwrap()
+                .contains("ip route replace 10.66.0.21/32 dev %i mtu 4064")
+        );
+        assert!(hub.take_calls().contains(&Call::SetRoute(host(21), 4064)));
+    }
+
+    #[test]
     fn test_add_refuses_taken_name_address_and_overlapping_subnet() {
         let (mut db, hub) = imported("cdn-edge-subnets");
         let taken_name = add_peer(
@@ -470,7 +494,21 @@ mod tests {
     }
 
     #[test]
-    fn test_request_address_node_may_phone_is_admin_only() {
+    fn test_request_address_groupn_phone_may_and_moves_its_capped_route() {
+        let (mut db, hub) = imported("base");
+        let phone = peer("phone-09", DeviceKind::App, 21, &[]).with_phone_app(PhoneApp::Groupn);
+        let stored = add_peer(&mut db.conn, &hub, phone, NOW).unwrap();
+        hub.take_calls();
+        let change = request_address(&mut db.conn, &stored, host(31), NOW).unwrap();
+        assert!(change.moved());
+        change.apply(&mut db.conn, &hub).unwrap();
+        let calls = hub.take_calls();
+        assert!(calls.contains(&Call::RemoveRoute(host(21))));
+        assert!(calls.contains(&Call::SetRoute(host(31), 4064)));
+    }
+
+    #[test]
+    fn test_request_address_node_may_sing_box_phone_is_admin_only() {
         let (mut db, hub) = imported("base");
         let phone = repo::find_active_peer(&mut db.conn, &name("phone-03"))
             .unwrap()

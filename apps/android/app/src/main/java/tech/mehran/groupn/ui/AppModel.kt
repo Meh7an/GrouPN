@@ -29,10 +29,24 @@ sealed interface Screen {
 
     data object VpnRefused : Screen
 
+    /** The four tabs; which one is [AppModel.tab]. */
     data object Status : Screen
 
     data object Settings : Screen
+
+    data class Peer(val name: String) : Screen
+
+    data object AddService : Screen
+
+    data object AppPicker : Screen
+
+    data object Network : Screen
+
+    data object Diagnostics : Screen
 }
+
+/** Another app holds Android's always-on VPN; `name` when GrouPN can tell which. */
+data class AnotherVpn(val name: String?)
 
 /** A sheet over the screen, each asked once at its moment (the canvas's permission order). */
 enum class Sheet { LOCAL_NETWORK, NOTIFICATIONS }
@@ -60,10 +74,17 @@ interface Permissions {
 
     /** Android 13 and later, not granted and not asked before. */
     fun shouldAskNotifications(): Boolean
+
+    /** After a refused consent: another app's VPN is up, so it is likely always-on. */
+    fun anotherVpn(): AnotherVpn?
 }
 
 /** The first run, the permissions and the Status screen, as one state machine (M4.2). */
-class AppModel(private val core: CoreGateway, private val permissions: Permissions) {
+class AppModel(
+    private val core: CoreGateway,
+    private val permissions: Permissions,
+    private val background: Background = { it() },
+) {
     private val screenFlow = MutableStateFlow<Screen>(Screen.Status)
     val screen: StateFlow<Screen> = screenFlow
 
@@ -75,6 +96,12 @@ class AppModel(private val core: CoreGateway, private val permissions: Permissio
 
     private val errorFlow = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = errorFlow
+
+    private val tabFlow = MutableStateFlow(Tab.STATUS)
+    val tab: StateFlow<Tab> = tabFlow
+
+    private val anotherVpnFlow = MutableStateFlow<AnotherVpn?>(null)
+    val anotherVpn: StateFlow<AnotherVpn?> = anotherVpnFlow
 
     /** The selection the connect in progress uses; null connects with the one saved. */
     private var connecting: Selection? = null
@@ -94,14 +121,33 @@ class AppModel(private val core: CoreGateway, private val permissions: Permissio
         screenFlow.value = Screen.Settings
     }
 
+    /** Network opens from Status's card or from Settings, and goes back there. */
+    private var networkFrom: Screen = Screen.Status
+
+    fun open(screen: Screen) {
+        if (screen == Screen.Network) networkFrom = screenFlow.value
+        screenFlow.value = screen
+    }
+
+    fun openTab(tab: Tab) {
+        tabFlow.value = tab
+        screenFlow.value = Screen.Status
+    }
+
     /** Back from a screen; false when the activity should close. */
     fun back(): Boolean {
         val hasBundle = core.status.value?.selection != null
         screenFlow.value = when (screenFlow.value) {
             is Screen.Review, is Screen.WrongBundle -> Screen.Scan
-            Screen.Settings -> Screen.Status
+            Screen.Settings, Screen.Diagnostics -> Screen.Status
+            Screen.Network -> networkFrom
+            is Screen.Peer, Screen.AddService, Screen.AppPicker -> Screen.Status
             Screen.Scan, Screen.VpnPermission, Screen.VpnRefused -> if (hasBundle) Screen.Status else return false
-            Screen.Status -> return false
+            Screen.Status -> {
+                if (tabFlow.value == Tab.STATUS) return false
+                tabFlow.value = Tab.STATUS
+                Screen.Status
+            }
         }
         return true
     }
@@ -185,9 +231,19 @@ class AppModel(private val core: CoreGateway, private val permissions: Permissio
         requestFlow.value = null
         if (allowed) {
             start()
+            return
+        }
+        val another = permissions.anotherVpn()
+        if (another != null) {
+            anotherVpnFlow.value = another
+            screenFlow.value = Screen.Status
         } else {
             screenFlow.value = Screen.VpnRefused
         }
+    }
+
+    fun dismissAnotherVpn() {
+        anotherVpnFlow.value = null
     }
 
     private fun start() {
@@ -221,8 +277,21 @@ class AppModel(private val core: CoreGateway, private val permissions: Permissio
     fun select(profile: Profile) {
         val current = core.status.value?.selection ?: return
         if (current.profile == profile) return
+        change(Selection(profile, current.exit))
+    }
+
+    /** The exit route sheet: in place while connected, for the next connect when off. */
+    fun selectExit(exit: ExitRoute) {
+        val current = core.status.value?.selection ?: return
+        if (current.exit == exit) return
+        change(Selection(current.profile, exit))
+    }
+
+    /** A change of selection reconnects, which may wait on the exit: never on the main thread. */
+    private fun change(selection: Selection) = background {
         try {
-            core.select(Selection(profile, current.exit))
+            errorFlow.value = null
+            core.select(selection)
         } catch (error: Exception) {
             errorFlow.value = Strings.connectFailed(error.message.orEmpty())
         }

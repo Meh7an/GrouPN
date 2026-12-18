@@ -2,6 +2,7 @@ package tech.mehran.groupn.vpn
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.IpPrefix
 import android.net.Network
@@ -10,8 +11,14 @@ import android.os.Build
 import android.util.Log
 import java.net.InetAddress
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import tech.mehran.groupn.MainActivity
 import tech.mehran.groupn.core.CoreRuntime
 import tech.mehran.groupn.core.VpnHost
@@ -32,21 +39,30 @@ import uniffi.mobile_core.TunRequest
  */
 class GroupnVpnService : VpnService(), VpnHost {
     private val worker = Executors.newSingleThreadExecutor()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var networks: PhysicalNetworks
+    private lateinit var settings: AppSettings
 
     @Volatile
     private var underlying: Network? = null
     private var shown: HeroKind? = null
 
+    /** Until when a start keeps the service up while nothing runs yet (the change it was started for). */
+    @Volatile
+    private var graceUntil = 0L
+
     private val listener: (Status) -> Unit = { status ->
         val kind = StatusText.of(status, Notifications::clockTime).kind
-        Notifications.update(this, status)
-        Notifications.alert(this, shown, kind)
+        Notifications.update(this, status, pausedFlow.value)
+        if (settings.alerts.value) Notifications.alert(this, shown, kind)
         shown = kind
+        GroupnTileService.refresh(this)
+        if (System.currentTimeMillis() > graceUntil && !settings.wanted && !narrow(status)) worker.execute(::finish)
     }
 
     override fun onCreate() {
         super.onCreate()
+        settings = AppSettings.of(this)
         Notifications.createChannels(this)
         CoreRuntime.start(this)
         CoreRuntime.attach(this)
@@ -58,32 +74,76 @@ class GroupnVpnService : VpnService(), VpnHost {
                 .onFailure { Log.w(TAG, "the core refused the network: ${it.message}") }
         }
         networks.start()
+        NetworkWatch.start(this)
+        scope.launch {
+            combine(NetworkWatch.now, settings.choice, ::Pair).collect { (now, choice) ->
+                worker.execute { follow(now, choice) }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         goForeground()
+        graceUntil = System.currentTimeMillis() + START_GRACE_MILLIS
         alwaysOnFlow.value = AlwaysOn(isAlwaysOn, isLockdownEnabled)
         when (intent?.action) {
-            ACTION_DISCONNECT -> worker.execute(::disconnect)
+            ACTION_KEEP -> Unit
+            ACTION_DISCONNECT -> worker.execute {
+                settings.wanted = false
+                pausedFlow.value = false
+                disconnect()
+            }
             else -> {
                 val selection = intent?.selection()
-                worker.execute { connect(selection) }
+                worker.execute {
+                    settings.wanted = true
+                    connect(selection)
+                }
             }
         }
         return START_STICKY
     }
 
     override fun onRevoke() {
-        worker.execute(::disconnect)
+        worker.execute {
+            settings.wanted = false
+            pausedFlow.value = false
+            disconnect()
+        }
         super.onRevoke()
     }
 
     override fun onDestroy() {
+        scope.cancel()
         CoreRuntime.removeListener(listener)
         CoreRuntime.attach(null)
         networks.stop()
         worker.shutdown()
         super.onDestroy()
+    }
+
+    /**
+     * "Use GrouPN on": off on a network not chosen while the user wants it on (always rules keep
+     * the narrow VPN), and back on when a chosen one returns. Runs on the worker.
+     */
+    private fun follow(now: NetworkNow, choice: NetworkChoice) {
+        if (now is NetworkNow.Wifi && now.name != null) settings.saw(now.name, System.currentTimeMillis())
+        if (!settings.wanted || now == NetworkNow.None) return
+        val allowed = choice.allows(now)
+        val connection = CoreRuntime.status.value?.connection
+        when {
+            !allowed && !pausedFlow.value -> {
+                Log.i(TAG, "not a chosen network; turning off until one returns")
+                pausedFlow.value = true
+                if (connection !is Connection.Off) runCatching { CoreRuntime.disconnect() }
+                Notifications.update(this, CoreRuntime.status.value, paused = true)
+            }
+            allowed && pausedFlow.value -> {
+                Log.i(TAG, "a chosen network is back; connecting")
+                pausedFlow.value = false
+                connect(null)
+            }
+        }
     }
 
     override fun establish(request: TunRequest): Int = try {
@@ -108,6 +168,11 @@ class GroupnVpnService : VpnService(), VpnHost {
             }
         }
         request.dnsServers.forEach { builder.addDnsServer(it) }
+        if (request.allowedApps.isNotEmpty()) {
+            (request.allowedApps + packageName).forEach { name -> takeApp(name) { builder.addAllowedApplication(it) } }
+        } else {
+            request.disallowedApps.forEach { name -> takeApp(name) { builder.addDisallowedApplication(it) } }
+        }
         underlying?.let { builder.setUnderlyingNetworks(arrayOf(it)) }
         builder.establish()?.detachFd() ?: -1
     } catch (error: Exception) {
@@ -116,11 +181,20 @@ class GroupnVpnService : VpnService(), VpnHost {
     }
 
     private fun goForeground() {
-        val notification = Notifications.running(this, CoreRuntime.status.value)
+        val notification = Notifications.running(this, CoreRuntime.status.value, pausedFlow.value)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(Notifications.RUNNING_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(Notifications.RUNNING_ID, notification)
+        }
+    }
+
+    /** An app rule for a package no longer installed is left out, not a failed interface. */
+    private fun takeApp(name: String, add: (String) -> Unit) {
+        try {
+            add(name)
+        } catch (_: PackageManager.NameNotFoundException) {
+            Log.i(TAG, "$name is not installed; its app rule waits")
         }
     }
 
@@ -129,6 +203,12 @@ class GroupnVpnService : VpnService(), VpnHost {
         if (CoreRuntime.status.value?.selection == null) {
             Log.i(TAG, "no bundle imported; nothing to connect")
             finish()
+            return
+        }
+        if (!settings.choice.value.allows(NetworkWatch.now.value)) {
+            Log.i(TAG, "not a chosen network; connecting when one returns")
+            pausedFlow.value = true
+            Notifications.update(this, CoreRuntime.status.value, paused = true)
             return
         }
         if (!networks.waitForResolvers(NETWORK_WAIT_MILLIS)) {
@@ -149,14 +229,16 @@ class GroupnVpnService : VpnService(), VpnHost {
     private fun disconnect() {
         runCatching { CoreRuntime.disconnect() }
             .onFailure { Log.w(TAG, "disconnect failed: ${it.message}") }
-        val status = CoreRuntime.status.value
-        val narrow = status != null && (status.alwaysRules > 0u || status.servicesKept > 0u)
-        if (!narrow) finish()
+        if (!narrow(CoreRuntime.status.value)) finish()
     }
 
-    /** Stops the service when nothing runs in the VPN. */
+    /** Off still keeps a narrow VPN for always rules and kept services. */
+    private fun narrow(status: Status?): Boolean =
+        status != null && (status.alwaysRules > 0u || status.servicesKept > 0u)
+
+    /** Stops the service when nothing runs in the VPN and no chosen network is awaited. */
     private fun finish() {
-        if (CoreRuntime.status.value?.connection !is Connection.Off) return
+        if (CoreRuntime.status.value?.connection !is Connection.Off || pausedFlow.value) return
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -177,6 +259,10 @@ class GroupnVpnService : VpnService(), VpnHost {
         private const val SESSION = "GrouPN"
         const val ACTION_CONNECT = "tech.mehran.groupn.CONNECT"
         const val ACTION_DISCONNECT = "tech.mehran.groupn.DISCONNECT"
+
+        /** Runs the service without connecting: the narrow VPN for always rules and kept services. */
+        const val ACTION_KEEP = "tech.mehran.groupn.KEEP"
+        private const val START_GRACE_MILLIS = 15_000L
         const val EXTRA_PROFILE = "profile"
         const val EXTRA_EXIT = "exit"
         private const val NETWORK_WAIT_MILLIS = 30_000L
@@ -188,6 +274,11 @@ class GroupnVpnService : VpnService(), VpnHost {
         /** Android's always-on and lockdown for GrouPN, as the service last read them. */
         val alwaysOn: StateFlow<AlwaysOn?> = alwaysOnFlow
 
+        private val pausedFlow = MutableStateFlow(false)
+
+        /** Off by itself on a network the user did not choose, until a chosen one returns. */
+        val paused: StateFlow<Boolean> = pausedFlow
+
         fun connectIntent(context: android.content.Context, selection: Selection?): Intent =
             Intent(context, GroupnVpnService::class.java).setAction(ACTION_CONNECT).apply {
                 selection?.let {
@@ -198,5 +289,8 @@ class GroupnVpnService : VpnService(), VpnHost {
 
         fun disconnectIntent(context: android.content.Context): Intent =
             Intent(context, GroupnVpnService::class.java).setAction(ACTION_DISCONNECT)
+
+        fun keepIntent(context: android.content.Context): Intent =
+            Intent(context, GroupnVpnService::class.java).setAction(ACTION_KEEP)
     }
 }

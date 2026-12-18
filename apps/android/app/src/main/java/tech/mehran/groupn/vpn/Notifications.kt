@@ -43,30 +43,37 @@ object Notifications {
         )
     }
 
-    /** The service's notification: the hero's title and first route, and its one action. */
-    fun running(context: Context, status: Status?): Notification {
+    /**
+     * The service's notification: the hero's title and first route, and its one action; while
+     * paused on a network not chosen, that it waits for one.
+     */
+    fun running(context: Context, status: Status?, paused: Boolean = false): Notification {
         val text = status?.let { StatusText.of(it, ::clockTime) }
+        val title = if (paused) Strings.PAUSED_TITLE else text?.title ?: Strings.STARTING
+        val body = if (paused) Strings.PAUSED_BODY else text?.routes?.firstOrNull()?.label.orEmpty()
         val builder = Notification.Builder(context, CHANNEL_VPN)
             .setSmallIcon(R.drawable.ic_stat_groupn)
-            .setContentTitle(text?.title ?: Strings.STARTING)
-            .setContentText(text?.routes?.firstOrNull()?.label.orEmpty())
+            .setContentTitle(title)
+            .setContentText(body)
             .setContentIntent(openApp(context))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
         if (text != null) {
-            val action = if (text.stops) GroupnVpnService.ACTION_DISCONNECT else GroupnVpnService.ACTION_CONNECT
+            val stops = text.stops || paused
+            val action = if (stops) GroupnVpnService.ACTION_DISCONNECT else GroupnVpnService.ACTION_CONNECT
             val intent = Intent(context, GroupnVpnService::class.java).setAction(action)
             val pending = PendingIntent.getService(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-            builder.addAction(Notification.Action.Builder(null, text.button, pending).build())
+            val label = if (paused) Strings.TURN_OFF else text.button
+            builder.addAction(Notification.Action.Builder(null, label, pending).build())
         }
         return builder.build()
     }
 
-    fun update(context: Context, status: Status) {
+    fun update(context: Context, status: Status?, paused: Boolean) {
         if (!allowed(context)) return
         context.getSystemService(NotificationManager::class.java)
-            .notify(RUNNING_ID, running(context, status))
+            .notify(RUNNING_ID, running(context, status, paused))
     }
 
     /** Down after it was up, or back after it was down. */

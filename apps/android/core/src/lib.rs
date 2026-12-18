@@ -8,6 +8,7 @@
 #![cfg(unix)]
 
 mod bundle;
+mod directory;
 mod engine;
 mod logging;
 mod platform;
@@ -27,6 +28,10 @@ use tokio::{runtime::Runtime, task::JoinHandle};
 use crate::engine::Engine;
 pub use crate::{
     bundle::{BundleKind, BundlePreview, preview_bundle},
+    directory::{
+        Level, LocalServiceRecord, PeerKind, PeerRecord, RuleList, RuleRecord, ServiceList,
+        ServiceProtocol, ServiceReach, ServiceRecord,
+    },
     status::{
         Connection, ExitRoute, Profile, ReconnectCause, RouteState, Routes, Selection, Status,
         TunnelStatus,
@@ -70,6 +75,12 @@ pub struct TunRequest {
     pub excluded_routes: Vec<String>,
     pub dns_servers: Vec<String>,
     pub mtu: u16,
+    /// Only these packages use the VPN (`addAllowedApplication`, with the app itself); when
+    /// empty, every package but `disallowed_apps` does.
+    pub allowed_apps: Vec<String>,
+    /// These packages keep out of the VPN (`addDisallowedApplication`); empty when
+    /// `allowed_apps` is not.
+    pub disallowed_apps: Vec<String>,
 }
 
 /// The physical network Android routes by now (`ConnectivityManager`'s default network).
@@ -109,20 +120,37 @@ pub struct SkippedRule {
     pub reason: String,
 }
 
+/// The diagnostics report, redacted as the desktop's export is.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DiagnosticsReport {
+    pub file_name: String,
+    pub text: String,
+}
+
 /// Why a call failed; `reason` is for the log and the error message.
 #[derive(Debug, uniffi::Error)]
-#[uniffi(flat_error)]
 pub enum CoreError {
     /// The bundle, rules or network given are not valid.
     Invalid { reason: String },
     /// The agent refused or failed.
     Failed { reason: String },
+    /// The call needs the server, which this phone cannot reach now: off, in the Internet
+    /// profile, between connections, or no answer.
+    Offline { reason: String },
+    /// Another peer, `by`, has the address asked for.
+    AddressTaken { by: String },
+    /// Only an admin can make this change.
+    AdminOnly,
 }
 
 impl fmt::Display for CoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Invalid { reason } | Self::Failed { reason } => f.write_str(reason),
+            Self::Invalid { reason } | Self::Failed { reason } | Self::Offline { reason } => {
+                f.write_str(reason)
+            }
+            Self::AddressTaken { by } => write!(f, "{by} already uses that address"),
+            Self::AdminOnly => f.write_str("only an admin can make this change"),
         }
     }
 }
@@ -218,18 +246,140 @@ impl Core {
         self.runtime.block_on(self.engine.select(selection.into()))
     }
 
-    /// Replaces the routing rules and the adapter rules with a rules file's (`groupn-rules/3`).
+    /// The routing rules, *always* first.
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn rules(&self) -> Result<Vec<RuleRecord>, CoreError> {
+        self.runtime.block_on(self.engine.rules())
+    }
+
+    /// Adds a domain (with its subdomains or not), address or range to `list`.
+    ///
+    /// # Errors
+    /// [`CoreError::Invalid`] for a value that is no rule or a rule a list holds already;
+    /// otherwise the agent's refusal of the new plan.
+    pub fn add_rule(
+        &self,
+        list: RuleList,
+        value: String,
+        subdomains: bool,
+    ) -> Result<(), CoreError> {
+        self.runtime
+            .block_on(self.engine.add_rule(list, &value, subdomains))
+    }
+
+    /// Removes the rule `rule` names.
+    ///
+    /// # Errors
+    /// When no list holds it, or the agent refuses the new plan.
+    pub fn remove_rule(&self, rule: RuleRecord) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.remove_rule(&rule))
+    }
+
+    /// Makes `packages` the application rules, all in `list`: *never* is "all apps except
+    /// these", *always* is "only these apps". The other list's applications go.
+    ///
+    /// # Errors
+    /// For a package name that is no application id, or the agent's refusal.
+    pub fn set_apps(&self, list: RuleList, packages: Vec<String>) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.set_apps(list, &packages))
+    }
+
+    /// Adds a rules file's rules (`groupn-rules/3`) to the lists.
     ///
     /// # Errors
     /// Returns the agent's refusal of the new plan.
-    pub fn set_rules(&self, rules_file: String) -> Result<RulesImport, CoreError> {
+    pub fn import_rules(&self, rules_file: String) -> Result<RulesImport, CoreError> {
         self.runtime
-            .block_on(self.engine.set_rules(rules_file.as_bytes()))
+            .block_on(self.engine.import_rules(rules_file.as_bytes()))
     }
 
-    /// The rules as a rules file.
-    pub fn rules(&self) -> String {
-        self.engine.rules()
+    /// The rules as a rules file, for export.
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn rules_file(&self) -> Result<String, CoreError> {
+        self.runtime.block_on(self.engine.rules_file())
+    }
+
+    /// The peers as the server lists them now.
+    ///
+    /// # Errors
+    /// [`CoreError::Offline`] unless connected in LAN or Full.
+    pub fn peers(&self) -> Result<Vec<PeerRecord>, CoreError> {
+        self.runtime.block_on(self.engine.peers())
+    }
+
+    /// The peers' services with this phone's levels: read now while connected in LAN or Full,
+    /// otherwise the list saved at the last sync.
+    ///
+    /// # Errors
+    /// When the server is reachable in principle but does not answer.
+    pub fn services(&self) -> Result<ServiceList, CoreError> {
+        self.runtime.block_on(self.engine.services())
+    }
+
+    /// Sets this phone's level for one peer's service; `None` follows the peer's own.
+    ///
+    /// # Errors
+    /// For a service the saved list does not hold, or the agent's refusal.
+    pub fn set_service_level(
+        &self,
+        peer: String,
+        protocol: ServiceProtocol,
+        port: u16,
+        level: Option<Level>,
+    ) -> Result<(), CoreError> {
+        self.runtime
+            .block_on(self.engine.set_service_level(&peer, protocol, port, level))
+    }
+
+    /// The services this phone offers.
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn local_services(&self) -> Result<Vec<LocalServiceRecord>, CoreError> {
+        self.runtime.block_on(self.engine.local_services())
+    }
+
+    /// Replaces the services this phone offers; they are announced now when the server can be
+    /// reached, otherwise at the next sync.
+    ///
+    /// # Errors
+    /// [`CoreError::Invalid`] for a name or port the server would refuse.
+    pub fn set_local_services(
+        &self,
+        services: Vec<LocalServiceRecord>,
+    ) -> Result<Vec<LocalServiceRecord>, CoreError> {
+        self.runtime
+            .block_on(self.engine.set_local_services(services))
+    }
+
+    /// The host numbers the server has free.
+    ///
+    /// # Errors
+    /// [`CoreError::Offline`] unless connected in LAN or Full.
+    pub fn free_addresses(&self) -> Result<Vec<u32>, CoreError> {
+        self.runtime.block_on(self.engine.free_addresses())
+    }
+
+    /// Moves this phone to the overlay's host `host` (2 to 254) and returns the new address.
+    ///
+    /// # Errors
+    /// [`CoreError::Invalid`] for a host out of range, [`CoreError::AddressTaken`],
+    /// [`CoreError::AdminOnly`] where the server lets only an admin move phones, or
+    /// [`CoreError::Offline`].
+    pub fn request_address(&self, host: u32) -> Result<String, CoreError> {
+        self.runtime.block_on(self.engine.request_address(host))
+    }
+
+    /// The diagnostics report, with `client` describing the app.
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn diagnostics(&self, client: String) -> Result<DiagnosticsReport, CoreError> {
+        self.runtime.block_on(self.engine.diagnostics(&client))
     }
 
     /// Tells the core which physical network Android routes by now, or that there is none.

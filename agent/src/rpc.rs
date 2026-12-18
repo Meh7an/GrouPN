@@ -7,21 +7,22 @@
 //! address changes, and the [`sync`] task keeps the profile current (M3.4). Rules files wait
 //! for their format (M5.5).
 
-use std::{io, sync::Arc, time::Duration};
+use std::{fmt, io, num::NonZeroU16, sync::Arc, time::Duration};
 
 use contract::{
-    AgentError, BundleSummary, CONTRACT_REVISION, MappingError, ServiceLevelChange,
+    AgentError, BundleSummary, CONTRACT_REVISION, MappingError, ServiceLevelChange, ServiceView,
     admin_outcome_to_proto, v1,
 };
 use ipc::PeerInfo;
 use shared::{
-    AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules, AdminOutcome, AgentStatus,
-    ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit, LocalService, Peer, PeerStatus,
-    Profile, RULES_FILE_NAME, RoutingRule, RuleError, RuleListKind, RuleLists, Selection,
-    ServiceLevelOverride, ServiceSpec, Timestamp, ValidationError,
+    AccessLevel, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules, AddressLease,
+    AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
+    LocalService, Peer, PeerName, PeerStatus, Profile, Protocol, RULES_FILE_NAME, RoutingRule,
+    RuleError, RuleImport, RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec,
+    Timestamp, ValidationError,
     api::{
-        AddressChangeRequest, AdminChallengeRequest, Exits, ServiceList, SetServices,
-        SignedAdminAction, check_services,
+        AddressChangeRequest, AdminChallengeRequest, ApiError, Exits, FreeAddresses, PeerList,
+        ServiceList, SetServices, SignedAdminAction, check_services,
     },
     bundle::{BUNDLE_EXTENSION, BundleFile},
 };
@@ -56,9 +57,42 @@ const CONFIRM_TRIES: u32 = 15;
 
 /// Why a call did not succeed: refused under the contract, or a fault below it.
 #[derive(Debug)]
-enum Fault {
+pub enum Fault {
     Refused(contract::Error),
     Status(Status),
+}
+
+impl Fault {
+    /// The companion's refusal, when the companion is what refused.
+    pub fn server_refusal(&self) -> Option<&ApiError> {
+        match self {
+            Self::Refused(contract::Error::Server(refusal)) => Some(refusal),
+            _ => None,
+        }
+    }
+
+    /// Whether the call needed the server and this device could not reach it now: off, in the
+    /// internet profile, between connections, or no answer.
+    pub fn is_offline(&self) -> bool {
+        matches!(
+            self,
+            Self::Refused(contract::Error::Agent(
+                AgentError::NotConnected
+                    | AgentError::LanUnavailable { .. }
+                    | AgentError::Busy
+                    | AgentError::ServerUnreachable
+            ))
+        )
+    }
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(error) => error.fmt(f),
+            Self::Status(status) => f.write_str(status.message()),
+        }
+    }
 }
 
 impl From<AgentError> for Fault {
@@ -211,6 +245,26 @@ impl AgentService {
             diagnostics: DiagnosticsSources::default(),
             updates: None,
         })
+    }
+
+    /// Serves `handle` inside an app that embeds the agent and calls these methods itself, with
+    /// no server and no status stream (mobile-core). The caller has already given the agent what
+    /// `saved` holds.
+    #[must_use]
+    pub fn embedded(handle: AgentHandle, store: Store, saved: Saved) -> Self {
+        let (_never_stopping, stopping) = watch::channel(false);
+        Self {
+            inner: Arc::new(Inner {
+                handle,
+                store,
+                saved: Mutex::new(saved),
+                stopping,
+                wake: Notify::new(),
+            }),
+            companion: Companion::default(),
+            diagnostics: DiagnosticsSources::default(),
+            updates: None,
+        }
     }
 
     /// Answers the update calls with `updates`; without it they are unavailable.
@@ -421,35 +475,45 @@ impl AgentService {
     }
 
     async fn list_peers_now(&self) -> Result<v1::PeerList, Fault> {
+        Ok(self.peers().await?.into())
+    }
+
+    /// The peers as the server lists them now; the profile and the saved directory follow.
+    ///
+    /// # Errors
+    /// Without the overlay, or when the server does not answer.
+    pub async fn peers(&self) -> Result<PeerList, Fault> {
         self.check_overlay()?;
         let peers = self.companion.peers().await?;
         self.refresh(None, Some(&peers.peers)).await;
         self.learn(Some(&peers.peers), None).await;
-        Ok(peers.into())
+        Ok(peers)
+    }
+
+    async fn list_services_now(&self) -> Result<v1::ServiceList, Fault> {
+        let (views, as_of) = self.services().await?;
+        Ok(contract::service_list_to_proto(views, as_of))
     }
 
     /// The services, each with this device's level for it. Connected in `lan` or `full` they
     /// are read from the server now, and the saved list follows. In any other state, off or in
     /// the internet profile included, no call is made: the list saved at the last sync answers,
-    /// with the time of that sync in `as_of`, and an empty one for a device that never synced.
-    async fn list_services_now(&self) -> Result<v1::ServiceList, Fault> {
+    /// with the time of that sync, and an empty one for a device that never synced.
+    ///
+    /// # Errors
+    /// When the server is reachable in principle but does not answer.
+    pub async fn services(&self) -> Result<(Vec<ServiceView>, Option<Timestamp>), Fault> {
         if self.check_overlay().is_ok() {
             let services = self.companion.services().await?;
             self.learn(None, Some(&services)).await;
             let overrides = self.saved().await.service_levels.clone();
-            let views = pins::views(&services.services, &overrides);
-            return Ok(contract::service_list_to_proto(views, None));
+            return Ok((pins::views(&services.services, &overrides), None));
         }
         let saved = self.saved().await;
         let views = pins::views(&saved.directory.services, &saved.service_levels);
-        Ok(contract::service_list_to_proto(
-            views,
-            saved.directory.services_as_of,
-        ))
+        Ok((views, saved.directory.services_as_of))
     }
 
-    /// Sets, or with no level clears, this device's level for one announced service, and
-    /// applies it at once: the pins follow without a reconnect.
     async fn set_service_level_now(
         &self,
         request: v1::SetServiceLevelRequest,
@@ -460,30 +524,44 @@ impl AgentService {
                 "service levels are for the current profile in this version: leave profile unset",
             )));
         }
+        self.set_level_for(change.peer, change.protocol, change.port, change.level)
+            .await?;
+        Ok(v1::Done {})
+    }
+
+    /// Sets, or with no level clears, this device's level for one announced service, and
+    /// applies it at once: the pins follow without a reconnect.
+    ///
+    /// # Errors
+    /// For a service the saved directory does not hold, or a plan the agent refuses.
+    pub async fn set_level_for(
+        &self,
+        peer: PeerName,
+        protocol: Protocol,
+        port: NonZeroU16,
+        level: Option<AccessLevel>,
+    ) -> Result<(), Fault> {
         let mut saved = self.saved().await;
-        if !saved
-            .directory
-            .announces(&change.peer, change.protocol, change.port)
-        {
+        if !saved.directory.announces(&peer, protocol, port) {
             return Err(AgentError::ServiceNotFound {
-                peer: change.peer,
-                protocol: change.protocol,
-                port: change.port,
+                peer,
+                protocol,
+                port,
             }
             .into());
         }
         let mut levels = saved.service_levels.clone();
         levels.retain(|over| {
             over.profile.is_some()
-                || over.peer != change.peer
-                || over.protocol != change.protocol
-                || over.port != change.port
+                || over.peer != peer
+                || over.protocol != protocol
+                || over.port != port
         });
-        if let Some(level) = change.level {
+        if let Some(level) = level {
             levels.push(ServiceLevelOverride {
-                peer: change.peer,
-                protocol: change.protocol,
-                port: change.port,
+                peer,
+                protocol,
+                port,
                 level,
                 profile: None,
             });
@@ -492,28 +570,46 @@ impl AgentService {
         self.handle().set_services(known).await?;
         saved.service_levels = levels;
         self.save(&saved);
-        Ok(v1::Done {})
+        Ok(())
     }
 
     async fn free_addresses_now(&self) -> Result<v1::FreeAddresses, Fault> {
-        self.check_overlay()?;
-        Ok(self.companion.free_addresses().await?.into())
+        Ok(self.free_addresses().await?.into())
     }
 
-    /// Moves this device: the server's lease, the profile saved with the new address, WireGuard
-    /// up on it, then a call from it to confirm the hub followed. The lease is committed on the
-    /// server, so it stands even when the confirmation fails; the sync keeps trying.
+    /// The host numbers the server has free.
+    ///
+    /// # Errors
+    /// Without the overlay, or when the server does not answer.
+    pub async fn free_addresses(&self) -> Result<FreeAddresses, Fault> {
+        self.check_overlay()?;
+        Ok(self.companion.free_addresses().await?)
+    }
+
     async fn request_address_now(
         &self,
         request: v1::RequestAddressRequest,
     ) -> Result<v1::AddressLease, Fault> {
         let request = AddressChangeRequest::try_from(request)?;
+        Ok(self.move_to_address(&request).await?.into())
+    }
+
+    /// Moves this device: the server's lease, the profile saved with the new address, WireGuard
+    /// up on it, then a call from it to confirm the hub followed. The lease is committed on the
+    /// server, so it stands even when the confirmation fails; the sync keeps trying.
+    ///
+    /// # Errors
+    /// Without the overlay or a profile, or when the server refuses the address.
+    pub async fn move_to_address(
+        &self,
+        request: &AddressChangeRequest,
+    ) -> Result<AddressLease, Fault> {
         self.check_overlay()?;
         let mut saved = self.saved().await;
         let profile = saved.profile.clone().ok_or(AgentError::NoProfile)?;
-        let lease = self.companion.request_address(&request).await?;
+        let lease = self.companion.request_address(request).await?;
         if lease.host == profile.peer.host() {
-            return Ok(lease.into());
+            return Ok(lease);
         }
         let peer = &profile.peer;
         let moved = Peer::new(
@@ -537,7 +633,7 @@ impl AgentService {
             warn!("the server did not answer at the new address yet; the sync keeps trying");
         }
         self.inner.wake.notify_one();
-        Ok(lease.into())
+        Ok(lease)
     }
 
     /// Calls the companion from the new address until it answers or the tries run out.
@@ -551,12 +647,11 @@ impl AgentService {
         false
     }
 
-    async fn local_services(&self) -> Vec<LocalService> {
+    /// The services this device announces, as saved.
+    pub async fn local_services(&self) -> Vec<LocalService> {
         self.saved().await.services.clone()
     }
 
-    /// Checks and saves this device's services, then announces them when the server can be
-    /// reached; otherwise the next sync round does.
     async fn set_local_services_now(
         &self,
         request: v1::SetLocalServicesRequest,
@@ -566,6 +661,18 @@ impl AgentService {
             .into_iter()
             .map(LocalService::try_from)
             .collect::<Result<Vec<_>, _>>()?;
+        Ok(self.replace_local_services(services).await?.into())
+    }
+
+    /// Checks and saves this device's services, then announces them when the server can be
+    /// reached; otherwise the next sync round does.
+    ///
+    /// # Errors
+    /// For services the server would refuse (a port twice, a name too long).
+    pub async fn replace_local_services(
+        &self,
+        services: Vec<LocalService>,
+    ) -> Result<Vec<LocalService>, Fault> {
         let specs: Vec<ServiceSpec> = services.iter().map(|local| local.service.clone()).collect();
         check_services(&specs).map_err(|refusal| Fault::Refused(refusal.into()))?;
         let mut saved = self.saved().await;
@@ -578,7 +685,7 @@ impl AgentService {
             warn!(%error, "the services are saved; the next sync announces them");
         }
         self.inner.wake.notify_one();
-        Ok(services.into())
+        Ok(services)
     }
 
     fn handle(&self) -> &AgentHandle {
@@ -587,7 +694,7 @@ impl AgentService {
 
     /// The diagnostics report, redacted with the saved profile's values. The profile itself
     /// never goes into it.
-    async fn diagnostics_report(&self, client: &str) -> diagnostics::Report {
+    pub async fn diagnostics_report(&self, client: &str) -> diagnostics::Report {
         let (profile, kept) = {
             let saved = self.saved().await;
             (saved.profile.clone(), self.kept_lines(&saved))
@@ -647,6 +754,15 @@ impl AgentService {
         lines
     }
 
+    /// This device's own peer name, once it has a profile.
+    pub async fn own_name(&self) -> Option<PeerName> {
+        self.saved()
+            .await
+            .profile
+            .as_ref()
+            .map(|profile| profile.peer.name().clone())
+    }
+
     async fn saved(&self) -> MutexGuard<'_, Saved> {
         self.inner.saved.lock().await
     }
@@ -662,7 +778,11 @@ impl AgentService {
         self.handle().status().borrow().selection
     }
 
-    async fn connect_with(&self, selection: Option<Selection>) -> Result<v1::Done, Fault> {
+    /// Connects with `selection`, or with the one saved, and saves that it is connected.
+    ///
+    /// # Errors
+    /// The agent's refusal: no profile, an exit the profile lacks, a plan not applied.
+    pub async fn connect_with(&self, selection: Option<Selection>) -> Result<v1::Done, Fault> {
         let mut saved = self.saved().await;
         self.handle().connect(selection).await?;
         saved.connected = true;
@@ -671,7 +791,11 @@ impl AgentService {
         Ok(v1::Done {})
     }
 
-    async fn disconnect_now(&self) -> Result<v1::Done, Fault> {
+    /// Disconnects and saves that it is off; *always* rules and kept services may stay up.
+    ///
+    /// # Errors
+    /// The agent's refusal.
+    pub async fn disconnect_now(&self) -> Result<v1::Done, Fault> {
         let mut saved = self.saved().await;
         saved.connected = false;
         self.save(&saved);
@@ -679,7 +803,11 @@ impl AgentService {
         Ok(v1::Done {})
     }
 
-    async fn change_selection(
+    /// Changes the profile or the exit, in place while connected, and saves the choice.
+    ///
+    /// # Errors
+    /// Without a profile, or the agent's refusal.
+    pub async fn change_selection(
         &self,
         change: impl FnOnce(&mut Selection),
     ) -> Result<v1::Done, Fault> {
@@ -703,6 +831,22 @@ impl AgentService {
             profile: start,
             exit: Exit::Reality,
         };
+        self.import_profile(profile, selection).await?;
+        if connect {
+            self.connect_with(None).await?;
+        }
+        Ok(summary.into())
+    }
+
+    /// Replaces the profile with `profile`, off, and forgets the directory of the one before.
+    ///
+    /// # Errors
+    /// The agent's refusal.
+    pub async fn import_profile(
+        &self,
+        profile: ClientProfile,
+        selection: Selection,
+    ) -> Result<(), Fault> {
         let mut saved = self.saved().await;
         self.handle().import(profile.clone(), selection).await?;
         saved.profile = Some(profile);
@@ -710,12 +854,34 @@ impl AgentService {
         saved.connected = false;
         saved.directory = Directory::default();
         self.save(&saved);
-        if connect {
-            self.handle().connect(None).await?;
-            saved.connected = true;
-            self.save(&saved);
-        }
-        Ok(summary.into())
+        Ok(())
+    }
+
+    /// The rule lists as saved.
+    pub async fn rule_lists(&self) -> RuleLists {
+        self.saved().await.rules.clone()
+    }
+
+    /// The rule lists and adapter rules as a rules file.
+    pub async fn rules_file(&self) -> String {
+        let saved = self.saved().await;
+        saved.rules.to_rules_file_with(&saved.adapter_rules)
+    }
+
+    /// Changes the rule lists with `change`, then hands the result to the agent and saves it,
+    /// as one change: a refusal anywhere leaves the lists as they were.
+    ///
+    /// # Errors
+    /// What `change` returns, or the agent's refusal of the new plan.
+    pub async fn edit_rules<T>(
+        &self,
+        change: impl FnOnce(&mut RuleLists) -> Result<T, Fault>,
+    ) -> Result<T, Fault> {
+        let mut saved = self.saved().await;
+        let mut rules = saved.rules.clone();
+        let value = change(&mut rules)?;
+        self.apply_rules(&mut saved, rules).await?;
+        Ok(value)
     }
 
     /// Hands `rules` to the agent, then keeps and saves them.
@@ -730,10 +896,8 @@ impl AgentService {
         refuse_profile(request.profile.as_deref())?;
         let list = RuleListKind::try_from(request.list())?;
         let rule = parse_rule(&request.value, request.domain_match())?;
-        let mut saved = self.saved().await;
-        let mut rules = saved.rules.clone();
-        rules.add(list, rule.clone())?;
-        self.apply_rules(&mut saved, rules).await?;
+        self.edit_rules(|rules| Ok(rules.add(list, rule.clone())?))
+            .await?;
         Ok(rule.into())
     }
 
@@ -745,23 +909,24 @@ impl AgentService {
         let list = RuleListKind::try_from(request.list())?;
         let new = parse_rule(&request.value, request.domain_match())?;
         let old = required_rule(request.rule, "UpdateRuleRequest.rule")?;
-        let mut saved = self.saved().await;
-        let mut rules = saved.rules.clone();
-        rules
-            .replace(&old, list, new.clone())
-            .ok_or(AgentError::RuleNotFound { rule: old })??;
-        self.apply_rules(&mut saved, rules).await?;
+        self.edit_rules(|rules| {
+            Ok(rules
+                .replace(&old, list, new.clone())
+                .ok_or(AgentError::RuleNotFound { rule: old })??)
+        })
+        .await?;
         Ok(new.into())
     }
 
     async fn remove_rule_now(&self, request: v1::RemoveRuleRequest) -> Result<i32, Fault> {
         let old = required_rule(request.rule, "RemoveRuleRequest.rule")?;
-        let mut saved = self.saved().await;
-        let mut rules = saved.rules.clone();
-        let list = rules
-            .remove(&old)
-            .ok_or(AgentError::RuleNotFound { rule: old })?;
-        self.apply_rules(&mut saved, rules).await?;
+        let list = self
+            .edit_rules(|rules| {
+                Ok(rules
+                    .remove(&old)
+                    .ok_or(AgentError::RuleNotFound { rule: old })?)
+            })
+            .await?;
         Ok(v1::RuleList::from(list).into())
     }
 
@@ -769,20 +934,36 @@ impl AgentService {
         &self,
         request: v1::ImportRulesRequest,
     ) -> Result<v1::RuleImport, Fault> {
+        let (import, adapters_applied) = self
+            .import_rules_file(&request.content, request.dry_run)
+            .await?;
+        Ok(contract::rule_import_to_proto(import, adapters_applied))
+    }
+
+    /// Adds a rules file's rules and adapter rules to the lists (a dry run only reports what it
+    /// would add), and returns what it took and skipped, with how many adapter rules applied.
+    ///
+    /// # Errors
+    /// The agent's refusal of the new plan.
+    pub async fn import_rules_file(
+        &self,
+        content: &[u8],
+        dry_run: bool,
+    ) -> Result<(RuleImport, u32), Fault> {
         let mut saved = self.saved().await;
         let mut rules = saved.rules.clone();
         let mut adapter_rules = saved.adapter_rules.clone();
-        let mut import = rules.import(&request.content);
-        let adapters = adapter_rules.import(&request.content);
+        let mut import = rules.import(content);
+        let adapters = adapter_rules.import(content);
         import.skipped.extend(adapters.skipped);
         import.skipped.sort_by_key(|skipped| skipped.line);
-        if !request.dry_run && import.added.total() > 0 {
+        if !dry_run && import.added.total() > 0 {
             self.apply_rules(&mut saved, rules).await?;
         }
-        if !request.dry_run && adapters.applied > 0 {
+        if !dry_run && adapters.applied > 0 {
             self.apply_adapter_rules(&mut saved, adapter_rules).await?;
         }
-        Ok(contract::rule_import_to_proto(import, adapters.applied))
+        Ok((import, adapters.applied))
     }
 
     /// Hands `rules` to the agent, then keeps and saves them.
@@ -1097,7 +1278,7 @@ impl v1::agent_server::Agent for AgentService {
         &self,
         _request: Request<v1::ListRulesRequest>,
     ) -> Result<Response<v1::ListRulesResponse>, Status> {
-        let rules = self.saved().await.rules.clone();
+        let rules = self.rule_lists().await;
         reply!(
             ListRulesResponse,
             list_rules_response,
@@ -1147,15 +1328,10 @@ impl v1::agent_server::Agent for AgentService {
         &self,
         _request: Request<v1::ExportRulesRequest>,
     ) -> Result<Response<v1::ExportRulesResponse>, Status> {
-        let saved = self.saved().await;
         let file = v1::ExportedFile {
             name: RULES_FILE_NAME.to_owned(),
-            content: saved
-                .rules
-                .to_rules_file_with(&saved.adapter_rules)
-                .into_bytes(),
+            content: self.rules_file().await.into_bytes(),
         };
-        drop(saved);
         reply!(
             ExportRulesResponse,
             export_rules_response,

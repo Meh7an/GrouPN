@@ -1,17 +1,28 @@
 package tech.mehran.groupn.core
 
 import android.content.Context
+import android.net.VpnService
 import android.util.Log
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import tech.mehran.groupn.vpn.GroupnVpnService
 import uniffi.mobile_core.BundlePreview
 import uniffi.mobile_core.Core
+import uniffi.mobile_core.DiagnosticsReport
 import uniffi.mobile_core.Host
+import uniffi.mobile_core.Level
+import uniffi.mobile_core.LocalServiceRecord
 import uniffi.mobile_core.LogLevel
+import uniffi.mobile_core.PeerRecord
 import uniffi.mobile_core.PhysicalNetwork
+import uniffi.mobile_core.RuleList
+import uniffi.mobile_core.RuleRecord
+import uniffi.mobile_core.RulesImport
 import uniffi.mobile_core.Selection
+import uniffi.mobile_core.ServiceList
+import uniffi.mobile_core.ServiceProtocol
 import uniffi.mobile_core.Status
 import uniffi.mobile_core.StatusListener
 import uniffi.mobile_core.TunRequest
@@ -40,10 +51,46 @@ interface CoreGateway {
 }
 
 /**
+ * The network, the services and the rules as the M4.3 screens use them. Every call blocks and
+ * may reach the server, so callers run them on a background dispatcher; a fake stands in for it
+ * in unit tests. Failures are the core's `CoreException`s.
+ */
+interface NetworkGateway {
+    fun peers(): List<PeerRecord>
+
+    fun services(): ServiceList
+
+    fun setServiceLevel(peer: String, protocol: ServiceProtocol, port: UShort, level: Level?)
+
+    fun localServices(): List<LocalServiceRecord>
+
+    fun setLocalServices(services: List<LocalServiceRecord>): List<LocalServiceRecord>
+
+    fun freeAddresses(): List<UInt>
+
+    /** Moves this phone to `10.66.0.<host>`; returns the new address. */
+    fun requestAddress(host: UInt): String
+
+    fun rules(): List<RuleRecord>
+
+    fun addRule(list: RuleList, value: String, subdomains: Boolean)
+
+    fun removeRule(rule: RuleRecord)
+
+    fun setApps(list: RuleList, packages: List<String>)
+
+    fun importRules(file: String): RulesImport
+
+    fun rulesFile(): String
+
+    fun diagnostics(client: String): DiagnosticsReport
+}
+
+/**
  * The one core of the app's process, shared by the screens and the VpnService. Its calls block,
  * so callers run them off the main thread.
  */
-object CoreRuntime : CoreGateway {
+object CoreRuntime : CoreGateway, NetworkGateway {
     private const val TAG = "GroupnCore"
     private const val STATE_FOLDER = "core"
 
@@ -57,6 +104,13 @@ object CoreRuntime : CoreGateway {
 
     @Volatile
     private var core: Core? = null
+
+    @Volatile
+    private var appContext: Context? = null
+
+    /** How long an edit waits for the VPN service it started to attach. */
+    private const val ATTACH_WAIT_MILLIS = 5_000L
+    private const val ATTACH_POLL_MILLIS = 50L
 
     private val host = object : Host {
         override fun protect(fd: Int): Boolean = vpn?.protect(fd) ?: false
@@ -83,6 +137,7 @@ object CoreRuntime : CoreGateway {
 
     /** Starts the core once per process, off, with what it saved. Blocks. */
     fun start(context: Context): Core = synchronized(this) {
+        appContext = context.applicationContext
         core ?: Core(stateFolder(context).path, host).also { started ->
             started.setStatusListener(statusListener)
             statusFlow.value = started.status()
@@ -122,4 +177,67 @@ object CoreRuntime : CoreGateway {
     fun setNetwork(network: PhysicalNetwork?) {
         core?.setNetwork(network)
     }
+
+    /** Whether the VPN service is attached, so the core can open the interface and protect sockets. */
+    val vpnAttached: Boolean get() = vpn != null
+
+    /**
+     * Starts the VPN service if it is not running, and waits for it to attach: always rules and
+     * kept services need the narrow VPN even while off, so a change that may want the interface
+     * runs with the service up. Blocks; never call it on the main thread. False when Android's VPN
+     * consent is still missing, so nothing can be started.
+     */
+    fun ensureVpn(): Boolean {
+        if (vpn != null) return true
+        val context = appContext ?: return false
+        if (VpnService.prepare(context) != null) return false
+        context.startForegroundService(GroupnVpnService.keepIntent(context))
+        val deadline = System.currentTimeMillis() + ATTACH_WAIT_MILLIS
+        while (vpn == null && System.currentTimeMillis() < deadline) Thread.sleep(ATTACH_POLL_MILLIS)
+        return vpn != null
+    }
+
+    override fun peers(): List<PeerRecord> = started().peers()
+
+    override fun services(): ServiceList = started().services()
+
+    override fun setServiceLevel(peer: String, protocol: ServiceProtocol, port: UShort, level: Level?) {
+        ensureVpn()
+        started().setServiceLevel(peer, protocol, port, level)
+    }
+
+    override fun localServices(): List<LocalServiceRecord> = started().localServices()
+
+    override fun setLocalServices(services: List<LocalServiceRecord>): List<LocalServiceRecord> =
+        started().setLocalServices(services)
+
+    override fun freeAddresses(): List<UInt> = started().freeAddresses()
+
+    override fun requestAddress(host: UInt): String = started().requestAddress(host)
+
+    override fun rules(): List<RuleRecord> = started().rules()
+
+    override fun addRule(list: RuleList, value: String, subdomains: Boolean) {
+        ensureVpn()
+        started().addRule(list, value, subdomains)
+    }
+
+    override fun removeRule(rule: RuleRecord) {
+        ensureVpn()
+        started().removeRule(rule)
+    }
+
+    override fun setApps(list: RuleList, packages: List<String>) {
+        ensureVpn()
+        started().setApps(list, packages)
+    }
+
+    override fun importRules(file: String): RulesImport {
+        ensureVpn()
+        return started().importRules(file)
+    }
+
+    override fun rulesFile(): String = started().rulesFile()
+
+    override fun diagnostics(client: String): DiagnosticsReport = started().diagnostics(client)
 }

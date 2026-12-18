@@ -4,7 +4,7 @@ use std::path::Path;
 
 use diesel::SqliteConnection;
 use overlay_core::{GeneratedFile, HUB_CONF};
-use shared::HostNumber;
+use shared::{GROUPN_PHONE_MTU, HostNumber, PhoneApp};
 
 use crate::{
     engine::Engine,
@@ -39,7 +39,9 @@ const WG_QUICK_KEYS: [&str; 9] = [
 /// routes toward phones, so the companion sets and removes them itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteChange {
-    Set(HostNumber),
+    /// The route toward a phone at the deployment's `app_mtu`, capped at
+    /// [`GROUPN_PHONE_MTU`] for a phone running GrouPN's app, as `wg0.conf`'s PostUp caps it.
+    Set(HostNumber, PhoneApp),
     Remove(HostNumber),
 }
 
@@ -91,8 +93,13 @@ pub fn apply(
     host.wg_syncconf(&strip_wg_quick(&wg_conf.contents))?;
     for route in routes {
         match *route {
-            RouteChange::Set(phone) => {
-                host.set_phone_route(phone, deployment.settings().app_mtu)?
+            RouteChange::Set(phone, app) => {
+                let app_mtu = deployment.settings().app_mtu;
+                let mtu = match app {
+                    PhoneApp::Groupn => app_mtu.min(GROUPN_PHONE_MTU),
+                    PhoneApp::SingBox => app_mtu,
+                };
+                host.set_phone_route(phone, mtu)?;
             }
             RouteChange::Remove(phone) => host.remove_phone_route(phone)?,
         }

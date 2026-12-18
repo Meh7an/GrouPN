@@ -10,9 +10,10 @@ use std::{
 
 use agent::parts::{OverlayInterface, OverlayPlatform};
 use router::{
-    DnsCapture, NetworkConfig, PathLink, PhysicalPath, Platform, TunConfig,
+    DnsCapture, FlowKey, FlowOwners, NetworkConfig, PathLink, PhysicalPath, Platform, TunConfig,
     socket2::{Domain, Socket},
 };
+use shared::AppId;
 use tokio::sync::watch;
 
 use crate::{
@@ -118,11 +119,29 @@ fn parse_address(text: &str) -> Result<IpAddr, String> {
         .map_err(|_| format!("{text:?} is not an IP address"))
 }
 
+/// The owners of the flows that reach the router. VpnService keeps applications out of the VPN
+/// itself (`tun::AppLists`), so while an *always* list is the allowed one every flow the router
+/// sees is one of its applications, and is decided as the list's rule.
+#[derive(Debug, Default)]
+struct AllowedOwners(RwLock<Option<AppId>>);
+
+impl FlowOwners for AllowedOwners {
+    fn owners(&self, flows: &[FlowKey]) -> Vec<Option<AppId>> {
+        let owner = self
+            .0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        vec![owner; flows.len()]
+    }
+}
+
 /// The router's platform on Android.
 pub struct AndroidPlatform {
     tun: Arc<Tun>,
     protector: Arc<Protector>,
     physical: Arc<Physical>,
+    owners: AllowedOwners,
 }
 
 impl fmt::Debug for AndroidPlatform {
@@ -139,6 +158,7 @@ impl AndroidPlatform {
             tun,
             protector,
             physical,
+            owners: AllowedOwners::default(),
         }
     }
 }
@@ -151,6 +171,11 @@ impl Platform for AndroidPlatform {
     }
 
     async fn configure(&self, wanted: &NetworkConfig) -> io::Result<()> {
+        *self
+            .owners
+            .0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = wanted.app_marks.always.clone();
         self.tun.set_router_network(
             wanted.tun_routes.clone(),
             wanted.excluded_routes.clone(),
@@ -181,6 +206,16 @@ impl Platform for AndroidPlatform {
             .overlay_address()
             .ok_or(io::ErrorKind::Unsupported)?;
         socket.bind(&SocketAddr::from((address, 0)).into())
+    }
+
+    fn owners(&self) -> &dyn FlowOwners {
+        &self.owners
+    }
+
+    /// VpnService takes or leaves applications by package, so an *always* application rule
+    /// keeps the router up in every mode, as Linux's marks do.
+    fn marks_apps(&self) -> bool {
+        true
     }
 
     fn resolvers(&self) -> Vec<SocketAddr> {

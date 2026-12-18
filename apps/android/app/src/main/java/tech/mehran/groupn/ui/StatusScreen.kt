@@ -2,6 +2,7 @@ package tech.mehran.groupn.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,13 +11,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,11 +31,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,81 +55,202 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import tech.mehran.groupn.Strings
 import tech.mehran.groupn.ui.theme.AddressStyle
 import tech.mehran.groupn.ui.theme.LocalTunnelColors
+import uniffi.mobile_core.ExitRoute
 import uniffi.mobile_core.Profile
+import uniffi.mobile_core.Selection
 import uniffi.mobile_core.Status
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** The Status tab's top bar menu (M4.0's 2a; no Admin on the phone, M4.3). */
 @Composable
-fun StatusScreen(
+fun StatusMenu(openImport: () -> Unit, openDiagnostics: () -> Unit, openSettings: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton({ menu = true }) { Icon(GroupnIcons.More, Strings.MORE_OPTIONS) }
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem({ Text(Strings.IMPORT_BUNDLE) }, { menu = false; openImport() })
+            DropdownMenuItem({ Text(Strings.DIAGNOSTICS) }, { menu = false; openDiagnostics() })
+            HorizontalDivider()
+            DropdownMenuItem({ Text(Strings.SETTINGS) }, { menu = false; openSettings() })
+        }
+    }
+}
+
+/** What the Status tab's Network card says: the network's name and what it carries. */
+data class NetworkCard(val name: String, val note: String)
+
+/**
+ * The Status tab: the hero, the profile buttons, my address, the exit route and network cards,
+ * and the rules line. `paused` is off on a network the user did not choose.
+ */
+@Composable
+fun StatusTab(
     status: Status,
     text: StatusText,
     error: String?,
+    network: NetworkCard,
+    rulesLine: String,
     toggle: () -> Unit,
     pick: (Profile) -> Unit,
-    openImport: () -> Unit,
-    openSettings: () -> Unit,
+    openExit: () -> Unit,
+    openAddress: () -> Unit,
+    openNetwork: () -> Unit,
+    editRules: () -> Unit,
 ) {
-    var menu by remember { mutableStateOf(false) }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(Strings.APP) },
-                actions = {
-                    Box {
-                        IconButton({ menu = true }) { Icon(GroupnIcons.More, Strings.MORE_OPTIONS) }
-                        DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem({ Text(Strings.IMPORT_BUNDLE) }, { menu = false; openImport() })
-                            HorizontalDivider()
-                            DropdownMenuItem({ Text(Strings.SETTINGS) }, { menu = false; openSettings() })
-                        }
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-        ) {
-            Hero(text, toggle)
-            Spacer(Modifier.height(16.dp))
-            val busy = text.kind == HeroKind.CONNECTING
-            Box(Modifier.semantics { contentDescription = Strings.CONNECT_WITH }) {
-                ProfileButtons(status.selection?.profile, enabled = !busy && status.selection != null, pick)
-            }
-            Spacer(Modifier.height(12.dp))
-            status.address?.let { AddressCard(it) }
-            Spacer(Modifier.height(2.dp))
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+    ) {
+        Hero(text, toggle)
+        Spacer(Modifier.height(16.dp))
+        val busy = text.kind == HeroKind.CONNECTING
+        Box(Modifier.semantics { contentDescription = Strings.CONNECT_WITH }) {
+            ProfileButtons(status.selection?.profile, enabled = !busy && status.selection != null, pick)
+        }
+        Spacer(Modifier.height(12.dp))
+        status.address?.let { AddressCard(it, openAddress) }
+        Spacer(Modifier.height(2.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             status.selection?.let { selection ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(8.dp, 8.dp, 24.dp, 24.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
-                        Text(Strings.EXIT_ROUTE, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(StatusText.exitName(selection.exit), style = MaterialTheme.typography.titleMedium)
+                InfoCard(
+                    Strings.EXIT_ROUTE,
+                    StatusText.exitName(selection.exit),
+                    null,
+                    RoundedCornerShape(8.dp, 8.dp, 8.dp, 24.dp),
+                    openExit,
+                    Modifier.weight(1f),
+                )
+            }
+            InfoCard(
+                Strings.NETWORK,
+                network.name,
+                network.note,
+                RoundedCornerShape(8.dp, 8.dp, 24.dp, 8.dp),
+                openNetwork,
+                Modifier.weight(1f),
+            )
+        }
+        Row(Modifier.padding(start = 4.dp, top = 4.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(rulesLine, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(editRules, Modifier.heightIn(min = 48.dp)) { Text(Strings.EDIT_RULES, fontWeight = FontWeight.SemiBold) }
+        }
+        error?.let { Text(it, Modifier.padding(bottom = 16.dp), color = LocalTunnelColors.current.down) }
+    }
+}
+
+@Composable
+private fun InfoCard(label: String, value: String, note: String?, shape: RoundedCornerShape, open: () -> Unit, modifier: Modifier) {
+    Surface(
+        onClick = open,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = shape,
+        modifier = modifier.heightIn(min = 84.dp),
+    ) {
+        Column(Modifier.padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 14.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleMedium)
+            note?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+}
+
+/** The exit route sheet: REALITY, or the CDN fallback where the server has it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExitSheet(selection: Selection, exits: List<ExitRoute>, pick: (ExitRoute) -> Unit, close: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = close) {
+        Column(Modifier.padding(bottom = 24.dp)) {
+            Text(Strings.EXIT_ROUTE, Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(Strings.EXIT_ROUTE_BODY, Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.selectableGroup()) {
+                listOf(ExitRoute.REALITY, ExitRoute.CDN).forEach { exit ->
+                    val available = exit in exits
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 72.dp)
+                            .selectable(exit == selection.exit, enabled = available, role = Role.RadioButton) { pick(exit) }
+                            .padding(horizontal = 24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(exit == selection.exit, null, enabled = available)
+                        Spacer(Modifier.width(16.dp))
+                        Column {
+                            Text(StatusText.exitName(exit), style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                when {
+                                    exit == ExitRoute.REALITY -> Strings.EXIT_REALITY_BODY
+                                    available -> Strings.EXIT_CDN_BODY
+                                    else -> Strings.EXIT_CDN_MISSING
+                                },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
-            Text(
-                text.rulesLine,
-                Modifier.padding(start = 4.dp, top = 12.dp, bottom = 16.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            FilledTonalButton(close, Modifier.padding(horizontal = 24.dp, vertical = 8.dp).fillMaxWidth().height(56.dp)) {
+                Text(Strings.DONE)
+            }
+        }
+    }
+}
+
+/** The Change my address sheet (the canvas's routing board). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddressSheet(change: AddressChange, close: () -> Unit) {
+    val input by change.input.collectAsStateWithLifecycle()
+    val free by change.free.collectAsStateWithLifecycle()
+    val error by change.error.collectAsStateWithLifecycle()
+    val busy by change.busy.collectAsStateWithLifecycle()
+    val moved by change.moved.collectAsStateWithLifecycle()
+    LaunchedEffect(moved) { if (moved != null) close() }
+    ModalBottomSheet(onDismissRequest = close) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(Strings.CHANGE_MY_ADDRESS, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(Strings.addressIntro(change.current), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(
+                value = input,
+                onValueChange = change::type,
+                label = { Text(Strings.NEW_ADDRESS) },
+                prefix = { Text(change.prefix, style = AddressStyle) },
+                textStyle = AddressStyle,
+                isError = error != null,
+                supportingText = error?.let { message -> { Text(message) } },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
             )
-            error?.let { Text(it, Modifier.padding(bottom = 16.dp), color = LocalTunnelColors.current.down) }
+            if (free.isNotEmpty()) {
+                Text(Strings.FREE_NUMBERS, style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    free.forEach { host ->
+                        SuggestionChip(onClick = { change.type(host.toString()) }, label = { Text(change.prefix + host, style = MaterialTheme.typography.labelLarge) })
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(close, Modifier.weight(1f).height(56.dp)) { Text(Strings.CANCEL) }
+                Button(change::submit, Modifier.weight(1f).height(56.dp), enabled = !busy) { Text(Strings.CHANGE_ADDRESS) }
+            }
         }
     }
 }
@@ -209,24 +341,37 @@ private fun RouteRow(line: RouteLine) {
     }
 }
 
+/** My address with Copy; tapping the card opens Change my address. */
 @Composable
-private fun AddressCard(address: String) {
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
+private fun AddressCard(address: String, change: () -> Unit) {
     Surface(
+        onClick = change,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(24.dp, 24.dp, 8.dp, 8.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { onClick(Strings.CHANGE_MY_ADDRESS) { change(); true } },
     ) {
         Row(Modifier.padding(start = 20.dp, end = 8.dp).height(72.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(Strings.MY_ADDRESS, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(address, style = AddressStyle)
             }
-            FilledTonalButton({ clipboard.setText(AnnotatedString(address)); copied = true }) {
-                Text(if (copied) Strings.COPIED else Strings.COPY)
-            }
+            CopyButton(address, Strings.copyThis(address))
         }
+    }
+}
+
+/** Copy, then Copied: the canvas's tonal Copy button. */
+@Composable
+fun CopyButton(text: String, description: String, tonal: Boolean = true) {
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(text) { mutableStateOf(false) }
+    val label = if (copied) Strings.COPIED else Strings.COPY
+    val modifier = Modifier.semantics { contentDescription = description }
+    val copy = { clipboard.setText(AnnotatedString(text)); copied = true }
+    if (tonal) {
+        FilledTonalButton(copy, modifier) { Text(label) }
+    } else {
+        OutlinedButton(copy, modifier) { Text(label) }
     }
 }
