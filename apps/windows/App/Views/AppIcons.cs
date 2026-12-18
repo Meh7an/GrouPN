@@ -9,7 +9,9 @@ namespace GrouPN.Views;
 /// An executable's icon as the shell draws it, for app rules and the app picker. Each image gets
 /// its own bitmap read in the background (the shell caches the icons): one bitmap shared with a
 /// dialog stops drawing once the dialog closes. A file that is gone has none, and its row shows
-/// a glyph.
+/// a glyph. x:Bind calls <see cref="For"/> during layout, so the file and its thumbnail are read
+/// on the thread pool: a storage call on the UI thread there can wait in a COM call whose message
+/// loop re-enters XAML's layout, and XAML fails fast (0xC000027B, E_UNEXPECTED).
 /// </summary>
 public static class AppIcons
 {
@@ -30,11 +32,7 @@ public static class AppIcons
     {
         try
         {
-            var file = await StorageFile.GetFileFromPathAsync(path);
-            using var thumbnail = await file.GetThumbnailAsync(
-                ThumbnailMode.SingleItem,
-                Size,
-                ThumbnailOptions.UseCurrentScale);
+            using var thumbnail = await Task.Run(() => ThumbnailAsync(path));
             if (thumbnail is not null)
             {
                 await image.SetSourceAsync(thumbnail);
@@ -45,5 +43,14 @@ public static class AppIcons
         {
             // The image stays empty.
         }
+    }
+
+    private static async Task<StorageItemThumbnail?> ThumbnailAsync(string path)
+    {
+        var file = await StorageFile.GetFileFromPathAsync(path);
+        return await file.GetThumbnailAsync(
+            ThumbnailMode.SingleItem,
+            Size,
+            ThumbnailOptions.UseCurrentScale);
     }
 }
