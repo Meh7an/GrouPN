@@ -5,7 +5,8 @@
 Your admin makes a bundle for this device: a `.groupn` file that holds its keys, its address
 and the hub's settings. Keep it private, like a password. Open GrouPN, choose
 **Import bundle**, pick the file, and choose **Import and connect** or **Import only**. A
-bundle made for a phone is refused here; it belongs in the sing-box app on that phone.
+bundle made for a phone is refused here; it belongs in GrouPN on an Android phone
+([android.md](android.md)) or in the sing-box app on an iPhone.
 
 On Windows the app lives in the notification area, on macOS in the menu bar, and on Linux in the
 tray where the desktop has one. Every tray action is also in the main window.

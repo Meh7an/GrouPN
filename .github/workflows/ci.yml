@@ -116,6 +116,14 @@ jobs:
             --language kotlin --no-format --out-dir "$RUNNER_TEMP/kotlin"
           grep -q "class Core" "$RUNNER_TEMP/kotlin/uniffi/mobile_core/mobile_core.kt"
 
+      # The app itself; its Compose UI tests need an emulator and run locally.
+      - name: Build the app, its unit tests and lint
+        working-directory: apps/android
+        run: |
+          [ -n "${JAVA_HOME_21_X64:-}" ] || { echo "the runner has no JDK 21" >&2; exit 1; }
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          sh gradlew --no-daemon --stacktrace :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+
   # The server's schema.rs must be what diesel_cli generates from the migrations:
   # --locked-schema fails instead of rewriting it, and redo runs every down.sql and up.sql.
   schema:

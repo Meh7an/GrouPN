@@ -25,6 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import tech.mehran.groupn.Strings
@@ -38,7 +40,7 @@ fun KeepOnSection(alwaysOn: AlwaysOn?, openVpnSettings: () -> Unit) {
     Column {
         Text(
             Strings.KEEP_GROUPN_ON,
-            Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
+            Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp).semantics { heading() },
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -102,11 +104,11 @@ fun PermissionSheet(sheet: Sheet, accept: () -> Unit, decline: () -> Unit) {
     }
     ModalBottomSheet(onDismissRequest = decline) {
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             Text(body, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(20.dp))
             BigButton(yes, accept)
-            TextButton(decline, Modifier.fillMaxWidth().height(48.dp)) { Text(no) }
+            TextButton(decline, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(no) }
         }
     }
 }

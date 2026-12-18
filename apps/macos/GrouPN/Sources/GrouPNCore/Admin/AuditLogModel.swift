@@ -94,6 +94,10 @@ public enum AuditText {
             done
                 ? Strings.auditServicesChanged(services.name)
                 : Strings.auditServicesChange(services.name)
+        case .setPhoneApp(let set):
+            done
+                ? Strings.auditAppSwitched(set.name, appText(set.groupnApp))
+                : Strings.auditAppSwitch(set.name, appText(set.groupnApp))
         case .setRealitySni(let sni):
             done ? Strings.auditSniChanged(sni.sni) : Strings.auditSniChange(sni.sni)
         case .setCdn(let cdn):
@@ -129,6 +133,10 @@ public enum AuditText {
 
     private static func hostText(_ move: AdminAction.ReaddressPeer) -> String {
         move.hasHost ? Names.name(of: move.host) : ""
+    }
+
+    private static func appText(_ groupn: Bool) -> String {
+        groupn ? Strings.auditAppGroupn : Strings.auditAppSingBox
     }
 }
 

@@ -9,7 +9,7 @@ use crate::{
     encoding::{self, serde_via_text},
     error::{EncodedKind, ValidationError},
     net::{DomainName, HostNumber},
-    peer::{AddressLease, Peer, PeerName},
+    peer::{AddressLease, Peer, PeerName, PhoneApp},
     profile::{CdnSettings, ClientProfile},
     service::ServiceSpec,
     time::Timestamp,
@@ -44,6 +44,8 @@ pub enum AdminAction {
     SetRealitySni { sni: DomainName },
     /// Sets up, changes or removes the CDN fallback.
     SetCdn { cdn: Option<CdnSettings> },
+    /// Switches a phone between the sing-box app and GrouPN's app; its keys and address stay.
+    SetPhoneApp { name: PeerName, app: PhoneApp },
 }
 
 /// What an admin action did, as the server answers it.
@@ -65,6 +67,10 @@ pub enum AdminOutcome {
     },
     PeerServicesSet {
         name: PeerName,
+    },
+    PhoneAppSet {
+        name: PeerName,
+        app: PhoneApp,
     },
     SettingsChanged {
         /// The root step the hub needs next, from [`cdn_root_step`](crate::api::cdn_root_step).
@@ -196,6 +202,16 @@ mod tests {
             serde_json::to_string(&AdminAction::Unlock).unwrap(),
             r#"{"action":"unlock"}"#
         );
+        let switch = AdminAction::SetPhoneApp {
+            name: "phone-05".parse().unwrap(),
+            app: PhoneApp::Groupn,
+        };
+        let json = serde_json::to_string(&switch).unwrap();
+        assert_eq!(
+            json,
+            r#"{"action":"set_phone_app","name":"phone-05","app":"groupn"}"#
+        );
+        assert_eq!(serde_json::from_str::<AdminAction>(&json).unwrap(), switch);
     }
 
     #[test]

@@ -54,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -95,7 +96,7 @@ fun Placeholder(text: String, action: String? = null, act: () -> Unit = {}) {
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp),
+        modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
     )
@@ -189,7 +190,7 @@ fun PeerDetailScreen(peer: PeerRecord, services: Loaded<ServiceList>, back: () -
     Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { IconButton(back) { Icon(GroupnIcons.Back, Strings.BACK_TO_PEERS) } }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.padding(horizontal = 8.dp)) {
-                Text(peer.name, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                Text(peer.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PresenceDot(peer.online, size = 10)
                     Spacer(Modifier.width(8.dp))
@@ -386,7 +387,7 @@ fun AddServiceScreen(save: (LocalServiceRecord, (String?) -> Unit) -> Unit, clos
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(Strings.ADD_A_SERVICE) },
+                title = { Text(Strings.ADD_A_SERVICE, Modifier.semantics { heading() }) },
                 navigationIcon = { IconButton(close) { Icon(GroupnIcons.Close, Strings.CLOSE) } },
                 actions = { Button(add, Modifier.padding(end = 12.dp)) { Text(Strings.ADD) } },
             )
@@ -396,7 +397,7 @@ fun AddServiceScreen(save: (LocalServiceRecord, (String?) -> Unit) -> Unit, clos
             OutlinedTextField(name, { name = it; error = null }, label = { Text(Strings.NAME) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 val protocols = listOf(ServiceProtocol.TCP, ServiceProtocol.UDP)
-                SingleChoiceSegmentedButtonRow(Modifier.width(160.dp).height(56.dp).semantics { contentDescription = Strings.PROTOCOL }) {
+                SingleChoiceSegmentedButtonRow(Modifier.width(160.dp).heightIn(min = 56.dp).semantics { contentDescription = Strings.PROTOCOL }) {
                     protocols.forEachIndexed { index, choice ->
                         SegmentedButton(choice == protocol, { protocol = choice }, SegmentedButtonDefaults.itemShape(index, protocols.size), icon = {}) {
                             Text(protocolName(choice))

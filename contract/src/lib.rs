@@ -65,7 +65,9 @@ pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
 /// agent acts on adapter rules or only stores them (v0.2 M3.3).
 /// Revision 21 adds `Peer.groupn_app`, a phone running GrouPN's Android app, and
 /// `BundleExported.qr` with `QrCode`, its bundle as a QR code to scan (v0.2 M4.2).
-pub const CONTRACT_REVISION: u32 = 21;
+/// Revision 22 adds `AdminAction.SetPhoneApp` and `AdminOutcome.PhoneAppSet`: a phone switched
+/// between the sing-box app and GrouPN's app, its keys and address kept (v0.2 M4.4).
+pub const CONTRACT_REVISION: u32 = 22;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

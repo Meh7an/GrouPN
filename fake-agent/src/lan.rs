@@ -261,7 +261,8 @@ impl Lan {
             }
             AdminAction::RevokePeer { name }
             | AdminAction::ExportBundle { name }
-            | AdminAction::SetPeerServices { name, .. } => self.peer(name).map(|_| ()),
+            | AdminAction::SetPeerServices { name, .. }
+            | AdminAction::SetPhoneApp { name, .. } => self.peer(name).map(|_| ()),
             AdminAction::Unlock
             | AdminAction::SetRealitySni { .. }
             | AdminAction::SetCdn { .. } => Ok(()),
@@ -302,6 +303,11 @@ impl Lan {
                         service: service.clone(),
                         reachability: Reachability::NotChecked,
                     }));
+            }
+            AdminAction::SetPhoneApp { name, app } => {
+                if let Some(fake) = self.peers.iter_mut().find(|fake| fake.peer.name() == name) {
+                    fake.peer = fake.peer.clone().with_phone_app(*app);
+                }
             }
             AdminAction::Unlock
             | AdminAction::ExportBundle { .. }

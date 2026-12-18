@@ -15,7 +15,8 @@ pub use admin::{
 };
 pub use peers::{
     AnnouncedService, PeerKeys, StoredPeer, StoredService, active_peers, find_active_peer,
-    insert_peer, readdress_peer, replace_services, revoke_peer, services, set_reachability,
+    insert_peer, readdress_peer, replace_services, revoke_peer, services, set_phone_app,
+    set_reachability,
 };
 pub use server::{load_server_keys, load_settings, save_server_keys, save_settings};
 

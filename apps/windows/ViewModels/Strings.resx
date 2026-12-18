@@ -456,6 +456,10 @@
   <data name="AuditExport" xml:space="preserve"><value>Export the bundle for {0}</value><comment>{0}: the peer's name</comment></data>
   <data name="AuditServicesChanged" xml:space="preserve"><value>Changed the services of {0}</value><comment>{0}: the peer's name</comment></data>
   <data name="AuditServicesChange" xml:space="preserve"><value>Change the services of {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AuditAppGroupn" xml:space="preserve"><value>GrouPN</value><comment>The app a phone runs, in "Switched phone-03 to GrouPN"</comment></data>
+  <data name="AuditAppSingBox" xml:space="preserve"><value>the sing-box app</value><comment>The app a phone runs, in "Switched phone-03 to the sing-box app"</comment></data>
+  <data name="AuditAppSwitched" xml:space="preserve"><value>Switched {0} to {1}</value><comment>{0}: the phone's name; {1}: AuditAppGroupn or AuditAppSingBox</comment></data>
+  <data name="AuditAppSwitch" xml:space="preserve"><value>Switch {0} to {1}</value><comment>{0}: the phone's name; {1}: AuditAppGroupn or AuditAppSingBox</comment></data>
   <data name="AuditSniChanged" xml:space="preserve"><value>Changed the REALITY SNI to {0}</value><comment>{0}: a domain</comment></data>
   <data name="AuditSniChange" xml:space="preserve"><value>Change the REALITY SNI to {0}</value><comment>{0}: a domain</comment></data>
   <data name="AuditCdnChanged" xml:space="preserve"><value>Set up the CDN fallback</value></data>

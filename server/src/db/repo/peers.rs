@@ -5,8 +5,8 @@ use diesel::{
     SelectableHelper, SqliteConnection,
 };
 use shared::{
-    HostNumber, Ipv4Network, Peer, PeerName, Protocol, Reachability, ServiceSpec, Timestamp,
-    VlessUuid, WgPrivateKey, WgPublicKey,
+    HostNumber, Ipv4Network, Peer, PeerName, PhoneApp, Protocol, Reachability, ServiceSpec,
+    Timestamp, VlessUuid, WgPrivateKey, WgPublicKey,
 };
 
 use super::corrupt;
@@ -152,6 +152,22 @@ pub fn readdress_peer(
     let changed =
         diesel::update(peers::table.filter(peers::name.eq(name).and(peers::revoked_at.is_null())))
             .set(peers::host.eq(host))
+            .execute(conn)?;
+    Ok(changed == 1)
+}
+
+/// Sets which app the active phone with this name runs. Returns whether it existed.
+///
+/// # Errors
+/// [`DbError::Query`].
+pub fn set_phone_app(
+    conn: &mut SqliteConnection,
+    name: &PeerName,
+    app: PhoneApp,
+) -> Result<bool, DbError> {
+    let changed =
+        diesel::update(peers::table.filter(peers::name.eq(name).and(peers::revoked_at.is_null())))
+            .set(peers::phone_app.eq(app))
             .execute(conn)?;
     Ok(changed == 1)
 }

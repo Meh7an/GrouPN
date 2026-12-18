@@ -43,6 +43,8 @@ sealed interface Screen {
     data object Network : Screen
 
     data object Diagnostics : Screen
+
+    data object Licenses : Screen
 }
 
 /** Another app holds Android's always-on VPN; `name` when GrouPN can tell which. */
@@ -140,6 +142,7 @@ class AppModel(
         screenFlow.value = when (screenFlow.value) {
             is Screen.Review, is Screen.WrongBundle -> Screen.Scan
             Screen.Settings, Screen.Diagnostics -> Screen.Status
+            Screen.Licenses -> Screen.Settings
             Screen.Network -> networkFrom
             is Screen.Peer, Screen.AddService, Screen.AppPicker -> Screen.Status
             Screen.Scan, Screen.VpnPermission, Screen.VpnRefused -> if (hasBundle) Screen.Status else return false

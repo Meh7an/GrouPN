@@ -51,6 +51,7 @@ pub fn check(
         AdminAction::SetCdn { cdn } => {
             check_cdn(settings::current(conn)?.cdn.as_ref(), cdn.as_ref())?;
         }
+        AdminAction::SetPhoneApp { name, .. } => peers::check_phone_app(conn, name)?,
     }
     Ok(())
 }
@@ -110,6 +111,10 @@ pub fn run(
                 root_step: root_step.map(str::to_owned),
             })
         }
+        AdminAction::SetPhoneApp { name, app } => {
+            peers::set_phone_app(conn, host, &name, app)?;
+            done(AdminOutcome::PhoneAppSet { name, app })
+        }
     })
 }
 
@@ -143,5 +148,6 @@ fn changes_hub(action: &AdminAction) -> bool {
             | AdminAction::ReaddressPeer { .. }
             | AdminAction::SetRealitySni { .. }
             | AdminAction::SetCdn { .. }
+            | AdminAction::SetPhoneApp { .. }
     )
 }

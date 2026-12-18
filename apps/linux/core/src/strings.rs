@@ -1211,6 +1211,17 @@ pub fn audit_services_change(name: &str) -> String {
     format!("Change the services of {name}")
 }
 
+pub const AUDIT_APP_GROUPN: &str = "GrouPN";
+pub const AUDIT_APP_SING_BOX: &str = "the sing-box app";
+
+pub fn audit_app_switched(name: &str, app: &str) -> String {
+    format!("Switched {name} to {app}")
+}
+
+pub fn audit_app_switch(name: &str, app: &str) -> String {
+    format!("Switch {name} to {app}")
+}
+
 pub fn audit_sni_changed(sni: &str) -> String {
     format!("Changed the REALITY SNI to {sni}")
 }

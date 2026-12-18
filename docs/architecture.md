@@ -2,7 +2,7 @@
 
 GrouPN connects a small group of devices through one hub. The hub runs Linux with WireGuard,
 GrouPN's own server (`groupn-hub`) and the GrouPN companion. Computers run the GrouPN agent and
-app. Phones run the sing-box app.
+app. Android phones run the GrouPN app, with the same core; iPhones run the sing-box app.
 
 ```
 Computer
@@ -26,7 +26,8 @@ Hub
 | `groupn` | Each computer | The command line, on the same API as the apps |
 | `groupn-hub` | The hub | REALITY, VLESS and Vision on TCP 443, the CDN origin, and the hub end of wgframe |
 | Companion (`groupn-server`) | The hub | Keeps peers, keys, addresses, services and settings in SQLite; renders and applies the hub's WireGuard and server configs; sets up a new hub |
-| sing-box | Phones | The whole client on phones (and the hub's server on hubs that have not switched yet) |
+| GrouPN for Android | Android phones | The agent's core (`mobile-core`, with a userspace WireGuard) in Android's VPN, and a Compose app |
+| sing-box | iPhones | The whole client on iPhones (and the hub's server on hubs that have not switched yet) |
 
 ## The path a packet takes
 
@@ -43,7 +44,9 @@ TCP 443 is open to the internet.
 This keeps WireGuard's MTU at 60000 on computers, which is much faster than WireGuard over UDP
 relayed through a proxy. Phones run WireGuard inside the sing-box app at MTU 9000, and send its
 UDP to the hub as XUDP over the same REALITY connection; the wire is the one sing-box's own
-server speaks, so phones and older agents need no change.
+server speaks, so phones and older agents need no change. The Android app speaks wgframe as
+computers do, at MTU 4064, the most its userspace WireGuard takes; the hub caps its routes
+toward those phones to match.
 
 When the hub has a CDN fallback set up, the transport can instead reach it as VLESS over a
 WebSocket and TLS through Cloudflare, to an origin port that the hub opens to Cloudflare's

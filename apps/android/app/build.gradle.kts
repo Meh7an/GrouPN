@@ -7,7 +7,11 @@ plugins {
 
 val minSdkLevel = 29
 
+val appVersion = "0.2.4"
+
 val rustTargets = mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android")
+
+val releaseAbis = setOf("arm64-v8a")
 
 android {
     namespace = "tech.mehran.groupn"
@@ -20,19 +24,27 @@ android {
         applicationId = "tech.mehran.groupn"
         minSdk = minSdkLevel
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersion.split(".").map(String::toInt).let { (major, minor, patch) ->
+            major * 1_000_000 + minor * 1_000 + patch
+        }
+        versionName = appVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk {
-            abiFilters += rustTargets.keys
-        }
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            ndk {
+                abiFilters += rustTargets.keys
+            }
+        }
         release {
             optimization {
                 enable = false
+            }
+            ndk {
+                abiFilters += releaseAbis
             }
         }
     }
@@ -125,6 +137,26 @@ abstract class UniffiBindingsTask : DefaultTask() {
     }
 }
 
+abstract class NoticesTask : DefaultTask() {
+    @get:Inject abstract val exec: ExecOperations
+    @get:Inject abstract val files: FileSystemOperations
+    @get:Internal abstract val workspace: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun write() {
+        files.delete { delete(outputDir) }
+        outputDir.get().asFile.mkdirs()
+        exec.exec {
+            workingDir = workspace.get().asFile
+            commandLine(
+                "sh", "packaging/notices/notices.sh", "android",
+                outputDir.file("THIRD-PARTY-NOTICES.txt").get().asFile.path,
+            )
+        }
+    }
+}
+
 val workspaceDir = rootProject.layout.projectDirectory.dir("../..")
 val cargoCommand = providers.gradleProperty("groupn.cargo").orElse("cargo")
 
@@ -132,13 +164,14 @@ androidComponents {
     val ndkDir = sdkComponents.ndkDirectory
     onVariants { variant ->
         val suffix = variant.name.replaceFirstChar { it.uppercase() }
+        val abis = if (variant.buildType == "release") rustTargets.filterKeys { it in releaseAbis } else rustTargets
         val rustLibs = tasks.register<CargoNdkTask>("buildRustLibs$suffix") {
             workspace.set(workspaceDir)
             targetDir.set(workspaceDir.dir("target"))
             ndk.set(ndkDir)
             cargo.set(cargoCommand)
             platform.set(minSdkLevel)
-            targets.set(rustTargets)
+            targets.set(abis)
             doNotTrackState("cargo tracks the Rust sources itself")
         }
         val bindings = tasks.register<UniffiBindingsTask>("generateUniffiBindings$suffix") {
@@ -147,6 +180,11 @@ androidComponents {
             library.set(rustLibs.flatMap { it.outputDir.file("${rustTargets.keys.first()}/libmobile_core.so") })
             doNotTrackState("cargo tracks the Rust sources itself")
         }
+        val notices = tasks.register<NoticesTask>("generateNotices$suffix") {
+            workspace.set(workspaceDir)
+            doNotTrackState("notices.sh reads Cargo.lock and the notice files itself")
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(notices, NoticesTask::outputDir)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(rustLibs, CargoNdkTask::outputDir)
         variant.sources.kotlin?.addGeneratedSourceDirectory(bindings, UniffiBindingsTask::outputDir)
     }

@@ -57,9 +57,11 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -174,7 +176,7 @@ private fun InfoCard(label: String, value: String, note: String?, shape: Rounded
 fun ExitSheet(selection: Selection, exits: List<ExitRoute>, pick: (ExitRoute) -> Unit, close: () -> Unit) {
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.padding(bottom = 24.dp)) {
-            Text(Strings.EXIT_ROUTE, Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(Strings.EXIT_ROUTE, Modifier.padding(horizontal = 24.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             Text(Strings.EXIT_ROUTE_BODY, Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Column(Modifier.selectableGroup()) {
                 listOf(ExitRoute.REALITY, ExitRoute.CDN).forEach { exit ->
@@ -203,7 +205,7 @@ fun ExitSheet(selection: Selection, exits: List<ExitRoute>, pick: (ExitRoute) ->
                     }
                 }
             }
-            FilledTonalButton(close, Modifier.padding(horizontal = 24.dp, vertical = 8.dp).fillMaxWidth().height(56.dp)) {
+            FilledTonalButton(close, Modifier.padding(horizontal = 24.dp, vertical = 8.dp).fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(Strings.DONE)
             }
         }
@@ -225,7 +227,7 @@ fun AddressSheet(change: AddressChange, close: () -> Unit) {
             Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(Strings.CHANGE_MY_ADDRESS, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(Strings.CHANGE_MY_ADDRESS, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             Text(Strings.addressIntro(change.current), color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(
                 value = input,
@@ -248,8 +250,8 @@ fun AddressSheet(change: AddressChange, close: () -> Unit) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(close, Modifier.weight(1f).height(56.dp)) { Text(Strings.CANCEL) }
-                Button(change::submit, Modifier.weight(1f).height(56.dp), enabled = !busy) { Text(Strings.CHANGE_ADDRESS) }
+                FilledTonalButton(close, Modifier.weight(1f).heightIn(min = 56.dp)) { Text(Strings.CANCEL) }
+                Button(change::submit, Modifier.weight(1f).heightIn(min = 56.dp), enabled = !busy) { Text(Strings.CHANGE_ADDRESS) }
             }
         }
     }
@@ -350,7 +352,7 @@ private fun AddressCard(address: String, change: () -> Unit) {
         shape = RoundedCornerShape(24.dp, 24.dp, 8.dp, 8.dp),
         modifier = Modifier.fillMaxWidth().semantics { onClick(Strings.CHANGE_MY_ADDRESS) { change(); true } },
     ) {
-        Row(Modifier.padding(start = 20.dp, end = 8.dp).height(72.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 20.dp, end = 8.dp).heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(Strings.MY_ADDRESS, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(address, style = AddressStyle)
@@ -367,7 +369,10 @@ fun CopyButton(text: String, description: String, tonal: Boolean = true) {
     val clipboard = LocalClipboardManager.current
     var copied by remember(text) { mutableStateOf(false) }
     val label = if (copied) Strings.COPIED else Strings.COPY
-    val modifier = Modifier.semantics { contentDescription = description }
+    val modifier = Modifier.semantics {
+        contentDescription = description
+        if (copied) stateDescription = Strings.COPIED
+    }
     val copy = { clipboard.setText(AnnotatedString(text)); copied = true }
     if (tonal) {
         FilledTonalButton(copy, modifier) { Text(label) }

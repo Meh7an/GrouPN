@@ -2,6 +2,7 @@ package tech.mehran.groupn.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -31,10 +34,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -65,7 +71,7 @@ fun runsOnLine(choice: NetworkChoice): String {
 private fun Page(title: String, back: () -> Unit, content: @Composable () -> Unit) {
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text(title) }, navigationIcon = { IconButton(back) { Icon(GroupnIcons.Back, Strings.BACK) } })
+            TopAppBar(title = { Text(title, Modifier.semantics { heading() }) }, navigationIcon = { IconButton(back) { Icon(GroupnIcons.Back, Strings.BACK) } })
         },
     ) { padding ->
         Column(
@@ -184,8 +190,8 @@ fun DiagnosticsScreen(details: List<Detail>, copy: () -> Unit, share: () -> Unit
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(copy, Modifier.weight(1f).height(56.dp)) { Text(Strings.COPY_DETAILS) }
-            FilledTonalButton(share, Modifier.weight(1f).height(56.dp), enabled = !sharing) { Text(Strings.SHARE_LOGS) }
+            FilledTonalButton(copy, Modifier.weight(1f).heightIn(min = 56.dp)) { Text(Strings.COPY_DETAILS) }
+            FilledTonalButton(share, Modifier.weight(1f).heightIn(min = 56.dp), enabled = !sharing) { Text(Strings.SHARE_LOGS) }
         }
     }
 }
@@ -200,6 +206,8 @@ fun SettingsScreen(
     openVpnSettings: () -> Unit,
     openNetwork: () -> Unit,
     setAlerts: (Boolean) -> Unit,
+    version: String?,
+    openLicenses: () -> Unit,
 ) {
     Page(Strings.SETTINGS, back) {
         KeepOnSection(alwaysOn, openVpnSettings)
@@ -225,6 +233,49 @@ fun SettingsScreen(
                     }
                     androidx.compose.material3.Switch(alerts, null)
                 }
+            }
+        }
+        SectionTitle(Strings.ABOUT)
+        Surface(onClick = openLicenses, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(horizontal = 20.dp).heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(Strings.OPEN_SOURCE_LICENSES, style = MaterialTheme.typography.bodyLarge)
+                    Text(Strings.OPEN_SOURCE_LICENSES_BODY, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(GroupnIcons.Chevron, null, Modifier.size(20.dp))
+            }
+        }
+        Text(Strings.version(version), Modifier.padding(horizontal = 4.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** The bundled third-party notices, written by `packaging/notices/notices.sh android`. */
+const val NOTICES = "THIRD-PARTY-NOTICES.txt"
+
+/**
+ * Open-source licenses: the notices file, in paragraphs so a long file scrolls lazily. `load`
+ * reads it off the main thread; null when it cannot be read.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LicensesScreen(load: suspend () -> String?, back: () -> Unit) {
+    val text by produceState<Loaded<List<String>>>(Loaded.Loading) {
+        value = load()?.let { notices -> Loaded.Ready(notices.split(Regex("\n\\s*\n")).filter(String::isNotBlank)) } ?: Loaded.Failed(Strings.LICENSES_UNREADABLE, offline = false)
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text(Strings.OPEN_SOURCE_LICENSES, Modifier.semantics { heading() }) }, navigationIcon = { IconButton(back) { Icon(GroupnIcons.Back, Strings.BACK) } })
+        },
+    ) { padding ->
+        when (val shown = text) {
+            Loaded.Loading -> Unit
+            is Loaded.Failed -> Text(shown.message, Modifier.padding(padding).padding(16.dp))
+            is Loaded.Ready -> LazyColumn(
+                Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(shown.value) { paragraph -> Text(paragraph, style = MaterialTheme.typography.bodySmall) }
             }
         }
     }

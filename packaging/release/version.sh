@@ -39,6 +39,8 @@ check apps/macos/GrouPN/bundle/Info.plist "$(awk '
     }' "$root/apps/macos/GrouPN/bundle/Info.plist")"
 check apps/windows/ViewModels/ProductInfo.cs "$(awk -F'"' \
     '/const string Version =/ { print $2; exit }' "$root/apps/windows/ViewModels/ProductInfo.cs")"
+check apps/android/app/build.gradle.kts "$(awk -F'"' \
+    '/^val appVersion =/ { print $2; exit }' "$root/apps/android/app/build.gradle.kts")"
 
 tag=${1:-}
 test=false

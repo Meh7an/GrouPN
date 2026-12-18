@@ -145,8 +145,14 @@ A computer:
    bundle** in the app, or `groupn import laptop-02.groupn --connect`.
 4. Check that it shows as online under **Peers** on another device, or in `groupn peers`.
 
-A phone is added with `--kind app`. Its export is a set of sing-box profiles, one per profile and
-exit route; import them into the sing-box app and delete the files.
+An Android phone is added with `--kind app --app groupn` and runs the GrouPN app: show its code
+with `groupn admin bundle NAME --qr` and scan it in the app ([android.md](android.md)). An
+iPhone is added with `--kind app` alone. Its export is a set of sing-box profiles, one per
+profile and exit route; import them into the sing-box app and delete the files.
+
+To move an Android phone from the sing-box app to GrouPN, `groupn admin peer app NAME groupn`
+keeps its keys and address; the steps are in [android.md](android.md#switching-a-phone-from-the-sing-box-app).
+The hub's companion must be the release that has the command (it refuses it otherwise).
 
 To move a device that is already on the network to a new install or a new computer, export its
 existing bundle again: it keeps the same keys and address, so nothing changes on the hub. Two

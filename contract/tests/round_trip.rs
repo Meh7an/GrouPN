@@ -13,11 +13,11 @@ use shared::{
     AdminOutcome, AgentStatus, AppEnforcement, AppRule, AppRuleStatus, AuditEntry, AuditOutcome,
     CdnPort, CdnSettings, ClientProfile, ConnectionState, DeviceKind, DomainMatch, DomainProblem,
     EncodedKind, Exit, ExitFailure, ExitHealth, HealthCheck, HostNumber, LabelProblem,
-    LocalService, Peer, PeerName, PeerStatus, PortHealth, Presence, ProcessEntry, ProcessHealth,
-    Profile, Protocol, Reachability, RealityPublicKey, RouteState, Routes, RoutingRule, RuleCounts,
-    RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint, ServiceEntry, ServiceSpec,
-    ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth, ValidationError, VlessUuid,
-    WgPrivateKey, WgPublicKey,
+    LocalService, Peer, PeerName, PeerStatus, PhoneApp, PortHealth, Presence, ProcessEntry,
+    ProcessHealth, Profile, Protocol, Reachability, RealityPublicKey, RouteState, Routes,
+    RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint,
+    ServiceEntry, ServiceSpec, ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth,
+    ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
     api::{
         AddressChangeRequest, AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError,
         AuditLog, CDN_ON_STEP, FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction,
@@ -977,6 +977,14 @@ fn test_every_admin_action_round_trips() {
             cdn: Some(cdn(None)),
         },
         AdminAction::SetCdn { cdn: None },
+        AdminAction::SetPhoneApp {
+            name: name("phone-05"),
+            app: PhoneApp::Groupn,
+        },
+        AdminAction::SetPhoneApp {
+            name: name("phone-05"),
+            app: PhoneApp::SingBox,
+        },
     ];
     for action in actions {
         round_trip::<_, v1::AdminAction>(action.clone());
@@ -1265,6 +1273,10 @@ fn test_admin_outcome_maps_every_variant_and_exports_bundles_as_files() {
         AdminOutcome::SettingsChanged {
             root_step: Some(CDN_ON_STEP.to_owned()),
         },
+        AdminOutcome::PhoneAppSet {
+            name: name("phone-05"),
+            app: PhoneApp::Groupn,
+        },
     ];
     let outcomes: Vec<Outcome> = cases
         .into_iter()
@@ -1288,6 +1300,8 @@ fn test_admin_outcome_maps_every_variant_and_exports_bundles_as_files() {
         if changed.root_step.is_none()));
     assert!(matches!(&outcomes[7], Outcome::SettingsChanged(changed)
         if changed.root_step.as_deref() == Some(CDN_ON_STEP)));
+    assert!(matches!(&outcomes[8], Outcome::PhoneAppSet(set)
+        if set.name == "phone-05" && set.groupn_app));
 }
 
 #[test]

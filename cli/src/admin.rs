@@ -52,7 +52,7 @@ enum AdminCommand {
         #[arg(long)]
         limit: Option<u32>,
     },
-    /// Adds, revokes or moves a peer.
+    /// Adds, revokes or moves a peer, or switches a phone's app.
     #[command(subcommand)]
     Peer(PeerCommand),
     /// Saves a peer's bundle: a `.groupn` file for a node or a GrouPN phone, or a sing-box
@@ -97,6 +97,13 @@ enum PeerCommand {
     Revoke { name: String },
     /// Moves a peer to another free host number.
     Readdress { name: String, host: u8 },
+    /// Switches a phone between the sing-box app and GrouPN; its keys and address stay, so
+    /// switching back undoes it.
+    App {
+        name: String,
+        #[arg(value_enum)]
+        app: AppArg,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -239,6 +246,13 @@ async fn peer_action(client: &mut Client, command: PeerCommand) -> Result<AdminA
             name: name.parse()?,
             host: HostNumber::new(host)?,
         },
+        PeerCommand::App { name, app } => AdminAction::SetPhoneApp {
+            name: name.parse()?,
+            app: match app {
+                AppArg::SingBox => PhoneApp::SingBox,
+                AppArg::Groupn => PhoneApp::Groupn,
+            },
+        },
     })
 }
 
@@ -376,6 +390,11 @@ fn report(outcome: v1::AdminOutcome, out: Option<&Path>) -> Result<()> {
             }
         }
         Outcome::PeerServicesSet(set) => println!("set the services of {}", set.name),
+        Outcome::PhoneAppSet(set) if set.groupn_app => println!(
+            "{} now runs GrouPN; show its code with `groupn admin bundle {} --qr`",
+            set.name, set.name
+        ),
+        Outcome::PhoneAppSet(set) => println!("{} now runs the sing-box app", set.name),
         Outcome::SettingsChanged(changed) => {
             println!("changed; every device needs its new profile");
             if let Some(step) = changed.root_step {

@@ -877,6 +877,12 @@ message AdminAction {
   message SetCdn {
     CdnSettings cdn = 1;
   }
+  // Switches a phone between the sing-box app and GrouPN's Android app; its keys and address
+  // stay (revision 22).
+  message SetPhoneApp {
+    string name = 1;
+    bool groupn_app = 2;
+  }
 
   oneof action {
     Unlock unlock = 1;
@@ -887,6 +893,7 @@ message AdminAction {
     SetPeerServices set_peer_services = 6;
     SetRealitySni set_reality_sni = 7;
     SetCdn set_cdn = 8;
+    SetPhoneApp set_phone_app = 9;
   }
 }
 
@@ -929,6 +936,11 @@ message AdminOutcome {
   message PeerServicesSet {
     string name = 1;
   }
+  // Revision 22.
+  message PhoneAppSet {
+    string name = 1;
+    bool groupn_app = 2;
+  }
   message SettingsChanged {
     // The root command the hub needs next, set when the CDN fallback turned on or off
     // (revision 6). Until it runs, the server refuses further changes to the hub.
@@ -943,6 +955,7 @@ message AdminOutcome {
     BundleExported bundle_exported = 5;
     PeerServicesSet peer_services_set = 6;
     SettingsChanged settings_changed = 7;
+    PhoneAppSet phone_app_set = 8;
   }
 }
 

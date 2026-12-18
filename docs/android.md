@@ -1,0 +1,112 @@
+# GrouPN on Android
+
+The GrouPN app runs the same core as the desktop apps on an Android phone: it joins the
+overlay, shows peers and services, and applies routing rules, all inside Android's VPN. It
+replaces the sing-box app on Android phones; iPhones keep the sing-box app until there is an iOS
+app.
+
+## Installing
+
+GrouPN needs Android 10 or later on a 64-bit ARM phone (every phone made in the last several
+years). It is not in an app store: each release on the
+[Releases](https://github.com/meh7an/GrouPN/releases) page carries `GrouPN-<version>-arm64.apk`.
+
+1. On the phone, open the release page and download the APK.
+2. Open it. Android asks once to allow installs from the browser or file app that opened it;
+   allow it, then tap **Install**.
+
+Android installs an update only when it is signed with the same key as the installed app, so a
+different APK cannot replace GrouPN. The release notes give the certificate's SHA-256, and
+`SHA256SUMS` lists the APK's checksum ([install.md](install.md#checking-a-download)).
+
+## First run
+
+Your admin adds the phone and shows its code:
+
+- `groupn admin peer add NAME --kind app --app groupn`, or **Admin > Peers** on a computer;
+- `groupn admin bundle NAME --qr`, or **Admin > Bundles > Show Code**. The code holds the phone's
+  keys: it is shown only while asked and never saved.
+
+On the phone, GrouPN opens the camera at first start: point it at the code. Without a camera, the admin can export the
+`.groupn` file instead (`groupn admin bundle NAME --out DIR`); move it to the phone privately,
+choose **Open a bundle file**, and delete the file once it is imported.
+
+GrouPN shows what the bundle holds: the device, its address and profiles. **Import and connect**
+asks for the VPN permission. Android asks for the local network before the first connection and
+for notifications after it; both can be declined.
+
+## Connecting
+
+The **Status** tab has the round button, the state, and where traffic goes. The profile switch
+picks LAN, Internet or Full, and **Exit route** picks the exit when the profile has more than one.
+While connected, a notification shows the state; the quick-settings tile turns GrouPN on and off
+from the shade (add it from the quick-settings editor).
+
+**Off** keeps a narrow VPN up when always rules or kept services need it, and the notification
+says how many rules are active ("Off · 3 rules active"). With none, Off turns the VPN off entirely.
+
+### Always-on and lockdown
+
+Android, not GrouPN, keeps a VPN on: **Settings > Keep GrouPN on** shows whether GrouPN is the
+always-on VPN and whether lockdown blocks traffic outside it, and opens Android's VPN settings to
+change them. Android runs one VPN at a time; if another app is the always-on VPN, GrouPN says so
+when you connect and opens the VPN settings.
+
+### Networks
+
+**Settings > Use GrouPN on** chooses all networks or only some: Wi-Fi networks by name, and
+mobile data. On a network you did not choose, GrouPN turns itself off (always rules and kept
+services still work) and back on when a chosen network returns. Android shows Wi-Fi names only
+with location access: choose precise location, then **Allow all the time**, so GrouPN can check
+the name with the app closed. If it cannot read the name, GrouPN stays on.
+
+## Peers and services
+
+The **Peers** tab lists every device on the overlay, with search; a peer's page shows its address
+and its services. The **Services** tab lists every service with its access level, and **This
+phone** announces services the phone itself offers. **My address** on Status copies the phone's
+address, and **Change my address** moves it to a free one.
+
+## Routing rules
+
+The **Rules** tab holds domain and address rules (**Always** via VPN, **Never** via VPN) and app
+rules. Android gives a VPN one app list, so app rules use one mode at a time:
+
+- **All apps except these**: the chosen apps go direct;
+- **Only these apps**: only the chosen apps use the VPN, and while GrouPN is off they keep using
+  it.
+
+Rules import and export as the desktop apps' rules files; adapter rules stay on computers
+([routing.md](routing.md)).
+
+## Diagnostics and licenses
+
+**Diagnostics** in the Status menu shows the connection's details, with **Copy details** and
+**Share logs** (names are redacted as on desktop). **Settings > Open-source licenses** lists the
+libraries in the app and their licenses, and Settings shows the app's version.
+
+## Updates
+
+GrouPN on Android does not update itself. When a release is out, download its APK on the phone
+and open it: the update keeps the imported bundle, the rules and the settings.
+
+Test builds from a computer are called **GrouPN dev** and install beside GrouPN; only one of them
+can be connected at a time.
+
+## Switching a phone from the sing-box app
+
+The admin switches the phone in the companion; its name, address and keys stay:
+
+1. `groupn admin peer app NAME groupn`.
+2. Install GrouPN on the phone, scan the phone's code (`groupn admin bundle NAME --qr`) and
+   connect.
+3. Check that the phone shows as online under **Peers** on another device.
+4. Remove the sing-box app's GrouPN profiles, or the app.
+
+The sing-box profiles keep working until step 4, so `groupn admin peer app NAME sing-box` undoes
+the switch.
+
+## Not on the phone
+
+- Admin mode: admin keys stay on computers.
+- Adapter rules and their priorities: Android picks the network.

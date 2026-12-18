@@ -1,5 +1,6 @@
 package tech.mehran.groupn.ui.theme
 
+import android.app.UiModeManager
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -38,11 +39,14 @@ data class TunnelColors(
 private val LightTunnel = TunnelColors(
     tunnel = Color(0xFF00646E),
     onTunnel = Color(0xFFFFFFFF),
-    direct = Color(0xFF6B7379),
+    direct = Color(0xFF646C72),
     down = Color(0xFFB3261E),
     downContainer = Color(0xFFFBECEB),
     bypassed = Color(0xFF8A5300),
 )
+
+/** Light high contrast, as DESIGN.md's `tokens.hc.json`: a deeper teal and a darker direct line. */
+private val LightContrastTunnel = LightTunnel.copy(tunnel = Color(0xFF004C54), direct = Color(0xFF3C434A))
 
 private val DarkTunnel = TunnelColors(
     tunnel = Color(0xFF7BCDD9),
@@ -110,9 +114,14 @@ fun GroupnTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -
         dark -> DarkScheme
         else -> LightScheme
     }
-    androidx.compose.runtime.CompositionLocalProvider(
-        LocalTunnelColors provides if (dark) DarkTunnel else LightTunnel,
-    ) {
+    val highContrast = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        context.getSystemService(UiModeManager::class.java).contrast >= 0.5f
+    val tunnel = when {
+        dark -> DarkTunnel
+        highContrast -> LightContrastTunnel
+        else -> LightTunnel
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalTunnelColors provides tunnel) {
         MaterialTheme(colorScheme = scheme, typography = BoldHeadlines, shapes = ExpressiveShapes, content = content)
     }
 }

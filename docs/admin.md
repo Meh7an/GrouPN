@@ -36,6 +36,7 @@ Admin locks after 15 minutes, and when the profile leaves LAN or Full.
 | Add a peer, a computer (node) or a phone (app), with new keys | Admin > Peers | `groupn admin peer add NAME --kind node\|app [--app sing-box\|groupn] [--host N] [--subnet CIDR]...` |
 | Revoke a peer for good | Admin > Peers | `groupn admin peer revoke NAME` |
 | Move a peer to another address | Admin > Peers | `groupn admin peer readdress NAME N` |
+| Switch a phone between the sing-box app and GrouPN, keeping its keys and address | Command line only | `groupn admin peer app NAME groupn\|sing-box` |
 | Export a peer's bundle: a node's or a GrouPN phone's `.groupn` file, or a sing-box phone's profiles | Admin > Bundles | `groupn admin bundle NAME [--out DIR]` |
 | Show a GrouPN phone's bundle as a code for its app to scan, saving nothing | Admin > Bundles, Show Code | `groupn admin bundle NAME --qr` |
 | Replace the services a peer announces | Admin > Services | `groupn admin services NAME tcp/22=SSH@internet ...` (no `@` is the LAN level) |

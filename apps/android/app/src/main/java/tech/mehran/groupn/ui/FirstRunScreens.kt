@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -94,7 +96,7 @@ fun Page(top: Int = 64, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun BigButton(text: String, onClick: () -> Unit, tonal: Boolean = false, icon: ImageVector? = null) {
-    val modifier = Modifier.fillMaxWidth().height(56.dp)
+    val modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
     val label: @Composable () -> Unit = {
         icon?.let { Icon(it, null, Modifier.size(20.dp).padding(end = 0.dp)); Spacer(Modifier.width(8.dp)) }
         Text(text, style = MaterialTheme.typography.titleMedium)
@@ -125,7 +127,7 @@ fun ScanScreen(
 ) {
     Page(top = 32) {
         Logo()
-        Text(Strings.ADD_THIS_PHONE, Modifier.padding(top = 20.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineLarge)
+        Text(Strings.ADD_THIS_PHONE, Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
         Text(Strings.ADD_THIS_PHONE_BODY, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(
             Modifier
@@ -201,7 +203,7 @@ fun ReviewScreen(
     Page(top = 16) {
         IconButton(back, Modifier.padding(start = 0.dp)) { Icon(GroupnIcons.Back, Strings.BACK_TO_SCAN) }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Text(Strings.CHECK_THIS_BUNDLE, Modifier.padding(top = 8.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineLarge)
+            Text(Strings.CHECK_THIS_BUNDLE, Modifier.padding(top = 8.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
             Text(Strings.CHECK_THIS_BUNDLE_BODY, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(20.dp))
             Fact(Strings.DEVICE, "${preview.name} · ${Strings.ANDROID_PHONE}", RoundedCornerShape(24.dp, 24.dp, 8.dp, 8.dp))
@@ -235,7 +237,7 @@ private fun Fact(label: String, value: String, shape: RoundedCornerShape, mono: 
 @Composable
 fun ProfileButtons(selected: Profile?, enabled: Boolean, pick: (Profile) -> Unit) {
     val profiles = listOf(Profile.LAN, Profile.INTERNET, Profile.FULL)
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(48.dp)) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         profiles.forEachIndexed { index, profile ->
             SegmentedButton(
                 selected = profile == selected,
@@ -259,7 +261,7 @@ fun WrongBundleScreen(preview: BundlePreview?, scanAgain: () -> Unit, openFile: 
     }
     Page {
         Badge(GroupnIcons.Alert, error = true)
-        Text(title, Modifier.padding(top = 20.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineLarge)
+        Text(title, Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
         Text(body, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.weight(1f))
         BigButton(Strings.SCAN_AGAIN, scanAgain)
@@ -272,7 +274,7 @@ fun WrongBundleScreen(preview: BundlePreview?, scanAgain: () -> Unit, openFile: 
 fun VpnPermissionScreen(setUp: () -> Unit) {
     Page {
         Badge(GroupnIcons.Key, error = false)
-        Text(Strings.VPN_TITLE, Modifier.padding(top = 20.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineLarge)
+        Text(Strings.VPN_TITLE, Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
         Text(Strings.VPN_BODY, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.weight(1f))
         BigButton(Strings.SET_UP_THE_VPN, setUp)
@@ -283,7 +285,7 @@ fun VpnPermissionScreen(setUp: () -> Unit) {
 fun VpnRefusedScreen(tryAgain: () -> Unit, openSettings: () -> Unit) {
     Page {
         Badge(GroupnIcons.Key, error = true)
-        Text(Strings.VPN_REFUSED_TITLE, Modifier.padding(top = 20.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineLarge)
+        Text(Strings.VPN_REFUSED_TITLE, Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
         Text(Strings.VPN_REFUSED_BODY, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.weight(1f))
         BigButton(Strings.TRY_AGAIN, tryAgain)

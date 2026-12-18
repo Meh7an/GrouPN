@@ -404,6 +404,13 @@ struct AdminTests {
             $0.readdressPeer.host = Device.host(24)
         }
         #expect(AuditText.describe(moved, done: true) == "Moved nas-04 to 10.66.0.24")
+        let switched = AdminAction.with {
+            $0.setPhoneApp.name = "phone-03"
+            $0.setPhoneApp.groupnApp = true
+        }
+        #expect(AuditText.describe(switched, done: true) == "Switched phone-03 to GrouPN")
+        let back = AdminAction.with { $0.setPhoneApp.name = "phone-03" }
+        #expect(AuditText.describe(back, done: false) == "Switch phone-03 to the sing-box app")
         #expect(AuditText.when(nil, clock: clock) == "Time unknown")
     }
 }

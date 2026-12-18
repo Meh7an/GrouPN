@@ -292,10 +292,108 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  android:
+    name: Android APK (arm64)
+    needs: version
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: 28.2.13676358
+      CARGO_NDK_VERSION: 4.1.2
+      BUILD_TOOLS_VERSION: 36.0.0
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain and the Android target
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+
+      - name: Install the NDK, build-tools and JDK 21
+        run: |
+          [ -n "${JAVA_HOME_21_X64:-}" ] || { echo "the runner has no JDK 21" >&2; exit 1; }
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+              "ndk;$NDK_VERSION" "build-tools;$BUILD_TOOLS_VERSION" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION" >> "$GITHUB_ENV"
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+      - name: Build the unsigned APK
+        working-directory: apps/android
+        run: sh gradlew --no-daemon --stacktrace :app:assembleRelease
+
+      # Only phones' arm64 code, only the core's own library, every page-aligned.
+      - name: Check the APK's contents
+        run: |
+          apk=apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          libs=$(unzip -Z1 "$apk" 'lib/*' | sort)
+          echo "$libs"
+          echo "$libs" | grep -qx 'lib/arm64-v8a/libmobile_core.so'
+          if echo "$libs" | grep -v '^lib/arm64-v8a/' || echo "$libs" | grep 'libgotatun.so'; then
+              echo "the APK carries a library it should not" >&2
+              exit 1
+          fi
+          unzip -Z1 "$apk" | grep -qx 'assets/THIRD-PARTY-NOTICES.txt'
+          "$BUILD_TOOLS/zipalign" -c -P 16 4 "$apk"
+
+      # The key is Mehran's: a base64 PKCS12 keystore in a secret, its password and alias in two
+      # more. It lives on the runner only while apksigner runs, and the result must carry the
+      # certificate pinned in packaging/android/signing-cert.sha256.
+      - name: Sign the APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS; do
+              eval "value=\${$name:-}"
+              [ -n "$value" ] || { echo "the $name secret is not set" >&2; exit 1; }
+          done
+          mkdir -p dist
+          apk="dist/GrouPN-$VERSION-arm64.apk"
+          key="$RUNNER_TEMP/release.p12"
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$key"
+          signed=0
+          "$BUILD_TOOLS/apksigner" sign --ks "$key" --ks-type PKCS12 \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --out "$apk" apps/android/app/build/outputs/apk/release/app-release-unsigned.apk \
+              || signed=$?
+          rm -f "$key"
+          [ "$signed" = 0 ]
+
+      - name: Verify the signature
+        run: |
+          apk="dist/GrouPN-$VERSION-arm64.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/verify.txt"
+          grep -x 'Verifies' "$RUNNER_TEMP/verify.txt"
+          grep -E 'Verified using v3 scheme .*: true' "$RUNNER_TEMP/verify.txt"
+          digest=$(awk -F': ' '/^Signer #1 certificate SHA-256 digest/ { print $2 }' \
+              "$RUNNER_TEMP/verify.txt")
+          expected=$(tr -d ' \n' < packaging/android/signing-cert.sha256)
+          echo "signed by $digest"
+          [ "$digest" = "$expected" ] || {
+              echo "the APK's certificate is not the one in signing-cert.sha256 ($expected)" >&2
+              exit 1
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-arm64
+          path: dist/*
+          if-no-files-found: error
+
   release:
     name: Draft release
     if: github.ref_type == 'tag'
-    needs: [version, windows, macos, linux, server]
+    needs: [version, windows, macos, linux, server, android]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:

@@ -19,6 +19,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import tech.mehran.groupn.Strings
@@ -65,7 +67,7 @@ fun MainScreen(
                 }
             }
             Scaffold(
-                topBar = { TopAppBar(title = { Text(title) }, actions = actions) },
+                topBar = { TopAppBar(title = { Text(title, Modifier.semantics { heading() }) }, actions = actions) },
                 bottomBar = {
                     if (!rail) {
                         NavigationBar {

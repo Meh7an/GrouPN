@@ -239,6 +239,44 @@ pub fn check_readdress(
     Ok(())
 }
 
+/// Checks that the active peer `name` is a phone, which alone runs an app.
+///
+/// # Errors
+/// [`ApiError::PeerNotFound`] or [`ApiError::Invalid`] (a node) as [`Error::Refused`];
+/// otherwise [`Error::Db`].
+pub fn check_phone_app(conn: &mut SqliteConnection, name: &PeerName) -> Result<(), Error> {
+    match find(conn, name)?.peer.kind() {
+        DeviceKind::App => Ok(()),
+        DeviceKind::Node => Err(Error::Refused(ApiError::Invalid {
+            message: format!("{name} is a node; only a phone runs the sing-box app or GrouPN"),
+        })),
+    }
+}
+
+/// Switches the phone `name` between the sing-box app and GrouPN's app. Its keys, address and
+/// services stay, so switching back undoes it; the hub's route toward it takes the new app's
+/// MTU. Setting the app it has changes nothing.
+///
+/// # Errors
+/// As [`check_phone_app`]; otherwise as [`apply`].
+pub fn set_phone_app(
+    conn: &mut SqliteConnection,
+    host: &impl Host,
+    name: &PeerName,
+    app: PhoneApp,
+) -> Result<(), Error> {
+    check_phone_app(conn, name)?;
+    let peer = find(conn, name)?.peer;
+    if peer.phone_app() == app {
+        return Ok(());
+    }
+    if !repo::set_phone_app(conn, name, app)? {
+        return Err(not_found(name));
+    }
+    apply(conn, host, &[RouteChange::Set(peer.host(), app)])?;
+    Ok(())
+}
+
 /// Returns the active peer `name`.
 ///
 /// # Errors
@@ -505,6 +543,44 @@ mod tests {
         let calls = hub.take_calls();
         assert!(calls.contains(&Call::RemoveRoute(host(21))));
         assert!(calls.contains(&Call::SetRoute(host(31), 4064)));
+    }
+
+    #[test]
+    fn test_set_phone_app_keeps_keys_and_moves_the_route_cap_both_ways() {
+        let (mut db, hub) = imported("base");
+        let before = find(&mut db.conn, &name("phone-03")).unwrap();
+        set_phone_app(&mut db.conn, &hub, &name("phone-03"), PhoneApp::Groupn).unwrap();
+        let after = find(&mut db.conn, &name("phone-03")).unwrap();
+        assert_eq!(after.peer.phone_app(), PhoneApp::Groupn);
+        assert_eq!(after.keys, before.keys);
+        assert_eq!(after.peer.host(), before.peer.host());
+        assert!(
+            hub.file(WG_CONF)
+                .unwrap()
+                .contains("ip route replace 10.66.0.13/32 dev %i mtu 4064")
+        );
+        assert!(hub.take_calls().contains(&Call::SetRoute(host(13), 4064)));
+
+        set_phone_app(&mut db.conn, &hub, &name("phone-03"), PhoneApp::Groupn).unwrap();
+        assert_eq!(hub.take_calls(), []);
+
+        set_phone_app(&mut db.conn, &hub, &name("phone-03"), PhoneApp::SingBox).unwrap();
+        assert!(hub.take_calls().contains(&Call::SetRoute(host(13), 9000)));
+    }
+
+    #[test]
+    fn test_set_phone_app_refuses_a_node_and_an_unknown_peer() {
+        let (mut db, hub) = imported("base");
+        let node = set_phone_app(&mut db.conn, &hub, &name("desk-01"), PhoneApp::Groupn);
+        assert!(matches!(refusal(node), ApiError::Invalid { .. }));
+        let unknown = set_phone_app(&mut db.conn, &hub, &name("phone-77"), PhoneApp::Groupn);
+        assert_eq!(
+            refusal(unknown),
+            ApiError::PeerNotFound {
+                name: name("phone-77")
+            }
+        );
+        assert_eq!(hub.take_calls(), []);
     }
 
     #[test]

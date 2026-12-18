@@ -1,0 +1,145 @@
+package tech.mehran.groupn.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import tech.mehran.groupn.ui.theme.GroupnTheme
+import tech.mehran.groupn.vpn.NetworkChoice
+import uniffi.mobile_core.BundleKind
+import uniffi.mobile_core.BundlePreview
+import uniffi.mobile_core.Connection
+import uniffi.mobile_core.ExitRoute
+import uniffi.mobile_core.Level
+import uniffi.mobile_core.PeerKind
+import uniffi.mobile_core.PeerRecord
+import uniffi.mobile_core.Profile
+import uniffi.mobile_core.RouteState
+import uniffi.mobile_core.Routes
+import uniffi.mobile_core.RuleList
+import uniffi.mobile_core.RuleRecord
+import uniffi.mobile_core.Selection
+import uniffi.mobile_core.ServiceList
+import uniffi.mobile_core.ServiceProtocol
+import uniffi.mobile_core.ServiceReach
+import uniffi.mobile_core.ServiceRecord
+import uniffi.mobile_core.Status
+
+@RunWith(AndroidJUnit4::class)
+class AccessibilityTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun check(content: @Composable () -> Unit) {
+        compose.setContent { GroupnTheme { content() } }
+        val controls = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+        assertTrue("no controls found", controls.isNotEmpty())
+        controls.forEach { node ->
+            val label = listOfNotNull(
+                node.config.getOrNull(SemanticsProperties.ContentDescription),
+                node.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+            ).flatten().joinToString(" ")
+            val touch = node.touchBoundsInRoot
+            val size = with(compose.density) { touch.width.toDp() to touch.height.toDp() }
+            assertTrue("a control without a name at $touch", label.isNotBlank())
+            if (touch.isEmpty) return@forEach
+            assertTrue("\"$label\" is ${size.first} x ${size.second}, under 48 x 48 dp", size.first >= 48.dp && size.second >= 48.dp)
+        }
+    }
+
+    @Test
+    fun review() = check {
+        ReviewScreen(
+            BundlePreview("phone-04", BundleKind.GROUPN_PHONE, "10.66.0.24", listOf(ExitRoute.REALITY)),
+            Profile.FULL,
+            null,
+            back = {},
+            pick = {},
+            import = {},
+        )
+    }
+
+    @Test
+    fun connectedStatus() {
+        val full = Selection(Profile.FULL, ExitRoute.REALITY)
+        val status = Status(
+            connection = Connection.Connected(full, 1_800_000_000),
+            selection = full,
+            exits = listOf(ExitRoute.REALITY),
+            routes = Routes(RouteState.THROUGH, RouteState.THROUGH, null, null),
+            alwaysRules = 0u,
+            neverRules = 0u,
+            servicesKept = 0u,
+            address = "10.66.0.24",
+            tunnel = null,
+            checkedAt = null,
+        )
+        val text = StatusText.of(status) { "09:14" }
+        check {
+            StatusTab(status, text, null, NetworkCard("Home Wi-Fi", "Tunnel and direct"), text.rulesLine, {}, {}, {}, {}, {}, {})
+        }
+    }
+
+    @Test
+    fun services() = check {
+        ServicesTab(
+            Loaded.Ready(ServiceList(listOf(ServiceRecord("desk-01", "SSH", ServiceProtocol.TCP, 22u, ServiceReach.REACHABLE, Level.LAN, null)), null)),
+            listOf(PeerRecord("desk-01", "10.66.0.22", PeerKind.COMPUTER, true, 1_800_000_000, emptyList())),
+            emptyList(),
+            setLevel = { _, _ -> },
+            addService = {},
+            removeLocal = {},
+            announce = { _, _ -> },
+            retry = {},
+        )
+    }
+
+    @Test
+    fun rulesWithTags() {
+        check {
+            RulesTab(
+                listOf(RuleRecord(RuleList.ALWAYS, "example.com", true, false), RuleRecord(RuleList.NEVER, "bank.example", false, false)),
+                RuleFilter.ALL,
+                AppMode.ALL_EXCEPT,
+                emptyMap(),
+                icons = { null },
+                show = {},
+                remove = {},
+                pickMode = {},
+                chooseApps = {},
+                add = {},
+                importFile = {},
+            )
+        }
+        compose.onNodeWithContentDescription("Always via VPN").assertExists()
+        compose.onNodeWithContentDescription("Never via VPN").assertExists()
+    }
+
+    @Test
+    fun settings() = check {
+        SettingsScreen(
+            AlwaysOn(alwaysOn = true, lockdown = false),
+            NetworkChoice(),
+            alerts = true,
+            back = {},
+            openVpnSettings = {},
+            openNetwork = {},
+            setAlerts = {},
+            version = "0.2.4",
+            openLicenses = {},
+        )
+    }
+
+    @Test
+    fun licenses() = check {
+        LicensesScreen(load = { "GrouPN third-party notices\n\nApache License\nVersion 2.0" }, back = {})
+    }
+}

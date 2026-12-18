@@ -193,6 +193,7 @@ pub(crate) fn outcome_of(action: &AdminAction, kind: Option<DeviceKind>) -> v1::
         },
         AdminAction::ExportBundle { name } => return bundle_of(&name, kind),
         AdminAction::SetPeerServices { name, .. } => AdminOutcome::PeerServicesSet { name },
+        AdminAction::SetPhoneApp { name, app } => AdminOutcome::PhoneAppSet { name, app },
         AdminAction::SetRealitySni { .. } | AdminAction::SetCdn { .. } => {
             AdminOutcome::SettingsChanged { root_step: None }
         }

@@ -16,7 +16,8 @@
 ---
 
 GrouPN joins your devices into one private LAN through a single hub server. Each computer runs
-a small background agent and a native app; phones join with the sing-box app. From the app you
+a small background agent and a native app; Android phones run the GrouPN app, and iPhones join
+with the sing-box app. From the app you
 connect, choose how much traffic uses the VPN, see which peers are online and what services
 they offer, and decide which sites should always or never go through the VPN.
 
@@ -72,7 +73,8 @@ addresses and services, and answers the agents over the private network.
 | Windows | Windows 11, x64 and ARM64 | MSI |
 | macOS | macOS 15 or later, Apple silicon | pkg |
 | Linux | Ubuntu 26.04, Debian 13, Fedora 44 and 45; amd64 and arm64; GTK 4.18 and libadwaita 1.7 or later | `.deb`, `.rpm` |
-| Android, iOS | The sing-box app, with a profile from your admin | No GrouPN app |
+| Android | Android 10 or later, 64-bit ARM ([docs/android.md](docs/android.md)) | APK |
+| iOS | The sing-box app, with a profile from your admin | No GrouPN app |
 
 The hub is a Linux server (x86_64 or arm64) with WireGuard and GrouPN's server package (`.deb`,
 `.rpm`); [docs/new-hub.md](docs/new-hub.md) sets one up.
@@ -111,7 +113,8 @@ apps. Not yet:
   Exact ones need a signed driver on Windows and a network extension on macOS.
 - Signed installers, and package repositories for apt and dnf. Releases are checked by a signed
   `SHA256SUMS`.
-- A GrouPN app for phones; phones use the sing-box app.
+- A GrouPN app for iPhones; they use the sing-box app. The Android app is not in an app store,
+  and has no admin mode or adapter rules.
 - More than one hub at once, and a kill switch that blocks *always* traffic while the VPN is
   down.
 

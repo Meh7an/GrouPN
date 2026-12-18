@@ -2,7 +2,7 @@
 
 use shared::{
     AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry, AuditOutcome,
-    CdnSettings, ClientProfile,
+    CdnSettings, ClientProfile, PhoneApp,
     api::{
         AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError, AuditLog, SignedAdminAction,
     },
@@ -59,7 +59,7 @@ impl From<AdminAction> for v1::AdminAction {
     fn from(action: AdminAction) -> Self {
         use admin_action::{
             Action, AddPeer, ExportBundle, ReaddressPeer, RevokePeer, SetCdn, SetPeerServices,
-            SetRealitySni, Unlock,
+            SetPhoneApp, SetRealitySni, Unlock,
         };
 
         let action = match action {
@@ -88,6 +88,10 @@ impl From<AdminAction> for v1::AdminAction {
             }),
             AdminAction::SetCdn { cdn } => Action::SetCdn(SetCdn {
                 cdn: cdn.map(Into::into),
+            }),
+            AdminAction::SetPhoneApp { name, app } => Action::SetPhoneApp(SetPhoneApp {
+                name: name.to_string(),
+                groupn_app: app == PhoneApp::Groupn,
             }),
         };
         Self {
@@ -127,6 +131,14 @@ impl TryFrom<v1::AdminAction> for AdminAction {
             },
             Action::SetCdn(set) => Self::SetCdn {
                 cdn: convert_optional(set.cdn)?,
+            },
+            Action::SetPhoneApp(set) => Self::SetPhoneApp {
+                name: parse(&set.name, NAME)?,
+                app: if set.groupn_app {
+                    PhoneApp::Groupn
+                } else {
+                    PhoneApp::SingBox
+                },
             },
         })
     }
@@ -213,7 +225,7 @@ pub fn admin_outcome_to_proto(
 ) -> v1::AdminOutcome {
     use admin_outcome::{
         BundleExported, Outcome, PeerAdded, PeerReaddressed, PeerRevoked, PeerServicesSet,
-        SettingsChanged, Unlocked,
+        PhoneAppSet, SettingsChanged, Unlocked,
     };
 
     let outcome = match outcome {
@@ -245,6 +257,10 @@ pub fn admin_outcome_to_proto(
         AdminOutcome::SettingsChanged { root_step } => {
             Outcome::SettingsChanged(SettingsChanged { root_step })
         }
+        AdminOutcome::PhoneAppSet { name, app } => Outcome::PhoneAppSet(PhoneAppSet {
+            name: name.to_string(),
+            groupn_app: app == PhoneApp::Groupn,
+        }),
     };
     v1::AdminOutcome {
         outcome: Some(outcome),

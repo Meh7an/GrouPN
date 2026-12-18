@@ -95,6 +95,23 @@ sh apps/linux/install-local.sh target/debug/groupn-linux --agent-socket fake
 
 It finds the agent the same way as the macOS app.
 
+### Android
+
+The Gradle project is `apps/android`, beside the `mobile-core` crate in `apps/android/core`. It
+needs JDK 21 (Android Studio's own works), the Android SDK, NDK 28.2.13676358, the Rust targets
+`aarch64-linux-android` and `x86_64-linux-android`, and cargo-ndk 4.1.2. Gradle builds the core's
+`libmobile_core.so`, its Kotlin bindings and the notices itself:
+
+```sh
+cd apps/android
+sh gradlew :app:assembleDebug :app:testDebugUnitTest
+sh gradlew :app:connectedDebugAndroidTest   # with an emulator or a phone attached
+```
+
+Debug builds carry both ABIs and install as **GrouPN dev** (`tech.mehran.groupn.debug`), beside
+a release install. The release APK is arm64 only; the release workflow signs it with the GrouPN
+Android key, and checks the certificate against `packaging/android/signing-cert.sha256`.
+
 ## The fake agent
 
 `fake-agent` serves the agent's API on the same kind of endpoint, plays scripted states, and
@@ -153,7 +170,9 @@ sh packaging/notices/notices.sh generate
 ```
 
 The installers' build scripts add the rest: the Swift packages and wireguard-go for macOS, and
-WireGuardNT, wintun, the NuGet packages and the .NET runtime for Windows.
+WireGuardNT, wintun, the NuGet packages and the .NET runtime for Windows. The Android app's
+notices are `notices.sh android`: the shared part, `packaging/notices/android.txt` (every library
+of the version catalog, which `notices.sh check` enforces) and the license texts.
 
 ## Contributing
 

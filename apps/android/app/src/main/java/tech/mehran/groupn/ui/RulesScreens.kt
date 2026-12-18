@@ -59,7 +59,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -99,7 +101,10 @@ private fun ListTag(list: RuleList) {
     val always = list == RuleList.ALWAYS
     val color = if (always) tunnel.tunnel else tunnel.direct
     Row(
-        Modifier.border(1.dp, color, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+        Modifier
+            .border(1.dp, color, RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clearAndSetSemantics { contentDescription = if (always) Strings.ALWAYS_TAG else Strings.NEVER_TAG },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(14.dp).height(2.dp).background(color))
@@ -137,7 +142,7 @@ fun RulesTab(
             }
             Text(Strings.NO_RULES_YET, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             Text(Strings.NO_RULES_BODY, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(add, Modifier.height(56.dp)) { Text(Strings.ADD_RULE) }
+            Button(add, Modifier.heightIn(min = 56.dp)) { Text(Strings.ADD_RULE) }
             TextButton(importFile) { Text(Strings.IMPORT_A_RULES_FILE) }
             Spacer(Modifier.height(24.dp))
             AppModeBlock(mode, emptyList(), labels, icons, pickMode, chooseApps, remove)
@@ -203,7 +208,7 @@ private fun AppModeBlock(
     Column(Modifier.fillMaxWidth()) {
         SectionTitle(Strings.APPS)
         val modes = AppMode.entries
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(48.dp).semantics { contentDescription = Strings.WHICH_APPS }) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = Strings.WHICH_APPS }) {
             modes.forEachIndexed { index, choice ->
                 SegmentedButton(choice == mode, { pickMode(choice) }, SegmentedButtonDefaults.itemShape(index, modes.size), icon = {}) {
                     Text(if (choice == AppMode.ALL_EXCEPT) Strings.ALL_APPS_EXCEPT else Strings.ONLY_THESE_APPS)
@@ -271,9 +276,9 @@ fun AddRuleSheet(add: (RuleList, String, Boolean, (String?) -> Unit) -> Unit, ch
             Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(Strings.ADD_A_RULE, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(Strings.ADD_A_RULE, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             val kinds = listOf(Strings.DOMAIN_OR_ADDRESS, Strings.APP_RULE)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(48.dp).semantics { contentDescription = Strings.RULE_FOR }) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = Strings.RULE_FOR }) {
                 kinds.forEachIndexed { index, kind ->
                     SegmentedButton(index == 0, { if (index == 1) { close(); chooseApps() } }, SegmentedButtonDefaults.itemShape(index, kinds.size), icon = {}) {
                         Text(kind)
@@ -311,7 +316,7 @@ fun AddRuleSheet(add: (RuleList, String, Boolean, (String?) -> Unit) -> Unit, ch
             }
             Button(
                 { add(list, value, subdomains) { refusal -> if (refusal == null) close() else error = refusal } },
-                Modifier.fillMaxWidth().height(56.dp),
+                Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 enabled = value.isNotBlank(),
             ) { Text(Strings.ADD_RULE) }
         }
@@ -337,7 +342,7 @@ fun AppPickerScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (mode == AppMode.ALL_EXCEPT) Strings.APPS_THAT_GO_DIRECT else Strings.APPS_THAT_USE_THE_VPN) },
+                title = { Text(if (mode == AppMode.ALL_EXCEPT) Strings.APPS_THAT_GO_DIRECT else Strings.APPS_THAT_USE_THE_VPN, Modifier.semantics { heading() }) },
                 navigationIcon = { IconButton(close) { Icon(GroupnIcons.Close, Strings.CLOSE) } },
                 actions = { Button(save, Modifier.padding(end = 12.dp)) { Text(Strings.SAVE) } },
             )

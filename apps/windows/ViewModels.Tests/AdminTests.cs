@@ -373,5 +373,17 @@ public sealed class AdminTests
             },
         };
         Assert.AreEqual("Moved nas-04 to 10.66.0.24", AuditText.Action(moved, done: true));
+
+        var switched = new AdminAction
+        {
+            SetPhoneApp = new AdminAction.Types.SetPhoneApp { Name = "phone-03", GroupnApp = true },
+        };
+        Assert.AreEqual("Switched phone-03 to GrouPN", AuditText.Action(switched, done: true));
+        var back = new AdminAction
+        {
+            SetPhoneApp = new AdminAction.Types.SetPhoneApp { Name = "phone-03" },
+        };
+        Assert.AreEqual(
+            "Switch phone-03 to the sing-box app", AuditText.Action(back, done: false));
     }
 }

@@ -62,7 +62,9 @@ import tech.mehran.groupn.ui.Detail
 import tech.mehran.groupn.ui.DiagnosticsScreen
 import tech.mehran.groupn.ui.ExitSheet
 import tech.mehran.groupn.ui.InstalledApp
+import tech.mehran.groupn.ui.LicensesScreen
 import tech.mehran.groupn.ui.Loaded
+import tech.mehran.groupn.ui.NOTICES
 import tech.mehran.groupn.ui.MainScreen
 import tech.mehran.groupn.ui.ModeSwitchDialog
 import tech.mehran.groupn.ui.NetworkModel
@@ -367,6 +369,12 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             openVpnSettings = openVpnSettings,
             openNetwork = { model.open(Screen.Network) },
             setAlerts = holder.settings::setAlerts,
+            version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() },
+            openLicenses = { model.open(Screen.Licenses) },
+        )
+        Screen.Licenses -> LicensesScreen(
+            load = { withContext(Dispatchers.IO) { runCatching { context.assets.open(NOTICES).bufferedReader().use { it.readText() } }.getOrNull() } },
+            back = { model.back() },
         )
         Screen.Network -> NetworkScreen(
             networkNow,

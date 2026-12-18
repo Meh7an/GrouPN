@@ -87,6 +87,10 @@ public static class AuditText
             AdminAction.ActionOneofCase.SetPeerServices => Names.Format(
                 done ? Strings.AuditServicesChanged : Strings.AuditServicesChange,
                 action.SetPeerServices.Name),
+            AdminAction.ActionOneofCase.SetPhoneApp => Names.Format(
+                done ? Strings.AuditAppSwitched : Strings.AuditAppSwitch,
+                action.SetPhoneApp.Name,
+                action.SetPhoneApp.GroupnApp ? Strings.AuditAppGroupn : Strings.AuditAppSingBox),
             AdminAction.ActionOneofCase.SetRealitySni => Names.Format(
                 done ? Strings.AuditSniChanged : Strings.AuditSniChange,
                 action.SetRealitySni.Sni),

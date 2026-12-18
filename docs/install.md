@@ -11,6 +11,7 @@ Releases are tagged `vX.Y.Z`.
 | macOS 15 or later, Apple silicon | `GrouPN-<version>.pkg` |
 | Ubuntu 26.04, Debian 13 | `groupn_<version>-1_<amd64 or arm64>.deb`, plus `groupn-desktop` for the app |
 | Fedora 44 and 45 | `groupn-<version>-1.<x86_64 or aarch64>.rpm`, plus `groupn-desktop` for the app |
+| Android 10 or later, 64-bit ARM | `GrouPN-<version>-arm64.apk` ([android.md](android.md)) |
 | A new hub, Debian and Ubuntu | `groupn-server_<version>-1_<amd64 or arm64>.deb` ([new-hub.md](new-hub.md)) |
 | A new hub, Fedora | `groupn-server-<version>-1.<x86_64 or aarch64>.rpm` ([new-hub.md](new-hub.md)) |
 | The hub's binaries, Linux | `groupn-server-<version>-<x86_64 or aarch64>-linux-musl.tar.gz`, `groupn-hub-<version>-<x86_64 or aarch64>-linux-musl.tar.gz`, `wgframe-<version>-<x86_64 or aarch64>-linux-musl.tar.gz` |
@@ -18,7 +19,8 @@ Releases are tagged `vX.Y.Z`.
 Every installer puts the agent service, the `groupn` command and the app on the device. After
 installing, import the bundle your admin made for this device ([usage.md](usage.md)). From then
 on, GrouPN installs new releases by itself, and an upgrade keeps the connection
-([updates.md](updates.md)).
+([updates.md](updates.md)). The Android app installs and updates by hand
+([android.md](android.md)).
 
 ## Checking a download
 

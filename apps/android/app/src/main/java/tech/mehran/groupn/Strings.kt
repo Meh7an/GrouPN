@@ -196,6 +196,11 @@ object Strings {
     const val NETWORKS_AND_ALERTS = "Networks and alerts"
     const val ALERT_WHEN_DOWN = "Alert when the VPN goes down"
     const val AND_WHEN_BACK = "And when it is back"
+    const val ABOUT = "About"
+    fun version(name: String?) = "Version ${name ?: "unknown"}"
+    const val OPEN_SOURCE_LICENSES = "Open-source licenses"
+    const val OPEN_SOURCE_LICENSES_BODY = "The libraries in GrouPN and their licenses"
+    const val LICENSES_UNREADABLE = "The licenses could not be read. Reinstall GrouPN to get them back."
     fun anotherVpnTitle(name: String?) =
         if (name == null) "Turn off the other always-on VPN?" else "Turn off $name's always-on VPN?"
     fun anotherVpnBody(name: String?) =
@@ -279,6 +284,8 @@ object Strings {
     const val RULE_FOR = "Rule for"
     const val INCLUDE_SUBDOMAINS = "Include subdomains"
     const val ADD_TO = "Add to"
+    const val ALWAYS_TAG = "Always via VPN"
+    const val NEVER_TAG = "Never via VPN"
     const val ALWAYS_VIA_VPN = "Always via VPN, even while GrouPN is off"
     const val NEVER_VIA_VPN = "Never via VPN, even while connected"
     const val APPS_THAT_GO_DIRECT = "Apps that go direct"

@@ -1,7 +1,7 @@
 //! The audit log's wording (design/screens/ScreenAdmin.dc.html): every admin change, who signed
 //! it, and the result, newest first.
 
-use shared::{AdminAction, AuditEntry, AuditOutcome, Timestamp, api::ApiError};
+use shared::{AdminAction, AuditEntry, AuditOutcome, PhoneApp, Timestamp, api::ApiError};
 
 use crate::strings;
 
@@ -119,6 +119,16 @@ pub fn describe(action: &AdminAction, done: bool) -> String {
             strings::audit_services_changed(name.as_str()),
             strings::audit_services_change(name.as_str()),
         ),
+        AdminAction::SetPhoneApp { name, app } => {
+            let app = match app {
+                PhoneApp::Groupn => strings::AUDIT_APP_GROUPN,
+                PhoneApp::SingBox => strings::AUDIT_APP_SING_BOX,
+            };
+            pick(
+                strings::audit_app_switched(name.as_str(), app),
+                strings::audit_app_switch(name.as_str(), app),
+            )
+        }
         AdminAction::SetRealitySni { sni } => pick(
             strings::audit_sni_changed(sni.as_str()),
             strings::audit_sni_change(sni.as_str()),
@@ -242,6 +252,19 @@ pub(crate) mod tests {
         };
         assert_eq!(describe(&moved, true), "Moved nas-04 to 10.66.0.24");
         assert_eq!(describe(&moved, false), "Move nas-04 to 10.66.0.24");
+        let switched = AdminAction::SetPhoneApp {
+            name: "phone-03".parse().unwrap(),
+            app: PhoneApp::Groupn,
+        };
+        assert_eq!(describe(&switched, true), "Switched phone-03 to GrouPN");
+        let back = AdminAction::SetPhoneApp {
+            name: "phone-03".parse().unwrap(),
+            app: PhoneApp::SingBox,
+        };
+        assert_eq!(
+            describe(&back, false),
+            "Switch phone-03 to the sing-box app"
+        );
         assert_eq!(
             when(Timestamp::from_unix_seconds(NOW - 3 * DAY), &clock),
             "12/1/26, 09:00"

@@ -995,6 +995,14 @@ public enum Strings {
         "Changed the services of \(name)"
     }
     static func auditServicesChange(_ name: String) -> String { "Change the services of \(name)" }
+    static let auditAppGroupn = "GrouPN"
+    static let auditAppSingBox = "the sing-box app"
+    static func auditAppSwitched(_ name: String, _ app: String) -> String {
+        "Switched \(name) to \(app)"
+    }
+    static func auditAppSwitch(_ name: String, _ app: String) -> String {
+        "Switch \(name) to \(app)"
+    }
     static func auditSniChanged(_ sni: String) -> String { "Changed the REALITY SNI to \(sni)" }
     static func auditSniChange(_ sni: String) -> String { "Change the REALITY SNI to \(sni)" }
     static let auditCdnChanged = "Set up the CDN fallback"
