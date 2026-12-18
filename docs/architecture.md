@@ -156,7 +156,8 @@ signature, check them against the key built into the agent, and run the same ins
 ## The app-to-agent API
 
 The apps and `groupn` talk to the agent over gRPC on a local endpoint. The contract is
-`proto/groupn/agent/v1/agent.proto`, generated at build time for Rust, C# and Swift.
+`proto/groupn/agent/v1/agent.proto`, generated at build time for Rust and C#, and checked in
+for Swift.
 
 | OS | Endpoint | Who may call |
 | --- | --- | --- |
