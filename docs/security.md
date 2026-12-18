@@ -63,6 +63,9 @@ Changes to anyone else, or to the hub, need an admin signature:
   Linux it is mode 0600 in a root-only folder; on Windows its folder admits only SYSTEM and
   Administrators. On macOS and Linux, the apps save exported bundles readable by their owner
   only.
+- **On an Android phone:** the GrouPN app keeps the phone's WireGuard key and VLESS ID in its
+  private storage, and leaves them out of Android's cloud backup and its transfer to a new
+  phone ([android.md](android.md#a-new-phone)).
 - **On the hub:** the companion's database holds every key, in `/var/lib/groupn`, readable by
   root alone.
 - **In memory and logs:** keys, IDs and certificates have their own types, which print as

@@ -93,6 +93,12 @@ and open it: the update keeps the imported bundle, the rules and the settings.
 Test builds from a computer are called **GrouPN dev** and install beside GrouPN; only one of them
 can be connected at a time.
 
+## A new phone
+
+Android's backup and its transfer to a new phone leave GrouPN's data behind, so the phone's keys
+never leave it. On the new phone, install GrouPN and scan the phone's code again
+(`groupn admin bundle NAME --qr`); export the rules on the old phone first to bring them along.
+
 ## Switching a phone from the sing-box app
 
 The admin switches the phone in the companion; its name, address and keys stay:

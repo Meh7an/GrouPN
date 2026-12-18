@@ -364,6 +364,7 @@ jobs:
           "$BUILD_TOOLS/apksigner" sign --ks "$key" --ks-type PKCS12 \
               --ks-key-alias "$ANDROID_KEY_ALIAS" \
               --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --v4-signing-enabled false \
               --out "$apk" apps/android/app/build/outputs/apk/release/app-release-unsigned.apk \
               || signed=$?
           rm -f "$key"
