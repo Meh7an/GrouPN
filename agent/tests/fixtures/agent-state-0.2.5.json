@@ -1,0 +1,103 @@
+{
+  "format": "groupn-agent-state/2",
+  "profile": {
+    "peer": {
+      "name": "desk-01",
+      "kind": "node",
+      "host": 22,
+      "subnets": []
+    },
+    "wg_private_key": "d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3c=",
+    "vless_uuid": "22222222-2222-4222-8222-222222222222",
+    "server": {
+      "address": "198.51.100.10",
+      "reality_sni": "www.example.com",
+      "reality_public_key": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+      "short_id": "0123456789abcdef",
+      "wg_public_key": "REREREREREREREREREREREREREREREREREREREREREQ="
+    },
+    "cdn": {
+      "domain": "cdn.example.com",
+      "edge": "104.16.1.1",
+      "path": "/fedcba9876543210"
+    },
+    "lan_routes": [
+      "10.66.0.0/24"
+    ],
+    "app_hosts": [
+      23
+    ],
+    "node_mtu": 60000,
+    "app_mtu": 9000
+  },
+  "selection": {
+    "profile": "full",
+    "exit": "cdn"
+  },
+  "rules": {
+    "always": [
+      {
+        "domain_suffix": "example.com"
+      }
+    ],
+    "never": [
+      {
+        "app": {
+          "id": "/usr/bin/firefox"
+        }
+      }
+    ]
+  },
+  "adapter_rules": [
+    {
+      "id": "aa:bb:cc:dd:ee:ff",
+      "kind": "prefer",
+      "priority": 10
+    }
+  ],
+  "connected": true,
+  "services": [
+    {
+      "service": {
+        "name": "SSH",
+        "protocol": "tcp",
+        "port": 22,
+        "level": "lan"
+      },
+      "announced": true
+    }
+  ],
+  "service_levels": [
+    {
+      "peer": "nas-04",
+      "protocol": "tcp",
+      "port": 22,
+      "level": "full"
+    }
+  ],
+  "directory": {
+    "peers": [
+      {
+        "name": "nas-04",
+        "kind": "node",
+        "host": 21,
+        "subnets": []
+      }
+    ],
+    "services": [
+      {
+        "peer": "nas-04",
+        "service": {
+          "name": "SSH",
+          "protocol": "tcp",
+          "port": 22,
+          "level": "lan"
+        },
+        "reachability": {
+          "state": "not_checked"
+        }
+      }
+    ],
+    "services_as_of": 1797552000
+  }
+}

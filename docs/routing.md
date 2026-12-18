@@ -413,9 +413,10 @@ GrouPN's own tunnel is kept but never followed. The status says why an adapter i
 
 An adapter is named by its ID, which survives a reboot and a rename: the GUID on Windows, else the
 MAC address, else its name. On Linux an adapter whose MAC address another adapter shares (a VLAN,
-a bridge over its port, a bond and its members) is named by its name instead. Wi-Fi often uses a
-private address per network, so a rule for a Wi-Fi adapter by its MAC address can stop matching
-after the device joins another network; set it again there. A rule for an adapter that is not
+a bridge over its port, a bond and its members) is named by its name instead. Wi-Fi (and cellular
+on macOS) is named by its name on Linux and macOS (`wlp2s0`, `en0`), since it often uses a private
+address per network; a rule set for it by 0.2.5 or older names its MAC address, shows as not
+connected now, and is set again once. A rule for an adapter that is not
 there now is kept and shown as not present; it applies when the adapter comes back. Rules travel
 in a [rules file](#rules-files).
 

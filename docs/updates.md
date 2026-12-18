@@ -84,6 +84,10 @@ The agent that runs next judges what happened:
 - If the previous agent cannot reach the hub either, the hub or the network was at fault, and the
   version is tried again at a later check, up to 3 times.
 
+An upgrade from 0.2.2 or older that is rolled back after the new agent saved its state leaves the
+previous agent a file it cannot read, as in [Installing by hand](#installing-by-hand): the bundle
+has to be imported again. From 0.2.3 on, a rollback keeps everything.
+
 `groupn update` shows the last install and how it ended. After a failed upgrade the package manager
 may list the new version while the previous agent runs (dpkg's `iF` state on Linux); installing a
 fixed release over it puts it right.

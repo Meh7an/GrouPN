@@ -6,7 +6,8 @@
 //! every OS.
 //!
 //! - The id is the MAC address, unless the link has none or another link has the same one (a
-//!   VLAN, a bridge over its port, a bond and its slaves share MACs), when it is the name.
+//!   VLAN, a bridge over its port, a bond and its slaves share MACs), when it is the name. A
+//!   wireless link is named by its name: its MAC is often a private one per network.
 //! - The kind comes from the link's `IFLA_INFO_KIND`, then from what is behind it in sysfs: a
 //!   wireless link is wireless, one with a device is wired, Ethernet framing with no device
 //!   (a veth, a macvlan) is virtual, and any other framing is a tunnel.
@@ -108,12 +109,13 @@ pub fn assemble(records: Records) -> Vec<Found> {
     links
         .into_iter()
         .filter_map(|link| {
-            let id = adapter_id(&link, &shared)?;
+            let kind = kind_of(&link);
+            let id = adapter_id(&link, kind, &shared)?;
             let default = default_route(&routes, link.index);
             Some(Found {
                 index: link.index,
                 id,
-                kind: kind_of(&link),
+                kind,
                 up: link.up,
                 ipv4: addresses
                     .iter()
@@ -144,10 +146,16 @@ fn shared_macs(links: &[LinkRecord]) -> HashSet<[u8; 6]> {
     shared
 }
 
-/// The link's MAC as text when it is its own, else its name. `None` for a name that is no valid
-/// id, which the kernel never gives.
-fn adapter_id(link: &LinkRecord, shared: &HashSet<[u8; 6]>) -> Option<AdapterId> {
-    let text = match usable_mac(link).filter(|mac| !shared.contains(mac)) {
+/// The link's MAC as text when it is its own, else its name. A wireless link's MAC often changes
+/// per network, so its name is its id. `None` for a name that is no valid id, which the kernel
+/// never gives.
+fn adapter_id(
+    link: &LinkRecord,
+    kind: AdapterKind,
+    shared: &HashSet<[u8; 6]>,
+) -> Option<AdapterId> {
+    let own_mac = usable_mac(link).filter(|mac| !shared.contains(mac));
+    let text = match own_mac.filter(|_| kind != AdapterKind::Wireless) {
         Some(mac) => mac.map(|byte| format!("{byte:02x}")).join(":"),
         None => link.name.clone(),
     };
@@ -331,6 +339,24 @@ mod tests {
 
         assert_eq!(kind(link(2, "enp0s5", Some(ETH_MAC))), AdapterKind::Wired);
         assert_eq!(kind(wireless), AdapterKind::Wireless);
+    }
+
+    #[test]
+    fn test_a_wireless_link_is_named_by_its_name_whatever_its_mac() {
+        let wireless = |mac| LinkRecord {
+            wireless: true,
+            ..link(3, "wlp2s0", Some(mac))
+        };
+
+        let home = one(wireless(WIFI_MAC));
+        let elsewhere = one(wireless([0x3a, 0x11, 0x22, 0x33, 0x44, 0x55]));
+
+        assert_eq!(home.id.as_str(), "wlp2s0");
+        assert_eq!(elsewhere.id, home.id);
+        assert_eq!(
+            one(link(2, "enp0s5", Some(ETH_MAC))).id.as_str(),
+            "52:54:00:ab:cd:01"
+        );
     }
 
     #[test]

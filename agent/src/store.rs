@@ -238,6 +238,10 @@ mod tests {
     use super::*;
     use crate::fake::sample_profile;
 
+    /// The state file as 0.2.5 wrote it, every field set; an older agent rolled back to must read
+    /// what a newer one saved, so this shape only grows.
+    const STATE_0_2_5: &str = include_str!("../tests/fixtures/agent-state-0.2.5.json");
+
     fn saved() -> Saved {
         let mut rules = RuleLists::new();
         let rule = RoutingRule::parse("example.com", DomainMatch::WithSubdomains).unwrap();
@@ -252,6 +256,75 @@ mod tests {
             connected: true,
             ..Saved::default()
         }
+    }
+
+    /// A state with every field set, as `agent-state-0.2.5.json` holds it.
+    fn full_state() -> Saved {
+        let mut state = saved();
+        let app = RoutingRule::parse("app:/usr/bin/firefox", DomainMatch::Exact).unwrap();
+        state.rules.add(RuleListKind::Never, app).unwrap();
+        state.adapter_rules.set(shared::AdapterRuleEntry::new(
+            "aa:bb:cc:dd:ee:ff".parse().unwrap(),
+            shared::AdapterRule::Prefer {
+                priority: NonZeroU16::new(10).unwrap(),
+            },
+            None,
+        ));
+        let ssh = shared::ServiceSpec {
+            name: "SSH".parse().unwrap(),
+            protocol: Protocol::Tcp,
+            port: NonZeroU16::new(22).unwrap(),
+            level: shared::AccessLevel::Lan,
+        };
+        state.services.push(LocalService {
+            service: ssh.clone(),
+            announced: true,
+        });
+        state.service_levels.push(ServiceLevelOverride {
+            peer: "nas-04".parse().unwrap(),
+            protocol: Protocol::Tcp,
+            port: NonZeroU16::new(22).unwrap(),
+            level: shared::AccessLevel::Full,
+            profile: None,
+        });
+        state.directory = Directory {
+            peers: vec![
+                Peer::new(
+                    "nas-04".parse().unwrap(),
+                    shared::DeviceKind::Node,
+                    21.try_into().unwrap(),
+                    Vec::new(),
+                )
+                .unwrap(),
+            ],
+            services: vec![ServiceEntry {
+                peer: "nas-04".parse().unwrap(),
+                service: ssh,
+                reachability: shared::Reachability::NotChecked,
+            }],
+            services_as_of: Some(Timestamp::from_unix_seconds(1_797_552_000)),
+        };
+        state
+    }
+
+    #[test]
+    fn test_the_format_stays_the_one_that_0_2_3_to_0_2_5_read() {
+        assert_eq!(STATE_FORMAT, "groupn-agent-state/2");
+    }
+
+    #[test]
+    fn test_a_file_written_by_0_2_5_loads_and_saves_back_byte_for_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        fs::write(store.path(), STATE_0_2_5).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert!(!dir.path().join("agent.json.bad").exists());
+        assert!(loaded.unknown.is_empty(), "{loaded:?}");
+        assert_eq!(loaded, full_state());
+        store.save(&loaded).unwrap();
+        assert_eq!(fs::read_to_string(store.path()).unwrap(), STATE_0_2_5);
     }
 
     #[test]

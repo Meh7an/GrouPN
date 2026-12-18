@@ -9,7 +9,8 @@
 //!
 //! - The id is the MAC address, unless the interface has none or another has the same one, when
 //!   it is the name, as on Linux. macOS hides the hardware address from some processes behind
-//!   `02:00:00:00:00:00`, which counts as none.
+//!   `02:00:00:00:00:00`, which counts as none. Wi-Fi and cellular are named by their name: a
+//!   private Wi-Fi address changes per network.
 //! - The kind: loopback by its flag; Wi-Fi and cellular by their SystemConfiguration type;
 //!   `utun`, `ipsec`, `ppp`, `gif`, `stf` and the PPP, IPSec and L2TP types are tunnels; bridges
 //!   (VMs' shared networks), VLANs and Apple's peer-to-peer links (`awdl`, `llw`, `anpi`, `ap`,
@@ -68,7 +69,8 @@ pub fn assemble(mut links: Vec<LinkRecord>, services: &[ServiceRecord]) -> Vec<F
     links
         .into_iter()
         .filter_map(|link| {
-            let id = adapter_id(&link, &shared)?;
+            let kind = kind_of(&link);
+            let id = adapter_id(&link, kind, &shared)?;
             let service = services
                 .iter()
                 .filter(|service| service.interface == link.name && service.router.is_some())
@@ -76,7 +78,7 @@ pub fn assemble(mut links: Vec<LinkRecord>, services: &[ServiceRecord]) -> Vec<F
             Some(Found {
                 index: link.index,
                 id,
-                kind: kind_of(&link),
+                kind,
                 up: link.up,
                 ipv4: link.ipv4,
                 gateway: service.and_then(|service| service.router),
@@ -103,8 +105,13 @@ fn shared_macs(links: &[LinkRecord]) -> HashSet<[u8; 6]> {
     shared
 }
 
-fn adapter_id(link: &LinkRecord, shared: &HashSet<[u8; 6]>) -> Option<AdapterId> {
-    let text = match usable_mac(link).filter(|mac| !shared.contains(mac)) {
+fn adapter_id(
+    link: &LinkRecord,
+    kind: AdapterKind,
+    shared: &HashSet<[u8; 6]>,
+) -> Option<AdapterId> {
+    let own_mac = usable_mac(link).filter(|mac| !shared.contains(mac));
+    let text = match own_mac.filter(|_| kind != AdapterKind::Wireless) {
         Some(mac) => mac.map(|byte| format!("{byte:02x}")).join(":"),
         None => link.name.clone(),
     };
@@ -165,7 +172,7 @@ mod tests {
     fn test_the_mac_is_the_id_and_a_shared_or_missing_mac_falls_back_to_the_name() {
         let found = assemble(
             vec![
-                link(4, "en0", Some(WIFI_MAC), Some("IEEE80211")),
+                link(7, "en7", Some(WIFI_MAC), Some("Ethernet")),
                 link(9, "en5", Some(DOCK_MAC), Some("Ethernet")),
                 link(10, "vlan0", Some(DOCK_MAC), Some("VLAN")),
                 link(20, "utun3", None, None),
@@ -177,6 +184,23 @@ mod tests {
         assert_eq!(found[1].id.as_str(), "en5");
         assert_eq!(found[2].id.as_str(), "vlan0");
         assert_eq!(found[3].id.as_str(), "utun3");
+    }
+
+    #[test]
+    fn test_wifi_and_cellular_are_named_by_their_name_whatever_their_mac() {
+        let wifi_with = |mac| link(4, "en0", Some(mac), Some("IEEE80211"));
+        let home = assemble(
+            vec![
+                wifi_with(WIFI_MAC),
+                link(6, "pdp_ip0", Some(DOCK_MAC), Some("WWAN")),
+            ],
+            &[],
+        );
+        let elsewhere = assemble(vec![wifi_with([0x0e, 0x96, 0x27, 0, 0, 1])], &[]);
+
+        assert_eq!(home[0].id.as_str(), "en0");
+        assert_eq!(elsewhere[0].id, home[0].id);
+        assert_eq!(home[1].id.as_str(), "pdp_ip0");
     }
 
     #[test]

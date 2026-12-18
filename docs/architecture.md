@@ -101,7 +101,7 @@ specific first), then the profile. Adapter rules then decide where it leaves.
   descriptors through libproc on macOS), retrying for up to 250 ms; what no rule claims goes
   straight back out. This is best-effort, and labelled so.
 - **Adapters.** The agent keeps a table of the device's adapters with stable IDs (the GUID on
-  Windows, else the MAC address, else the name), watches them (netlink, IP Helper notices,
+  Windows, else the MAC address, else the name; Wi-Fi by its name), watches them (netlink, IP Helper notices,
   SystemConfiguration and a route socket), and binds the tunnel's outer connection, the dial to
   the hub and the router's direct connections to the adapter chosen (`SO_BINDTOIFINDEX`,
   `IP_UNICAST_IF`, `IP_BOUND_IF`). A link event moves them at once; while another adapter could

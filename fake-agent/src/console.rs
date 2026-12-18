@@ -184,7 +184,7 @@ impl SampleAdapters {
                     carries_direct: true,
                     ..adapter("a0:ce:c8:01:02:03", "en11", AdapterKind::Wired)
                 },
-                adapter("3c:22:fb:04:05:06", "en0", AdapterKind::Wireless),
+                adapter("en0", "en0", AdapterKind::Wireless),
                 AdapterStatus {
                     skipped: Some(AdapterSkip::Tailscale),
                     ..adapter("utun5", "utun5", AdapterKind::Tunnel)
@@ -200,7 +200,7 @@ impl SampleAdapters {
                     carries_direct: true,
                     ..adapter("00:1c:42:0a:0b:0c", "enp0s5", AdapterKind::Wired)
                 },
-                adapter("3c:22:fb:0d:0e:0f", "wlp2s0", AdapterKind::Wireless),
+                adapter("wlp2s0", "wlp2s0", AdapterKind::Wireless),
                 AdapterStatus {
                     skipped: Some(AdapterSkip::Tailscale),
                     ..adapter("tailscale0", "tailscale0", AdapterKind::Tunnel)
