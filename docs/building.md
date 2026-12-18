@@ -132,11 +132,11 @@ bundles are in `fake-agent/fixtures/`.
 
 ## The agent API
 
-`proto/groupn/agent/v1/agent.proto` is the one contract between the apps and the agent. Rust,
-C# and Swift generate their code from it at build time, so no generated code is checked in and
-nothing needs `protoc` installed. Changes within `v1` are additive only; raise
-`contract::CONTRACT_REVISION` with each one, and copy the file into the Swift package as
-[proto/README.md](../proto/README.md) describes.
+`proto/groupn/agent/v1/agent.proto` is the one contract between the apps and the agent. Rust
+and C# generate their code from it at build time. Swift's generated code is checked in, and
+`apps/macos/AgentContract/generate.sh` regenerates it; nothing needs `protoc` installed. Changes
+within `v1` are additive only; raise `contract::CONTRACT_REVISION` with each one, then copy the
+file into the Swift package and regenerate as [proto/README.md](../proto/README.md) describes.
 
 ## Interop tests
 

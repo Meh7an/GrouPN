@@ -27,11 +27,11 @@ let package = Package(
                 .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
                 .product(name: "SwiftProtobuf", package: "swift-protobuf"),
             ],
+            // The proto is generate.sh's input; its output in Generated/ is checked in, because a
+            // build plugin builds protoc from source on every CI run.
+            exclude: ["groupn"],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency"),
-            ],
-            plugins: [
-                .plugin(name: "GRPCProtobufGenerator", package: "grpc-swift-protobuf"),
             ]
         ),
         .testTarget(

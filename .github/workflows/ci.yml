@@ -177,9 +177,32 @@ jobs:
         working-directory: apps/windows
         run: dotnet test GrouPN.slnx --configuration Release --no-build
 
+  # The Swift agent client is checked in, because building protoc from source in every build was
+  # most of the Swift job's time. This job regenerates it beside the Swift job and fails when the
+  # checked-in code no longer matches the package's copy of the proto.
+  swift-generated:
+    name: Swift generated client (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Generate the client
+        run: sh apps/macos/AgentContract/generate.sh
+
+      - name: Compare with the checked-in client
+        run: |
+          changes=$(git status --porcelain -- apps/macos/AgentContract)
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            echo "::error::The generated Swift client is stale: run sh apps/macos/AgentContract/generate.sh and commit the result."
+            exit 1
+          fi
+
   # The Swift packages of the macOS app: the contract, and the app with its view models. The
-  # contract's build plugin compiles the proto, building protoc from source, so nothing is
-  # installed.
+  # contract's generated client is checked in, so nothing is installed.
   swift:
     name: Swift (macos-latest)
     runs-on: macos-latest
