@@ -49,8 +49,9 @@ is exactly what `diesel_cli` generates from them.
 
 ## The apps
 
-Each app is an unprivileged client of the agent. To work on one without a tunnel, run the fake
-agent (below) and point the app at it.
+Each desktop app is an unprivileged client of the agent. To work on one without a tunnel, run the
+fake agent (below) and point the app at it. The Android app has no agent: it runs the core itself
+(below).
 
 ### Windows
 
@@ -104,7 +105,7 @@ needs JDK 21 (Android Studio's own works), the Android SDK, NDK 28.2.13676358, t
 
 ```sh
 cd apps/android
-sh gradlew :app:assembleDebug :app:testDebugUnitTest
+sh gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 sh gradlew :app:connectedDebugAndroidTest   # with an emulator or a phone attached
 ```
 

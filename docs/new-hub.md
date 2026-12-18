@@ -59,7 +59,7 @@ nothing. Run the same command without `--plan` when it reads right. The other op
 | `--admin-key FILE` | An SSH public key for the admin list. Repeat for more. Add one later with `groupn-server admin-key add FILE`. |
 | `--bundles DIR` | Where the devices' bundles go (root-only; default `./groupn-bundles`). |
 | `--sni DOMAIN` | The site REALITY borrows (default `www.microsoft.com`). |
-| `--node-mtu`, `--app-mtu` | The WireGuard MTUs (60000 and 9000). |
+| `--node-mtu`, `--app-mtu` | The WireGuard MTUs (60000 and 9000). A GrouPN Android phone's route stays at 4064 or less. |
 | `--no-start` | Write everything and start nothing. |
 
 `init` refuses to run on a hub that already has a database with keys, `/etc/wireguard/wg0.conf`,

@@ -85,7 +85,13 @@ older or equal version, a draft or a prerelease ([updates.md](updates.md)). Upda
 downloaded into the agent's root-only folder and installed by the system's installer, as root or
 SYSTEM.
 
-The installers themselves are not signed by a publisher yet. Windows SmartScreen and macOS
+The release workflow signs the Android app with the Android key, an RSA key kept as secrets of
+the repository and written to the runner only while it signs. The workflow refuses an APK whose
+certificate is not the one in `packaging/android/signing-cert.sha256`. Android installs an update
+only when it carries the same certificate as the installed app, so a different APK cannot replace
+GrouPN ([android.md](android.md#installing)).
+
+The desktop installers are not signed by a publisher yet. Windows SmartScreen and macOS
 Gatekeeper warn before the first install, and the Linux packages carry no signature. Check the
 checksums, the signature and the attestation before installing
 ([install.md](install.md#checking-a-download)).

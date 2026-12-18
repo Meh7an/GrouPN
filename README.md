@@ -6,7 +6,7 @@
 
 <p align="center">
   A private network for a small group of computers and phones, reachable from anywhere, with
-  native apps for Windows, macOS and Linux.
+  native apps for Windows, macOS, Linux and Android.
 </p>
 
 <p align="center">
@@ -47,7 +47,7 @@ they offer, and decide which sites should always or never go through the VPN.
   keys, IDs and the server's address taken out.
 - **Native on each OS.** WinUI 3 on Windows, a SwiftUI menu-bar app on macOS, and GTK 4 with
   libadwaita on Linux, each with a tray or menu-bar icon, keyboard access and screen-reader
-  labels.
+  labels; Jetpack Compose on Android.
 - **A command line.** `groupn` does everything the apps do, for scripts and headless machines.
 
 ## How it works
@@ -106,15 +106,15 @@ recovery.
 
 ## Project status
 
-GrouPN is at version 0.2. Everything listed under Features is built and tested in all three
-apps. Not yet:
+GrouPN is at version 0.2. Everything listed under Features is built and tested in the three
+desktop apps. Not yet:
 
 - Exact application rules on Windows and macOS: they are best-effort there, and the apps say so.
   Exact ones need a signed driver on Windows and a network extension on macOS.
 - Signed installers, and package repositories for apt and dnf. Releases are checked by a signed
   `SHA256SUMS`.
 - A GrouPN app for iPhones; they use the sing-box app. The Android app is not in an app store,
-  and has no admin mode or adapter rules.
+  and has no admin mode, adapter rules or automatic updates.
 - More than one hub at once, and a kill switch that blocks *always* traffic while the VPN is
   down.
 
@@ -146,8 +146,8 @@ work on the apps without a tunnel.
 | `core/` | Config and key generation for the hub and the devices |
 | `shared/` | Types shared by every crate |
 | `proto/`, `contract/` | The app-to-agent gRPC contract, and its Rust side |
-| `apps/` | The Windows, macOS and Linux apps |
-| `packaging/` | The MSI, pkg, deb and rpm builds |
+| `apps/` | The Windows, macOS, Linux and Android apps |
+| `packaging/` | The MSI, pkg, deb and rpm builds, the notices, and the release's version and signing files |
 | `fake-agent/` | A scripted stand-in for the agent, for app development and UI tests |
 | `vendor/` | rustls with REALITY and ClientHello hooks, and smoltcp with one fix |
 | `spikes/` | Early research prototypes, kept for their notes and measurements |

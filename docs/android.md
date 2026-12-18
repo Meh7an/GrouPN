@@ -16,7 +16,7 @@ years). It is not in an app store: each release on the
    allow it, then tap **Install**.
 
 Android installs an update only when it is signed with the same key as the installed app, so a
-different APK cannot replace GrouPN. The release notes give the certificate's SHA-256, and
+different APK cannot replace GrouPN. The release notes link the certificate's SHA-256, and
 `SHA256SUMS` lists the APK's checksum ([install.md](install.md#checking-a-download)).
 
 ## First run

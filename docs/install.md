@@ -16,7 +16,7 @@ Releases are tagged `vX.Y.Z`.
 | A new hub, Fedora | `groupn-server-<version>-1.<x86_64 or aarch64>.rpm` ([new-hub.md](new-hub.md)) |
 | The hub's binaries, Linux | `groupn-server-<version>-<x86_64 or aarch64>-linux-musl.tar.gz`, `groupn-hub-<version>-<x86_64 or aarch64>-linux-musl.tar.gz`, `wgframe-<version>-<x86_64 or aarch64>-linux-musl.tar.gz` |
 
-Every installer puts the agent service, the `groupn` command and the app on the device. After
+Every desktop installer puts the agent service, the `groupn` command and the app on the device. After
 installing, import the bundle your admin made for this device ([usage.md](usage.md)). From then
 on, GrouPN installs new releases by itself, and an upgrade keeps the connection
 ([updates.md](updates.md)). The Android app installs and updates by hand

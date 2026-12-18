@@ -107,3 +107,7 @@ a secret of the repository. Its public half is built into the agent, so the agen
 releases signed with it, and the same file is in the repository as
 `packaging/release/minisign.pub`. To check a download yourself, see
 [install.md](install.md#checking-a-download).
+
+The Android app does not use this key. Android checks the APK's own signature: an update
+installs only when its certificate is the one in `packaging/android/signing-cert.sha256`, which
+the release notes link ([android.md](android.md#updates)).

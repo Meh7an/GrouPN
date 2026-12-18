@@ -110,8 +110,8 @@ sudo systemctl restart groupn-hub.service
 ```
 
 A hub that still runs sing-box upgrades `wgframe` instead, the same way, with
-`wgframe-<version>-x86_64-linux-musl.tar.gz` and `sudo systemctl restart wgframe.service`; phones
-do not use it.
+`wgframe-<version>-x86_64-linux-musl.tar.gz` and `sudo systemctl restart wgframe.service`. The
+computers and the GrouPN Android phones use it; phones on the sing-box app do not.
 
 ## Removing sing-box after the switch
 
@@ -175,7 +175,8 @@ a domain on Cloudflare.
    [admin.md](admin.md#the-companion) shows (`install-cdn-unit`, then enable
    `cdn-firewall.service`).
 4. Every device needs a new bundle, since the fallback is part of each profile: export and
-   import again on computers, and replace the profiles on phones.
+   import again on computers, scan the new code on GrouPN phones (`groupn admin bundle NAME
+   --qr`), and replace the profiles on sing-box phones.
 5. Test it from a computer: `groupn connect full cdn`, check `groupn status` and reach a peer,
    then `groupn exit reality`.
 
