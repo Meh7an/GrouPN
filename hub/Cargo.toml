@@ -1,6 +1,6 @@
 [package]
 name = "hub"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2024"
 description = "groupn-hub, the hub's REALITY + VLESS + Vision server"
 license = "MIT OR Apache-2.0"
