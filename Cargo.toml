@@ -17,6 +17,8 @@ members = [
     "server",
     "shared",
     "spikes/adapters",
+    "spikes/desync/dial",
+    "spikes/desync/tools",
     "spikes/ipc",
     "spikes/mobile-core",
     "spikes/per-app",
