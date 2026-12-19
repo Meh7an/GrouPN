@@ -12,8 +12,11 @@ with no other tools. To take over a hub made by the earlier generator instead, s
   needs to be open.
 - Outgoing access to the site REALITY borrows (default `www.microsoft.com`, port 443). It must
   be a site that speaks TLS 1.3; the hub connects to it for every probe and every new device.
+  From the server, `curl -sI --tlsv1.3 https://www.microsoft.com` should answer every time you
+  run it; if it sometimes times out, choose another site with `--sni`.
 - A device to be the first member, such as your laptop, and an SSH key (`ssh-ed25519`, or a
-  hardware key) to administer the network with.
+  hardware key) to administer the network with. The key stays on that device; copy its public
+  half (`~/.ssh/id_ed25519.pub`) to the server for `--admin-key`.
 
 ## 1. Install the package
 

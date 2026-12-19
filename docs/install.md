@@ -34,13 +34,18 @@ shasum -a 256 -c --ignore-missing SHA256SUMS    # macOS
 On Windows, compare the output of `Get-FileHash <file>` with the file's line in `SHA256SUMS`.
 
 `SHA256SUMS` is signed with the release key, the same key the agent checks before it installs an
-update. With [minisign](https://jedisct1.github.io/minisign/), the release's
-`SHA256SUMS.minisig` beside it, and the public key from this repository
-(`packaging/release/minisign.pub`):
+update. With [minisign](https://jedisct1.github.io/minisign/) (`apt install minisign`,
+`dnf install minisign` or `brew install minisign`), the release's `SHA256SUMS.minisig` beside
+it, and the public key from this repository
+([`packaging/release/minisign.pub`](https://raw.githubusercontent.com/meh7an/GrouPN/main/packaging/release/minisign.pub)):
 
 ```sh
+curl -fsSLO https://raw.githubusercontent.com/meh7an/GrouPN/main/packaging/release/minisign.pub
 minisign -V -p minisign.pub -m SHA256SUMS
 ```
+
+It prints "Signature and comment signature verified" and the release's version. Check the
+signature before the hashes: only a verified `SHA256SUMS` vouches for them.
 
 Each file also has a build provenance attestation from this repository's release workflow:
 
