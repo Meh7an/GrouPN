@@ -15,7 +15,8 @@
 - The `GrouPNKeeper` service, set up the same way: it creates and holds the "GrouPN" and
   "GrouPN Router" adapters for the agent, so they outlive the agent's restart in an upgrade.
   Only the agent may talk to it, over a pipe only SYSTEM can open.
-- A Start menu entry, and the app starting at sign-in for every user (HKLM `Run`).
+- A Start menu entry, and the app starting at sign-in for every user (HKLM `Run`), in the tray
+  without its window (`--tray`).
 
 The DLLs install drivers, so the MSI must match the machine: x64 for Intel and AMD, arm64 for
 ARM.

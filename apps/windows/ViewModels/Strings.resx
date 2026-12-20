@@ -120,6 +120,8 @@
   <data name="MenuExitNotSetUp" xml:space="preserve"><value>{0} (not set up yet)</value><comment>{0}: the exit route's name</comment></data>
   <data name="MenuCopyAddress" xml:space="preserve"><value>Copy my address ({0})</value></data>
   <data name="MenuCopyAddressNone" xml:space="preserve"><value>Copy my address</value></data>
+  <data name="MenuCopyPeerAddress" xml:space="preserve"><value>Copy peer address</value></data>
+  <data name="MenuAllPeers" xml:space="preserve"><value>All {0} peers…</value><comment>{0}: how many peers, always more than the menu lists</comment></data>
   <data name="PopupExitLine" xml:space="preserve"><value>{0} {1}</value><comment>"Exit route" and its name</comment></data>
   <data name="PopupExitLineAddress" xml:space="preserve"><value>{0} · {1}</value><comment>the exit line and this device's address</comment></data>
   <data name="TooltipConnected" xml:space="preserve"><value>{0}: connected in {1} since {2}.</value><comment>product; profile; time</comment></data>

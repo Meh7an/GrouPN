@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows.Input;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels;
+using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Status;
 using H.NotifyIcon;
 using Microsoft.UI.Xaml.Controls;
@@ -22,7 +23,9 @@ internal sealed class TrayIcon : IDisposable
         @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
     private readonly StatusViewModel _status;
+    private readonly LanViewModel _lan;
     private readonly TaskbarIcon _icon;
+    private readonly MenuFlyout _menu = new();
     private readonly UISettings _settings = new();
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
     private readonly MenuFlyoutItem _stateLine = new() { IsEnabled = false };
@@ -32,13 +35,22 @@ internal sealed class TrayIcon : IDisposable
     private readonly List<(RadioMenuFlyoutItem Item, Profile Profile)> _profiles = [];
     private readonly List<(RadioMenuFlyoutItem Item, Exit Exit)> _exits = [];
     private readonly MenuFlyoutItem _copyItem;
+    private readonly MenuFlyoutSubItem _peerMenu = new() { Text = Strings.MenuCopyPeerAddress };
+    private readonly MenuFlyoutItem _allPeersItem;
     private readonly MenuFlyoutItem _quitItem;
     private DrawingIcon? _drawn;
     private (TrayMark Mark, int Size, bool Dark)? _drawnFor;
 
-    public TrayIcon(StatusViewModel status, ICommand togglePopup, ICommand openMain, ICommand quit)
+    public TrayIcon(
+        StatusViewModel status,
+        LanViewModel lan,
+        ICommand togglePopup,
+        ICommand openMain,
+        ICommand showAllPeers,
+        ICommand quit)
     {
         _status = status;
+        _lan = lan;
         _dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
 
         _heroItem = new MenuFlyoutItem { Command = status.HeroCommand };
@@ -68,23 +80,24 @@ internal sealed class TrayIcon : IDisposable
             _exitMenu.Items.Add(item);
         }
         _copyItem = new MenuFlyoutItem { Command = status.CopyAddressCommand };
+        _allPeersItem = new MenuFlyoutItem { Command = showAllPeers };
         _quitItem = new MenuFlyoutItem { Command = quit };
 
-        var menu = new MenuFlyout();
-        menu.Items.Add(_stateLine);
-        menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(_heroItem);
-        menu.Items.Add(_profileMenu);
-        menu.Items.Add(_exitMenu);
-        menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(_copyItem);
-        menu.Items.Add(new MenuFlyoutItem { Text = ProductText.Open, Command = openMain });
-        menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(_quitItem);
+        _menu.Items.Add(_stateLine);
+        _menu.Items.Add(new MenuFlyoutSeparator());
+        _menu.Items.Add(_heroItem);
+        _menu.Items.Add(_profileMenu);
+        _menu.Items.Add(_exitMenu);
+        _menu.Items.Add(new MenuFlyoutSeparator());
+        _menu.Items.Add(_copyItem);
+        _menu.Items.Add(_peerMenu);
+        _menu.Items.Add(new MenuFlyoutItem { Text = ProductText.Open, Command = openMain });
+        _menu.Items.Add(new MenuFlyoutSeparator());
+        _menu.Items.Add(_quitItem);
 
         _icon = new TaskbarIcon
         {
-            ContextFlyout = menu,
+            ContextFlyout = _menu,
             ContextMenuMode = ContextMenuMode.PopupMenu,
             NoLeftClickDelay = true,
             LeftClickCommand = togglePopup,
@@ -99,6 +112,8 @@ internal sealed class TrayIcon : IDisposable
         _icon.ToolTipText = _status.Tooltip;
 
         status.PropertyChanged += OnStatusChanged;
+        lan.TrayPeers.PropertyChanged += OnPeersChanged;
+        RenderPeers();
         // Fires on a theme change, such as the taskbar turning dark; off the UI thread.
         _settings.ColorValuesChanged += (_, _) => _dispatcher.TryEnqueue(Render);
     }
@@ -109,11 +124,46 @@ internal sealed class TrayIcon : IDisposable
     public void Dispose()
     {
         _status.PropertyChanged -= OnStatusChanged;
+        _lan.TrayPeers.PropertyChanged -= OnPeersChanged;
         _icon.Dispose();
         _drawn?.Dispose();
     }
 
     private void OnStatusChanged(object? sender, PropertyChangedEventArgs args) => Render();
+
+    private void OnPeersChanged(object? sender, PropertyChangedEventArgs args) => RenderPeers();
+
+    /// <summary>
+    /// The first ten peers under Copy peer address, and "All 14 peers…" after it when there are
+    /// more. Items are added and removed rather than hidden, as the native menu is built from
+    /// the flyout's items.
+    /// </summary>
+    private void RenderPeers()
+    {
+        var peers = _lan.TrayPeers;
+        _peerMenu.Items.Clear();
+        foreach (var peer in peers.Items)
+        {
+            _peerMenu.Items.Add(new MenuFlyoutItem
+            {
+                Text = peer.Label,
+                Command = _lan.CopyAddressCommand,
+                CommandParameter = peer.Address,
+                IsEnabled = peer.CanCopy,
+            });
+        }
+        _peerMenu.IsEnabled = peers.Items.Count > 0;
+        var listed = _menu.Items.Contains(_allPeersItem);
+        if (peers.HasMore && !listed)
+        {
+            _menu.Items.Insert(_menu.Items.IndexOf(_peerMenu) + 1, _allPeersItem);
+        }
+        else if (!peers.HasMore && listed)
+        {
+            _menu.Items.Remove(_allPeersItem);
+        }
+        _allPeersItem.Text = peers.MoreLabel ?? "";
+    }
 
     private void Render()
     {

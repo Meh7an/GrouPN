@@ -104,13 +104,22 @@ public partial class App : Application
         _popup.Prewarm();
         _tray = new TrayIcon(
             status,
+            lan,
             new RelayCommand(TogglePopup),
             new RelayCommand(OpenMain),
+            new RelayCommand(() =>
+            {
+                shell.ShowPeersCommand.Execute(null);
+                OpenMain();
+            }),
             quit);
+        // The tray menu lists the peers, so they are read while connected with no page shown.
+        lan.SetBackground(true);
 
         Program.LaunchedAgain += (_, _) => dispatcher.TryEnqueue(OpenMain);
         _ = RunShellAsync(shell);
-        // The agent reopens the app after an upgrade with --tray: back in the tray, no window.
+        // The agent reopens the app after an upgrade with --tray, and sign-in starts it so
+        // (the installer's Run value): in the tray, no window.
         if (!Environment.GetCommandLineArgs().Contains(TrayOption))
         {
             OpenMain();

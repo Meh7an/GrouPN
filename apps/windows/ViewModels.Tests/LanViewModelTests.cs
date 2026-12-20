@@ -317,6 +317,94 @@ public sealed class LanViewModelTests
     }
 
     [TestMethod]
+    public async Task The_tray_reads_the_lists_every_thirty_seconds_with_no_page_shown()
+    {
+        var model = Model(Statuses.Connected(), active: false);
+
+        model.SetBackground(true);
+        Assert.AreEqual(1, _gateway.PeerReads);
+        Assert.AreEqual(1, _delay.Pending);
+        _delay.ReleaseAll();
+        await Wait.Until(() => _gateway.PeerReads == 2 && _delay.Pending == 1);
+
+        // A page that opens reads now, and closing it leaves the tray's reads running.
+        model.SetActive(true);
+        Assert.AreEqual(3, _gateway.PeerReads);
+        model.SetActive(false);
+        Assert.AreEqual(1, _delay.Pending);
+
+        model.SetBackground(false);
+        Assert.AreEqual(0, _delay.Pending);
+    }
+
+    [TestMethod]
+    public void The_tray_lists_peers_in_the_peers_order_and_each_copies_its_address()
+    {
+        var model = Model(Statuses.Connected(), active: false);
+        model.SetBackground(true);
+
+        var peers = model.TrayPeers;
+        CollectionAssert.AreEqual(
+            new[] { "desk-01", "laptop-02", "nas-04", "phone-05", "phone-03" },
+            peers.Items.Select(peer => peer.Name).ToList());
+        Assert.AreEqual("nas-04 · Online · 10.66.0.24", peers.Items[2].Label);
+        Assert.AreEqual("phone-03 · Last seen 2 h ago · 10.66.0.25", peers.Items[4].Label);
+        Assert.IsTrue(peers.Items.All(peer => peer.CanCopy));
+        Assert.IsFalse(peers.HasMore);
+        Assert.IsNull(peers.MoreLabel);
+
+        model.CopyAddressCommand.Execute(peers.Items[2].Address);
+        Assert.AreEqual("10.66.0.24", _clipboard.Text);
+    }
+
+    [TestMethod]
+    public void The_tray_lists_ten_peers_and_offers_all_of_them()
+    {
+        var list = new PeerList
+        {
+            Peers = { SampleLan.Peers().Peers.Single(p => p.Peer.Name == "laptop-07") },
+        };
+        for (var number = 1; number <= 14; number++)
+        {
+            var presence = number % 2 == 0
+                ? SampleLan.Online(SampleLan.At(9, 29))
+                : SampleLan.Offline(SampleLan.At(8, 0));
+            list.Peers.Add(SampleLan.Peer(
+                $"peer-{number:D2}",
+                DeviceKind.Node,
+                (uint)(30 + number),
+                presence));
+        }
+        _gateway.PeersReply = () => Task.FromResult(new ListPeersResponse { Peers = list });
+
+        var model = Model(Statuses.Connected(), active: false);
+        model.SetBackground(true);
+
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "peer-02", "peer-04", "peer-06", "peer-08", "peer-10", "peer-12", "peer-14",
+                "peer-01", "peer-03", "peer-05",
+            },
+            model.TrayPeers.Items.Select(peer => peer.Name).ToList());
+        Assert.IsTrue(model.TrayPeers.HasMore);
+        Assert.AreEqual("All 14 peers…", model.TrayPeers.MoreLabel);
+    }
+
+    [TestMethod]
+    public void The_tray_drops_its_peers_when_the_vpn_goes_down()
+    {
+        var model = Model(Statuses.Connected(), active: false);
+        model.SetBackground(true);
+        Assert.AreEqual(5, model.TrayPeers.Items.Count);
+
+        model.Apply(Statuses.Down());
+
+        Assert.AreEqual(0, model.TrayPeers.Items.Count);
+        Assert.IsFalse(model.TrayPeers.HasMore);
+    }
+
+    [TestMethod]
     public void Off_shows_the_not_connected_page_with_connect_and_reads_nothing()
     {
         var model = Model(Statuses.Off());

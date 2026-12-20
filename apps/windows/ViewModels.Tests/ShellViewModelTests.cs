@@ -352,6 +352,18 @@ public sealed class ShellViewModelTests
     }
 
     [TestMethod]
+    public async Task The_trays_all_peers_opens_the_peers_view()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.Connected());
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+
+        shell.ShowPeersCommand.Execute(null);
+
+        Assert.AreEqual(ShellView.Peers, shell.View);
+    }
+
+    [TestMethod]
     public async Task A_peer_opens_as_a_secondary_page_with_back()
     {
         var (shell, _) = Start();

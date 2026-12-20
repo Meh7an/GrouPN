@@ -10,7 +10,8 @@ namespace GrouPN.ViewModels.Lan;
 /// <summary>
 /// The peers and services lists the Peers view, the Services view and a peer's page share. It
 /// reads them only while connected in LAN or Full, and again every
-/// <see cref="RefreshInterval"/> while one of those pages shows.
+/// <see cref="RefreshInterval"/> while one of those pages shows, or all the time while the tray
+/// menu lists the peers (<see cref="SetBackground"/>).
 /// </summary>
 public sealed partial class LanViewModel : ObservableObject
 {
@@ -31,6 +32,7 @@ public sealed partial class LanViewModel : ObservableObject
     private bool _internet;
     private bool _connected;
     private bool _active;
+    private bool _background;
     private int _generation;
     private int _fetching = -1;
     private int _notices;
@@ -54,6 +56,7 @@ public sealed partial class LanViewModel : ObservableObject
         Text = new LanText(time, culture);
         Peers = new PeersViewModel(this);
         Services = new ServicesViewModel(this);
+        TrayPeers = new TrayPeersViewModel(this);
     }
 
     public LanText Text { get; }
@@ -61,6 +64,8 @@ public sealed partial class LanViewModel : ObservableObject
     public PeersViewModel Peers { get; }
 
     public ServicesViewModel Services { get; }
+
+    public TrayPeersViewModel TrayPeers { get; }
 
     /// <summary>The last read that worked since connecting; null before one.</summary>
     public LanSnapshot? Snapshot { get; private set; }
@@ -218,11 +223,26 @@ public sealed partial class LanViewModel : ObservableObject
     {
         var shown = active && !_active;
         _active = active;
-        UpdateLoop();
+        var started = UpdateLoop();
         if (shown && _savedMode)
         {
             _ = FetchSavedAsync();
         }
+        else if (shown && !started && _connected)
+        {
+            // The tray's reads already run the loop; a page that opens still reads now.
+            _ = FetchAsync();
+        }
+    }
+
+    /// <summary>
+    /// Tells whether the tray menu lists the peers. While it does and the LAN can be read, the
+    /// lists are read every <see cref="RefreshInterval"/> with no page shown (Mehran, 2026-12-20).
+    /// </summary>
+    public void SetBackground(bool background)
+    {
+        _background = background;
+        UpdateLoop();
     }
 
     /// <summary>Opens the page of the peer named <paramref name="name"/>.</summary>
@@ -327,23 +347,23 @@ public sealed partial class LanViewModel : ObservableObject
         };
     }
 
-    private void UpdateLoop()
+    /// <summary>Starts or stops the reading loop; true when it just started.</summary>
+    private bool UpdateLoop()
     {
-        var run = _active && _connected;
+        var run = (_active || _background) && _connected;
         if (run == (_loop is not null))
         {
-            return;
+            return false;
         }
         if (run)
         {
             _loop = new CancellationTokenSource();
             _ = LoopAsync(_loop.Token);
+            return true;
         }
-        else
-        {
-            _loop!.Cancel();
-            _loop = null;
-        }
+        _loop!.Cancel();
+        _loop = null;
+        return false;
     }
 
     private async Task LoopAsync(CancellationToken cancellationToken)

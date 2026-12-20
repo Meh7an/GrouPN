@@ -247,6 +247,16 @@ public sealed partial class ShellViewModel : ObservableObject
         }
     }
 
+    /// <summary>The tray menu's "All 14 peers…": the Peers view.</summary>
+    [RelayCommand]
+    private void ShowPeers()
+    {
+        if (Page == ShellPage.Main)
+        {
+            View = ShellView.Peers;
+        }
+    }
+
     /// <summary>Status's Services link beside the kept services: the Services view.</summary>
     [RelayCommand]
     private void ShowServices()

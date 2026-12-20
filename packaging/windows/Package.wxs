@@ -172,14 +172,14 @@
          is in and would delete what its components own, and the app's own component changes
          with the version folder. This one keeps the GUID that 0.1.1 and 0.1.2 gave the app's
          program, so the upgrade from them keeps these too; their app\GrouPN.exe, which it then
-         no longer removes, goes here. -->
+         no longer removes, goes here. Sign-in starts the app in the tray, without its window. -->
     <Component Id="AppEntry" Directory="AppParent" Guid="976B7E60-F5F6-5705-9890-C0A3A229BF2F">
       <RegistryValue
         Root="HKLM"
         Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
         Name="GrouPN"
         Type="string"
-        Value="&quot;[AppFolder]GrouPN.exe&quot;"
+        Value="&quot;[AppFolder]GrouPN.exe&quot; --tray"
         KeyPath="yes" />
       <Shortcut
         Id="StartMenuShortcut"
