@@ -21,6 +21,8 @@ members = [
     "spikes/desync/tools",
     "spikes/ipc",
     "spikes/mobile-core",
+    "spikes/multihub",
+    "spikes/multihub/mobile",
     "spikes/per-app",
     "spikes/reality-server",
     "spikes/routing",

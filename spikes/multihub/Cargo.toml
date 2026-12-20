@@ -1,0 +1,22 @@
+[package]
+name = "multihub"
+version = "0.1.0"
+edition = "2024"
+description = "Research prototype: two hubs' tunnels, exits and DNS in one agent process"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+backend = { version = "0.1.0", path = "../../backend" }
+overlay-core = { version = "0.1.0", path = "../../core" }
+router = { version = "0.1.0", path = "../../router" }
+shared = { version = "0.1.0", path = "../../shared" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "net", "process", "signal", "sync", "io-util"] }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+transport = { version = "0.1.0", path = "../../transport" }
+wgframe = { version = "0.2.6", path = "../../wgframe" }
+
+[target."cfg(windows)".dependencies]
+libloading = "0.9.1"

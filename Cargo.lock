@@ -2724,6 +2724,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "mobile-core-multihub"
+version = "0.1.0"
+dependencies = [
+ "agent",
+ "gotatun",
+ "libc",
+ "overlay-core",
+ "router",
+ "shared",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "transport",
+ "uniffi",
+ "wgframe",
+]
+
+[[package]]
 name = "mobile-core-spike"
 version = "0.1.0"
 dependencies = [
@@ -2736,6 +2755,23 @@ dependencies = [
  "tokio",
  "transport",
  "uniffi",
+ "wgframe",
+]
+
+[[package]]
+name = "multihub"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "backend",
+ "libloading",
+ "overlay-core",
+ "router",
+ "shared",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "transport",
  "wgframe",
 ]
 
