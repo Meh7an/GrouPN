@@ -168,25 +168,48 @@ fn is_link_local(address: Ipv6Addr) -> bool {
 /// routes straight onto an interface, as VPNs add, are never it. The gateway's `%scope` is
 /// dropped.
 pub fn physical_default(output: &str, ours: &[&str]) -> Option<(IpAddr, String)> {
-    let candidates: Vec<(IpAddr, &str, bool)> = output
-        .lines()
-        .filter_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            let [destination, gateway, flags, interface, ..] = fields.as_slice() else {
-                return None;
-            };
-            if *destination != "default" || ours.contains(interface) {
-                return None;
-            }
-            let gateway: IpAddr = gateway.split('%').next()?.parse().ok()?;
-            Some((gateway, *interface, flags.contains('I')))
-        })
+    let candidates: Vec<(IpAddr, &str, bool)> = gateway_defaults(output)
+        .filter(|(_, interface, _)| !ours.contains(interface))
         .collect();
     candidates
         .iter()
         .find(|(_, _, scoped)| !scoped)
         .or_else(|| candidates.first())
         .map(|(gateway, interface, _)| (*gateway, (*interface).to_owned()))
+}
+
+/// The scoped defaults through a gateway in `netstat -rn -f inet` (or `inet6`) output, as
+/// [`wanted`] would make them. macOS may drop one on a network change, and a socket bound to its
+/// interface then gets ENETUNREACH.
+pub fn scoped_defaults(output: &str) -> Vec<Route> {
+    gateway_defaults(output)
+        .filter(|(_, _, scoped)| *scoped)
+        .map(|(gateway, interface, _)| Route {
+            network: default_for(gateway),
+            via: Via::Gateway {
+                gateway,
+                interface: interface.to_owned(),
+                scoped: true,
+            },
+            mtu: None,
+        })
+        .collect()
+}
+
+/// The default routes through a gateway address in `netstat -rn` output, each with its interface
+/// and whether it is scoped (`I` flag). The gateway's `%scope` is dropped.
+fn gateway_defaults(output: &str) -> impl Iterator<Item = (IpAddr, &str, bool)> {
+    output.lines().filter_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [destination, gateway, flags, interface, ..] = fields.as_slice() else {
+            return None;
+        };
+        if *destination != "default" {
+            return None;
+        }
+        let gateway: IpAddr = gateway.split('%').next()?.parse().ok()?;
+        Some((gateway, *interface, flags.contains('I')))
+    })
 }
 
 /// The routes `wanted` needs: a scoped default for each family whose default halves go into the
@@ -206,7 +229,7 @@ pub fn wanted(
         .filter(|network| network.prefix_len == 1)
         .filter_map(|network| {
             let path = path_for(network)?;
-            Some(Route::via_path(default_of(network), path, true))
+            Some(Route::via_path(default_for(network.address), path, true))
         });
     let into_tun = wanted
         .tun_routes
@@ -245,8 +268,9 @@ pub fn resolver_hosts(resolvers: &[IpAddr], v4: Option<&Path>, v6: Option<&Path>
         .collect()
 }
 
-fn default_of(network: &Network) -> Network {
-    let address = if network.address.is_ipv4() {
+/// The default network of `address`'s family.
+fn default_for(address: IpAddr) -> Network {
+    let address = if address.is_ipv4() {
         IpAddr::V4(Ipv4Addr::UNSPECIFIED)
     } else {
         IpAddr::V6(Ipv6Addr::UNSPECIFIED)
@@ -408,5 +432,25 @@ mod tests {
             Some(("fe80::1".parse().unwrap(), "en0".to_owned()))
         );
         assert_eq!(physical_default("default link#26 UCSIg utun6\n", &[]), None);
+    }
+
+    #[test]
+    fn test_scoped_defaults_match_the_wanted_ones_and_miss_a_dropped_one() {
+        let config = config(&["0.0.0.0/1", "::/1"], &[]);
+        let scoped: Vec<Route> = wanted(&config, TUN, Some(&wifi()), Some(&wifi_v6()))
+            .into_iter()
+            .filter(Route::is_scoped_default)
+            .collect();
+        let dropped = "0/1                utun9              UScg                utun9\n\
+                       default            192.168.1.1        UGScg                 en0\n\
+                       default            link#24            UCSIg               utun5\n";
+        let held = "default            192.168.1.1        UGScg                 en0\n\
+                    default            192.168.1.1        UGScIg                en0\n";
+        let held_v6 = "default    fe80::1%en0      UGcg      en0\n\
+                       default    fe80::1%en0      UGScIg    en0\n";
+
+        assert!(scoped_defaults(dropped).is_empty());
+        assert_eq!(scoped_defaults(held), scoped[..1]);
+        assert_eq!(scoped_defaults(held_v6), scoped[1..]);
     }
 }

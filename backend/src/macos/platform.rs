@@ -99,14 +99,32 @@ struct Applied {
 }
 
 /// The physical network as it is now.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 struct Snapshot {
     v4: Option<Path>,
     v6: Option<Path>,
     resolvers: Vec<SocketAddr>,
+    /// The scoped defaults in the table, ours or the system's.
+    scoped: Vec<Route>,
 }
 
 impl Snapshot {
+    /// Whether `other` has the same paths and resolvers; the scoped defaults are not compared.
+    fn same_network(&self, other: &Self) -> bool {
+        self.v4 == other.v4 && self.v6 == other.v6 && self.resolvers == other.resolvers
+    }
+
+    /// The scoped defaults `applied` needs on these paths that the table no longer holds.
+    fn lost_scoped(&self, applied: &Applied) -> Vec<Route> {
+        let (Some(wanted), Some(tun)) = (&applied.wanted, &applied.tun) else {
+            return Vec::new();
+        };
+        bsd_routes::wanted(wanted, tun, self.v4.as_ref(), self.v6.as_ref())
+            .into_iter()
+            .filter(|route| route.is_scoped_default() && !self.scoped.contains(route))
+            .collect()
+    }
+
     fn path(&self) -> PhysicalPath {
         let link = |path: &Path| PathLink {
             name: path.interface.clone(),
@@ -220,27 +238,34 @@ async fn read_physical(store: &Store, ours: &[String]) -> io::Result<Snapshot> {
         .into_iter()
         .filter(|server| server.ip() != IpAddr::V4(TUN.resolver))
         .collect();
+    let (v4, mut scoped) = v4?;
+    let (v6, scoped_v6) = v6.unwrap_or_else(|error| {
+        tracing::debug!(%error, "reading the IPv6 routes failed");
+        (None, Vec::new())
+    });
+    scoped.extend(scoped_v6);
     Ok(Snapshot {
-        v4: v4?,
-        v6: v6.unwrap_or_else(|error| {
-            tracing::debug!(%error, "reading the IPv6 routes failed");
-            None
-        }),
+        v4,
+        v6,
         resolvers,
+        scoped,
     })
 }
 
-fn physical_path(family: &str, ours: &[&str]) -> io::Result<Option<Path>> {
+/// One family's physical path, and the scoped defaults its table holds.
+fn physical_path(family: &str, ours: &[&str]) -> io::Result<(Option<Path>, Vec<Route>)> {
     let output = sys::run("netstat", &["-rn", "-f", family])?;
+    let scoped = bsd_routes::scoped_defaults(&output);
     let Some((gateway, interface)) = bsd_routes::physical_default(&output, ours) else {
-        return Ok(None);
+        return Ok((None, scoped));
     };
     let index = sys::interface_index(&interface)?;
-    Ok(Some(Path {
+    let path = Path {
         interface,
         index,
         gateway,
-    }))
+    };
+    Ok((Some(path), scoped))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -297,7 +322,8 @@ impl Shared {
         }
     }
 
-    /// Follows the physical network: excluded routes move to its new path.
+    /// Follows the physical network: excluded routes move to its new path, and a scoped default
+    /// macOS dropped is added again.
     async fn network_changed(&self) {
         self.read_adapter_resolvers().await;
         let mut applied = self.network.lock().await;
@@ -308,15 +334,22 @@ impl Shared {
                 return;
             }
         };
-        if *lock(&self.physical) == found {
+        let moved = !lock(&self.physical).same_network(&found);
+        let lost = found.lost_scoped(&applied);
+        if !moved && lost.is_empty() {
             return;
         }
-        tracing::info!(
-            v4 = ?found.v4.as_ref().map(|path| &path.interface),
-            v6 = ?found.v6.as_ref().map(|path| &path.interface),
-            resolvers = found.resolvers.len(),
-            "the physical network changed"
-        );
+        if moved {
+            tracing::info!(
+                v4 = ?found.v4.as_ref().map(|path| &path.interface),
+                v6 = ?found.v6.as_ref().map(|path| &path.interface),
+                resolvers = found.resolvers.len(),
+                "the physical network changed"
+            );
+        }
+        for route in &lost {
+            tracing::warn!(%route, "a scoped default was gone; adding it again");
+        }
         self.store_physical(found);
         if let Some(wanted) = applied.wanted.clone()
             && let Err(error) = self.route(&mut applied, &wanted).await
@@ -350,6 +383,10 @@ impl Shared {
             return Err(io::Error::other("the TUN is not open"));
         };
         let physical = lock(&self.physical).clone();
+        // One macOS dropped is no longer ours to keep, so it is added again below.
+        applied
+            .routes
+            .retain(|route| !route.is_scoped_default() || physical.scoped.contains(route));
         let mut config = wanted.clone();
         if wanted.dns == DnsCapture::All {
             let resolvers: Vec<IpAddr> = physical.resolvers.iter().map(SocketAddr::ip).collect();

@@ -149,6 +149,8 @@ pub struct Core<P, E: Exit> {
     /// Whether the last pinned socket could not be bound to WireGuard, so that a run of such
     /// failures is warned about once.
     pin_unbound: AtomicBool,
+    /// Whether the last direct dial failed, so that a run of failures is warned about once.
+    direct_failing: AtomicBool,
 }
 
 impl<P, E: Exit> std::fmt::Debug for Core<P, E> {
@@ -278,6 +280,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
             sessions: Mutex::default(),
             next_session: AtomicU64::new(0),
             pin_unbound: AtomicBool::new(false),
+            direct_failing: AtomicBool::new(false),
         }
     }
 
@@ -399,11 +402,19 @@ impl<P: Platform, E: Exit> Core<P, E> {
             Route::Pinned => self.pinned_tcp(flow.subject.destination).await,
             Route::Vpn | Route::Refuse => return ends.refuse(),
         };
+        let direct = flow.route == Route::Direct;
         match dialed {
             Ok(stream) => {
+                if direct {
+                    self.direct_failing.store(false, Ordering::Relaxed);
+                }
                 if let Err(error) = ends.carry(stream, first).await {
                     debug!(%error, flow = %describe(flow), "a direct flow ended");
                 }
+            }
+            Err(error) if direct && !self.direct_failing.swap(true, Ordering::Relaxed) => {
+                warn!(%error, flow = %describe(flow), "a direct dial failed");
+                ends.refuse();
             }
             Err(error) => {
                 debug!(%error, flow = %describe(flow), "a direct dial failed");
