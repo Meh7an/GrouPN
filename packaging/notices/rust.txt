@@ -1,10 +1,10 @@
 Third-party Rust crates in GrouPN
-Cargo.lock stamp: ea708f001fd0d49e6575a81f17c2283970ac1f8ba4d7a2a6cbea56cfa60ab789
+Cargo.lock stamp: ec592a8f5c6150a26409eba1f2d97e7e1e4fd56e0a4ea00bcd714ef4070cfff7
 
 The Rust crates linked into groupn-agent, groupn, groupn-linux, groupn-server and wgframe, by
 license. Each license's text follows the crates that use it.
 
-  Apache License 2.0: 289 crates
+  Apache License 2.0: 290 crates
   MIT License: 117 crates
   ISC License: 27 crates
   BSD 3-Clause "New" or "Revised" License: 13 crates
@@ -5474,6 +5474,7 @@ Used by:
   lock_api 0.5.0 https://github.com/Amanieu/parking_lot
   log 0.4.35 https://github.com/rust-lang/log
   mime 0.3.18 https://github.com/hyperium/mime
+  nfq 0.2.6 https://github.com/nbdd0121/nfq-rs.git
   num-traits 0.2.19 https://github.com/rust-num/num-traits
   once_cell 1.21.4 https://github.com/matklad/once_cell
   ordered-stream 0.2.0 https://github.com/danieldg/ordered-stream

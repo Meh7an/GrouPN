@@ -4,7 +4,6 @@ use std::net::Ipv4Addr;
 
 pub const FLAG_FIN: u8 = 0x01;
 pub const FLAG_SYN: u8 = 0x02;
-pub const FLAG_RST: u8 = 0x04;
 pub const FLAG_ACK: u8 = 0x10;
 
 const PROTOCOL_TCP: u8 = 6;
