@@ -12,7 +12,7 @@ use crate::{
     local::LocalServices,
     network::{AdapterNames, AdaptersModel},
     rules::RulesModel,
-    status::{ExitPicker, Link, StatusModel},
+    status::{ExitPicker, Link, StatusModel, TrayView},
     updates::UpdatesModel,
 };
 
@@ -135,6 +135,14 @@ impl Shell {
 
     pub fn page(&self) -> Page {
         self.page
+    }
+
+    /// Everything the tray shows: the status's items and the LAN's peers.
+    pub fn tray(&self) -> TrayView {
+        TrayView {
+            peers: self.lan.tray_peers(),
+            ..self.status.tray()
+        }
     }
 
     pub fn view(&self) -> View {
@@ -394,6 +402,33 @@ mod tests {
 
         shell.on_status(ready());
         assert_eq!(shell.page(), Page::Main);
+    }
+
+    #[test]
+    fn test_the_tray_holds_the_status_items_and_the_lans_peers() {
+        use crate::status::TimeText as _;
+
+        let mut shell = shell();
+        shell.on_status(connected());
+        assert!(shell.tray().peers.items.is_empty());
+
+        let now = FixedTime.now();
+        let lan = fake_agent::lan::Lan::sample(now);
+        let services = lan
+            .services()
+            .services
+            .into_iter()
+            .map(contract::ServiceView::from)
+            .collect();
+        let read = shell.lan.begin_refresh().unwrap();
+        shell
+            .lan
+            .finish_refresh(read, Ok((lan.peers(now), services)));
+
+        let tray = shell.tray();
+        assert_eq!(tray.peers, shell.lan.tray_peers());
+        assert_eq!(tray.peers.items.len(), 5);
+        assert_eq!(tray.state_line, shell.status.tray().state_line);
     }
 
     #[test]

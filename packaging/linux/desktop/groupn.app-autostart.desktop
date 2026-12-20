@@ -3,5 +3,5 @@ Type=Application
 Name=GrouPN
 Comment=Connect to your GrouPN network
 TryExec=groupn-linux
-Exec=groupn-linux
+Exec=groupn-linux --tray
 Icon=groupn.app

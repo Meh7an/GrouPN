@@ -1,7 +1,7 @@
 //! The peers and services lists that the Peers view, the Services view and a peer's page share
 //! (design/screens/ScreenPeers.dc.html, ScreenServices.dc.html). They are read only while
 //! connected in LAN or Full, and again every [`REFRESH_INTERVAL`] while one of those pages
-//! shows; the app runs the timer and makes the calls. While off or in the Internet profile the
+//! shows or the tray menu lists the peers; the app runs the timer and makes the calls. While off or in the Internet profile the
 //! Services view shows the list the agent saved at its last sync instead, with each service's
 //! level saying whether it is reachable now.
 
@@ -24,6 +24,24 @@ use crate::{CallFailure, names, status::TimeText, strings};
 /// How often a shown list is read again: the server's presence window is 3 minutes and its
 /// service checks run every minute (Mehran, M5.2).
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+
+/// How many peers the tray menu lists.
+pub const TRAY_PEER_LIMIT: usize = 10;
+
+/// One peer in the tray menu: "nas-04 · Online · 10.66.0.24", which copies its address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayPeer {
+    pub label: String,
+    pub address: String,
+}
+
+/// The tray menu's peers: the first [`TRAY_PEER_LIMIT`] in the Peers view's order (online
+/// first, then by name), and "All 14 Peers…" when there are more.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TrayPeers {
+    pub items: Vec<TrayPeer>,
+    pub more: Option<String>,
+}
 
 /// What the Peers and Services views show instead of, or with, their lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +104,9 @@ pub struct LanModel {
     internet: bool,
     connected: bool,
     active: bool,
+    background: bool,
+    /// A page opened while the tray's reads ran: it reads now instead of at the next tick.
+    read_now: bool,
     generation: u64,
     fetching: Option<u64>,
     snapshot: Option<LanSnapshot>,
@@ -131,6 +152,8 @@ impl LanModel {
             internet: false,
             connected: false,
             active: false,
+            background: false,
+            read_now: false,
             generation: 0,
             fetching: None,
             snapshot: None,
@@ -415,13 +438,54 @@ impl LanModel {
 
     /// Tells whether the Peers view, the Services view or a peer's page shows.
     pub fn set_active(&mut self, active: bool) {
+        if active && !self.active && self.background && self.connected {
+            self.read_now = true;
+        }
         self.active = active;
     }
 
+    /// Tells whether the tray menu lists the peers, so the lists are read with no page shown
+    /// (Mehran, 2026-12-20).
+    pub fn set_background(&mut self, background: bool) {
+        self.background = background;
+    }
+
     /// Whether the app should read the lists now and every [`REFRESH_INTERVAL`]: a LAN page
-    /// shows and the LAN can be read.
+    /// shows or the tray lists the peers, and the LAN can be read.
     pub fn wants_reads(&self) -> bool {
-        self.active && self.connected
+        (self.active || self.background) && self.connected
+    }
+
+    /// Whether a page just opened while the reads were already running, so the app reads now.
+    pub fn take_read_now(&mut self) -> bool {
+        std::mem::take(&mut self.read_now)
+    }
+
+    /// The tray menu's peers, empty until a read since connecting worked.
+    pub fn tray_peers(&self) -> TrayPeers {
+        let Some(snapshot) = &self.snapshot else {
+            return TrayPeers::default();
+        };
+        let items = snapshot
+            .peers
+            .iter()
+            .take(TRAY_PEER_LIMIT)
+            .map(|status| {
+                let address = status.peer.address().to_string();
+                let label = [
+                    status.peer.name().as_str(),
+                    &self.text().presence_line(status.presence),
+                    &address,
+                ]
+                .join(strings::LINE_SEPARATOR);
+                TrayPeer { label, address }
+            })
+            .collect();
+        let count = snapshot.peers.len();
+        TrayPeers {
+            items,
+            more: (count > TRAY_PEER_LIMIT).then(|| strings::menu_all_peers(count)),
+        }
     }
 
     /// Starts a read of both lists: returns it for the app to make, or `None` while the LAN
@@ -704,8 +768,8 @@ mod tests {
     use contract::{AgentError, Error};
     use fake_agent::lan::Lan;
     use shared::{
-        ConnectionState, Exit, Presence, Reachability, Routes, Selection, ServiceSpec, Timestamp,
-        api::ServiceList,
+        ConnectionState, Exit, HostNumber, Peer, PeerStatus, Presence, Reachability, Routes,
+        Selection, ServiceSpec, Timestamp, api::ServiceList,
     };
 
     use super::*;
@@ -1097,6 +1161,103 @@ mod tests {
         model.apply(&status(ConnectionState::Off, Routes::default()));
         assert!(!model.wants_reads());
         assert_eq!(model.begin_refresh(), None);
+    }
+
+    #[test]
+    fn test_the_tray_wants_reads_with_no_page_shown_and_a_page_then_reads_now() {
+        let mut model = model(&connected());
+
+        model.set_background(true);
+        assert!(model.wants_reads());
+        assert!(!model.take_read_now());
+
+        model.set_active(true);
+        assert!(model.take_read_now());
+        assert!(!model.take_read_now());
+        model.set_active(false);
+        assert!(model.wants_reads());
+
+        model.set_background(false);
+        assert!(!model.wants_reads());
+        model.apply(&status(ConnectionState::Off, Routes::default()));
+        model.set_background(true);
+        assert!(!model.wants_reads());
+    }
+
+    #[test]
+    fn test_the_tray_lists_peers_in_the_peers_order_with_presence_and_address() {
+        let model = read(Ok(sample()));
+
+        let peers = model.tray_peers();
+        let labels: Vec<&str> = peers.items.iter().map(|peer| peer.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "desk-01 · Online · 10.66.0.22",
+                "laptop-02 · Online · 10.66.0.23",
+                "nas-04 · Online · 10.66.0.24",
+                "phone-05 · Online · 10.66.0.26",
+                "phone-03 · Last seen 2 h ago · 10.66.0.25",
+            ]
+        );
+        assert_eq!(peers.items[2].address, "10.66.0.24");
+        assert_eq!(peers.more, None);
+    }
+
+    #[test]
+    fn test_the_tray_lists_ten_peers_and_offers_all_of_them() {
+        let (mut peers, services) = sample();
+        let own = peers
+            .peers
+            .iter()
+            .find(|status| status.peer.name().as_str() == "laptop-07")
+            .cloned()
+            .unwrap();
+        peers.peers = vec![own];
+        for number in 1..=14_u8 {
+            let presence = if number % 2 == 0 {
+                Presence::Online {
+                    last_handshake: Timestamp::from_unix_seconds(NOW.unix_seconds() - 30),
+                }
+            } else {
+                Presence::Offline { last_seen: None }
+            };
+            let peer = Peer::new(
+                format!("peer-{number:02}").parse().unwrap(),
+                DeviceKind::Node,
+                HostNumber::new(30 + number).unwrap(),
+                Vec::new(),
+            )
+            .unwrap();
+            peers.peers.push(PeerStatus { peer, presence });
+        }
+
+        let model = read(Ok((peers, services)));
+
+        let tray = model.tray_peers();
+        let shown: Vec<&str> = tray
+            .items
+            .iter()
+            .map(|peer| peer.label.split(" · ").next().unwrap())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "peer-02", "peer-04", "peer-06", "peer-08", "peer-10", "peer-12", "peer-14",
+                "peer-01", "peer-03", "peer-05",
+            ]
+        );
+        assert_eq!(tray.more.as_deref(), Some("All 14 Peers…"));
+    }
+
+    #[test]
+    fn test_the_tray_has_no_peers_before_a_read_or_after_going_down() {
+        let mut model = read(Ok(sample()));
+        assert_eq!(model.tray_peers().items.len(), 5);
+
+        model.apply(&status(ConnectionState::Off, Routes::default()));
+
+        assert_eq!(model.tray_peers(), TrayPeers::default());
     }
 
     #[test]

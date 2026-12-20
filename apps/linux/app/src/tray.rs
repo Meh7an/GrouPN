@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use groupn_linux_core::{
+    lan::TrayPeers,
     names,
     status::{Switch, TrayMark, TrayView},
 };
@@ -48,13 +49,36 @@ impl Tray {
     }
 
     fn open(&self) {
+        self.send(TrayAction::Open(self.activation_token()));
+    }
+
+    /// The click's activation token, which lets the window come to the front.
+    fn activation_token(&self) -> Option<String> {
         // KDE may deliver the activation token just after the click (ksni's guidance, M0.5).
-        let token = ksni::current_xdg_activation_token().or_else(|| {
+        ksni::current_xdg_activation_token().or_else(|| {
             std::thread::sleep(std::time::Duration::from_millis(1));
             ksni::current_xdg_activation_token()
-        });
-        self.send(TrayAction::Open(token));
+        })
     }
+}
+
+/// One item per listed peer; each copies its address.
+fn peer_items(peers: &TrayPeers) -> Vec<MenuItem<Tray>> {
+    peers
+        .items
+        .iter()
+        .map(|peer| {
+            let address = peer.address.clone();
+            StandardItem {
+                label: peer.label.clone(),
+                activate: Box::new(move |tray: &mut Tray| {
+                    tray.send(TrayAction::CopyPeerAddress(address.clone()));
+                }),
+                ..Default::default()
+            }
+            .into()
+        })
+        .collect()
 }
 
 impl ksni::Tray for Tray {
@@ -192,6 +216,23 @@ impl ksni::Tray for Tray {
                 enabled: view.copy_enabled,
                 icon_name: "edit-copy-symbolic".to_owned(),
                 activate: Box::new(|tray: &mut Self| tray.send(TrayAction::CopyAddress)),
+                ..Default::default()
+            }
+            .into(),
+            SubMenu {
+                label: groupn_linux_core::strings::MENU_COPY_PEER_ADDRESS.to_owned(),
+                enabled: !view.peers.items.is_empty(),
+                submenu: peer_items(&view.peers),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: view.peers.more.clone().unwrap_or_default(),
+                visible: view.peers.more.is_some(),
+                activate: Box::new(|tray: &mut Self| {
+                    let token = tray.activation_token();
+                    tray.send(TrayAction::ShowPeers(token));
+                }),
                 ..Default::default()
             }
             .into(),

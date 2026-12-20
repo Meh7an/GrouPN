@@ -69,6 +69,8 @@ use crate::{
 
 /// The application id; GNOME finds the app's `.desktop` file by it.
 pub const APP_ID: &str = "groupn.app";
+/// Starts the app in the tray without its window, as the login start does.
+const TRAY_OPTION: &str = "--tray";
 /// The app's version, which Diagnostics and Preferences name.
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How long quitting waits for the tray and the open calls to wind down.
@@ -98,8 +100,12 @@ pub enum TrayAction {
     Hero,
     Switch(Switch),
     CopyAddress,
+    /// Copy a peer's address from Copy Peer Address.
+    CopyPeerAddress(String),
     /// Open the window, with the activation token the click carried.
     Open(Option<String>),
+    /// "All 14 Peers…": open the window on the Peers view.
+    ShowPeers(Option<String>),
     Quit,
 }
 
@@ -143,8 +149,14 @@ pub fn run() -> glib::ExitCode {
         let _ = on_startup.set(app);
     });
     let on_activate = Rc::clone(&started);
+    // Started with --tray (the login start), the first activation leaves the window hidden; the
+    // window still shows if no tray host turns up (`set_tray_online`).
+    let quiet_start = Cell::new(arguments.iter().any(|argument| argument == TRAY_OPTION));
     // A second launch activates the running app, which brings its window back.
     application.connect_activate(move |_| {
+        if quiet_start.replace(false) {
+            return;
+        }
         if let Some(app) = on_activate.get() {
             app.present(None);
         }
@@ -232,7 +244,7 @@ impl App {
             DiagnosticsModel::new(Box::new(LocalTime)),
         );
         let marks = tray::draw_marks();
-        let view = shell.status.tray();
+        let view = shell.tray();
         let icons = marks.get(&view.mark).cloned().unwrap_or_default();
         let (tray_updates, tray_receiver) = watch::channel((view.clone(), icons.clone()));
         let window = Window::new(application, &events);
@@ -321,7 +333,18 @@ impl App {
             Event::Tray(TrayAction::Hero) => self.hero(),
             Event::Tray(TrayAction::Switch(switch)) => self.switch(switch),
             Event::Tray(TrayAction::CopyAddress) => self.copy_address(),
+            Event::Tray(TrayAction::CopyPeerAddress(address)) => {
+                self.copy(&address, strings::ADDRESS_COPIED);
+            }
             Event::Tray(TrayAction::Open(token)) => self.present(token.as_deref()),
+            Event::Tray(TrayAction::ShowPeers(token)) => {
+                let read = self.shell.borrow_mut().show_view(View::Peers);
+                self.render();
+                if let Some(read) = read {
+                    self.read(read);
+                }
+                self.present(token.as_deref());
+            }
             Event::Tray(TrayAction::Quit) => self.quit(),
             Event::TrayOnline(online) => {
                 self.tray_host_reported.set(true);
@@ -360,7 +383,7 @@ impl App {
         let message = message_announcement(&shell);
         let reconnecting = shell.is_reconnecting();
         let crash_loop = shell.status.is_crash_banner_visible();
-        let view = shell.status.tray();
+        let view = shell.tray();
         let started = shell.page() != Page::Starting;
         let adapter_changed = shell
             .adapters
@@ -832,10 +855,15 @@ impl App {
         });
     }
 
-    /// Reads the LAN now and every 30 s while a LAN page shows and the LAN can be read.
+    /// Reads the LAN now and every 30 s while a LAN page shows or the tray lists the peers, and
+    /// the LAN can be read; a page that opens while the reads run reads now.
     fn sync_lan_timer(self: &Rc<Self>) {
         let wants = self.shell.borrow().lan.wants_reads();
+        let read_now = self.shell.borrow_mut().lan.take_read_now();
         let running = self.lan_timer.borrow().is_some();
+        if wants && running && read_now {
+            self.read(Read::Lan);
+        }
         if wants && !running {
             let app = Rc::downgrade(self);
             let timer = glib::timeout_add_local(lan::REFRESH_INTERVAL, move || {
@@ -2282,9 +2310,12 @@ impl App {
         });
     }
 
-    fn set_tray_online(&self, online: bool) {
+    fn set_tray_online(self: &Rc<Self>, online: bool) {
         log(format_args!("tray: online {online}"));
         self.tray_online.set(online);
+        // The tray menu lists the peers, so they are read with no page shown while it exists.
+        self.shell.borrow_mut().lan.set_background(online);
+        self.sync_lan_timer();
         if online {
             self.hold
                 .borrow_mut()

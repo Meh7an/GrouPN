@@ -11,6 +11,7 @@ use shared::{
 use crate::{
     CallFailure,
     address::AddressChange,
+    lan::TrayPeers,
     names,
     network::{self, AdapterNames, NetworkSummary},
     strings,
@@ -89,6 +90,8 @@ pub struct TrayView {
     pub exits: Vec<Exit>,
     pub copy_label: String,
     pub copy_enabled: bool,
+    /// The Copy Peer Address submenu; the app fills it from the LAN lists.
+    pub peers: TrayPeers,
     pub quit_label: String,
 }
 
@@ -816,6 +819,7 @@ impl StatusModel {
             exits: self.exits().to_vec(),
             copy_label: self.copy_menu_label(),
             copy_enabled: self.address().is_some(),
+            peers: TrayPeers::default(),
             quit_label: self.quit_label(),
         }
     }

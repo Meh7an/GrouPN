@@ -181,6 +181,13 @@ pub fn menu_copy_address(address: &str) -> String {
     format!("Copy My Address ({address})")
 }
 
+pub const MENU_COPY_PEER_ADDRESS: &str = "Copy Peer Address";
+
+/// The tray's last peers item, `count` always more than the menu lists.
+pub fn menu_all_peers(count: usize) -> String {
+    format!("All {count} Peers…")
+}
+
 pub fn tray_line(state: &str) -> String {
     format!("{PRODUCT_NAME} · {state}")
 }

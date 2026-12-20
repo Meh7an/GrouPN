@@ -66,7 +66,8 @@ sudo dnf install gnome-shell-extension-appindicator
 gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com   # as the user, then log in again
 ```
 
-The app starts at every user's login. To stop that for one user, copy
+The app starts at every user's login, in the tray without its window (`--tray`); with no tray
+host the window shows. To stop that for one user, copy
 `/etc/xdg/autostart/groupn.app.desktop` to `~/.config/autostart/` and add `Hidden=true`.
 
 On KDE Plasma the menu reads its own per-user cache. If it shows an old GrouPN icon after an
