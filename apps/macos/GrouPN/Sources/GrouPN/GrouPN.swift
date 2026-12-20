@@ -16,14 +16,19 @@ struct GrouPNApp: App {
         } label: {
             MenuBarLabel(status: AppState.shared.shell.status)
         }
-        // MenuBarExtraAccess extends MenuBarExtra itself, so it must be the first modifier.
-        .menuBarExtraAccess(isPresented: $isPopoverPresented)
+        // MenuBarExtraAccess extends MenuBarExtra itself, so it must be the first modifier. Its
+        // status item carries the right-click menu.
+        .menuBarExtraAccess(isPresented: $isPopoverPresented) { statusItem in
+            TrayContextMenu.shared.attach(to: statusItem)
+        }
         .menuBarExtraStyle(.window)
 
         Window(ProductInfo.name, id: WindowFronting.windowID) {
             MainWindowView(shell: AppState.shared.shell)
         }
+        // The login start leaves the window closed, even if it was open at logout.
         .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .defaultSize(width: Layout.windowWidth, height: Layout.windowDefaultHeight)
         .windowResizability(.contentSize)
         .commands {
@@ -75,6 +80,8 @@ final class AppState {
 
     func start() {
         guard running == nil else { return }
+        // The right-click menu lists the peers, so they are read with no page shown.
+        shell.lan.setBackground(true)
         running = Task { await shell.run() }
     }
 }

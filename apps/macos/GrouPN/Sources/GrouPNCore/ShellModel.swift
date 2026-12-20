@@ -206,6 +206,17 @@ public final class ShellModel {
         view = .rules
     }
 
+    /// The menu-bar menu's "All 14 Peers…": the Peers view.
+    public func showPeers() {
+        guard page == .main else { return }
+        view = .peers
+    }
+
+    /// The menu-bar item's right-click menu, read as it opens.
+    public var trayMenu: TrayMenu {
+        TrayMenu(status: status, peers: lan.trayPeers, isReconnecting: isReconnectingToService)
+    }
+
     /// Status's Services link beside the kept services: the Services view.
     public func showServices() {
         guard page == .main else { return }

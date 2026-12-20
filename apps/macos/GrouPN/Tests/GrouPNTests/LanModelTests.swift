@@ -288,6 +288,74 @@ struct LanModelTests {
         #expect(model.state == .loading)
     }
 
+    @Test func theMenuReadsTheListsEveryThirtySecondsWithNoPageShown() async {
+        let model = await model(Statuses.connected(), active: false)
+
+        model.setBackground(true)
+        await waitUntil { gateway.peerReads == 1 && delay.pending == 1 }
+        delay.releaseAll()
+        await waitUntil { gateway.peerReads == 2 && delay.pending == 1 }
+
+        // A page that opens reads now, and closing it leaves the menu's reads running.
+        model.setActive(true)
+        await waitUntil { gateway.peerReads == 3 }
+        model.setActive(false)
+        #expect(delay.pending == 1)
+
+        model.setBackground(false)
+        await waitUntil { delay.pending == 0 }
+    }
+
+    @Test func theMenuListsPeersInThePeersOrderAndEachCopiesItsAddress() async {
+        let model = await model(Statuses.connected())
+
+        let peers = model.trayPeers
+        #expect(
+            peers.items.map(\.name) == ["desk-01", "laptop-02", "nas-04", "phone-05", "phone-03"]
+        )
+        #expect(peers.items[2].label == "nas-04 · Online · 10.66.0.24")
+        #expect(peers.items[4].label == "phone-03 · Last seen 2 h ago · 10.66.0.25")
+        #expect(peers.items.allSatisfy { $0.canCopy })
+        #expect(peers.moreLabel == nil)
+
+        // The copy's notice holds it until its delay ends, so it runs on its own.
+        let address = peers.items[2].address
+        Task { await model.copyAddress(address) }
+        await waitUntil { clipboard.text == "10.66.0.24" }
+    }
+
+    @Test func theMenuListsTenPeersAndOffersAllOfThem() async {
+        var list = Groupn_Agent_V1_PeerList()
+        list.peers = SampleLan.peers().peers.filter { $0.peer.name == "laptop-07" }
+        for number in 1...14 {
+            let presence =
+                number.isMultiple(of: 2)
+                ? SampleLan.online(SampleLan.at(9, 29)) : SampleLan.offline(SampleLan.at(8, 0))
+            let name = "peer-" + (number < 10 ? "0\(number)" : "\(number)")
+            list.peers.append(SampleLan.peer(name, .node, UInt32(30 + number), presence))
+        }
+        gateway.set { [list] in $0.peersReply = { .with { $0.peers = list } } }
+
+        let model = await model(Statuses.connected())
+
+        #expect(
+            model.trayPeers.items.map(\.name) == [
+                "peer-02", "peer-04", "peer-06", "peer-08", "peer-10", "peer-12", "peer-14",
+                "peer-01", "peer-03", "peer-05",
+            ]
+        )
+        #expect(model.trayPeers.moreLabel == "All 14 Peers…")
+    }
+
+    @Test func theMenuDropsItsPeersWhenTheVpnGoesDown() async {
+        let model = await model(Statuses.connected())
+        #expect(model.trayPeers.items.count == 5)
+
+        model.apply(Statuses.down())
+
+        #expect(model.trayPeers == TrayPeers())
+    }
+
     @Test func offShowsTheNotConnectedPageWithConnectAndReadsNothing() async {
         let model = await model(Statuses.off())
 

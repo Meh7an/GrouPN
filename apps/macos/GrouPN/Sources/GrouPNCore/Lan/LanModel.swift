@@ -25,7 +25,8 @@ public protocol Launcher {
 
 /// The peers and services lists the Peers view, the Services view and a peer's page share. It
 /// reads them only while connected in LAN or Full, and again every `refreshInterval` while one
-/// of those pages shows.
+/// of those pages shows, or all the time while the menu-bar menu lists the peers
+/// (`setBackground`).
 @MainActor
 @Observable
 public final class LanModel {
@@ -44,6 +45,7 @@ public final class LanModel {
     @ObservationIgnored private let delay: Delay
     @ObservationIgnored private var ownAddress: String?
     @ObservationIgnored private var active = false
+    @ObservationIgnored private var background = false
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var fetching: Int?
     @ObservationIgnored private var notices = 0
@@ -198,10 +200,40 @@ public final class LanModel {
     public func setActive(_ active: Bool) {
         let shown = active && !self.active
         self.active = active
-        updateLoop()
+        let started = updateLoop()
         if shown && savedMode {
             Task { await fetchSaved() }
+        } else if shown && !started && connected {
+            // The menu's reads already run the loop; a page that opens still reads now.
+            Task { await refresh() }
         }
+    }
+
+    /// Tells whether the menu-bar menu lists the peers. While it does and the LAN can be read,
+    /// the lists are read every `refreshInterval` with no page shown (Mehran, 2026-12-20).
+    public func setBackground(_ background: Bool) {
+        self.background = background
+        updateLoop()
+    }
+
+    /// The menu-bar menu's peers: the first `TrayPeers.limit` in the Peers view's order (online
+    /// first, then by name), and "All 14 Peers…" when there are more.
+    public var trayPeers: TrayPeers {
+        guard let snapshot else { return TrayPeers() }
+        let items = snapshot.peers.prefix(TrayPeers.limit).map { status in
+            let row = snapshot.row(status, text)
+            let parts = [row.name, text.presenceLine(status.presence), row.address]
+            return TrayPeer(
+                name: row.name,
+                address: row.address,
+                label: parts.filter { !$0.isEmpty }.joined(separator: Strings.lineSeparator)
+            )
+        }
+        let count = snapshot.peers.count
+        return TrayPeers(
+            items: Array(items),
+            moreLabel: count > TrayPeers.limit ? Strings.menuAllPeers(count) : nil
+        )
     }
 
     /// Sets this device's own access level for a row's service from its menu; the default
@@ -353,15 +385,18 @@ public final class LanModel {
         updateLoop()
     }
 
-    private func updateLoop() {
-        let run = active && connected
-        guard run != (loop != nil) else { return }
+    /// Starts or stops the reading loop; true when it just started.
+    @discardableResult
+    private func updateLoop() -> Bool {
+        let run = (active || background) && connected
+        guard run != (loop != nil) else { return false }
         if run {
             loop = Task { [weak self] in await self?.runLoop() }
-        } else {
-            loop?.cancel()
-            loop = nil
+            return true
         }
+        loop?.cancel()
+        loop = nil
+        return false
     }
 
     private func runLoop() async {

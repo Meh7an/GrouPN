@@ -114,6 +114,22 @@ public enum Strings {
     static let summaryNotSetUp = "\(product): not set up yet."
     static let summaryUnreachable = "\(product): can't reach the \(product) service."
     static func summaryRules(_ lists: String) -> String { "\(lists)." }
+
+    // The menu-bar item's right-click menu: the Windows tray menu's items
+    static func trayLine(_ state: String) -> String { "\(product) · \(state)" }
+    static func trayConnected(_ profile: String) -> String { "Connected in \(profile)" }
+    static func trayConnecting(_ profile: String) -> String { "Connecting in \(profile)" }
+    static func trayReconnecting(_ profile: String) -> String { "Reconnecting in \(profile)" }
+    static let trayOff = "Off"
+    static let trayDown = "VPN down, reconnecting"
+    static let trayNotSetUp = "Not set up yet"
+    static let trayUnreachable = "Can't reach the service"
+    public static let menuProfile = "Profile"
+    public static let menuExitRoute = "Exit Route"
+    static func menuExitNotSetUp(_ exit: String) -> String { "\(exit) (Not Set Up Yet)" }
+    static func menuCopyAddress(_ address: String) -> String { "Copy My Address (\(address))" }
+    public static let menuCopyPeerAddress = "Copy Peer Address"
+    static func menuAllPeers(_ count: Int) -> String { "All \(count) Peers…" }
     static func summaryRulesPair(_ always: String, _ never: String) -> String {
         "\(always), \(never)"
     }
