@@ -1,0 +1,424 @@
+//! Research prototype for v0.3's M0.2: M0.1's `mobile-core` copy (`spikes/multihub/mobile`)
+//! copied again, with a direct WireGuard link to LAN peers beside the agent's hub in the same
+//! VpnService. The direct link's peers are read from `landirect/` in the state dir ([`direct`]);
+//! M0.1's second hub stays and starts only when `multihub/` exists. The UniFFI namespace stays
+//! `mobile_core`, so the app's Kotlin builds against it unchanged.
+//!
+//! The agent's own state machine runs here unchanged ([`agent::Agent`]); this crate supplies its
+//! Android parts: one VpnService TUN that the router and GotaTun share ([`tun`]), the router's
+//! platform with `protect` ([`platform`]), GotaTun as WireGuard ([`wireguard`]), and the
+//! transport kept outside the VPN ([`transport`]). The app implements [`Host`] and drives a
+//! [`Core`]; the status reaches it through a [`StatusListener`], the logs through [`Host::log`].
+#![cfg(unix)]
+
+mod bundle;
+mod direct;
+mod directory;
+mod engine;
+mod exit;
+mod logging;
+mod platform;
+mod second;
+mod status;
+mod tracker;
+mod transport;
+mod tun;
+mod wireguard;
+
+use std::{
+    fmt,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use tokio::{runtime::Runtime, task::JoinHandle};
+
+use crate::engine::Engine;
+pub use crate::{
+    bundle::{BundleKind, BundlePreview, preview_bundle},
+    directory::{
+        Level, LocalServiceRecord, PeerKind, PeerRecord, RuleList, RuleRecord, ServiceList,
+        ServiceProtocol, ServiceReach, ServiceRecord,
+    },
+    status::{
+        Connection, ExitRoute, Profile, ReconnectCause, RouteState, Routes, Selection, Status,
+        TunnelStatus,
+    },
+};
+
+uniffi::setup_scaffolding!("mobile_core");
+
+/// Tokio workers: the router's stack and GotaTun keep threads of their own.
+const WORKERS: usize = 2;
+
+/// What the app does for the core.
+#[uniffi::export(with_foreign)]
+pub trait Host: Send + Sync {
+    /// `VpnService.protect(fd)`: whether the socket now bypasses the VPN.
+    fn protect(&self, fd: i32) -> bool;
+
+    /// Establishes the VPN interface `request` describes and returns its descriptor, detached so
+    /// the core owns and closes it; a negative value when Android refused. Each call replaces
+    /// the interface before it, which the core closes once the new one is in use.
+    fn open_tun(&self, request: TunRequest) -> i32;
+
+    /// One line for the app's log.
+    fn log(&self, level: LogLevel, target: String, message: String);
+}
+
+/// Receives the agent's status, once at once and then at each change. Called on a core thread,
+/// so it must return quickly.
+#[uniffi::export(with_foreign)]
+pub trait StatusListener: Send + Sync {
+    fn on_status(&self, status: Status);
+}
+
+/// The interface the core asks the app to establish. Addresses, routes and excluded routes are
+/// `address/prefix`; the first address is the source of every route.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TunRequest {
+    pub addresses: Vec<String>,
+    pub routes: Vec<String>,
+    /// Kept on the physical network although a route covers them (`excludeRoute`, API 33).
+    pub excluded_routes: Vec<String>,
+    pub dns_servers: Vec<String>,
+    pub mtu: u16,
+    /// Only these packages use the VPN (`addAllowedApplication`, with the app itself); when
+    /// empty, every package but `disallowed_apps` does.
+    pub allowed_apps: Vec<String>,
+    /// These packages keep out of the VPN (`addDisallowedApplication`); empty when
+    /// `allowed_apps` is not.
+    pub disallowed_apps: Vec<String>,
+}
+
+/// The physical network Android routes by now (`ConnectivityManager`'s default network).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PhysicalNetwork {
+    /// The interface's name, such as `wlan0`.
+    pub interface: String,
+    pub index: u32,
+    /// Its DNS servers, as addresses.
+    pub resolvers: Vec<String>,
+    pub gateway: Option<String>,
+}
+
+/// How much a log line matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LogLevel {
+    Error,
+    Warn,
+    Info,
+    Debug,
+}
+
+/// What a rules import took and what it skipped.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RulesImport {
+    pub always: u32,
+    pub never: u32,
+    pub skipped: Vec<SkippedRule>,
+}
+
+/// A line of a rules file the import skipped.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SkippedRule {
+    /// The line number, from 1.
+    pub line: u32,
+    pub text: String,
+    pub reason: String,
+}
+
+/// The diagnostics report, redacted as the desktop's export is.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DiagnosticsReport {
+    pub file_name: String,
+    pub text: String,
+}
+
+/// Why a call failed; `reason` is for the log and the error message.
+#[derive(Debug, uniffi::Error)]
+pub enum CoreError {
+    /// The bundle, rules or network given are not valid.
+    Invalid { reason: String },
+    /// The agent refused or failed.
+    Failed { reason: String },
+    /// The call needs the server, which this phone cannot reach now: off, in the Internet
+    /// profile, between connections, or no answer.
+    Offline { reason: String },
+    /// Another peer, `by`, has the address asked for.
+    AddressTaken { by: String },
+    /// Only an admin can make this change.
+    AdminOnly,
+}
+
+impl fmt::Display for CoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid { reason } | Self::Failed { reason } | Self::Offline { reason } => {
+                f.write_str(reason)
+            }
+            Self::AddressTaken { by } => write!(f, "{by} already uses that address"),
+            Self::AdminOnly => f.write_str("only an admin can make this change"),
+        }
+    }
+}
+
+impl std::error::Error for CoreError {}
+
+impl From<agent::Error> for CoreError {
+    fn from(error: agent::Error) -> Self {
+        Self::Failed {
+            reason: error.to_string(),
+        }
+    }
+}
+
+impl From<std::io::Error> for CoreError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Failed {
+            reason: error.to_string(),
+        }
+    }
+}
+
+/// The core as the app holds it: one runtime and one agent, for the life of the VpnService.
+#[derive(uniffi::Object)]
+pub struct Core {
+    runtime: Runtime,
+    engine: Engine,
+    listener: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl fmt::Debug for Core {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Core").finish_non_exhaustive()
+    }
+}
+
+#[uniffi::export]
+impl Core {
+    /// Starts the agent, off, with the profile and rules saved in `state_dir` (the app's private
+    /// files). Nothing connects until [`Core::connect`].
+    ///
+    /// # Errors
+    /// Returns why the runtime, the TUN's reader or the saved state could not be set up.
+    #[uniffi::constructor]
+    pub fn new(state_dir: String, host: Arc<dyn Host>) -> Result<Arc<Self>, CoreError> {
+        logging::forward_to(Arc::clone(&host));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(WORKERS)
+            .thread_name("groupn-core")
+            .enable_all()
+            .build()?;
+        let engine = runtime.block_on(Engine::start(PathBuf::from(state_dir), host))?;
+        Ok(Arc::new(Self {
+            runtime,
+            engine,
+            listener: Mutex::new(None),
+        }))
+    }
+
+    /// Takes a device bundle (a `.groupn` file's bytes) and the selection the next connect uses,
+    /// replacing the profile before it.
+    ///
+    /// # Errors
+    /// [`CoreError::Invalid`] for bytes that are not a bundle; otherwise the agent's refusal.
+    pub fn import_bundle(&self, bundle: Vec<u8>, selection: Selection) -> Result<(), CoreError> {
+        self.runtime
+            .block_on(self.engine.import(&bundle, selection.into()))
+    }
+
+    /// Connects with `selection`, or with the one saved.
+    ///
+    /// # Errors
+    /// Returns the agent's refusal: no profile, an exit the profile lacks, a TUN Android
+    /// refused.
+    pub fn connect(&self, selection: Option<Selection>) -> Result<(), CoreError> {
+        self.runtime
+            .block_on(self.engine.connect(selection.map(Into::into)))
+    }
+
+    /// Disconnects; *always* rules and kept services may keep a narrow VPN up.
+    ///
+    /// # Errors
+    /// Returns the agent's refusal.
+    pub fn disconnect(&self) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.disconnect())
+    }
+
+    /// Changes the profile or the exit, in place while connected.
+    ///
+    /// # Errors
+    /// As [`Core::connect`].
+    pub fn select(&self, selection: Selection) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.select(selection.into()))
+    }
+
+    /// The routing rules, *always* first.
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn rules(&self) -> Result<Vec<RuleRecord>, CoreError> {
+        self.runtime.block_on(self.engine.rules())
+    }
+
+    /// Adds a domain (with its subdomains or not), address or range to `list`.
+    ///
+    /// # Errors
+    /// [`CoreError::Invalid`] for a value that is no rule or a rule a list holds already;
+    /// otherwise the agent's refusal of the new plan.
+    pub fn add_rule(
+        &self,
+        list: RuleList,
+        value: String,
+        subdomains: bool,
+    ) -> Result<(), CoreError> {
+        self.runtime
+            .block_on(self.engine.add_rule(list, &value, subdomains))
+    }
+
+    /// Removes the rule `rule` names.
+    ///
+    /// # Errors
+    /// When no list holds it, or the agent refuses the new plan.
+    pub fn remove_rule(&self, rule: RuleRecord) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.remove_rule(&rule))
+    }
+
+    /// Makes `packages` the application rules, all in `list`: *never* is "all apps except
+    /// these", *always* is "only these apps". The other list's applications go.
+    ///
+    /// # Errors
+    /// For a package name that is no application id, or the agent's refusal.
+    pub fn set_apps(&self, list: RuleList, packages: Vec<String>) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.set_apps(list, &packages))
+    }
+
+    /// Adds a rules file's rules (`groupn-rules/3`) to the lists.
+    ///
+    /// # Errors
+    /// Returns the agent's refusal of the new plan.
+    pub fn import_rules(&self, rules_file: String) -> Result<RulesImport, CoreError> {
+        self.runtime
+            .block_on(self.engine.import_rules(rules_file.as_bytes()))
+    }
+
+    /// The rules as a rules file, for export.
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn rules_file(&self) -> Result<String, CoreError> {
+        self.runtime.block_on(self.engine.rules_file())
+    }
+
+    /// The peers as the server lists them now.
+    ///
+    /// # Errors
+    /// [`CoreError::Offline`] unless connected in LAN or Full.
+    pub fn peers(&self) -> Result<Vec<PeerRecord>, CoreError> {
+        self.runtime.block_on(self.engine.peers())
+    }
+
+    /// The peers' services with this phone's levels: read now while connected in LAN or Full,
+    /// otherwise the list saved at the last sync.
+    ///
+    /// # Errors
+    /// When the server is reachable in principle but does not answer.
+    pub fn services(&self) -> Result<ServiceList, CoreError> {
+        self.runtime.block_on(self.engine.services())
+    }
+
+    /// Sets this phone's level for one peer's service; `None` follows the peer's own.
+    ///
+    /// # Errors
+    /// For a service the saved list does not hold, or the agent's refusal.
+    pub fn set_service_level(
+        &self,
+        peer: String,
+        protocol: ServiceProtocol,
+        port: u16,
+        level: Option<Level>,
+    ) -> Result<(), CoreError> {
+        self.runtime
+            .block_on(self.engine.set_service_level(&peer, protocol, port, level))
+    }
+
+    /// The services this phone offers.
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn local_services(&self) -> Result<Vec<LocalServiceRecord>, CoreError> {
+        self.runtime.block_on(self.engine.local_services())
+    }
+
+    /// Replaces the services this phone offers; they are announced now when the server can be
+    /// reached, otherwise at the next sync.
+    ///
+    /// # Errors
+    /// [`CoreError::Invalid`] for a name or port the server would refuse.
+    pub fn set_local_services(
+        &self,
+        services: Vec<LocalServiceRecord>,
+    ) -> Result<Vec<LocalServiceRecord>, CoreError> {
+        self.runtime
+            .block_on(self.engine.set_local_services(services))
+    }
+
+    /// The host numbers the server has free.
+    ///
+    /// # Errors
+    /// [`CoreError::Offline`] unless connected in LAN or Full.
+    pub fn free_addresses(&self) -> Result<Vec<u32>, CoreError> {
+        self.runtime.block_on(self.engine.free_addresses())
+    }
+
+    /// Moves this phone to the overlay's host `host` (2 to 254) and returns the new address.
+    ///
+    /// # Errors
+    /// [`CoreError::Invalid`] for a host out of range, [`CoreError::AddressTaken`],
+    /// [`CoreError::AdminOnly`] where the server lets only an admin move phones, or
+    /// [`CoreError::Offline`].
+    pub fn request_address(&self, host: u32) -> Result<String, CoreError> {
+        self.runtime.block_on(self.engine.request_address(host))
+    }
+
+    /// The diagnostics report, with `client` describing the app.
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn diagnostics(&self, client: String) -> Result<DiagnosticsReport, CoreError> {
+        self.runtime.block_on(self.engine.diagnostics(&client))
+    }
+
+    /// Tells the core which physical network Android routes by now, or that there is none.
+    ///
+    /// # Errors
+    /// [`CoreError::Invalid`] for a resolver or gateway that is not an address.
+    pub fn set_network(&self, network: Option<PhysicalNetwork>) -> Result<(), CoreError> {
+        self.engine.set_network(network.as_ref())
+    }
+
+    /// The status now.
+    pub fn status(&self) -> Status {
+        self.engine.status()
+    }
+
+    /// Sends the status to `listener` now and at each change, replacing the listener before it;
+    /// `None` stops sending.
+    pub fn set_status_listener(&self, listener: Option<Arc<dyn StatusListener>>) {
+        let task = listener.map(|listener| self.runtime.spawn(self.engine.watch(listener)));
+        let previous = std::mem::replace(
+            &mut *self.listener.lock().unwrap_or_else(PoisonError::into_inner),
+            task,
+        );
+        if let Some(previous) = previous {
+            previous.abort();
+        }
+    }
+
+    /// Disconnects and stops the agent, for the VpnService's end; the core is unusable after.
+    pub fn shutdown(&self) {
+        self.set_status_listener(None);
+        self.runtime.block_on(self.engine.shutdown());
+    }
+}

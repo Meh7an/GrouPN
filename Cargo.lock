@@ -2463,6 +2463,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "landirect"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "backend",
+ "libloading",
+ "overlay-core",
+ "shared",
+ "socket2",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "transport",
+ "wgframe",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2721,6 +2738,25 @@ dependencies = [
  "tracing-subscriber",
  "transport",
  "uniffi",
+]
+
+[[package]]
+name = "mobile-core-landirect"
+version = "0.1.0"
+dependencies = [
+ "agent",
+ "gotatun",
+ "libc",
+ "overlay-core",
+ "router",
+ "shared",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "transport",
+ "uniffi",
+ "wgframe",
 ]
 
 [[package]]

@@ -20,6 +20,8 @@ members = [
     "spikes/desync/dial",
     "spikes/desync/tools",
     "spikes/ipc",
+    "spikes/landirect",
+    "spikes/landirect/mobile",
     "spikes/mobile-core",
     "spikes/multihub",
     "spikes/multihub/mobile",
