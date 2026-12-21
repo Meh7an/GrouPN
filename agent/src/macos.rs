@@ -85,6 +85,6 @@ impl TunnelBackend for WireGuard {
 
 impl SystemProbe for MacProbe {
     async fn udp_port(&self, port: u16) -> PortHealth {
-        MacProbe::udp_port(self, port)
+        MacProbe::udp_port(self, port).await
     }
 }
