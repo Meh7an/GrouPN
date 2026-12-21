@@ -1,0 +1,169 @@
+survey 1
+user ubuntu 1000
+groups ubuntu adm cdrom sudo dip lxd
+now 1797808435
+target www.microsoft.com
+kernel Linux 7.0.0-48-generic
+arch x86_64
+begin os-release
+| PRETTY_NAME="Ubuntu 26.04.1 LTS"
+| NAME="Ubuntu"
+| VERSION_ID="26.04"
+| VERSION="26.04.1 LTS (Resolute Raccoon)"
+| VERSION_CODENAME=resolute
+| ID=ubuntu
+| ID_LIKE=debian
+| HOME_URL="https://www.ubuntu.com/"
+| SUPPORT_URL="https://help.ubuntu.com/"
+| BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+| PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+| UBUNTU_CODENAME=resolute
+| LOGO=ubuntu-logo
+end os-release
+init systemd
+virt qemu
+begin meminfo
+| MemTotal:         977840 kB
+| MemAvailable:     571352 kB
+end meminfo
+begin df
+| Filesystem     1024-blocks    Used Available Capacity Mounted on
+| /dev/vda1         10999172 2202472   8780316      21% /
+| /dev/vda1         10999172 2202472   8780316      21% /
+| /dev/vda1         10999172 2202472   8780316      21% /
+end df
+begin chrony
+| Reference ID    : B97DBE7A (185.125.190.122)
+| Stratum         : 3
+| Ref time (UTC)  : Sun Dec 20 23:13:49 2026
+| System time     : 0.011221627 seconds fast of NTP time
+| Last offset     : +0.106761433 seconds
+| RMS offset      : 0.044921026 seconds
+| Frequency       : 5.684 ppm slow
+| Residual freq   : -2.907 ppm
+| Skew            : 91.432 ppm
+| Root delay      : 0.123601794 seconds
+| Root dispersion : 0.067411266 seconds
+| Update interval : 64.7 seconds
+| Leap status     : Normal
+end chrony
+dmi sys_vendor QEMU
+dmi product_name Standard PC (Q35 + ICH9, 2009)
+dmi chassis_asset_tag
+dmi bios_vendor SeaBIOS
+cloud nocloud
+begin tcp
+| 0: 00000000:01BB 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 18229 1 0000000000000000 100 0 0 10 0
+| 1: 3500007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000 989 0 8220 1 0000000000000000 100 0 0 10 5
+| 2: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 16155 1 0000000000000000 100 0 0 10 0
+| 3: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 13184 1 0000000000000000 100 0 0 10 0
+| 4: 3600007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000 989 0 8222 1 0000000000000000 100 0 0 10 5
+| 0: 00000000000000000000000000000000:01BB 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 18230 1 0000000000000000 100 0 0 10 0
+| 1: 00000000000000000000000000000000:0050 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 16156 1 0000000000000000 100 0 0 10 0
+| 2: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 13186 1 0000000000000000 100 0 0 10 0
+end tcp
+begin udp
+| 246: 0100007F:0143 00000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 15364 2 0000000000000000 0
+| 488: 3600007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000 989 0 8221 2 0000000000000000 0
+| 488: 3500007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000 989 0 8219 2 0000000000000000 0
+| 503: 0F02000A:0044 00000000:0000 07 00000000:00000000 00:00000000 00000000 998 0 11711 2 0000000000000000 0
+| 246: 00000000000000000000000001000000:0143 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 15365 2 0000000000000000 0
+end udp
+uid 0 root
+uid 989 systemd-resolve
+uid 998 systemd-network
+begin ps
+|    1179 root     chronyd-starter /bin/sh /usr/lib/systemd/scripts/chronyd-starter.sh -n -F 1
+|    1238 root     sshd            sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
+|    1260 _chrony  chronyd         /usr/sbin/chronyd -n -F 1
+|    1263 _chrony  chronyd         /usr/sbin/chronyd -n -F 1
+|    1772 root     nginx           nginx: master process /usr/sbin/nginx -g daemon on; master_process on;
+|    1841 www-data nginx           nginx: worker process
+|    1842 www-data nginx           nginx: worker process
+|    5195 root     sshd-session    sshd-session: ubuntu [priv]
+|    5243 ubuntu   sshd-session    sshd-session: ubuntu@notty
+end ps
+begin units
+| chrony.service                                 loaded    active   running   chrony, an NTP client/server
+| nginx.service                                  loaded    active   running   A high performance web server and a reverse proxy server
+| ntp.service                                    not-found inactive dead      ntp.service
+| ntpsec.service                                 not-found inactive dead      ntpsec.service
+| openntpd.service                               not-found inactive dead      openntpd.service
+| ufw.service                                    loaded    active   exited    Uncomplicated firewall
+end units
+begin unit-files
+| chrony-dnssrv@.service                       static          -
+| chrony-wait.service                          disabled        enabled
+| chrony.service                               enabled         enabled
+| chronyd.service                              alias           -
+| nftables.service                             disabled        enabled
+| nginx.service                                enabled         enabled
+| ufw.service                                  enabled         enabled
+end unit-files
+begin packages
+| chrony 4.8-2ubuntu1
+| iptables 1.8.11-2ubuntu3
+| libnftables1 1.1.6-1
+| nftables 1.1.6-1
+| nginx 1.28.3-2ubuntu1.16
+| nginx-common 1.28.3-2ubuntu1.16
+| ufw 0.36.2-9build1
+end packages
+bin nginx /usr/sbin/nginx
+bin nft /usr/sbin/nft
+bin iptables /usr/sbin/iptables
+bin ufw /usr/sbin/ufw
+bin sudo /usr/bin/sudo
+bin curl /usr/bin/curl
+bin openssl /usr/bin/openssl
+bin journalctl /usr/bin/journalctl
+version nginx nginx version: nginx/1.28.3 (Ubuntu)
+begin conf nginx
+| /etc/nginx/sites-enabled/default:22:	listen 80 default_server;
+| /etc/nginx/sites-enabled/default:23:	listen [::]:80 default_server;
+| /etc/nginx/sites-enabled/default:46:	server_name _;
+| /etc/nginx/sites-enabled/lab-tls:2:    listen 443 ssl;
+| /etc/nginx/sites-enabled/lab-tls:3:    listen [::]:443 ssl;
+| /etc/nginx/sites-enabled/lab-tls:4:    server_name lab.example.test www.lab.example.test;
+end conf nginx
+begin conf caddy
+end conf caddy
+begin conf apache
+end conf apache
+begin conf haproxy
+end conf haproxy
+begin conf proxy
+end conf proxy
+begin wg-links
+end wg-links
+begin conf ufw
+| /etc/ufw/ufw.conf:6:ENABLED=no
+end conf ufw
+begin conf iptables-saved
+end conf iptables-saved
+begin conf nftables-saved
+| /etc/nftables.conf:6:	chain input {
+| /etc/nftables.conf:9:	chain forward {
+| /etc/nftables.conf:12:	chain output {
+end conf nftables-saved
+begin conf firewalld
+end conf firewalld
+begin conf firewalld-zones
+end conf firewalld-zones
+begin conf cloud-sudo
+| /etc/cloud/cloud.cfg:95:    name: ubuntu
+| /etc/cloud/cloud.cfg:99:    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+end conf cloud-sudo
+begin conf sudoers
+| !unreadable /etc/sudoers
+end conf sudoers
+ip-forward 0
+begin conf sysctl
+end conf sysctl
+apparmor Y
+apparmor-profile wg-quick /etc/apparmor.d/wg-quick
+begin denials journal
+end denials journal
+reality-addresses 23.220.113.225
+reality-curl 0 2 0 0.076952 1.598042
+done

@@ -7,6 +7,7 @@ mod overlay;
 mod qr;
 mod run;
 mod show;
+mod survey;
 
 use std::{
     io::Write as _,
@@ -113,6 +114,17 @@ enum Command {
         #[command(subcommand)]
         action: Option<UpdateCommand>,
     },
+    /// Hub hosts over SSH, through the system `ssh` and its config; needs no agent.
+    #[command(subcommand)]
+    Hub(HubCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum HubCommand {
+    /// Surveys a VPS read-only, without root: system, ports 443, 80 and the hub's, web servers,
+    /// containers, other VPNs, an existing GrouPN, firewalls, forwarding, sudo and the REALITY
+    /// target.
+    Survey(survey::SurveyArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -229,6 +241,9 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<()> {
+    if let Command::Hub(HubCommand::Survey(args)) = cli.command {
+        return survey::run(args);
+    }
     let endpoint = cli
         .endpoint
         .as_deref()
@@ -287,6 +302,7 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Admin(args) => admin::run(&mut client, args).await,
         Command::Diagnostics { out } => diagnostics(&mut client, out).await,
         Command::Update { action } => update(&mut client, action).await,
+        Command::Hub(_) => unreachable!("hub commands return before the agent is reached"),
     }
 }
 

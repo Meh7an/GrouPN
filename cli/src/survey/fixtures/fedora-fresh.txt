@@ -1,0 +1,161 @@
+survey 1
+user fedora 1000
+groups fedora adm wheel systemd-journal
+now 1797808659
+target www.microsoft.com
+kernel Linux 7.2.11-300.fc45.x86_64
+arch x86_64
+begin os-release
+| NAME="Fedora Linux"
+| VERSION="45 (Cloud Edition)"
+| RELEASE_TYPE=stable
+| ID=fedora
+| VERSION_ID=45
+| VERSION_CODENAME=""
+| PRETTY_NAME="Fedora Linux 45 (Cloud Edition)"
+| ANSI_COLOR="0;38;2;60;110;180"
+| LOGO=fedora-logo-icon
+| CPE_NAME="cpe:/o:fedoraproject:fedora:45"
+| HOME_URL="https://fedoraproject.org/"
+| DOCUMENTATION_URL="https://docs.fedoraproject.org/en-US/fedora/f45/"
+| SUPPORT_URL="https://ask.fedoraproject.org/"
+| BUG_REPORT_URL="https://bugzilla.redhat.com/"
+| REDHAT_BUGZILLA_PRODUCT="Fedora"
+| REDHAT_BUGZILLA_PRODUCT_VERSION=45
+| REDHAT_SUPPORT_PRODUCT="Fedora"
+| REDHAT_SUPPORT_PRODUCT_VERSION=45
+| SUPPORT_END=2027-11-24
+| VARIANT="Cloud Edition"
+| VARIANT_ID=cloud
+end os-release
+init systemd
+virt qemu
+begin meminfo
+| MemTotal:         967936 kB
+| MemAvailable:     553280 kB
+end meminfo
+begin df
+| Filesystem     1024-blocks   Used Available Capacity Mounted on
+| /dev/vda3         12476416 719660  11288340       6% /
+| /dev/vda3         12476416 719660  11288340       6% /var
+| /dev/vda3         12476416 719660  11288340       6% /
+end df
+begin chrony
+| Reference ID    : ACE93BEA (172.233.59.234)
+| Stratum         : 3
+| Ref time (UTC)  : Sun Dec 20 23:17:14 2026
+| System time     : 0.008942310 seconds slow of NTP time
+| Last offset     : -0.013609427 seconds
+| RMS offset      : 0.013609427 seconds
+| Frequency       : 0.000 ppm slow
+| Residual freq   : -216.276 ppm
+| Skew            : 1000000.000 ppm
+| Root delay      : 0.309391439 seconds
+| Root dispersion : 25.499898911 seconds
+| Update interval : 64.3 seconds
+| Leap status     : Normal
+end chrony
+dmi sys_vendor QEMU
+dmi product_name Standard PC (Q35 + ICH9, 2009)
+dmi chassis_asset_tag
+dmi bios_vendor SeaBIOS
+cloud nocloud
+begin tcp
+| 0: 3600007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000 193 0 6271 1 00000000ca967f3e 100 0 0 10 5
+| 1: 00000000:14EB 00000000:0000 0A 00000000:00000000 00:00000000 00000000 193 0 6256 1 00000000e4f0ed00 100 0 0 10 5
+| 2: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 8722 1 000000005d5c5b31 100 0 0 10 0
+| 3: 3500007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000 193 0 6269 1 000000000b39e27b 100 0 0 10 5
+| 0: 00000000000000000000000000000000:14EB 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 193 0 6264 1 000000009a353621 100 0 0 10 5
+| 1: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 9749 1 0000000027525601 100 0 0 10 0
+end tcp
+begin udp
+| 66: 3600007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000 193 0 6270 2 000000004ee93cd4 0
+| 66: 3500007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000 193 0 6268 2 00000000568c2b8f 0
+| 248: 00000000:14EB 00000000:0000 07 00000000:00000000 00:00000000 00000000 193 0 6255 2 000000009715f635 0
+| 336: 0100007F:0143 00000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 9270 2 00000000cae4e3f6 0
+| 248: 00000000000000000000000000000000:14EB 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000 193 0 6263 2 000000005f4241a0 0
+| 336: 00000000000000000000000001000000:0143 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 9271 2 0000000074be936d 0
+end udp
+uid 0 root
+uid 193 systemd-resolve
+begin ps
+|     608 chrony   chronyd         /usr/sbin/chronyd -n -F 2
+|     770 root     sshd            sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
+|     902 root     sshd-session    sshd-session: fedora [postauth]
+|     906 fedora   sshd-session    sshd-session: fedora@notty
+end ps
+begin units
+| chronyd.service                             loaded    active   running   NTP client/server
+| ntpd.service                                not-found inactive dead      ntpd.service
+| ntpdate.service                             not-found inactive dead      ntpdate.service
+| sntp.service                                not-found inactive dead      sntp.service
+| systemd-timesyncd.service                   loaded    inactive dead      Network Time Synchronization
+end units
+begin unit-files
+| chrony-wait.service                                         disabled        disabled
+| chronyd-restricted.service                                  disabled        disabled
+| chronyd.service                                             enabled         enabled
+| netavark-firewalld-reload.service                           disabled        disabled
+| netavark-nftables-reload.service                            disabled        disabled
+| nftables.service                                            disabled        disabled
+| podman-auto-update.service                                  disabled        disabled
+| podman-clean-transient.service                              disabled        disabled
+| podman-kube@.service                                        disabled        disabled
+| podman-restart.service                                      disabled        disabled
+| podman.service                                              disabled        disabled
+| systemd-timesyncd.service                                   disabled        disabled
+| podman.socket                                               disabled        disabled
+end unit-files
+begin packages
+| iptables-libs 1.8.13-3.fc45
+| nftables 1.1.6-4.fc45
+| nftables-services 1.1.6-4.fc45
+| podman-sequoia 0.3.2-4.fc45
+| podman 6.1.3-1.fc45
+| chrony 4.9-1.fc45
+end packages
+bin podman /usr/sbin/podman
+bin nft /usr/sbin/nft
+bin sudo /usr/sbin/sudo
+bin curl /usr/sbin/curl
+bin openssl /usr/sbin/openssl
+bin journalctl /usr/sbin/journalctl
+version podman podman version 6.1.3
+begin conf nginx
+end conf nginx
+begin conf caddy
+end conf caddy
+begin conf apache
+end conf apache
+begin conf haproxy
+end conf haproxy
+begin conf proxy
+end conf proxy
+begin wg-links
+end wg-links
+begin conf ufw
+end conf ufw
+begin conf iptables-saved
+end conf iptables-saved
+begin conf nftables-saved
+end conf nftables-saved
+begin conf firewalld
+end conf firewalld
+begin conf firewalld-zones
+end conf firewalld-zones
+begin conf cloud-sudo
+| /etc/cloud/cloud.cfg:88:    name: fedora
+| /etc/cloud/cloud.cfg:92:    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+end conf cloud-sudo
+begin conf sudoers
+| !unreadable /etc/sudoers
+end conf sudoers
+ip-forward 0
+begin conf sysctl
+end conf sysctl
+apparmor
+begin denials journal
+end denials journal
+reality-addresses
+reality-curl 6 0 0 0.000000 0.000000
+done

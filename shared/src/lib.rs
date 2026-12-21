@@ -10,6 +10,7 @@
 //! - [`api`]: the messages between the agent and the server companion.
 //! - [`bundle`]: the `.groupn` file that carries a node's profile from the server to the agent.
 //! - [`hub`]: the hub server's config file, which the companion renders for `groupn-hub`.
+//! - [`survey`]: the report of a VPS's survey over SSH (v0.3 M1.1), which the planner reads.
 //!
 //! Secret values (private keys, the short_id, VLESS UUIDs, the CDN's TLS key) have their own
 //! types: `Debug` and `Display` print [`REDACTED`], memory is wiped on drop, and only their
@@ -39,6 +40,7 @@ mod sql;
 mod state_json;
 mod status;
 pub mod status_text;
+pub mod survey;
 mod time;
 
 pub use adapter::{

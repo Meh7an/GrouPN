@@ -1,0 +1,174 @@
+survey 1
+user lab 1000
+groups lab
+now 1797808319
+target www.microsoft.com
+kernel Linux 7.0.0-48-generic
+arch x86_64
+begin os-release
+| PRETTY_NAME="Ubuntu 26.04.1 LTS"
+| NAME="Ubuntu"
+| VERSION_ID="26.04"
+| VERSION="26.04.1 LTS (Resolute Raccoon)"
+| VERSION_CODENAME=resolute
+| ID=ubuntu
+| ID_LIKE=debian
+| HOME_URL="https://www.ubuntu.com/"
+| SUPPORT_URL="https://help.ubuntu.com/"
+| BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+| PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+| UBUNTU_CODENAME=resolute
+| LOGO=ubuntu-logo
+end os-release
+init systemd
+virt qemu
+begin meminfo
+| MemTotal:         977836 kB
+| MemAvailable:     780880 kB
+end meminfo
+begin df
+| Filesystem     1024-blocks    Used Available Capacity Mounted on
+| /dev/vda1         10999172 2298544   8684244      21% /
+| /dev/vda1         10999172 2298544   8684244      21% /
+| /dev/vda1         10999172 2298544   8684244      21% /
+end df
+begin chrony
+| Reference ID    : B97DBE7B (185.125.190.123)
+| Stratum         : 3
+| Ref time (UTC)  : Sun Dec 20 23:11:51 2026
+| System time     : 0.000000263 seconds fast of NTP time
+| Last offset     : +0.012633345 seconds
+| RMS offset      : 0.012633345 seconds
+| Frequency       : 5.301 ppm fast
+| Residual freq   : +48.659 ppm
+| Skew            : 4.493 ppm
+| Root delay      : 0.267029107 seconds
+| Root dispersion : 0.006248587 seconds
+| Update interval : 0.1 seconds
+| Leap status     : Normal
+end chrony
+dmi sys_vendor QEMU
+dmi product_name Standard PC (Q35 + ICH9, 2009)
+dmi chassis_asset_tag
+dmi bios_vendor SeaBIOS
+cloud disabled
+begin tcp
+| 0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 12751 1 0000000000000000 100 0 0 10 0
+| 1: 0100420A:1F82 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 14752 1 0000000000000000 100 0 0 10 0
+| 2: 3600007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000 989 0 7451 1 0000000000000000 100 0 0 10 5
+| 3: 3500007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000 989 0 7446 1 0000000000000000 100 0 0 10 5
+| 0: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 11951 1 0000000000000000 100 0 0 10 0
+| 1: 00000000000000000000000000000000:01BB 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 14395 1 0000000000000000 100 0 0 10 0
+end tcp
+begin udp
+| 181: 0100007F:0143 00000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 13049 2 0000000000000000 0
+| 423: 3600007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000 989 0 7450 2 0000000000000000 0
+| 423: 3500007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000 989 0 7445 2 0000000000000000 0
+| 438: 0F02000A:0044 00000000:0000 07 00000000:00000000 00:00000000 00000000 998 0 13630 2 0000000000000000 0
+| 478: 00000000:CA6C 00000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 14558 2 0000000000000000 0
+| 181: 00000000000000000000000001000000:0143 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 13050 2 0000000000000000 0
+| 478: 00000000000000000000000000000000:CA6C 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 14560 2 0000000000000000 0
+end udp
+uid 0 root
+uid 989 systemd-resolve
+uid 998 systemd-network
+begin ps
+|     943 root     chronyd-starter /bin/sh /usr/lib/systemd/scripts/chronyd-starter.sh -n -F 1
+|    1005 _chrony  chronyd         /usr/sbin/chronyd -n -F 1
+|    1009 _chrony  chronyd         /usr/sbin/chronyd -n -F 1
+|    1053 root     groupn-hub      /usr/bin/groupn-hub run --config /etc/groupn/hub.json
+|    1279 root     groupn-server   /usr/bin/groupn-server serve
+|    1302 root     sshd            sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
+|    1660 root     sshd-session    sshd-session: lab [priv]
+|    1716 lab      sshd-session    sshd-session: lab@notty
+end ps
+begin units
+| chrony.service                                 loaded    active   running   chrony, an NTP client/server
+| groupn-hub.service                             loaded    active   running   GrouPN hub (REALITY server)
+| groupn-server.service                          loaded    active   running   GrouPN server companion
+| ntp.service                                    not-found inactive dead      ntp.service
+| ntpsec.service                                 not-found inactive dead      ntpsec.service
+| openntpd.service                               not-found inactive dead      openntpd.service
+| ufw.service                                    loaded    active   exited    Uncomplicated firewall
+| wg-quick@wg0.service                           loaded    active   exited    WireGuard via wg-quick(8) for wg0
+end units
+begin unit-files
+| chrony-dnssrv@.service                       static          -
+| chrony-wait.service                          disabled        enabled
+| chrony.service                               enabled         enabled
+| chronyd.service                              alias           -
+| groupn-hub.service                           enabled         enabled
+| groupn-server.service                        enabled         enabled
+| nftables.service                             disabled        enabled
+| ufw.service                                  enabled         enabled
+| wg-quick@.service                            indirect        enabled
+end unit-files
+begin packages
+| chrony 4.8-2ubuntu1
+| groupn-server 0.2.6-1
+| iptables 1.8.11-2ubuntu3
+| libnftables1 1.1.6-1
+| nftables 1.1.6-1
+| ufw 0.36.2-9build1
+| wireguard-tools 1.0.20250521-1ubuntu1
+end packages
+bin wg /usr/bin/wg
+bin wg-quick /usr/bin/wg-quick
+bin nft /usr/sbin/nft
+bin iptables /usr/sbin/iptables
+bin ufw /usr/sbin/ufw
+bin groupn-server /usr/bin/groupn-server
+bin groupn-hub /usr/bin/groupn-hub
+bin sudo /usr/bin/sudo
+bin curl /usr/bin/curl
+bin openssl /usr/bin/openssl
+bin journalctl /usr/bin/journalctl
+path /etc/groupn d y
+path /etc/groupn/hub.json f n
+path /var/lib/groupn d n
+path /etc/wireguard d n
+version wireguard-tools wireguard-tools v1.0.20250521 - https://git.zx2c4.com/wireguard-tools/
+version groupn-hub groupn-hub 0.2.6
+begin conf nginx
+end conf nginx
+begin conf caddy
+end conf caddy
+begin conf apache
+end conf apache
+begin conf haproxy
+end conf haproxy
+begin conf proxy
+end conf proxy
+begin wg-links
+| 3: wg0: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 60000 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/none
+end wg-links
+begin conf ufw
+| /etc/ufw/ufw.conf:6:ENABLED=no
+end conf ufw
+begin conf iptables-saved
+end conf iptables-saved
+begin conf nftables-saved
+| /etc/nftables.conf:6:	chain input {
+| /etc/nftables.conf:9:	chain forward {
+| /etc/nftables.conf:12:	chain output {
+end conf nftables-saved
+begin conf firewalld
+end conf firewalld
+begin conf firewalld-zones
+end conf firewalld-zones
+begin conf cloud-sudo
+| /etc/cloud/cloud.cfg:95:    name: ubuntu
+| /etc/cloud/cloud.cfg:99:    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+end conf cloud-sudo
+begin conf sudoers
+| !unreadable /etc/sudoers
+end conf sudoers
+ip-forward 0
+begin conf sysctl
+end conf sysctl
+apparmor Y
+apparmor-profile wg-quick /etc/apparmor.d/wg-quick
+denials-unreadable
+reality-addresses 23.220.113.225
+reality-curl 0 2 0 0.088197 0.560021
+done
