@@ -2,6 +2,7 @@
   "mode": "full",
   "tunnel": "down",
   "when_down": "direct",
+  "exit": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",
   "tun_routes": [
     "0.0.0.0/1",
     "128.0.0.0/1",

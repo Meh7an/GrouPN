@@ -240,6 +240,7 @@ impl World {
                 .as_ref()
                 .map(|device| device.peer.address(OVERLAY)),
             health: health::check(self.health, self.connection, Timestamp::now()),
+            profiles: Vec::new(),
         }
     }
 
@@ -1711,6 +1712,59 @@ impl v1::agent_server::Agent for FakeAgent {
             result
         )))
     }
+
+    /// The fake device holds no hub profiles yet; the apps' profile screens (v0.3 M2.3) script
+    /// them.
+    async fn list_profiles(
+        &self,
+        _request: Request<v1::ListProfilesRequest>,
+    ) -> Result<Response<v1::ListProfilesResponse>, Status> {
+        Ok(Response::new(v1::ListProfilesResponse {
+            result: Some(v1::list_profiles_response::Result::Profiles(
+                v1::ProfileList::default(),
+            )),
+        }))
+    }
+
+    async fn connect_profile(
+        &self,
+        _request: Request<v1::ConnectProfileRequest>,
+    ) -> Result<Response<v1::ConnectProfileResponse>, Status> {
+        Err(no_profiles())
+    }
+
+    async fn disconnect_profile(
+        &self,
+        _request: Request<v1::DisconnectProfileRequest>,
+    ) -> Result<Response<v1::DisconnectProfileResponse>, Status> {
+        Err(no_profiles())
+    }
+
+    async fn select_profile(
+        &self,
+        _request: Request<v1::SelectProfileRequest>,
+    ) -> Result<Response<v1::SelectProfileResponse>, Status> {
+        Err(no_profiles())
+    }
+
+    async fn rename_profile(
+        &self,
+        _request: Request<v1::RenameProfileRequest>,
+    ) -> Result<Response<v1::RenameProfileResponse>, Status> {
+        Err(no_profiles())
+    }
+
+    async fn remove_profile(
+        &self,
+        _request: Request<v1::RemoveProfileRequest>,
+    ) -> Result<Response<v1::RemoveProfileResponse>, Status> {
+        Err(no_profiles())
+    }
+}
+
+/// What the profile calls answer until the fake device scripts hub profiles (v0.3 M2.3).
+fn no_profiles() -> Status {
+    Status::unimplemented("the fake agent holds no hub profiles yet")
 }
 
 fn same_service(set: &ServiceLevelOverride, service: &ServiceSpec) -> bool {
@@ -1904,6 +1958,7 @@ mod tests {
             bundle: NODE.to_vec(),
             start_profile: v1::Profile::Lan.into(),
             connect: true,
+            name: None,
         });
         let response = agent.import_bundle(request).await.unwrap().into_inner();
         assert!(matches!(
@@ -1926,6 +1981,7 @@ mod tests {
             bundle: NODE.to_vec(),
             start_profile: v1::Profile::Unspecified.into(),
             connect: false,
+            name: None,
         });
         let status = agent.import_bundle(request).await.unwrap_err();
         assert_eq!(status.code(), tonic::Code::InvalidArgument);

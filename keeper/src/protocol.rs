@@ -1,7 +1,7 @@
 //! What the agent and the keeper say over the keeper's pipe: one request line, one reply line.
 //!
 //! ```text
-//! hello 1              hello 1
+//! hello 2              hello 2             or   hello 1 (an older keeper)
 //! make wireguard       made new 1234
 //! claim router         claimed 5678        or   claimed none
 //! keep wireguard       kept yes            or   kept no
@@ -11,52 +11,100 @@
 //!
 //! The numbers after `made` and `claimed` are the adapter's LUID, so the agent can check that
 //! the adapter it opened by name is the keeper's.
+//!
+//! Version 2 (v0.3 M2.1) adds a WireGuard adapter per hub link: `wireguard-1` to `wireguard-7`
+//! beside version 1's `wireguard`, which is slot 0. A keeper answers `hello` with the lower of
+//! the agent's version and its own, so either side may be the older one; an agent whose keeper
+//! speaks 1 makes the other slots' adapters itself.
 
 use std::fmt;
 
-/// The protocol this build speaks. An agent whose keeper answers another goes without it.
-pub const VERSION: u32 = 1;
+/// The protocol this build speaks.
+pub const VERSION: u32 = 2;
+/// The oldest protocol this build still speaks.
+pub const OLDEST_VERSION: u32 = 1;
+/// The WireGuard slots a keeper holds adapters for, slot 0 included.
+pub const WIREGUARD_SLOTS: u8 = 8;
 
 /// The adapters the keeper holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Adapter {
-    /// The WireGuardNT adapter that carries the overlay.
+    /// The WireGuardNT adapter of the first hub link (slot 0), as in version 1.
     WireGuard,
+    /// The WireGuardNT adapter of hub link 1 to 7 (version 2).
+    WireGuardSlot(u8),
     /// The Wintun adapter that is the router's TUN.
     Router,
 }
 
+/// The first slot's GUID; a later slot's differs in its last byte.
+const WIREGUARD_GUID: u128 = 0x5f2b_9c10_7e34_4d86_a10b_3c95_d847_e26f;
+
 impl Adapter {
-    pub const ALL: [Self; 2] = [Self::WireGuard, Self::Router];
+    /// The WireGuard adapter of `slot`; `None` past the last.
+    pub fn wireguard(slot: u8) -> Option<Self> {
+        match slot {
+            0 => Some(Self::WireGuard),
+            slot if slot < WIREGUARD_SLOTS => Some(Self::WireGuardSlot(slot)),
+            _ => None,
+        }
+    }
+
+    /// The protocol version that first named this adapter.
+    pub fn since_version(self) -> u32 {
+        match self {
+            Self::WireGuard | Self::Router => 1,
+            Self::WireGuardSlot(_) => 2,
+        }
+    }
 
     /// The adapter's name, which is also its tunnel type. Never `wg0`: the old app's tunnel has
     /// that name.
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::WireGuard => "GrouPN",
-            Self::Router => "GrouPN Router",
+            Self::WireGuard => "GrouPN".to_owned(),
+            Self::WireGuardSlot(slot) => format!("GrouPN {}", u16::from(slot) + 1),
+            Self::Router => "GrouPN Router".to_owned(),
         }
     }
 
     /// Fixed, so Windows treats each run as the same network and finds the same adapter.
     pub fn guid(self) -> u128 {
         match self {
-            Self::WireGuard => 0x5f2b_9c10_7e34_4d86_a10b_3c95_d847_e26f,
+            Self::WireGuard => WIREGUARD_GUID,
+            Self::WireGuardSlot(slot) => WIREGUARD_GUID ^ u128::from(slot),
             Self::Router => 0x8d0f_31b6_42c7_4e5a_b9d1_6e73_05ac_28f4,
         }
     }
 
-    fn word(self) -> &'static str {
+    fn word(self) -> String {
         match self {
-            Self::WireGuard => "wireguard",
-            Self::Router => "router",
+            Self::WireGuard => "wireguard".to_owned(),
+            Self::WireGuardSlot(slot) => format!("wireguard-{slot}"),
+            Self::Router => "router".to_owned(),
         }
     }
 
     fn parse(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|adapter| adapter.word() == word)
+        match word {
+            "wireguard" => Some(Self::WireGuard),
+            "router" => Some(Self::Router),
+            _ => {
+                let slot = word.strip_prefix("wireguard-")?;
+                if slot.starts_with('0') {
+                    return None;
+                }
+                Self::wireguard(slot.parse().ok()?)
+            }
+        }
     }
+}
+
+/// The version a keeper of [`VERSION`] answers an agent's `hello` with; `None` for one it does
+/// not speak.
+pub fn agreed_version(asked: u32) -> Option<u32> {
+    (asked >= OLDEST_VERSION).then(|| asked.min(VERSION))
 }
 
 /// A request from the agent.
@@ -183,6 +231,7 @@ mod tests {
         let requests = [
             Request::Hello { version: VERSION },
             Request::Make(Adapter::WireGuard),
+            Request::Claim(Adapter::WireGuardSlot(3)),
             Request::Claim(Adapter::Router),
             Request::Keep(Adapter::Router),
             Request::Remove(Adapter::WireGuard),
@@ -250,5 +299,46 @@ mod tests {
         assert_eq!(Adapter::WireGuard.name(), "GrouPN");
         assert_eq!(Adapter::Router.name(), "GrouPN Router");
         assert_ne!(Adapter::WireGuard.guid(), Adapter::Router.guid());
+        assert_eq!(
+            Adapter::WireGuard.guid(),
+            0x5f2b_9c10_7e34_4d86_a10b_3c95_d847_e26f
+        );
+    }
+
+    #[test]
+    fn test_later_slots_have_their_own_name_word_and_guid() {
+        let second = Adapter::wireguard(1).unwrap();
+        assert_eq!(second, Adapter::WireGuardSlot(1));
+        assert_eq!(second.name(), "GrouPN 2");
+        assert_eq!(Request::Make(second).to_string(), "make wireguard-1");
+        assert_ne!(second.guid(), Adapter::WireGuard.guid());
+        assert_eq!(Adapter::wireguard(0), Some(Adapter::WireGuard));
+        assert_eq!(Adapter::wireguard(8), None);
+        assert_eq!(second.since_version(), 2);
+        assert_eq!(Adapter::WireGuard.since_version(), 1);
+        for slot in 1..WIREGUARD_SLOTS {
+            let keep = Request::Keep(Adapter::wireguard(slot).unwrap());
+            assert_eq!(Request::parse(&keep.to_string()), Some(keep));
+        }
+    }
+
+    #[test]
+    fn test_a_slot_word_out_of_range_or_padded_is_refused() {
+        for line in [
+            "make wireguard-0",
+            "make wireguard-8",
+            "make wireguard-01",
+            "make wireguard-",
+        ] {
+            assert_eq!(Request::parse(line), None, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn test_hello_agrees_on_the_older_of_the_two_versions() {
+        assert_eq!(agreed_version(1), Some(1));
+        assert_eq!(agreed_version(2), Some(2));
+        assert_eq!(agreed_version(3), Some(VERSION));
+        assert_eq!(agreed_version(0), None);
     }
 }

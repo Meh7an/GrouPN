@@ -16,6 +16,11 @@
 //! From v0.2's routing release on, a field this build does not know is kept and written back
 //! unchanged, so a newer build can add fields without a new format, and going back to this build
 //! and forward again loses none of them.
+//!
+//! Several hubs (v0.3 M2.1) keep that format. The fields above stay the selected profile's, so a
+//! 0.2.x build rolled back to runs it as before; `hub` gives its name and link slot, and
+//! `profiles` holds the other hubs. Both are written only once they say something, so a file of
+//! one profile with its default name on the first slot is exactly what 0.2.x wrote.
 
 use std::{
     fmt,
@@ -27,10 +32,13 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use shared::{
-    AdapterRules, ClientProfile, LocalService, Peer, PeerName, Protocol, RuleLists, Selection,
-    ServiceEntry, ServiceLevelOverride, Timestamp,
+    AdapterRules, ClientProfile, Exit, HubProfile, LocalService, Peer, PeerName, Profile,
+    ProfileConflict, ProfileId, ProfileName, Protocol, RuleLists, Selection, ServiceEntry,
+    ServiceLevelOverride, Timestamp, tunnel::Slot,
 };
 use tracing::error;
+
+use crate::SelectedHub;
 
 /// The `format` of the file this build writes; a file of another format, but the one before, is
 /// set aside.
@@ -106,9 +114,203 @@ pub struct Saved {
     /// levels.
     #[serde(default)]
     pub directory: Directory,
+    /// The selected profile's name and link slot (v0.3 M2.1); absent while they are the
+    /// defaults, as in every 0.2.x file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<SelectedHub>,
+    /// The other hub profiles, each with its own selection and whether it is connected (v0.3
+    /// M2.1); absent while there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<HubProfile>,
     /// Fields a newer build wrote, kept for it.
     #[serde(flatten)]
     pub unknown: Unknown,
+}
+
+/// What an import does with the bundle's profile (v0.3 M2.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Imported {
+    /// The first profile, which becomes the selected one.
+    First,
+    /// The selected profile's hub, whose profile it replaces.
+    Selected,
+    /// Another profile's hub, whose profile it replaces.
+    Updated(ProfileId),
+    /// A hub of its own, added beside the others.
+    Added(ProfileId),
+}
+
+impl Saved {
+    /// The selected profile as a hub profile; `None` without one.
+    pub fn selected_hub(&self) -> Option<HubProfile> {
+        let profile = self.profile.clone()?;
+        let hub = self
+            .hub
+            .clone()
+            .unwrap_or_else(|| SelectedHub::default_for(&profile));
+        Some(HubProfile {
+            name: hub.name,
+            slot: hub.slot,
+            connected: self.connected,
+            selection: self.selection.unwrap_or(Selection {
+                profile: Profile::Lan,
+                exit: Exit::Reality,
+            }),
+            profile,
+        })
+    }
+
+    /// Every hub profile, the selected one first.
+    pub fn hubs(&self) -> Vec<HubProfile> {
+        self.selected_hub()
+            .into_iter()
+            .chain(self.profiles.iter().cloned())
+            .collect()
+    }
+
+    /// The id of the profile `key` names: its name, or its id's text.
+    pub fn find(&self, key: &str) -> Option<ProfileId> {
+        let lower = key.to_ascii_lowercase();
+        self.hubs()
+            .into_iter()
+            .find(|hub| hub.name.as_str() == lower || hub.id().to_text() == key)
+            .map(|hub| hub.id())
+    }
+
+    /// The name `name` asked for, or the profile's default, made unique among the profiles
+    /// other than `id` by a `-2`, `-3` and on.
+    fn unique_name(&self, id: ProfileId, name: ProfileName) -> ProfileName {
+        let taken: Vec<ProfileName> = self
+            .hubs()
+            .into_iter()
+            .filter(|hub| hub.id() != id)
+            .map(|hub| hub.name)
+            .collect();
+        if !taken.contains(&name) {
+            return name;
+        }
+        (2..)
+            .filter_map(|number| format!("{name}-{number}").parse::<ProfileName>().ok())
+            .find(|candidate| !taken.contains(candidate))
+            .unwrap_or(name)
+    }
+
+    /// Takes a bundle's `profile`: the first profile becomes the selected one, a profile of a hub
+    /// already here replaces that hub's, and any other is added beside the rest, on a slot of its
+    /// own, not connected. `name` names the profile (kept unique); `selection` is what it starts
+    /// with. A profile replaced keeps its name unless `name` is given.
+    ///
+    /// # Errors
+    /// [`ProfileConflict::NoSlot`] when every slot is taken.
+    pub fn import(
+        &mut self,
+        profile: ClientProfile,
+        name: Option<ProfileName>,
+        selection: Selection,
+    ) -> Result<Imported, ProfileConflict> {
+        let id = ProfileId::of(&profile);
+        let Some(selected) = self.selected_hub() else {
+            let name = name.unwrap_or_else(|| ProfileName::default_for(&profile));
+            let name = self.unique_name(id, name);
+            self.hub = Some(SelectedHub {
+                name,
+                slot: Slot::FIRST,
+            })
+            .filter(|hub| *hub != SelectedHub::default_for(&profile));
+            self.profile = Some(profile);
+            self.selection = Some(selection);
+            self.directory = Directory::default();
+            return Ok(Imported::First);
+        };
+        if selected.id() == id {
+            if let Some(name) = name {
+                let name = self.unique_name(id, name);
+                self.hub = Some(SelectedHub {
+                    name,
+                    slot: selected.slot,
+                });
+            }
+            self.profile = Some(profile);
+            return Ok(Imported::Selected);
+        }
+        if let Some(position) = self.profiles.iter().position(|hub| hub.id() == id) {
+            if let Some(name) = name {
+                self.profiles[position].name = self.unique_name(id, name);
+            }
+            self.profiles[position].profile = profile;
+            return Ok(Imported::Updated(id));
+        }
+        let name = name.unwrap_or_else(|| ProfileName::default_for(&profile));
+        let name = self.unique_name(id, name);
+        let slot = Slot::first_free(self.hubs().iter().map(|hub| hub.slot)).ok_or(
+            ProfileConflict::NoSlot {
+                name: name.clone(),
+                count: Slot::COUNT,
+            },
+        )?;
+        self.profiles.push(HubProfile {
+            name,
+            slot,
+            connected: false,
+            selection,
+            profile,
+        });
+        Ok(Imported::Added(id))
+    }
+
+    /// Marks the profile `id` connected or not; returns it as it is now. The selected profile's
+    /// mark is `connected`.
+    pub fn mark(&mut self, id: ProfileId, connected: bool) -> Option<HubProfile> {
+        if self.selected_hub().is_some_and(|hub| hub.id() == id) {
+            self.connected = connected;
+            return self.selected_hub();
+        }
+        let hub = self.profiles.iter_mut().find(|hub| hub.id() == id)?;
+        hub.connected = connected;
+        Some(hub.clone())
+    }
+
+    /// Names the profile `id` `name`, kept unique; returns the name given.
+    pub fn rename(&mut self, id: ProfileId, name: ProfileName) -> Option<ProfileName> {
+        let name = self.unique_name(id, name);
+        if let Some(selected) = self.selected_hub().filter(|hub| hub.id() == id) {
+            self.hub = Some(SelectedHub {
+                name: name.clone(),
+                slot: selected.slot,
+            });
+            return Some(name);
+        }
+        let hub = self.profiles.iter_mut().find(|hub| hub.id() == id)?;
+        hub.name = name.clone();
+        Some(name)
+    }
+
+    /// Makes the profile `id` the selected one: the selected profile joins the others as it is
+    /// (connected or not), and `id`'s fields move up. The peers and services last read belong to
+    /// the hub that was selected, so they go. Returns the new selected profile, or `None` when
+    /// `id` is no other profile.
+    pub fn select(&mut self, id: ProfileId) -> Option<HubProfile> {
+        let position = self.profiles.iter().position(|hub| hub.id() == id)?;
+        let to = self.profiles.remove(position);
+        if let Some(previous) = self.selected_hub() {
+            self.profiles.insert(position, previous);
+        }
+        self.hub = Some(SelectedHub {
+            name: to.name.clone(),
+            slot: to.slot,
+        });
+        self.profile = Some(to.profile.clone());
+        self.selection = Some(to.selection);
+        self.connected = to.connected;
+        self.directory = Directory::default();
+        Some(to)
+    }
+
+    /// Forgets the profile `id`, which must not be the selected one; returns it.
+    pub fn remove(&mut self, id: ProfileId) -> Option<HubProfile> {
+        let position = self.profiles.iter().position(|hub| hub.id() == id)?;
+        Some(self.profiles.remove(position))
+    }
 }
 
 impl Default for Saved {
@@ -123,6 +325,8 @@ impl Default for Saved {
             services: Vec::new(),
             service_levels: Vec::new(),
             directory: Directory::default(),
+            hub: None,
+            profiles: Vec::new(),
             unknown: Unknown::default(),
         }
     }
@@ -325,6 +529,208 @@ mod tests {
         assert_eq!(loaded, full_state());
         store.save(&loaded).unwrap();
         assert_eq!(fs::read_to_string(store.path()).unwrap(), STATE_0_2_5);
+    }
+
+    /// The state file as 0.3.0 writes it with two hubs; a 0.2.x build rolled back to reads the
+    /// selected one and keeps the rest, so this shape only grows too.
+    const STATE_0_3_0: &str = include_str!("../tests/fixtures/agent-state-0.3.0.json");
+
+    /// A second hub, on 10.67.0.0/24, connected beside the first.
+    fn oracle() -> HubProfile {
+        let mut profile = sample_profile();
+        profile.overlay = "10.67.0.0/24".parse().unwrap();
+        profile.lan_routes = vec![profile.overlay.network()];
+        profile.server.address = std::net::Ipv4Addr::new(198, 51, 100, 20);
+        profile.server.wg_public_key = shared::WgPublicKey::from_bytes([7; 32]);
+        profile.cdn = None;
+        HubProfile {
+            name: "oracle".parse().unwrap(),
+            slot: Slot::new(1).unwrap(),
+            connected: true,
+            selection: Selection {
+                profile: Profile::Lan,
+                exit: Exit::Reality,
+            },
+            profile,
+        }
+    }
+
+    /// `full_state` with its hub named and a second hub beside it, as 0.3.0 saves them.
+    fn full_state_0_3() -> Saved {
+        Saved {
+            hub: Some(SelectedHub {
+                name: "dehost".parse().unwrap(),
+                slot: Slot::FIRST,
+            }),
+            profiles: vec![oracle()],
+            ..full_state()
+        }
+    }
+
+    #[test]
+    fn test_a_file_written_by_0_3_0_loads_and_saves_back_byte_for_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        if std::env::var_os("AGENT_STATE_BLESS").is_some() {
+            let fixture =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agent-state-0.3.0.json");
+            Store {
+                path: fixture.clone(),
+            }
+            .save(&full_state_0_3())
+            .unwrap();
+        }
+        fs::write(store.path(), STATE_0_3_0).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert!(loaded.unknown.is_empty(), "{loaded:?}");
+        assert_eq!(loaded, full_state_0_3());
+        store.save(&loaded).unwrap();
+        assert_eq!(fs::read_to_string(store.path()).unwrap(), STATE_0_3_0);
+    }
+
+    #[test]
+    fn test_a_0_2_build_reads_a_0_3_file_as_its_selected_hub_and_keeps_the_others() {
+        let mut fields: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(STATE_0_3_0).unwrap();
+        let hub = fields.remove("hub").unwrap();
+        let profiles = fields.remove("profiles").unwrap();
+        let as_0_2: Saved = serde_json::from_value(serde_json::Value::Object(fields)).unwrap();
+        assert_eq!(as_0_2, full_state());
+
+        let mut unknown = serde_json::Map::new();
+        unknown.insert("hub".to_owned(), hub);
+        unknown.insert("profiles".to_owned(), profiles);
+        let written = serde_json::to_value(Saved {
+            unknown: Unknown(unknown),
+            ..as_0_2
+        })
+        .unwrap();
+        let back: Saved = serde_json::from_value(written).unwrap();
+        assert_eq!(back, full_state_0_3());
+    }
+
+    #[test]
+    fn test_a_0_2_file_loads_as_one_connected_selected_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        fs::write(store.path(), STATE_0_2_5).unwrap();
+
+        let hubs = store.load().unwrap().hubs();
+
+        assert_eq!(hubs.len(), 1);
+        assert_eq!(hubs[0].name.as_str(), "hub-66");
+        assert_eq!(hubs[0].slot, Slot::FIRST);
+        assert!(hubs[0].connected);
+        assert_eq!(hubs[0].profile, sample_profile());
+    }
+
+    #[test]
+    fn test_import_selects_the_first_adds_the_next_and_updates_a_known_hub() {
+        let mut state = Saved::default();
+        let lan = Selection {
+            profile: Profile::Lan,
+            exit: Exit::Reality,
+        };
+
+        let first = state.import(sample_profile(), None, lan).unwrap();
+        let added = state.import(oracle().profile, None, lan).unwrap();
+        let mut moved = oracle().profile;
+        moved.peer = Peer::new(
+            "desk-01".parse().unwrap(),
+            shared::DeviceKind::Node,
+            30.try_into().unwrap(),
+            Vec::new(),
+        )
+        .unwrap();
+        let updated = state.import(moved.clone(), None, lan).unwrap();
+        let again = state.import(sample_profile(), None, lan).unwrap();
+
+        let id = ProfileId::of(&moved);
+        assert_eq!(first, Imported::First);
+        assert_eq!(added, Imported::Added(id));
+        assert_eq!(updated, Imported::Updated(id));
+        assert_eq!(again, Imported::Selected);
+        assert_eq!(
+            state.hub, None,
+            "the first keeps its default name on slot 0"
+        );
+        let hubs = state.hubs();
+        assert_eq!(hubs.len(), 2);
+        assert_eq!(hubs[1].name.as_str(), "hub-67");
+        assert_eq!(hubs[1].slot, Slot::new(1).unwrap());
+        assert!(!hubs[1].connected);
+        assert_eq!(hubs[1].profile, moved);
+    }
+
+    #[test]
+    fn test_names_stay_unique_and_slots_run_out_at_eight() {
+        let mut state = Saved::default();
+        let lan = Selection {
+            profile: Profile::Lan,
+            exit: Exit::Reality,
+        };
+        state.import(sample_profile(), None, lan).unwrap();
+        for key in 1..8 {
+            let mut profile = sample_profile();
+            profile.server.wg_public_key = shared::WgPublicKey::from_bytes([key; 32]);
+            state.import(profile, None, lan).unwrap();
+        }
+        let mut ninth = sample_profile();
+        ninth.server.wg_public_key = shared::WgPublicKey::from_bytes([9; 32]);
+
+        let refused = state.import(ninth, None, lan).unwrap_err();
+
+        let names: Vec<String> = state
+            .hubs()
+            .iter()
+            .map(|hub| hub.name.to_string())
+            .collect();
+        assert_eq!(names[..3], ["hub-66", "hub-66-2", "hub-66-3"]);
+        assert!(matches!(refused, ProfileConflict::NoSlot { count: 8, .. }));
+    }
+
+    #[test]
+    fn test_select_swaps_the_selected_profile_with_another_and_forgets_the_directory() {
+        let mut state = full_state_0_3();
+        let dehost = ProfileId::of(&sample_profile());
+        let oracle = oracle();
+
+        let to = state.select(oracle.id()).unwrap();
+
+        assert_eq!(to, oracle);
+        assert_eq!(state.profile, Some(oracle.profile.clone()));
+        assert_eq!(state.hub.as_ref().unwrap().slot, Slot::new(1).unwrap());
+        assert_eq!(state.directory, Directory::default());
+        assert_eq!(state.profiles.len(), 1);
+        assert_eq!(state.profiles[0].id(), dehost);
+        assert_eq!(state.profiles[0].name.as_str(), "dehost");
+        assert!(state.profiles[0].connected);
+        assert_eq!(state.find("DEHOST"), Some(dehost));
+        assert_eq!(state.find(&oracle.id().to_text()), Some(oracle.id()));
+        assert!(state.select(oracle.id()).is_none(), "already selected");
+    }
+
+    #[test]
+    fn test_mark_and_rename_reach_the_selected_profile_and_the_others() {
+        let mut state = full_state_0_3();
+        let dehost = ProfileId::of(&sample_profile());
+
+        state.mark(dehost, false).unwrap();
+        state.mark(oracle().id(), false).unwrap();
+        let renamed = state
+            .rename(oracle().id(), "dehost".parse().unwrap())
+            .unwrap();
+
+        assert!(!state.connected);
+        assert!(!state.profiles[0].connected);
+        assert_eq!(renamed.as_str(), "dehost-2");
+        assert_eq!(state.remove(oracle().id()).unwrap().name, renamed);
+        assert!(
+            state.remove(dehost).is_none(),
+            "the selected one is not removed here"
+        );
     }
 
     #[test]

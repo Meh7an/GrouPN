@@ -24,6 +24,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use shared::tunnel::Slot;
 use tracing::{info, warn};
 
 use crate::update::Updates;
@@ -49,14 +50,35 @@ pub const APP_RECENT: Duration = Duration::from_secs(60);
 /// What an agent handed over to the next run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Left {
-    /// Whether WireGuard was left up, for the next run to take over.
+    /// Whether the selected profile's WireGuard was left up, for the next run to take over.
     pub tunnel: bool,
+    /// The selected profile's link slot (v0.3 M2.1).
+    pub slot: Slot,
+    /// The link slots of the other connected profiles left up (v0.3 M2.1). This and `slot` are
+    /// written only when they say more than 0.2.x's one link did, so a 0.2.x agent, which refuses
+    /// fields it does not know, reads a record of one profile on the first slot as before.
+    pub links: Vec<Slot>,
     /// The CDN edge's address last looked up. The next run dials it without a lookup; a failed
     /// connect looks the name up again, so a stale address costs one dial.
     pub edge: Option<Ipv4Addr>,
     /// The signed-in sessions (Windows) whose app the next run reopens once the installer is
     /// done.
     pub apps: Vec<u32>,
+}
+
+impl Left {
+    /// Every link slot left up: the selected profile's, then the others'.
+    pub fn left_slots(&self) -> Vec<Slot> {
+        let selected = self.tunnel.then_some(self.slot);
+        selected
+            .into_iter()
+            .chain(self.links.iter().copied())
+            .collect()
+    }
+}
+
+fn is_first(slot: &Slot) -> bool {
+    *slot == Slot::FIRST
 }
 
 /// What a start gives the agent's service: what the run before left, where this run marks
@@ -77,6 +99,10 @@ struct LeftRecord {
     /// Unix seconds.
     written_at: u64,
     tunnel: bool,
+    #[serde(default, skip_serializing_if = "is_first")]
+    slot: Slot,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    links: Vec<Slot>,
     edge: Option<Ipv4Addr>,
     #[serde(default)]
     apps: Vec<u32>,
@@ -192,6 +218,8 @@ impl RunDir {
             format: LEFT_FORMAT.to_owned(),
             written_at: unix_seconds(SystemTime::now()),
             tunnel: left.tunnel,
+            slot: left.slot,
+            links: left.links,
             edge: left.edge,
             apps: left.apps,
         };
@@ -214,6 +242,8 @@ impl RunDir {
             .filter(|record| recent(UNIX_EPOCH + Duration::from_secs(record.written_at)))
             .map(|record| Left {
                 tunnel: record.tunnel,
+                slot: record.slot,
+                links: record.links,
                 edge: record.edge,
                 apps: record.apps,
             })
@@ -224,6 +254,7 @@ impl RunDir {
         if left != Left::default() {
             info!(
                 tunnel = left.tunnel,
+                links = left.links.len(),
                 apps = left.apps.len(),
                 "taking over what the last run handed over"
             );
@@ -310,6 +341,8 @@ mod tests {
         let (dir, run) = run_dir();
         let left = Left {
             tunnel: true,
+            slot: Slot::new(1).unwrap(),
+            links: vec![Slot::new(2).unwrap()],
             edge: Some(Ipv4Addr::new(104, 16, 0, 1)),
             apps: vec![1, 3],
         };
@@ -318,6 +351,10 @@ mod tests {
         run.save_left(left.clone()).unwrap();
 
         assert_eq!(run.take_left(), left);
+        assert_eq!(
+            left.left_slots(),
+            [Slot::new(1).unwrap(), Slot::new(2).unwrap()]
+        );
 
         assert_eq!(run.take_left(), Left::default());
         for name in [LEFT_FILE, HANDOVER_FILE, READY_FILE] {
@@ -332,6 +369,8 @@ mod tests {
             format: LEFT_FORMAT.to_owned(),
             written_at: unix_seconds(SystemTime::now()) - HANDOVER_MAX_AGE.as_secs() - 10,
             tunnel: true,
+            slot: Slot::FIRST,
+            links: Vec::new(),
             edge: None,
             apps: Vec::new(),
         };
@@ -388,6 +427,24 @@ mod tests {
         let left = run.take_left();
         assert!(left.tunnel);
         assert!(left.apps.is_empty());
+        assert!(left.links.is_empty());
+    }
+
+    #[test]
+    fn test_a_record_of_one_profile_has_no_field_a_0_2_agent_would_refuse() {
+        let (dir, run) = run_dir();
+        run.save_left(Left {
+            tunnel: true,
+            ..Left::default()
+        })
+        .unwrap();
+
+        let text = fs::read_to_string(dir.path().join(LEFT_FILE)).unwrap();
+        let fields: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&text).unwrap();
+        let mut names: Vec<&str> = fields.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["apps", "edge", "format", "tunnel", "written_at"]);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::{
 };
 
 use overlay_core::{Mode, RouterInput, RouterPlan, ServicePin, TunnelState, WhenDown};
-use shared::{DomainMatch, Protocol, RoutingRule, RuleListKind, RuleLists};
+use shared::{DomainMatch, ProfileId, Protocol, RoutingRule, RuleListKind, RuleLists, WgPublicKey};
 use simple_dns::{RCODE, TYPE};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -24,7 +24,7 @@ use crate::{
     Error, Event, Router, TUN,
     core::MAX_UDP_FLOWS,
     dns,
-    fake::{Asked, DOH_ANSWER, FakeExit, FakePlatform, Host, Outcome, VPN},
+    fake::{Asked, DOH_ANSWER, FakeExit, FakePlatform, Host, Outcome, PROFILE, VPN},
     net::Target,
     packet,
     platform::{DnsCapture, NetworkConfig},
@@ -69,7 +69,8 @@ fn pinned_plan(
         mode,
         tunnel,
         when_down: WhenDown::Wait,
-        server_address: Ipv4Addr::new(203, 0, 113, 10),
+        exit: Some(PROFILE),
+        hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
         pins,
         apps_capture_all: false,
     })
@@ -714,6 +715,27 @@ async fn test_udp_flows_past_the_limit_replace_the_oldest() {
     assert_eq!(rig.exit.targets().len(), MAX_UDP_FLOWS + 1);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_vpn_flow_takes_its_profiles_exit_and_one_without_an_exit_waits() {
+    let rig = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    let own = FakeExit::default();
+    rig.router.set_exits(vec![(PROFILE, own.clone())]);
+    let mut host = rig.platform.host();
+    let target = SocketAddrV4::new(PUBLIC, rig.port);
+
+    let got = host.fetch(target, b"ping", Rig::vpn_reply(b"ping").len());
+
+    assert_eq!(got, Outcome::Data(Rig::vpn_reply(b"ping")));
+    assert_eq!(own.targets(), [rig.address(PUBLIC)]);
+    assert!(rig.exit.targets().is_empty());
+
+    let other = ProfileId::from_hub_key(WgPublicKey::from_bytes([9; 32]));
+    rig.router.set_exits(vec![(other, own.clone())]);
+    assert_eq!(host.fetch(target, b"ping", 1), Outcome::Reset);
+    assert_eq!(own.targets().len(), 1);
+    assert!(rig.exit.targets().is_empty());
+}
+
 #[tokio::test]
 async fn test_resolve_asks_the_physical_resolvers() {
     let rig = Rig::new().await;
@@ -923,7 +945,8 @@ fn app_plan(lists: &RuleLists, mode: Mode) -> RouterPlan {
         mode,
         tunnel: TunnelState::Up,
         when_down: WhenDown::Wait,
-        server_address: Ipv4Addr::new(203, 0, 113, 10),
+        exit: Some(PROFILE),
+        hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
         pins: &[],
         apps_capture_all: true,
     })

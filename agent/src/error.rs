@@ -1,5 +1,5 @@
 use contract::PlaceRefusal;
-use shared::Exit;
+use shared::{Exit, ProfileConflict};
 
 use crate::parts::{BackendError, PlaceError};
 
@@ -29,6 +29,15 @@ pub enum Error {
     /// A process was not placed in an application group, for a reason the caller can act on.
     #[error("{0}")]
     Placement(PlaceRefusal),
+    /// No hub profile has this id or name (v0.3 M2.1).
+    #[error("no profile is called {0}")]
+    UnknownProfile(String),
+    /// A profile cannot be connected or added next to the others (v0.3 M2.1).
+    #[error("{0}")]
+    Conflict(#[from] ProfileConflict),
+    /// This device holds one hub at a time, as Android does until several reach it (v0.3 M2.4).
+    #[error("this device connects one profile at a time")]
+    OneProfileOnly,
     /// The agent stopped while the request waited.
     #[error("the agent has stopped")]
     Stopped,

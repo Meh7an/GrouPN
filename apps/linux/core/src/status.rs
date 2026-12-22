@@ -971,6 +971,7 @@ pub(crate) mod tests {
             adapter_enforcement: Default::default(),
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: None,
+            profiles: Vec::new(),
         }
     }
 
@@ -987,6 +988,7 @@ pub(crate) mod tests {
             adapter_enforcement: Default::default(),
             address: None,
             health: None,
+            profiles: Vec::new(),
         }
     }
 

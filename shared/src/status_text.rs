@@ -382,6 +382,7 @@ mod tests {
             adapter_enforcement: AdapterEnforcement::NotYet,
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
+            profiles: Vec::new(),
         };
 
         let text = self::status(&status, at(60));
@@ -417,6 +418,7 @@ mod tests {
             adapter_enforcement: AdapterEnforcement::NotYet,
             address: None,
             health: None,
+            profiles: Vec::new(),
         };
 
         let text = self::status(&status, at(3));
@@ -440,6 +442,7 @@ mod tests {
             adapter_enforcement: AdapterEnforcement::NotYet,
             address: None,
             health: None,
+            profiles: Vec::new(),
         }
     }
 

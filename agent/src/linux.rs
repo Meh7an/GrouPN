@@ -2,7 +2,10 @@
 //! `backend` crate. The router takes `backend`'s `TunPlatform` as it is.
 
 use ::backend::linux::{LinuxProbe, TunPlatform, WireGuard};
-use shared::{ClientProfile, Overlay, PortHealth};
+use shared::{
+    Overlay, PortHealth,
+    tunnel::{LinkSpec, Slot},
+};
 
 use crate::{
     iface,
@@ -30,8 +33,12 @@ impl OverlayPlatform for TunPlatform {
 }
 
 impl TunnelBackend for WireGuard {
-    async fn up(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), BackendError> {
-        WireGuard::up_with(self, profile, routes.into())
+    fn at(&self, slot: Slot) -> Self {
+        WireGuard::for_slot(slot)
+    }
+
+    async fn up(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<(), BackendError> {
+        WireGuard::up_with(self, link, routes.into())
             .await
             .map_err(|error| BackendError::new(described(&error)))
     }
@@ -42,12 +49,8 @@ impl TunnelBackend for WireGuard {
             .map_err(|error| BackendError::new(described(&error)))
     }
 
-    async fn adopt(
-        &self,
-        profile: &ClientProfile,
-        routes: RoutePolicy,
-    ) -> Result<bool, BackendError> {
-        WireGuard::adopt_with(self, profile, routes.into())
+    async fn adopt(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<bool, BackendError> {
+        WireGuard::adopt_with(self, link, routes.into())
             .await
             .map_err(|error| BackendError::new(described(&error)))
     }
@@ -70,8 +73,8 @@ impl TunnelBackend for WireGuard {
         })
     }
 
-    fn interface(&self, profile: &ClientProfile) -> Option<OverlayInterface> {
-        iface::holding(profile.address())
+    fn interface(&self, link: &LinkSpec) -> Option<OverlayInterface> {
+        iface::holding(link.address)
     }
 
     async fn nudge(&self, overlay: Overlay) -> Result<(), BackendError> {

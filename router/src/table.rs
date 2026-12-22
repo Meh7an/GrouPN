@@ -160,6 +160,7 @@ impl Table {
     fn same_rules(&self, other: &Self) -> bool {
         self.policy.mode == other.policy.mode
             && self.policy.when_down == other.policy.when_down
+            && self.policy.exit == other.policy.exit
             && self.captures_all == other.captures_all
             && self.entries.len() == other.entries.len()
             && self
@@ -295,6 +296,9 @@ mod tests {
     use shared::{DomainMatch, RoutingRule, RuleLists};
 
     use super::*;
+    use crate::fake::PROFILE;
+
+    const VPN: Route = Route::Vpn(PROFILE);
 
     fn table(always: &[&str], never: &[&str], mode: Mode, tunnel: TunnelState) -> Table {
         pinned_table(always, never, mode, tunnel, &[])
@@ -340,7 +344,8 @@ mod tests {
                 mode,
                 tunnel,
                 when_down: WhenDown::Wait,
-                server_address: Ipv4Addr::new(203, 0, 113, 10),
+                exit: Some(PROFILE),
+                hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
                 pins,
                 apps_capture_all: capture,
             }),
@@ -400,11 +405,11 @@ mod tests {
         );
         assert_eq!(
             route(&subject([198, 51, 100, 1], Some("c.example"), false)),
-            Route::Vpn
+            VPN
         );
         assert_eq!(
             route(&subject([198, 18, 0, 1], Some("a.example"), true)),
-            Route::Vpn
+            VPN
         );
         assert_eq!(
             route(&subject([198, 18, 0, 2], Some("c.example"), true)),
@@ -450,7 +455,7 @@ mod tests {
 
             let route = table.route(&app_flow(Some("/apps/always"), None));
 
-            assert_eq!(route, Route::Vpn, "{mode:?}");
+            assert_eq!(route, VPN, "{mode:?}");
         }
     }
 
@@ -470,7 +475,7 @@ mod tests {
         for mode in Mode::ALL {
             let table = app_table(mode, TunnelState::Up);
             let rest = if mode.captures_all() {
-                Route::Vpn
+                VPN
             } else {
                 Route::Direct
             };
@@ -481,7 +486,7 @@ mod tests {
                 let never = table.route(&app_flow(owner, Some("never.example")));
 
                 assert_eq!(plain, rest, "{mode:?} {owner:?}");
-                assert_eq!(always, Route::Vpn, "{mode:?} {owner:?}");
+                assert_eq!(always, VPN, "{mode:?} {owner:?}");
                 assert_eq!(never, Route::Direct, "{mode:?} {owner:?}");
             }
         }
@@ -496,7 +501,7 @@ mod tests {
             let always_app = app_flow(Some("/apps/always"), Some("never.example"));
 
             assert_eq!(table.route(&never_app), Route::Direct, "{mode:?}");
-            assert_eq!(table.route(&always_app), Route::Vpn, "{mode:?}");
+            assert_eq!(table.route(&always_app), VPN, "{mode:?}");
         }
     }
 
@@ -520,7 +525,7 @@ mod tests {
             );
             assert_eq!(
                 table.route(&to([203, 0, 113, 7], "/apps/always")),
-                Route::Vpn,
+                VPN,
                 "{mode:?}"
             );
         }
@@ -540,7 +545,7 @@ mod tests {
         );
 
         assert_eq!(table.route(&never_app), Route::Direct);
-        assert_eq!(table.route(&always_app), Route::Vpn);
+        assert_eq!(table.route(&always_app), VPN);
     }
 
     #[test]
@@ -608,7 +613,7 @@ mod tests {
         );
         let flow = app_flow(Some("c:/apps/FOO.EXE"), None);
 
-        assert_eq!(windows.route(&flow), Route::Vpn);
+        assert_eq!(windows.route(&flow), VPN);
         assert_eq!(linux.route(&flow), Route::Direct);
     }
 
@@ -676,7 +681,7 @@ mod tests {
         let (flow, mut ended) = flows
             .start(subject([198, 18, 0, 1], Some("a.example"), true))
             .unwrap();
-        assert_eq!(flow.route, Route::Vpn);
+        assert_eq!(flow.route, VPN);
 
         flows.switch(table(&["a.example"], &[], Mode::Full, TunnelState::Down));
 

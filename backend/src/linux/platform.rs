@@ -231,7 +231,10 @@ async fn follow(seen: Weak<Shared>, mut notices: Notices) {
 
 async fn read_physical() -> io::Result<Snapshot> {
     let defaults = Netlink::connect()?.defaults().await?;
-    let ours = [LINK_NAME, wireguard::LINK_NAME];
+    let links = wireguard::link_names();
+    let ours: Vec<&str> = std::iter::once(LINK_NAME)
+        .chain(links.iter().map(String::as_str))
+        .collect();
     let v4 = kernel_routes::physical(defaults.v4, &ours);
     let v6 = kernel_routes::physical(defaults.v6, &ours);
     let mut links: Vec<String> = Vec::new();

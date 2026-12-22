@@ -189,6 +189,7 @@ impl Gateway {
             bundle,
             start_profile: profile_value(start_profile),
             connect,
+            name: None,
         };
         let response = self
             .unary(|mut agent| async move { agent.import_bundle(request).await })

@@ -466,6 +466,84 @@ public enum Groupn_Agent_V1_Agent: Sendable {
                 type: .unary
             )
         }
+        /// Namespace for "ListProfiles" metadata.
+        public enum ListProfiles: Sendable {
+            /// Request type for "ListProfiles".
+            public typealias Input = Groupn_Agent_V1_ListProfilesRequest
+            /// Response type for "ListProfiles".
+            public typealias Output = Groupn_Agent_V1_ListProfilesResponse
+            /// Descriptor for "ListProfiles".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "ListProfiles",
+                type: .unary
+            )
+        }
+        /// Namespace for "ConnectProfile" metadata.
+        public enum ConnectProfile: Sendable {
+            /// Request type for "ConnectProfile".
+            public typealias Input = Groupn_Agent_V1_ConnectProfileRequest
+            /// Response type for "ConnectProfile".
+            public typealias Output = Groupn_Agent_V1_ConnectProfileResponse
+            /// Descriptor for "ConnectProfile".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "ConnectProfile",
+                type: .unary
+            )
+        }
+        /// Namespace for "DisconnectProfile" metadata.
+        public enum DisconnectProfile: Sendable {
+            /// Request type for "DisconnectProfile".
+            public typealias Input = Groupn_Agent_V1_DisconnectProfileRequest
+            /// Response type for "DisconnectProfile".
+            public typealias Output = Groupn_Agent_V1_DisconnectProfileResponse
+            /// Descriptor for "DisconnectProfile".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "DisconnectProfile",
+                type: .unary
+            )
+        }
+        /// Namespace for "SelectProfile" metadata.
+        public enum SelectProfile: Sendable {
+            /// Request type for "SelectProfile".
+            public typealias Input = Groupn_Agent_V1_SelectProfileRequest
+            /// Response type for "SelectProfile".
+            public typealias Output = Groupn_Agent_V1_SelectProfileResponse
+            /// Descriptor for "SelectProfile".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "SelectProfile",
+                type: .unary
+            )
+        }
+        /// Namespace for "RenameProfile" metadata.
+        public enum RenameProfile: Sendable {
+            /// Request type for "RenameProfile".
+            public typealias Input = Groupn_Agent_V1_RenameProfileRequest
+            /// Response type for "RenameProfile".
+            public typealias Output = Groupn_Agent_V1_RenameProfileResponse
+            /// Descriptor for "RenameProfile".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "RenameProfile",
+                type: .unary
+            )
+        }
+        /// Namespace for "RemoveProfile" metadata.
+        public enum RemoveProfile: Sendable {
+            /// Request type for "RemoveProfile".
+            public typealias Input = Groupn_Agent_V1_RemoveProfileRequest
+            /// Response type for "RemoveProfile".
+            public typealias Output = Groupn_Agent_V1_RemoveProfileResponse
+            /// Descriptor for "RemoveProfile".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "RemoveProfile",
+                type: .unary
+            )
+        }
         /// Descriptors for all methods in the "groupn.agent.v1.Agent" service.
         public static let descriptors: [GRPCCore.MethodDescriptor] = [
             GetAgentInfo.descriptor,
@@ -500,7 +578,13 @@ public enum Groupn_Agent_V1_Agent: Sendable {
             PlaceCaller.descriptor,
             ListAdapterRules.descriptor,
             SetAdapterRule.descriptor,
-            ClearAdapterRule.descriptor
+            ClearAdapterRule.descriptor,
+            ListProfiles.descriptor,
+            ConnectProfile.descriptor,
+            DisconnectProfile.descriptor,
+            SelectProfile.descriptor,
+            RenameProfile.descriptor,
+            RemoveProfile.descriptor
         ]
     }
 }
@@ -1307,6 +1391,150 @@ extension Groupn_Agent_V1_Agent {
             deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ClearAdapterRuleResponse>,
             options: GRPCCore.CallOptions,
             onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ClearAdapterRuleResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "ListProfiles" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Hub profiles (revision 23). A device may hold several hubs, each a profile with its own name,
+        /// > and connect several at once; one is the selected ("global") profile, which Connect,
+        /// > Disconnect, SetProfile and SetExit act on as before. Each other connected profile carries
+        /// > its overlay alone. A profile is named by its name or its id (AgentStatus.profiles).
+        /// > 
+        /// > Lists the profiles, the selected one first, as AgentStatus.profiles has them.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ListProfilesRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ListProfilesRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ListProfilesResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func listProfiles<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListProfilesRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ListProfilesRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ListProfilesResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListProfilesResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "ConnectProfile" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Connects a profile. Connecting the selected one is Connect. Another is refused while its
+        /// > overlay overlaps a connected profile's.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ConnectProfileRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ConnectProfileRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ConnectProfileResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func connectProfile<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ConnectProfileRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ConnectProfileRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ConnectProfileResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ConnectProfileResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "DisconnectProfile" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Disconnects a profile; disconnecting the selected one is Disconnect.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_DisconnectProfileRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_DisconnectProfileRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_DisconnectProfileResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func disconnectProfile<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_DisconnectProfileRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_DisconnectProfileRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_DisconnectProfileResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_DisconnectProfileResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "SelectProfile" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Makes a profile the selected one. Both keep their links up where both are connected.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_SelectProfileRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_SelectProfileRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_SelectProfileResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func selectProfile<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_SelectProfileRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_SelectProfileRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_SelectProfileResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SelectProfileResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "RenameProfile" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Renames a profile; a name another profile has gets a number after it.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_RenameProfileRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_RenameProfileRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_RenameProfileResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func renameProfile<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_RenameProfileRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_RenameProfileRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_RenameProfileResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_RenameProfileResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "RemoveProfile" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Disconnects and forgets a profile that is not the selected one.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_RemoveProfileRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_RemoveProfileRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_RemoveProfileResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func removeProfile<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_RemoveProfileRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_RemoveProfileRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_RemoveProfileResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_RemoveProfileResponse>) async throws -> Result
         ) async throws -> Result where Result: Sendable
     }
 
@@ -2475,6 +2703,216 @@ extension Groupn_Agent_V1_Agent {
                 onResponse: handleResponse
             )
         }
+
+        /// Call the "ListProfiles" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Hub profiles (revision 23). A device may hold several hubs, each a profile with its own name,
+        /// > and connect several at once; one is the selected ("global") profile, which Connect,
+        /// > Disconnect, SetProfile and SetExit act on as before. Each other connected profile carries
+        /// > its overlay alone. A profile is named by its name or its id (AgentStatus.profiles).
+        /// > 
+        /// > Lists the profiles, the selected one first, as AgentStatus.profiles has them.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ListProfilesRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ListProfilesRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ListProfilesResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func listProfiles<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListProfilesRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ListProfilesRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ListProfilesResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListProfilesResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.ListProfiles.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
+
+        /// Call the "ConnectProfile" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Connects a profile. Connecting the selected one is Connect. Another is refused while its
+        /// > overlay overlaps a connected profile's.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ConnectProfileRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ConnectProfileRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ConnectProfileResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func connectProfile<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ConnectProfileRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ConnectProfileRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ConnectProfileResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ConnectProfileResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.ConnectProfile.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
+
+        /// Call the "DisconnectProfile" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Disconnects a profile; disconnecting the selected one is Disconnect.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_DisconnectProfileRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_DisconnectProfileRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_DisconnectProfileResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func disconnectProfile<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_DisconnectProfileRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_DisconnectProfileRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_DisconnectProfileResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_DisconnectProfileResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.DisconnectProfile.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
+
+        /// Call the "SelectProfile" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Makes a profile the selected one. Both keep their links up where both are connected.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_SelectProfileRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_SelectProfileRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_SelectProfileResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func selectProfile<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_SelectProfileRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_SelectProfileRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_SelectProfileResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SelectProfileResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.SelectProfile.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
+
+        /// Call the "RenameProfile" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Renames a profile; a name another profile has gets a number after it.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_RenameProfileRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_RenameProfileRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_RenameProfileResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func renameProfile<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_RenameProfileRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_RenameProfileRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_RenameProfileResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_RenameProfileResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.RenameProfile.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
+
+        /// Call the "RemoveProfile" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Disconnects and forgets a profile that is not the selected one.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_RemoveProfileRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_RemoveProfileRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_RemoveProfileResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func removeProfile<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_RemoveProfileRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_RemoveProfileRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_RemoveProfileResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_RemoveProfileResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.RemoveProfile.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
     }
 }
 
@@ -3456,6 +3894,186 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
             request: request,
             serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_ClearAdapterRuleRequest>(),
             deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_ClearAdapterRuleResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ListProfiles" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Hub profiles (revision 23). A device may hold several hubs, each a profile with its own name,
+    /// > and connect several at once; one is the selected ("global") profile, which Connect,
+    /// > Disconnect, SetProfile and SetExit act on as before. Each other connected profile carries
+    /// > its overlay alone. A profile is named by its name or its id (AgentStatus.profiles).
+    /// > 
+    /// > Lists the profiles, the selected one first, as AgentStatus.profiles has them.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_ListProfilesRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func listProfiles<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListProfilesRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListProfilesResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.listProfiles(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_ListProfilesRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_ListProfilesResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ConnectProfile" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Connects a profile. Connecting the selected one is Connect. Another is refused while its
+    /// > overlay overlaps a connected profile's.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_ConnectProfileRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func connectProfile<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_ConnectProfileRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ConnectProfileResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.connectProfile(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_ConnectProfileRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_ConnectProfileResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "DisconnectProfile" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Disconnects a profile; disconnecting the selected one is Disconnect.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_DisconnectProfileRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func disconnectProfile<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_DisconnectProfileRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_DisconnectProfileResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.disconnectProfile(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_DisconnectProfileRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_DisconnectProfileResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "SelectProfile" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Makes a profile the selected one. Both keep their links up where both are connected.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_SelectProfileRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func selectProfile<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_SelectProfileRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SelectProfileResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.selectProfile(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_SelectProfileRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_SelectProfileResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "RenameProfile" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Renames a profile; a name another profile has gets a number after it.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_RenameProfileRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func renameProfile<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_RenameProfileRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_RenameProfileResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.renameProfile(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_RenameProfileRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_RenameProfileResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "RemoveProfile" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Disconnects and forgets a profile that is not the selected one.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_RemoveProfileRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func removeProfile<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_RemoveProfileRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_RemoveProfileResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.removeProfile(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_RemoveProfileRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_RemoveProfileResponse>(),
             options: options,
             onResponse: handleResponse
         )
@@ -4571,6 +5189,210 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
             metadata: metadata
         )
         return try await self.clearAdapterRule(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ListProfiles" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Hub profiles (revision 23). A device may hold several hubs, each a profile with its own name,
+    /// > and connect several at once; one is the selected ("global") profile, which Connect,
+    /// > Disconnect, SetProfile and SetExit act on as before. Each other connected profile carries
+    /// > its overlay alone. A profile is named by its name or its id (AgentStatus.profiles).
+    /// > 
+    /// > Lists the profiles, the selected one first, as AgentStatus.profiles has them.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func listProfiles<Result>(
+        _ message: Groupn_Agent_V1_ListProfilesRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListProfilesResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_ListProfilesRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.listProfiles(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ConnectProfile" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Connects a profile. Connecting the selected one is Connect. Another is refused while its
+    /// > overlay overlaps a connected profile's.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func connectProfile<Result>(
+        _ message: Groupn_Agent_V1_ConnectProfileRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ConnectProfileResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_ConnectProfileRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.connectProfile(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "DisconnectProfile" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Disconnects a profile; disconnecting the selected one is Disconnect.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func disconnectProfile<Result>(
+        _ message: Groupn_Agent_V1_DisconnectProfileRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_DisconnectProfileResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_DisconnectProfileRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.disconnectProfile(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "SelectProfile" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Makes a profile the selected one. Both keep their links up where both are connected.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func selectProfile<Result>(
+        _ message: Groupn_Agent_V1_SelectProfileRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SelectProfileResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_SelectProfileRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.selectProfile(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "RenameProfile" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Renames a profile; a name another profile has gets a number after it.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func renameProfile<Result>(
+        _ message: Groupn_Agent_V1_RenameProfileRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_RenameProfileResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_RenameProfileRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.renameProfile(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "RemoveProfile" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Disconnects and forgets a profile that is not the selected one.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func removeProfile<Result>(
+        _ message: Groupn_Agent_V1_RemoveProfileRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_RemoveProfileResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_RemoveProfileRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.removeProfile(
             request: request,
             options: options,
             onResponse: handleResponse

@@ -242,6 +242,7 @@ impl Served {
                 bundle,
                 start_profile: v1::Profile::Lan.into(),
                 connect,
+                name: None,
             })
             .await
             .unwrap()

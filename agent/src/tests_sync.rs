@@ -83,8 +83,8 @@ impl Listener for Overlay {
             if let Ok((stream, from)) = self.listener.accept().await {
                 let address = self
                     .tunnel
-                    .profile()
-                    .map_or(Ipv4Addr::LOCALHOST, |profile| profile.address());
+                    .link()
+                    .map_or(Ipv4Addr::LOCALHOST, |link| link.address);
                 return (stream, SocketAddr::from((address, from.port())));
             }
         }
@@ -167,6 +167,7 @@ async fn lab(connect: Option<Profile>) -> Lab {
         bundle,
         start_profile: v1::Profile::from(connect.unwrap_or(Profile::Lan)).into(),
         connect: connect.is_some(),
+        name: None,
     };
     let response = service
         .import_bundle(Request::new(request))
@@ -555,8 +556,8 @@ async fn test_address_change_moves_the_tunnel_and_is_confirmed_from_the_new_addr
     let lease = lab.request_address(20).await.unwrap();
     assert_eq!(lease.peer, "desk-01");
     assert_eq!(lease.host.unwrap().number, 20);
-    let up = lab.tunnel.profile().unwrap();
-    assert_eq!(up.address(), Ipv4Addr::new(10, 66, 0, 20));
+    let up = lab.tunnel.link().unwrap();
+    assert_eq!(up.address, Ipv4Addr::new(10, 66, 0, 20));
     assert_eq!(lab.saved().profile.unwrap().peer.host().get(), 20);
     assert_eq!(lab.status().address, Some(Ipv4Addr::new(10, 66, 0, 20)));
     let peers = lab.peers().await.unwrap().peers;
@@ -627,8 +628,12 @@ async fn test_sync_follows_a_new_subnet_and_the_cdn_coming_and_going() {
     });
     lab.service.sync_round().await.unwrap();
 
-    let up = lab.tunnel.profile().unwrap();
-    let routes: Vec<String> = up.lan_routes.iter().map(ToString::to_string).collect();
+    let up = lab.tunnel.link().unwrap();
+    let routes: Vec<String> = up.peers[0]
+        .allowed
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     assert!(routes.contains(&"192.168.60.0/24".to_owned()), "{routes:?}");
     assert!(lab.tunnel.ups() > ups);
     assert_eq!(lab.status().exits, [Exit::Reality, Exit::Cdn]);
@@ -787,7 +792,7 @@ async fn test_a_full_service_is_kept_while_off_and_an_override_applies_at_once()
     let off = lab.status();
     assert_eq!(off.connection, shared::ConnectionState::Off);
     assert_eq!(off.services_kept, 1);
-    assert!(lab.tunnel.profile().is_some(), "WireGuard stays up for it");
+    assert!(lab.tunnel.link().is_some(), "WireGuard stays up for it");
     assert_eq!(lab.router.last_plan().pins, with_own(laptop_pin(22)));
     assert_eq!(
         lab.tunnel.routes(),
@@ -815,13 +820,13 @@ async fn test_a_full_service_is_kept_while_off_and_an_override_applies_at_once()
         .unwrap();
 
     assert_eq!(lab.status().services_kept, 0);
-    assert!(lab.tunnel.profile().is_none());
+    assert!(lab.tunnel.link().is_none());
     assert!(lab.router.last_plan().pins.is_empty());
 
     lab.set_level(to(None)).await.unwrap().unwrap();
 
     assert_eq!(lab.status().services_kept, 1);
-    assert!(lab.tunnel.profile().is_some());
+    assert!(lab.tunnel.link().is_some());
     assert_eq!(lab.router.last_plan().pins, with_own(laptop_pin(22)));
 }
 
@@ -837,7 +842,7 @@ async fn test_the_sync_withdraws_the_pin_of_a_service_that_went() {
     lab.service.sync_round().await.unwrap();
 
     assert_eq!(lab.status().services_kept, 0);
-    assert!(lab.tunnel.profile().is_none());
+    assert!(lab.tunnel.link().is_none());
     assert!(lab.saved().directory.services.is_empty());
 }
 
@@ -876,7 +881,7 @@ async fn test_an_override_and_the_services_kept_survive_a_restart() {
         .unwrap();
 
     assert_eq!(restarted.status().borrow().services_kept, 1);
-    assert!(tunnel.profile().is_some());
+    assert!(tunnel.link().is_some());
     assert_eq!(router.last_plan().pins, with_own(laptop_pin(8080)));
     assert_eq!(tunnel.routes(), Some(crate::parts::RoutePolicy::PinnedOnly));
     assert_eq!(lab.saved().service_levels.len(), 1);

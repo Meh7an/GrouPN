@@ -5,11 +5,13 @@ use std::{fmt, net::Ipv4Addr};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    Ipv4Network, ProfileId, ProfileName,
     adapter::AdapterStatus,
     app::AppId,
     profile::{Exit, Profile},
     rules::RuleCounts,
     time::Timestamp,
+    tunnel::Slot,
 };
 
 /// The profile and exit route a connection uses.
@@ -58,6 +60,27 @@ impl ConnectionState {
             | Self::Down { selection, .. } => Some(*selection),
         }
     }
+}
+
+/// One hub profile as the status shows it (v0.3 M2.1): the selected one carries the agent's
+/// connection, each other one its overlay through its own hub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileStatus {
+    pub id: ProfileId,
+    pub name: ProfileName,
+    pub overlay: Ipv4Network,
+    /// This device's address on the profile's overlay.
+    pub address: Ipv4Addr,
+    pub slot: Slot,
+    /// Whether it is the selected ("global") profile.
+    pub selected: bool,
+    /// Off, or how far its hub's exit and link are. A profile that is not selected uses its
+    /// selection's exit route and carries its overlay alone.
+    pub connection: ConnectionState,
+    /// Why the agent did not connect it although the user asked, such as an overlay that
+    /// overlaps another connected profile's.
+    #[serde(default)]
+    pub refused: Option<String>,
 }
 
 /// Why the agent is reconnecting.
@@ -333,6 +356,10 @@ pub struct AgentStatus {
     pub address: Option<Ipv4Addr>,
     /// The latest health check; `None` before the first one.
     pub health: Option<HealthCheck>,
+    /// Every hub profile, the selected one first (v0.3 M2.1); empty before a profile is
+    /// imported, and from agents before contract revision 23.
+    #[serde(default)]
+    pub profiles: Vec<ProfileStatus>,
 }
 
 #[cfg(test)]
@@ -431,6 +458,7 @@ mod tests {
             ],
             adapter_enforcement: AdapterEnforcement::Exact,
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
+            profiles: Vec::new(),
             health: Some(HealthCheck {
                 checked_at: Timestamp::from_unix_seconds(1_764_320_160),
                 tunnel: Some(TunnelHealth {

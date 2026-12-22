@@ -256,6 +256,7 @@ mod tests {
             adapter_enforcement: Default::default(),
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
+            profiles: Vec::new(),
         }
     }
 

@@ -149,9 +149,15 @@ impl From<ValidationError> for v1::ValidationError {
             ValidationError::Encoding(kind) => Problem::Encoding(invalid::Encoding {
                 kind: kind.encode(),
             }),
-            ValidationError::PeerName { name, problem } => Problem::PeerName(invalid::PeerName {
-                name,
-                problem: problem.encode(),
+            ValidationError::PeerName { name, problem }
+            | ValidationError::ProfileName { name, problem } => {
+                Problem::PeerName(invalid::PeerName {
+                    name,
+                    problem: problem.encode(),
+                })
+            }
+            ValidationError::Slot(slot) => Problem::Address(invalid::Address {
+                input: format!("slot {slot}"),
             }),
             ValidationError::HostNumber(value) => Problem::HostNumber(invalid::HostNumber {
                 value: u32::from(value),
@@ -353,8 +359,8 @@ impl From<AgentError> for v1::AgentError {
     fn from(error: AgentError) -> Self {
         use agent_error::{
             AgentFailure, BundleForPhone, BundleNotRecognized, Busy, ExitUnavailable, Kind,
-            LanUnavailable, NoProfile, NotConnected, PortInUse, RuleNotFound, ServerUnreachable,
-            ServiceNotFound,
+            LanUnavailable, NoProfile, NotConnected, PortInUse, ProfileConflict, ProfileNotFound,
+            RuleNotFound, ServerUnreachable, ServiceNotFound,
         };
 
         let kind = match error {
@@ -390,6 +396,12 @@ impl From<AgentError> for v1::AgentError {
                 transport: protocol.encode(),
                 port: u32::from(port.get()),
             }),
+            AgentError::ProfileNotFound { profile } => {
+                Kind::ProfileNotFound(ProfileNotFound { profile })
+            }
+            AgentError::ProfileConflict { detail } => {
+                Kind::ProfileConflict(ProfileConflict { detail })
+            }
         };
         Self { kind: Some(kind) }
     }
@@ -437,6 +449,12 @@ impl TryFrom<v1::AgentError> for AgentError {
                     "AgentError.ServiceNotFound.transport",
                 )?,
                 port: service_port(error.port, "AgentError.ServiceNotFound.port")?,
+            },
+            Kind::ProfileNotFound(error) => Self::ProfileNotFound {
+                profile: error.profile,
+            },
+            Kind::ProfileConflict(error) => Self::ProfileConflict {
+                detail: error.detail,
             },
         })
     }

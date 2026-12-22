@@ -32,6 +32,7 @@ mod dns;
 mod doh;
 mod error;
 mod exit;
+mod exits;
 #[cfg(test)]
 mod fake;
 mod fakeip;

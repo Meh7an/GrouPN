@@ -3,7 +3,7 @@
 use std::{
     net::{Ipv4Addr, UdpSocket},
     os::fd::AsRawFd,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicU64},
     time::Duration,
 };
 
@@ -17,41 +17,63 @@ use tokio::net::TcpSocket;
 use tracing::warn;
 use transport::{Bind, Client};
 
-use crate::platform::Protector;
+use crate::{
+    exit::{Dispatch, Way},
+    platform::Protector,
+};
 
 /// The transport, whose dials to the hub `VpnService.protect` keeps outside the VPN.
 ///
 /// Adapter rules would replace that bind with one per adapter; until Android has an adapter
 /// source the agent never asks, and a request is refused here so `protect` always holds.
 #[derive(Debug, Clone)]
-pub struct ProtectedTransport(Client);
+pub struct ProtectedTransport {
+    client: Client,
+    protector: Arc<Protector>,
+}
 
 impl ProtectedTransport {
     pub fn new(client: Client, protector: Arc<Protector>) -> Self {
-        let bind: Bind =
-            Arc::new(move |socket: &TcpSocket, _| protector.protect(socket.as_raw_fd()));
+        let kept = Arc::clone(&protector);
+        let bind: Bind = Arc::new(move |socket: &TcpSocket, _| kept.protect(socket.as_raw_fd()));
         client.set_bind(Some(bind));
-        Self(client)
+        Self { client, protector }
     }
 }
 
 impl Transport for ProtectedTransport {
     type Upstream = FrameUpstream;
+    type RouterExit = Dispatch;
+
+    fn fresh(&self) -> Self {
+        Self::new(self.client.fresh(), Arc::clone(&self.protector))
+    }
+
+    /// The spike's dispatcher over this transport alone; the agent asks for it only while
+    /// another of its own profiles is connected, which the spike never has.
+    fn router_exit(&self) -> Dispatch {
+        let way = Way {
+            name: "agent".to_owned(),
+            client: self.client.clone(),
+            flows: AtomicU64::new(0),
+        };
+        Dispatch::new(vec![way], Vec::new(), 0)
+    }
 
     async fn connect(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
-        Transport::connect(&self.0, config, exit).await
+        Transport::connect(&self.client, config, exit).await
     }
 
     async fn check_exit(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
-        Transport::check_exit(&self.0, config, exit).await
+        Transport::check_exit(&self.client, config, exit).await
     }
 
     async fn disconnect(&self) {
-        Transport::disconnect(&self.0).await;
+        Transport::disconnect(&self.client).await;
     }
 
     fn upstream(&self) -> FrameUpstream {
-        Transport::upstream(&self.0)
+        Transport::upstream(&self.client)
     }
 
     fn bind_adapter(&self, index: Option<u32>) {

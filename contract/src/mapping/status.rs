@@ -3,12 +3,13 @@
 use shared::{
     AdapterEnforcement, AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, Exit,
     ExitFailure, ExitHealth, HealthCheck, PortHealth, ProcessEntry, ProcessHealth, Profile,
-    ReconnectCause, RouteState, Routes, Selection, StreamHealth, TunnelHealth,
+    ProfileStatus, ReconnectCause, RouteState, Routes, Selection, StreamHealth, TunnelHealth,
+    tunnel::Slot,
 };
 
 use super::{
     EnumField, convert, convert_all, convert_optional, decode_enums, encode_all, encode_enums,
-    number, optional_timestamp, parse_address, required, required_timestamp, timestamp,
+    number, optional_timestamp, parse, parse_address, required, required_timestamp, timestamp,
 };
 use crate::{
     MappingError,
@@ -470,7 +471,46 @@ impl From<AgentStatus> for v1::AgentStatus {
             app_rules: Some(status.app_rules.into()),
             adapters: encode_all(status.adapters),
             adapter_enforcement: v1::AdapterEnforcement::from(status.adapter_enforcement).into(),
+            profiles: encode_all(status.profiles),
         }
+    }
+}
+
+impl From<ProfileStatus> for v1::ProfileStatus {
+    fn from(status: ProfileStatus) -> Self {
+        Self {
+            id: status.id.to_text(),
+            name: status.name.to_string(),
+            overlay: status.overlay.to_string(),
+            address: status.address.to_string(),
+            slot: u32::from(status.slot.index()),
+            selected: status.selected,
+            connection: Some(status.connection.into()),
+            refused: status.refused,
+        }
+    }
+}
+
+impl TryFrom<v1::ProfileStatus> for ProfileStatus {
+    type Error = MappingError;
+
+    fn try_from(status: v1::ProfileStatus) -> Result<Self, Self::Error> {
+        let slot = Slot::new(number(status.slot, "ProfileStatus.slot")?).map_err(|source| {
+            MappingError::Invalid {
+                field: "ProfileStatus.slot",
+                source,
+            }
+        })?;
+        Ok(Self {
+            id: parse(&status.id, "ProfileStatus.id")?,
+            name: parse(&status.name, "ProfileStatus.name")?,
+            overlay: parse(&status.overlay, "ProfileStatus.overlay")?,
+            address: parse_address(&status.address, "ProfileStatus.address")?,
+            slot,
+            selected: status.selected,
+            connection: convert(status.connection, "ProfileStatus.connection")?,
+            refused: status.refused,
+        })
     }
 }
 
@@ -493,6 +533,7 @@ impl TryFrom<v1::AgentStatus> for AgentStatus {
                 .map(|address| parse_address(&address, "AgentStatus.address"))
                 .transpose()?,
             health: convert_optional(status.health)?,
+            profiles: convert_all(status.profiles)?,
         })
     }
 }

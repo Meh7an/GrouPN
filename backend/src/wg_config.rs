@@ -1,13 +1,10 @@
-//! WireGuardNT's configuration buffer (`wireguard.h`, 1.1): one interface, one peer (the hub) and
-//! its allowed IPs. It is written by offset, so it needs no FFI structs and its layout is tested on
-//! every OS.
+//! WireGuardNT's configuration buffer (`wireguard.h`, 1.1): one interface, then each peer (on a
+//! hub's link, the hub alone) followed by its allowed IPs. It is written by offset, so it needs no
+//! FFI structs and its layout is tested on every OS.
 
-use std::{
-    net::{Ipv4Addr, SocketAddrV4},
-    ops::Range,
-};
+use std::{net::SocketAddrV4, ops::Range};
 
-use shared::{ClientProfile, Ipv4Network, Timestamp, method::LOCAL_FRAME_UDP_PORT};
+use shared::{Ipv4Network, Timestamp, tunnel::LinkSpec};
 
 const INTERFACE_SIZE: usize = 80;
 const PEER_SIZE: usize = 136;
@@ -38,8 +35,6 @@ const HAS_ENDPOINT: u32 = 8;
 const REPLACE_ALLOWED_IPS: u32 = 32;
 
 const AF_INET: u16 = 2;
-/// Seconds between keepalives, as gen.py's confs have it.
-const KEEPALIVE_SECS: u16 = 25;
 const FILETIME_TICKS_PER_SEC: u64 = 10_000_000;
 /// Seconds from 1601, where WireGuardNT counts from, to 1970.
 const FILETIME_TO_UNIX_SECS: i64 = 11_644_473_600;
@@ -51,34 +46,44 @@ pub struct Config {
 }
 
 impl Config {
-    /// The configuration of wg0 for `profile`: the hub is its only peer, at wgframe's UDP port.
-    pub fn for_profile(profile: &ClientProfile) -> Self {
-        let allowed = &profile.lan_routes;
-        let size = INTERFACE_SIZE + PEER_SIZE + ALLOWED_IP_SIZE * allowed.len();
+    /// The configuration of the adapter as `link` says: its key, then each peer at its endpoint
+    /// with its allowed IPs.
+    pub fn for_link(link: &LinkSpec) -> Self {
+        let size = INTERFACE_SIZE
+            + link
+                .peers
+                .iter()
+                .map(|peer| PEER_SIZE + ALLOWED_IP_SIZE * peer.allowed.len())
+                .sum::<usize>();
         let mut words = vec![0u64; size.div_ceil(8)];
         let bytes = bytes_mut(&mut words);
 
-        let (interface, rest) = bytes.split_at_mut(INTERFACE_SIZE);
-        let (peer, rest) = rest.split_at_mut(PEER_SIZE);
+        let (interface, mut rest) = bytes.split_at_mut(INTERFACE_SIZE);
         interface[INTERFACE_FLAGS]
             .copy_from_slice(&(HAS_PRIVATE_KEY | REPLACE_PEERS).to_le_bytes());
-        interface[INTERFACE_PRIVATE_KEY].copy_from_slice(profile.wg_private_key.expose_bytes());
-        interface[INTERFACE_PEERS_COUNT].copy_from_slice(&1u32.to_le_bytes());
+        interface[INTERFACE_PRIVATE_KEY].copy_from_slice(link.private_key.expose_bytes());
+        let peers = u32::try_from(link.peers.len()).unwrap_or(u32::MAX);
+        interface[INTERFACE_PEERS_COUNT].copy_from_slice(&peers.to_le_bytes());
 
-        let flags = HAS_PUBLIC_KEY | HAS_KEEPALIVE | HAS_ENDPOINT | REPLACE_ALLOWED_IPS;
-        peer[PEER_FLAGS].copy_from_slice(&flags.to_le_bytes());
-        peer[PEER_PUBLIC_KEY].copy_from_slice(profile.server.wg_public_key.as_bytes());
-        peer[PEER_KEEPALIVE].copy_from_slice(&KEEPALIVE_SECS.to_le_bytes());
-        peer[PEER_ENDPOINT].copy_from_slice(&endpoint(SocketAddrV4::new(
-            Ipv4Addr::LOCALHOST,
-            LOCAL_FRAME_UDP_PORT,
-        )));
-        let count = u32::try_from(allowed.len()).unwrap_or(u32::MAX);
-        peer[PEER_ALLOWED_IPS_COUNT].copy_from_slice(&count.to_le_bytes());
+        for spec in &link.peers {
+            let (peer, after) = rest.split_at_mut(PEER_SIZE);
+            let mut flags = HAS_PUBLIC_KEY | HAS_ENDPOINT | REPLACE_ALLOWED_IPS;
+            if let Some(seconds) = spec.keepalive_secs {
+                flags |= HAS_KEEPALIVE;
+                peer[PEER_KEEPALIVE].copy_from_slice(&seconds.to_le_bytes());
+            }
+            peer[PEER_FLAGS].copy_from_slice(&flags.to_le_bytes());
+            peer[PEER_PUBLIC_KEY].copy_from_slice(spec.public_key.as_bytes());
+            peer[PEER_ENDPOINT].copy_from_slice(&endpoint(spec.endpoint));
+            let count = u32::try_from(spec.allowed.len()).unwrap_or(u32::MAX);
+            peer[PEER_ALLOWED_IPS_COUNT].copy_from_slice(&count.to_le_bytes());
 
-        let (slots, _) = rest.as_chunks_mut::<ALLOWED_IP_SIZE>();
-        for (slot, network) in slots.iter_mut().zip(allowed) {
-            write_allowed_ip(slot, network);
+            let (allowed, after) = after.split_at_mut(ALLOWED_IP_SIZE * spec.allowed.len());
+            let (slots, _) = allowed.as_chunks_mut::<ALLOWED_IP_SIZE>();
+            for (slot, network) in slots.iter_mut().zip(&spec.allowed) {
+                write_allowed_ip(slot, network);
+            }
+            rest = after;
         }
         Self { words }
     }
@@ -138,23 +143,22 @@ pub fn peer_stats(config: &[u8]) -> Option<PeerStats> {
     })
 }
 
-/// Whether a configuration read from the driver has `profile`'s key and the hub as its first
-/// peer at wgframe's port, as [`Config::for_profile`] sets them.
-pub fn set_for(profile: &ClientProfile, config: &[u8]) -> bool {
-    let (Some(interface), Some(peer)) = (
+/// Whether a configuration read from the driver has `link`'s key and its first peer at that
+/// peer's endpoint, as [`Config::for_link`] sets them.
+pub fn set_for(link: &LinkSpec, config: &[u8]) -> bool {
+    let (Some(interface), Some(peer), Some(first)) = (
         config.get(..INTERFACE_SIZE),
         config.get(INTERFACE_SIZE..INTERFACE_SIZE + PEER_SIZE),
+        link.first_peer(),
     ) else {
         return false;
     };
     let has_key =
         u32_at(interface, INTERFACE_FLAGS).is_some_and(|flags| flags & HAS_PRIVATE_KEY != 0);
-    let key =
-        has_key && interface[INTERFACE_PRIVATE_KEY] == profile.wg_private_key.expose_bytes()[..];
+    let key = has_key && interface[INTERFACE_PRIVATE_KEY] == link.private_key.expose_bytes()[..];
     let hub = u32_at(interface, INTERFACE_PEERS_COUNT).is_some_and(|count| count > 0)
-        && peer[PEER_PUBLIC_KEY] == profile.server.wg_public_key.as_bytes()[..]
-        && peer[PEER_ENDPOINT]
-            == endpoint(SocketAddrV4::new(Ipv4Addr::LOCALHOST, LOCAL_FRAME_UDP_PORT));
+        && peer[PEER_PUBLIC_KEY] == first.public_key.as_bytes()[..]
+        && peer[PEER_ENDPOINT] == endpoint(first.endpoint);
     key && hub
 }
 
@@ -193,12 +197,19 @@ fn u64_at(bytes: &[u8], at: Range<usize>) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use std::net::Ipv4Addr;
+
     use shared::{
-        DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId, VlessUuid,
-        WgPrivateKey, WgPublicKey,
+        ClientProfile, DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId,
+        VlessUuid, WgPrivateKey, WgPublicKey,
+        tunnel::{PeerSpec, Slot},
     };
 
     use super::*;
+
+    fn link() -> LinkSpec {
+        LinkSpec::hub(&profile(), Slot::FIRST)
+    }
 
     fn profile() -> ClientProfile {
         ClientProfile {
@@ -232,8 +243,8 @@ mod tests {
     }
 
     #[test]
-    fn test_for_profile_has_one_peer_and_its_allowed_ips() {
-        let config = Config::for_profile(&profile());
+    fn test_for_link_has_one_peer_and_its_allowed_ips() {
+        let config = Config::for_link(&link());
         let bytes = config.as_bytes();
 
         assert_eq!(
@@ -255,25 +266,54 @@ mod tests {
     }
 
     #[test]
-    fn test_set_for_knows_its_own_profile_only() {
-        let profile = profile();
-        let config = Config::for_profile(&profile);
-        assert!(set_for(&profile, config.as_bytes()));
+    fn test_for_link_puts_each_peers_allowed_ips_after_it() {
+        let mut link = LinkSpec::hub(&profile(), Slot::new(1).unwrap());
+        link.peers.push(PeerSpec {
+            public_key: WgPublicKey::from_bytes([5; 32]),
+            endpoint: SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 9), 51830),
+            allowed: vec!["10.66.0.9/32".parse().unwrap()],
+            keepalive_secs: None,
+        });
+        let config = Config::for_link(&link);
+        let bytes = config.as_bytes();
 
-        let mut other = profile.clone();
-        other.wg_private_key = WgPrivateKey::from_bytes([8; 32]);
+        assert_eq!(u32_at(bytes, INTERFACE_PEERS_COUNT), Some(2));
+        let hub = &bytes[INTERFACE_SIZE..];
+        assert_eq!(hub[PEER_ENDPOINT][2..4], 51822u16.to_be_bytes());
+        let lan = &hub[PEER_SIZE + 2 * ALLOWED_IP_SIZE..];
+        assert_eq!(lan[PEER_PUBLIC_KEY], [5; 32]);
+        assert_eq!(u32_at(lan, PEER_FLAGS), Some(1 | 8 | 32));
+        assert_eq!(u32_at(lan, PEER_ALLOWED_IPS_COUNT), Some(1));
+        assert_eq!(lan[PEER_SIZE..][ALLOWED_IP_ADDRESS], [10, 66, 0, 9]);
+        assert_eq!(lan[PEER_SIZE..][ALLOWED_IP_PREFIX_LEN], 32);
+        assert_eq!(
+            bytes.len(),
+            INTERFACE_SIZE + 2 * PEER_SIZE + 3 * ALLOWED_IP_SIZE
+        );
+    }
+
+    #[test]
+    fn test_set_for_knows_its_own_link_only() {
+        let link = link();
+        let config = Config::for_link(&link);
+        assert!(set_for(&link, config.as_bytes()));
+
+        let mut other = link.clone();
+        other.private_key = WgPrivateKey::from_bytes([8; 32]);
         assert!(!set_for(&other, config.as_bytes()));
-        let mut other = profile.clone();
-        other.server.wg_public_key = WgPublicKey::from_bytes([4; 32]);
+        let mut other = link.clone();
+        other.peers[0].public_key = WgPublicKey::from_bytes([4; 32]);
+        assert!(!set_for(&other, config.as_bytes()));
+        let other = LinkSpec::hub(&profile(), Slot::new(1).unwrap());
         assert!(!set_for(&other, config.as_bytes()));
 
         let mut without_key = config.as_bytes().to_vec();
         without_key[INTERFACE_FLAGS].copy_from_slice(&REPLACE_PEERS.to_le_bytes());
-        assert!(!set_for(&profile, &without_key));
+        assert!(!set_for(&link, &without_key));
         let mut moved = config.as_bytes().to_vec();
         moved[INTERFACE_SIZE..][PEER_ENDPOINT][2..4].copy_from_slice(&1u16.to_be_bytes());
-        assert!(!set_for(&profile, &moved));
-        assert!(!set_for(&profile, &config.as_bytes()[..INTERFACE_SIZE]));
+        assert!(!set_for(&link, &moved));
+        assert!(!set_for(&link, &config.as_bytes()[..INTERFACE_SIZE]));
     }
 
     #[test]

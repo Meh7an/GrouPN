@@ -17,9 +17,10 @@ use ipc::PeerInfo;
 use shared::{
     AccessLevel, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules, AddressLease,
     AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
-    LocalService, Overlay, Peer, PeerName, PeerStatus, Profile, Protocol, RULES_FILE_NAME,
-    RoutingRule, RuleError, RuleImport, RuleListKind, RuleLists, Selection, ServiceLevelOverride,
-    ServiceSpec, Timestamp, ValidationError,
+    LocalService, Overlay, Peer, PeerName, PeerStatus, Profile, ProfileConflict, ProfileId,
+    ProfileName, ProfileStatus, Protocol, RULES_FILE_NAME, RoutingRule, RuleError, RuleImport,
+    RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
+    ValidationError,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, Exits, FreeAddresses, PeerList,
         ServiceList, SetServices, SignedAdminAction, check_services,
@@ -32,13 +33,13 @@ use tonic::{Request, Response, Status};
 use tracing::{error, info, warn};
 
 use crate::{
-    AgentHandle, Caller, Error, Resumed, Scoped,
+    AgentHandle, Caller, Error, Resumed, Scoped, SelectedHub,
     agent::mode_of,
     companion::{Companion, CompanionError},
     diagnostics::{self, DiagnosticsSources},
     pins::{self, Known},
     resume::Start,
-    store::{Directory, Saved, Store},
+    store::{Directory, Imported, Saved, Store},
     sync,
     update::{
         UpdateView, Updates,
@@ -152,7 +153,18 @@ impl From<Error> for Fault {
             // Placement refusals have their own answer; one that gets here is a fault.
             Error::Placement(_) => AgentError::AgentFailure.into(),
             Error::Stopped => Self::Status(Status::unavailable("the agent is stopping")),
+            Error::UnknownProfile(profile) => AgentError::ProfileNotFound { profile }.into(),
+            error @ (Error::Conflict(_) | Error::OneProfileOnly) => AgentError::ProfileConflict {
+                detail: error.to_string(),
+            }
+            .into(),
         }
+    }
+}
+
+impl From<ProfileConflict> for Fault {
+    fn from(conflict: ProfileConflict) -> Self {
+        Error::Conflict(conflict).into()
     }
 }
 
@@ -211,8 +223,11 @@ impl AgentService {
     ) -> io::Result<Self> {
         let saved = store.load()?;
         let connect = saved.connected && saved.profile.is_some();
+        let others = saved.profiles.clone();
         let resumed = Resumed {
             profile: saved.profile.clone(),
+            hub: saved.hub.clone(),
+            others: others.clone(),
             selection: saved.selection.unwrap_or(Selection {
                 profile: Profile::Lan,
                 exit: Exit::Reality,
@@ -230,6 +245,9 @@ impl AgentService {
         tokio::spawn(async move {
             if connect && let Err(error) = connecting.connect(None).await {
                 warn!(%error, "connecting again failed");
+            }
+            if let Err(error) = connecting.set_profiles(None, others).await {
+                warn!(%error, "connecting the other profiles again failed");
             }
             if let Some(run_dir) = start.run_dir {
                 run_dir.mark_ready();
@@ -849,24 +867,71 @@ impl AgentService {
         bundle: &[u8],
         start: Profile,
         connect: bool,
+        name: Option<ProfileName>,
     ) -> Result<v1::BundleSummary, Fault> {
         let (profile, summary) = read_bundle(bundle)?;
         let selection = Selection {
             profile: start,
             exit: Exit::Reality,
         };
-        self.import_profile(profile, selection).await?;
+        let imported = self.import_profile(profile, selection, name).await?;
         if connect {
-            self.connect_with(None).await?;
+            match imported {
+                Imported::First | Imported::Selected => {
+                    self.connect_with(None).await?;
+                }
+                Imported::Updated(id) | Imported::Added(id) => {
+                    self.connect_profile(&id.to_text()).await?;
+                }
+            }
         }
         Ok(summary.into())
     }
 
-    /// Replaces the profile with `profile`, off, and forgets the directory of the one before.
+    /// Takes a bundle's `profile` (v0.3 M2.1): the first becomes the selected profile, one from
+    /// the selected profile's hub replaces it, off, and forgets the directory of the one before;
+    /// one from another hub already here replaces that profile, in place while it is connected;
+    /// any other is added beside them, off.
+    ///
+    /// # Errors
+    /// Every slot taken, or the agent's refusal.
+    pub async fn import_profile(
+        &self,
+        profile: ClientProfile,
+        selection: Selection,
+        name: Option<ProfileName>,
+    ) -> Result<Imported, Fault> {
+        let mut saved = self.saved().await;
+        let mut next = saved.clone();
+        let imported = next.import(profile.clone(), name, selection)?;
+        match imported {
+            Imported::First | Imported::Selected => {
+                self.handle().import(profile, selection).await?;
+                next.selection = Some(selection);
+                next.connected = false;
+                next.directory = Directory::default();
+                self.handle()
+                    .set_profiles(selected_hub(&next), next.profiles.clone())
+                    .await?;
+            }
+            Imported::Updated(_) | Imported::Added(_) => {
+                self.handle()
+                    .set_profiles(selected_hub(&next), next.profiles.clone())
+                    .await?;
+            }
+        }
+        *saved = next;
+        self.save(&saved);
+        Ok(imported)
+    }
+
+    /// Replaces the selected profile with `profile`, off, and forgets the directory of the one
+    /// before, as every import did before several hubs: for a device that holds one hub at a
+    /// time (Android until v0.3 M2.4).
     ///
     /// # Errors
     /// The agent's refusal.
-    pub async fn import_profile(
+    pub async fn replace_profile(
         &self,
         profile: ClientProfile,
         selection: Selection,
@@ -874,11 +939,129 @@ impl AgentService {
         let mut saved = self.saved().await;
         self.handle().import(profile.clone(), selection).await?;
         saved.profile = Some(profile);
+        saved.hub = None;
         saved.selection = Some(selection);
         saved.connected = false;
         saved.directory = Directory::default();
         self.save(&saved);
         Ok(())
+    }
+
+    /// Every hub profile as the status has it, the selected one first.
+    pub fn profiles(&self) -> Vec<ProfileStatus> {
+        self.status().borrow().profiles.clone()
+    }
+
+    /// The id of the profile `key` names, its name or its id.
+    fn find_profile(saved: &Saved, key: &str) -> Result<ProfileId, Fault> {
+        saved
+            .find(key)
+            .ok_or_else(|| Error::UnknownProfile(key.to_owned()).into())
+    }
+
+    /// Connects the profile `key` names and saves that it is connected (v0.3 M2.1). The selected
+    /// one connects as Connect does; another is refused while its overlay overlaps a connected
+    /// profile's.
+    ///
+    /// # Errors
+    /// No such profile, an overlap, or the agent's refusal.
+    pub async fn connect_profile(&self, key: &str) -> Result<v1::Done, Fault> {
+        let mut saved = self.saved().await;
+        let id = Self::find_profile(&saved, key)?;
+        if saved.selected_hub().is_some_and(|hub| hub.id() == id) {
+            drop(saved);
+            return self.connect_with(None).await;
+        }
+        let mut next = saved.clone();
+        let hub = next
+            .mark(id, true)
+            .ok_or_else(|| Error::UnknownProfile(key.to_owned()))?;
+        let connected = next.hubs().into_iter().filter(|other| other.connected);
+        shared::check_overlay(&hub, connected.collect::<Vec<_>>().iter())?;
+        self.handle()
+            .set_profiles(None, next.profiles.clone())
+            .await?;
+        *saved = next;
+        self.save(&saved);
+        Ok(v1::Done {})
+    }
+
+    /// Disconnects the profile `key` names and saves that it is off (v0.3 M2.1); the selected
+    /// one disconnects as Disconnect does.
+    ///
+    /// # Errors
+    /// No such profile, or the agent's refusal.
+    pub async fn disconnect_profile(&self, key: &str) -> Result<v1::Done, Fault> {
+        let mut saved = self.saved().await;
+        let id = Self::find_profile(&saved, key)?;
+        if saved.selected_hub().is_some_and(|hub| hub.id() == id) {
+            drop(saved);
+            return self.disconnect_now().await;
+        }
+        saved.mark(id, false);
+        self.save(&saved);
+        self.handle()
+            .set_profiles(None, saved.profiles.clone())
+            .await?;
+        Ok(v1::Done {})
+    }
+
+    /// Makes the profile `key` names the selected one, and saves it (v0.3 M2.1).
+    ///
+    /// # Errors
+    /// No such profile, or the agent's refusal to connect it.
+    pub async fn select_profile(&self, key: &str) -> Result<v1::Done, Fault> {
+        let mut saved = self.saved().await;
+        let id = Self::find_profile(&saved, key)?;
+        if saved.selected_hub().is_some_and(|hub| hub.id() == id) {
+            return Ok(v1::Done {});
+        }
+        let to = saved
+            .select(id)
+            .ok_or_else(|| Error::UnknownProfile(key.to_owned()))?;
+        self.save(&saved);
+        self.handle().switch(to, saved.profiles.clone()).await?;
+        Ok(v1::Done {})
+    }
+
+    /// Renames the profile `key` names; returns the name given (v0.3 M2.1).
+    ///
+    /// # Errors
+    /// No such profile, a name that is not one DNS label, or the agent's refusal.
+    pub async fn rename_profile(&self, key: &str, name: &str) -> Result<ProfileName, Fault> {
+        let name: ProfileName = name.parse()?;
+        let mut saved = self.saved().await;
+        let id = Self::find_profile(&saved, key)?;
+        let given = saved
+            .rename(id, name)
+            .ok_or_else(|| Error::UnknownProfile(key.to_owned()))?;
+        self.handle()
+            .set_profiles(selected_hub(&saved), saved.profiles.clone())
+            .await?;
+        self.save(&saved);
+        Ok(given)
+    }
+
+    /// Disconnects and forgets the profile `key` names, which must not be the selected one
+    /// (v0.3 M2.1).
+    ///
+    /// # Errors
+    /// No such profile, the selected one, or the agent's refusal.
+    pub async fn remove_profile(&self, key: &str) -> Result<v1::Done, Fault> {
+        let mut saved = self.saved().await;
+        let id = Self::find_profile(&saved, key)?;
+        if saved.selected_hub().is_some_and(|hub| hub.id() == id) {
+            return Err(AgentError::ProfileConflict {
+                detail: "the selected profile cannot be removed; select another first".to_owned(),
+            }
+            .into());
+        }
+        saved.remove(id);
+        self.save(&saved);
+        self.handle()
+            .set_profiles(None, saved.profiles.clone())
+            .await?;
+        Ok(v1::Done {})
     }
 
     /// The rule lists as saved.
@@ -1042,6 +1225,14 @@ impl AgentService {
 }
 
 /// Reads a node bundle; a phone's profile belongs in the sing-box app.
+/// The selected profile's name and slot as `saved` has them; `None` without a profile.
+fn selected_hub(saved: &Saved) -> Option<SelectedHub> {
+    saved.selected_hub().map(|hub| SelectedHub {
+        name: hub.name,
+        slot: hub.slot,
+    })
+}
+
 fn read_bundle(bytes: &[u8]) -> Result<(ClientProfile, BundleSummary), Fault> {
     let profile = BundleFile::read(bytes).map_err(|_| AgentError::BundleNotRecognized)?;
     if profile.peer.kind() == DeviceKind::App {
@@ -1402,7 +1593,15 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::ImportBundleResponse>, Status> {
         let request = request.into_inner();
         let start = Profile::try_from(request.start_profile())?;
-        let result = self.import(&request.bundle, start, request.connect).await;
+        let name = request
+            .name
+            .as_deref()
+            .map(str::parse::<ProfileName>)
+            .transpose()
+            .map_err(|error| Status::invalid_argument(error.to_string()))?;
+        let result = self
+            .import(&request.bundle, start, request.connect, name)
+            .await;
         reply!(
             self,
             ImportBundleResponse,
@@ -1615,6 +1814,96 @@ impl v1::agent_server::Agent for AgentService {
             ClearAdapterRuleResponse,
             clear_adapter_rule_response,
             Cleared,
+            result
+        )
+    }
+
+    async fn list_profiles(
+        &self,
+        _request: Request<v1::ListProfilesRequest>,
+    ) -> Result<Response<v1::ListProfilesResponse>, Status> {
+        let list = v1::ProfileList {
+            profiles: self.profiles().into_iter().map(Into::into).collect(),
+        };
+        reply!(
+            self,
+            ListProfilesResponse,
+            list_profiles_response,
+            Profiles,
+            Ok::<_, Fault>(list)
+        )
+    }
+
+    async fn connect_profile(
+        &self,
+        request: Request<v1::ConnectProfileRequest>,
+    ) -> Result<Response<v1::ConnectProfileResponse>, Status> {
+        let result = self.connect_profile(&request.into_inner().profile).await;
+        reply!(
+            self,
+            ConnectProfileResponse,
+            connect_profile_response,
+            Done,
+            result
+        )
+    }
+
+    async fn disconnect_profile(
+        &self,
+        request: Request<v1::DisconnectProfileRequest>,
+    ) -> Result<Response<v1::DisconnectProfileResponse>, Status> {
+        let result = self.disconnect_profile(&request.into_inner().profile).await;
+        reply!(
+            self,
+            DisconnectProfileResponse,
+            disconnect_profile_response,
+            Done,
+            result
+        )
+    }
+
+    async fn select_profile(
+        &self,
+        request: Request<v1::SelectProfileRequest>,
+    ) -> Result<Response<v1::SelectProfileResponse>, Status> {
+        let result = self.select_profile(&request.into_inner().profile).await;
+        reply!(
+            self,
+            SelectProfileResponse,
+            select_profile_response,
+            Done,
+            result
+        )
+    }
+
+    async fn rename_profile(
+        &self,
+        request: Request<v1::RenameProfileRequest>,
+    ) -> Result<Response<v1::RenameProfileResponse>, Status> {
+        let request = request.into_inner();
+        let result = self
+            .rename_profile(&request.profile, &request.name)
+            .await
+            .map(|name| name.to_string());
+        reply!(
+            self,
+            RenameProfileResponse,
+            rename_profile_response,
+            Name,
+            result
+        )
+    }
+
+    async fn remove_profile(
+        &self,
+        request: Request<v1::RemoveProfileRequest>,
+    ) -> Result<Response<v1::RemoveProfileResponse>, Status> {
+        let result = self.remove_profile(&request.into_inner().profile).await;
+        reply!(
+            self,
+            RemoveProfileResponse,
+            remove_profile_response,
+            Done,
             result
         )
     }

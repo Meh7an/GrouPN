@@ -2200,11 +2200,73 @@ public nonisolated struct Groupn_Agent_V1_AgentStatus: @unchecked Sendable {
     set {_uniqueStorage()._adapterEnforcement = newValue}
   }
 
+  /// Every hub profile, the selected one first (revision 23). Empty before a profile is imported,
+  /// and from an agent before revision 23; `connection`, `selection` and `address` above stay the
+  /// selected profile's.
+  public var profiles: [Groupn_Agent_V1_ProfileStatus] {
+    get {_storage._profiles}
+    set {_uniqueStorage()._profiles = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// One hub profile (revision 23).
+public nonisolated struct Groupn_Agent_V1_ProfileStatus: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The hub's WireGuard public key, which names the profile in calls as its name does.
+  public var id: String = String()
+
+  /// One DNS label, such as "oracle".
+  public var name: String = String()
+
+  /// The hub's overlay network, such as "10.67.0.0/24".
+  public var overlay: String = String()
+
+  /// This device's address on it.
+  public var address: String = String()
+
+  /// The link it uses, 0 to 7.
+  public var slot: UInt32 = 0
+
+  /// Whether it is the selected ("global") profile.
+  public var selected: Bool = false
+
+  /// Off, or how far its hub's exit and link are. The selected profile's is
+  /// AgentStatus.connection.
+  public var connection: Groupn_Agent_V1_ConnectionState {
+    get {_connection ?? Groupn_Agent_V1_ConnectionState()}
+    set {_connection = newValue}
+  }
+  /// Returns true if `connection` has been explicitly set.
+  public var hasConnection: Bool {self._connection != nil}
+  /// Clears the value of `connection`. Subsequent reads from it will return its default value.
+  public mutating func clearConnection() {self._connection = nil}
+
+  /// Why the agent did not connect it although asked, such as an overlay that overlaps another
+  /// connected profile's; unset otherwise.
+  public var refused: String {
+    get {_refused ?? String()}
+    set {_refused = newValue}
+  }
+  /// Returns true if `refused` has been explicitly set.
+  public var hasRefused: Bool {self._refused != nil}
+  /// Clears the value of `refused`. Subsequent reads from it will return its default value.
+  public mutating func clearRefused() {self._refused = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _connection: Groupn_Agent_V1_ConnectionState? = nil
+  fileprivate var _refused: String? = nil
 }
 
 /// A host in the overlay network (10.66.0.0/24).
@@ -4720,6 +4782,22 @@ public nonisolated struct Groupn_Agent_V1_AgentError: Sendable {
     set {kind = .serviceNotFound(newValue)}
   }
 
+  public var profileNotFound: Groupn_Agent_V1_AgentError.ProfileNotFound {
+    get {
+      if case .profileNotFound(let v)? = kind {return v}
+      return Groupn_Agent_V1_AgentError.ProfileNotFound()
+    }
+    set {kind = .profileNotFound(newValue)}
+  }
+
+  public var profileConflict: Groupn_Agent_V1_AgentError.ProfileConflict {
+    get {
+      if case .profileConflict(let v)? = kind {return v}
+      return Groupn_Agent_V1_AgentError.ProfileConflict()
+    }
+    set {kind = .profileConflict(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Kind: Equatable, Sendable {
@@ -4735,6 +4813,8 @@ public nonisolated struct Groupn_Agent_V1_AgentError: Sendable {
     case agentFailure(Groupn_Agent_V1_AgentError.AgentFailure)
     case portInUse(Groupn_Agent_V1_AgentError.PortInUse)
     case serviceNotFound(Groupn_Agent_V1_AgentError.ServiceNotFound)
+    case profileNotFound(Groupn_Agent_V1_AgentError.ProfileNotFound)
+    case profileConflict(Groupn_Agent_V1_AgentError.ProfileConflict)
 
   }
 
@@ -4897,6 +4977,34 @@ public nonisolated struct Groupn_Agent_V1_AgentError: Sendable {
     public var transport: Groupn_Agent_V1_Transport = .unspecified
 
     public var port: UInt32 = 0
+
+    public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+    public init() {}
+  }
+
+  /// No hub profile has this name or id (revision 23).
+  public nonisolated struct ProfileNotFound: Sendable {
+    // SwiftProtobuf.Message conformance is added in an extension below. See the
+    // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+    // methods supported on all messages.
+
+    public var profile: String = String()
+
+    public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+    public init() {}
+  }
+
+  /// A profile cannot be connected or added beside the others, as a sentence in English that is
+  /// safe to show, such as "old's overlay 10.66.0.0/24 overlaps dehost's 10.66.0.0/24; disconnect
+  /// dehost first" (revision 23).
+  public nonisolated struct ProfileConflict: Sendable {
+    // SwiftProtobuf.Message conformance is added in an extension below. See the
+    // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+    // methods supported on all messages.
+
+    public var detail: String = String()
 
     public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -5860,9 +5968,24 @@ public nonisolated struct Groupn_Agent_V1_ImportBundleRequest: Sendable {
   /// Connects once imported ("Import and connect"); false is "Import only".
   public var connect: Bool = false
 
+  /// The hub profile's name (revision 23). Unset keeps the name of a hub already imported and
+  /// gives a new hub "hub-" and its overlay's octets, such as "hub-67". Since revision 23 the
+  /// first bundle becomes the selected profile, one from a hub already imported replaces that
+  /// hub's profile, and any other is added beside them, connected only when `connect` is set.
+  public var name: String {
+    get {_name ?? String()}
+    set {_name = newValue}
+  }
+  /// Returns true if `name` has been explicitly set.
+  public var hasName: Bool {self._name != nil}
+  /// Clears the value of `name`. Subsequent reads from it will return its default value.
+  public mutating func clearName() {self._name = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+
+  fileprivate var _name: String? = nil
 }
 
 public nonisolated struct Groupn_Agent_V1_ImportBundleResponse: Sendable {
@@ -6712,6 +6835,303 @@ public nonisolated struct Groupn_Agent_V1_ClearAdapterRuleResponse: Sendable {
   public nonisolated enum OneOf_Result: Equatable, Sendable {
     /// Whether the adapter had a rule.
     case cleared(Bool)
+    case error(Groupn_Agent_V1_Error)
+
+  }
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_ListProfilesRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_ProfileList: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The selected profile first.
+  public var profiles: [Groupn_Agent_V1_ProfileStatus] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_ListProfilesResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var result: Groupn_Agent_V1_ListProfilesResponse.OneOf_Result? = nil
+
+  public var profiles: Groupn_Agent_V1_ProfileList {
+    get {
+      if case .profiles(let v)? = result {return v}
+      return Groupn_Agent_V1_ProfileList()
+    }
+    set {result = .profiles(newValue)}
+  }
+
+  public var error: Groupn_Agent_V1_Error {
+    get {
+      if case .error(let v)? = result {return v}
+      return Groupn_Agent_V1_Error()
+    }
+    set {result = .error(newValue)}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Result: Equatable, Sendable {
+    case profiles(Groupn_Agent_V1_ProfileList)
+    case error(Groupn_Agent_V1_Error)
+
+  }
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_ConnectProfileRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The profile's name or id.
+  public var profile: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_ConnectProfileResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var result: Groupn_Agent_V1_ConnectProfileResponse.OneOf_Result? = nil
+
+  public var done: Groupn_Agent_V1_Done {
+    get {
+      if case .done(let v)? = result {return v}
+      return Groupn_Agent_V1_Done()
+    }
+    set {result = .done(newValue)}
+  }
+
+  public var error: Groupn_Agent_V1_Error {
+    get {
+      if case .error(let v)? = result {return v}
+      return Groupn_Agent_V1_Error()
+    }
+    set {result = .error(newValue)}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Result: Equatable, Sendable {
+    case done(Groupn_Agent_V1_Done)
+    case error(Groupn_Agent_V1_Error)
+
+  }
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_DisconnectProfileRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The profile's name or id.
+  public var profile: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_DisconnectProfileResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var result: Groupn_Agent_V1_DisconnectProfileResponse.OneOf_Result? = nil
+
+  public var done: Groupn_Agent_V1_Done {
+    get {
+      if case .done(let v)? = result {return v}
+      return Groupn_Agent_V1_Done()
+    }
+    set {result = .done(newValue)}
+  }
+
+  public var error: Groupn_Agent_V1_Error {
+    get {
+      if case .error(let v)? = result {return v}
+      return Groupn_Agent_V1_Error()
+    }
+    set {result = .error(newValue)}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Result: Equatable, Sendable {
+    case done(Groupn_Agent_V1_Done)
+    case error(Groupn_Agent_V1_Error)
+
+  }
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_SelectProfileRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The profile's name or id.
+  public var profile: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_SelectProfileResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var result: Groupn_Agent_V1_SelectProfileResponse.OneOf_Result? = nil
+
+  public var done: Groupn_Agent_V1_Done {
+    get {
+      if case .done(let v)? = result {return v}
+      return Groupn_Agent_V1_Done()
+    }
+    set {result = .done(newValue)}
+  }
+
+  public var error: Groupn_Agent_V1_Error {
+    get {
+      if case .error(let v)? = result {return v}
+      return Groupn_Agent_V1_Error()
+    }
+    set {result = .error(newValue)}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Result: Equatable, Sendable {
+    case done(Groupn_Agent_V1_Done)
+    case error(Groupn_Agent_V1_Error)
+
+  }
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_RenameProfileRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The profile's name or id.
+  public var profile: String = String()
+
+  /// One DNS label.
+  public var name: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_RenameProfileResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var result: Groupn_Agent_V1_RenameProfileResponse.OneOf_Result? = nil
+
+  /// The name given, with a number after it when another profile has the one asked for.
+  public var name: String {
+    get {
+      if case .name(let v)? = result {return v}
+      return String()
+    }
+    set {result = .name(newValue)}
+  }
+
+  public var error: Groupn_Agent_V1_Error {
+    get {
+      if case .error(let v)? = result {return v}
+      return Groupn_Agent_V1_Error()
+    }
+    set {result = .error(newValue)}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Result: Equatable, Sendable {
+    /// The name given, with a number after it when another profile has the one asked for.
+    case name(String)
+    case error(Groupn_Agent_V1_Error)
+
+  }
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_RemoveProfileRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The profile's name or id.
+  public var profile: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_RemoveProfileResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var result: Groupn_Agent_V1_RemoveProfileResponse.OneOf_Result? = nil
+
+  public var done: Groupn_Agent_V1_Done {
+    get {
+      if case .done(let v)? = result {return v}
+      return Groupn_Agent_V1_Done()
+    }
+    set {result = .done(newValue)}
+  }
+
+  public var error: Groupn_Agent_V1_Error {
+    get {
+      if case .error(let v)? = result {return v}
+      return Groupn_Agent_V1_Error()
+    }
+    set {result = .error(newValue)}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Result: Equatable, Sendable {
+    case done(Groupn_Agent_V1_Done)
     case error(Groupn_Agent_V1_Error)
 
   }
@@ -8136,7 +8556,7 @@ nonisolated extension Groupn_Agent_V1_HealthCheck: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AgentStatus"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}connection\0\u{1}selection\0\u{1}exits\0\u{1}routes\0\u{1}rules\0\u{1}address\0\u{1}health\0\u{3}services_kept\0\u{3}app_rules\0\u{1}adapters\0\u{3}adapter_enforcement\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}connection\0\u{1}selection\0\u{1}exits\0\u{1}routes\0\u{1}rules\0\u{1}address\0\u{1}health\0\u{3}services_kept\0\u{3}app_rules\0\u{1}adapters\0\u{3}adapter_enforcement\0\u{1}profiles\0")
 
   fileprivate class _StorageClass {
     var _connection: Groupn_Agent_V1_ConnectionState? = nil
@@ -8150,6 +8570,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
     var _appRules: Groupn_Agent_V1_AppRuleStatus? = nil
     var _adapters: [Groupn_Agent_V1_AdapterStatus] = []
     var _adapterEnforcement: Groupn_Agent_V1_AdapterEnforcement = .unspecified
+    var _profiles: [Groupn_Agent_V1_ProfileStatus] = []
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -8171,6 +8592,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
       _appRules = source._appRules
       _adapters = source._adapters
       _adapterEnforcement = source._adapterEnforcement
+      _profiles = source._profiles
     }
   }
 
@@ -8200,6 +8622,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
         case 9: try { try decoder.decodeSingularMessageField(value: &_storage._appRules) }()
         case 10: try { try decoder.decodeRepeatedMessageField(value: &_storage._adapters) }()
         case 11: try { try decoder.decodeSingularEnumField(value: &_storage._adapterEnforcement) }()
+        case 12: try { try decoder.decodeRepeatedMessageField(value: &_storage._profiles) }()
         default: break
         }
       }
@@ -8245,6 +8668,9 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
       if _storage._adapterEnforcement != .unspecified {
         try visitor.visitSingularEnumField(value: _storage._adapterEnforcement, fieldNumber: 11)
       }
+      if !_storage._profiles.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._profiles, fieldNumber: 12)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -8265,10 +8691,80 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
         if _storage._appRules != rhs_storage._appRules {return false}
         if _storage._adapters != rhs_storage._adapters {return false}
         if _storage._adapterEnforcement != rhs_storage._adapterEnforcement {return false}
+        if _storage._profiles != rhs_storage._profiles {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_ProfileStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ProfileStatus"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}overlay\0\u{1}address\0\u{1}slot\0\u{1}selected\0\u{1}connection\0\u{1}refused\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.overlay) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.address) }()
+      case 5: try { try decoder.decodeSingularUInt32Field(value: &self.slot) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.selected) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._connection) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self._refused) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if !self.overlay.isEmpty {
+      try visitor.visitSingularStringField(value: self.overlay, fieldNumber: 3)
+    }
+    if !self.address.isEmpty {
+      try visitor.visitSingularStringField(value: self.address, fieldNumber: 4)
+    }
+    if self.slot != 0 {
+      try visitor.visitSingularUInt32Field(value: self.slot, fieldNumber: 5)
+    }
+    if self.selected != false {
+      try visitor.visitSingularBoolField(value: self.selected, fieldNumber: 6)
+    }
+    try { if let v = self._connection {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
+    try { if let v = self._refused {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 8)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_ProfileStatus, rhs: Groupn_Agent_V1_ProfileStatus) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.overlay != rhs.overlay {return false}
+    if lhs.address != rhs.address {return false}
+    if lhs.slot != rhs.slot {return false}
+    if lhs.selected != rhs.selected {return false}
+    if lhs._connection != rhs._connection {return false}
+    if lhs._refused != rhs._refused {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -12487,7 +12983,7 @@ nonisolated extension Groupn_Agent_V1_RuleError.AlreadyInList: SwiftProtobuf.Mes
 
 nonisolated extension Groupn_Agent_V1_AgentError: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AgentError"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}no_profile\0\u{3}not_connected\0\u{3}lan_unavailable\0\u{3}server_unreachable\0\u{1}busy\0\u{3}exit_unavailable\0\u{3}rule_not_found\0\u{3}bundle_not_recognized\0\u{3}bundle_for_phone\0\u{3}agent_failure\0\u{3}port_in_use\0\u{3}service_not_found\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}no_profile\0\u{3}not_connected\0\u{3}lan_unavailable\0\u{3}server_unreachable\0\u{1}busy\0\u{3}exit_unavailable\0\u{3}rule_not_found\0\u{3}bundle_not_recognized\0\u{3}bundle_for_phone\0\u{3}agent_failure\0\u{3}port_in_use\0\u{3}service_not_found\0\u{3}profile_not_found\0\u{3}profile_conflict\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -12651,6 +13147,32 @@ nonisolated extension Groupn_Agent_V1_AgentError: SwiftProtobuf.Message, SwiftPr
           self.kind = .serviceNotFound(v)
         }
       }()
+      case 13: try {
+        var v: Groupn_Agent_V1_AgentError.ProfileNotFound?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .profileNotFound(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .profileNotFound(v)
+        }
+      }()
+      case 14: try {
+        var v: Groupn_Agent_V1_AgentError.ProfileConflict?
+        var hadOneofValue = false
+        if let current = self.kind {
+          hadOneofValue = true
+          if case .profileConflict(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.kind = .profileConflict(v)
+        }
+      }()
       default: break
       }
     }
@@ -12709,6 +13231,14 @@ nonisolated extension Groupn_Agent_V1_AgentError: SwiftProtobuf.Message, SwiftPr
     case .serviceNotFound?: try {
       guard case .serviceNotFound(let v)? = self.kind else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
+    }()
+    case .profileNotFound?: try {
+      guard case .profileNotFound(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 13)
+    }()
+    case .profileConflict?: try {
+      guard case .profileConflict(let v)? = self.kind else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
     }()
     case nil: break
     }
@@ -13041,6 +13571,66 @@ nonisolated extension Groupn_Agent_V1_AgentError.ServiceNotFound: SwiftProtobuf.
     if lhs.peer != rhs.peer {return false}
     if lhs.transport != rhs.transport {return false}
     if lhs.port != rhs.port {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_AgentError.ProfileNotFound: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = Groupn_Agent_V1_AgentError.protoMessageName + ".ProfileNotFound"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}profile\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.profile) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.profile.isEmpty {
+      try visitor.visitSingularStringField(value: self.profile, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_AgentError.ProfileNotFound, rhs: Groupn_Agent_V1_AgentError.ProfileNotFound) -> Bool {
+    if lhs.profile != rhs.profile {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_AgentError.ProfileConflict: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = Groupn_Agent_V1_AgentError.protoMessageName + ".ProfileConflict"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}detail\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.detail) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.detail.isEmpty {
+      try visitor.visitSingularStringField(value: self.detail, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_AgentError.ProfileConflict, rhs: Groupn_Agent_V1_AgentError.ProfileConflict) -> Bool {
+    if lhs.detail != rhs.detail {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -14845,7 +15435,7 @@ nonisolated extension Groupn_Agent_V1_PreviewBundleResponse: SwiftProtobuf.Messa
 
 nonisolated extension Groupn_Agent_V1_ImportBundleRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ImportBundleRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}bundle\0\u{3}start_profile\0\u{1}connect\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}bundle\0\u{3}start_profile\0\u{1}connect\0\u{1}name\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -14856,12 +15446,17 @@ nonisolated extension Groupn_Agent_V1_ImportBundleRequest: SwiftProtobuf.Message
       case 1: try { try decoder.decodeSingularBytesField(value: &self.bundle) }()
       case 2: try { try decoder.decodeSingularEnumField(value: &self.startProfile) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.connect) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self._name) }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.bundle.isEmpty {
       try visitor.visitSingularBytesField(value: self.bundle, fieldNumber: 1)
     }
@@ -14871,6 +15466,9 @@ nonisolated extension Groupn_Agent_V1_ImportBundleRequest: SwiftProtobuf.Message
     if self.connect != false {
       try visitor.visitSingularBoolField(value: self.connect, fieldNumber: 3)
     }
+    try { if let v = self._name {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -14878,6 +15476,7 @@ nonisolated extension Groupn_Agent_V1_ImportBundleRequest: SwiftProtobuf.Message
     if lhs.bundle != rhs.bundle {return false}
     if lhs.startProfile != rhs.startProfile {return false}
     if lhs.connect != rhs.connect {return false}
+    if lhs._name != rhs._name {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -16397,6 +16996,607 @@ nonisolated extension Groupn_Agent_V1_ClearAdapterRuleResponse: SwiftProtobuf.Me
   }
 
   public static func ==(lhs: Groupn_Agent_V1_ClearAdapterRuleResponse, rhs: Groupn_Agent_V1_ClearAdapterRuleResponse) -> Bool {
+    if lhs.result != rhs.result {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_ListProfilesRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ListProfilesRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_ListProfilesRequest, rhs: Groupn_Agent_V1_ListProfilesRequest) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_ProfileList: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ProfileList"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}profiles\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.profiles) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.profiles.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.profiles, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_ProfileList, rhs: Groupn_Agent_V1_ProfileList) -> Bool {
+    if lhs.profiles != rhs.profiles {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_ListProfilesResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ListProfilesResponse"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}profiles\0\u{1}error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try {
+        var v: Groupn_Agent_V1_ProfileList?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .profiles(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .profiles(v)
+        }
+      }()
+      case 2: try {
+        var v: Groupn_Agent_V1_Error?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .error(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .error(v)
+        }
+      }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    switch self.result {
+    case .profiles?: try {
+      guard case .profiles(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    }()
+    case .error?: try {
+      guard case .error(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    }()
+    case nil: break
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_ListProfilesResponse, rhs: Groupn_Agent_V1_ListProfilesResponse) -> Bool {
+    if lhs.result != rhs.result {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_ConnectProfileRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ConnectProfileRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}profile\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.profile) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.profile.isEmpty {
+      try visitor.visitSingularStringField(value: self.profile, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_ConnectProfileRequest, rhs: Groupn_Agent_V1_ConnectProfileRequest) -> Bool {
+    if lhs.profile != rhs.profile {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_ConnectProfileResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ConnectProfileResponse"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}done\0\u{1}error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try {
+        var v: Groupn_Agent_V1_Done?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .done(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .done(v)
+        }
+      }()
+      case 2: try {
+        var v: Groupn_Agent_V1_Error?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .error(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .error(v)
+        }
+      }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    switch self.result {
+    case .done?: try {
+      guard case .done(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    }()
+    case .error?: try {
+      guard case .error(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    }()
+    case nil: break
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_ConnectProfileResponse, rhs: Groupn_Agent_V1_ConnectProfileResponse) -> Bool {
+    if lhs.result != rhs.result {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_DisconnectProfileRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DisconnectProfileRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}profile\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.profile) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.profile.isEmpty {
+      try visitor.visitSingularStringField(value: self.profile, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_DisconnectProfileRequest, rhs: Groupn_Agent_V1_DisconnectProfileRequest) -> Bool {
+    if lhs.profile != rhs.profile {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_DisconnectProfileResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".DisconnectProfileResponse"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}done\0\u{1}error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try {
+        var v: Groupn_Agent_V1_Done?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .done(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .done(v)
+        }
+      }()
+      case 2: try {
+        var v: Groupn_Agent_V1_Error?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .error(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .error(v)
+        }
+      }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    switch self.result {
+    case .done?: try {
+      guard case .done(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    }()
+    case .error?: try {
+      guard case .error(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    }()
+    case nil: break
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_DisconnectProfileResponse, rhs: Groupn_Agent_V1_DisconnectProfileResponse) -> Bool {
+    if lhs.result != rhs.result {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_SelectProfileRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SelectProfileRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}profile\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.profile) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.profile.isEmpty {
+      try visitor.visitSingularStringField(value: self.profile, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_SelectProfileRequest, rhs: Groupn_Agent_V1_SelectProfileRequest) -> Bool {
+    if lhs.profile != rhs.profile {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_SelectProfileResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SelectProfileResponse"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}done\0\u{1}error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try {
+        var v: Groupn_Agent_V1_Done?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .done(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .done(v)
+        }
+      }()
+      case 2: try {
+        var v: Groupn_Agent_V1_Error?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .error(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .error(v)
+        }
+      }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    switch self.result {
+    case .done?: try {
+      guard case .done(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    }()
+    case .error?: try {
+      guard case .error(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    }()
+    case nil: break
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_SelectProfileResponse, rhs: Groupn_Agent_V1_SelectProfileResponse) -> Bool {
+    if lhs.result != rhs.result {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_RenameProfileRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".RenameProfileRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}profile\0\u{1}name\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.profile) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.profile.isEmpty {
+      try visitor.visitSingularStringField(value: self.profile, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_RenameProfileRequest, rhs: Groupn_Agent_V1_RenameProfileRequest) -> Bool {
+    if lhs.profile != rhs.profile {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_RenameProfileResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".RenameProfileResponse"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{1}error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try {
+        var v: String?
+        try decoder.decodeSingularStringField(value: &v)
+        if let v = v {
+          if self.result != nil {try decoder.handleConflictingOneOf()}
+          self.result = .name(v)
+        }
+      }()
+      case 2: try {
+        var v: Groupn_Agent_V1_Error?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .error(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .error(v)
+        }
+      }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    switch self.result {
+    case .name?: try {
+      guard case .name(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    }()
+    case .error?: try {
+      guard case .error(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    }()
+    case nil: break
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_RenameProfileResponse, rhs: Groupn_Agent_V1_RenameProfileResponse) -> Bool {
+    if lhs.result != rhs.result {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_RemoveProfileRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".RemoveProfileRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}profile\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.profile) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.profile.isEmpty {
+      try visitor.visitSingularStringField(value: self.profile, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_RemoveProfileRequest, rhs: Groupn_Agent_V1_RemoveProfileRequest) -> Bool {
+    if lhs.profile != rhs.profile {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_RemoveProfileResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".RemoveProfileResponse"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}done\0\u{1}error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try {
+        var v: Groupn_Agent_V1_Done?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .done(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .done(v)
+        }
+      }()
+      case 2: try {
+        var v: Groupn_Agent_V1_Error?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .error(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .error(v)
+        }
+      }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    switch self.result {
+    case .done?: try {
+      guard case .done(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    }()
+    case .error?: try {
+      guard case .error(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    }()
+    case nil: break
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_RemoveProfileResponse, rhs: Groupn_Agent_V1_RemoveProfileResponse) -> Bool {
     if lhs.result != rhs.result {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

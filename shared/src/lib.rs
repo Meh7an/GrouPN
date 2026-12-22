@@ -1,7 +1,9 @@
 //! Types and constants shared by every crate in the workspace.
 //!
 //! - [`method`]: the method's fixed ports; [`Overlay`], a hub's own overlay network.
-//! - Peers, profiles and exit routes, and [`ClientProfile`], everything one device needs.
+//! - Peers, profiles and exit routes, and [`ClientProfile`], everything one device needs;
+//!   [`HubProfile`], one of the hubs a device has joined (v0.3), and [`tunnel`], what one of its
+//!   WireGuard links is made of.
 //! - Routing rules (decision 9): [`RoutingRule`] and [`RuleLists`], and their rules file.
 //! - Adapter rules (v0.2 M3.3): [`AdapterRules`], and [`AdapterStatus`] for the status.
 //! - The agent's status ([`AgentStatus`]), services, and admin actions with their audit log;
@@ -27,6 +29,7 @@ pub mod bundle;
 mod encoding;
 mod error;
 pub mod hub;
+mod hub_profile;
 mod keys;
 pub mod method;
 mod net;
@@ -44,6 +47,7 @@ mod status;
 pub mod status_text;
 pub mod survey;
 mod time;
+pub mod tunnel;
 
 pub use adapter::{
     AdapterId, AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip,
@@ -55,6 +59,7 @@ pub use admin::{
 };
 pub use app::{AppId, AppPlatform, AppRule, MAX_APP_ID_CHARS};
 pub use error::{DomainProblem, EncodedKind, LabelProblem, TextProblem, ValidationError};
+pub use hub_profile::{HubProfile, ProfileConflict, ProfileId, ProfileName, check_overlay};
 pub use keys::{
     CertificatePem, RealityPrivateKey, RealityPublicKey, ShortId, TlsPrivateKeyPem, VlessUuid,
     WgPrivateKey, WgPublicKey,
@@ -84,8 +89,8 @@ pub use service::{
 pub use state_json::{CdnKeys, ClientKeys, ServerKeys, ServerState, StateError};
 pub use status::{
     AdapterEnforcement, AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, ExitFailure,
-    ExitHealth, HealthCheck, PortHealth, ProcessEntry, ProcessHealth, ReconnectCause, RouteState,
-    Routes, Selection, StreamHealth, TunnelHealth,
+    ExitHealth, HealthCheck, PortHealth, ProcessEntry, ProcessHealth, ProfileStatus,
+    ReconnectCause, RouteState, Routes, Selection, StreamHealth, TunnelHealth,
 };
 pub use time::Timestamp;
 

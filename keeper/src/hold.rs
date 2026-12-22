@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::protocol::{Adapter, Reply, Request, VERSION};
+use crate::protocol::{Adapter, Reply, Request, agreed_version};
 
 /// How long a kept adapter waits for the next agent: the age limit of the agent's hand-over
 /// marker.
@@ -67,7 +67,10 @@ impl<M: Maker> Holds<M> {
     /// Answers one request from the connected agent.
     pub fn answer(&mut self, request: Request) -> Reply {
         match request {
-            Request::Hello { .. } => Reply::Hello { version: VERSION },
+            Request::Hello { version } => match agreed_version(version) {
+                Some(version) => Reply::Hello { version },
+                None => Reply::Failed(format!("protocol version {version} is not spoken here")),
+            },
             Request::Make(adapter) => self.make(adapter),
             Request::Claim(adapter) => Reply::Claimed(self.claim(adapter)),
             Request::Keep(adapter) => Reply::Kept(self.keep(adapter)),
@@ -181,6 +184,7 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use super::*;
+    use crate::protocol::VERSION;
 
     /// Adapters that record their removal.
     #[derive(Debug, Default)]
@@ -338,11 +342,37 @@ mod tests {
     }
 
     #[test]
-    fn test_hello_answers_this_version() {
+    fn test_hello_answers_this_version_or_an_older_agents() {
         let (mut holds, _) = holds();
         assert_eq!(
             holds.answer(Request::Hello { version: 9 }),
             Reply::Hello { version: VERSION }
+        );
+        assert_eq!(
+            holds.answer(Request::Hello { version: 1 }),
+            Reply::Hello { version: 1 }
+        );
+        assert!(matches!(
+            holds.answer(Request::Hello { version: 0 }),
+            Reply::Failed(_)
+        ));
+    }
+
+    #[test]
+    fn test_each_wireguard_slot_is_held_and_kept_apart() {
+        let (mut holds, removed) = holds();
+        let second = Adapter::wireguard(1).unwrap();
+        holds.answer(Request::Make(Adapter::WireGuard));
+        holds.answer(Request::Make(second));
+        holds.answer(Request::Keep(second));
+        holds.disconnected(Instant::now());
+
+        assert!(holds.has(second));
+        assert!(!holds.has(Adapter::WireGuard));
+        assert_eq!(removed.borrow().as_slice(), &[1]);
+        assert_eq!(
+            holds.answer(Request::Claim(second)),
+            Reply::Claimed(Some(2))
         );
     }
 }

@@ -126,6 +126,7 @@ async fn test_first_run_import_and_connect_over_the_transport() {
             bundle: NODE.to_vec(),
             start_profile: v1::Profile::Full.into(),
             connect: true,
+            name: None,
         })
         .await
         .unwrap();

@@ -1,8 +1,14 @@
 //! The connection state machine: it brings the exit, wgframe, WireGuard and the router up and
 //! down, reacts to what they report, runs the health checks, and publishes the status stream.
+//!
+//! It drives the selected profile as it always has; the other connected profiles (v0.3 M2.1),
+//! each on a link slot of its own, follow in [`others`].
+
+mod others;
 
 use std::{
     borrow::Cow,
+    collections::BTreeMap,
     io,
     net::{Ipv4Addr, SocketAddr},
     time::Duration,
@@ -17,9 +23,11 @@ use router::PhysicalPath;
 use shared::{
     AdapterEnforcement, AdapterId, AdapterRules, AgentStatus, AppId, AppRuleStatus, CdnEndpoint,
     ClientProfile, ConnectionState, DomainName, Exit, ExitFailure, ExitHealth, HealthCheck, Host,
-    PortHealth, ProcessEntry, ProcessHealth, Profile, ReconnectCause as Cause, RoutingRule,
-    RuleListKind, RuleLists, Selection, StreamHealth, Timestamp, TunnelHealth,
+    HubProfile, PortHealth, ProcessEntry, ProcessHealth, Profile, ProfileId, ProfileName,
+    ReconnectCause as Cause, RoutingRule, RuleListKind, RuleLists, Selection, StreamHealth,
+    Timestamp, TunnelHealth,
     method::LOCAL_FRAME_UDP_PORT,
+    tunnel::{LinkSpec, Slot},
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -85,8 +93,12 @@ const SKIPPED_PROBES: usize = 4;
 /// Where the agent's own pieces listen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
-    /// wgframe's UDP endpoint, WireGuard's peer: 127.0.0.1:51821 on a node.
+    /// The first link slot's wgframe UDP endpoint, its WireGuard's peer: 127.0.0.1:51821 on a
+    /// node. Slot n listens n ports above it; port 0 gives every slot a port of the OS's choice.
     pub frame_listen: SocketAddr,
+    /// How many profiles may be connected at once: every link slot, or one where the platform
+    /// holds a single hub (Android until v0.3 M2.4).
+    pub max_profiles: u8,
     /// How long wgframe lets a handshake go unanswered before it replaces its stream.
     pub frame_stall_timeout: Duration,
     /// What this OS does with application rules; a test sets what it needs.
@@ -100,6 +112,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, LOCAL_FRAME_UDP_PORT)),
+            max_profiles: Slot::COUNT,
             frame_stall_timeout: Duration::from_secs(15),
             apps: AppRuleSupport::current(),
             adapter_enforcement: current_enforcement(),
@@ -119,10 +132,33 @@ pub struct Parts<T, R, W, S, C> {
 
 type Reply = oneshot::Sender<Result<(), Error>>;
 
+/// The selected profile's name and link slot (v0.3 M2.1).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SelectedHub {
+    pub name: ProfileName,
+    pub slot: Slot,
+}
+
+impl SelectedHub {
+    /// What a profile saved by 0.2.x is: its default name, on the first slot, which its link
+    /// has always had.
+    pub fn default_for(profile: &ClientProfile) -> Self {
+        Self {
+            name: ProfileName::default_for(profile),
+            slot: Slot::FIRST,
+        }
+    }
+}
+
 /// What the agent starts from: the saved state, and what the run before handed over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resumed {
     pub profile: Option<ClientProfile>,
+    /// The selected profile's name and slot; `None` means [`SelectedHub::default_for`].
+    pub hub: Option<SelectedHub>,
+    /// The other hub profiles, connected or not; the agent connects them once asked by
+    /// [`AgentHandle::set_profiles`].
+    pub others: Vec<HubProfile>,
     pub selection: Selection,
     pub rules: RuleLists,
     pub adapter_rules: AdapterRules,
@@ -179,6 +215,16 @@ enum Command {
     Place {
         caller: Option<Caller>,
         list: RuleListKind,
+        reply: Reply,
+    },
+    SetProfiles {
+        hub: Option<SelectedHub>,
+        others: Vec<HubProfile>,
+        reply: Reply,
+    },
+    Switch {
+        to: Box<HubProfile>,
+        others: Vec<HubProfile>,
         reply: Reply,
     },
 }
@@ -340,6 +386,37 @@ impl AgentHandle {
         .await
     }
 
+    /// Takes the selected profile's name and slot (when given) and the other hub profiles as
+    /// they are now (v0.3 M2.1): those marked connected are brought up, each through its own hub,
+    /// and the rest taken down. One whose overlay overlaps a connected profile's stays off, and
+    /// the status says why.
+    ///
+    /// # Errors
+    /// [`Error::Stopped`] when the agent has stopped.
+    pub async fn set_profiles(
+        &self,
+        hub: Option<SelectedHub>,
+        others: Vec<HubProfile>,
+    ) -> Result<(), Error> {
+        self.call(|reply| Command::SetProfiles { hub, others, reply })
+            .await
+    }
+
+    /// Makes `to` the selected profile and `others` the rest (v0.3 M2.1). The links of the
+    /// profiles connected on both sides of the switch stay up; `to` connects or stays off as
+    /// its `connected` says.
+    ///
+    /// # Errors
+    /// As [`connect`](Self::connect) for `to`.
+    pub async fn switch(&self, to: HubProfile, others: Vec<HubProfile>) -> Result<(), Error> {
+        self.call(|reply| Command::Switch {
+            to: Box::new(to),
+            others,
+            reply,
+        })
+        .await
+    }
+
     /// Returns the status stream.
     pub fn status(&self) -> watch::Receiver<AgentStatus> {
         self.status.clone()
@@ -411,6 +488,17 @@ impl Frame {
 #[derive(Debug)]
 struct State {
     profile: Option<ClientProfile>,
+    /// The selected profile's name and link slot; `None` is [`SelectedHub::default_for`].
+    hub: Option<SelectedHub>,
+    /// The other hub profiles as last given, connected or not.
+    others: Vec<HubProfile>,
+    /// The profiles the user asked to connect that were refused, and why.
+    refused: Vec<(ProfileId, String)>,
+    /// The other slots whose links the run before handed over, until a profile takes each over.
+    adopt_slots: Vec<Slot>,
+    /// Whether the router has an exit per profile, which it has while other profiles are
+    /// connected.
+    exits_published: bool,
     transport_config: Option<TransportConfig>,
     rules: RuleLists,
     /// The peers and services the pins are chosen from.
@@ -421,8 +509,8 @@ struct State {
     exit: ExitTrack,
     /// What a CDN edge given as a name resolved to.
     edge: Option<Ipv4Addr>,
-    /// The mode and exit address of the plan whose TUN is up.
-    captured: Option<(Mode, Ipv4Addr)>,
+    /// The mode and hub addresses of the plan whose TUN is up.
+    captured: Option<(Mode, Vec<Ipv4Addr>)>,
     wireguard_up: bool,
     /// What the WireGuard that is up routes; meaningless while it is down.
     wireguard_routes: RoutePolicy,
@@ -510,6 +598,11 @@ impl Default for State {
     fn default() -> Self {
         Self {
             profile: None,
+            hub: None,
+            others: Vec::new(),
+            refused: Vec::new(),
+            adopt_slots: Vec::new(),
+            exits_published: false,
             transport_config: None,
             rules: RuleLists::new(),
             known: Known::default(),
@@ -554,6 +647,10 @@ pub struct Agent<T, R, W, S, C> {
     status: watch::Sender<AgentStatus>,
     state: State,
     frame: Option<Frame>,
+    /// The link of each slot in use, made from `parts.tunnel` on first use.
+    tunnels: BTreeMap<Slot, W>,
+    /// The other connected profiles (v0.3 M2.1).
+    others: BTreeMap<ProfileId, others::Other<T>>,
     events: EventLog,
     physical: watch::Sender<PhysicalPath>,
     adapters: Adapters,
@@ -584,7 +681,7 @@ enum Event {
 impl<T, R, W, S, C> Agent<T, R, W, S, C>
 where
     T: Transport,
-    R: Router,
+    R: Router<Exit = T::RouterExit>,
     W: TunnelBackend,
     S: SystemProbe,
     C: Clock,
@@ -616,6 +713,7 @@ where
             adapter_enforcement: settings.adapter_enforcement,
             address: None,
             health: None,
+            profiles: Vec::new(),
         });
         let agent = Self {
             parts,
@@ -625,6 +723,8 @@ where
             status,
             state,
             frame: None,
+            tunnels: BTreeMap::new(),
+            others: BTreeMap::new(),
             events: events.clone(),
             physical,
             adapters: Adapters::new(system_source()),
@@ -721,10 +821,11 @@ where
                     self.health_pass().await;
                 }
                 Event::Probe => {
-                    if self.probe_due() {
+                    if self.exit_probing() && self.probe_due() {
                         self.probe().await;
-                        self.health_pass().await;
                     }
+                    self.others_pass(true).await;
+                    self.health_pass().await;
                 }
                 Event::Frame => {
                     if self.on_frame_status() {
@@ -794,6 +895,10 @@ where
                 list,
                 reply,
             } => (self.place(caller, list).await, reply),
+            Command::SetProfiles { hub, others, reply } => {
+                (self.set_profiles(hub, others).await, reply)
+            }
+            Command::Switch { to, others, reply } => (self.switch(*to, others).await, reply),
         };
         self.health_pass().await;
         let _ = reply.send(result);
@@ -904,6 +1009,7 @@ where
             info!(adapter = ?wanted, "the sockets' adapter changed");
             self.state.bound_adapter = wanted;
             self.parts.transport.bind_adapter(wanted);
+            self.others_bind(wanted);
             self.parts.router.set_adapter(wanted).await;
         }
         if moved.is_some() {
@@ -936,6 +1042,9 @@ where
         self.state.known = saved.known;
         self.state.edge = saved.left.edge;
         self.state.adopt_tunnel = saved.left.tunnel;
+        self.state.adopt_slots = saved.left.links;
+        self.state.hub = saved.hub;
+        self.state.others = saved.others;
         if let Some(profile) = saved.profile {
             match check_exit(&profile, saved.selection.exit) {
                 Ok(()) => {
@@ -958,8 +1067,9 @@ where
     /// Takes down a wg0 the run before handed over that this run did not take over: it would
     /// hold the overlay address with no stream behind it.
     async fn drop_unadopted(&mut self) {
+        let slot = self.selected_slot();
         if std::mem::take(&mut self.state.adopt_tunnel)
-            && let Err(error) = self.parts.tunnel.down().await
+            && let Err(error) = self.tunnel(slot).down().await
         {
             warn!(%error, "removing the WireGuard the last run left failed");
         }
@@ -970,14 +1080,15 @@ where
         if let Err(error) = self.parts.router.hand_over().await {
             warn!(%error, "leaving the router's TUN for the next run failed");
         }
+        let slot = self.selected_slot();
         let tunnel = self.state.wireguard_up
             && self
-                .parts
-                .tunnel
+                .tunnel(slot)
                 .hand_over()
                 .await
                 .inspect_err(|error| warn!(%error, "leaving WireGuard for the next run failed"))
                 .unwrap_or(false);
+        let links = self.others_hand_over().await;
         // Left or gone, it is no longer this run's to take down.
         self.state.wireguard_up = false;
         self.publish_interface().await;
@@ -986,9 +1097,11 @@ where
         self.state.connection = ConnectionState::Off;
         self.state.reconnect = None;
         self.publish();
-        info!(tunnel, "handed over for a restart");
+        info!(tunnel, links = links.len(), "handed over for a restart");
         Left {
             tunnel,
+            slot,
+            links,
             edge: self.state.edge,
             apps: Vec::new(),
         }
@@ -1004,8 +1117,12 @@ where
         self.state.known = Known::default();
         self.state.transport_config = Some(TransportConfig::new(&profile));
         self.adapters.set_overlay(profile.overlay);
+        if self.selected_id() != Some(ProfileId::of(&profile)) {
+            self.state.hub = None;
+        }
         self.state.profile = Some(profile);
         self.state.selection = Some(selection);
+        self.publish_exits();
         self.sync_off().await
     }
 
@@ -1041,6 +1158,9 @@ where
         check_exit(profile, selection.exit)?;
         if self.state.connection != ConnectionState::Off {
             return self.select(selection).await;
+        }
+        if let Some(hub) = self.selected_hub() {
+            shared::check_overlay(&hub, self.others.values().map(|other| &other.hub))?;
         }
         if selection.profile.uses_overlay() {
             self.check_frame_port().await?;
@@ -1394,6 +1514,7 @@ where
                 self.restart_frame();
                 self.apply_router_logged().await;
             }
+            self.others_follow_path().await;
             return;
         };
         self.reconnecting(selection, Cause::Network);
@@ -1403,6 +1524,7 @@ where
         self.restart_frame();
         self.apply_router_logged().await;
         self.settle(selection);
+        self.others_follow_path().await;
     }
 
     /// Replaces wgframe's stream when one runs, so it opens through the exit as it is now.
@@ -1432,7 +1554,8 @@ where
         let Some(overlay) = self.state.profile.as_ref().map(|profile| profile.overlay) else {
             return;
         };
-        if let Err(error) = self.parts.tunnel.nudge(overlay).await {
+        let slot = self.selected_slot();
+        if let Err(error) = self.tunnel(slot).nudge(overlay).await {
             warn!(%error, "sending the hub a datagram through the new stream failed");
         }
     }
@@ -1530,8 +1653,9 @@ where
                 .connection
                 .selection()
                 .is_some_and(|selection| selection.profile.uses_overlay());
+        let slot = self.selected_slot();
         let tunnel = if overlay {
-            match self.parts.tunnel.stats().await {
+            match self.tunnel(slot).stats().await {
                 Ok(stats) => Some(self.assess_stream(stats, now)),
                 Err(error) => {
                     warn!(%error, "reading WireGuard's state failed");
@@ -1543,15 +1667,12 @@ where
             None
         };
         let frame_port = if overlay {
-            Some(
-                self.parts
-                    .probe
-                    .udp_port(self.settings.frame_listen.port())
-                    .await,
-            )
+            let port = self.frame_listen(slot).port();
+            Some(self.parts.probe.udp_port(port).await)
         } else {
             None
         };
+        self.others_pass(false).await;
         let processes = self
             .frame
             .as_ref()
@@ -1638,8 +1759,19 @@ where
         }
     }
 
+    /// The wgframe endpoint of `slot`: [`Settings::frame_listen`]'s port and the slot's number
+    /// above it, or a port of the OS's choice when that one is 0.
+    fn frame_listen(&self, slot: Slot) -> SocketAddr {
+        let base = self.settings.frame_listen;
+        let port = match base.port() {
+            0 => 0,
+            port => port.saturating_add(u16::from(slot.index())),
+        };
+        SocketAddr::new(base.ip(), port)
+    }
+
     async fn check_frame_port(&self) -> Result<(), Error> {
-        let port = self.settings.frame_listen.port();
+        let port = self.frame_listen(self.selected_slot()).port();
         match self.parts.probe.udp_port(port).await {
             PortHealth::InUse { by } => Err(Error::PortInUse { port, by }),
             PortHealth::Listening | PortHealth::NotListening => Ok(()),
@@ -1711,12 +1843,28 @@ where
 
     /// Takes the exit's address out of a capture already up, or its dial would enter the TUN.
     async fn keep_exit_out(&mut self) {
-        if let (Some((mode, address)), Some(profile)) = (self.state.captured, &self.state.profile)
-            && address != self.server_address(profile)
+        let Some((mode, addresses)) = self.state.captured.clone() else {
+            return;
+        };
+        if addresses != self.hub_addresses()
             && let Err(error) = self.apply_plan(mode).await
         {
             warn!(%error, "the router refused its plan");
         }
+    }
+
+    /// Every connected hub's address, which the capture leaves out: the selected profile's exit
+    /// first, then the other profiles' hubs.
+    fn hub_addresses(&self) -> Vec<Ipv4Addr> {
+        let selected = self
+            .state
+            .profile
+            .as_ref()
+            .map(|profile| self.server_address(profile));
+        selected
+            .into_iter()
+            .chain(self.other_hub_addresses())
+            .collect()
     }
 
     fn record_exit(&mut self, outcome: Result<(), ExitFailure>) -> bool {
@@ -1759,19 +1907,20 @@ where
             self.state.overlay_since = Some(self.parts.clock.now());
         }
         if !self.state.wireguard_up {
-            let profile = self.state.profile.as_ref().ok_or(Error::NoProfile)?;
-            let kept = std::mem::take(&mut self.state.adopt_tunnel)
+            let link = self.selected_link().ok_or(Error::NoProfile)?;
+            let slot = self.selected_slot();
+            let adopt = std::mem::take(&mut self.state.adopt_tunnel);
+            let kept = adopt
                 && self
-                    .parts
-                    .tunnel
-                    .adopt(profile, routes)
+                    .tunnel(slot)
+                    .adopt(&link, routes)
                     .await
                     .inspect_err(|error| warn!(%error, "taking over WireGuard failed"))
                     .unwrap_or(false);
             if kept {
                 self.state.nudge_owed = true;
             } else {
-                self.parts.tunnel.up(profile, routes).await?;
+                self.tunnel(slot).up(&link, routes).await?;
             }
             self.state.wireguard_up = true;
             self.state.wireguard_routes = routes;
@@ -1795,28 +1944,37 @@ where
         if !self.state.wireguard_up {
             return;
         }
-        if let Err(error) = self.parts.tunnel.down().await {
+        let slot = self.selected_slot();
+        if let Err(error) = self.tunnel(slot).down().await {
             warn!(%error, "{failure}");
         }
         self.state.wireguard_up = false;
         self.publish_interface().await;
     }
 
+    /// The selected profile's link: its hub at its slot's wgframe port. It routes its subnets
+    /// whatever the other profiles' links route, as the selected one comes first.
+    fn selected_link(&self) -> Option<LinkSpec> {
+        let profile = self.state.profile.as_ref()?;
+        Some(LinkSpec::hub(profile, self.selected_slot()))
+    }
+
     /// Tells the router which interface is WireGuard's, or that none is, for the pinned
     /// services' sockets.
     async fn publish_interface(&self) {
         let interface = self
-            .state
-            .profile
-            .as_ref()
+            .selected_link()
             .filter(|_| self.state.wireguard_up)
-            .and_then(|profile| self.parts.tunnel.interface(profile));
+            .and_then(|link| {
+                let tunnel = self.tunnels.get(&self.selected_slot())?;
+                tunnel.interface(&link)
+            });
         self.parts.router.set_overlay_interface(interface).await;
     }
 
     fn start_frame(&self) -> Frame {
         Frame::start(
-            self.settings.frame_listen,
+            self.frame_listen(self.selected_slot()),
             self.settings.frame_stall_timeout,
             self.parts.transport.upstream(),
         )
@@ -1855,7 +2013,7 @@ where
         let Some(profile) = &self.state.profile else {
             return Ok(());
         };
-        let server_address = self.server_address(profile);
+        let hub_addresses = self.hub_addresses();
         let pins = pins::plan_pins(mode, profile.overlay, self.pins(mode));
         let plan = RouterPlan::new(RouterInput {
             lists: &self.enforced_rules(),
@@ -1866,7 +2024,8 @@ where
                 TunnelState::Down
             },
             when_down: WHEN_DOWN,
-            server_address,
+            exit: self.selected_id(),
+            hub_addresses: &hub_addresses,
             pins: &pins,
             apps_capture_all: self.settings.apps.captures_all(),
         });
@@ -1877,7 +2036,7 @@ where
         }
         self.router_applied();
         if !plan.tun_routes.is_empty() {
-            self.state.captured = Some((mode, server_address));
+            self.state.captured = Some((mode, hub_addresses));
         }
         Ok(())
     }
@@ -2037,7 +2196,13 @@ where
         self.state.reconnect = None;
     }
 
+    /// Whether the probes tick: the selected profile's exit or another profile's is down.
     fn probing(&self) -> bool {
+        self.exit_probing() || self.others_probing()
+    }
+
+    /// Whether the selected profile's exit is held and down.
+    fn exit_probing(&self) -> bool {
         self.state.exit.target.is_some() && !self.state.exit.up
     }
 
@@ -2064,6 +2229,7 @@ where
             adapter_enforcement: self.settings.adapter_enforcement,
             address: state.profile.as_ref().map(ClientProfile::address),
             health: state.health.clone(),
+            profiles: self.profile_statuses(),
         };
         let previous = self.status.borrow().connection;
         if std::mem::discriminant(&previous) != std::mem::discriminant(&status.connection) {
@@ -2081,6 +2247,7 @@ where
     }
 
     async fn shut_down(&mut self) {
+        self.others_down().await;
         self.overlay_down().await;
         self.release_exit().await;
         self.state.connection = ConnectionState::Off;
@@ -2391,6 +2558,11 @@ mod tests {
 
     fn selection(profile: Profile, exit: Exit) -> Selection {
         Selection { profile, exit }
+    }
+
+    /// The route of a flow through the sample profile's hub.
+    fn vpn() -> Route {
+        Route::Vpn(ProfileId::of(&sample_profile()))
     }
 
     fn always(entry: &str) -> RuleLists {
@@ -3460,7 +3632,7 @@ mod tests {
         let plan = agent.router.last_plan();
         assert_eq!(plan.mode, Mode::Full);
         assert_eq!(plan.entries.len(), 2);
-        assert_eq!(plan.entries[0].route, Route::Vpn);
+        assert_eq!(plan.entries[0].route, vpn());
         assert_eq!(plan.entries[1].route, Route::Direct);
     }
 
@@ -3589,7 +3761,7 @@ mod tests {
         assert_eq!(back.routes.internet, Some(RouteState::Through));
         let plan = agent.router.last_plan();
         assert_eq!(plan.tunnel, TunnelState::Up);
-        assert_eq!(plan.unmatched, Route::Vpn);
+        assert_eq!(plan.unmatched, vpn());
     }
 
     #[tokio::test(start_paused = true)]
@@ -4043,6 +4215,8 @@ mod tests {
             .handle
             .resume(Resumed {
                 profile: Some(sample_profile()),
+                hub: None,
+                others: Vec::new(),
                 selection: selection(profile, Exit::Reality),
                 rules: RuleLists::new(),
                 adapter_rules: AdapterRules::new(),
@@ -4345,6 +4519,8 @@ mod tests {
             .handle
             .resume(Resumed {
                 profile: Some(sample_profile()),
+                hub: None,
+                others: Vec::new(),
                 selection: selection(Profile::Full, Exit::Reality),
                 rules: RuleLists::new(),
                 adapter_rules: AdapterRules::new(),
@@ -4394,7 +4570,10 @@ mod tests {
         agent.handle.update(moved.clone()).await.unwrap();
 
         assert_eq!((agent.tunnel.ups(), agent.tunnel.downs()), (2, 1));
-        assert_eq!(agent.tunnel.profile(), Some(moved));
+        assert_eq!(
+            agent.tunnel.link(),
+            Some(LinkSpec::hub(&moved, Slot::FIRST))
+        );
         assert_eq!(service_pins(&agent.router.last_plan()), [nas_ssh()]);
     }
 
@@ -4502,6 +4681,8 @@ mod tests {
             .handle
             .resume(Resumed {
                 profile: None,
+                hub: None,
+                others: Vec::new(),
                 selection: selection(Profile::Full, Exit::Reality),
                 rules: RuleLists::new(),
                 adapter_rules: adapter_rules(&[("eth0", shared::AdapterRule::Never)]),

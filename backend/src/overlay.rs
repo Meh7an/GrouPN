@@ -24,7 +24,7 @@ use std::{
 };
 
 use router::socket2::Domain;
-use shared::{ClientProfile, Ipv4Network, Overlay};
+use shared::{Ipv4Network, Overlay, tunnel::LinkSpec};
 
 /// What WireGuard's own interface routes: everything the profile lists, or nothing but the
 /// pinned services the router sends into it.
@@ -97,17 +97,12 @@ impl FromStr for RoutePolicy {
 }
 
 /// The networks WireGuard's interface routes besides the overlay, which its address' own prefix
-/// covers: the profile's published subnets, none under [`RoutePolicy::PinnedOnly`].
-pub(crate) fn subnet_routes(profile: &ClientProfile, policy: RoutePolicy) -> Vec<Ipv4Network> {
+/// covers: the link's published subnets, none under [`RoutePolicy::PinnedOnly`].
+pub(crate) fn subnet_routes(link: &LinkSpec, policy: RoutePolicy) -> Vec<Ipv4Network> {
     if !policy.installs_routes() {
         return Vec::new();
     }
-    profile
-        .lan_routes
-        .iter()
-        .copied()
-        .filter(|network| *network != profile.overlay.network())
-        .collect()
+    link.subnets.clone()
 }
 
 /// The WireGuard interface, as the OS names it.
@@ -176,8 +171,8 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use shared::{
-        DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId, VlessUuid,
-        WgPrivateKey, WgPublicKey,
+        ClientProfile, DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId,
+        VlessUuid, WgPrivateKey, WgPublicKey, tunnel::Slot,
     };
 
     use super::*;
@@ -225,17 +220,18 @@ mod tests {
     #[test]
     fn test_subnet_routes_are_every_subnet_but_the_overlay_and_none_when_pinned_only() {
         let profile = profile();
+        let link = LinkSpec::hub(&profile, Slot::FIRST);
 
-        let full = subnet_routes(&profile, RoutePolicy::Full);
+        let full = subnet_routes(&link, RoutePolicy::Full);
 
         assert_eq!(full, ["192.168.40.0/24".parse::<Ipv4Network>().unwrap()]);
-        assert!(subnet_routes(&profile, RoutePolicy::PinnedOnly).is_empty());
+        assert!(subnet_routes(&link, RoutePolicy::PinnedOnly).is_empty());
 
         let mut own = profile;
         own.overlay = "10.67.0.0/24".parse().unwrap();
         own.lan_routes[0] = own.overlay.network();
         assert_eq!(
-            subnet_routes(&own, RoutePolicy::Full),
+            subnet_routes(&LinkSpec::hub(&own, Slot::FIRST), RoutePolicy::Full),
             ["192.168.40.0/24".parse::<Ipv4Network>().unwrap()]
         );
     }

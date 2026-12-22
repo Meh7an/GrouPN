@@ -13,7 +13,7 @@ use std::{
 };
 
 use overlay_core::Route;
-use shared::{AppId, Protocol};
+use shared::{AppId, ProfileId, Protocol};
 use tokio::{
     sync::mpsc,
     time::{Instant, sleep_until, timeout},
@@ -23,8 +23,8 @@ use tracing::{debug, warn};
 use crate::{
     direct,
     dns::{self, Answer, Query},
-    doh::Doh,
     exit::{DatagramReceiver, DatagramSender, Exit},
+    exits::Exits,
     fakeip::FakePool,
     lock,
     net::Target,
@@ -139,8 +139,7 @@ type SessionKey = (SocketAddrV4, SocketAddrV4);
 /// The router's state across TUNs.
 pub struct Core<P, E: Exit> {
     pub platform: P,
-    exit: E,
-    pub doh: Doh<E>,
+    pub exits: Exits<E>,
     pub flows: Arc<Flows>,
     pub counters: Counters,
     pool: Mutex<FakePool>,
@@ -272,8 +271,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
     pub fn new(platform: P, exit: E, pool: FakePool) -> Self {
         Self {
             platform,
-            doh: Doh::new(exit.clone()),
-            exit,
+            exits: Exits::new(exit),
             flows: Arc::default(),
             counters: Counters::default(),
             pool: Mutex::new(pool),
@@ -378,8 +376,12 @@ impl<P: Platform, E: Exit> Core<P, E> {
     }
 
     async fn carry(&self, flow: &mut Flow, ends: Ends, first: Vec<u8>) {
-        if flow.route == Route::Vpn {
-            match self.exit.connect_tcp(&vpn_target(&flow.subject)).await {
+        if let Route::Vpn(profile) = flow.route {
+            let dialed = match self.exits.way(profile) {
+                Some(way) => way.exit.connect_tcp(&vpn_target(&flow.subject)).await,
+                None => Err(no_exit()),
+            };
+            match dialed {
                 Ok(stream) => {
                     debug!(flow = %describe(flow), "tcp");
                     if let Err(error) = ends.carry(stream, first).await {
@@ -400,7 +402,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
                 Err(error) => Err(error),
             },
             Route::Pinned => self.pinned_tcp(flow.subject.destination).await,
-            Route::Vpn | Route::Refuse => return ends.refuse(),
+            Route::Vpn(_) | Route::Refuse => return ends.refuse(),
         };
         let direct = flow.route == Route::Direct;
         match dialed {
@@ -469,8 +471,8 @@ impl<P: Platform, E: Exit> Core<P, E> {
             Answer::Upstream => {
                 let mut route = table.query_route(list, table.is_up());
                 let mut reply = None;
-                if route == Route::Vpn {
-                    reply = self.through_exit(&parsed, query).await;
+                if let Route::Vpn(profile) = route {
+                    reply = self.through_exit(profile, &parsed, query).await;
                     if reply.is_none() {
                         route = table.query_route(list, false);
                     }
@@ -491,8 +493,14 @@ impl<P: Platform, E: Exit> Core<P, E> {
         })
     }
 
-    async fn through_exit(&self, parsed: &Query<'_>, query: &[u8]) -> Option<Vec<u8>> {
-        match self.doh.query(query).await {
+    async fn through_exit(
+        &self,
+        profile: ProfileId,
+        parsed: &Query<'_>,
+        query: &[u8],
+    ) -> Option<Vec<u8>> {
+        let way = self.exits.way(profile)?;
+        match way.doh.query(query).await {
             Ok(reply) if parsed.is_answered_by(&reply) => Some(reply),
             Ok(_) => None,
             Err(error) => {
@@ -624,8 +632,12 @@ impl<P: Platform, E: Exit> Core<P, E> {
 
     /// Opens the flow's way out; `None` when it is refused.
     async fn open_udp(&self, flow: &mut Flow) -> io::Result<Option<Way<E>>> {
-        if flow.route == Route::Vpn {
-            match self.exit.connect_udp(&vpn_target(&flow.subject)).await {
+        if let Route::Vpn(profile) = flow.route {
+            let dialed = match self.exits.way(profile) {
+                Some(way) => way.exit.connect_udp(&vpn_target(&flow.subject)).await,
+                None => Err(no_exit()),
+            };
+            match dialed {
                 Ok((sender, receiver)) => return Ok(Some(Way::Vpn(sender, receiver))),
                 Err(error) => {
                     flow.fall_back();
@@ -646,7 +658,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
                 let socket = direct::connect_udp(socket, destination.into()).await?;
                 Ok(Some(Way::Direct(socket)))
             }
-            Route::Vpn | Route::Refuse => Ok(None),
+            Route::Vpn(_) | Route::Refuse => Ok(None),
         }
     }
 
@@ -722,6 +734,11 @@ async fn relay_direct(
             received = socket.recv(&mut buffer) => back(&buffer[..received?]),
         }
     }
+}
+
+/// Why a flow for a profile with no exit was not dialed: its exit counts as down.
+fn no_exit() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "the profile has no exit")
 }
 
 /// The target as the exit gets it: a FakeIP flow is sent by name.

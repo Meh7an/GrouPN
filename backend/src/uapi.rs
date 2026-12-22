@@ -1,41 +1,30 @@
 //! wireguard-go's configuration protocol (WireGuard's cross-platform UAPI): the `set` request for
-//! a profile, and the hub's counters from a `get` reply.
+//! a link, and the hub's counters from a `get` reply.
 
 use std::fmt::Write;
 
-use shared::{ClientProfile, Timestamp, method::LOCAL_FRAME_UDP_PORT};
+use shared::{Timestamp, tunnel::LinkSpec};
 
-/// Seconds between keepalives, as gen.py's confs have it.
-const KEEPALIVE_SECS: u16 = 25;
-
-/// The request that gives the device its key and the hub as its only peer, at wgframe's UDP
-/// port. It holds the private key, so the caller drops it as soon as it is sent.
-pub fn set_request(profile: &ClientProfile) -> String {
+/// The request that gives the device its key and its peers, the hub at its slot's wgframe port
+/// on a hub's link. It holds the private key, so the caller drops it as soon as it is sent.
+pub fn set_request(link: &LinkSpec) -> String {
     let mut request = String::from("set=1\n");
     line(
         &mut request,
         "private_key",
-        hex(profile.wg_private_key.expose_bytes()),
+        hex(link.private_key.expose_bytes()),
     );
     line(&mut request, "replace_peers", "true");
-    line(
-        &mut request,
-        "public_key",
-        hex(profile.server.wg_public_key.as_bytes()),
-    );
-    line(
-        &mut request,
-        "endpoint",
-        format!("127.0.0.1:{LOCAL_FRAME_UDP_PORT}"),
-    );
-    line(
-        &mut request,
-        "persistent_keepalive_interval",
-        KEEPALIVE_SECS,
-    );
-    line(&mut request, "replace_allowed_ips", "true");
-    for network in &profile.lan_routes {
-        line(&mut request, "allowed_ip", network);
+    for peer in &link.peers {
+        line(&mut request, "public_key", hex(peer.public_key.as_bytes()));
+        line(&mut request, "endpoint", peer.endpoint);
+        if let Some(seconds) = peer.keepalive_secs {
+            line(&mut request, "persistent_keepalive_interval", seconds);
+        }
+        line(&mut request, "replace_allowed_ips", "true");
+        for network in &peer.allowed {
+            line(&mut request, "allowed_ip", network);
+        }
     }
     request.push('\n');
     request
@@ -70,15 +59,15 @@ pub fn errno(reply: &str) -> Option<i64> {
         .and_then(|value| value.parse().ok())
 }
 
-/// Whether a `get` reply shows `profile`'s key and the hub as a peer at wgframe's UDP port, as
+/// Whether a `get` reply shows `link`'s key and its first peer at that peer's endpoint, as
 /// [`set_request`] sets them.
-pub fn set_for(profile: &ClientProfile, reply: &str) -> bool {
-    let key = format!("private_key={}", hex(profile.wg_private_key.expose_bytes()));
-    let hub = format!(
-        "public_key={}",
-        hex(profile.server.wg_public_key.as_bytes())
-    );
-    let endpoint = format!("endpoint=127.0.0.1:{LOCAL_FRAME_UDP_PORT}");
+pub fn set_for(link: &LinkSpec, reply: &str) -> bool {
+    let Some(first) = link.first_peer() else {
+        return false;
+    };
+    let key = format!("private_key={}", hex(link.private_key.expose_bytes()));
+    let hub = format!("public_key={}", hex(first.public_key.as_bytes()));
+    let endpoint = format!("endpoint={}", first.endpoint);
     let mut lines = reply.lines();
     let has_key = reply.lines().any(|line| line == key);
     let peer_at_frame = lines.by_ref().any(|line| line == hub)
@@ -128,11 +117,15 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use shared::{
-        DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId, VlessUuid,
-        WgPrivateKey, WgPublicKey,
+        ClientProfile, DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId,
+        VlessUuid, WgPrivateKey, WgPublicKey, tunnel::Slot,
     };
 
     use super::*;
+
+    fn link() -> LinkSpec {
+        LinkSpec::hub(&profile(), Slot::FIRST)
+    }
 
     fn profile() -> ClientProfile {
         ClientProfile {
@@ -167,7 +160,7 @@ mod tests {
 
     #[test]
     fn test_set_request_has_the_hub_at_wgframes_port() {
-        let request = set_request(&profile());
+        let request = set_request(&link());
         let expected = format!(
             "set=1\nprivate_key={}\nreplace_peers=true\npublic_key={}\n\
              endpoint=127.0.0.1:51821\npersistent_keepalive_interval=25\n\
@@ -212,17 +205,20 @@ mod tests {
             "private_key={key}\nlisten_port=50000\npublic_key={hub}\n\
              endpoint=127.0.0.1:51821\nrx_bytes=148\nerrno=0\n\n"
         );
-        assert!(set_for(&profile(), &reply));
+        assert!(set_for(&link(), &reply));
 
         let elsewhere = reply.replace("51821", "51999");
-        assert!(!set_for(&profile(), &elsewhere));
+        assert!(!set_for(&link(), &elsewhere));
         let other_key = reply.replace(&key, &"cd".repeat(32));
-        assert!(!set_for(&profile(), &other_key));
+        assert!(!set_for(&link(), &other_key));
         let other_peer = format!(
             "private_key={key}\npublic_key={hub}\npublic_key=0a\n\
              endpoint=127.0.0.1:51821\nerrno=0\n\n"
         );
-        assert!(!set_for(&profile(), &other_peer));
+        assert!(!set_for(&link(), &other_peer));
+        let second_slot = LinkSpec::hub(&profile(), Slot::new(1).unwrap());
+        assert!(!set_for(&second_slot, &reply));
+        assert!(set_for(&second_slot, &reply.replace("51821", "51822")));
     }
 
     #[test]

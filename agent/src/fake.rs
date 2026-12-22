@@ -14,7 +14,8 @@ use overlay_core::{RouterPlan, TransportConfig};
 use router::{PathLink, PhysicalPath};
 use shared::{
     CdnEndpoint, ClientProfile, DeviceKind, DomainName, Exit, ExitFailure, Host, HostNumber,
-    Overlay, Peer, PortHealth, RuleListKind, ServerEndpoint, Timestamp,
+    Overlay, Peer, PortHealth, ProfileId, RuleListKind, ServerEndpoint, Timestamp,
+    tunnel::{LinkSpec, Slot},
 };
 use tokio::{
     io::{DuplexStream, ReadHalf, WriteHalf, duplex, split},
@@ -92,9 +93,16 @@ pub struct FakeTransport {
     check_failing: Mutex<Option<ExitFailure>>,
     /// How long each check of the exit takes to answer.
     check_delay: Mutex<Duration>,
+    /// The transports made for other hubs, in the order made.
+    fresh: Mutex<Vec<Arc<FakeTransport>>>,
 }
 
 impl FakeTransport {
+    /// The transports made for other hubs, in the order made.
+    pub fn fresh_ones(&self) -> Vec<Arc<FakeTransport>> {
+        lock(&self.fresh).clone()
+    }
+
     pub fn fail_with(&self, failure: Option<ExitFailure>) {
         *lock(&self.failing) = failure;
     }
@@ -169,6 +177,18 @@ impl FakeTransport {
 
 impl Transport for Arc<FakeTransport> {
     type Upstream = FakeUpstream;
+    type RouterExit = Arc<FakeTransport>;
+
+    fn fresh(&self) -> Self {
+        let made = Arc::new(FakeTransport::default());
+        *lock(&made.failing) = *lock(&self.failing);
+        lock(&self.fresh).push(Arc::clone(&made));
+        made
+    }
+
+    fn router_exit(&self) -> Arc<FakeTransport> {
+        Arc::clone(self)
+    }
 
     async fn connect(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
         lock(&self.connects).push(exit);
@@ -273,7 +293,12 @@ pub struct FakeRouter {
     /// nftables does.
     app_refusal: Mutex<Option<String>>,
     refused: AtomicU32,
+    /// Each set of exits the agent gave, by profile.
+    exits: Mutex<Vec<Exits>>,
 }
+
+/// One set of exits the agent gave the router, by profile.
+type Exits = Vec<(ProfileId, Arc<FakeTransport>)>;
 
 /// The interface [`FakeTunnel`] names while it is up.
 pub fn fake_interface() -> OverlayInterface {
@@ -362,9 +387,20 @@ impl FakeRouter {
     pub fn refuse_placing(&self, error: Option<PlaceError>) {
         *lock(&self.place_refusal) = error;
     }
+
+    /// The exits the agent gave last, by profile; empty before it gave any.
+    pub fn exits(&self) -> Vec<(ProfileId, Arc<FakeTransport>)> {
+        lock(&self.exits).last().cloned().unwrap_or_default()
+    }
 }
 
 impl Router for Arc<FakeRouter> {
+    type Exit = Arc<FakeTransport>;
+
+    fn set_exits(&self, exits: Vec<(ProfileId, Arc<FakeTransport>)>) {
+        lock(&self.exits).push(exits);
+    }
+
     async fn apply(&self, plan: &RouterPlan) -> Result<(), BackendError> {
         let has_app = plan.entries.iter().any(|entry| {
             entry
@@ -437,14 +473,35 @@ pub struct FakeTunnel {
     /// What the wg0 an earlier run left was set up to route.
     pub left_routes: Mutex<RoutePolicy>,
     stats: Mutex<WireGuardStats>,
-    profile: Mutex<Option<ClientProfile>>,
+    link: Mutex<Option<LinkSpec>>,
     /// What the WireGuard that is up routes; `None` while it is down.
     routes: Mutex<Option<RoutePolicy>>,
     up_routes: Mutex<Vec<RoutePolicy>>,
     nudges: AtomicU32,
+    /// The links of the other slots, made on first use; slot 0 is this one.
+    slots: Mutex<Vec<(Slot, Arc<FakeTunnel>)>>,
 }
 
 impl FakeTunnel {
+    /// The fake of `slot`'s link: this one for the first slot.
+    pub fn slot(self: &Arc<Self>, slot: Slot) -> Arc<Self> {
+        if slot == Slot::FIRST {
+            return Arc::clone(self);
+        }
+        let mut slots = lock(&self.slots);
+        if let Some((_, tunnel)) = slots.iter().find(|(held, _)| *held == slot) {
+            return Arc::clone(tunnel);
+        }
+        let tunnel = Arc::new(Self::default());
+        slots.push((slot, Arc::clone(&tunnel)));
+        tunnel
+    }
+
+    /// The link that is up; `None` while it is down.
+    pub fn link(&self) -> Option<LinkSpec> {
+        lock(&self.link).clone()
+    }
+
     /// How many datagrams the agent sent the hub through WireGuard after a new stream.
     pub fn nudges(&self) -> u32 {
         self.nudges.load(Ordering::Relaxed)
@@ -472,11 +529,6 @@ impl FakeTunnel {
         self.ups.load(Ordering::Relaxed)
     }
 
-    /// The profile WireGuard is up for; `None` while it is down.
-    pub fn profile(&self) -> Option<ClientProfile> {
-        lock(&self.profile).clone()
-    }
-
     pub fn downs(&self) -> u32 {
         self.downs.load(Ordering::Relaxed)
     }
@@ -487,10 +539,14 @@ impl FakeTunnel {
 }
 
 impl TunnelBackend for Arc<FakeTunnel> {
-    async fn up(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), BackendError> {
+    fn at(&self, slot: Slot) -> Self {
+        self.slot(slot)
+    }
+
+    async fn up(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<(), BackendError> {
         self.ups.fetch_add(1, Ordering::Relaxed);
         lock(&self.stats).up = true;
-        *lock(&self.profile) = Some(profile.clone());
+        *lock(&self.link) = Some(link.clone());
         *lock(&self.routes) = Some(routes);
         lock(&self.up_routes).push(routes);
         Ok(())
@@ -499,16 +555,12 @@ impl TunnelBackend for Arc<FakeTunnel> {
     async fn down(&self) -> Result<(), BackendError> {
         self.downs.fetch_add(1, Ordering::Relaxed);
         lock(&self.stats).up = false;
-        *lock(&self.profile) = None;
+        *lock(&self.link) = None;
         *lock(&self.routes) = None;
         Ok(())
     }
 
-    async fn adopt(
-        &self,
-        profile: &ClientProfile,
-        routes: RoutePolicy,
-    ) -> Result<bool, BackendError> {
+    async fn adopt(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<bool, BackendError> {
         self.adopts.fetch_add(1, Ordering::Relaxed);
         if !self.left_up.swap(false, Ordering::Relaxed) {
             return Ok(false);
@@ -517,7 +569,7 @@ impl TunnelBackend for Arc<FakeTunnel> {
             return Ok(false);
         }
         lock(&self.stats).up = true;
-        *lock(&self.profile) = Some(profile.clone());
+        *lock(&self.link) = Some(link.clone());
         *lock(&self.routes) = Some(routes);
         Ok(true)
     }
@@ -531,7 +583,7 @@ impl TunnelBackend for Arc<FakeTunnel> {
         Ok(*lock(&self.stats))
     }
 
-    fn interface(&self, _profile: &ClientProfile) -> Option<OverlayInterface> {
+    fn interface(&self, _link: &LinkSpec) -> Option<OverlayInterface> {
         Some(fake_interface())
     }
 

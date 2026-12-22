@@ -84,6 +84,8 @@ impl Engine {
                 needs_capture: false,
             },
             adapter_enforcement: AdapterEnforcement::NotYet,
+            // One hub at a time until several reach Android (v0.3 M2.4).
+            max_profiles: 1,
             ..Settings::default()
         };
         let (agent, handle) = Agent::new(
@@ -109,6 +111,8 @@ impl Engine {
         }
         let resumed = Resumed {
             profile: saved.profile.clone(),
+            hub: saved.hub.clone(),
+            others: saved.profiles.clone(),
             selection: saved.selection.unwrap_or(shared::Selection {
                 profile: Profile::Lan,
                 exit: Exit::Reality,
@@ -145,7 +149,7 @@ impl Engine {
         selection: shared::Selection,
     ) -> Result<(), CoreError> {
         let profile = crate::bundle::phone_profile(bundle)?;
-        Ok(self.service()?.import_profile(profile, selection).await?)
+        Ok(self.service()?.replace_profile(profile, selection).await?)
     }
 
     pub async fn connect(&self, selection: Option<shared::Selection>) -> Result<(), CoreError> {

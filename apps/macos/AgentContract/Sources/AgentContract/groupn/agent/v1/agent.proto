@@ -128,6 +128,25 @@ service Agent {
   // Takes one adapter's rule away, which leaves the adapter automatic. An adapter with no rule is
   // not an error.
   rpc ClearAdapterRule(ClearAdapterRuleRequest) returns (ClearAdapterRuleResponse);
+
+  // Hub profiles (revision 23). A device may hold several hubs, each a profile with its own name,
+  // and connect several at once; one is the selected ("global") profile, which Connect,
+  // Disconnect, SetProfile and SetExit act on as before. Each other connected profile carries
+  // its overlay alone. A profile is named by its name or its id (AgentStatus.profiles).
+  //
+  // Lists the profiles, the selected one first, as AgentStatus.profiles has them.
+  rpc ListProfiles(ListProfilesRequest) returns (ListProfilesResponse);
+  // Connects a profile. Connecting the selected one is Connect. Another is refused while its
+  // overlay overlaps a connected profile's.
+  rpc ConnectProfile(ConnectProfileRequest) returns (ConnectProfileResponse);
+  // Disconnects a profile; disconnecting the selected one is Disconnect.
+  rpc DisconnectProfile(DisconnectProfileRequest) returns (DisconnectProfileResponse);
+  // Makes a profile the selected one. Both keep their links up where both are connected.
+  rpc SelectProfile(SelectProfileRequest) returns (SelectProfileResponse);
+  // Renames a profile; a name another profile has gets a number after it.
+  rpc RenameProfile(RenameProfileRequest) returns (RenameProfileResponse);
+  // Disconnects and forgets a profile that is not the selected one.
+  rpc RemoveProfile(RemoveProfileRequest) returns (RemoveProfileResponse);
 }
 
 // The result of a call that returns nothing else.
@@ -444,6 +463,32 @@ message AgentStatus {
   // OS; this says whether the agent also acts on them. Not reported, as by an agent before
   // revision 20, reads as not yet.
   AdapterEnforcement adapter_enforcement = 11;
+  // Every hub profile, the selected one first (revision 23). Empty before a profile is imported,
+  // and from an agent before revision 23; `connection`, `selection` and `address` above stay the
+  // selected profile's.
+  repeated ProfileStatus profiles = 12;
+}
+
+// One hub profile (revision 23).
+message ProfileStatus {
+  // The hub's WireGuard public key, which names the profile in calls as its name does.
+  string id = 1;
+  // One DNS label, such as "oracle".
+  string name = 2;
+  // The hub's overlay network, such as "10.67.0.0/24".
+  string overlay = 3;
+  // This device's address on it.
+  string address = 4;
+  // The link it uses, 0 to 7.
+  uint32 slot = 5;
+  // Whether it is the selected ("global") profile.
+  bool selected = 6;
+  // Off, or how far its hub's exit and link are. The selected profile's is
+  // AgentStatus.connection.
+  ConnectionState connection = 7;
+  // Why the agent did not connect it although asked, such as an overlay that overlaps another
+  // connected profile's; unset otherwise.
+  optional string refused = 8;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -1283,6 +1328,16 @@ message AgentError {
     Transport transport = 2;
     uint32 port = 3;
   }
+  // No hub profile has this name or id (revision 23).
+  message ProfileNotFound {
+    string profile = 1;
+  }
+  // A profile cannot be connected or added beside the others, as a sentence in English that is
+  // safe to show, such as "old's overlay 10.66.0.0/24 overlaps dehost's 10.66.0.0/24; disconnect
+  // dehost first" (revision 23).
+  message ProfileConflict {
+    string detail = 1;
+  }
 
   oneof kind {
     NoProfile no_profile = 1;
@@ -1297,6 +1352,8 @@ message AgentError {
     AgentFailure agent_failure = 10;
     PortInUse port_in_use = 11;
     ServiceNotFound service_not_found = 12;
+    ProfileNotFound profile_not_found = 13;
+    ProfileConflict profile_conflict = 14;
   }
 }
 
@@ -1532,6 +1589,11 @@ message ImportBundleRequest {
   Profile start_profile = 2;
   // Connects once imported ("Import and connect"); false is "Import only".
   bool connect = 3;
+  // The hub profile's name (revision 23). Unset keeps the name of a hub already imported and
+  // gives a new hub "hub-" and its overlay's octets, such as "hub-67". Since revision 23 the
+  // first bundle becomes the selected profile, one from a hub already imported replaces that
+  // hub's profile, and any other is added beside them, connected only when `connect` is set.
+  optional string name = 4;
 }
 
 message ImportBundleResponse {
@@ -1796,6 +1858,87 @@ message ClearAdapterRuleResponse {
   oneof result {
     // Whether the adapter had a rule.
     bool cleared = 1;
+    Error error = 2;
+  }
+}
+
+// ----------------------------------------------------------------------------------------------
+// Hub profiles (revision 23)
+// ----------------------------------------------------------------------------------------------
+
+message ListProfilesRequest {}
+
+message ProfileList {
+  // The selected profile first.
+  repeated ProfileStatus profiles = 1;
+}
+
+message ListProfilesResponse {
+  oneof result {
+    ProfileList profiles = 1;
+    Error error = 2;
+  }
+}
+
+message ConnectProfileRequest {
+  // The profile's name or id.
+  string profile = 1;
+}
+
+message ConnectProfileResponse {
+  oneof result {
+    Done done = 1;
+    Error error = 2;
+  }
+}
+
+message DisconnectProfileRequest {
+  // The profile's name or id.
+  string profile = 1;
+}
+
+message DisconnectProfileResponse {
+  oneof result {
+    Done done = 1;
+    Error error = 2;
+  }
+}
+
+message SelectProfileRequest {
+  // The profile's name or id.
+  string profile = 1;
+}
+
+message SelectProfileResponse {
+  oneof result {
+    Done done = 1;
+    Error error = 2;
+  }
+}
+
+message RenameProfileRequest {
+  // The profile's name or id.
+  string profile = 1;
+  // One DNS label.
+  string name = 2;
+}
+
+message RenameProfileResponse {
+  oneof result {
+    // The name given, with a number after it when another profile has the one asked for.
+    string name = 1;
+    Error error = 2;
+  }
+}
+
+message RemoveProfileRequest {
+  // The profile's name or id.
+  string profile = 1;
+}
+
+message RemoveProfileResponse {
+  oneof result {
+    Done done = 1;
     Error error = 2;
   }
 }

@@ -10,6 +10,9 @@
 //! ([`WireGuard::hand_over`]; launchd lets it outlive the agent with `AbandonProcessGroup`), so the
 //! utun keeps its address, routes and peer session, and the next run takes it over
 //! ([`WireGuard::adopt`]).
+//!
+//! Each connected hub has a wireguard-go and utun of its own, by slot (v0.3 M2.1); slot 0 keeps
+//! 0.2.x's pid and hand-over files, slot n adds `-<n>` to their names.
 
 use std::{
     fs, io,
@@ -25,7 +28,10 @@ use router::{
     Event, Network,
     socket2::{Domain, Protocol, Socket, Type},
 };
-use shared::{ClientProfile, Ipv4Network, Overlay, Timestamp};
+use shared::{
+    Ipv4Network, Overlay, Timestamp,
+    tunnel::{LinkSpec, Slot},
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -50,6 +56,14 @@ const DISCARD_PORT: u16 = 9;
 const PID_FILE: &str = "wireguard-go.pid";
 /// What a hand-over leaves for the next run: wireguard-go's pid and its utun.
 const HANDOVER_FILE: &str = "wireguard-go.handover";
+
+/// `slot`'s name for the file named `first` in slot 0: `wireguard-go-2.pid` for slot 2.
+fn slot_file(first: &str, slot: Slot) -> String {
+    match (slot.index(), first.split_once('.')) {
+        (0, _) | (_, None) => first.to_owned(),
+        (index, Some((stem, extension))) => format!("{stem}-{index}.{extension}"),
+    }
+}
 /// How often a wireguard-go taken over, which is no child of this run, is checked.
 const ADOPTED_POLL: Duration = Duration::from_secs(1);
 /// The descriptor number the utun has in wireguard-go.
@@ -110,6 +124,7 @@ pub struct Stats {
 pub struct WireGuard {
     settings: Settings,
     events: mpsc::Sender<Event>,
+    slot: Slot,
     // One change at a time: `up` replaces what `down` removes.
     running: Mutex<Option<Running>>,
 }
@@ -144,24 +159,37 @@ impl std::fmt::Debug for Running {
 }
 
 impl WireGuard {
-    /// `events` gets [`Event::TunLost`] when wireguard-go stops on its own.
+    /// The first slot's WireGuard. `events` gets [`Event::TunLost`] when wireguard-go stops on
+    /// its own.
     pub fn new(settings: Settings, events: mpsc::Sender<Event>) -> Self {
         Self {
             settings,
             events,
+            slot: Slot::FIRST,
             running: Mutex::default(),
         }
     }
 
-    /// Brings WireGuard up for `profile` with every route, replacing what is up.
+    /// The WireGuard of `slot`, with the same program, folders and events.
+    #[must_use]
+    pub fn at(&self, slot: Slot) -> Self {
+        Self {
+            settings: self.settings.clone(),
+            events: self.events.clone(),
+            slot,
+            running: Mutex::default(),
+        }
+    }
+
+    /// Brings WireGuard up as `link` says with every route, replacing what is up.
     ///
     /// # Errors
     /// Returns why it could not be started or set up; nothing of it is left then.
-    pub async fn up(&self, profile: &ClientProfile) -> Result<(), Error> {
-        self.up_with(profile, RoutePolicy::Full).await
+    pub async fn up(&self, link: &LinkSpec) -> Result<(), Error> {
+        self.up_with(link, RoutePolicy::Full).await
     }
 
-    /// Brings WireGuard up for `profile` as `routes` says, replacing what is up: wireguard-go
+    /// Brings WireGuard up as `link` and `routes` say, replacing what is up: wireguard-go
     /// and its utun are stopped and made again, which is also how a change of policy is made.
     /// With [`RoutePolicy::PinnedOnly`] the utun holds the overlay address as a `/32` pointing
     /// at itself and no `route(8)` entry is added; wireguard-go's UAPI `allowed_ip` makes no
@@ -170,12 +198,12 @@ impl WireGuard {
     ///
     /// # Errors
     /// Returns why it could not be started or set up; nothing of it is left then.
-    pub async fn up_with(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), Error> {
+    pub async fn up_with(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<(), Error> {
         let mut running = self.running.lock().await;
         if let Some(old) = running.take() {
             self.stop(old).await;
         }
-        let address = profile.address();
+        let address = link.address;
         if let Some(interface) = holder_of(address)? {
             return Err(Error::AddressTaken {
                 address: IpAddr::V4(address),
@@ -202,7 +230,7 @@ impl WireGuard {
             stop,
             watch,
         };
-        match set_up(&started, profile).await {
+        match set_up(&started, link).await {
             Ok(()) => {
                 tracing::info!(utun = %started.name, %address, "WireGuard is up");
                 *running = Some(started);
@@ -279,13 +307,13 @@ impl WireGuard {
     }
 
     /// Takes over the wireguard-go an earlier run handed over, when it still runs this program
-    /// with `profile`'s key and peer. Returns whether it was taken over; `up` starts one
+    /// with `link`'s key and first peer. Returns whether it was taken over; `up` starts one
     /// otherwise. The hand-over file is used once.
     ///
     /// # Errors
     /// Returns why the hand-over file could not be read.
-    pub async fn adopt(&self, profile: &ClientProfile) -> Result<bool, Error> {
-        self.adopt_with(profile, RoutePolicy::Full).await
+    pub async fn adopt(&self, link: &LinkSpec) -> Result<bool, Error> {
+        self.adopt_with(link, RoutePolicy::Full).await
     }
 
     /// As [`adopt`](Self::adopt), for a wireguard-go set up with `routes`: one set up with the
@@ -294,11 +322,7 @@ impl WireGuard {
     ///
     /// # Errors
     /// Returns why the hand-over file could not be read.
-    pub async fn adopt_with(
-        &self,
-        profile: &ClientProfile,
-        routes: RoutePolicy,
-    ) -> Result<bool, Error> {
+    pub async fn adopt_with(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<bool, Error> {
         let mut running = self.running.lock().await;
         let path = self.handover_path();
         let text = match fs::read_to_string(&path) {
@@ -315,7 +339,7 @@ impl WireGuard {
             && made_with == routes
             && ask(&name, uapi::GET_REQUEST)
                 .await
-                .is_ok_and(|reply| uapi::set_for(profile, &reply));
+                .is_ok_and(|reply| uapi::set_for(link, &reply));
         if !set {
             tracing::info!(utun = %name, pid, "the wireguard-go handed over is gone or changed");
             // It would hold the overlay address that `up` needs.
@@ -425,11 +449,13 @@ impl WireGuard {
     }
 
     fn pid_path(&self) -> PathBuf {
-        self.settings.state_dir.join(PID_FILE)
+        self.settings.state_dir.join(slot_file(PID_FILE, self.slot))
     }
 
     fn handover_path(&self) -> PathBuf {
-        self.settings.state_dir.join(HANDOVER_FILE)
+        self.settings
+            .state_dir
+            .join(slot_file(HANDOVER_FILE, self.slot))
     }
 
     fn save_pid(&self, pid: u32) {
@@ -461,7 +487,7 @@ fn open_utun(address: Ipv4Addr, policy: RoutePolicy) -> io::Result<SyncDevice> {
 
 /// Waits for wireguard-go's socket, configures it, then sets the MTU (wireguard-go sets a
 /// passed utun to its default at start) and the routes.
-async fn set_up(running: &Running, profile: &ClientProfile) -> Result<(), Error> {
+async fn set_up(running: &Running, link: &LinkSpec) -> Result<(), Error> {
     let socket = socket_path(&running.name);
     let deadline = Instant::now() + START_TIMEOUT;
     while !socket.exists() {
@@ -477,7 +503,7 @@ async fn set_up(running: &Running, profile: &ClientProfile) -> Result<(), Error>
         }
         sleep(POLL).await;
     }
-    let reply = ask(&running.name, &uapi::set_request(profile))
+    let reply = ask(&running.name, &uapi::set_request(link))
         .await
         .map_err(Error::system("configuring wireguard-go"))?;
     match uapi::errno(&reply) {
@@ -491,10 +517,10 @@ async fn set_up(running: &Running, profile: &ClientProfile) -> Result<(), Error>
     }
     if let Some(device) = &running.device {
         device
-            .set_mtu(profile.node_mtu)
+            .set_mtu(link.mtu)
             .map_err(Error::system("setting the MTU"))?;
     }
-    for route in routes(profile, &running.name, running.routes) {
+    for route in routes(link, &running.name, running.routes) {
         let args = route.args();
         let mut command = vec!["-n", "add"];
         command.extend(args.iter().map(String::as_str));
@@ -505,18 +531,18 @@ async fn set_up(running: &Running, profile: &ClientProfile) -> Result<(), Error>
 
 /// The routes on the utun: the overlay, the published subnets, then each phone at the app MTU,
 /// as gen.py's PostUp has them. None under [`RoutePolicy::PinnedOnly`].
-pub(crate) fn routes(profile: &ClientProfile, utun: &str, policy: RoutePolicy) -> Vec<Route> {
+pub(crate) fn routes(link: &LinkSpec, utun: &str, policy: RoutePolicy) -> Vec<Route> {
     if !policy.installs_routes() {
         return Vec::new();
     }
-    let networks = std::iter::once(profile.overlay.network())
-        .chain(subnet_routes(profile, policy))
+    let networks = std::iter::once(link.overlay.network())
+        .chain(subnet_routes(link, policy))
         .map(|network| Route::on_interface(network_of(&network), utun));
-    let phones = profile.app_hosts.iter().map(|host| Route {
-        mtu: Some(u32::from(profile.app_mtu)),
+    let phones = link.capped.iter().map(|&address| Route {
+        mtu: Some(u32::from(link.capped_mtu)),
         ..Route::on_interface(
             Network {
-                address: IpAddr::V4(host.address(profile.overlay)),
+                address: IpAddr::V4(address),
                 prefix_len: 32,
             },
             utun,
@@ -665,11 +691,15 @@ fn remove_file(path: &Path) {
 #[cfg(test)]
 mod tests {
     use shared::{
-        DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId, VlessUuid,
-        WgPrivateKey, WgPublicKey,
+        ClientProfile, DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId,
+        VlessUuid, WgPrivateKey, WgPublicKey,
     };
 
     use super::*;
+
+    fn link() -> LinkSpec {
+        LinkSpec::hub(&profile(), Slot::FIRST)
+    }
 
     fn profile() -> ClientProfile {
         ClientProfile {
@@ -704,7 +734,7 @@ mod tests {
 
     #[test]
     fn test_routes_are_the_overlay_subnets_then_phones_at_their_mtu() {
-        let lines: Vec<String> = routes(&profile(), "utun7", RoutePolicy::Full)
+        let lines: Vec<String> = routes(&link(), "utun7", RoutePolicy::Full)
             .iter()
             .map(ToString::to_string)
             .collect();
@@ -720,7 +750,16 @@ mod tests {
 
     #[test]
     fn test_pinned_only_utun_has_no_routes() {
-        assert!(routes(&profile(), "utun7", RoutePolicy::PinnedOnly).is_empty());
+        assert!(routes(&link(), "utun7", RoutePolicy::PinnedOnly).is_empty());
+    }
+
+    #[test]
+    fn test_slots_past_the_first_name_their_files_apart() {
+        assert_eq!(slot_file(PID_FILE, Slot::FIRST), "wireguard-go.pid");
+        assert_eq!(
+            slot_file(HANDOVER_FILE, Slot::new(2).unwrap()),
+            "wireguard-go-2.handover"
+        );
     }
 
     #[test]
@@ -763,7 +802,7 @@ mod tests {
             },
             events,
         );
-        assert!(!wireguard.adopt(&profile()).await.unwrap());
+        assert!(!wireguard.adopt(&link()).await.unwrap());
         assert!(!wireguard.hand_over().await.unwrap());
         assert!(!dir.join(HANDOVER_FILE).exists());
 
@@ -772,10 +811,7 @@ mod tests {
             format!("{} utun99\n", std::process::id()),
         )
         .unwrap();
-        assert!(
-            !wireguard.adopt(&profile()).await.unwrap(),
-            "not this program"
-        );
+        assert!(!wireguard.adopt(&link()).await.unwrap(), "not this program");
         assert!(!dir.join(HANDOVER_FILE).exists(), "used once");
         fs::remove_dir_all(&dir).unwrap();
     }

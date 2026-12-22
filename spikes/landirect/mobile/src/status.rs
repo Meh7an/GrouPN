@@ -304,6 +304,7 @@ mod tests {
             adapter_enforcement: shared::AdapterEnforcement::NotYet,
             address: Some(Ipv4Addr::new(10, 66, 0, 202)),
             health: None,
+            profiles: Vec::new(),
         };
 
         let status = Status::from(&agent);

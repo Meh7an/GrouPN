@@ -677,6 +677,8 @@ async fn test_a_tunnel_taken_over_from_the_run_before_is_nudged_once_its_stream_
     lab.handle
         .resume(Resumed {
             profile: Some(sample_profile()),
+            hub: None,
+            others: Vec::new(),
             selection,
             rules: RuleLists::new(),
             adapter_rules: AdapterRules::new(),

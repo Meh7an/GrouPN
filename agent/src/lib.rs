@@ -51,6 +51,8 @@ mod tests_admin;
 #[cfg(test)]
 mod tests_ipc;
 #[cfg(test)]
+mod tests_profiles;
+#[cfg(test)]
 mod tests_sync;
 pub mod update;
 #[cfg(windows)]
@@ -58,7 +60,7 @@ mod windows;
 
 pub use agent::{
     Agent, AgentHandle, Caller, HANDSHAKE_STALE_SECS, HEALTH_EVERY, PROBE_EVERY, Parts, Resumed,
-    Settings, WHEN_DOWN,
+    SelectedHub, Settings, WHEN_DOWN,
 };
 pub use error::Error;
 pub use exit::{FrameUpstream, relay_events};

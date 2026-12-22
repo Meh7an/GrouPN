@@ -49,6 +49,13 @@ pub enum AgentError {
         protocol: Protocol,
         port: NonZeroU16,
     },
+    /// No hub profile has this name or id (revision 23).
+    #[error("no profile is called {profile}")]
+    ProfileNotFound { profile: String },
+    /// A profile cannot be connected or added beside the others, said in a sentence that is safe
+    /// to show (revision 23).
+    #[error("{detail}")]
+    ProfileConflict { detail: String },
 }
 
 /// Why a call was refused: the `Error` message every unary response can hold.

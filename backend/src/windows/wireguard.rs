@@ -2,6 +2,10 @@
 //! address, MTU and routes. The keeper service creates and holds the adapter (M1.2), so it can
 //! outlive the agent across an upgrade; without a keeper the agent creates it itself, and it goes
 //! with the process. Either way no key is on disk.
+//!
+//! Each connected hub has an adapter of its own, by slot (v0.3 M2.1): slot 0 keeps 0.2.x's
+//! `GrouPN`, slot n is `GrouPN <n+1>`. A keeper of protocol 1 holds slot 0's only; the agent makes
+//! the others itself then, and they go with it.
 
 use std::{
     ffi::c_void,
@@ -18,7 +22,10 @@ use router::{
     Network,
     socket2::{Domain, Protocol, Socket, Type},
 };
-use shared::{ClientProfile, Ipv4Network, Overlay, Timestamp};
+use shared::{
+    Ipv4Network, Overlay, Timestamp,
+    tunnel::{LinkSpec, Slot},
+};
 use tokio::task::spawn_blocking;
 use windows_sys::{
     Win32::{Foundation::ERROR_MORE_DATA, NetworkManagement::Ndis::NET_LUID_LH},
@@ -95,31 +102,45 @@ pub struct WireGuard {
 struct Shared {
     dll: PathBuf,
     keeper: Option<Arc<Keeper>>,
+    /// The slot's adapter, as the keeper names it.
+    kept: Kept,
     adapter: Mutex<Option<Adapter>>,
 }
 
 impl WireGuard {
-    /// wg0 through `dll`, the official `wireguard.dll`, loaded by this path only; its adapter
-    /// comes from `keeper` when there is one.
+    /// The first slot's adapter through `dll`, the official `wireguard.dll`, loaded by this path
+    /// only; the adapter comes from `keeper` when there is one.
     pub fn new(dll: PathBuf, keeper: Option<Arc<Keeper>>) -> Self {
+        Self::with(dll, keeper, Kept::WireGuard)
+    }
+
+    /// The adapter of `slot`, through the same DLL and keeper.
+    #[must_use]
+    pub fn at(&self, slot: Slot) -> Self {
+        let kept = Kept::wireguard(slot.index()).unwrap_or(Kept::WireGuard);
+        Self::with(self.shared.dll.clone(), self.shared.keeper.clone(), kept)
+    }
+
+    fn with(dll: PathBuf, keeper: Option<Arc<Keeper>>, kept: Kept) -> Self {
         Self {
             shared: Arc::new(Shared {
                 dll,
                 keeper,
+                kept,
                 adapter: Mutex::new(None),
             }),
         }
     }
 
-    /// Brings wg0 up for `profile` with every route, replacing the one that is up.
+    /// Brings the adapter up as `link` says with every route, replacing the one that is up.
     ///
     /// # Errors
     /// Returns why the adapter could not be made or set up; nothing of it is left then.
-    pub async fn up(&self, profile: &ClientProfile) -> Result<(), Error> {
-        self.up_with(profile, RoutePolicy::Full).await
+    pub async fn up(&self, link: &LinkSpec) -> Result<(), Error> {
+        self.up_with(link, RoutePolicy::Full).await
     }
 
-    /// Brings wg0 up for `profile` as `routes` says, replacing the one that is up: the adapter is
+    /// Brings the adapter up as `link` and `routes` say, replacing the one that is up: it is
     /// removed and made again, which is also how a change of policy is made. With
     /// [`RoutePolicy::PinnedOnly`] the adapter holds the overlay address as a `/32`, so Windows
     /// adds no connected overlay route, and no route of ours is added; WireGuardNT makes none
@@ -128,10 +149,9 @@ impl WireGuard {
     ///
     /// # Errors
     /// Returns why the adapter could not be made or set up; nothing of it is left then.
-    pub async fn up_with(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), Error> {
-        let profile = profile.clone();
-        self.blocking(move |shared| shared.up(&profile, routes))
-            .await
+    pub async fn up_with(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<(), Error> {
+        let link = link.clone();
+        self.blocking(move |shared| shared.up(&link, routes)).await
     }
 
     /// The adapter's interface index and name while wg0 is up, which pinned services' sockets
@@ -176,13 +196,13 @@ impl WireGuard {
         self.blocking(Shared::down).await
     }
 
-    /// Takes over the wg0 an earlier run handed over when it is set for `profile`: the hub as
-    /// its peer, this device's key and its overlay address. Returns whether it was kept.
+    /// Takes over the adapter an earlier run handed over when it is set as `link` says: the hub
+    /// as its first peer, this device's key and its overlay address. Returns whether it was kept.
     ///
     /// # Errors
     /// Returns why the keeper or the driver could not be asked.
-    pub async fn adopt(&self, profile: &ClientProfile) -> Result<bool, Error> {
-        self.adopt_with(profile, RoutePolicy::Full).await
+    pub async fn adopt(&self, link: &LinkSpec) -> Result<bool, Error> {
+        self.adopt_with(link, RoutePolicy::Full).await
     }
 
     /// As [`adopt`](Self::adopt), for an adapter made with `routes`: one made with the other
@@ -190,13 +210,9 @@ impl WireGuard {
     ///
     /// # Errors
     /// Returns why the keeper or the driver could not be asked.
-    pub async fn adopt_with(
-        &self,
-        profile: &ClientProfile,
-        routes: RoutePolicy,
-    ) -> Result<bool, Error> {
-        let profile = profile.clone();
-        self.blocking(move |shared| shared.adopt(&profile, routes))
+    pub async fn adopt_with(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<bool, Error> {
+        let link = link.clone();
+        self.blocking(move |shared| shared.adopt(&link, routes))
             .await
     }
 
@@ -246,11 +262,19 @@ impl Shared {
         self.adapter.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn up(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), Error> {
+    /// The keeper, when it holds this slot's adapter: an older keeper holds the first slot's
+    /// only.
+    fn keeper(&self) -> Option<&Keeper> {
+        self.keeper
+            .as_deref()
+            .filter(|keeper| keeper.holds(self.kept))
+    }
+
+    fn up(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<(), Error> {
         let mut adapter = self.lock();
         *adapter = None;
         self.release()?;
-        let address = IpAddr::V4(profile.address());
+        let address = IpAddr::V4(link.address);
         if let Some(holder) = network::holder_of(address, None)
             .map_err(Error::windows("reading this machine's addresses"))?
         {
@@ -260,16 +284,16 @@ impl Shared {
             });
         }
         let api = Arc::new(Api::load(&self.dll)?);
-        let made = match &self.keeper {
+        let made = match self.keeper() {
             Some(keeper) => {
                 let made = keeper
-                    .make(Kept::WireGuard)
+                    .make(self.kept)
                     .map_err(Error::windows("asking the keeper for the adapter"))?;
-                Adapter::open(api, made.luid)
+                Adapter::open(api, made.luid, self.kept)
             }
-            None => Adapter::create(api),
+            None => Adapter::create(api, self.kept),
         };
-        let set_up = made.and_then(|made| made.set_up(profile, routes).map(|()| made));
+        let set_up = made.and_then(|made| made.set_up(link, routes).map(|()| made));
         match set_up {
             Ok(made) => {
                 *adapter = Some(made);
@@ -294,34 +318,37 @@ impl Shared {
         self.release()
     }
 
-    fn adopt(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<bool, Error> {
-        let Some(keeper) = &self.keeper else {
+    fn adopt(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<bool, Error> {
+        let Some(keeper) = self.keeper() else {
             return Ok(false);
         };
         let Some(luid) = keeper
-            .claim(Kept::WireGuard)
+            .claim(self.kept)
             .map_err(Error::windows("asking the keeper for the kept adapter"))?
         else {
             return Ok(false);
         };
-        let adapter = Adapter::open(Arc::new(Api::load(&self.dll)?), luid)?;
-        let address = IpAddr::V4(profile.address());
+        let adapter = Adapter::open(Arc::new(Api::load(&self.dll)?), luid, self.kept)?;
+        let address = IpAddr::V4(link.address);
         let holder = network::holder_with_prefix(address, None)
             .map_err(Error::windows("reading this machine's addresses"))?;
         let made_with = holder.and_then(|(_, prefix)| RoutePolicy::from_address_prefix_len(prefix));
         let set = adapter.state()? == STATE_UP
             && holder.map(|(holder, _)| holder) == Some(luid)
             && made_with == Some(routes)
-            && wg_config::set_for(profile, adapter.configuration()?.as_bytes());
+            && wg_config::set_for(link, adapter.configuration()?.as_bytes());
         if set {
-            tracing::info!("kept the WireGuard adapter the last run handed over");
+            tracing::info!(
+                adapter = %self.kept.name(),
+                "kept the WireGuard adapter the last run handed over"
+            );
             *self.lock() = Some(adapter);
         }
         Ok(set)
     }
 
     fn hand_over(&self) -> Result<bool, Error> {
-        let Some(keeper) = &self.keeper else {
+        let Some(keeper) = self.keeper() else {
             self.down()?;
             return Ok(false);
         };
@@ -330,15 +357,15 @@ impl Shared {
             return Ok(false);
         }
         keeper
-            .keep(Kept::WireGuard)
+            .keep(self.kept)
             .map_err(Error::windows("asking the keeper to keep the adapter"))
     }
 
     /// Has the keeper remove its adapter; without a keeper there is none outside this process.
     fn release(&self) -> Result<(), Error> {
-        match &self.keeper {
+        match self.keeper() {
             Some(keeper) => keeper
-                .remove(Kept::WireGuard)
+                .remove(self.kept)
                 .map_err(Error::windows("asking the keeper to remove the adapter")),
             None => Ok(()),
         }
@@ -439,17 +466,17 @@ impl fmt::Debug for Adapter {
 }
 
 impl Adapter {
-    fn create(api: Arc<Api>) -> Result<Self, Error> {
-        let name = super::sys::wide(Kept::WireGuard.name());
-        let guid = GUID::from_u128(Kept::WireGuard.guid());
+    fn create(api: Arc<Api>, kept: Kept) -> Result<Self, Error> {
+        let name = super::sys::wide(&kept.name());
+        let guid = GUID::from_u128(kept.guid());
         // SAFETY: both strings are NUL-terminated and the GUID outlives the call.
         let handle = unsafe { (api.create)(name.as_ptr(), name.as_ptr(), &guid) };
         Self::from_handle(api, handle, "making the adapter")
     }
 
-    /// Opens the keeper's adapter by name, and checks that it is the one with `luid`.
-    fn open(api: Arc<Api>, luid: u64) -> Result<Self, Error> {
-        let name = super::sys::wide(Kept::WireGuard.name());
+    /// Opens the keeper's adapter `kept` by name, and checks that it is the one with `luid`.
+    fn open(api: Arc<Api>, luid: u64, kept: Kept) -> Result<Self, Error> {
+        let name = super::sys::wide(&kept.name());
         // SAFETY: the name is NUL-terminated and outlives the call.
         let handle = unsafe { (api.open)(name.as_ptr()) };
         let adapter = Self::from_handle(api, handle, "opening the keeper's adapter")?;
@@ -476,20 +503,20 @@ impl Adapter {
         })
     }
 
-    fn set_up(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), Error> {
-        self.configure(&Config::for_profile(profile))?;
-        let address = IpAddr::V4(profile.address());
+    fn set_up(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<(), Error> {
+        self.configure(&Config::for_link(link))?;
+        let address = IpAddr::V4(link.address);
         network::set_up_interface(AdapterSetup {
             luid: self.luid,
             family: Family::V4,
-            mtu: Some(u32::from(profile.node_mtu)),
+            mtu: Some(u32::from(link.mtu)),
         })
         .map_err(Error::windows("setting wg0's MTU"))?;
         network::add_address(self.luid, address, routes.address_prefix_len())
             .map_err(Error::windows("setting wg0's address"))?;
         self.set_state(STATE_UP)?;
         // The address' own prefix routes the overlay under `Full`; nothing is added otherwise.
-        for network in subnet_routes(profile, routes) {
+        for network in subnet_routes(link, routes) {
             self.route(&network)?;
         }
         Ok(())

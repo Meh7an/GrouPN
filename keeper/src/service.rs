@@ -113,7 +113,7 @@ fn run(status: ServiceStatusHandle, stopped: &mpsc::Receiver<()>) -> io::Result<
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 for adapter in lock(&holds).expire(Instant::now()) {
                     info!(
-                        adapter = adapter.name(),
+                        adapter = %adapter.name(),
                         "removed a kept adapter nobody claimed"
                     );
                 }

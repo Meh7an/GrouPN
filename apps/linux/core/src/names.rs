@@ -125,6 +125,11 @@ fn describe_agent(error: &AgentError) -> String {
         AgentError::PortInUse { port, by: None } => strings::error_port_in_use_unknown(*port),
         AgentError::RuleNotFound { .. } => strings::ERROR_RULE_NOT_FOUND.to_owned(),
         AgentError::ServiceNotFound { .. } => strings::ERROR_SERVICE_NOT_FOUND.to_owned(),
+        // The profile screens (v0.3 M2.3) give these their own wording; the agent's sentence is
+        // safe to show until then.
+        AgentError::ProfileNotFound { .. } | AgentError::ProfileConflict { .. } => {
+            error.to_string()
+        }
     }
 }
 

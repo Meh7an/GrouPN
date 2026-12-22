@@ -14,15 +14,16 @@ use shared::{
     CdnPort, CdnSettings, ClientProfile, ConnectionState, DeviceKind, DomainMatch, DomainProblem,
     EncodedKind, Exit, ExitFailure, ExitHealth, HealthCheck, HostNumber, LabelProblem,
     LocalService, Overlay, Peer, PeerName, PeerStatus, PhoneApp, PortHealth, Presence,
-    ProcessEntry, ProcessHealth, Profile, Protocol, Reachability, RealityPublicKey, RouteState,
-    Routes, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint,
-    ServiceEntry, ServiceSpec, ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth,
-    ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
+    ProcessEntry, ProcessHealth, Profile, ProfileId, ProfileStatus, Protocol, Reachability,
+    RealityPublicKey, RouteState, Routes, RoutingRule, RuleCounts, RuleError, RuleListKind,
+    RuleLists, Selection, ServerEndpoint, ServiceEntry, ServiceSpec, ShortId, StreamHealth,
+    TextProblem, Timestamp, TunnelHealth, ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
     api::{
         AddressChangeRequest, AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError,
         AuditLog, CDN_ON_STEP, FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction,
         SshSignature,
     },
+    tunnel::Slot,
 };
 
 /// Sends `value` through its message and the wire format, and checks it comes back equal.
@@ -190,8 +191,49 @@ fn test_agent_status_round_trips_in_every_connection_state() {
             adapter_enforcement: AdapterEnforcement::Exact,
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(healthy_check(StreamHealth::Flowing, PortHealth::Listening)),
+            profiles: vec![
+                profile_status("dehost", "10.66.0.0/24", 0, connection),
+                ProfileStatus {
+                    refused: Some("old's overlay overlaps dehost's".to_owned()),
+                    ..profile_status("old", "10.66.0.0/24", 2, ConnectionState::Off)
+                },
+            ],
         });
     }
+}
+
+/// A hub profile on `overlay` in `slot`, selected in slot 0.
+fn profile_status(
+    name: &str,
+    overlay: &str,
+    slot: u8,
+    connection: ConnectionState,
+) -> ProfileStatus {
+    let overlay: shared::Ipv4Network = overlay.parse().unwrap();
+    let [a, b, c, _] = overlay.network().octets();
+    ProfileStatus {
+        id: ProfileId::from_hub_key(WgPublicKey::from_bytes([slot; 32])),
+        name: name.parse().unwrap(),
+        overlay,
+        address: Ipv4Addr::new(a, b, c, 21),
+        slot: Slot::new(slot).unwrap(),
+        selected: slot == 0,
+        connection,
+        refused: None,
+    }
+}
+
+#[test]
+fn test_a_profile_status_with_a_slot_past_the_last_is_refused() {
+    let mut status = v1::ProfileStatus::from(profile_status(
+        "oracle",
+        "10.67.0.0/24",
+        1,
+        ConnectionState::Off,
+    ));
+    status.slot = 8;
+
+    assert!(ProfileStatus::try_from(status).is_err());
 }
 
 #[test]
@@ -213,6 +255,7 @@ fn test_agent_status_without_a_profile_round_trips() {
         adapter_enforcement: AdapterEnforcement::NotYet,
         address: None,
         health: None,
+        profiles: Vec::new(),
     });
 }
 
@@ -235,6 +278,7 @@ fn test_every_adapter_enforcement_round_trips_in_the_status() {
             adapter_enforcement: enforcement,
             address: None,
             health: None,
+            profiles: Vec::new(),
         };
         round_trip::<_, v1::AgentStatus>(status);
     }
@@ -1232,6 +1276,12 @@ fn test_every_error_round_trips() {
                 peer: name("nas-04"),
                 protocol: Protocol::Udp,
                 port: NonZeroU16::new(53).unwrap(),
+            },
+            AgentError::ProfileNotFound {
+                profile: "nowhere".to_owned(),
+            },
+            AgentError::ProfileConflict {
+                detail: "old's overlay 10.66.0.0/24 overlaps dehost's 10.66.0.0/24".to_owned(),
             },
         ]
         .into_iter()

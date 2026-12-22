@@ -136,6 +136,8 @@ impl Engine {
         }
         let resumed = Resumed {
             profile: saved.profile.clone(),
+            hub: saved.hub.clone(),
+            others: saved.profiles.clone(),
             selection: saved.selection.unwrap_or(shared::Selection {
                 profile: Profile::Lan,
                 exit: Exit::Reality,
@@ -185,7 +187,7 @@ impl Engine {
         selection: shared::Selection,
     ) -> Result<(), CoreError> {
         let profile = crate::bundle::phone_profile(bundle)?;
-        Ok(self.service()?.import_profile(profile, selection).await?)
+        Ok(self.service()?.replace_profile(profile, selection).await?)
     }
 
     pub async fn connect(&self, selection: Option<shared::Selection>) -> Result<(), CoreError> {
@@ -519,7 +521,7 @@ async fn import_first(service: &AgentService, state_dir: &std::path::Path) {
     };
     match crate::bundle::phone_profile(&bundle) {
         Ok(profile) => {
-            if let Err(error) = service.import_profile(profile, selection).await {
+            if let Err(error) = service.replace_profile(profile, selection).await {
                 warn!(?error, "importing the first hub failed");
             }
         }

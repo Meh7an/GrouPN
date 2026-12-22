@@ -28,7 +28,12 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail};
 use overlay_core::{Mode, TransportConfig};
 use router::Router;
-use shared::{ClientProfile, Exit, Timestamp, bundle::BundleFile, method::LOCAL_FRAME_UDP_PORT};
+use shared::{
+    ClientProfile, Exit, Timestamp,
+    bundle::BundleFile,
+    method::LOCAL_FRAME_UDP_PORT,
+    tunnel::{LinkSpec, Slot},
+};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
 use tokio::{
     sync::mpsc,
@@ -174,7 +179,7 @@ impl Agent {
         let control = read_control(&control_path)?;
         let wireguard = wireguard(dlls);
         wireguard
-            .up(&profile)
+            .up(&LinkSpec::hub(&profile, Slot::FIRST))
             .await
             .context("WireGuard did not come up")?;
         if strip {

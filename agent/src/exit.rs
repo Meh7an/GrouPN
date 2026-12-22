@@ -17,7 +17,10 @@ use tokio::{
 use tracing::warn;
 use transport::{Bind, Client, Event, Stream};
 
-use crate::parts::{Signal, Transport};
+use crate::{
+    parts::{Signal, Transport},
+    routing::VpnExit,
+};
 
 /// Opens wgframe's stream through the exit that is connected.
 #[derive(Debug, Clone)]
@@ -40,6 +43,15 @@ impl wgframe::Upstream for FrameUpstream {
 
 impl Transport for Client {
     type Upstream = FrameUpstream;
+    type RouterExit = VpnExit;
+
+    fn fresh(&self) -> Self {
+        Client::fresh(self)
+    }
+
+    fn router_exit(&self) -> VpnExit {
+        VpnExit::new(self.clone())
+    }
 
     async fn connect(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
         Client::connect(self, config, exit).await.map_err(|error| {

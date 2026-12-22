@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use shared::{AppId, Protocol};
+use shared::{AppId, ProfileId, Protocol, WgPublicKey};
 use simple_dns::TYPE;
 use smoltcp::{
     iface::{Config as IfaceConfig, Interface, SocketHandle, SocketSet},
@@ -616,6 +616,8 @@ impl Platform for Arc<FakePlatform> {
 pub const DOH_ANSWER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 99);
 /// What every flow through [`FakeExit`] starts its answer with.
 pub const VPN: &[u8] = b"vpn:";
+/// The profile the tests' plans send VPN flows through.
+pub const PROFILE: ProfileId = ProfileId::from_hub_key(WgPublicKey::from_bytes([4; 32]));
 
 #[derive(Debug, Default)]
 struct ExitState {

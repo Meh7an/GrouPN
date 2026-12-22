@@ -67,7 +67,11 @@ pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
 /// `BundleExported.qr` with `QrCode`, its bundle as a QR code to scan (v0.2 M4.2).
 /// Revision 22 adds `AdminAction.SetPhoneApp` and `AdminOutcome.PhoneAppSet`: a phone switched
 /// between the sing-box app and GrouPN's app, its keys and address kept (v0.2 M4.4).
-pub const CONTRACT_REVISION: u32 = 22;
+/// Revision 23 adds hub profiles (v0.3 M2.1): `ListProfiles`, `ConnectProfile`,
+/// `DisconnectProfile`, `SelectProfile`, `RenameProfile` and `RemoveProfile`,
+/// `AgentStatus.profiles` with `ProfileStatus`, `ImportBundleRequest.name`, and
+/// `AgentError.ProfileNotFound` and `ProfileConflict`.
+pub const CONTRACT_REVISION: u32 = 23;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

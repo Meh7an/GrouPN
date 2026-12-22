@@ -12,7 +12,7 @@ use std::{
 };
 
 use overlay_core::{PlanEntry, ROUTER_FAKE_IP_RANGE, RouterPlan};
-use shared::{AppPlatform, RoutingRule, RuleListKind};
+use shared::{AppPlatform, ProfileId, RoutingRule, RuleListKind};
 use tokio::{
     runtime::Handle,
     sync::{mpsc, watch},
@@ -188,7 +188,7 @@ impl<P: Platform, E: Exit> Router<P, E> {
         }
         let table = Table::new(plan);
         if !table.is_up() {
-            self.core.doh.forget();
+            self.core.exits.forget();
         }
         self.core.flows.switch(table);
         // An *always* application's marked traffic is routed into the TUN, whatever the routes.
@@ -237,6 +237,13 @@ impl<P: Platform, E: Exit> Router<P, E> {
     /// router lives.
     pub fn platform(&self) -> &P {
         &self.core.platform
+    }
+
+    /// Gives each connected profile its own exit (v0.3 M2.1): a flow the plan sends through a
+    /// profile's VPN takes that profile's exit, and a profile with none counts as down. With none
+    /// set, as before, every VPN flow takes the exit the router was made with.
+    pub fn set_exits(&self, exits: Vec<(ProfileId, E)>) {
+        self.core.exits.set(exits);
     }
 
     /// Resolves a name on the physical network, past the router and the exit.
@@ -352,7 +359,7 @@ impl<P: Platform, E: Exit> Router<P, E> {
     /// Ends the flows, then stops the stack's thread, which closes the TUN.
     async fn end(&self, mut running: Running) {
         self.core.close();
-        self.core.doh.forget();
+        self.core.exits.forget();
         running.stop();
         if let Some(thread) = running.thread.take() {
             // A panic in the stack has been reported by its guard.

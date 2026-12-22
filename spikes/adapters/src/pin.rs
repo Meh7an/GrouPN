@@ -18,7 +18,7 @@ use overlay_core::{
     Mode, PlanEntry, PlanMatch, Route, RouterInput, RouterPlan, TunnelState, WhenDown,
 };
 use router::{Device, NetworkConfig, PacketIo, PhysicalPath, Platform, TunConfig, Wake};
-use shared::{RoutingRule, RuleListKind, RuleLists};
+use shared::{ProfileId, RoutingRule, RuleListKind, RuleLists, WgPublicKey};
 use socket2::{Domain, SockRef, Socket};
 use tokio::sync::watch;
 
@@ -55,7 +55,8 @@ pub fn plan(mode: Mode, pins: &[Pin], server: Ipv4Addr, tunnel_up: bool) -> Rout
             TunnelState::Down
         },
         when_down: WhenDown::Wait,
-        server_address: server,
+        exit: Some(ProfileId::from_hub_key(WgPublicKey::from_bytes([0; 32]))),
+        hub_addresses: &[server],
         pins: &[],
         apps_capture_all: false,
     });

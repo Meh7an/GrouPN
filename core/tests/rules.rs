@@ -14,8 +14,8 @@ use overlay_core::{
 };
 use serde::Deserialize;
 use shared::{
-    DomainMatch, Exit, Peer, Profile, RoutingRule, RuleListKind, RuleLists, ServerSettings,
-    ServerState,
+    DomainMatch, Exit, Peer, Profile, ProfileId, RoutingRule, RuleListKind, RuleLists,
+    ServerSettings, ServerState, WgPublicKey,
 };
 
 #[derive(Deserialize)]
@@ -198,7 +198,8 @@ fn test_router_plans_match_goldens() {
             mode,
             tunnel,
             when_down,
-            server_address: Ipv4Addr::new(203, 0, 113, 10),
+            exit: Some(ProfileId::from_hub_key(WgPublicKey::from_bytes([4; 32]))),
+            hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
             pins: &[],
             apps_capture_all: false,
         });

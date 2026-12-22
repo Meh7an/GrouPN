@@ -89,7 +89,9 @@ impl Dlls {
 
     fn api(&mut self, adapter: Adapter) -> Result<Arc<Api>, String> {
         let (slot, file, prefix) = match adapter {
-            Adapter::WireGuard => (&mut self.wireguard, "wireguard.dll", "WireGuard"),
+            Adapter::WireGuard | Adapter::WireGuardSlot(_) => {
+                (&mut self.wireguard, "wireguard.dll", "WireGuard")
+            }
             Adapter::Router => (&mut self.wintun, "wintun.dll", "Wintun"),
         };
         if let Some(api) = slot {
@@ -106,7 +108,7 @@ impl Maker for Dlls {
 
     fn make(&mut self, adapter: Adapter) -> Result<DllAdapter, String> {
         let api = self.api(adapter)?;
-        let name = wide(adapter.name());
+        let name = wide(&adapter.name());
         let guid = GUID::from_u128(adapter.guid());
         // SAFETY: both strings are NUL-terminated and the GUID outlives the call.
         let handle = unsafe { (api.create)(name.as_ptr(), name.as_ptr(), &guid) };

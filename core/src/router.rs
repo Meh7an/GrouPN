@@ -20,11 +20,15 @@
 //! [`RouterInput::apps_capture_all`], and while an *always* application rule exists the TUN
 //! takes all traffic in every mode ([`RouterPlan::app_capture`]); the router sends what no rule
 //! claims straight back out.
+//!
+//! Several hubs (v0.3 M2.1): [`Route::Vpn`] names the profile whose exit carries the flow, which
+//! is the selected one until profile rules (M2.2), and every connected hub's address stays out of
+//! the capture.
 
 use std::{fmt, net::Ipv4Addr, num::NonZeroU16, str::FromStr};
 
 use serde::Serialize;
-use shared::{AppPlatform, Protocol, RoutingRule, RuleListKind, RuleLists};
+use shared::{AppPlatform, ProfileId, Protocol, RoutingRule, RuleListKind, RuleLists};
 
 use crate::rules::{self, AppMatcher, Matcher, cidr_text};
 
@@ -102,7 +106,8 @@ pub enum TunnelState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Route {
-    Vpn,
+    /// Through the exit of this profile's hub.
+    Vpn(ProfileId),
     Direct,
     /// Reset at once, so the app retries soon instead of waiting on a dead path.
     Refuse,
@@ -114,7 +119,7 @@ pub enum Route {
 impl fmt::Display for Route {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Vpn => "vpn",
+            Self::Vpn(_) => "vpn",
             Self::Direct => "direct",
             Self::Refuse => "refuse",
             Self::Pinned => "pinned",
@@ -136,19 +141,23 @@ pub struct ServicePin {
 pub struct Policy {
     pub mode: Mode,
     pub when_down: WhenDown,
+    /// The profile whose exit carries the VPN flows: the selected one; `None` without a profile,
+    /// which no flow goes through.
+    pub exit: Option<ProfileId>,
 }
 
 impl Policy {
     /// `verdict` is the domain's list if the flow's domain matched one, else the address's.
     pub fn route(&self, verdict: Option<RuleListKind>, target: Ipv4Addr, tunnel_up: bool) -> Route {
-        match verdict {
-            Some(RuleListKind::Never) => Route::Direct,
-            Some(RuleListKind::Always) if tunnel_up => Route::Vpn,
+        let vpn = self.exit.filter(|_| tunnel_up).map(Route::Vpn);
+        match (verdict, vpn) {
+            (Some(RuleListKind::Never), _) => Route::Direct,
+            (Some(RuleListKind::Always), Some(vpn)) => vpn,
             // Decision 9: *always* entries fail open until the tunnel recovers.
-            Some(RuleListKind::Always) => Route::Direct,
-            None if !self.mode.captures_all() || is_private(target) => Route::Direct,
-            None if tunnel_up => Route::Vpn,
-            None => match self.when_down {
+            (Some(RuleListKind::Always), None) => Route::Direct,
+            (None, _) if !self.mode.captures_all() || is_private(target) => Route::Direct,
+            (None, Some(vpn)) => vpn,
+            (None, None) => match self.when_down {
                 WhenDown::Wait => Route::Refuse,
                 WhenDown::Direct => Route::Direct,
             },
@@ -173,8 +182,11 @@ pub struct RouterInput<'a> {
     pub mode: Mode,
     pub tunnel: TunnelState,
     pub when_down: WhenDown,
-    /// The exit's own address, kept out of the capture so the tunnel never loops into itself.
-    pub server_address: Ipv4Addr,
+    /// The profile whose exit carries the VPN flows, as [`Policy::exit`].
+    pub exit: Option<ProfileId>,
+    /// Every connected hub's own address, kept out of the capture so no tunnel loops into
+    /// itself.
+    pub hub_addresses: &'a [Ipv4Addr],
     /// The pinned services that apply in this state, already chosen by the caller: none where the
     /// overlay is routed anyway.
     pub pins: &'a [ServicePin],
@@ -226,6 +238,8 @@ pub struct RouterPlan {
     pub tunnel: TunnelState,
     /// What unmatched internet traffic does while the tunnel is down.
     pub when_down: WhenDown,
+    /// The profile whose exit carries the VPN flows.
+    pub exit: Option<ProfileId>,
     /// The routes the TUN takes. Empty means the agent needs no TUN in this state.
     pub tun_routes: Vec<String>,
     /// Routes kept on the physical interface although a TUN route covers them.
@@ -260,18 +274,26 @@ impl RouterPlan {
             mode,
             tunnel,
             when_down,
-            server_address,
+            exit,
+            hub_addresses,
             pins,
             apps_capture_all,
         } = input;
-        let policy = Policy { mode, when_down };
+        let policy = Policy {
+            mode,
+            when_down,
+            exit,
+        };
         let up = tunnel == TunnelState::Up;
         let public = Ipv4Addr::new(192, 0, 2, 1);
         let private = Ipv4Addr::new(192, 168, 0, 1);
 
         let always_app = rules::current_apps(lists).any(|(_, list)| list == RuleListKind::Always);
         let app_capture = apps_capture_all && always_app;
-        let server = (server_address, 32);
+        let mut hubs: Vec<(Ipv4Addr, u8)> =
+            hub_addresses.iter().map(|&address| (address, 32)).collect();
+        hubs.sort_unstable();
+        hubs.dedup();
         let mut fake_ip_domains = rules::domain_names(lists, RuleListKind::Always);
         let (mut tun_routes, excluded_routes) = if mode.captures_all() || app_capture {
             // An *always* application rule decides before an address rule, so no *never* range
@@ -279,20 +301,19 @@ impl RouterPlan {
             let never = rules::excludable_never_networks(lists)
                 .into_iter()
                 .filter(|&network| !app_capture && !rules::holds(FAKE_IP_NETWORK, network));
-            let excluded = std::iter::once(server)
-                .chain(never)
-                .map(cidr_text)
-                .collect();
+            let excluded = hubs.iter().copied().chain(never).map(cidr_text).collect();
             (SPLIT_DEFAULT.map(str::to_owned).to_vec(), excluded)
         } else {
             let mut captured = rules::networks(lists, RuleListKind::Always);
-            captured.retain(|&network| network != server);
-            let excluded = captured
+            captured.retain(|network| !hubs.contains(network));
+            let excluded = hubs
                 .iter()
-                .any(|&network| rules::holds(network, server))
-                .then(|| cidr_text(server));
+                .copied()
+                .filter(|&hub| captured.iter().any(|&network| rules::holds(network, hub)))
+                .map(cidr_text)
+                .collect();
             let routes = captured.into_iter().map(cidr_text).collect();
-            (routes, Vec::from_iter(excluded))
+            (routes, excluded)
         };
         // With no *always* entry in `off` and `lan` nothing is captured, so *never* names need no
         // stand-in either.
@@ -303,7 +324,7 @@ impl RouterPlan {
             tun_routes.push(ROUTER_FAKE_IP_RANGE.to_owned());
         }
 
-        let pins = distinct_pins(pins, server_address);
+        let pins = distinct_pins(pins, hub_addresses);
         let mut addresses: Vec<Ipv4Addr> = pins.iter().map(|pin| pin.address).collect();
         addresses.dedup();
         // After the FakeIP logic above: a pin opens the TUN but gives the names no stand-ins.
@@ -337,6 +358,7 @@ impl RouterPlan {
             mode,
             tunnel,
             when_down,
+            exit,
             tun_routes,
             excluded_routes,
             fake_ip_range: (!fake_ip_domains.is_empty()).then_some(ROUTER_FAKE_IP_RANGE),
@@ -368,6 +390,7 @@ impl RouterPlan {
         Policy {
             mode: self.mode,
             when_down: self.when_down,
+            exit: self.exit,
         }
     }
 
@@ -377,13 +400,13 @@ impl RouterPlan {
     }
 }
 
-/// `pins` sorted by address, port and protocol, without duplicates and without the exit's own
+/// `pins` sorted by address, port and protocol, without duplicates and without a hub's own
 /// address.
-fn distinct_pins(pins: &[ServicePin], server_address: Ipv4Addr) -> Vec<ServicePin> {
+fn distinct_pins(pins: &[ServicePin], hub_addresses: &[Ipv4Addr]) -> Vec<ServicePin> {
     let mut pins: Vec<ServicePin> = pins
         .iter()
         .copied()
-        .filter(|pin| pin.address != server_address)
+        .filter(|pin| !hub_addresses.contains(&pin.address))
         .collect();
     pins.sort_by_key(|pin| (pin.address, pin.port, pin.protocol.as_str()));
     pins.dedup();
@@ -400,9 +423,15 @@ mod tests {
     const ALWAYS: Option<RuleListKind> = Some(RuleListKind::Always);
     const NEVER: Option<RuleListKind> = Some(RuleListKind::Never);
     const SERVER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 10);
+    const EXIT: ProfileId = ProfileId::from_hub_key(shared::WgPublicKey::from_bytes([4; 32]));
+    const VPN: Route = Route::Vpn(EXIT);
 
     fn policy(mode: Mode, when_down: WhenDown) -> Policy {
-        Policy { mode, when_down }
+        Policy {
+            mode,
+            when_down,
+            exit: Some(EXIT),
+        }
     }
 
     fn plan(lists: &RuleLists, mode: Mode, tunnel: TunnelState) -> RouterPlan {
@@ -420,7 +449,8 @@ mod tests {
             mode,
             tunnel,
             when_down: WhenDown::Wait,
-            server_address: SERVER,
+            exit: Some(EXIT),
+            hub_addresses: &[SERVER],
             pins,
             apps_capture_all: false,
         })
@@ -432,7 +462,8 @@ mod tests {
             mode,
             tunnel: TunnelState::Up,
             when_down: WhenDown::Wait,
-            server_address: SERVER,
+            exit: Some(EXIT),
+            hub_addresses: &[SERVER],
             pins: &[],
             apps_capture_all,
         })
@@ -462,7 +493,7 @@ mod tests {
         for mode in Mode::ALL {
             let policy = policy(mode, WhenDown::Wait);
 
-            assert_eq!(policy.route(ALWAYS, PUBLIC, true), Route::Vpn);
+            assert_eq!(policy.route(ALWAYS, PUBLIC, true), VPN);
             assert_eq!(policy.route(ALWAYS, PUBLIC, false), Route::Direct);
         }
     }
@@ -485,7 +516,7 @@ mod tests {
         );
         assert_eq!(
             policy(Mode::Full, WhenDown::Wait).route(None, PUBLIC, true),
-            Route::Vpn
+            VPN
         );
         assert_eq!(
             policy(Mode::Internet, WhenDown::Wait).route(None, PUBLIC, false),
@@ -507,7 +538,7 @@ mod tests {
         );
         assert_eq!(
             policy.route(ALWAYS, Ipv4Addr::new(192, 168, 1, 63), true),
-            Route::Vpn
+            VPN
         );
     }
 
@@ -536,7 +567,7 @@ mod tests {
             ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]
         );
         assert_eq!(full.excluded_routes, ["203.0.113.10/32"]);
-        assert_eq!(full.unmatched, Route::Vpn);
+        assert_eq!(full.unmatched, VPN);
         assert_eq!(full.policy().when_down, WhenDown::Wait);
     }
 
@@ -724,8 +755,8 @@ mod tests {
                 ("pin", Route::Pinned),
                 ("address", Route::Refuse),
                 ("address", Route::Refuse),
-                ("list", Route::Vpn),
-                ("list", Route::Vpn),
+                ("list", VPN),
+                ("list", VPN),
                 ("list", Route::Direct),
             ]
         );
@@ -761,7 +792,8 @@ mod tests {
                     mode,
                     tunnel: TunnelState::Down,
                     when_down,
-                    server_address: SERVER,
+                    exit: Some(EXIT),
+                    hub_addresses: &[SERVER],
                     pins: &pins,
                     apps_capture_all: false,
                 });
@@ -854,7 +886,7 @@ mod tests {
             assert_eq!(plan.unmatched, Route::Direct, "{mode:?}");
             assert_eq!(plan.unmatched_private, Route::Direct);
         }
-        assert_eq!(app_plan(&lists, Mode::Full, true).unmatched, Route::Vpn);
+        assert_eq!(app_plan(&lists, Mode::Full, true).unmatched, VPN);
     }
 
     #[test]
@@ -947,7 +979,7 @@ mod tests {
                 "10.9.0.0/16"
             ]
         );
-        assert_eq!(plan.entries[2].route, Route::Vpn);
+        assert_eq!(plan.entries[2].route, VPN);
         assert_eq!(plan.entries[3].route, Route::Direct);
     }
 
@@ -1000,5 +1032,82 @@ mod tests {
         assert!(json.get("app_capture").is_none());
         assert_eq!(json["entries"][0]["rule"]["domain_suffix"], "a.example");
         assert_eq!(json["entries"][0]["list"], "always");
+    }
+
+    const SECOND_HUB: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
+
+    fn hubs_plan(lists: &RuleLists, mode: Mode, pins: &[ServicePin]) -> RouterPlan {
+        RouterPlan::new(RouterInput {
+            lists,
+            mode,
+            tunnel: TunnelState::Up,
+            when_down: WhenDown::Wait,
+            exit: Some(EXIT),
+            hub_addresses: &[SECOND_HUB, SERVER, SECOND_HUB],
+            pins,
+            apps_capture_all: false,
+        })
+    }
+
+    #[test]
+    fn test_every_connected_hub_stays_out_of_a_full_capture_once() {
+        let plan = hubs_plan(&RuleLists::new(), Mode::Full, &[]);
+
+        assert_eq!(
+            plan.excluded_routes,
+            ["198.51.100.20/32", "203.0.113.10/32"]
+        );
+        assert_eq!(plan.unmatched, VPN);
+    }
+
+    #[test]
+    fn test_only_the_hubs_an_always_network_covers_are_kept_out_of_it() {
+        let lists = lists(&["198.51.100.0/24", "198.51.100.20"], &[]);
+
+        let plan = hubs_plan(&lists, Mode::Off, &[]);
+
+        assert_eq!(plan.tun_routes, ["198.51.100.0/24"]);
+        assert_eq!(plan.excluded_routes, ["198.51.100.20/32"]);
+    }
+
+    #[test]
+    fn test_a_pin_on_any_hubs_address_is_dropped() {
+        let on_hub = ServicePin {
+            address: SECOND_HUB,
+            protocol: Protocol::Tcp,
+            port: NonZeroU16::new(22).unwrap(),
+        };
+        let kept = pin(1, Protocol::Tcp, 22);
+
+        let plan = hubs_plan(&RuleLists::new(), Mode::Off, &[on_hub, kept]);
+
+        assert_eq!(plan.pins, [kept]);
+    }
+
+    #[test]
+    fn test_without_an_exit_profile_nothing_goes_through_the_vpn() {
+        let lists = lists(&["example.com"], &[]);
+        let plan = RouterPlan::new(RouterInput {
+            lists: &lists,
+            mode: Mode::Full,
+            tunnel: TunnelState::Up,
+            when_down: WhenDown::Wait,
+            exit: None,
+            hub_addresses: &[],
+            pins: &[],
+            apps_capture_all: false,
+        });
+
+        assert_eq!(plan.entries[0].route, Route::Direct);
+        assert_eq!(plan.unmatched, Route::Refuse);
+        assert_eq!(plan.excluded_routes, Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_a_vpn_route_serializes_with_its_profile() {
+        let json = serde_json::to_value(VPN).unwrap();
+
+        assert_eq!(json["vpn"], EXIT.to_text());
+        assert_eq!(VPN.to_string(), "vpn");
     }
 }

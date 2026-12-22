@@ -1,12 +1,15 @@
-//! wg0 as a kernel WireGuard link set up over netlink: the link, its key and peer, address, MTU
-//! and routes, then what gen.py's PostUp did (app peers' MTU routes, IP forwarding). The key goes
-//! straight to the kernel, never to disk. The link outlives the process, so a crash leaves it up
-//! until [`WireGuard::sweep`] or the next `up`, and an agent restarted for an upgrade keeps it
-//! ([`WireGuard::adopt`]), with the TCP sessions on its address.
+//! A hub's WireGuard link as a kernel WireGuard link set up over netlink: the link, its key and
+//! peer, address, MTU and routes, then what gen.py's PostUp did (app peers' MTU routes, IP
+//! forwarding). The key goes straight to the kernel, never to disk. The link outlives the process,
+//! so a crash leaves it up until [`WireGuard::sweep`] or the next `up`, and an agent restarted for
+//! an upgrade keeps it ([`WireGuard::adopt`]), with the TCP sessions on its address.
+//!
+//! Each connected hub has a link of its own, named by its slot (v0.3 M2.1): slot 0 keeps 0.2.x's
+//! `groupn`, slot n is `groupn<n>`.
 
 use std::{
     fs, io,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, SocketAddr},
     num::NonZeroU32,
 };
 
@@ -22,7 +25,10 @@ use router::Network;
 use rtnetlink::packet_core::{
     NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
 };
-use shared::{ClientProfile, Ipv4Network, Overlay, Timestamp, method::LOCAL_FRAME_UDP_PORT};
+use shared::{
+    Ipv4Network, Overlay, Timestamp,
+    tunnel::{LinkSpec, Slot},
+};
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::Mutex;
 
@@ -32,15 +38,26 @@ use crate::{
     overlay::{RoutePolicy, subnet_routes},
 };
 
-/// The link's name. Never `wg0`: the old setup's wg-quick link has that name.
+/// The first slot's link name. Never `wg0`: the old setup's wg-quick link has that name.
 pub const LINK_NAME: &str = "groupn";
-/// Seconds between keepalives, as gen.py's confs have it.
-const KEEPALIVE_SECS: u16 = 25;
 const IP_FORWARD: &str = "/proc/sys/net/ipv4/ip_forward";
 /// The discard port: the hub drops the datagram after its WireGuard has seen it.
 const DISCARD_PORT: u16 = 9;
 
-/// Why wg0 could not be brought up or read.
+/// The name of `slot`'s link: [`LINK_NAME`], then `groupn1` and on.
+pub fn link_name(slot: Slot) -> String {
+    match slot.index() {
+        0 => LINK_NAME.to_owned(),
+        index => format!("{LINK_NAME}{index}"),
+    }
+}
+
+/// The names of every slot's link, which are this agent's and never the physical path.
+pub fn link_names() -> Vec<String> {
+    Slot::all().map(link_name).collect()
+}
+
+/// Why a link could not be brought up or read.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -61,7 +78,7 @@ impl Error {
     }
 }
 
-/// wg0's state and counters.
+/// A link's state and counters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Stats {
     pub up: bool,
@@ -71,27 +88,48 @@ pub struct Stats {
     pub sent_bytes: u64,
 }
 
-/// wg0 on Linux, run on the tokio runtime it is called on.
-#[derive(Debug, Default)]
+/// One slot's link on Linux, run on the tokio runtime it is called on.
+#[derive(Debug)]
 pub struct WireGuard {
+    name: String,
     // One change at a time: `up` replaces the link that `down` removes.
     changing: Mutex<()>,
 }
 
+impl Default for WireGuard {
+    fn default() -> Self {
+        Self::for_slot(Slot::FIRST)
+    }
+}
+
 impl WireGuard {
+    /// The first slot's link.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Brings wg0 up for `profile` with every route, replacing the one that is up.
+    /// The link of `slot`.
+    pub fn for_slot(slot: Slot) -> Self {
+        Self {
+            name: link_name(slot),
+            changing: Mutex::new(()),
+        }
+    }
+
+    /// The link's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Brings the link up as `link` says with every route, replacing the one that is up.
     ///
     /// # Errors
     /// Returns why the link could not be made or set up; nothing of it is left then.
-    pub async fn up(&self, profile: &ClientProfile) -> Result<(), Error> {
-        self.up_with(profile, RoutePolicy::Full).await
+    pub async fn up(&self, link: &LinkSpec) -> Result<(), Error> {
+        self.up_with(link, RoutePolicy::Full).await
     }
 
-    /// Brings wg0 up for `profile` as `routes` says, replacing the one that is up: the link is
+    /// Brings the link up as `link` and `routes` say, replacing the one that is up: the link is
     /// removed and made again, which is also how a change of policy is made. With
     /// [`RoutePolicy::PinnedOnly`] the link holds the overlay address as a `/32` and the kernel
     /// has no route on it; the kernel's connected route comes from the address' prefix, and the
@@ -100,14 +138,14 @@ impl WireGuard {
     ///
     /// # Errors
     /// Returns why the link could not be made or set up; nothing of it is left then.
-    pub async fn up_with(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), Error> {
+    pub async fn up_with(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<(), Error> {
         let _changing = self.changing.lock().await;
         let netlink = Netlink::connect().map_err(Error::kernel("opening netlink"))?;
         netlink
-            .delete_link(LINK_NAME)
+            .delete_link(&self.name)
             .await
             .map_err(Error::kernel("removing the link up before"))?;
-        let address = IpAddr::V4(profile.address());
+        let address = IpAddr::V4(link.address);
         if let Some(index) = netlink
             .holder_of(address)
             .await
@@ -123,26 +161,26 @@ impl WireGuard {
             });
         }
         let index = netlink
-            .add_wireguard(LINK_NAME)
+            .add_wireguard(&self.name)
             .await
             .map_err(Error::kernel("making the WireGuard link"))?;
-        let set_up = set_up(&netlink, index, profile, routes).await;
+        let set_up = self.set_up(&netlink, index, link, routes).await;
         if set_up.is_err()
-            && let Err(error) = netlink.delete_link(LINK_NAME).await
+            && let Err(error) = netlink.delete_link(&self.name).await
         {
-            tracing::warn!(%error, "removing the half-made link failed");
+            tracing::warn!(%error, link = %self.name, "removing the half-made link failed");
         }
         set_up
     }
 
     /// Keeps the link an earlier run of the agent handed over, with its key, peer session, address
-    /// and routes, when it is up and set for `profile`. Returns whether it was kept; `up` makes
+    /// and routes, when it is up and set as `link` says. Returns whether it was kept; `up` makes
     /// one otherwise.
     ///
     /// # Errors
     /// Returns why the kernel could not be asked.
-    pub async fn adopt(&self, profile: &ClientProfile) -> Result<bool, Error> {
-        self.adopt_with(profile, RoutePolicy::Full).await
+    pub async fn adopt(&self, link: &LinkSpec) -> Result<bool, Error> {
+        self.adopt_with(link, RoutePolicy::Full).await
     }
 
     /// As [`adopt`](Self::adopt), for a link made with `routes`: one made with the other policy
@@ -150,34 +188,30 @@ impl WireGuard {
     ///
     /// # Errors
     /// Returns why the kernel could not be asked.
-    pub async fn adopt_with(
-        &self,
-        profile: &ClientProfile,
-        routes: RoutePolicy,
-    ) -> Result<bool, Error> {
+    pub async fn adopt_with(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<bool, Error> {
         let _changing = self.changing.lock().await;
         let netlink = Netlink::connect().map_err(Error::kernel("opening netlink"))?;
-        let Some(link) = netlink
-            .link(LINK_NAME)
+        let Some(found) = netlink
+            .link(&self.name)
             .await
             .map_err(Error::kernel("reading the link"))?
         else {
             return Ok(false);
         };
         let holder = netlink
-            .holder_with_prefix(IpAddr::V4(profile.address()))
+            .holder_with_prefix(IpAddr::V4(link.address))
             .await
             .map_err(Error::kernel("reading this machine's addresses"))?;
         let made_with = holder.and_then(|(_, prefix)| RoutePolicy::from_address_prefix_len(prefix));
-        if !link.up
-            || holder.map(|(index, _)| index) != Some(link.index)
+        if !found.up
+            || holder.map(|(index, _)| index) != Some(found.index)
             || made_with != Some(routes)
         {
             return Ok(false);
         }
         let messages = request(
             WireguardCmd::GetDevice,
-            vec![WireguardAttribute::IfName(LINK_NAME.to_owned())],
+            vec![WireguardAttribute::IfName(self.name.clone())],
             NLM_F_REQUEST | NLM_F_DUMP,
         )
         .await
@@ -186,17 +220,17 @@ impl WireGuard {
             .into_iter()
             .flat_map(|message| message.attributes)
             .collect();
-        let kept = set_for(profile, &attributes);
+        let kept = set_for(link, &attributes);
         if kept {
             tracing::info!(
-                link = LINK_NAME,
+                link = %self.name,
                 "kept the WireGuard link the last run handed over"
             );
         }
         Ok(kept)
     }
 
-    /// Takes wg0 down; nothing to take down is no error.
+    /// Takes the link down; nothing to take down is no error.
     ///
     /// # Errors
     /// Returns why the link could not be removed.
@@ -204,7 +238,7 @@ impl WireGuard {
         let _changing = self.changing.lock().await;
         let netlink = Netlink::connect().map_err(Error::kernel("opening netlink"))?;
         netlink
-            .delete_link(LINK_NAME)
+            .delete_link(&self.name)
             .await
             .map(drop)
             .map_err(Error::kernel("removing the link"))
@@ -218,25 +252,25 @@ impl WireGuard {
         let _changing = self.changing.lock().await;
         let netlink = Netlink::connect().map_err(Error::kernel("opening netlink"))?;
         if netlink
-            .delete_link(LINK_NAME)
+            .delete_link(&self.name)
             .await
             .map_err(Error::kernel("removing the link"))?
         {
-            tracing::info!(link = LINK_NAME, "swept the WireGuard link a crash left");
+            tracing::info!(link = %self.name, "swept the WireGuard link a crash left");
         }
         Ok(())
     }
 
-    /// Sends the hub one datagram through wg0, to its discard port. wgframe's stream was just
-    /// replaced, and the hub's WireGuard keeps sending to the old stream's endpoint until a
+    /// Sends the hub one datagram through the link, to its discard port. wgframe's stream was
+    /// just replaced, and the hub's WireGuard keeps sending to the old stream's endpoint until a
     /// packet from this device shows it the new one (M0.4 measured 15 s of silence without it).
     ///
     /// # Errors
     /// Returns why the link or the socket failed; a missing link is [`io::ErrorKind::NotFound`].
     pub async fn nudge(&self, overlay: Overlay) -> io::Result<()> {
         let netlink = Netlink::connect()?;
-        let link = netlink.link(LINK_NAME).await?.ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, format!("{LINK_NAME} is not up"))
+        let link = netlink.link(&self.name).await?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, format!("{} is not up", self.name))
         })?;
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
         socket.bind_device_by_index_v4(NonZeroU32::new(link.index))?;
@@ -245,20 +279,20 @@ impl WireGuard {
         Ok(())
     }
 
-    /// Reads wg0's state and counters.
+    /// Reads the link's state and counters.
     ///
     /// # Errors
     /// Returns why the kernel could not be asked.
     pub async fn stats(&self) -> Result<Stats, Error> {
         let netlink = Netlink::connect().map_err(Error::kernel("opening netlink"))?;
         let Some(link) = netlink
-            .link(LINK_NAME)
+            .link(&self.name)
             .await
             .map_err(Error::kernel("reading the link"))?
         else {
             return Ok(Stats::default());
         };
-        let peer = peer_counters()
+        let peer = peer_counters(&self.name)
             .await
             .map_err(Error::kernel("reading WireGuard's peer"))?;
         Ok(Stats {
@@ -267,61 +301,58 @@ impl WireGuard {
             ..peer
         })
     }
-}
 
-async fn set_up(
-    netlink: &Netlink,
-    index: u32,
-    profile: &ClientProfile,
-    policy: RoutePolicy,
-) -> Result<(), Error> {
-    configure(profile)
-        .await
-        .map_err(Error::kernel("configuring WireGuard"))?;
-    netlink
-        .add_address(
-            index,
-            IpAddr::V4(profile.address()),
-            policy.address_prefix_len(),
-        )
-        .await
-        .map_err(Error::kernel("setting the link's address"))?;
-    netlink
-        .set_up(index, u32::from(profile.node_mtu))
-        .await
-        .map_err(Error::kernel("bringing the link up"))?;
-    for route in routes(profile, policy) {
-        netlink
-            .add_route(&route)
+    async fn set_up(
+        &self,
+        netlink: &Netlink,
+        index: u32,
+        link: &LinkSpec,
+        policy: RoutePolicy,
+    ) -> Result<(), Error> {
+        configure(&self.name, link)
             .await
-            .map_err(Error::kernel("adding a route"))?;
+            .map_err(Error::kernel("configuring WireGuard"))?;
+        netlink
+            .add_address(index, IpAddr::V4(link.address), policy.address_prefix_len())
+            .await
+            .map_err(Error::kernel("setting the link's address"))?;
+        netlink
+            .set_up(index, u32::from(link.mtu))
+            .await
+            .map_err(Error::kernel("bringing the link up"))?;
+        for route in routes(&self.name, link, policy) {
+            netlink
+                .add_route(&route)
+                .await
+                .map_err(Error::kernel("adding a route"))?;
+        }
+        // Not a route: it lets the kernel forward what the hub sends to this node's published
+        // subnets, which holds whatever this device's own traffic is routed through.
+        if link.forwards {
+            forward_ip().map_err(Error::kernel("turning IP forwarding on"))?;
+        }
+        Ok(())
     }
-    // Not a route: it lets the kernel forward what the hub sends to this node's published
-    // subnets, which holds whatever this device's own traffic is routed through.
-    if !profile.peer.subnets().is_empty() {
-        forward_ip().map_err(Error::kernel("turning IP forwarding on"))?;
-    }
-    Ok(())
 }
 
 /// The routes on the link: the published subnets (the address covers the overlay), then each
 /// phone's route at the app MTU, as gen.py's PostUp has them. None under
 /// [`RoutePolicy::PinnedOnly`].
-fn routes(profile: &ClientProfile, policy: RoutePolicy) -> Vec<Route> {
+fn routes(name: &str, link: &LinkSpec, policy: RoutePolicy) -> Vec<Route> {
     if !policy.installs_routes() {
         return Vec::new();
     }
-    let subnets = subnet_routes(profile, policy)
+    let subnets = subnet_routes(link, policy)
         .into_iter()
-        .map(|network| Route::on_link(network_of(&network), LINK_NAME));
-    let phones = profile.app_hosts.iter().map(|host| Route {
-        mtu: Some(u32::from(profile.app_mtu)),
+        .map(|network| Route::on_link(network_of(&network), name));
+    let phones = link.capped.iter().map(|&address| Route {
+        mtu: Some(u32::from(link.capped_mtu)),
         ..Route::on_link(
             Network {
-                address: IpAddr::V4(host.address(profile.overlay)),
+                address: IpAddr::V4(address),
                 prefix_len: 32,
             },
-            LINK_NAME,
+            name,
         )
     });
     subnets.chain(phones).collect()
@@ -345,62 +376,74 @@ fn forward_ip() -> io::Result<()> {
     Ok(())
 }
 
-/// The device's configuration: its key, and the hub as its only peer at wgframe's UDP port.
-fn device(profile: &ClientProfile) -> Vec<WireguardAttribute> {
-    let allowed_ips = profile
-        .lan_routes
+/// The device's configuration: its key, and its peers at their endpoints.
+fn device(name: &str, link: &LinkSpec) -> Vec<WireguardAttribute> {
+    let peers = link
+        .peers
         .iter()
-        .map(|network| {
-            WireguardAllowedIp(vec![
-                WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv4),
-                WireguardAllowedIpAttr::IpAddr(IpAddr::V4(network.network())),
-                WireguardAllowedIpAttr::Cidr(network.prefix_len()),
-            ])
+        .map(|peer| {
+            let allowed_ips = peer
+                .allowed
+                .iter()
+                .map(|network| {
+                    WireguardAllowedIp(vec![
+                        WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv4),
+                        WireguardAllowedIpAttr::IpAddr(IpAddr::V4(network.network())),
+                        WireguardAllowedIpAttr::Cidr(network.prefix_len()),
+                    ])
+                })
+                .collect();
+            let mut attributes = vec![
+                WireguardPeerAttribute::PublicKey(*peer.public_key.as_bytes()),
+                WireguardPeerAttribute::Flags(WireguardPeerFlags::ReplaceAllowedIps),
+                WireguardPeerAttribute::Endpoint(SocketAddr::V4(peer.endpoint)),
+            ];
+            if let Some(seconds) = peer.keepalive_secs {
+                attributes.push(WireguardPeerAttribute::PersistentKeepalive(seconds));
+            }
+            attributes.push(WireguardPeerAttribute::AllowedIps(allowed_ips));
+            WireguardPeer(attributes)
         })
         .collect();
-    let hub = WireguardPeer(vec![
-        WireguardPeerAttribute::PublicKey(*profile.server.wg_public_key.as_bytes()),
-        WireguardPeerAttribute::Flags(WireguardPeerFlags::ReplaceAllowedIps),
-        WireguardPeerAttribute::Endpoint(SocketAddr::from((
-            Ipv4Addr::LOCALHOST,
-            LOCAL_FRAME_UDP_PORT,
-        ))),
-        WireguardPeerAttribute::PersistentKeepalive(KEEPALIVE_SECS),
-        WireguardPeerAttribute::AllowedIps(allowed_ips),
-    ]);
     vec![
-        WireguardAttribute::IfName(LINK_NAME.to_owned()),
-        WireguardAttribute::PrivateKey(*profile.wg_private_key.expose_bytes()),
+        WireguardAttribute::IfName(name.to_owned()),
+        WireguardAttribute::PrivateKey(*link.private_key.expose_bytes()),
         WireguardAttribute::Flags(WireguardDeviceFlags::ReplacePeers),
-        WireguardAttribute::Peers(vec![hub]),
+        WireguardAttribute::Peers(peers),
     ]
 }
 
-/// Whether a device read from the kernel has `profile`'s key and the hub as its peer at
-/// wgframe's port.
-fn set_for(profile: &ClientProfile, attributes: &[WireguardAttribute]) -> bool {
+/// Whether a device read from the kernel has `link`'s key and its first peer at that peer's
+/// endpoint.
+fn set_for(link: &LinkSpec, attributes: &[WireguardAttribute]) -> bool {
     let key = attributes.iter().any(|attribute| {
         matches!(attribute, WireguardAttribute::PrivateKey(key)
-            if key == profile.wg_private_key.expose_bytes())
+            if key == link.private_key.expose_bytes())
     });
-    let hub = SocketAddr::from((Ipv4Addr::LOCALHOST, LOCAL_FRAME_UDP_PORT));
+    let Some(first) = link.first_peer() else {
+        return false;
+    };
     let peer = attributes.iter().any(|attribute| {
         let WireguardAttribute::Peers(peers) = attribute else {
             return false;
         };
         peers.iter().any(|peer| {
             peer.0.contains(&WireguardPeerAttribute::PublicKey(
-                *profile.server.wg_public_key.as_bytes(),
-            )) && peer.0.contains(&WireguardPeerAttribute::Endpoint(hub))
+                *first.public_key.as_bytes(),
+            )) && peer
+                .0
+                .contains(&WireguardPeerAttribute::Endpoint(SocketAddr::V4(
+                    first.endpoint,
+                )))
         })
     });
     key && peer
 }
 
-async fn configure(profile: &ClientProfile) -> io::Result<()> {
+async fn configure(name: &str, link: &LinkSpec) -> io::Result<()> {
     request(
         WireguardCmd::SetDevice,
-        device(profile),
+        device(name, link),
         NLM_F_REQUEST | NLM_F_ACK,
     )
     .await
@@ -408,10 +451,10 @@ async fn configure(profile: &ClientProfile) -> io::Result<()> {
 }
 
 /// The first peer's counters.
-async fn peer_counters() -> io::Result<Stats> {
+async fn peer_counters(name: &str) -> io::Result<Stats> {
     let messages = request(
         WireguardCmd::GetDevice,
-        vec![WireguardAttribute::IfName(LINK_NAME.to_owned())],
+        vec![WireguardAttribute::IfName(name.to_owned())],
         NLM_F_REQUEST | NLM_F_DUMP,
     )
     .await?;
@@ -480,9 +523,11 @@ async fn send(
 
 #[cfg(test)]
 mod tests {
+    use std::net::Ipv4Addr;
+
     use shared::{
-        DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId, VlessUuid,
-        WgPrivateKey, WgPublicKey,
+        ClientProfile, DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId,
+        VlessUuid, WgPrivateKey, WgPublicKey,
     };
 
     use super::*;
@@ -518,9 +563,21 @@ mod tests {
         }
     }
 
+    fn link(subnets: Vec<Ipv4Network>) -> LinkSpec {
+        LinkSpec::hub(&profile(subnets), Slot::FIRST)
+    }
+
+    #[test]
+    fn test_slots_name_their_links_from_groupn() {
+        assert_eq!(link_name(Slot::FIRST), "groupn");
+        assert_eq!(link_name(Slot::new(3).unwrap()), "groupn3");
+        assert_eq!(WireGuard::for_slot(Slot::new(1).unwrap()).name(), "groupn1");
+        assert_eq!(link_names().len(), usize::from(Slot::COUNT));
+    }
+
     #[test]
     fn test_routes_are_the_subnets_then_the_phones_at_their_mtu() {
-        let lines: Vec<String> = routes(&profile(Vec::new()), RoutePolicy::Full)
+        let lines: Vec<String> = routes(LINK_NAME, &link(Vec::new()), RoutePolicy::Full)
             .iter()
             .map(ToString::to_string)
             .collect();
@@ -536,52 +593,57 @@ mod tests {
 
     #[test]
     fn test_pinned_only_link_has_no_routes_and_keeps_the_peers_allowed_ips() {
-        let profile = profile(vec!["192.168.50.0/24".parse().unwrap()]);
+        let link = link(vec!["192.168.50.0/24".parse().unwrap()]);
 
-        assert!(routes(&profile, RoutePolicy::PinnedOnly).is_empty());
+        assert!(routes(LINK_NAME, &link, RoutePolicy::PinnedOnly).is_empty());
         assert_eq!(RoutePolicy::PinnedOnly.address_prefix_len(), 32);
-        let full = device(&profile);
+        assert!(link.forwards);
+        let full = device(LINK_NAME, &link);
         let Some(WireguardAttribute::Peers(peers)) = full.last() else {
             panic!("no peers in {full:?}");
         };
         let Some(WireguardPeerAttribute::AllowedIps(allowed)) = peers[0].0.last() else {
             panic!("no allowed IPs");
         };
-        assert_eq!(allowed.len(), profile.lan_routes.len());
+        assert_eq!(allowed.len(), link.peers[0].allowed.len());
     }
 
     #[test]
-    fn test_device_has_the_hub_at_wgframes_port() {
-        let attributes = device(&profile(Vec::new()));
+    fn test_device_has_the_hub_at_its_slots_wgframe_port() {
+        let link = LinkSpec::hub(&profile(Vec::new()), Slot::new(2).unwrap());
+        let attributes = device("groupn2", &link);
         let Some(WireguardAttribute::Peers(peers)) = attributes.last() else {
             panic!("no peers in {attributes:?}");
         };
         let hub = &peers[0].0;
         assert!(hub.contains(&WireguardPeerAttribute::Endpoint(
-            "127.0.0.1:51821".parse().unwrap()
+            "127.0.0.1:51823".parse().unwrap()
         )));
         assert!(hub.contains(&WireguardPeerAttribute::PersistentKeepalive(25)));
         let Some(WireguardPeerAttribute::AllowedIps(allowed)) = hub.last() else {
             panic!("no allowed IPs in {hub:?}");
         };
         assert_eq!(allowed.len(), 2);
+        assert!(attributes.contains(&WireguardAttribute::IfName("groupn2".to_owned())));
         assert!(attributes.contains(&WireguardAttribute::Flags(
             WireguardDeviceFlags::ReplacePeers
         )));
     }
 
     #[test]
-    fn test_set_for_needs_the_key_and_the_hub_at_wgframes_port() {
-        let profile = profile(Vec::new());
-        let read = device(&profile);
-        assert!(set_for(&profile, &read));
+    fn test_set_for_needs_the_key_and_the_hub_at_its_wgframe_port() {
+        let link = link(Vec::new());
+        let read = device(LINK_NAME, &link);
+        assert!(set_for(&link, &read));
 
-        let mut other = profile.clone();
-        other.wg_private_key = WgPrivateKey::from_bytes([8; 32]);
+        let mut other = link.clone();
+        other.private_key = WgPrivateKey::from_bytes([8; 32]);
         assert!(!set_for(&other, &read));
-        let mut other = profile.clone();
-        other.server.wg_public_key = WgPublicKey::from_bytes([4; 32]);
+        let mut other = link.clone();
+        other.peers[0].public_key = WgPublicKey::from_bytes([4; 32]);
         assert!(!set_for(&other, &read));
-        assert!(!set_for(&profile, &read[..2]));
+        let other = LinkSpec::hub(&profile(Vec::new()), Slot::new(1).unwrap());
+        assert!(!set_for(&other, &read));
+        assert!(!set_for(&link, &read[..2]));
     }
 }

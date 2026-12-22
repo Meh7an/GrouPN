@@ -118,10 +118,10 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
     let tunnel = WireGuard::new(folder.join("wireguard.dll"), keeper);
     // The keeper holds a WireGuard adapter for 120 s after a hand-over; one this run was not
     // handed is removed before anything starts.
-    if !left.tunnel
-        && let Err(error) = tunnel.sweep().await
-    {
-        tracing::warn!(%error, "removing a WireGuard adapter an earlier run left failed");
+    for slot in swept_slots(&left) {
+        if let Err(error) = tunnel.at(slot).sweep().await {
+            tracing::warn!(%error, %slot, "removing a WireGuard adapter an earlier run left failed");
+        }
     }
     start(
         platform,
@@ -167,10 +167,10 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
     .await
     .context("cannot set up the router's TUN")?;
     let tunnel = WireGuard::new();
-    // The WireGuard link outlives a crash, so a link left up is swept before anything starts;
+    // The WireGuard links outlive a crash, so a link left up is swept before anything starts;
     // one handed over is taken over instead.
-    if !left.tunnel {
-        tunnel
+    for slot in swept_slots(&left) {
+        WireGuard::for_slot(slot)
             .sweep()
             .await
             .context("cannot remove a WireGuard link left by an earlier run")?;
@@ -231,8 +231,9 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
     );
     // A crash leaves wireguard-go running with the key, so it is swept before anything starts;
     // one handed over is taken over instead.
-    if !left.tunnel {
+    for slot in swept_slots(&left) {
         tunnel
+            .at(slot)
             .sweep()
             .await
             .context("cannot stop a wireguard-go left by an earlier run")?;
@@ -259,6 +260,15 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
         shutdown,
     )
     .await
+}
+
+/// The link slots whose links an earlier run may have left without handing them over: every slot
+/// but the ones `left` names.
+fn swept_slots(left: &agent::resume::Left) -> Vec<shared::tunnel::Slot> {
+    let handed = left.left_slots();
+    shared::tunnel::Slot::all()
+        .filter(|slot| !handed.contains(slot))
+        .collect()
 }
 
 #[cfg(not(target_os = "macos"))]

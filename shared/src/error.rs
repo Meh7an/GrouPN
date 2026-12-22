@@ -111,6 +111,10 @@ pub enum ValidationError {
     Encoding(EncodedKind),
     #[error("peer name {name:?} is not valid: {problem}")]
     PeerName { name: String, problem: LabelProblem },
+    #[error("profile name {name:?} is not valid: {problem}")]
+    ProfileName { name: String, problem: LabelProblem },
+    #[error("slot {0} is outside 0-7")]
+    Slot(u8),
     #[error("host number {0} is outside 2-254")]
     HostNumber(u8),
     #[error("{0} is not in the overlay network")]

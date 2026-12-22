@@ -106,6 +106,7 @@ fn plan(routes: Vec<String>) -> RouterPlan {
         mode: Mode::Off,
         tunnel: TunnelState::Down,
         when_down: WhenDown::Direct,
+        exit: None,
         tun_routes: routes,
         excluded_routes: Vec::new(),
         fake_ip_range: None,

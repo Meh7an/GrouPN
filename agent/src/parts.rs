@@ -6,7 +6,8 @@ use std::{net::Ipv4Addr, time::Duration};
 use overlay_core::{RouterPlan, TransportConfig};
 use router::PhysicalPath;
 use shared::{
-    ClientProfile, DomainName, Exit, ExitFailure, Overlay, PortHealth, RuleListKind, Timestamp,
+    DomainName, Exit, ExitFailure, Overlay, PortHealth, ProfileId, RuleListKind, Timestamp,
+    tunnel::{LinkSpec, Slot},
 };
 
 /// Wall-clock time for the status stream, which reports Unix seconds.
@@ -105,17 +106,24 @@ pub trait OverlayPlatform: router::Platform {
     }
 }
 
-/// WireGuard on this OS: wireguard-go, WireGuard-NT or the kernel.
+/// WireGuard on this OS: wireguard-go, WireGuard-NT or the kernel. One value drives the link of
+/// one slot; [`at`](Self::at) gives the others (v0.3 M2.1).
 pub trait TunnelBackend: Send + Sync + 'static {
-    /// Brings wg0 up for `profile`, its peer endpoint at wgframe's UDP port, routing what
-    /// `routes` says. Replaces the wg0 that is up, which is also how the policy changes: that is
-    /// a new WireGuard session.
+    /// The link of `slot`, driven by the same program, folders and keeper.
+    #[must_use]
+    fn at(&self, slot: Slot) -> Self
+    where
+        Self: Sized;
+
+    /// Brings the link up as `link` says, its hub at the slot's wgframe port, routing what
+    /// `routes` says. Replaces the link that is up, which is also how the policy changes: that
+    /// is a new WireGuard session.
     ///
     /// # Errors
     /// Returns why the interface could not come up.
     fn up(
         &self,
-        profile: &ClientProfile,
+        link: &LinkSpec,
         routes: RoutePolicy,
     ) -> impl Future<Output = Result<(), BackendError>> + Send;
 
@@ -125,7 +133,7 @@ pub trait TunnelBackend: Send + Sync + 'static {
     /// Returns why the interface could not be removed.
     fn down(&self) -> impl Future<Output = Result<(), BackendError>> + Send;
 
-    /// Keeps the wg0 an earlier run handed over when it is set for `profile` with `routes`, its
+    /// Keeps the link an earlier run handed over when it is set as `link` says with `routes`, its
     /// peer session and the TCP sessions on its address included. Returns whether it was kept;
     /// `up` follows otherwise. One set up with the other policy is not kept.
     ///
@@ -133,7 +141,7 @@ pub trait TunnelBackend: Send + Sync + 'static {
     /// Returns why the OS could not be asked.
     fn adopt(
         &self,
-        profile: &ClientProfile,
+        link: &LinkSpec,
         routes: RoutePolicy,
     ) -> impl Future<Output = Result<bool, BackendError>> + Send;
 
@@ -150,10 +158,10 @@ pub trait TunnelBackend: Send + Sync + 'static {
     /// Returns why the OS could not be asked.
     fn stats(&self) -> impl Future<Output = Result<WireGuardStats, BackendError>> + Send;
 
-    /// The interface wg0 is up on for `profile`, or `None` when the OS cannot say. Pinned
+    /// The interface the link is up on for `link`, or `None` when the OS cannot say. Pinned
     /// services' sockets are bound to it, so without it their flows are reset.
-    fn interface(&self, profile: &ClientProfile) -> Option<OverlayInterface> {
-        let _ = profile;
+    fn interface(&self, link: &LinkSpec) -> Option<OverlayInterface> {
+        let _ = link;
         None
     }
 
@@ -175,6 +183,17 @@ pub trait Transport: Clone + Send + Sync + 'static {
     /// What wgframe opens its stream through, straight into the transport. Each restart of
     /// wgframe gets a clone.
     type Upstream: wgframe::Upstream + Clone;
+
+    /// What the router sends a profile's VPN flows through (v0.3 M2.1).
+    type RouterExit: Send + 'static;
+
+    /// A transport of its own for another hub (v0.3 M2.1): it dials as this one does (the same
+    /// socket protection), holds no exit, and reports no events.
+    #[must_use]
+    fn fresh(&self) -> Self;
+
+    /// The router's way through this transport's exit.
+    fn router_exit(&self) -> Self::RouterExit;
 
     /// Connects `exit`, replacing any exit connected before, and returns once a handshake has
     /// gone through. The agent also calls it to probe an exit that went down.
@@ -224,6 +243,13 @@ pub trait Transport: Clone + Send + Sync + 'static {
 
 /// The agent's router and its TUN (M2.8).
 pub trait Router: Send + Sync + 'static {
+    /// A profile's way out, which the transport gives.
+    type Exit;
+
+    /// Gives each connected profile's VPN flows its own exit (v0.3 M2.1); a profile with none
+    /// counts as down.
+    fn set_exits(&self, exits: Vec<(ProfileId, Self::Exit)>);
+
     /// Switches to `plan`; a plan with no TUN routes takes the TUN down.
     ///
     /// # Errors

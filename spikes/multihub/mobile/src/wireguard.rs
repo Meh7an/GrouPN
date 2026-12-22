@@ -14,7 +14,10 @@ use gotatun::{
     x25519::{PublicKey, StaticSecret},
 };
 use router::Network;
-use shared::{ClientProfile, Timestamp};
+use shared::{
+    ClientProfile, Overlay, Timestamp, WgPrivateKey, WgPublicKey,
+    tunnel::{LinkSpec, Slot},
+};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::tun::{OverlayRx, OverlayWants, Tun, TunWriter, WIREGUARD_MTU};
@@ -59,16 +62,19 @@ impl GotaTun {
 }
 
 impl TunnelBackend for GotaTun {
-    async fn up(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), BackendError> {
+    fn at(&self, _slot: Slot) -> Self {
+        Self::new(Arc::clone(&self.tun), self.frame)
+    }
+
+    async fn up(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<(), BackendError> {
         let mut device = self.device.lock().await;
         self.stop(&mut device).await;
-        let networks = overlay_networks(profile);
-        let address = profile.address();
-        let prefix_len = profile
-            .lan_routes
-            .iter()
-            .find(|network| network.contains(address))
-            .map_or(32, shared::Ipv4Network::prefix_len);
+        let networks = link_networks(link);
+        let address = link.address;
+        let prefix_len = Overlay::PREFIX_LEN;
+        let hub = link
+            .first_peer()
+            .ok_or_else(|| BackendError::new("the link has no hub"))?;
         let (to_wireguard, packets) = mpsc::channel(OVERLAY_QUEUE);
         let wants = OverlayWants {
             address,
@@ -82,8 +88,9 @@ impl TunnelBackend for GotaTun {
         self.tun
             .set_overlay(Some((wants, to_wireguard)))
             .map_err(|error| BackendError::new(error.to_string()))?;
-        match build(
-            profile,
+        match build_with(
+            &hub.public_key,
+            &link.private_key,
             &networks,
             self.frame,
             self.tun.writer(),
@@ -111,11 +118,7 @@ impl TunnelBackend for GotaTun {
     }
 
     /// No interface outlives the process on Android, so there is never one to keep.
-    async fn adopt(
-        &self,
-        _profile: &ClientProfile,
-        _routes: RoutePolicy,
-    ) -> Result<bool, BackendError> {
+    async fn adopt(&self, _link: &LinkSpec, _routes: RoutePolicy) -> Result<bool, BackendError> {
         Ok(false)
     }
 
@@ -142,7 +145,7 @@ impl TunnelBackend for GotaTun {
         })
     }
 
-    fn interface(&self, _profile: &ClientProfile) -> Option<OverlayInterface> {
+    fn interface(&self, _link: &LinkSpec) -> Option<OverlayInterface> {
         Some(OverlayInterface {
             index: 0,
             name: INTERFACE_NAME.to_owned(),
@@ -157,29 +160,48 @@ pub async fn build(
     writer: TunWriter,
     packets: OverlayRx,
 ) -> Result<Wireguard, BackendError> {
+    build_with(
+        &profile.server.wg_public_key,
+        &profile.wg_private_key,
+        networks,
+        frame,
+        writer,
+        packets,
+    )
+    .await
+}
+
+async fn build_with(
+    hub_key: &WgPublicKey,
+    key: &WgPrivateKey,
+    networks: &[Network],
+    frame: SocketAddr,
+    writer: TunWriter,
+    packets: OverlayRx,
+) -> Result<Wireguard, BackendError> {
     let allowed = networks
         .iter()
         .map(|network| network.to_string().parse())
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| BackendError::new("an overlay network WireGuard cannot take"))?;
-    let mut peer = Peer::new(PublicKey::from(*profile.server.wg_public_key.as_bytes()))
+    let mut peer = Peer::new(PublicKey::from(*hub_key.as_bytes()))
         .with_endpoint(frame)
         .with_allowed_ips(allowed);
     peer.keepalive = Some(KEEPALIVE_SECS);
     DeviceBuilder::new()
         .with_default_udp()
         .with_ip_pair(writer, packets)
-        .with_private_key(StaticSecret::from(*profile.wg_private_key.expose_bytes()))
+        .with_private_key(StaticSecret::from(*key.expose_bytes()))
         .with_peer(peer)
         .build()
         .await
         .map_err(|error| BackendError::new(format!("GotaTun did not start: {error}")))
 }
 
-fn overlay_networks(profile: &ClientProfile) -> Vec<Network> {
-    profile
-        .lan_routes
-        .iter()
+/// The overlay, then the published subnets: what the hub's allowed IPs hold.
+fn link_networks(link: &LinkSpec) -> Vec<Network> {
+    std::iter::once(link.overlay.network())
+        .chain(link.subnets.iter().copied())
         .map(|network| Network {
             address: IpAddr::V4(network.network()),
             prefix_len: network.prefix_len(),

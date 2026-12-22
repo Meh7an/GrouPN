@@ -2,6 +2,7 @@
   "mode": "lan",
   "tunnel": "up",
   "when_down": "wait",
+  "exit": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",
   "tun_routes": [
     "203.0.113.0/24",
     "198.51.100.9/32",
@@ -23,7 +24,9 @@
         "domain": "api.service.test"
       },
       "list": "always",
-      "route": "vpn"
+      "route": {
+        "vpn": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+      }
     },
     {
       "rule": {
@@ -37,7 +40,9 @@
         "domain_suffix": "example.com"
       },
       "list": "always",
-      "route": "vpn"
+      "route": {
+        "vpn": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+      }
     },
     {
       "rule": {
@@ -51,7 +56,9 @@
         "ip": "198.51.100.9"
       },
       "list": "always",
-      "route": "vpn"
+      "route": {
+        "vpn": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+      }
     },
     {
       "rule": {
@@ -65,7 +72,9 @@
         "cidr": "203.0.113.0/24"
       },
       "list": "always",
-      "route": "vpn"
+      "route": {
+        "vpn": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+      }
     },
     {
       "rule": {

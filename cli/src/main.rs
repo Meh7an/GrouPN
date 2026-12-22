@@ -4,6 +4,7 @@
 mod adapters;
 mod admin;
 mod overlay;
+mod profiles;
 mod qr;
 mod run;
 mod setup;
@@ -67,7 +68,8 @@ enum Command {
     Exit { exit: ExitArg },
     /// Describes a bundle file without importing it.
     Preview { file: PathBuf },
-    /// Imports a bundle file as this device's profile.
+    /// Imports a bundle file: the first becomes the selected profile, one from a hub already here
+    /// replaces that hub's, and any other is added beside them (`groupn profiles`).
     Import {
         file: PathBuf,
         /// The profile to start with.
@@ -76,6 +78,15 @@ enum Command {
         /// Connect once imported.
         #[arg(long)]
         connect: bool,
+        /// The hub profile's name, one DNS label; a new hub is `hub-` and its overlay's octets.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// The hubs this device has joined, several connected at once: list (the default), connect,
+    /// disconnect, select, rename or remove one, by its name.
+    Profiles {
+        #[command(subcommand)]
+        command: Option<profiles::ProfilesCommand>,
     },
     /// Lists, adds, changes or removes routing rules.
     #[command(subcommand)]
@@ -298,7 +309,9 @@ async fn run(cli: Cli) -> Result<()> {
             file,
             profile,
             connect,
-        } => import(&mut client, file, profile, connect).await,
+            name,
+        } => import(&mut client, file, profile, connect, name).await,
+        Command::Profiles { command } => profiles::run(&mut client, command).await,
         Command::Rules(command) => rules(&mut client, command).await,
         Command::Adapters(command) => adapters::run(&mut client, command).await,
         Command::Peers { json } => overlay::peers(&mut client, json).await,
@@ -475,11 +488,13 @@ async fn import(
     file: PathBuf,
     profile: ProfileArg,
     connect: bool,
+    name: Option<String>,
 ) -> Result<()> {
     let request = v1::ImportBundleRequest {
         bundle: read_file(&file)?,
         start_profile: v1::Profile::from(profile).into(),
         connect,
+        name,
     };
     let answer = client.import_bundle(request).await?;
     match answer.into_inner().result {

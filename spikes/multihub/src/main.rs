@@ -12,7 +12,7 @@ use std::{process::ExitCode, sync::atomic::AtomicU64, time::Duration};
 
 use anyhow::Context;
 use overlay_core::{Mode, RouterInput, RouterPlan, TunnelState, WhenDown};
-use shared::{DomainMatch, RoutingRule, RuleListKind, RuleLists};
+use shared::{DomainMatch, ProfileId, RoutingRule, RuleListKind, RuleLists, WgPublicKey};
 use tokio::sync::mpsc;
 use tracing::{error, info, level_filters::LevelFilter, warn};
 
@@ -127,7 +127,8 @@ async fn route(args: &Args, hubs: &[Hub]) -> anyhow::Result<()> {
         mode: Mode::Off,
         tunnel: TunnelState::Up,
         when_down: WhenDown::Wait,
-        server_address: *selected.server.ip(),
+        exit: Some(DISPATCHED),
+        hub_addresses: &[*selected.server.ip()],
         pins: &[],
         apps_capture_all: false,
     };
@@ -153,11 +154,16 @@ fn plan(args: &Args, selected: &Hub, mode: Mode) -> anyhow::Result<RouterPlan> {
         mode,
         tunnel: TunnelState::Up,
         when_down: WhenDown::Wait,
-        server_address: *selected.server.ip(),
+        exit: Some(DISPATCHED),
+        hub_addresses: &[*selected.server.ip()],
         pins: &[],
         apps_capture_all: false,
     }))
 }
+
+/// The profile every VPN flow names: the spike's one exit dispatches by its own rules, and the
+/// router sets no exit per profile, so the id is never looked up.
+const DISPATCHED: ProfileId = ProfileId::from_hub_key(WgPublicKey::from_bytes([0; 32]));
 
 #[cfg(target_os = "linux")]
 async fn platform(args: &Args) -> anyhow::Result<backend::linux::TunPlatform> {

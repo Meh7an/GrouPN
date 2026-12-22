@@ -55,7 +55,7 @@ pub async fn serve<T, R, W, S, C, I, IO>(
 ) -> Result<(), ServeError>
 where
     T: Transport,
-    R: Router,
+    R: Router<Exit = T::RouterExit>,
     W: TunnelBackend,
     S: SystemProbe,
     C: Clock,

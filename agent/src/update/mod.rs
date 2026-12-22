@@ -707,6 +707,7 @@ mod tests {
             adapter_enforcement: Default::default(),
             address: None,
             health: None,
+            profiles: Vec::new(),
         }
     }
 

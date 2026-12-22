@@ -2,6 +2,7 @@
   "mode": "full",
   "tunnel": "up",
   "when_down": "wait",
+  "exit": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",
   "tun_routes": [
     "0.0.0.0/1",
     "128.0.0.0/1",
@@ -27,7 +28,9 @@
         "domain": "api.service.test"
       },
       "list": "always",
-      "route": "vpn"
+      "route": {
+        "vpn": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+      }
     },
     {
       "rule": {
@@ -41,7 +44,9 @@
         "domain_suffix": "example.com"
       },
       "list": "always",
-      "route": "vpn"
+      "route": {
+        "vpn": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+      }
     },
     {
       "rule": {
@@ -55,7 +60,9 @@
         "ip": "198.51.100.9"
       },
       "list": "always",
-      "route": "vpn"
+      "route": {
+        "vpn": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+      }
     },
     {
       "rule": {
@@ -69,7 +76,9 @@
         "cidr": "203.0.113.0/24"
       },
       "list": "always",
-      "route": "vpn"
+      "route": {
+        "vpn": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+      }
     },
     {
       "rule": {
@@ -79,6 +88,8 @@
       "route": "direct"
     }
   ],
-  "unmatched": "vpn",
+  "unmatched": {
+    "vpn": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+  },
   "unmatched_private": "direct"
 }

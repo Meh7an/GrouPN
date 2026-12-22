@@ -16,7 +16,8 @@ use gotatun::{
 use overlay_core::{Mode, RouterInput, RouterPlan, TransportConfig, TunnelState, WhenDown};
 use router::{Network, Router};
 use shared::{
-    ClientProfile, DomainMatch, Exit, RoutingRule, RuleListKind, RuleLists, bundle::BundleFile,
+    ClientProfile, DomainMatch, Exit, ProfileId, RoutingRule, RuleListKind, RuleLists,
+    bundle::BundleFile,
 };
 use tokio::{
     net::TcpSocket,
@@ -127,7 +128,8 @@ impl Session {
             mode: Mode::Internet,
             tunnel: TunnelState::Up,
             when_down: WhenDown::Wait,
-            server_address: profile.server.address,
+            exit: Some(ProfileId::of(&profile)),
+            hub_addresses: &[profile.server.address],
             pins: &[],
             apps_capture_all: false,
         });
@@ -172,7 +174,8 @@ impl Session {
             mode: Mode::Off,
             tunnel: TunnelState::Down,
             when_down: WhenDown::Wait,
-            server_address: Ipv4Addr::UNSPECIFIED,
+            exit: None,
+            hub_addresses: &[],
             pins: &[],
             apps_capture_all: false,
         });

@@ -21,7 +21,7 @@ use windows_sys::Win32::{
 
 use crate::{
     pipe::{PIPE_NAME, SERVICE_NAME},
-    protocol::{Adapter, Reply, Request, VERSION},
+    protocol::{Adapter, OLDEST_VERSION, Reply, Request, VERSION},
 };
 
 /// How long a start waits for the keeper, which starts with the agent at boot.
@@ -42,6 +42,8 @@ pub struct Made {
 #[derive(Debug)]
 pub struct Client {
     connection: Mutex<Connection>,
+    /// The protocol version agreed at `hello`.
+    version: u32,
 }
 
 #[derive(Debug)]
@@ -81,10 +83,11 @@ impl Client {
             };
             match attempt {
                 Ok(connection) => {
-                    let client = Self {
+                    let mut client = Self {
                         connection: Mutex::new(connection),
+                        version: VERSION,
                     };
-                    client.hello()?;
+                    client.version = client.hello()?;
                     return Ok(Some(client));
                 }
                 Err(error) if Instant::now() >= deadline => return Err(error),
@@ -96,14 +99,23 @@ impl Client {
         }
     }
 
-    fn hello(&self) -> io::Result<()> {
+    /// Agrees on a protocol version: this agent's, or an older keeper's that it still speaks.
+    fn hello(&self) -> io::Result<u32> {
         match self.ask(Request::Hello { version: VERSION })? {
-            Reply::Hello { version } if version == VERSION => Ok(()),
+            Reply::Hello { version } if (OLDEST_VERSION..=VERSION).contains(&version) => {
+                Ok(version)
+            }
             Reply::Hello { version } => Err(io::Error::other(format!(
-                "the keeper speaks version {version}, this agent {VERSION}"
+                "the keeper speaks version {version}, this agent {OLDEST_VERSION} to {VERSION}"
             ))),
             other => Err(unexpected(&other)),
         }
+    }
+
+    /// Whether the keeper holds `adapter`: an older keeper holds the first WireGuard slot and
+    /// the router only, and the agent makes the other slots' adapters itself.
+    pub fn holds(&self, adapter: Adapter) -> bool {
+        adapter.since_version() <= self.version
     }
 
     /// Creates `adapter`, or hands over the one the keeper holds.

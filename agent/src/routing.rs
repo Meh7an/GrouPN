@@ -8,7 +8,7 @@ use std::{
 
 use overlay_core::RouterPlan;
 use router::PhysicalPath;
-use shared::{DomainName, RuleListKind};
+use shared::{DomainName, ProfileId, RuleListKind};
 use tokio::{
     io::{ReadHalf, WriteHalf},
     runtime::{Handle, RuntimeFlavor},
@@ -83,6 +83,12 @@ fn transport_target(target: &router::Target) -> Target {
 }
 
 impl<P: OverlayPlatform, E: router::Exit> Router for router::Router<P, E> {
+    type Exit = E;
+
+    fn set_exits(&self, exits: Vec<(ProfileId, E)>) {
+        router::Router::set_exits(self, exits);
+    }
+
     async fn apply(&self, plan: &RouterPlan) -> Result<(), BackendError> {
         router::Router::apply(self, plan)
             .await
@@ -265,7 +271,8 @@ mod tests {
             mode,
             tunnel: TunnelState::Up,
             when_down: WhenDown::Wait,
-            server_address: Ipv4Addr::new(203, 0, 113, 10),
+            exit: None,
+            hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
             pins: &[],
             apps_capture_all: false,
         })
