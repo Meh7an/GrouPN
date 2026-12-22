@@ -4,12 +4,12 @@
 
 | Field | Value |
 |---|---|
-| State | Locked (approved by Mehran, M4.1) |
+| State | Locked (approved by Mehran, M4.1; several hubs approved 2026-12-23) |
 | Locked on | 2026-11-28 |
 | Skill version | 1.0.0 |
 | Produced by | design-wizard, wizard mode, on Claude Code with a Design canvas |
-| Decision log | `design/_archive/decision-log.yaml` (29 records, 28 active) |
-| Visual reference | Design canvas "GrouPN Client Design" (private artifact): https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR, Screens page; explorations on its Explorations page |
+| Decision log | `design/_archive/decision-log.yaml` (35 records, 34 active) |
+| Visual reference | Design canvas "GrouPN Client Design" (private artifact): https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR, Screens page and the three Several hubs pages; explorations on its Explorations page, and for several hubs on the canvas "GrouPN several hubs", https://claude.ai/artifact/55uYcDDumxahxZtJYRC6BG |
 
 Load before designing anything in this project:
 
@@ -72,6 +72,12 @@ Generated from the decision log. One row per active record.
 | S14 | App icon tile | White G on a teal (`#00646e`) tile | Stands out on light and dark desktops | two-way | user | 2026-12-07 |
 | S14 | Tray marks | G state marks; off and off-with-rules are a power sign | One family with the app icon | two-way | user | 2026-12-07 |
 | S19 | Icon export | `design/brand/tools/export-icons.swift` (AppKit, iconutil), no installs | Regenerable from the masters | two-way | user | 2026-12-07 |
+| S7 | Where the hubs live | A secondary Hubs page, opened from a Hubs row on Status and from More | Mehran's pick over a list on Status | two-way | user | 2026-12-23 |
+| S17 | The word for a hub | "hub" in the apps; "profile" stays LAN, Internet or Full | One word, one meaning | two-way | auto | 2026-12-23 |
+| S4 | Several hubs scope | Phase 2 of v0.3 in full; room only for M3.3, M4.2 and M5.2; Android phone screens | Later phases have open questions | one-way | user | 2026-12-23 |
+| S16 | Hubs in the tray | A Hubs submenu that selects and connects, from two hubs up | Profile and exit route already change from the tray | two-way | user | 2026-12-23 |
+| S16 | Several hubs per platform | Tray icon follows the selected hub; macOS popover Hubs button; Android tile toggles the selected hub; no hub field in Android app rules | Approved with the screens | two-way | user | 2026-12-23 |
+| S20 | Several hubs approved | The Several hubs screens join the locked design | Mehran: "Approve all" | one-way | user | 2026-12-23 |
 
 Overrides waived by name: none.
 
@@ -131,28 +137,54 @@ Foundation: `components.native` (WinUI 3, SwiftUI, libadwaita). Only three compo
 | RouteLine (part of the hero, also used in banners and tags) | through (solid teal), direct (dashed grey), waiting (dotted grey), unreachable (dotted red), bypassed (dashed amber with a square end node) | stroke 3, segment 56, node 10 | each pattern has a text label; the figure has one accessible name listing all routes | same files |
 | RuleTag | Always (solid teal), Never (dashed grey) | 20 tall | static label (not interactive) | `design/screens/ScreenRules.dc.html` |
 | Window chrome and view switcher | Status, Peers, Services, Rules current; none (secondary pages); light and dark | 76 (with tabs), 36 (without) | current, default, focus-visible (native) | `design/screens/WinChrome.dc.html` |
+| Hub row (native list row: radio, name, state line, connect button, menu) | selected, other; connected, connecting, off, can't be reached, overlap refused, off but still used by a rule | 56, or taller with a second state line | toolkit states; disabled only for Add hub at the limit | `design/screens/HubList.dc.html`, `design/screens/HubsPage.dc.html` |
 
 Native components used (all states come from the toolkit): buttons (primary in the tunnel fill, standard), segmented profile picker, view switcher, list rows and boxed lists, search field, text field with inline error, radio groups, switches, menus and flyouts, dialogs (exit, address, import preview, revoke), banners (down, bypassed, legacy services), empty and error pages, toasts ("Address copied").
 
 ## Patterns
 
-- Navigation (S6): a view switcher with Status, Peers, Services and Rules, plus More (Import bundle…, Diagnostics, Admin, Settings, Quit GrouPN).
+- Navigation (S6): a view switcher with Status, Peers, Services and Rules, plus More (Hubs, Import bundle…, Diagnostics, Admin, Settings, Quit GrouPN).
   - Narrow window (default about 400 px): a detail opens as a page with Back.
   - From about 720 px: list and detail sit side by side, and the switcher moves into the title or header bar.
-  - Secondary pages (Admin, Diagnostics, Settings, first run) hide the switcher and show Back.
+  - Secondary pages (Hubs, Admin, Diagnostics, Settings, first run) hide the switcher and show Back.
   - Shortcuts: Ctrl or ⌘ + 1–4 switch views; Ctrl+Shift+C or ⌘⇧C copies my address.
 - Flow (S5): first run is one page. Choose or drop the bundle, review it (device, kind, address, profiles, start profile, keys notice), then Import and connect.
 - Disclosure (S8), balanced:
 
 | Layer | What | Where |
 |---|---|---|
-| L0 | Connect, profile, exit, my address with copy, health state, rules summary | Status view; mirrored in the tray menu and popup |
-| L1 | Peers and peer detail; services with reachability; the rules list with add, edit, remove | Peers, Services, Rules views |
-| L2 | Rules import and export; change my address; my announced services; bundle import after first run; admin; diagnostics; settings | Overflow menus, More, detail pages |
+| L0 | Connect, profile, exit, my address with copy, health state, rules summary; from two hubs up, how many hubs are connected | Status view; mirrored in the tray menu and popup |
+| L1 | Peers and peer detail; services with reachability; the rules list with add, edit, remove; the hubs list with select and connect; the hub a rule goes through | Peers, Services, Rules views; Hubs page |
+| L2 | Rules import and export; change my address; my announced services; bundle import after first run; add, rename and remove a hub; a service's access for one hub; admin; diagnostics; settings | Overflow menus, More, detail pages |
 | Expert | Diagnostics view, shortcuts, the tray menu | Parallel routes, never the only route |
 
-- Tray rule: every tray item also lives in the main window. The tray popup and the macOS popover show only the Status content, plus Open GrouPN.
+- Tray rule: every tray item also lives in the main window. The tray popup and the macOS popover show only the Status content, plus Open GrouPN. From two hubs up, the tray menus get a Hubs submenu with two groups, Selected hub (radio) and Connected (check), then Manage hubs….
 - Quit: Quit GrouPN closes only the app. The agent keeps the VPN and the rules in their current state. While connected, the label reads "Quit GrouPN (VPN stays on)".
+
+### Several hubs
+
+- One hub: every view, the tray and the tile look as before. The only addition is Hubs in More, which is where a second hub is added.
+- Selected hub: it sets the profile, exit route, peers, services and admin. Other connected hubs carry their own LAN, plus the rules that use them.
+- Status, from two hubs up: the title names the hub ("Connected to home"), a Hubs row shows the connected count with Manage hubs, and the address row reads "My address on home". A hub that can't be reached adds its name to the row, in words and with an icon.
+- Hubs page, a secondary page with Back:
+  - The radio selects a hub. The button connects or disconnects it. The row menu has Select, Copy my address, Rename and Remove.
+  - The selected hub can't be removed until another is selected.
+  - Two hubs whose networks overlap can't both be connected; the row says which one to disconnect first.
+  - At 8 hubs, Add hub is disabled and a line says why.
+- Add hub reuses the bundle review of first run and adds a name field. "Add and connect" is the main action, "Add only" the other. A bundle from a hub the device already has becomes Replace, which keeps the name and the rules.
+- Peers and Services name their hub on the count line, with Change hub. Admin names it in the title.
+- Rules, from two hubs up: an Always rule gets a Through field (the selected hub, or one hub by name). A Never rule has none, because it goes direct.
+
+| The rule's hub is | The rule | What the row says |
+|---|---|---|
+| connected | goes through that hub | "through office" |
+| off | still uses the hub, without joining its LAN | "lab is off, still used for this rule" |
+| can't be reached | is skipped until the hub answers | "Skipped: office can't be reached" |
+| removed | does nothing until the hub is added again | "Inactive: its hub was removed" |
+
+- Port rules cover public addresses only; the form says so.
+- A service's access can apply to every hub or "Only while home is selected".
+- Alerts, under the existing setting: one when a hub other than the selected one can't be reached, one when it is back.
 
 ### Key screens
 
@@ -169,6 +201,15 @@ Native components used (all states come from the toolkit): buttons (primary in t
 | Admin | Unlock with an SSH key; admin sections; revoke; audit log | `design/screens/ScreenAdmin.dc.html` | key refused, unlocked, destructive confirmation, refused entry in the log |
 | Service unreachable, diagnostics, settings | Error page; definition list; switches | `design/screens/ScreenSystem.dc.html` | local service down, legacy services found, settings on |
 | Dark and high contrast | Status and Rules in dark; Status in high contrast | `design/screens/ScreenThemes.dc.html` | dark connected, dark down, high contrast |
+| Several hubs: Status | Status with the Hubs row | `design/screens/ScreenStatusHubs.dc.html` | several connected, another hub down, selected hub off, one hub (unchanged) |
+| Several hubs: Hubs page | One list, row menu, dialogs | `design/screens/ScreenHubs.dc.html` | normal, problems, 8 hubs (limit), rename error, remove confirmation |
+| Several hubs: add a hub | Bundle review with a name | `design/screens/ScreenAddHub.dc.html` | new hub, replace |
+| Several hubs: rules | List with hub states; Through field in the three forms | `design/screens/ScreenRulesHubs.dc.html` | through a hub, hub off, skipped, inactive |
+| Several hubs: Peers, Services, Admin | Count line or title names the hub | `design/screens/ScreenServicesAdmin.dc.html` | access for one hub |
+| Several hubs: tray and menu bar | Submenu, tooltips, popup, popover, notification | `design/screens/ScreenTrayHubs.dc.html` | connected, another hub down, selected hub off |
+| Several hubs: wide | Hubs in one column (640 px at most) with addresses; Peers list and detail | `design/screens/ScreenWideHubs.dc.html` | from 720 px |
+| Several hubs: Windows dark, macOS, Linux | The same views per platform | `design/screens/ScreenDarkHubs.dc.html`, `ScreenMacHubs.dc.html`, `ScreenLinuxHubs.dc.html` | light and dark |
+| Several hubs: Android | Status, Hubs, add and Services, Rules, system surfaces | `design/screens/ScreenAndroidStatus.dc.html`, `ScreenAndroidHubs.dc.html`, `ScreenAndroidAdd.dc.html`, `ScreenAndroidRules.dc.html`, `ScreenAndroidSystem.dc.html` | light and dark; tile, notifications, tablet |
 
 ### Scoped exceptions
 
@@ -207,6 +248,11 @@ Native components used (all states come from the toolkit): buttons (primary in t
   - One `GrouPN.Tokens.xaml` ResourceDictionary with Light, Dark and HighContrast ThemeDictionaries, as brushes named from the token path (`GrouPNTunnelFillBrush`, `GrouPNRouteDirectBrush`, and so on).
   - In HighContrast, every brush maps to a `SystemColor*` resource: window text, highlight, button face, gray text.
 - **Notifications:** an app toast when the VPN goes down or comes back (a setting).
+- **Several hubs:**
+  - Status gets a Hubs row with a Manage hubs button; the Hubs page lists radio rows. Rename and Remove are ContentDialogs. Remove uses an outlined red button.
+  - The Hubs submenu uses native radio and check items. The popup adds "2 of 3 hubs connected" and Manage hubs.
+  - The tray icon follows the selected hub. When only other hubs are connected, it shows the off-with-rules icon.
+  - Tooltips over 127 characters shorten the hub names first.
 
 **macOS (M4.3), SwiftUI with the HIG:**
 - **Menu bar:**
@@ -233,6 +279,10 @@ Native components used (all states come from the toolkit): buttons (primary in t
   - Asset-catalog color sets named after the token path (`GrouPN/TunnelFill`), with Any, Dark and High Contrast appearances.
   - Read `colorSchemeContrast`, `accessibilityReduceMotion` and `accessibilityReduceTransparency`.
   - Liquid Glass (macOS 26+) applies only where the system puts it, never on content.
+- **Several hubs:**
+  - The popover gets a Hubs button that opens the same menu as the other trays: Selected Hub, Connected, Manage Hubs….
+  - The Hubs page is a pushed page with an Add Hub… toolbar button (`plus`). Rename is a sheet; Remove is an alert with a destructive button.
+  - The menu-bar icon follows the selected hub, as on Windows.
 
 **Linux (M4.4), GTK4 and libadwaita with the GNOME HIG (KDE via ksni):**
 - **Window:**
@@ -254,7 +304,19 @@ Native components used (all states come from the toolkit): buttons (primary in t
   - GNOME with the extension: a click opens the menu, and there are no tooltips.
   - Stock GNOME has no tray: window only, and closing it quits the app while the agent keeps the VPN up.
   - Hold an `ApplicationHoldGuard` only while a tray exists.
-- **Copy casing:** the GNOME HIG uses header capitalization for some labels. M4.4 checks the current HIG against the sentence-case rule and records the choice.
+- **Copy casing:** buttons and menu items use title case, as the shipped app does ("Add Rule", "Copy Address"). Dialog titles that ask a question stay in sentence case.
+- **Several hubs:**
+  - Hubs is an AdwNavigationPage: a boxed list of AdwActionRows with a GtkCheckButton radio as prefix, and Add Hub… (`list-add-symbolic`) in the header bar.
+  - Remove is an AdwAlertDialog with a destructive response. Through is an AdwComboRow.
+  - The tray menu gets the same Hubs submenu. Stock GNOME has no tray, so the Hubs row on Status does that work.
+
+**Android, Jetpack Compose with Material 3 (M2.4 adds several hubs):**
+- **Status:** the Hubs row appears from two hubs up and opens the Hubs page.
+- **Hubs page:** the same rows as on desktop, with an extended FAB "Add hub". On a tablet it stays one column beside the navigation rail and shows this device's address on each hub.
+- **Rules:** Always rules for domains, addresses and ports get the Through field, as a menu in the rule sheet. The app list has no hub field: on Android it decides only which apps use the VPN.
+- **Quick Settings tile:** a tap connects or disconnects the selected hub; a long press opens Hubs. Labels: "home · Full", "home off · office on".
+- **Notification:** the title names the selected hub ("Connected to home · Full"), and other hubs follow in the text.
+- **Targets:** 48 dp at least. The radio and the button in a hub row are separate targets.
 
 ### Token mapping per toolkit
 
@@ -273,10 +335,12 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
 ## Content
 
 - Voice: `voice.plain`. Short and specific, active voice, reading grade 7 (copy lint: grade 3.6 overall), no exclamation marks.
-- Case: sentence case on Windows; title case for macOS buttons and menu items; GNOME is checked at M4.4.
+- Case: sentence case on Windows and Android; title case for buttons and menu items on macOS and Linux.
 - Tone map: no humor anywhere. Errors say what happened and how to fix it; destructive titles name the verb and the object.
 - Glossary:
   - Preferred terms: VPN, peer, node, phone, profile (LAN, Internet, Full), exit route (REALITY, CDN fallback), always via VPN, never via VPN, rule (never "entry"), bundle, service, admin, sign (an admin change), go direct.
+  - Hub: a GrouPN server this device has joined, with its own LAN. The agent's contract calls it a profile; the apps never do, because profile means LAN, Internet or Full. Hub names are written as typed, with no quotes.
+  - Selected hub: the one that sets the profile, exit route, peers and services. Not "default", "active" or "global".
   - "Exit route" rather than "exit", because the tray menu also has Quit.
   - Kept out of the Status, Peers, Services and Rules views: WireGuard, sing-box, wgframe, handshake, AllowedIPs, SNI, endpoint, UUID, fail-open. Diagnostics and Admin may use them.
 - Numbers and dates: `Intl` for the locale. Relative times under 24 h ("2 h ago"), then the date, and times in the device's time zone.
@@ -291,6 +355,17 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
   - Onboarding: "Import the bundle file your admin made for this device."
   - Loading: "Connecting…"
   - Success: "Connected"
+- Canonical strings for several hubs:
+  - Status title: "Connected to home"; with the selected hub off, "home is off" / "office stays connected"
+  - Hubs row: "2 of 3 connected"; with a problem, "office can't be reached"
+  - Hubs page: "The selected hub sets your profile, exit route, peers and services. Other connected hubs carry their own LAN and the rules that use them."
+  - Overlap: "lab and home both use 10.66.0.0/24. Disconnect home first, then connect lab."
+  - Limit: "This device holds 8 hubs at most. Remove one to add another."
+  - Rename error: "A name can't contain spaces. Try head-office."
+  - Replace: "This device already has office. The new bundle replaces its keys and address. The name office and the rules that use it stay."
+  - Remove: "Remove office from this device?" / "This device disconnects from office and deletes its keys. To come back, you need a bundle for office." / "Remove office"
+  - Tooltips: "GrouPN: home connected in Full since 09:14. 2 of 3 hubs connected."; "GrouPN: home connected in Full. office can't be reached."; "GrouPN: home is off. office stays connected."
+  - Notifications: "office can't be reached" / "home stays connected. 1 rule that uses office is skipped until it answers."; "office is back" / "1 rule uses office again."
 
 ### Content needed
 
@@ -327,9 +402,13 @@ Skipped (S18, D019): GrouPN shows no charts. Diagnostics shows plain numbers. If
   - The route figure carries one name listing every route.
   - State changes are announced: a UIA live region on Windows, `AccessibilityNotification` on macOS, `gtk_accessible_announce` on GTK.
   - Rule tags read "Always via VPN" and "Never via VPN".
+  - Hub rows: the radio's name is the hub, with its state line as the description. The button names its hub ("Disconnect office"), and the menu button reads "More for office".
+  - A change in any hub's state is announced with the hub's name, once.
 - High-contrast theme: yes (`tokens.hc.json`; system colors on Windows).
 - Reduced motion: no pulse and an instant state swap. Reduced transparency: solid surfaces from each OS.
 - Keyboard: every action is reachable without a pointer, with shortcuts listed in Patterns. The tray menu follows the OS's keyboard access.
+  - Hubs page: arrow keys move the selection inside the radio group; Tab reaches each row's button and menu. Moving through the list must not connect anything. After Remove, focus goes to the next row; after a dialog, back to the control that opened it.
+- Several hubs, checked 2026-12-23: 63 more color pairs (Windows dark, macOS, Linux, Android) all pass. Text wrapping, keyboard paths and screen readers were not checked on the mockups; M2.3 and M2.4 check them in the apps.
 - Accepted exceptions: none.
 - Tests run at lock: listed in `design/_archive/transcript.md` under S20; per-platform screen-reader and keyboard passes belong to M6.2.
 
@@ -347,6 +426,39 @@ Skipped (S18, D019): GrouPN shows no charts. Diagnostics shows plain numbers. If
   - Each app maps tokens once, in its own token file (`GrouPN.Tokens.xaml`, an asset catalog, a GTK CSS sheet), named after the token path.
   - A design change runs the design-wizard in change mode, which updates the log, the tokens and this file. Then `tokens_export.py` regenerates `tokens.css`, and the high-contrast and reduced-motion blocks are added back by hand.
 
+### Several hubs: which screen goes where (v0.3 M2.3 and M2.4)
+
+Paths are under `apps/`. Windows views are in `windows/App/Views`, macOS views in `macos/GrouPN/Sources/GrouPN`, Linux views in `linux/app/src`, and Android screens in `android/app/src/main/java/tech/mehran/groupn`.
+
+| Screen | Windows | macOS | Linux | Android |
+|---|---|---|---|---|
+| Status with the Hubs row | `StatusView.xaml`, `StatusHero.xaml` | `StatusView.swift`, `StatusHero.swift` | `status_view.rs` | `ui/StatusScreen.kt`, `ui/StatusText.kt` |
+| Hubs page, rename, remove | new view | new view | new view | new screen |
+| Add hub, replace | `FirstRunView.xaml` review, reused | `FirstRunView.swift` review, reused | `first_run_view.rs` review, reused | `ui/FirstRunScreens.kt` review, reused |
+| Rules list and Through | `RulesView.xaml`, `RuleRowView.xaml`, `RuleDialog.xaml`, `AppPickerDialog.xaml` | `RulesView.swift`, `AppPickerView.swift` | `rules_view.rs`, `app_picker.rs` | `ui/RulesScreens.kt`, `ui/RulesModel.kt` |
+| Peers count line | `PeersView.xaml` | `LanViews.swift` | `peers_view.rs` | `ui/PeersScreens.kt` |
+| Services count line, access per hub | `ServicesView.xaml`, `ServiceRowView.xaml` | `LanViews.swift` | `services_view.rs` | `ui/PeersScreens.kt` |
+| Admin title | `AdminView.xaml` | `AdminView.swift` | `admin_view.rs` | none |
+| Tray, popup, popover | `TrayPopupWindow.xaml`, `../Tray/TrayIcon.cs` | `PopoverView.swift`, `TrayContextMenu.swift`, `TrayMarkImage.swift` | `tray.rs` | `vpn/GroupnTileService.kt`, `vpn/Notifications.kt` |
+
+What agent contract revision 24 does not give these screens:
+
+1. `BundleSummary` doesn't say which hub a bundle is from, its default name, or whether it replaces one. The Add and Replace pages need this before the import.
+2. A rule keeps only the id of a removed hub, so the row can't name it. That is why it reads "its hub was removed".
+3. A rule doesn't report that it is skipped or inactive. The app works it out from the hub's state.
+4. A hub that is off but held open for a rule has no exit state, so "still used" can't show whether that link is up.
+5. `ServiceEntry` doesn't say whether its access level is for one hub or every hub. The check "Only while home is selected" needs it.
+6. The hub limit (8, and 1 on Android until M2.4) isn't reported. The app learns it only when an import is refused.
+7. Peers, services, this device's announced services and admin are for the selected hub only. The screens don't ask for more.
+8. The existing alert setting covers every hub; there is no switch per hub, and the design has none.
+
+Fix with this work, because a second hub makes them visible:
+
+- Desktop imports a second hub's bundle silently, and Android replaces the first one silently (`android/core/src/engine.rs`). Both need the review page.
+- Windows and macOS admin forms assume `10.66.0.` (`AdminPeersViewModel.cs`, `AdminPeerForms.cs`, `AdminPeersModel.swift`, `AdminPeerForms.swift`).
+- Peers are keyed by name in `LanSnapshot.cs` (Windows) and `ui/PeersScreens.kt` (Android); duplicate names break them.
+- No rule form mentions ports yet, and the Windows form can't read them.
+
 ## Change log
 
 | Date | Change | Why | Decision IDs |
@@ -356,3 +468,4 @@ Skipped (S18, D019): GrouPN shows no charts. Diagnostics shows plain numbers. If
 | 2026-11-28 | Spec locked | Mehran approved the design | D021 |
 | 2026-11-28 | Popup hero grows from 72 to 96 px, and the window hero label goes from 15 to 14 px | Mehran: "Disconnect" filled the circle | none (two-way) |
 | 2026-12-07 | Logo, app icon and G tray marks designed; masters and platform exports in `design/brand/` | Mehran asked for a logo and standard formats | D022-D029 |
+| 2026-12-23 | Several hubs: Hubs page, Hubs row on Status, Through field in rules, access per hub, tray submenu, Android section, handoff list for v0.3 M2.3 and M2.4. Linux copy casing recorded as title case, as shipped | v0.3 Phase 2; Mehran approved all screens | D030-D035 |

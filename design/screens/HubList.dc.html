@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hub list</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div role="radiogroup" aria-label="Selected hub" style="width: 100%; box-sizing: border-box; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px; color: #15191c">
+  <sc-for list="{{hubs}}" as="h" hint-placeholder-count="3">
+    <div style="display: flex; flex-direction: column; border-top: {{h.divider}}">
+      <div style="display: flex; align-items: center; gap: 4px; min-height: {{rowHeight}}px; padding: 0 6px 0 4px">
+        <button role="radio" aria-checked="{{h.checked}}" style="flex: 1 1 0; min-width: 0; min-height: {{rowHeight}}px; padding: 0 0 0 10px; border: none; background: transparent; color: #15191c; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 12px"><span aria-hidden="true" style="width: 18px; height: 18px; box-sizing: border-box; flex-shrink: 0; border-radius: 9999px; background: #ffffff; border: {{h.ring}}"></span><span style="display: flex; flex-direction: column; min-width: 0"><span style="font-weight: 600; line-height: 18px">{{h.name}}</span><span style="display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: {{h.tone}}"><sc-if value="{{h.alert}}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg></sc-if>{{h.state}}</span></span></button>
+        <sc-if value="{{h.action}}" hint-placeholder-val="{{ true }}">
+          <button aria-label="{{h.actionLabel}}" style="height: 32px; padding: 0 12px; flex-shrink: 0; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">{{h.action}}</button>
+        </sc-if>
+        <button aria-label="{{h.moreLabel}}" style="width: 32px; height: 32px; flex-shrink: 0; border: none; border-radius: 4px; background: {{h.moreBg}}; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></svg></button>
+      </div>
+      <sc-if value="{{h.note}}" hint-placeholder-val="{{ false }}">
+        <p style="margin: 0; padding: 0 14px 10px 44px; font-size: 12px; line-height: 17px; color: {{h.noteTone}}">{{h.note}}</p>
+      </sc-if>
+    </div>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"set":{"editor":"enum","options":["options","normal","problems","full"],"default":"options"},"roomy":{"editor":"boolean","default":false},"open":{"editor":"boolean","default":false},"$preview":{"width":368,"height":170}}'>
+class Component extends DCLogic {
+renderVals() {
+const open = this.props.open ?? false;
+const home = { name: 'home', state: 'Connected · selected', selected: true, action: '' };
+const office = { name: 'office', state: 'Connected · LAN only', action: 'Disconnect' };
+const lab = { name: 'lab', state: 'Off', action: 'Connect' };
+const off = (name) => ({ name, state: 'Off', action: 'Connect' });
+const sets = {
+  options: [home, office, lab],
+  normal: [home, office, { ...lab, state: 'Off · 1 rule still uses it' }],
+  problems: [
+    home,
+    { ...office, state: 'Can\'t be reached', down: true, note: 'GrouPN keeps trying. 1 rule that uses office is skipped until it answers.' },
+    { ...lab, note: 'lab and home both use 10.66.0.0/24. Disconnect home first, then connect lab.', error: true },
+    { name: 'vps', state: 'Connecting…', action: 'Cancel' },
+  ],
+  full: [home, office, lab, off('vps'), off('cabin'), off('studio'), off('hub-71'), off('hub-72')],
+};
+const rows = sets[this.props.set ?? 'options'] ?? sets.options;
+return {
+  rowHeight: this.props.roomy ? 56 : 44,
+  hubs: rows.map((r, i) => ({
+    ...r,
+    note: r.note ?? '',
+    noteTone: r.error ? '#b3261e' : '#545c63',
+    alert: r.down ?? false,
+    tone: r.down ? '#b3261e' : '#545c63',
+    checked: r.selected ? 'true' : 'false',
+    ring: r.selected ? '5px solid #15191c' : '1px solid #6b7379',
+    divider: i === 0 ? 'none' : '1px solid #eceef0',
+    actionLabel: r.action + ' ' + r.name,
+    moreLabel: 'More for ' + r.name,
+    moreBg: open && r.name === 'office' ? '#eceef0' : 'transparent',
+  })),
+};
+}
+}
+</script>
+</body>
+</html>

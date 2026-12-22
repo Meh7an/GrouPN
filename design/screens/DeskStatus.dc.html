@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Status with several hubs, per platform and theme</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 400px; height: {{t.height}}px; box-sizing: border-box; display: flex; flex-direction: column; background: {{t.win}}; border: 1px solid {{t.edge}}; border-radius: {{t.corner}}px; overflow: hidden; font-family: {{t.font}}; font-size: {{t.size}}px; color: {{t.fg}}">
+  <dc-import name="DeskHead" os="{{os}}" dark="{{dark}}" page="status" hint-size="100%,52px"></dc-import>
+  <main style="flex-grow: 1; min-height: 0; display: flex; flex-direction: column">
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 12px; padding: {{t.heroPad}}px 16px 12px">
+      <button style="width: {{t.hero}}px; height: {{t.hero}}px; flex-shrink: 0; border: none; border-radius: 9999px; background: {{t.tunnel}}; color: {{t.onTunnel}}; font: inherit; font-size: {{t.heroLabel}}px; font-weight: 600; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px"><svg aria-hidden="true" width="{{t.glyph}}" height="{{t.glyph}}" viewBox="0 0 24 24" fill="none" stroke="{{t.onTunnel}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"></path><path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg>Disconnect</button>
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center"><span style="font-size: 28px; line-height: 35px; font-weight: {{t.titleWeight}}">Connected to home</span><span style="color: {{t.muted}}">Full profile · since 09:14</span></div>
+      <figure aria-label="Routes now" style="margin: 0; align-self: stretch; box-sizing: border-box; padding: 10px 14px; background: {{t.card}}; border: 1px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 17px">
+        <sc-for list="{{routes}}" as="r" hint-placeholder-count="3">
+          <div style="display: flex; align-items: center; gap: 10px"><span aria-hidden="true" style="width: 10px; height: 10px; flex-shrink: 0; border-radius: 9999px; background: {{t.fg}}"></span><span aria-hidden="true" style="width: 56px; flex-shrink: 0; border-top: 3px {{r.line}} {{r.color}}"></span><span aria-hidden="true" style="width: 10px; height: 10px; flex-shrink: 0; box-sizing: border-box; border-radius: 9999px; background: {{r.node}}; border: 2px solid {{r.color}}"></span><span>{{r.label}}</span></div>
+        </sc-for>
+      </figure>
+    </div>
+    <div role="radiogroup" aria-label="Profile" style="margin: 0 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: {{t.segPad}}px; border: {{t.segLine}}; border-radius: {{t.segR}}px; background: {{t.seg}}; overflow: hidden">
+      <button role="radio" aria-checked="false" style="height: {{t.segH}}px; border: none; border-radius: {{t.segItemR}}px; background: transparent; color: {{t.fg}}; font: inherit; cursor: pointer">LAN</button>
+      <button role="radio" aria-checked="false" style="height: {{t.segH}}px; border: none; border-radius: {{t.segItemR}}px; background: transparent; color: {{t.fg}}; font: inherit; cursor: pointer">Internet</button>
+      <button role="radio" aria-checked="true" style="height: {{t.segH}}px; border: none; border-radius: {{t.segItemR}}px; background: {{t.sel}}; color: {{t.onSel}}; font: inherit; font-weight: 600; cursor: pointer">Full</button>
+    </div>
+    <div style="margin: 12px 16px 0; background: {{t.card}}; border: 1px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+      <sc-for list="{{rows}}" as="row" hint-placeholder-count="3">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 10px 0 14px; border-top: {{row.divider}}"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: {{t.muted}}">{{row.label}}</span><span style="font-family: {{row.font}}">{{row.value}}</span><sc-if value="{{row.alert}}" hint-placeholder-val="{{ false }}"><span style="display: flex; align-items: center; gap: 4px; padding-bottom: 6px; font-size: 12px; color: {{t.down}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.down}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01"></path></svg>{{row.alert}}</span></sc-if></span><button style="height: {{t.btnH}}px; padding: 0 12px; flex-shrink: 0; border-radius: {{t.btnR}}px; border: 1px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">{{row.action}}</button></div>
+      </sc-for>
+    </div>
+    <div style="display: flex; gap: 8px; padding: 12px 16px; font-size: 13px; color: {{t.muted}}"><span>3 always via VPN, 2 never via VPN</span><a href="#" style="color: {{t.link}}">{{editRules}}</a></div>
+  </main>
+  <sc-if value="{{mac}}" hint-placeholder-val="{{ false }}"><div style="position: absolute; left: 16px; right: 16px; bottom: 16px"><dc-import name="DeskNav" os="mac" dark="{{dark}}" current="status" hint-size="100%,62px"></dc-import></div></sc-if>
+  <sc-if value="{{linux}}" hint-placeholder-val="{{ false }}"><dc-import name="DeskNav" os="linux" dark="{{dark}}" current="status" hint-size="100%,56px"></dc-import></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"os":{"editor":"enum","options":["win","mac","linux"],"default":"mac"},"dark":{"editor":"boolean","default":false},"down":{"editor":"boolean","default":false},"$preview":{"width":400,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+const os = this.props.os ?? 'mac';
+const dark = this.props.dark ?? false;
+const down = this.props.down ?? false;
+const tunnel = dark ? { tunnel: '#7bcdd9', onTunnel: '#001f23', direct: '#8b949b', down: '#ff8f85' } : { tunnel: '#00646e', onTunnel: '#ffffff', direct: '#6b7379', down: '#b3261e' };
+const shape = {
+  win: { height: 760, corner: 8, size: 14, hero: 112, glyph: 28, heroPad: 24, heroLabel: 14, titleWeight: 600, cardR: 6, btnH: 32, btnR: 4, segPad: 0, segR: 4, segItemR: 0, segH: 32, font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif', mono: '\'Cascadia Mono\', ui-monospace, Consolas, monospace' },
+  mac: { height: 860, corner: 16, size: 13, hero: 160, glyph: 38, heroPad: 12, heroLabel: 17, titleWeight: 700, cardR: 14, btnH: 30, btnR: 15, segPad: 3, segR: 20, segItemR: 16, segH: 32, font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif', mono: 'ui-monospace, Menlo, monospace' },
+  linux: { height: 800, corner: 15, size: 14, hero: 112, glyph: 28, heroPad: 18, heroLabel: 14, titleWeight: 800, cardR: 12, btnH: 34, btnR: 9, segPad: 3, segR: 9, segItemR: 7, segH: 30, font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif', mono: '\'Adwaita Mono\', ui-monospace, monospace' },
+};
+const looks = {
+  win: dark
+    ? { win: '#14181c', edge: '#2e353b', card: '#1d2226', cardLine: '#2e353b', inner: '#2e353b', fg: '#e8ecef', muted: '#9aa4ab', ctl: '#2e353b', ctlLine: '#6b7379', seg: '#1d2226', segLine: '1px solid #6b7379', sel: '#e8ecef', onSel: '#14181c', link: '#e8ecef' }
+    : { win: '#f6f7f8', edge: '#dde1e4', card: '#ffffff', cardLine: '#dde1e4', inner: '#eceef0', fg: '#15191c', muted: '#545c63', ctl: '#ffffff', ctlLine: '#6b7379', seg: '#ffffff', segLine: '1px solid #6b7379', sel: '#15191c', onSel: '#ffffff', link: '#15191c' },
+  mac: dark
+    ? { win: '#1c1e20', edge: '#3a3d40', card: '#26292c', cardLine: '#303437', inner: '#34383b', fg: '#e8ecef', muted: '#9aa3aa', ctl: '#34383b', ctlLine: '#4a4f53', seg: '#2b2e31', segLine: '1px solid #3d4246', sel: '#0a74e0', onSel: '#ffffff', link: '#7bcdd9' }
+    : { win: '#f2f3f4', edge: '#cfd3d6', card: '#ffffff', cardLine: '#e3e6e8', inner: '#eceef0', fg: '#1d1d1f', muted: '#5c6266', ctl: '#f4f5f6', ctlLine: '#d3d7da', seg: '#e8eaec', segLine: '1px solid #dcdfe2', sel: '#0a6fd6', onSel: '#ffffff', link: '#00646e' },
+  linux: dark
+    ? { win: '#222226', edge: '#38383d', card: '#343438', cardLine: '#343438', inner: '#45454a', fg: '#ffffff', muted: '#b6b6bb', ctl: '#4a4a4f', ctlLine: '#4a4a4f', seg: '#38383d', segLine: 'none', sel: '#5a5a60', onSel: '#ffffff', link: '#ffffff' }
+    : { win: '#fafafb', edge: '#d5d5d9', card: '#ffffff', cardLine: '#e2e2e5', inner: '#ebebed', fg: '#2e2e33', muted: '#62626a', ctl: '#ececee', ctlLine: '#ececee', seg: '#e8e8ea', segLine: 'none', sel: '#ffffff', onSel: '#2e2e33', link: '#2e2e33' },
+};
+const t = { ...shape[os], ...looks[os], ...tunnel };
+const title = os !== 'win';
+const through = (label) => ({ line: 'solid', color: t.tunnel, node: t.tunnel, label });
+const direct = (label) => ({ line: 'dashed', color: t.direct, node: 'transparent', label });
+const dead = (label) => ({ line: 'dotted', color: t.down, node: 'transparent', label });
+const plain = 'inherit';
+const rows = [
+  { label: 'Hubs', value: down ? '1 of 3 connected' : '2 of 3 connected', action: title ? 'Manage Hubs' : 'Manage hubs', alert: down ? 'office can\'t be reached' : '', font: plain },
+  { label: 'My address on home', value: '10.66.0.21', action: title ? 'Copy Address' : 'Copy address', alert: '', font: t.mono },
+  { label: 'Exit route', value: 'REALITY', action: title ? 'Change…' : 'Change exit route', alert: '', font: plain },
+];
+return {
+  os, dark, t,
+  mac: os === 'mac', linux: os === 'linux',
+  editRules: title ? 'Edit Rules' : 'Edit rules',
+  routes: down
+    ? [through('LAN · home'), dead('LAN · office can\'t be reached'), through('Internet · home, through REALITY'), direct('2 never rules · direct')]
+    : [through('LAN · home and office'), through('Internet · home, through REALITY'), direct('2 never rules · direct')],
+  rows: rows.map((r, i) => ({ ...r, divider: i === 0 ? 'none' : '1px solid ' + t.inner })),
+};
+}
+}
+</script>
+</body>
+</html>

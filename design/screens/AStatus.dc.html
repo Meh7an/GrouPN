@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Android Status with several hubs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 412px; height: 892px; box-sizing: border-box; display: flex; flex-direction: column; background: {{c.bg}}; color: {{c.fg}}; border: 1px solid {{c.line}}; border-radius: 24px; font-family: Roboto, system-ui, sans-serif; font-size: 14px; line-height: 20px; overflow: hidden">
+  <header style="height: 64px; flex-shrink: 0; display: flex; align-items: center; padding: 0 4px 0 16px"><h1 style="margin: 0; flex-grow: 1; font-size: 22px; line-height: 28px; font-weight: 500">GrouPN</h1><button aria-label="More options" style="width: 48px; height: 48px; border: none; border-radius: 9999px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{{c.muted}}" stroke-width="2.5" stroke-linecap="round"><path d="M12 5h.01M12 12h.01M12 19h.01"></path></svg></button></header>
+  <main style="flex-grow: 1; min-height: 0; overflow: hidden; padding: 0 16px; display: flex; flex-direction: column">
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 10px">
+      <button style="width: 152px; height: 152px; flex-shrink: 0; border: none; border-radius: 9999px; background: {{btnBg}}; color: {{btnFg}}; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px"><svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="{{btnFg}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"></path><path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg>{{btnLabel}}</button>
+      <div role="status" style="display: flex; flex-direction: column; align-items: center; text-align: center"><span style="font-size: 36px; line-height: 44px; font-weight: 600; letter-spacing: -0.5px">{{title}}</span><span style="color: {{c.muted}}">{{subtitle}}</span></div>
+      <figure aria-label="Routes now" style="margin: 0; align-self: stretch; padding: 14px 20px; background: {{c.high}}; border-radius: 28px; display: flex; flex-direction: column; gap: 8px">
+        <sc-for list="{{routes}}" as="r" hint-placeholder-count="3"><div style="display: flex; align-items: center; gap: 10px"><span aria-hidden="true" style="width: 12px; height: 12px; flex-shrink: 0; border-radius: 9999px; background: {{c.fg}}"></span><span aria-hidden="true" style="width: 48px; flex-shrink: 0; border-top: 4px {{r.line}} {{r.color}}"></span><span aria-hidden="true" style="width: 12px; height: 12px; flex-shrink: 0; box-sizing: border-box; border-radius: 9999px; background: {{r.node}}; border: 2px solid {{r.color}}"></span><span>{{r.label}}</span></div></sc-for>
+      </figure>
+    </div>
+    <div role="radiogroup" aria-label="{{pickLabel}}" style="display: flex; flex-shrink: 0; gap: 2px; margin-top: 12px; height: 48px"><button role="radio" aria-checked="false" style="flex: 1; border: none; border-radius: 24px 8px 8px 24px; background: {{c.high}}; color: {{c.fg}}; font: inherit; font-size: 15px; font-weight: 500; cursor: pointer">LAN</button><button role="radio" aria-checked="false" style="flex: 1; border: none; border-radius: 8px; background: {{c.high}}; color: {{c.fg}}; font: inherit; font-size: 15px; font-weight: 500; cursor: pointer">Internet</button><button role="radio" aria-checked="true" style="flex: 1; border: none; border-radius: 24px; background: {{c.primary}}; color: {{c.onPrimary}}; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer">Full</button></div>
+    <sc-if value="{{hubs}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; flex-shrink: 0; align-items: center; gap: 8px; min-height: 64px; margin-top: 10px; padding: 0 8px 0 20px; background: {{c.low}}; border-radius: 24px 24px 8px 8px"><span style="flex-grow: 1; display: flex; flex-direction: column"><span style="font-size: 12px; line-height: 16px; color: {{c.muted}}">Hubs</span><span style="font-size: 16px; line-height: 22px; font-weight: 500">{{hubs}}</span><sc-if value="{{down}}" hint-placeholder-val="{{ false }}"><span style="display: flex; align-items: center; gap: 4px; padding-bottom: 6px; font-size: 12px; line-height: 16px; color: {{c.down}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{{c.down}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01"></path></svg>office can't be reached</span></sc-if></span><button style="height: 40px; padding: 0 16px; border: none; border-radius: 20px; background: {{c.secC}}; color: {{c.onSecC}}; font: inherit; font-weight: 500; cursor: pointer">Manage hubs</button></div>
+    </sc-if>
+    <div style="display: flex; flex-shrink: 0; align-items: center; gap: 8px; min-height: {{addrH}}px; margin-top: {{addrTop}}px; padding: 0 8px 0 20px; background: {{c.low}}; border-radius: {{addrR}}"><span style="flex-grow: 1; display: flex; flex-direction: column"><span style="font-size: 12px; line-height: 16px; color: {{c.muted}}">{{addrLabel}}</span><span style="font-family: 'Roboto Mono', monospace; font-size: 18px; line-height: 26px; font-weight: 500">10.66.0.21</span></span><button style="height: 40px; padding: 0 16px; border: none; border-radius: 20px; background: {{c.secC}}; color: {{c.onSecC}}; font: inherit; font-weight: 500; cursor: pointer">Copy</button></div>
+    <div style="display: grid; flex-shrink: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; margin-top: 2px">
+      <a href="#" style="display: flex; flex-direction: column; justify-content: center; min-height: {{addrH}}px; padding: 0 16px 0 20px; background: {{c.low}}; border-radius: 8px 8px 8px 24px; color: {{c.fg}}; text-decoration: none"><span style="font-size: 12px; line-height: 16px; color: {{c.muted}}">Exit route</span><span style="font-size: 18px; line-height: 26px; font-weight: 500">REALITY</span></a>
+      <a href="#" style="display: flex; flex-direction: column; justify-content: center; min-height: {{addrH}}px; padding: 0 16px 0 20px; background: {{c.low}}; border-radius: 8px 8px 24px 8px; color: {{c.fg}}; text-decoration: none"><span style="font-size: 12px; line-height: 16px; color: {{c.muted}}">Network</span><span style="font-size: 18px; line-height: 26px; font-weight: 500">Wi-Fi</span></a>
+    </div>
+    <div style="display: flex; flex-shrink: 0; align-items: center; padding-left: 4px; color: {{c.muted}}"><span style="flex-grow: 1">3 always via VPN, 2 never via VPN</span><a href="#" style="height: 48px; display: inline-flex; align-items: center; padding: 0 12px; font-weight: 600; color: {{c.primary}}; text-decoration: none">Edit rules</a></div>
+  </main>
+  <dc-import name="ANav" current="status" dark="{{dark}}" hint-size="100%,80px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"state":{"editor":"enum","options":["one","several","other-down","selected-off"],"default":"several"},"dark":{"editor":"boolean","default":false},"$preview":{"width":412,"height":892}}'>
+class Component extends DCLogic {
+renderVals() {
+const state = this.props.state ?? 'several';
+const dark = this.props.dark ?? false;
+const c = dark
+  ? { bg: '#111318', fg: '#e2e2e9', muted: '#c4c6d0', low: '#1d2024', high: '#282a2f', line: '#44474e', primary: '#aac7ff', onPrimary: '#0a305f', secC: '#3e4759', onSecC: '#dae2f9', tunnel: '#7bcdd9', onTunnel: '#00363c', direct: '#8b949b', down: '#ff8f85' }
+  : { bg: '#f9f9ff', fg: '#191c20', muted: '#44474e', low: '#f3f3fa', high: '#e7e8ee', line: '#c4c6d0', primary: '#415f91', onPrimary: '#ffffff', secC: '#dae2f9', onSecC: '#131c2b', tunnel: '#00646e', onTunnel: '#ffffff', direct: '#646c72', down: '#b3261e' };
+const through = (label) => ({ line: 'solid', color: c.tunnel, node: c.tunnel, label });
+const direct = (label) => ({ line: 'dashed', color: c.direct, node: 'transparent', label });
+const dead = (label) => ({ line: 'dotted', color: c.down, node: 'transparent', label });
+const on = { btnBg: c.tunnel, btnFg: c.onTunnel, btnLabel: 'Disconnect', subtitle: 'Full profile · since 09:14' };
+const states = {
+  one: { ...on, title: 'Connected', hubs: '', routes: [through('LAN · through the VPN'), through('Internet · through REALITY'), direct('2 never rules · direct')] },
+  several: { ...on, title: 'Connected to home', hubs: '2 of 3 connected', routes: [through('LAN · home and office'), through('Internet · home, through REALITY'), direct('2 never rules · direct')] },
+  'other-down': { ...on, title: 'Connected to home', hubs: '1 of 3 connected', routes: [through('LAN · home'), dead('LAN · office can\'t be reached'), through('Internet · home, through REALITY'), direct('2 never rules · direct')] },
+  'selected-off': { btnBg: c.fg, btnFg: c.bg, btnLabel: 'Connect', title: 'home is off', subtitle: 'office stays connected', hubs: '1 of 3 connected', routes: [through('LAN · office'), direct('Everything else · direct')] },
+};
+const one = state === 'one';
+return {
+  c, dark, ...states[state],
+  down: state === 'other-down',
+  pickLabel: state === 'selected-off' ? 'Connect home with' : 'Profile',
+  addrLabel: one ? 'My address' : 'My address on home',
+  addrTop: one ? 12 : 2,
+  addrH: one ? 72 : 60,
+  addrR: one ? '24px 24px 8px 8px' : '8px',
+};
+}
+}
+</script>
+</body>
+</html>

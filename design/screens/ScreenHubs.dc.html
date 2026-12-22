@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hubs page states</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2240px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section aria-label="Hub menu open" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Hubs · menu open on office</h2>
+    <dc-import name="HubsPage" show="menu" hint-size="400px,760px"></dc-import>
+  </section>
+  <section aria-label="Hub problems" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Hubs · unreachable, refused, connecting</h2>
+    <dc-import name="HubsPage" set="problems" hint-size="400px,760px"></dc-import>
+  </section>
+  <section aria-label="Eight hubs" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Hubs · eight, the most a device holds</h2>
+    <dc-import name="HubsPage" set="full" hint-size="400px,760px"></dc-import>
+  </section>
+  <section aria-label="Rename a hub" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Rename · name not allowed</h2>
+    <dc-import name="HubsPage" show="rename" hint-size="400px,760px"></dc-import>
+  </section>
+  <section aria-label="Remove a hub" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Remove · rules still use it</h2>
+    <dc-import name="HubsPage" show="remove" hint-size="400px,760px"></dc-import>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2240,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

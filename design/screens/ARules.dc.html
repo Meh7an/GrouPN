@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Android Rules with hubs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 412px; height: 892px; box-sizing: border-box; display: flex; flex-direction: column; background: {{c.bg}}; color: {{c.fg}}; border: 1px solid {{c.line}}; border-radius: 24px; font-family: Roboto, system-ui, sans-serif; font-size: 14px; line-height: 20px; overflow: hidden">
+  <header style="height: 64px; flex-shrink: 0; display: flex; align-items: center; padding: 0 16px"><h1 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 500">Rules</h1></header>
+  <main style="flex-grow: 1; min-height: 0; padding: 0 16px; display: flex; flex-direction: column; gap: 8px">
+    <p role="status" style="margin: 0 8px; color: {{c.muted}}">Always rules use home unless they name another hub.</p>
+    <h2 style="margin: 8px 8px 0; font-size: 14px; font-weight: 600; color: {{c.primary}}">Domains, addresses and ports</h2>
+    <ul aria-label="Rules, most specific first" style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px">
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="5">
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 76px; padding: 0 4px 0 16px; background: {{c.low}}; border-radius: {{r.radius}}"><span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; box-sizing: border-box; padding: 0 8px; flex-shrink: 0; border-radius: 12px; border: 1px solid {{r.tagLine}}; color: {{r.tagText}}; font-size: 12px; font-weight: 600"><span aria-hidden="true" style="width: 14px; border-top: 2px {{r.line}} {{r.tagLine}}"></span>{{r.tag}}</span><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; line-height: 24px">{{r.value}}</span><span style="color: {{c.muted}}">{{r.kind}}</span><sc-if value="{{r.problem}}" hint-placeholder-val="{{ false }}"><span style="display: flex; align-items: center; gap: 4px; padding-bottom: 6px; font-size: 12px; line-height: 16px; color: {{r.tone}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{{r.tone}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="{{r.icon}}"></path></svg>{{r.problem}}</span></sc-if></span><button aria-label="{{r.more}}" style="width: 48px; height: 48px; flex-shrink: 0; border: none; border-radius: 9999px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="{{c.muted}}" stroke-width="2.5" stroke-linecap="round"><path d="M12 5h.01M12 12h.01M12 19h.01"></path></svg></button></li>
+      </sc-for>
+    </ul>
+  </main>
+  <button style="position: absolute; right: 16px; bottom: 96px; height: 64px; padding: 0 24px 0 20px; border: none; border-radius: 20px; background: {{c.fab}}; color: {{c.onFab}}; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; box-shadow: 0 3px 6px rgba(0,0,0,0.18); display: flex; align-items: center; gap: 12px"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{{c.onFab}}" stroke-width="2.25" stroke-linecap="round"><path d="M5 12h14M12 5v14"></path></svg>Add rule</button>
+  <dc-import name="ANav" current="rules" dark="{{dark}}" hint-size="100%,80px"></dc-import>
+  <sc-if value="{{sheet}}" hint-placeholder-val="{{ false }}">
+    <div style="position: absolute; inset: 0; background: rgba(0, 0, 0, 0.4); display: flex; flex-direction: column; justify-content: flex-end">
+      <div role="dialog" aria-modal="true" aria-labelledby="ar-title" style="position: relative; padding: 8px 24px 24px; background: {{c.low}}; border-radius: 28px 28px 0 0; display: flex; flex-direction: column; gap: 14px">
+        <span aria-hidden="true" style="align-self: center; width: 32px; height: 4px; margin: 14px 0 2px; border-radius: 2px; background: {{c.ring}}"></span>
+        <h2 id="ar-title" style="margin: 0; font-size: 24px; line-height: 32px; font-weight: 600">Add a rule</h2>
+        <div style="display: flex; flex-direction: column; gap: 4px"><label for="ar-value" style="font-size: 12px; color: {{c.muted}}">Domain, address, range or ports</label><input id="ar-value" value="udp/50000-65535" aria-describedby="ar-note" style="height: 56px; box-sizing: border-box; padding: 0 16px; border: 1px solid {{c.ring}}; border-radius: 8px; background: transparent; color: {{c.fg}}; font: inherit; font-size: 16px"><span id="ar-note" style="font-size: 12px; line-height: 16px; color: {{c.muted}}">Port rules cover public addresses only. Your LANs are not affected.</span></div>
+        <fieldset style="margin: 0; padding: 0; border: none; display: flex; flex-direction: column"><legend style="padding: 0; font-weight: 600">Add to</legend><label style="display: flex; align-items: center; gap: 16px; min-height: 48px"><input type="radio" name="ar-list" checked style="width: 20px; height: 20px; accent-color: {{c.primary}}">Always via VPN, even while GrouPN is off</label><label style="display: flex; align-items: center; gap: 16px; min-height: 48px"><input type="radio" name="ar-list" style="width: 20px; height: 20px; accent-color: {{c.primary}}">Never via VPN, even while connected</label></fieldset>
+        <div style="display: flex; flex-direction: column; gap: 4px"><span id="ar-through" style="font-size: 12px; color: {{c.muted}}">Through</span><button aria-haspopup="listbox" aria-labelledby="ar-through ar-hub" aria-expanded="{{open}}" style="height: 56px; padding: 0 16px; border: {{fieldLine}}; border-radius: 8px; background: transparent; color: {{c.fg}}; font: inherit; font-size: 16px; cursor: pointer; display: flex; align-items: center"><span id="ar-hub" style="flex-grow: 1; text-align: left">office</span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="{{c.muted}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg></button><span style="font-size: 12px; line-height: 16px; color: {{c.muted}}">If office can't be reached, GrouPN skips this rule.</span></div>
+        <button style="height: 56px; border: none; border-radius: 28px; background: {{c.primary}}; color: {{c.onPrimary}}; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer">Add rule</button>
+        <sc-if value="{{choices}}" hint-placeholder-val="{{ false }}">
+          <div role="listbox" aria-label="Through" style="position: absolute; left: 24px; right: 24px; bottom: 182px; padding: 8px 0; background: {{c.menu}}; border-radius: 16px; box-shadow: 0 2px 6px rgba(0,0,0,0.2), 0 1px 2px rgba(0,0,0,0.3); display: flex; flex-direction: column; font-size: 15px"><sc-for list="{{options}}" as="o" hint-placeholder-count="4"><span role="option" aria-selected="{{o.selected}}" style="min-height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: {{o.bg}}; color: {{o.fg}}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="{{o.fg}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="{{o.mark}}"></path></svg>{{o.label}}</span></sc-for></div>
+        </sc-if>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"show":{"editor":"enum","options":["list","add","choose"],"default":"list"},"dark":{"editor":"boolean","default":false},"$preview":{"width":412,"height":892}}'>
+class Component extends DCLogic {
+renderVals() {
+const show = this.props.show ?? 'list';
+const dark = this.props.dark ?? false;
+const c = dark
+  ? { bg: '#111318', fg: '#e2e2e9', muted: '#c4c6d0', low: '#1d2024', line: '#44474e', primary: '#aac7ff', onPrimary: '#0a305f', secC: '#3e4759', onSecC: '#dae2f9', fab: '#294777', onFab: '#d6e3ff', menu: '#282a2f', ring: '#8e9099', tunnel: '#7bcdd9', direct: '#8b949b', amber: '#f0b45a' }
+  : { bg: '#f9f9ff', fg: '#191c20', muted: '#44474e', low: '#f3f3fa', line: '#c4c6d0', primary: '#415f91', onPrimary: '#ffffff', secC: '#dae2f9', onSecC: '#131c2b', fab: '#d6e3ff', onFab: '#001b3e', menu: '#ededf4', ring: '#74777f', tunnel: '#00646e', direct: '#646c72', amber: '#8a5300' };
+const alert = 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01';
+const info = 'M22 12A10 10 0 1 1 2 12a10 10 0 0 1 20 0M12 16v-4M12 8h.01';
+const rows = [
+  { value: 'media.example.com', kind: 'Overrides example.com', never: true },
+  { value: 'wiki.example.org', kind: 'Through lab', icon: info, problem: 'lab is off, still used for this rule', tone: c.muted },
+  { value: 'example.com', kind: 'Selected hub' },
+  { value: '203.0.113.0/24', kind: 'Address range', icon: info, problem: 'Inactive: its hub was removed', tone: c.muted, inactive: true },
+  { value: 'udp/50000-65535', kind: 'Ports, through office', icon: alert, problem: 'Skipped: office can\'t be reached', tone: c.amber },
+];
+const options = ['Selected hub (home now)', 'home', 'office', 'lab (off)'];
+return {
+  c, dark,
+  sheet: show !== 'list',
+  choices: show === 'choose',
+  open: show === 'choose' ? 'true' : 'false',
+  fieldLine: show === 'choose' ? '2px solid ' + c.primary : '1px solid ' + c.ring,
+  options: options.map((label) => {
+    const on = label === 'office';
+    return { label, selected: on ? 'true' : 'false', bg: on ? c.secC : 'transparent', fg: on ? c.onSecC : c.fg, mark: on ? 'M20 6 9 17l-5-5' : '' };
+  }),
+  rules: rows.map((r, i) => {
+    const plain = r.never || r.inactive;
+    return {
+      icon: '', problem: '', tone: c.muted, ...r,
+      tag: r.never ? 'Never' : 'Always',
+      tagLine: plain ? c.direct : c.tunnel,
+      tagText: plain ? c.muted : c.tunnel,
+      line: r.never ? 'dashed' : r.inactive ? 'dotted' : 'solid',
+      radius: i === 0 ? '24px 24px 8px 8px' : i === rows.length - 1 ? '8px 8px 24px 24px' : '8px',
+      more: 'Actions for ' + r.value,
+    };
+  }),
+};
+}
+}
+</script>
+</body>
+</html>

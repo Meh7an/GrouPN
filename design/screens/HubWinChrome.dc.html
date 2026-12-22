@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Window chrome and view switcher</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 100%; display: flex; flex-direction: column; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px; color: #15191c">
+  <div style="height: 36px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 {{padLeft}}px; font-size: 12px; color: #545c63">
+    <sc-if value="{{plain}}" hint-placeholder-val="{{ true }}"><span>GrouPN</span></sc-if>
+    <sc-if value="{{hub}}" hint-placeholder-val="{{ false }}">
+      <button aria-haspopup="true" aria-expanded="{{expanded}}" aria-label="Selected hub: home" style="height: 28px; padding: 0 8px; border: none; border-radius: 4px; background: {{hubBg}}; color: #15191c; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 4px">home<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg></button>
+      <span>2 of 3 connected</span>
+    </sc-if>
+    <div style="flex-grow: 1"></div>
+    <sc-if value="{{showTabs}}" hint-placeholder-val="{{ true }}">
+      <button aria-label="More options" style="width: 32px; height: 28px; border: none; border-radius: 4px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></svg></button>
+    </sc-if>
+  </div>
+  <sc-if value="{{showTabs}}" hint-placeholder-val="{{ true }}">
+    <nav aria-label="Views" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0 12px; border-bottom: 1px solid #dde1e4">
+      <sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+        <a href="#" aria-current="{{t.ariaCurrent}}" style="height: 40px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; text-decoration: none; color: #15191c; font-weight: {{t.weight}}; border-bottom: 3px solid {{t.underline}}">{{t.label}}</a>
+      </sc-for>
+    </nav>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"current":{"editor":"enum","options":["status","peers","services","rules","none"],"default":"status"},"hub":{"editor":"boolean","default":false},"open":{"editor":"boolean","default":false},"$preview":{"width":400,"height":76}}'>
+class Component extends DCLogic {
+renderVals() {
+const current = this.props.current ?? 'status';
+const hub = this.props.hub ?? false;
+const open = this.props.open ?? false;
+const names = [['status', 'Status'], ['peers', 'Peers'], ['services', 'Services'], ['rules', 'Rules']];
+return {
+  hub,
+  plain: !hub,
+  padLeft: hub ? 8 : 16,
+  expanded: open ? 'true' : 'false',
+  hubBg: open ? '#eceef0' : 'transparent',
+  showTabs: current !== 'none',
+  tabs: names.map(([id, label]) => ({
+    label,
+    ariaCurrent: id === current ? 'page' : 'false',
+    weight: id === current ? '600' : '400',
+    underline: id === current ? '#15191c' : 'transparent',
+  })),
+};
+}
+}
+</script>
+</body>
+</html>

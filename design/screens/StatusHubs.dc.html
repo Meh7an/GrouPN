@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Status with a Hubs row</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px; color: #15191c">
+  <dc-import name="HubWinChrome" current="status" hint-size="100%,76px"></dc-import>
+  <dc-import name="HubStatusHero" state="{{state}}" hint-size="100%,316px"></dc-import>
+  <div style="padding: 4px 16px 0">
+    <sc-if value="{{off}}" hint-placeholder-val="{{ false }}"><span style="display: block; margin-bottom: 6px; font-size: 12px; color: #545c63">Connect home with</span></sc-if>
+    <div role="radiogroup" aria-label="Profile" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #6b7379; border-radius: 4px; overflow: hidden; background: #ffffff">
+      <button role="radio" aria-checked="false" style="height: 32px; border: none; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">LAN</button>
+      <button role="radio" aria-checked="false" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Internet</button>
+      <button role="radio" aria-checked="true" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Full</button>
+    </div>
+  </div>
+  <div style="margin: 12px 16px 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+    <sc-if value="{{hubs}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px; border-bottom: 1px solid #eceef0"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #545c63">Hubs</span><span>{{hubs}}</span><sc-if value="{{down}}" hint-placeholder-val="{{ false }}"><span style="display: flex; align-items: center; gap: 4px; padding-bottom: 6px; font-size: 12px; color: #b3261e"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>office can't be reached</span></sc-if></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Manage hubs</button></div>
+    </sc-if>
+    <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #545c63">{{addressLabel}}</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">10.66.0.21</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy address</button></div>
+    <sc-if value="{{on}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 8px 0 14px; border-top: 1px solid #eceef0"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #545c63">Exit route</span><span>REALITY</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Change exit route</button></div>
+    </sc-if>
+  </div>
+  <div style="display: flex; gap: 8px; padding: 12px 16px; font-size: 13px; color: #545c63"><span>{{ruleLine}}</span><a href="#" style="color: #15191c">Edit rules</a></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"state":{"editor":"enum","options":["several","other-down","selected-off","one"],"default":"several"},"$preview":{"width":400,"height":760}}'>
+class Component extends DCLogic {
+renderVals() {
+const state = this.props.state ?? 'several';
+const counts = { several: '2 of 3 connected', 'other-down': '1 of 3 connected', 'selected-off': '1 of 3 connected', one: '' };
+return {
+  state,
+  hubs: counts[state],
+  down: state === 'other-down',
+  off: state === 'selected-off',
+  on: state !== 'selected-off',
+  addressLabel: state === 'one' ? 'My address' : 'My address on home',
+  ruleLine: state === 'selected-off' ? '2 never via VPN' : '3 always via VPN, 2 never via VPN',
+};
+}
+}
+</script>
+</body>
+</html>

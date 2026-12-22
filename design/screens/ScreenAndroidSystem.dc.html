@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Android tile, notifications and tablet</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1432px; height: 760px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #191c20; font-family: Roboto, system-ui, sans-serif; font-size: 14px; line-height: 20px">
+  <section aria-label="Tile and notifications" style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Tile and notifications</h2>
+    <div style="width: 412px; height: 652px; box-sizing: border-box; padding: 16px; border-radius: 24px; border: 1px solid #c4c6d0; background: #e2e2e9; display: flex; flex-direction: column; gap: 10px">
+      <span style="font-size: 12px; font-weight: 600; color: #44474e">Tile: selected hub on, selected hub off</span>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px"><button aria-pressed="true" style="height: 72px; padding: 0 20px; border: none; border-radius: 9999px; background: #415f91; color: #ffffff; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: center"><span style="font-weight: 600">GrouPN</span><span style="font-size: 12px; color: #d6e3ff">home · Full</span></button><button aria-pressed="false" style="height: 72px; padding: 0 20px; border: none; border-radius: 9999px; background: #c4c6d0; color: #191c20; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: center"><span style="font-weight: 600">GrouPN</span><span style="font-size: 12px; color: #44474e">home off · office on</span></button></div>
+      <span style="line-height: 18px; font-size: 12px; color: #44474e">A tap connects or disconnects the selected hub. A long press opens Hubs.</span>
+      <span style="margin-top: 6px; font-size: 12px; font-weight: 600; color: #44474e">Notifications: running, another hub unreachable, back</span>
+      <article style="padding: 14px 16px; background: #f9f9ff; border-radius: 24px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 12px; color: #44474e">GrouPN · VPN</span><span style="font-size: 16px; font-weight: 500">Connected to home · Full</span><span style="color: #44474e">LAN on home and office, internet through REALITY</span><button style="align-self: flex-start; height: 48px; padding: 0 12px; margin-left: -12px; border: none; background: transparent; color: #415f91; font: inherit; font-weight: 500; cursor: pointer">Disconnect home</button></article>
+      <article style="padding: 14px 16px; background: #f9f9ff; border-radius: 24px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 12px; color: #44474e">GrouPN · Alerts</span><span style="font-size: 16px; font-weight: 500; color: #b3261e">office can't be reached</span><span style="color: #44474e">home stays connected. 1 rule that uses office is skipped until it answers.</span></article>
+      <article style="padding: 14px 16px; background: #f9f9ff; border-radius: 24px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 12px; color: #44474e">GrouPN · Alerts</span><span style="font-size: 16px; font-weight: 500">office is back</span><span style="color: #44474e">1 rule uses office again.</span></article>
+    </div>
+  </section>
+  <section aria-label="Tablet" style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Tablet or unfolded · Hubs in one column, at most 640 dp</h2>
+    <div style="width: 900px; height: 652px; box-sizing: border-box; border-radius: 24px; border: 1px solid #c4c6d0; background: #f9f9ff; overflow: hidden; display: flex">
+      <nav aria-label="Views" style="width: 96px; flex-shrink: 0; padding: 88px 0 20px; background: #ededf4; display: flex; flex-direction: column; align-items: center; gap: 12px"><sc-for list="{{views}}" as="v" hint-placeholder-count="4"><a href="#" aria-current="{{v.current}}" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: {{v.fg}}; font-size: 12px; line-height: 16px; font-weight: {{v.weight}}; text-decoration: none"><span style="width: 56px; height: 32px; border-radius: 16px; background: {{v.pill}}; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{{v.fg}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{v.icon}}"></path></svg></span>{{v.label}}</a></sc-for></nav>
+      <div style="flex-grow: 1; display: flex; justify-content: center">
+        <div style="width: 640px; padding-top: 16px; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; align-items: center; gap: 4px"><a href="#" aria-label="Back to Status" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#191c20" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"></path></svg></a><h1 style="margin: 0; flex-grow: 1; font-size: 22px; line-height: 28px; font-weight: 500">Hubs</h1><button style="height: 48px; padding: 0 20px; border: none; border-radius: 24px; background: #d6e3ff; color: #001b3e; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer">Add hub</button></div>
+          <span style="padding: 0 8px; color: #44474e">2 of 3 connected</span>
+          <div role="radiogroup" aria-label="Selected hub" style="display: flex; flex-direction: column; gap: 2px">
+            <sc-for list="{{hubs}}" as="h" hint-placeholder-count="3"><div style="display: flex; align-items: center; gap: 8px; min-height: 76px; padding-right: 4px; background: #f3f3fa; border-radius: {{h.radius}}"><button role="radio" aria-checked="{{h.checked}}" style="flex: 1 1 0; min-height: 76px; padding: 0 0 0 18px; border: none; background: transparent; color: #191c20; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 14px"><span aria-hidden="true" style="width: 20px; height: 20px; box-sizing: border-box; border-radius: 9999px; border: 2px solid {{h.ring}}; display: flex; align-items: center; justify-content: center"><span style="width: 10px; height: 10px; border-radius: 9999px; background: {{h.dot}}"></span></span><span style="display: flex; flex-direction: column"><span style="font-size: 16px; line-height: 24px; font-weight: 500">{{h.name}}</span><span style="color: #44474e">{{h.state}}</span></span></button><span style="width: 130px; display: flex; flex-direction: column"><span style="font-size: 12px; line-height: 16px; color: #44474e">My address</span><span style="font-family: 'Roboto Mono', monospace">{{h.address}}</span></span><span style="width: 116px; display: flex; justify-content: flex-end"><sc-if value="{{h.action}}" hint-placeholder-val="{{ true }}"><button aria-label="{{h.actionLabel}}" style="height: 40px; padding: 0 14px; border: none; border-radius: 20px; background: #dae2f9; color: #131c2b; font: inherit; font-weight: 500; cursor: pointer">{{h.action}}</button></sc-if></span><button aria-label="{{h.moreLabel}}" style="width: 48px; height: 48px; border: none; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#44474e" stroke-width="2.5" stroke-linecap="round"><path d="M12 5h.01M12 12h.01M12 19h.01"></path></svg></button></div></sc-for>
+          </div>
+          <p style="margin: 0 8px; color: #44474e">The selected hub sets your profile, exit route, peers and services. Other connected hubs carry their own LAN and the rules that use them.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1432,"height":760}}'>
+class Component extends DCLogic {
+renderVals() {
+const views = [
+  ['Status', 'M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04'],
+  ['Peers', 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75'],
+  ['Services', 'M4 2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM4 14h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM6 6h.01M6 18h.01'],
+  ['Rules', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'],
+];
+const rows = [
+  { name: 'home', state: 'Connected · selected', address: '10.66.0.31', action: '' },
+  { name: 'office', state: 'Connected · LAN only', address: '10.67.0.31', action: 'Disconnect' },
+  { name: 'lab', state: 'Off', address: '10.66.0.9', action: 'Connect' },
+];
+return {
+  views: views.map(([label, icon], i) => ({ label, icon, current: i === 0 ? 'page' : 'false', fg: i === 0 ? '#131c2b' : '#44474e', pill: i === 0 ? '#dae2f9' : 'transparent', weight: i === 0 ? 600 : 500 })),
+  hubs: rows.map((r, i) => ({ ...r, checked: i === 0 ? 'true' : 'false', ring: i === 0 ? '#415f91' : '#74777f', dot: i === 0 ? '#415f91' : 'transparent', radius: ['24px 24px 8px 8px', '8px', '8px 8px 24px 24px'][i], actionLabel: r.action + ' ' + r.name, moreLabel: 'More for ' + r.name })),
+};
+}
+}
+</script>
+</body>
+</html>

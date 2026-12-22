@@ -555,3 +555,117 @@ records:
     status: active
     supersedes: D027
     date: 2026-12-07
+  - id: D030
+    stage: S7
+    title: Where the hubs live
+    question: "Where does a device with several hubs list, select and manage them?"
+    axis: "states visible at a glance versus a short Status view"
+    options: [hubs.status-list, hubs.header-switcher, hubs.page]
+    recommended: hubs.status-list
+    choice: hubs.page
+    modules: []
+    values: ["page=Hubs, a secondary page with Back, opened from Status and More", "status=one Hubs row with the connected count and Manage hubs, shown from two hubs up", "row=radio selects the hub, button connects or disconnects, menu has Select, Rename, Remove", "one_hub=Status unchanged", "peers=the count line names the hub and links to the Hubs page", "nav=the four main views stay (D007)", "canvas=GrouPN several hubs, 1a to 1c"]
+    reason: "Mehran picked the separate page over the recommended list on Status."
+    decided_by: user
+    door: two-way
+    depends_on: [D007, D008]
+    constrains: [S16, S17]
+    revisit_if: "People switch hubs so often that the extra step gets in the way."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D031
+    stage: S17
+    title: The word for a hub
+    question: "What do the apps call the thing the agent calls a profile?"
+    axis: null
+    options: [term.hub]
+    recommended: term.hub
+    choice: term.hub
+    modules: []
+    values: ["hub=a GrouPN server this device has joined, with its own LAN", "profile=LAN, Internet or Full, as before", "selected hub=the one that sets the profile, exit route, peers and services"]
+    reason: "Profile already means LAN, Internet or Full in the locked glossary and in every app, so reusing it would give one word two meanings."
+    decided_by: auto
+    door: two-way
+    depends_on: [D030]
+    constrains: []
+    revisit_if: "The word hub confuses people who only know the word server."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D032
+    stage: S4
+    title: Scope of the several-hubs pass
+    question: "How far does this design pass go, and how deep is Android?"
+    axis: "ready for M2.3 and M2.4 versus covering later phases early"
+    options: [scope.phase-2-full, scope.all-v03]
+    recommended: scope.phase-2-full
+    choice: scope.phase-2-full
+    modules: []
+    values: ["now=Phase 2: hubs, rules through a hub, service access per hub, peers and admin per hub, tray", "room_only=direct on LAN (M3.3), per-app adapter exceptions (M4.2), peer names (M5.2)", "android=phone screens for every hub feature in light and dark, plus a tablet note"]
+    reason: "M5.1's naming and the adapter work are still open, so drawing them now would mean guessing. Recommended twice with a request to object; Mehran answered the other questions and did not object."
+    decided_by: user
+    door: one-way
+    depends_on: [D005]
+    constrains: [S7, S16]
+    revisit_if: "M5.1 or the adapter milestones settle their open questions."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D033
+    stage: S16
+    title: Hubs in the tray menu
+    question: "Does the tray menu only show the hubs, or also act on them?"
+    axis: "speed versus safety"
+    options: [tray.hubs-act, tray.hubs-states]
+    recommended: tray.hubs-act
+    choice: tray.hubs-act
+    modules: []
+    values: ["submenu=Hubs: radio group Selected hub, check group Connected, separator, Manage hubs", "shown=from two hubs up", "copy=the state line and the connect item name the selected hub", "canvas=GrouPN several hubs, 2a and 2b"]
+    reason: "Profile and exit route already change from the tray; Mehran's pick."
+    decided_by: user
+    door: two-way
+    depends_on: [D030]
+    constrains: []
+    revisit_if: "People change the selected hub from the tray by mistake."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D034
+    stage: S16
+    title: Several hubs, per platform
+    question: "How do the icon, popover, tile, alerts and Android app rules behave with several hubs?"
+    axis: null
+    options: []
+    recommended: null
+    choice: hubs.per-platform
+    modules: []
+    values: ["icon=follows the selected hub; off with rules when only other hubs are connected", "macos=a Hubs button in the popover opens the tray menu's submenu", "menu=Copy my address on a hub added to the row menu", "tile=tap connects or disconnects the selected hub, long press opens Hubs", "android_app_rules=no hub field, the list only decides which apps use the VPN", "alerts=one when another hub can't be reached and one when it is back, under the existing setting", "wide=Hubs stays one column, 640 px at most, with this device's address on each hub", "linux_case=title case for buttons and menus, as the shipped app"]
+    reason: "Drawn with one clear option each, then listed for Mehran, who approved them with the screens."
+    decided_by: user
+    door: two-way
+    depends_on: [D029, D030, D033]
+    constrains: []
+    revisit_if: "The Android agent gains Always app rules, or people miss that another hub is connected."
+    status: active
+    supersedes: null
+    date: 2026-12-23
+  - id: D035
+    stage: S20
+    title: Several hubs, verify and approve
+    question: "Do you approve the hub screens?"
+    axis: null
+    options: []
+    recommended: null
+    choice: approved
+    modules: []
+    values: ["contrast=76 of 76 new pairs pass (13 Windows light, 63 dark, macOS, Linux, Android)", "lint_ui=0 errors, 3 warnings (radii and shadows counted over four platforms' looks)", "render=every board draws, seen at 6% zoom only", "not_run=readable-zoom screenshots, wrapping and overflow, keyboard and screen reader (M2.3 and M2.4), separate evaluator, copy_lint (its output is not usable on .dc.html)"]
+    reason: "Mehran: Approve all."
+    decided_by: user
+    door: one-way
+    depends_on: [D030, D031, D032, D033, D034]
+    constrains: []
+    revisit_if: "A change request reopens a stage (change mode)."
+    status: active
+    supersedes: null
+    date: 2026-12-23

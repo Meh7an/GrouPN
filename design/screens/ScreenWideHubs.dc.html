@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wide windows, from 720 px</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1880px; height: 704px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section aria-label="Hubs, wide" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Hubs · one column, at most 640 px, with addresses</h2>
+    <div style="width: 880px; height: 600px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <div style="height: 36px; display: flex; align-items: center; padding: 0 16px; font-size: 12px; color: #545c63">GrouPN</div>
+      <div style="width: 640px; margin: 0 auto; display: flex; flex-direction: column">
+        <a href="#" style="align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; height: 32px; margin-left: -8px; padding: 0 8px; color: #15191c; text-decoration: none"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>Status</a>
+        <div style="display: flex; align-items: center; gap: 12px; padding: 4px 0 12px"><div style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><h3 style="margin: 0; font-size: 20px; line-height: 27px; font-weight: 600">Hubs</h3><span style="font-size: 13px; color: #545c63">2 of 3 connected</span></div><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Add hub…</button></div>
+        <div role="radiogroup" aria-label="Selected hub" style="background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+          <sc-for list="{{hubs}}" as="h" hint-placeholder-count="3">
+            <div style="display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 8px 0 0; border-top: {{h.divider}}">
+              <button role="radio" aria-checked="{{h.checked}}" style="flex: 1 1 0; min-width: 0; min-height: 56px; padding: 0 0 0 14px; border: none; background: transparent; color: #15191c; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 12px"><span aria-hidden="true" style="width: 18px; height: 18px; box-sizing: border-box; flex-shrink: 0; border-radius: 9999px; background: #ffffff; border: {{h.ring}}"></span><span style="display: flex; flex-direction: column"><span style="font-weight: 600">{{h.name}}</span><span style="font-size: 12px; color: #545c63">{{h.state}}</span></span></button>
+              <span style="width: 150px; display: flex; flex-direction: column"><span style="font-size: 12px; color: #545c63">My address</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">{{h.address}}</span></span>
+              <span style="width: 104px; display: flex; justify-content: flex-end"><sc-if value="{{h.action}}" hint-placeholder-val="{{ true }}"><button aria-label="{{h.actionLabel}}" style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">{{h.action}}</button></sc-if></span>
+              <button aria-label="{{h.moreLabel}}" style="width: 32px; height: 32px; border: none; border-radius: 4px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button>
+            </div>
+          </sc-for>
+        </div>
+        <p style="margin: 12px 0 0; font-size: 12px; line-height: 17px; color: #545c63">The selected hub sets your profile, exit route, peers and services. Other connected hubs carry their own LAN and the rules that use them.</p>
+      </div>
+    </div>
+  </section>
+  <section aria-label="Peers, wide" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Peers · list and detail, hub named above the list</h2>
+    <div style="width: 880px; height: 600px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <div style="height: 44px; flex-shrink: 0; display: flex; align-items: center; padding: 0 8px 0 16px; border-bottom: 1px solid #dde1e4"><span style="width: 120px; font-size: 12px; color: #545c63">GrouPN</span><nav aria-label="Views" style="flex-grow: 1; display: flex; justify-content: center; gap: 4px"><sc-for list="{{tabs}}" as="v" hint-placeholder-count="4"><a href="#" aria-current="{{v.current}}" style="height: 43px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; color: #15191c; text-decoration: none; font-weight: {{v.weight}}; border-bottom: 3px solid {{v.under}}">{{v.label}}</a></sc-for></nav><span style="width: 120px; display: flex; justify-content: flex-end"><button aria-label="More options" style="width: 32px; height: 28px; border: none; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></span></div>
+      <div style="flex-grow: 1; min-height: 0; display: flex">
+        <div style="width: 340px; box-sizing: border-box; flex-shrink: 0; padding: 12px 16px; border-right: 1px solid #dde1e4; display: flex; flex-direction: column; gap: 10px">
+          <input type="search" aria-label="Search peers" placeholder="desk-01 or 10.66.0.22" style="height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit">
+          <div style="display: flex; gap: 8px; font-size: 13px; color: #545c63"><span style="flex-grow: 1">3 peers on home</span><a href="#" style="color: #15191c">Change hub</a></div>
+          <ul style="list-style: none; margin: 0; padding: 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; overflow: hidden; display: flex; flex-direction: column">
+            <li><a href="#" aria-current="true" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 14px; background: #eceef0; color: #15191c; text-decoration: none"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 9999px; background: #00646e"></span><span style="display: flex; flex-direction: column"><span style="font-weight: 600">desk-01</span><span style="font-size: 12px; color: #545c63">10.66.0.22 · Online</span></span></a></li>
+            <li><a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 14px; border-top: 1px solid #eceef0; color: #15191c; text-decoration: none"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 9999px; background: #00646e"></span><span style="display: flex; flex-direction: column"><span style="font-weight: 600">nas-04</span><span style="font-size: 12px; color: #545c63">10.66.0.24 · Online</span></span></a></li>
+            <li><a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 14px; border-top: 1px solid #eceef0; color: #15191c; text-decoration: none"><span aria-hidden="true" style="width: 10px; height: 10px; box-sizing: border-box; border-radius: 9999px; border: 2px solid #6b7379"></span><span style="display: flex; flex-direction: column"><span style="font-weight: 600">laptop-02</span><span style="font-size: 12px; color: #545c63">Offline · seen 2 h ago</span></span></a></li>
+          </ul>
+        </div>
+        <div style="flex-grow: 1; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; flex-direction: column; gap: 2px"><h3 style="margin: 0; font-size: 20px; line-height: 27px; font-weight: 600">desk-01</h3><span style="font-size: 13px; color: #545c63">Online on home · Windows computer</span></div>
+          <div style="background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+            <div style="display: flex; align-items: center; min-height: 56px; padding: 0 8px 0 14px"><span style="flex-grow: 1; display: flex; flex-direction: column"><span style="font-size: 12px; color: #545c63">Address</span><span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace">10.66.0.22</span></span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy address</button></div>
+            <div style="display: flex; align-items: center; min-height: 56px; padding: 0 8px 0 14px; border-top: 1px solid #eceef0"><span style="flex-grow: 1; display: flex; flex-direction: column"><span style="font-weight: 600">Remote desktop</span><span style="font-size: 12px; color: #545c63">TCP 3389 · Reachable</span></span><button aria-label="Copy 10.66.0.22:3389" style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1880,"height":704}}'>
+class Component extends DCLogic {
+renderVals() {
+const rows = [
+  { name: 'home', state: 'Connected · selected', address: '10.66.0.21', action: '' },
+  { name: 'office', state: 'Connected · LAN only', address: '10.67.0.12', action: 'Disconnect' },
+  { name: 'lab', state: 'Off · 1 rule still uses it', address: '10.66.0.9', action: 'Connect' },
+];
+return {
+  hubs: rows.map((r, i) => ({ ...r, checked: i === 0 ? 'true' : 'false', ring: i === 0 ? '5px solid #15191c' : '1px solid #6b7379', divider: i === 0 ? 'none' : '1px solid #eceef0', actionLabel: r.action + ' ' + r.name, moreLabel: 'More for ' + r.name })),
+  tabs: ['Status', 'Peers', 'Services', 'Rules'].map((label) => ({ label, current: label === 'Peers' ? 'page' : 'false', weight: label === 'Peers' ? 600 : 400, under: label === 'Peers' ? '#15191c' : 'transparent' })),
+};
+}
+}
+</script>
+</body>
+</html>

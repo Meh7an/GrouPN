@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Linux, light and dark</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2680px; height: 904px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Status · light</h2><dc-import name="DeskStatus" os="linux" hint-size="400px,800px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Hubs, menu open · light</h2><dc-import name="DeskHubs" os="linux" show="menu" hint-size="400px,800px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Rename a hub · light</h2><dc-import name="DeskHubs" os="linux" show="rename" hint-size="400px,800px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Status, office can't be reached · dark</h2><dc-import name="DeskStatus" os="linux" dark="{{ true }}" down="{{ true }}" hint-size="400px,800px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Hubs, problems · dark</h2><dc-import name="DeskHubs" os="linux" dark="{{ true }}" set="problems" hint-size="400px,800px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Rules · dark</h2><dc-import name="DeskRules" os="linux" dark="{{ true }}" hint-size="400px,800px"></dc-import></section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2680,"height":904}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

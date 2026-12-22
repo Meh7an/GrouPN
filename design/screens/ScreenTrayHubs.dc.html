@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tray and menu bar with several hubs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2320px; height: 720px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 13px">
+  <section aria-label="Windows tray menu" style="width: 520px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Windows · right-click menu, Hubs open</h2>
+    <div style="display: flex; gap: 4px; align-items: flex-start">
+      <div role="menu" aria-label="GrouPN" style="width: 270px; box-sizing: border-box; padding: 4px; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 8px; display: flex; flex-direction: column">
+        <sc-for list="{{winMain}}" as="m" hint-placeholder-count="8"><div style="display: flex; flex-direction: column"><sc-if value="{{m.rule}}" hint-placeholder-val="{{ false }}"><span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span></sc-if><span role="menuitem" aria-disabled="{{m.disabled}}" style="height: 30px; display: flex; align-items: center; padding: 0 12px 0 32px; border-radius: 4px; background: {{m.bg}}; color: {{m.color}}"><span style="flex-grow: 1">{{m.label}}</span><sc-if value="{{m.sub}}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></sc-if></span></div></sc-for>
+      </div>
+      <div role="menu" aria-label="Hubs" style="width: 236px; box-sizing: border-box; margin-top: 68px; padding: 4px; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 8px; display: flex; flex-direction: column">
+        <sc-for list="{{winHubs}}" as="h" hint-placeholder-count="9"><div style="display: flex; flex-direction: column"><sc-if value="{{h.rule}}" hint-placeholder-val="{{ false }}"><span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span></sc-if><span role="{{h.role}}" aria-checked="{{h.checked}}" aria-disabled="{{h.disabled}}" style="height: 30px; display: flex; align-items: center; padding-right: 12px; color: {{h.color}}"><span aria-hidden="true" style="width: 32px; flex-shrink: 0; display: flex; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="{{h.stroke}}" stroke-linecap="round" stroke-linejoin="round"><path d="{{h.mark}}"></path></svg></span>{{h.label}}</span></div></sc-for>
+      </div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px; font-size: 12px">
+      <h3 style="margin: 0; font-size: 13px; font-weight: 600">Tooltip and first menu line</h3>
+      <sc-for list="{{tips}}" as="tip" hint-placeholder-count="3"><span style="align-self: flex-start; padding: 6px 10px; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 4px">{{tip}}</span></sc-for>
+      <span style="line-height: 17px; color: #545c63">Windows allows 127 characters. Long hub names are shortened first. The icon follows the selected hub; when only other hubs are connected, it shows the off icon with rules on.</span>
+    </div>
+  </section>
+
+  <section aria-label="Windows tray popup" style="width: 360px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Windows · left-click popup</h2>
+    <div style="box-sizing: border-box; display: flex; flex-direction: column; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 8px; padding-bottom: 16px; font-size: 14px">
+      <dc-import name="HubStatusHero" state="several" hint-size="100%,316px"></dc-import>
+      <div role="radiogroup" aria-label="Profile" style="margin: 0 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #6b7379; border-radius: 4px; overflow: hidden; background: #ffffff"><button role="radio" aria-checked="false" style="height: 32px; border: none; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">LAN</button><button role="radio" aria-checked="false" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Internet</button><button role="radio" aria-checked="true" style="height: 32px; border: none; border-left: 1px solid #6b7379; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Full</button></div>
+      <div style="display: flex; align-items: center; padding: 10px 16px 0; font-size: 13px"><span style="flex-grow: 1; color: #545c63">2 of 3 hubs connected</span><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Manage hubs</button></div>
+      <p style="margin: 0; padding: 8px 16px 0; font-size: 13px; color: #545c63">Exit route REALITY · <span style="font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace; color: #15191c">10.66.0.21</span></p>
+      <div style="display: flex; gap: 8px; padding: 12px 16px 0"><button style="flex-grow: 1; height: 32px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy address</button><button style="flex-grow: 1; height: 32px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Open GrouPN</button></div>
+    </div>
+  </section>
+
+  <section aria-label="macOS menu-bar popover" style="width: 620px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">macOS · popover, Hubs menu open</h2>
+    <div style="position: relative; height: 560px; border-radius: 12px; background: #22323a; color: #e8ecef; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-size: 13px">
+      <div style="position: absolute; top: 20px; left: 20px; width: 320px; box-sizing: border-box; padding: 14px; border-radius: 22px; background: #2d3438; border: 1px solid #4a5358; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; align-items: center; gap: 14px"><button style="width: 76px; height: 76px; flex-shrink: 0; border-radius: 38px; border: none; background: #7bcdd9; color: #001f23; font: inherit; font-size: 12px; letter-spacing: -0.2px; font-weight: 600; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#001f23" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg>Disconnect</button><div style="display: flex; flex-direction: column; gap: 3px"><span style="font-size: 20px; font-weight: 700">Connected to home</span><span style="color: #a9b3b9">Full · since 09:14</span><span style="color: #a9b3b9">Exit route REALITY</span></div></div>
+        <div role="radiogroup" aria-label="Profile" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 3px; border-radius: 18px; background: #3a4247"><button role="radio" aria-checked="false" style="height: 30px; border-radius: 15px; border: none; background: transparent; color: #e8ecef; font: inherit; cursor: pointer">LAN</button><button role="radio" aria-checked="false" style="height: 30px; border-radius: 15px; border: none; background: transparent; color: #e8ecef; font: inherit; cursor: pointer">Internet</button><button role="radio" aria-checked="true" style="height: 30px; border-radius: 15px; border: none; background: #0a74e0; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Full</button></div>
+        <button aria-haspopup="menu" aria-expanded="true" style="height: 36px; padding: 0 10px 0 12px; border-radius: 12px; border: none; background: #465056; color: #e8ecef; font: inherit; cursor: pointer; display: flex; align-items: center; gap: 8px"><span style="flex-grow: 1; text-align: left; font-weight: 600">Hubs</span><span style="color: #c9d0d5">2 of 3 connected</span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#e8ecef" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5M7 9l5-5 5 5"></path></svg></button>
+        <span role="separator" style="height: 1px; background: #4a5358"></span>
+        <div style="display: flex; flex-direction: column; gap: 2px"><button style="height: 32px; padding: 0 12px; border-radius: 10px; border: none; background: transparent; color: #e8ecef; font: inherit; text-align: left; cursor: pointer">Copy My Address</button><button style="height: 32px; padding: 0 12px; border-radius: 10px; border: none; background: transparent; color: #e8ecef; font: inherit; text-align: left; cursor: pointer">Open GrouPN</button><button style="height: 32px; padding: 0 12px; border-radius: 10px; border: none; background: transparent; color: #e8ecef; font: inherit; text-align: left; cursor: pointer">Quit GrouPN (VPN Stays On)</button></div>
+      </div>
+      <div role="menu" aria-label="Hubs" style="position: absolute; top: 166px; left: 356px; width: 236px; box-sizing: border-box; padding: 6px; border-radius: 14px; background: #333b40; border: 1px solid #4a5358; display: flex; flex-direction: column">
+        <sc-for list="{{macHubs}}" as="h" hint-placeholder-count="9"><div style="display: flex; flex-direction: column"><sc-if value="{{h.rule}}" hint-placeholder-val="{{ false }}"><span role="separator" style="height: 1px; margin: 5px 10px; background: #4a5358"></span></sc-if><span role="{{h.role}}" aria-checked="{{h.checked}}" aria-disabled="{{h.disabled}}" style="height: 26px; display: flex; align-items: center; color: {{h.color}}"><span aria-hidden="true" style="width: 28px; flex-shrink: 0; display: flex; justify-content: center"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#e8ecef" stroke-width="{{h.stroke}}" stroke-linecap="round" stroke-linejoin="round"><path d="{{h.mark}}"></path></svg></span>{{h.label}}</span></div></sc-for>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Linux tray menu" style="width: 540px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Linux · tray menu (KDE, GNOME with extension)</h2>
+    <div style="display: flex; gap: 4px; align-items: flex-start">
+      <div role="menu" aria-label="GrouPN" style="width: 280px; box-sizing: border-box; padding: 4px; background: #fcfcfc; border: 1px solid #c8ccd0; border-radius: 6px; display: flex; flex-direction: column">
+        <sc-for list="{{linMain}}" as="m" hint-placeholder-count="8"><div style="display: flex; flex-direction: column"><sc-if value="{{m.rule}}" hint-placeholder-val="{{ false }}"><span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span></sc-if><span role="menuitem" aria-disabled="{{m.disabled}}" style="height: 30px; display: flex; align-items: center; padding: 0 10px 0 36px; border-radius: 4px; background: {{m.bg}}; color: {{m.color}}"><span style="flex-grow: 1">{{m.label}}</span><sc-if value="{{m.sub}}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></sc-if></span></div></sc-for>
+      </div>
+      <div role="menu" aria-label="Hubs" style="width: 230px; box-sizing: border-box; margin-top: 68px; padding: 4px; background: #fcfcfc; border: 1px solid #c8ccd0; border-radius: 6px; display: flex; flex-direction: column">
+        <sc-for list="{{linHubs}}" as="h" hint-placeholder-count="9"><div style="display: flex; flex-direction: column"><sc-if value="{{h.rule}}" hint-placeholder-val="{{ false }}"><span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span></sc-if><span role="{{h.role}}" aria-checked="{{h.checked}}" aria-disabled="{{h.disabled}}" style="height: 30px; display: flex; align-items: center; color: {{h.color}}"><span aria-hidden="true" style="width: 32px; flex-shrink: 0; display: flex; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="{{h.stroke}}" stroke-linecap="round" stroke-linejoin="round"><path d="{{h.mark}}"></path></svg></span>{{h.label}}</span></div></sc-for>
+      </div>
+    </div>
+    <ul style="margin: 0; padding-left: 18px; font-size: 12px; line-height: 17px; color: #545c63; display: flex; flex-direction: column; gap: 4px">
+      <li>Connect and select are two groups, so a check or a dot always has one meaning.</li>
+      <li>With one hub, all three menus look as they do today.</li>
+      <li>Stock GNOME has no tray. The Hubs row on Status does the same work.</li>
+    </ul>
+    <article aria-label="Notification" style="width: 340px; box-sizing: border-box; padding: 12px 14px; background: #fafafb; border: 1px solid #d5d5d9; border-radius: 12px; display: flex; flex-direction: column; gap: 3px"><span style="font-weight: 600">office can't be reached</span><span style="line-height: 18px">home stays connected. 1 rule that uses office is skipped until it answers.</span></article>
+    <span style="font-size: 12px; color: #545c63">The same alert on all three systems, under the existing setting.</span>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2320,"height":720}}'>
+class Component extends DCLogic {
+renderVals() {
+const dot = 'M12 12h.01';
+const tick = 'M20 6 9 17l-5-5';
+const item = (label, more) => ({ label, disabled: 'false', color: '#15191c', bg: 'transparent', sub: false, rule: false, ...more });
+const menus = (caps) => [
+  item('GrouPN · home connected in Full', { disabled: 'true', color: '#6b7379' }),
+  item('Disconnect home', { rule: true }),
+  item('Hubs', { sub: true, bg: '#e4e7ea' }),
+  item('Profile', { sub: true }),
+  item(caps ? 'Exit Route' : 'Exit route', { sub: true }),
+  item(caps ? 'Copy My Address (10.66.0.21)' : 'Copy my address (10.66.0.21)', { rule: true }),
+  item('Open GrouPN'),
+  item(caps ? 'Quit GrouPN (VPN Stays On)' : 'Quit GrouPN (VPN stays on)', { rule: true }),
+];
+const hubs = (caps, fg, muted) => {
+  const head = (label, rule) => ({ label, rule, role: 'presentation', checked: 'false', disabled: 'true', color: muted, mark: '', stroke: 2 });
+  const pick = (label, on) => ({ label, rule: false, role: 'menuitemradio', checked: on ? 'true' : 'false', disabled: 'false', color: fg, mark: on ? dot : '', stroke: 10 });
+  const link = (label, on) => ({ label, rule: false, role: 'menuitemcheckbox', checked: on ? 'true' : 'false', disabled: 'false', color: fg, mark: on ? tick : '', stroke: 2.75 });
+  return [
+    head(caps ? 'Selected Hub' : 'Selected hub', false), pick('home', true), pick('office', false), pick('lab', false),
+    head('Connected', true), link('home', true), link('office', true), link('lab', false),
+    { label: caps ? 'Manage Hubs…' : 'Manage hubs…', rule: true, role: 'menuitem', checked: 'false', disabled: 'false', color: fg, mark: '', stroke: 2 },
+  ];
+};
+return {
+  winMain: menus(false),
+  linMain: menus(true),
+  winHubs: hubs(false, '#15191c', '#545c63'),
+  linHubs: hubs(true, '#15191c', '#545c63'),
+  macHubs: hubs(true, '#e8ecef', '#a9b3b9'),
+  tips: [
+    'GrouPN: home connected in Full since 09:14. 2 of 3 hubs connected.',
+    'GrouPN: home connected in Full. office can\'t be reached.',
+    'GrouPN: home is off. office stays connected.',
+  ],
+};
+}
+}
+</script>
+</body>
+</html>

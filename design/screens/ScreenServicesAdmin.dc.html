@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Services and Admin name their hub</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1360px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section aria-label="Peers" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Peers · of the selected hub</h2>
+    <dc-import name="PeersWindow" option="page" hint-size="400px,760px"></dc-import>
+  </section>
+  <section aria-label="Services" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Services · access menu, for one hub</h2>
+    <div style="position: relative; width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="HubWinChrome" current="services" hint-size="100%,76px"></dc-import>
+      <div role="radiogroup" aria-label="Show" style="display: flex; gap: 6px; padding: 12px 16px 0">
+        <button role="radio" aria-checked="true" style="height: 32px; padding: 0 12px; border-radius: 9999px; border: 1px solid #15191c; background: #15191c; color: #ffffff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer">All · 3</button>
+        <button role="radio" aria-checked="false" style="height: 32px; padding: 0 12px; border-radius: 9999px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 13px; cursor: pointer">Reachable · 3</button>
+      </div>
+      <div style="margin: 8px 16px 0; min-height: 24px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: #545c63"><span>3 services on home</span><a href="#" style="color: #15191c; line-height: 24px">Change hub</a></div>
+      <h3 style="margin: 8px 16px 6px; font-size: 13px; line-height: 17px; font-weight: 600; color: #545c63">nas-04 · 10.66.0.24</h3>
+      <div style="margin: 0 16px; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <sc-for list="{{services}}" as="s" hint-placeholder-count="3">
+          <div style="display: flex; align-items: center; gap: 8px; min-height: 68px; padding: 0 6px 0 14px; border-top: {{s.divider}}"><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">{{s.name}}</span><span style="font-size: 12px; line-height: 16px; color: #545c63">{{s.port}} · Reachable</span><span style="font-size: 12px; line-height: 16px; color: #545c63">{{s.access}}</span></span><button aria-label="{{s.copy}}" style="height: 32px; padding: 0 10px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Copy</button><button aria-label="{{s.more}}" style="width: 32px; height: 32px; border: none; border-radius: 4px; background: {{s.moreBg}}; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></svg></button></div>
+        </sc-for>
+      </div>
+      <div role="menu" aria-label="Access to File share on this device" style="position: absolute; top: 240px; right: 22px; width: 284px; box-sizing: border-box; padding: 4px; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 8px; font-size: 13px; display: flex; flex-direction: column">
+        <span aria-hidden="true" style="height: 28px; display: flex; align-items: center; padding: 0 12px; font-size: 12px; color: #545c63">Access on this device</span>
+        <button role="menuitemradio" aria-checked="false" style="height: 30px; padding: 0 12px 0 32px; border: none; background: transparent; color: #15191c; font: inherit; text-align: left; cursor: pointer">Follows the profile</button>
+        <button role="menuitemradio" aria-checked="false" style="height: 30px; padding: 0 12px 0 32px; border: none; background: transparent; color: #15191c; font: inherit; text-align: left; cursor: pointer">Also in the Internet profile</button>
+        <button role="menuitemradio" aria-checked="true" style="height: 30px; padding: 0 12px; border: none; background: transparent; color: #15191c; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 12px"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 9999px; background: #15191c"></span>Always, even while GrouPN is off</button>
+        <span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span>
+        <button role="menuitemcheckbox" aria-checked="true" style="height: 30px; padding: 0 12px 0 9px; border: none; background: transparent; color: #15191c; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 9px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>Only while home is selected</button>
+      </div>
+    </div>
+  </section>
+  <section aria-label="Admin" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Admin · of the selected hub</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="HubWinChrome" current="none" hint-size="100%,36px"></dc-import>
+      <div style="padding: 4px 8px 0"><a href="#" style="display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; color: #15191c; text-decoration: none"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>Back</a></div>
+      <div style="padding: 8px 20px 0; display: flex; align-items: flex-end; justify-content: space-between"><h3 style="margin: 0; font-size: 28px; line-height: 36px; font-weight: 600">Admin for home</h3><a href="#" style="color: #15191c; font-size: 12px; line-height: 32px">Change hub</a></div>
+      <div role="status" style="margin: 12px 16px 0; padding: 10px 12px; display: flex; gap: 10px; align-items: center; background: #eceef0; border-radius: 6px; font-size: 13px; line-height: 18px"><span style="flex-grow: 1">Unlocked as you@laptop-07. Each change asks your key to sign.</span><button style="height: 28px; padding: 0 10px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 13px; cursor: pointer">Lock</button></div>
+      <nav aria-label="Admin sections" style="margin: 12px 16px 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <sc-for list="{{sections}}" as="a" hint-placeholder-count="5">
+          <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 12px 0 14px; border-top: {{a.divider}}; color: #15191c; text-decoration: none"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">{{a.name}}</span><span style="font-size: 12px; color: #545c63">{{a.detail}}</span></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#545c63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></a>
+        </sc-for>
+      </nav>
+      <p style="margin: 12px 16px 0; font-size: 12px; line-height: 17px; color: #545c63">To manage another hub, select it first. That moves your profile, peers and services to it too.</p>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+const line = (i) => (i === 0 ? 'none' : '1px solid #eceef0');
+const services = [
+  ['File share', 'TCP 445', 'Always · only while home is selected'],
+  ['Photos web app', 'TCP 8080', 'Follows the profile'],
+  ['Media server', 'TCP 8096', 'Follows the profile'],
+];
+const sections = [
+  ['Peers', 'Add, re-address or revoke · 6 peers'],
+  ['Bundles', 'Download a node bundle or a phone profile'],
+  ['Services', 'Edit any peer\'s services'],
+  ['Hub settings', 'REALITY SNI, CDN fallback'],
+  ['Audit log', 'Every admin change, who signed it, and the result'],
+];
+return {
+  services: services.map(([name, port, access], i) => ({ name, port, access, divider: line(i), copy: 'Copy address of ' + name, more: 'Actions for ' + name, moreBg: i === 0 ? '#eceef0' : 'transparent' })),
+  sections: sections.map(([name, detail], i) => ({ name, detail, divider: line(i) })),
+};
+}
+}
+</script>
+</body>
+</html>

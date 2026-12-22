@@ -1,9 +1,9 @@
 # design
 
-The UI design for all three apps (milestone M4.1):
+The UI design for the apps (milestone M4.1; several hubs added for v0.3):
 
-- `DESIGN.md`: the spec, with decisions, foundations, per-OS adaptation (Windows, macOS, GNOME),
-  token mapping per toolkit, copy rules and open questions. Start here.
+- `DESIGN.md`: the spec, with decisions, foundations, per-OS adaptation (Windows, macOS, GNOME,
+  Android), token mapping per toolkit, copy rules, open questions and the handoff list. Start here.
 - `tokens/`: DTCG tokens (`tokens.json`, `tokens.dark.json`, `tokens.hc.json`) and the generated
   `tokens.css`. Each app maps them into its own styling.
 - `screens/`: the screens as Design Component files (`.dc.html`) with values resolved from the

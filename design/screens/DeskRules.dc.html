@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rules with hub states, per platform and theme</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 400px; height: {{t.height}}px; box-sizing: border-box; display: flex; flex-direction: column; background: {{t.win}}; border: 1px solid {{t.edge}}; border-radius: {{t.corner}}px; overflow: hidden; font-family: {{t.font}}; font-size: {{t.size}}px; color: {{t.fg}}">
+  <dc-import name="DeskHead" os="{{os}}" dark="{{dark}}" page="rules" hint-size="100%,52px"></dc-import>
+  <main style="flex-grow: 1; min-height: 0; display: flex; flex-direction: column">
+    <p role="status" style="margin: 12px 16px 0; padding: 10px 12px; background: {{t.info}}; border-radius: {{t.cardR}}px; font-size: 13px; line-height: 18px">Connected to home in Full. Always rules use home unless they name another hub.</p>
+    <div role="radiogroup" aria-label="Show" style="display: flex; gap: 6px; padding: 12px 16px">
+      <sc-for list="{{filters}}" as="f" hint-placeholder-count="4"><button role="radio" aria-checked="{{f.checked}}" style="height: 32px; padding: 0 12px; border-radius: 9999px; border: 1px solid {{f.line}}; background: {{f.bg}}; color: {{f.fg}}; font: inherit; font-size: 13px; cursor: pointer">{{f.label}}</button></sc-for>
+    </div>
+    <ul aria-label="Rules, most specific first" style="list-style: none; margin: 0 16px; padding: 0; background: {{t.card}}; border: 1px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="6">
+        <li style="display: flex; align-items: center; gap: 10px; min-height: 62px; padding: 0 6px 0 12px; border-top: {{r.divider}}"><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; box-sizing: border-box; padding: 0 8px; border-radius: 10px; border: 1px solid {{r.tagLine}}; color: {{r.tagText}}; font-size: 12px; font-weight: 600; flex-shrink: 0"><span aria-hidden="true" style="width: 14px; border-top: 2px {{r.line}} {{r.tagLine}}"></span>{{r.tag}}</span><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">{{r.value}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{r.kind}}</span><sc-if value="{{r.problem}}" hint-placeholder-val="{{ false }}"><span style="display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: {{r.tone}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{r.tone}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="{{r.icon}}"></path></svg>{{r.problem}}</span></sc-if></span><button aria-label="{{r.more}}" style="width: 32px; height: 32px; flex-shrink: 0; border: none; border-radius: {{t.btnR}}px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.5" stroke-linecap="round"><path d="{{t.dots}}"></path></svg></button></li>
+      </sc-for>
+    </ul>
+    <div style="padding: 12px 16px"><button style="height: {{t.btnH}}px; padding: 0 16px; border-radius: {{t.btnR}}px; border: none; background: {{t.accent}}; color: {{t.onAccent}}; font: inherit; font-weight: 600; cursor: pointer">{{addRule}}</button></div>
+  </main>
+  <sc-if value="{{mac}}" hint-placeholder-val="{{ false }}"><div style="position: absolute; left: 16px; right: 16px; bottom: 16px"><dc-import name="DeskNav" os="mac" dark="{{dark}}" current="rules" hint-size="100%,62px"></dc-import></div></sc-if>
+  <sc-if value="{{linux}}" hint-placeholder-val="{{ false }}"><dc-import name="DeskNav" os="linux" dark="{{dark}}" current="rules" hint-size="100%,56px"></dc-import></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"os":{"editor":"enum","options":["win","mac","linux"],"default":"mac"},"dark":{"editor":"boolean","default":false},"$preview":{"width":400,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+const os = this.props.os ?? 'mac';
+const dark = this.props.dark ?? false;
+const shape = {
+  win: { height: 760, corner: 8, size: 14, cardR: 6, btnH: 32, btnR: 4, dots: 'M5 12h.01M12 12h.01M19 12h.01', font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif' },
+  mac: { height: 860, corner: 16, size: 13, cardR: 14, btnH: 32, btnR: 16, dots: 'M5 12h.01M12 12h.01M19 12h.01', font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' },
+  linux: { height: 800, corner: 15, size: 14, cardR: 12, btnH: 34, btnR: 9, dots: 'M12 5h.01M12 12h.01M12 19h.01', font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif' },
+};
+const looks = {
+  win: dark
+    ? { win: '#14181c', edge: '#2e353b', card: '#1d2226', cardLine: '#2e353b', inner: '#2e353b', fg: '#e8ecef', muted: '#9aa4ab', accent: '#e8ecef', onAccent: '#14181c', info: '#16343a' }
+    : { win: '#f6f7f8', edge: '#dde1e4', card: '#ffffff', cardLine: '#dde1e4', inner: '#eceef0', fg: '#15191c', muted: '#545c63', accent: '#15191c', onAccent: '#ffffff', info: '#e6f4f5' },
+  mac: dark
+    ? { win: '#1c1e20', edge: '#3a3d40', card: '#26292c', cardLine: '#303437', inner: '#34383b', fg: '#e8ecef', muted: '#9aa3aa', accent: '#0a74e0', onAccent: '#ffffff', info: '#16343a' }
+    : { win: '#f2f3f4', edge: '#cfd3d6', card: '#ffffff', cardLine: '#e3e6e8', inner: '#eceef0', fg: '#1d1d1f', muted: '#5c6266', accent: '#0a6fd6', onAccent: '#ffffff', info: '#dcedef' },
+  linux: dark
+    ? { win: '#222226', edge: '#38383d', card: '#343438', cardLine: '#343438', inner: '#45454a', fg: '#ffffff', muted: '#b6b6bb', accent: '#1c71d8', onAccent: '#ffffff', info: '#16343a' }
+    : { win: '#fafafb', edge: '#d5d5d9', card: '#ffffff', cardLine: '#e2e2e5', inner: '#ebebed', fg: '#2e2e33', muted: '#62626a', accent: '#1c71d8', onAccent: '#ffffff', info: '#dcedef' },
+};
+const t = { ...shape[os], ...looks[os] };
+const tunnel = dark ? '#7bcdd9' : '#00646e';
+const direct = dark ? '#8b949b' : '#6b7379';
+const amber = dark ? '#f0b45a' : '#8a5300';
+const alert = 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01';
+const info = 'M22 12A10 10 0 1 1 2 12a10 10 0 0 1 20 0M12 16v-4M12 8h.01';
+const rows = [
+  { value: 'Firefox', kind: 'Application · through home' },
+  { value: 'media.example.com', kind: 'And subdomains · overrides example.com', never: true },
+  { value: 'wiki.example.org', kind: 'And subdomains · through lab', icon: info, problem: 'lab is off, still used for this rule', tone: t.muted },
+  { value: 'example.com', kind: 'And subdomains · selected hub' },
+  { value: '203.0.113.0/24', kind: 'Address range', icon: info, problem: 'Inactive: its hub was removed', tone: t.muted, inactive: true },
+  { value: 'udp/50000-65535', kind: 'Ports · through office', icon: alert, problem: 'Skipped: office can\'t be reached', tone: amber },
+];
+const filters = ['All · 6', 'Always · 5', 'Never · 1', 'Apps · 1'];
+return {
+  os, dark, t,
+  mac: os === 'mac', linux: os === 'linux',
+  addRule: os === 'win' ? 'Add rule' : 'Add Rule',
+  filters: filters.map((label, i) => ({ label, checked: i === 0 ? 'true' : 'false', line: i === 0 ? t.accent : direct, bg: i === 0 ? t.accent : 'transparent', fg: i === 0 ? t.onAccent : t.fg })),
+  rules: rows.map((r, i) => {
+    const plain = r.never || r.inactive;
+    return {
+      icon: '', problem: '', tone: t.muted, ...r,
+      tag: r.never ? 'Never' : 'Always',
+      tagLine: plain ? direct : tunnel,
+      tagText: plain ? t.muted : tunnel,
+      line: r.never ? 'dashed' : r.inactive ? 'dotted' : 'solid',
+      divider: i === 0 ? 'none' : '1px solid ' + t.inner,
+      more: 'Actions for ' + r.value,
+    };
+  }),
+};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Status states with several hubs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1800px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section aria-label="One hub" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">One hub · as today</h2>
+    <dc-import name="StatusHubs" state="one" hint-size="400px,760px"></dc-import>
+  </section>
+  <section aria-label="Two hubs connected" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Two of three connected</h2>
+    <dc-import name="StatusHubs" state="several" hint-size="400px,760px"></dc-import>
+  </section>
+  <section aria-label="Another hub unreachable" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Another hub can't be reached</h2>
+    <dc-import name="StatusHubs" state="other-down" hint-size="400px,760px"></dc-import>
+  </section>
+  <section aria-label="Selected hub off" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Selected hub off, office still connected</h2>
+    <dc-import name="StatusHubs" state="selected-off" hint-size="400px,760px"></dc-import>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1800,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

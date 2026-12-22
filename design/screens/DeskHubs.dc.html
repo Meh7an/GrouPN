@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hubs page, per platform and theme</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 400px; height: {{t.height}}px; box-sizing: border-box; display: flex; flex-direction: column; background: {{t.win}}; border: 1px solid {{t.edge}}; border-radius: {{t.corner}}px; overflow: hidden; font-family: {{t.font}}; font-size: {{t.size}}px; color: {{t.fg}}">
+  <dc-import name="DeskHead" os="{{os}}" dark="{{dark}}" page="hubs" hint-size="100%,52px"></dc-import>
+  <div style="display: flex; align-items: center; gap: 12px; padding: {{t.sumPad}}"><span style="flex-grow: 1; color: {{t.muted}}">{{summary}}</span><sc-if value="{{addHere}}" hint-placeholder-val="{{ false }}"><button style="height: 32px; padding: 0 12px; border-radius: {{t.btnR}}px; border: 1px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">Add hub…</button></sc-if></div>
+  <div role="radiogroup" aria-label="Selected hub" style="margin: 0 16px; background: {{t.card}}; border: 1px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column; overflow: hidden">
+    <sc-for list="{{hubs}}" as="h" hint-placeholder-count="3">
+      <div style="display: flex; flex-direction: column; border-top: {{h.divider}}">
+        <div style="display: flex; align-items: center; gap: 4px; min-height: 60px; padding-right: 8px">
+          <button role="radio" aria-checked="{{h.checked}}" style="flex: 1 1 0; min-width: 0; min-height: 60px; padding: 0 0 0 14px; border: none; background: transparent; color: {{t.fg}}; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 12px"><span aria-hidden="true" style="width: 18px; height: 18px; box-sizing: border-box; flex-shrink: 0; border-radius: 9999px; background: {{h.radioBg}}; border: {{h.ring}}"></span><span style="display: flex; flex-direction: column; min-width: 0; gap: 1px"><span style="font-weight: 600">{{h.name}}</span><span style="display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: {{h.tone}}"><sc-if value="{{h.alert}}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.down}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01"></path></svg></sc-if>{{h.state}}</span></span></button>
+          <sc-if value="{{h.action}}" hint-placeholder-val="{{ true }}"><button aria-label="{{h.actionLabel}}" style="height: {{t.btnH}}px; padding: 0 12px; flex-shrink: 0; border-radius: {{t.btnR}}px; border: 1px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">{{h.action}}</button></sc-if>
+          <button aria-label="{{h.moreLabel}}" style="width: 32px; height: 32px; flex-shrink: 0; border: none; border-radius: {{t.btnR}}px; background: {{h.moreBg}}; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.5" stroke-linecap="round"><path d="{{t.dots}}"></path></svg></button>
+        </div>
+        <sc-if value="{{h.note}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 0 14px 10px 44px; font-size: 12px; line-height: 17px; color: {{h.noteTone}}">{{h.note}}</p></sc-if>
+      </div>
+    </sc-for>
+  </div>
+  <p style="margin: 12px 20px 0; font-size: 12px; line-height: 17px; color: {{t.muted}}">The selected hub sets your profile, exit route, peers and services. Other connected hubs carry their own LAN and the rules that use them.</p>
+  <sc-if value="{{menu}}" hint-placeholder-val="{{ false }}">
+    <div role="menu" aria-label="More for office" style="position: absolute; top: {{t.menuTop}}px; right: 22px; width: 236px; box-sizing: border-box; padding: {{t.menuPad}}px; background: {{t.menuBg}}; border: 1px solid {{t.ctlLine}}; border-radius: {{t.menuR}}px; box-shadow: 0 8px 24px rgba(0,0,0,0.25); display: flex; flex-direction: column">
+      <button role="menuitem" style="height: 30px; padding: 0 12px; border: none; border-radius: {{t.itemR}}px; background: {{t.inner}}; color: {{t.fg}}; font: inherit; text-align: left; cursor: pointer">Select office</button>
+      <button role="menuitem" style="height: 30px; padding: 0 12px; border: none; border-radius: {{t.itemR}}px; background: transparent; color: {{t.fg}}; font: inherit; text-align: left; cursor: pointer">{{copyLabel}}</button>
+      <button role="menuitem" style="height: 30px; padding: 0 12px; border: none; border-radius: {{t.itemR}}px; background: transparent; color: {{t.fg}}; font: inherit; text-align: left; cursor: pointer">Rename office…</button>
+      <span role="separator" style="height: 1px; margin: 4px 0; background: {{t.ctlLine}}"></span>
+      <button role="menuitem" style="height: 30px; padding: 0 12px; border: none; border-radius: {{t.itemR}}px; background: transparent; color: {{t.fg}}; font: inherit; text-align: left; cursor: pointer">Remove office…</button>
+    </div>
+  </sc-if>
+  <sc-if value="{{dialog}}" hint-placeholder-val="{{ false }}">
+    <div style="position: absolute; inset: 0; background: rgba(0, 0, 0, 0.4); display: flex; align-items: center; justify-content: center">
+      <div role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-body" style="width: 312px; box-sizing: border-box; padding: 24px 20px 20px; background: {{t.menuBg}}; border-radius: {{t.dlgR}}px; box-shadow: 0 16px 40px rgba(0,0,0,0.35); display: flex; flex-direction: column; gap: 12px; text-align: {{t.dlgAlign}}">
+        <h3 id="dlg-title" style="margin: 0; font-size: {{t.dlgTitle}}px; line-height: 1.3; font-weight: 700">{{dlgTitle}}</h3>
+        <p id="dlg-body" style="margin: 0; line-height: 19px">{{dlgBody}}</p>
+        <sc-if value="{{rename}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 6px; text-align: left"><label for="hub-name" style="font-size: 13px; font-weight: 600">Name</label><input id="hub-name" value="head-office" style="height: 34px; box-sizing: border-box; padding: 0 10px; border-radius: {{t.fieldR}}px; border: 2px solid {{t.accent}}; background: {{t.card}}; color: {{t.fg}}; font: inherit"></div>
+        </sc-if>
+        <sc-if value="{{dlgNote}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; font-size: 12px; line-height: 17px; color: {{t.muted}}">{{dlgNote}}</p></sc-if>
+        <div style="display: flex; gap: 8px; margin-top: 4px"><button style="flex: 1; height: 36px; border-radius: {{t.dlgBtnR}}px; border: 1px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; font-weight: 600; cursor: pointer">Cancel</button><button style="flex: 1; height: 36px; border-radius: {{t.dlgBtnR}}px; border: 1px solid {{dlgLine}}; background: {{dlgBg}}; color: {{dlgFg}}; font: inherit; font-weight: 600; cursor: pointer">{{dlgAction}}</button></div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"os":{"editor":"enum","options":["win","mac","linux"],"default":"mac"},"dark":{"editor":"boolean","default":false},"set":{"editor":"enum","options":["normal","problems"],"default":"normal"},"show":{"editor":"enum","options":["none","menu","rename","remove"],"default":"none"},"$preview":{"width":400,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+const os = this.props.os ?? 'mac';
+const dark = this.props.dark ?? false;
+const set = this.props.set ?? 'normal';
+const show = this.props.show ?? 'none';
+const shape = {
+  win: { height: 760, corner: 8, size: 14, cardR: 6, btnH: 32, btnR: 4, sumPad: '0 16px 12px', menuTop: 236, menuPad: 4, menuR: 8, itemR: 4, dlgR: 8, dlgBtnR: 4, dlgAlign: 'left', dlgTitle: 20, fieldR: 4, dots: 'M5 12h.01M12 12h.01M19 12h.01', font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif' },
+  mac: { height: 860, corner: 16, size: 13, cardR: 14, btnH: 30, btnR: 16, sumPad: '4px 20px 12px', menuTop: 202, menuPad: 6, menuR: 14, itemR: 8, dlgR: 26, dlgBtnR: 18, dlgAlign: 'left', dlgTitle: 15, fieldR: 8, dots: 'M5 12h.01M12 12h.01M19 12h.01', font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' },
+  linux: { height: 800, corner: 15, size: 14, cardR: 12, btnH: 34, btnR: 9, sumPad: '14px 20px 12px', menuTop: 206, menuPad: 6, menuR: 15, itemR: 6, dlgR: 15, dlgBtnR: 9, dlgAlign: 'center', dlgTitle: 18, fieldR: 9, dots: 'M12 5h.01M12 12h.01M12 19h.01', font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif' },
+};
+const looks = {
+  win: dark
+    ? { win: '#14181c', edge: '#2e353b', card: '#1d2226', cardLine: '#2e353b', inner: '#2e353b', fg: '#e8ecef', muted: '#9aa4ab', ctl: '#2e353b', ctlLine: '#6b7379', menuBg: '#1d2226', accent: '#e8ecef', onAccent: '#14181c' }
+    : { win: '#f6f7f8', edge: '#dde1e4', card: '#ffffff', cardLine: '#dde1e4', inner: '#eceef0', fg: '#15191c', muted: '#545c63', ctl: '#ffffff', ctlLine: '#6b7379', menuBg: '#f9f9f9', accent: '#15191c', onAccent: '#ffffff' },
+  mac: dark
+    ? { win: '#1c1e20', edge: '#3a3d40', card: '#26292c', cardLine: '#303437', inner: '#34383b', fg: '#e8ecef', muted: '#9aa3aa', ctl: '#34383b', ctlLine: '#4a4f53', menuBg: '#2a2e31', accent: '#0a74e0', onAccent: '#ffffff' }
+    : { win: '#f2f3f4', edge: '#cfd3d6', card: '#ffffff', cardLine: '#e3e6e8', inner: '#eceef0', fg: '#1d1d1f', muted: '#5c6266', ctl: '#f4f5f6', ctlLine: '#d3d7da', menuBg: '#fbfbfc', accent: '#0a6fd6', onAccent: '#ffffff' },
+  linux: dark
+    ? { win: '#222226', edge: '#38383d', card: '#343438', cardLine: '#343438', inner: '#45454a', fg: '#ffffff', muted: '#b6b6bb', ctl: '#4a4a4f', ctlLine: '#4a4a4f', menuBg: '#36363a', accent: '#3584e4', onAccent: '#ffffff' }
+    : { win: '#fafafb', edge: '#d5d5d9', card: '#ffffff', cardLine: '#e2e2e5', inner: '#ebebed', fg: '#2e2e33', muted: '#62626a', ctl: '#ececee', ctlLine: '#ececee', menuBg: '#ffffff', accent: '#1c71d8', onAccent: '#ffffff' },
+};
+const t = { ...shape[os], ...looks[os], down: dark ? '#ff8f85' : '#b3261e' };
+const title = os !== 'win';
+const home = { name: 'home', state: 'Connected · selected', selected: true, action: '' };
+const office = { name: 'office', state: 'Connected · LAN only', action: 'Disconnect' };
+const lab = { name: 'lab', state: 'Off', action: 'Connect' };
+const sets = {
+  normal: [home, office, { ...lab, state: 'Off · 1 rule still uses it' }],
+  problems: [
+    home,
+    { ...office, state: 'Can\'t be reached', alert: true, note: 'GrouPN keeps trying. 1 rule that uses office is skipped until it answers.' },
+    { ...lab, note: 'lab and home both use 10.66.0.0/24. Disconnect home first, then connect lab.', error: true },
+    { name: 'vps', state: 'Connecting…', action: 'Cancel' },
+  ],
+};
+const remove = show === 'remove';
+const rename = show === 'rename';
+return {
+  os, dark, t, rename,
+  addHere: os === 'win',
+  menu: show === 'menu',
+  dialog: remove || rename,
+  summary: set === 'normal' ? '2 of 3 connected' : '1 of 4 connected · 1 can\'t be reached',
+  copyLabel: title ? 'Copy My Address on office' : 'Copy my address on office',
+  dlgTitle: remove ? 'Remove office from this device?' : 'Rename office',
+  dlgBody: remove ? 'This device disconnects from office and deletes its keys. To come back, you need a bundle for office.' : 'Only this device uses the name. Rules that use office keep working.',
+  dlgNote: remove ? '1 rule uses office. It stays in the list but does nothing until you add office again.' : 'Use letters, digits and hyphens. If another hub has the name, GrouPN adds a number.',
+  dlgAction: remove ? 'Remove office' : title ? 'Rename Hub' : 'Rename hub',
+  dlgLine: remove ? t.down : os === 'linux' ? '#1c71d8' : t.accent,
+  dlgBg: remove ? 'transparent' : os === 'linux' ? '#1c71d8' : t.accent,
+  dlgFg: remove ? t.down : t.onAccent,
+  hubs: sets[set].map((h, i) => ({
+    ...h,
+    alert: h.alert ?? false,
+    note: h.note ?? '',
+    tone: h.alert ? t.down : t.muted,
+    noteTone: h.error ? t.down : t.muted,
+    checked: h.selected ? 'true' : 'false',
+    radioBg: h.selected ? t.onAccent : 'transparent',
+    ring: h.selected ? '5px solid ' + t.accent : '1px solid ' + (dark ? '#8b949b' : '#6b7379'),
+    divider: i === 0 ? 'none' : '1px solid ' + t.inner,
+    actionLabel: h.action + ' ' + h.name,
+    moreLabel: 'More for ' + h.name,
+    moreBg: show === 'menu' && h.name === 'office' ? t.inner : 'transparent',
+  })),
+};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hubs page</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px; color: #15191c">
+  <dc-import name="HubWinChrome" current="none" hint-size="100%,36px"></dc-import>
+  <div style="padding: 4px 8px 0"><a href="#" style="display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; color: #15191c; text-decoration: none"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>Status</a></div>
+  <div style="padding: 4px 16px 12px; display: flex; align-items: center; gap: 12px">
+    <div style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><h3 style="margin: 0; font-size: 20px; line-height: 27px; font-weight: 600">Hubs</h3><span style="font-size: 13px; line-height: 17px; color: #545c63">{{summary}}</span></div>
+    <sc-if value="{{canAdd}}" hint-placeholder-val="{{ true }}"><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Add hub…</button></sc-if>
+    <sc-if value="{{full}}" hint-placeholder-val="{{ false }}"><button disabled aria-describedby="hub-limit" style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #b6bfc7; background: #f6f7f8; color: #6b7379; font: inherit">Add hub…</button></sc-if>
+  </div>
+  <div style="margin: 0 16px"><dc-import name="HubList" set="{{set}}" roomy="{{ true }}" open="{{menu}}" hint-size="100%,172px"></dc-import></div>
+  <sc-if value="{{full}}" hint-placeholder-val="{{ false }}"><p id="hub-limit" style="margin: 12px 16px 0; font-size: 13px; line-height: 18px">This device holds 8 hubs at most. Remove one to add another.</p></sc-if>
+  <p style="margin: 12px 16px 0; font-size: 12px; line-height: 17px; color: #545c63">The selected hub sets your profile, exit route, peers and services. Other connected hubs carry their own LAN and the rules that use them.</p>
+  <sc-if value="{{menu}}" hint-placeholder-val="{{ false }}">
+    <div role="menu" aria-label="More for office" style="position: absolute; top: 240px; right: 22px; width: 200px; box-sizing: border-box; padding: 4px; background: #f9f9f9; border: 1px solid #c8ccd0; border-radius: 8px; font-size: 13px; display: flex; flex-direction: column">
+      <button role="menuitem" style="height: 30px; padding: 0 12px; border: none; background: transparent; color: #15191c; font: inherit; text-align: left; cursor: pointer">Select office</button>
+      <button role="menuitem" style="height: 30px; padding: 0 12px; border: none; background: transparent; color: #15191c; font: inherit; text-align: left; cursor: pointer">Copy my address on office</button>
+      <button role="menuitem" style="height: 30px; padding: 0 12px; border: none; background: transparent; color: #15191c; font: inherit; text-align: left; cursor: pointer">Rename office…</button>
+      <span role="separator" style="height: 1px; margin: 4px 0; background: #dde1e4"></span>
+      <button role="menuitem" style="height: 30px; padding: 0 12px; border: none; background: transparent; color: #15191c; font: inherit; text-align: left; cursor: pointer">Remove office…</button>
+    </div>
+  </sc-if>
+  <sc-if value="{{rename}}" hint-placeholder-val="{{ false }}">
+    <div style="position: absolute; inset: 0; background: rgba(21, 25, 28, 0.4); display: flex; align-items: center; justify-content: center">
+      <div role="dialog" aria-modal="true" aria-labelledby="ren-title" style="width: 352px; box-sizing: border-box; background: #ffffff; border-radius: 8px; border: 1px solid #c8ccd0; overflow: hidden">
+        <div style="padding: 24px 24px 16px; display: flex; flex-direction: column; gap: 12px">
+          <h3 id="ren-title" style="margin: 0; font-size: 20px; font-weight: 600">Rename office</h3>
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <label for="ren-name" style="font-size: 13px; font-weight: 600">Name</label>
+            <span id="ren-hint" style="font-size: 12px; line-height: 17px; color: #545c63">Use letters, digits and hyphens. If another hub has the name, GrouPN adds a number.</span>
+            <input id="ren-name" value="head office" aria-invalid="true" aria-describedby="ren-hint ren-err" style="height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 4px; border: 2px solid #b3261e; background: #ffffff; font: inherit; color: #15191c">
+            <span id="ren-err" style="display: flex; gap: 6px; align-items: flex-start; font-size: 13px; color: #b3261e"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 2px"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>A name can't contain spaces. Try head-office.</span>
+          </div>
+          <p style="margin: 0; font-size: 13px; color: #545c63">Only this device uses the name. Rules that use office keep working.</p>
+        </div>
+        <div style="display: flex; gap: 8px; padding: 16px 24px; background: #f3f4f5; border-top: 1px solid #dde1e4">
+          <button style="flex: 1; height: 32px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Rename hub</button>
+          <button style="flex: 1; height: 32px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+  <sc-if value="{{remove}}" hint-placeholder-val="{{ false }}">
+    <div style="position: absolute; inset: 0; background: rgba(21, 25, 28, 0.4); display: flex; align-items: center; justify-content: center">
+      <div role="alertdialog" aria-modal="true" aria-labelledby="rem-title" aria-describedby="rem-body" style="width: 352px; box-sizing: border-box; background: #ffffff; border-radius: 8px; border: 1px solid #c8ccd0; overflow: hidden">
+        <div style="padding: 24px 24px 16px; display: flex; flex-direction: column; gap: 12px">
+          <h3 id="rem-title" style="margin: 0; font-size: 20px; font-weight: 600">Remove office from this device?</h3>
+          <p id="rem-body" style="margin: 0; line-height: 20px">This device disconnects from office and deletes its keys. To come back, you need a bundle for office.</p>
+          <p style="margin: 0; font-size: 13px; line-height: 18px; color: #545c63">1 rule uses office. It stays in the list but does nothing until you add office again.</p>
+        </div>
+        <div style="display: flex; gap: 8px; padding: 16px 24px; background: #f3f4f5; border-top: 1px solid #dde1e4">
+          <button style="flex: 1; height: 32px; border-radius: 4px; border: 1px solid #b3261e; background: #ffffff; color: #b3261e; font: inherit; font-weight: 600; cursor: pointer">Remove office</button>
+          <button style="flex: 1; height: 32px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"set":{"editor":"enum","options":["normal","problems","full"],"default":"normal"},"show":{"editor":"enum","options":["none","menu","rename","remove"],"default":"none"},"$preview":{"width":400,"height":760}}'>
+class Component extends DCLogic {
+renderVals() {
+const set = this.props.set ?? 'normal';
+const show = this.props.show ?? 'none';
+const summary = { normal: '2 of 3 connected', problems: '1 of 4 connected · 1 can\'t be reached', full: '2 of 8 connected' };
+return {
+  set,
+  summary: summary[set],
+  full: set === 'full',
+  canAdd: set !== 'full',
+  menu: show === 'menu',
+  rename: show === 'rename',
+  remove: show === 'remove',
+};
+}
+}
+</script>
+</body>
+</html>

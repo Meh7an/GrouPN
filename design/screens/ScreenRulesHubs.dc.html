@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rules that use a hub</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1800px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section aria-label="Rules with hub states" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Rules · every hub state</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="HubWinChrome" current="rules" hint-size="100%,76px"></dc-import>
+      <div role="status" style="margin: 12px 16px 0; padding: 10px 12px; background: #e6f4f5; border-radius: 6px; font-size: 13px; line-height: 18px">Connected to home in Full. Always rules use home unless they name another hub.</div>
+      <div role="radiogroup" aria-label="Show" style="display: flex; gap: 6px; padding: 12px 16px 0">
+        <button role="radio" aria-checked="true" style="height: 32px; padding: 0 12px; border-radius: 9999px; border: 1px solid #15191c; background: #15191c; color: #ffffff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer">All · 6</button>
+        <button role="radio" aria-checked="false" style="height: 32px; padding: 0 12px; border-radius: 9999px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 13px; cursor: pointer">Always · 5</button>
+        <button role="radio" aria-checked="false" style="height: 32px; padding: 0 12px; border-radius: 9999px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 13px; cursor: pointer">Never · 1</button>
+        <button role="radio" aria-checked="false" style="height: 32px; padding: 0 12px; border-radius: 9999px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; font-size: 13px; cursor: pointer">Apps · 1</button>
+      </div>
+      <div style="padding: 12px 16px 0"><button style="height: 32px; padding: 0 12px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Add rule</button></div>
+      <ul aria-label="Rules, most specific first" style="list-style: none; margin: 12px 16px 0; padding: 0; background: #ffffff; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column">
+        <sc-for list="{{rules}}" as="r" hint-placeholder-count="6">
+          <li style="display: flex; align-items: center; gap: 10px; min-height: 62px; padding: 0 4px 0 12px; border-top: {{r.divider}}"><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; box-sizing: border-box; padding: 0 8px; border-radius: 10px; border: 1px solid {{r.tagColor}}; color: {{r.tagText}}; font-size: 12px; font-weight: 600; flex-shrink: 0"><span aria-hidden="true" style="width: 14px; border-top: 2px {{r.line}} {{r.tagColor}}"></span>{{r.tag}}</span><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">{{r.value}}</span><span style="font-size: 12px; line-height: 16px; color: #545c63">{{r.kind}}</span><sc-if value="{{r.problem}}" hint-placeholder-val="{{ false }}"><span style="display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: {{r.problemColor}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{r.problemColor}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="{{r.iconA}}"></path><path d="{{r.iconB}}"></path></svg>{{r.problem}}</span></sc-if></span><button aria-label="{{r.more}}" style="width: 32px; height: 32px; flex-shrink: 0; border: none; border-radius: 4px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#15191c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></svg></button></li>
+        </sc-for>
+      </ul>
+    </div>
+  </section>
+
+  <section aria-label="Add a port rule through a hub" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Add rule · ports, through office</h2>
+    <div style="width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="HubWinChrome" current="rules" hint-size="100%,76px"></dc-import>
+      <form aria-label="Add rule" style="margin: 12px 16px 0; padding: 14px; background: #ffffff; border: 1px solid #6b7379; border-radius: 6px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <label for="port-entry" style="font-size: 13px; font-weight: 600">Domain, address, range or ports</label>
+          <span id="port-hint" style="font-size: 12px; line-height: 17px; color: #545c63">example.com, 203.0.113.0/24, tcp/443 or udp/50000-65535</span>
+          <input id="port-entry" value="udp/50000-65535" aria-describedby="port-hint port-note" style="height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; font: inherit; color: #15191c">
+          <span id="port-note" style="font-size: 12px; line-height: 17px; color: #545c63">Port rules cover public addresses only. Your LANs are not affected.</span>
+        </div>
+        <fieldset style="margin: 0; padding: 0; border: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px"><legend style="padding: 0; margin-bottom: 4px; font-weight: 600">Add to</legend><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="port-list" checked>Always via VPN, even while GrouPN is off</label><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="port-list">Never via VPN, even while connected</label></fieldset>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <label for="port-hub" style="font-size: 13px; font-weight: 600">Through</label>
+          <select id="port-hub" aria-describedby="port-hub-note" style="height: 32px; box-sizing: border-box; padding: 0 8px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit"><option>Selected hub (home now)</option><option>home</option><option selected>office</option><option>lab (off)</option></select>
+          <span id="port-hub-note" style="font-size: 12px; line-height: 17px; color: #545c63">If office can't be reached, GrouPN skips this rule.</span>
+        </div>
+        <div style="display: flex; gap: 8px; justify-content: flex-end"><button type="button" style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Cancel</button><button type="button" style="height: 32px; padding: 0 12px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Add rule</button></div>
+      </form>
+    </div>
+  </section>
+
+  <section aria-label="Hub choices" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Add rule · choosing a hub that is off</h2>
+    <div style="position: relative; width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="HubWinChrome" current="rules" hint-size="100%,76px"></dc-import>
+      <form aria-label="Add rule" style="margin: 12px 16px 0; padding: 14px; background: #ffffff; border: 1px solid #6b7379; border-radius: 6px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <label for="dom-entry" style="font-size: 13px; font-weight: 600">Domain, address, range or ports</label>
+          <input id="dom-entry" value="wiki.example.org" style="height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; font: inherit; color: #15191c">
+        </div>
+        <fieldset style="margin: 0; padding: 0; border: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px"><legend style="padding: 0; margin-bottom: 4px; font-weight: 600">Match</legend><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="dom-match" checked>This domain and its subdomains</label><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="dom-match">This domain only</label></fieldset>
+        <fieldset style="margin: 0; padding: 0; border: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px"><legend style="padding: 0; margin-bottom: 4px; font-weight: 600">Add to</legend><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="dom-list" checked>Always via VPN, even while GrouPN is off</label><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="dom-list">Never via VPN, even while connected</label></fieldset>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <label for="dom-hub" style="font-size: 13px; font-weight: 600">Through</label>
+          <select id="dom-hub" aria-describedby="dom-hub-note" style="height: 32px; box-sizing: border-box; padding: 0 8px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit"><option>Selected hub (home now)</option><option>home</option><option>office</option><option selected>lab (off)</option></select>
+          <span id="dom-hub-note" style="font-size: 12px; line-height: 17px; color: #545c63">lab is off. GrouPN still uses it for this rule, without joining its LAN.</span>
+        </div>
+        <div style="display: flex; gap: 8px; justify-content: flex-end"><button type="button" style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Cancel</button><button type="button" style="height: 32px; padding: 0 12px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Add rule</button></div>
+      </form>
+    </div>
+  </section>
+
+  <section aria-label="App rule through a hub" style="display: flex; flex-direction: column; gap: 8px">
+    <h2 style="margin: 0; font-size: 14px; font-weight: 600">Add app rule · same field</h2>
+    <div style="position: relative; width: 400px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; background: #f6f7f8; border: 1px solid #dde1e4; border-radius: 8px; overflow: hidden">
+      <dc-import name="HubWinChrome" current="rules" hint-size="100%,76px"></dc-import>
+      <div style="position: absolute; inset: 0; background: rgba(21, 25, 28, 0.4); display: flex; align-items: center; justify-content: center">
+        <div role="dialog" aria-modal="true" aria-labelledby="app-title" style="width: 352px; box-sizing: border-box; background: #ffffff; border-radius: 8px; border: 1px solid #c8ccd0; overflow: hidden">
+          <div style="padding: 24px 24px 16px; display: flex; flex-direction: column; gap: 14px">
+            <h3 id="app-title" style="margin: 0; font-size: 20px; font-weight: 600">Add app rule</h3>
+            <div style="display: flex; flex-direction: column; gap: 6px"><label for="app-search" style="font-size: 13px; font-weight: 600">Search apps</label><input id="app-search" type="search" placeholder="Firefox" style="height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; font: inherit; color: #15191c"></div>
+            <fieldset style="margin: 0; padding: 0; border: 1px solid #dde1e4; border-radius: 6px; display: flex; flex-direction: column"><legend style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">App</legend><label style="display: flex; gap: 10px; align-items: center; min-height: 44px; padding: 0 12px; background: #eceef0; font-weight: 600"><input type="radio" name="app" checked>Firefox</label><label style="display: flex; gap: 10px; align-items: center; min-height: 44px; padding: 0 12px; border-top: 1px solid #eceef0"><input type="radio" name="app">Steam</label><label style="display: flex; gap: 10px; align-items: center; min-height: 44px; padding: 0 12px; border-top: 1px solid #eceef0"><input type="radio" name="app">Thunderbird</label></fieldset>
+            <fieldset style="margin: 0; padding: 0; border: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px"><legend style="padding: 0; margin-bottom: 4px; font-weight: 600">Add to</legend><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="app-list" checked>Always via VPN, even while GrouPN is off</label><label style="display: flex; gap: 8px; align-items: center"><input type="radio" name="app-list">Never via VPN, even while connected</label></fieldset>
+            <div style="display: flex; flex-direction: column; gap: 6px"><label for="app-hub" style="font-size: 13px; font-weight: 600">Through</label><select id="app-hub" style="height: 32px; box-sizing: border-box; padding: 0 8px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit"><option selected>Selected hub (home now)</option><option>home</option><option>office</option><option>lab (off)</option></select></div>
+          </div>
+          <div style="display: flex; gap: 8px; padding: 16px 24px; background: #f3f4f5; border-top: 1px solid #dde1e4"><button style="flex: 1; height: 32px; border-radius: 4px; border: none; background: #15191c; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer">Add rule</button><button style="flex: 1; height: 32px; border-radius: 4px; border: 1px solid #6b7379; background: #ffffff; color: #15191c; font: inherit; cursor: pointer">Cancel</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1800,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+const alert = { iconA: 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3', iconB: 'M12 9v4M12 17h.01' };
+const info = { iconA: 'M22 12A10 10 0 1 1 2 12a10 10 0 0 1 20 0', iconB: 'M12 16v-4M12 8h.01' };
+const none = { iconA: '', iconB: '', problem: '', problemColor: '#545c63' };
+const rows = [
+  { value: 'Firefox', kind: 'Application · through home', ...none },
+  { value: 'media.example.com', kind: 'And subdomains · overrides example.com', never: true, ...none },
+  { value: 'wiki.example.org', kind: 'And subdomains · through lab', ...info, problem: 'lab is off, still used for this rule', problemColor: '#545c63' },
+  { value: 'example.com', kind: 'And subdomains · selected hub', ...none },
+  { value: '203.0.113.0/24', kind: 'Address range', ...info, problem: 'Inactive: its hub was removed', problemColor: '#545c63', inactive: true },
+  { value: 'udp/50000-65535', kind: 'Ports · through office', ...alert, problem: 'Skipped: office can\'t be reached', problemColor: '#8a5300' },
+];
+return {
+  rules: rows.map((r, i) => {
+    const plain = r.never || r.inactive;
+    return {
+      ...r,
+      tag: r.never ? 'Never' : 'Always',
+      tagColor: plain ? '#6b7379' : '#00646e',
+      tagText: plain ? '#545c63' : '#00646e',
+      line: r.never ? 'dashed' : r.inactive ? 'dotted' : 'solid',
+      divider: i === 0 ? 'none' : '1px solid #eceef0',
+      more: 'Actions for ' + r.value,
+    };
+  }),
+};
+}
+}
+</script>
+</body>
+</html>

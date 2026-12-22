@@ -37,3 +37,22 @@ Questions went through the question widget; previews went on the canvas.
 | Not fixed | Reasons | Off-scale 13 and 15 px and spacing 6, 10 and 14 in the mockups (stand-ins; each app uses its own ramp; logged as a scoped exception). No single wide route line under the button (Mehran picked the tile with the card form). Repeated row rhythm (native boxed lists by design). Tray icon legibility at 16 px (M4.2 checks it on a real taskbar) |
 | Restraint pass | Removed one decoration | The check icon beside "Connected" in the hero |
 | Mehran's review | "I don't like connect/disconnect text-only"; a screenshot of "Sign and revoke laptop-02" overflowing its button | Power or cancel glyph added above the hero label (StatusHero, PartStates, the high-contrast hero); the revoke button shortened to "Revoke laptop-02", with signing stated in the dialog body |
+
+## Several hubs (v0.3, 2026-12-23)
+
+Spec mode, on the canvas "GrouPN several hubs" (https://claude.ai/artifact/55uYcDDumxahxZtJYRC6BG).
+
+| Stage | Question | Shown | Answer |
+|---|---|---|---|
+| S4 | How far does this pass go? | Phase 2 in full with Android phone screens (recommended), or all of v0.3 | No objection to the recommendation |
+| S7 | Where do the hubs live? | Canvas: 1a list on Status (recommended), 1b switcher in the header, 1c separate page | "1C" |
+| S16 | Does the tray act on hubs? | Canvas: 2a select and connect (recommended), 2b states only | "2a, act from tray" |
+| S17 | Which word? | Decided without asking: hub | Stated, no objection |
+| S16, S20 | Do you approve the hub screens? | 15 boards on two pages, with five choices listed to check | "Approve all" |
+
+| Check | Result |
+|---|---|
+| Contrast, `contrast.py --pairs` | 13 of 13 (Windows light) and 63 of 63 (dark, macOS, Linux, Android) |
+| UI lint, `lint_ui.py` over 37 files | 0 errors, 3 warnings (radii and shadows, counted over four platforms' looks) |
+| Render | Every board draws; seen at 6% zoom only, so wrapping and overflow are unchecked |
+| Not run | Readable-zoom screenshots (the browser pane needs a sign-in), keyboard and screen reader (static mockups; M2.3 and M2.4), separate evaluator, copy lint (not usable on `.dc.html`) |

@@ -40,3 +40,16 @@ Cards that lost, with the reason each lost. Appended per stage.
 - **C · Signal panel** (canvas `StyleSignal`, D3 S1 Z2 C2 K4 O1 P0 E3): dark instrument panel, mono
   data. Lost: foreign inside light native windows; close to the near-black plus one bright accent
   tell.
+
+## S7 · Where the hubs live (2026-12-23)
+
+- **1a · Hubs listed on Status** (`hubs.status-list`, canvas "GrouPN several hubs", board `Main`):
+  every hub's state at a glance. Recommended by the wizard. Lost: Mehran prefers a separate page
+  and a short Status.
+- **1b · Hub switcher in the header** (`hubs.header-switcher`, board `OptionSwitcher`): the selected
+  hub named on every view. Lost with 1a.
+
+## S16 · Hubs in the tray (2026-12-23)
+
+- **2b · States only** (`tray.hubs-states`, board `TrayStates`): the menu shows the hubs, and
+  changes happen in the window. Lost: Mehran wants to act from the tray.

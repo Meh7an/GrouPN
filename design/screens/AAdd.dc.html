@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Android add or replace a hub, services by hub</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 412px; height: 892px; box-sizing: border-box; display: flex; flex-direction: column; background: {{c.bg}}; color: {{c.fg}}; border: 1px solid {{c.line}}; border-radius: 24px; font-family: Roboto, system-ui, sans-serif; font-size: 14px; line-height: 20px; overflow: hidden">
+  <sc-if value="{{review}}" hint-placeholder-val="{{ true }}">
+    <header style="height: 64px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 16px 0 4px"><a href="#" aria-label="Back to Hubs" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{{c.fg}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"></path></svg></a><h1 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 500">{{title}}</h1></header>
+    <main style="padding: 0 16px; display: flex; flex-direction: column; gap: 14px">
+      <sc-if value="{{add}}" hint-placeholder-val="{{ true }}"><div style="display: flex; flex-direction: column; gap: 4px; padding: 0 8px"><label for="h-name" style="font-size: 12px; color: {{c.muted}}">Name on this phone</label><input id="h-name" value="hub-67" aria-describedby="h-hint" style="height: 56px; box-sizing: border-box; padding: 0 16px; border: 1px solid {{c.ring}}; border-radius: 8px; background: transparent; color: {{c.fg}}; font: inherit; font-size: 16px"><span id="h-hint" style="font-size: 12px; line-height: 16px; color: {{c.muted}}">Use letters, digits and hyphens. You can rename it later.</span></div></sc-if>
+      <dl style="margin: 0; display: flex; flex-direction: column; gap: 2px"><sc-for list="{{facts}}" as="f" hint-placeholder-count="3"><div style="min-height: 64px; box-sizing: border-box; padding: 10px 20px; background: {{c.low}}; border-radius: {{f.radius}}; display: flex; flex-direction: column; justify-content: center"><dt style="font-size: 12px; line-height: 16px; color: {{c.muted}}">{{f.label}}</dt><dd style="margin: 0; font-size: 16px; line-height: 24px; font-family: {{f.font}}">{{f.value}}</dd></div></sc-for></dl>
+      <p role="status" style="margin: 0; padding: 14px 20px; background: {{c.high}}; border-radius: 24px">{{note}}</p>
+      <button style="height: 56px; border: none; border-radius: 28px; background: {{c.primary}}; color: {{c.onPrimary}}; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer">{{main}}</button>
+      <button style="height: 56px; border: none; border-radius: 28px; background: {{c.secC}}; color: {{c.onSecC}}; font: inherit; font-size: 16px; font-weight: 500; cursor: pointer">{{second}}</button>
+      <p style="margin: 0 8px; color: {{c.muted}}">The bundle holds this phone's private keys. Delete the file after you add the hub.</p>
+    </main>
+  </sc-if>
+  <sc-if value="{{services}}" hint-placeholder-val="{{ false }}">
+    <header style="height: 64px; flex-shrink: 0; display: flex; align-items: center; padding: 0 16px"><h1 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 500">Services</h1></header>
+    <main style="flex-grow: 1; padding: 0 16px; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center; padding-left: 8px; color: {{c.muted}}"><span style="flex-grow: 1">2 services on home</span><a href="#" style="height: 48px; display: inline-flex; align-items: center; padding: 0 12px; font-weight: 600; color: {{c.primary}}; text-decoration: none">Change hub</a></div>
+      <h2 style="margin: 0 8px; font-size: 14px; font-weight: 600; color: {{c.primary}}">desk-01 · <span style="font-family: 'Roboto Mono', monospace; font-weight: 500">10.66.0.22</span></h2>
+      <ul style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px"><sc-for list="{{list}}" as="s" hint-placeholder-count="2"><li style="display: flex; align-items: center; min-height: 92px; padding: 0 4px 0 20px; background: {{c.low}}; border-radius: {{s.radius}}"><span style="flex-grow: 1; display: flex; flex-direction: column"><span style="font-size: 16px; line-height: 24px; font-weight: 500">{{s.name}}</span><span style="color: {{c.muted}}">{{s.port}}</span><span style="font-size: 12px; line-height: 16px; color: {{c.muted}}">{{s.level}}</span></span><button aria-label="{{s.copy}}" style="height: 40px; padding: 0 14px; border: none; border-radius: 20px; background: {{c.secC}}; color: {{c.onSecC}}; font: inherit; font-weight: 500; cursor: pointer">Copy</button><button aria-label="{{s.more}}" style="width: 48px; height: 48px; border: none; border-radius: 9999px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="{{c.muted}}" stroke-width="2.5" stroke-linecap="round"><path d="M12 5h.01M12 12h.01M12 19h.01"></path></svg></button></li></sc-for></ul>
+      <div role="menu" aria-label="Access for Remote desktop" style="position: absolute; top: 226px; right: 24px; width: 300px; box-sizing: border-box; padding: 8px 0; background: {{c.menu}}; border-radius: 16px; box-shadow: 0 2px 6px rgba(0,0,0,0.15), 0 1px 2px rgba(0,0,0,0.3); display: flex; flex-direction: column"><span style="padding: 8px 16px 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: {{c.muted}}">Access on this phone</span><sc-for list="{{levels}}" as="l" hint-placeholder-count="5"><div style="display: flex; flex-direction: column"><sc-if value="{{l.rule}}" hint-placeholder-val="{{ false }}"><span role="separator" style="height: 1px; margin: 8px 0; background: {{c.line}}"></span></sc-if><span role="{{l.role}}" aria-checked="{{l.checked}}" style="min-height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 16px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="{{c.fg}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="{{l.mark}}"></path></svg>{{l.label}}</span></div></sc-for></div>
+    </main>
+    <dc-import name="ANav" current="services" dark="{{dark}}" hint-size="100%,80px"></dc-import>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"show":{"editor":"enum","options":["add","replace","services"],"default":"add"},"dark":{"editor":"boolean","default":false},"$preview":{"width":412,"height":892}}'>
+class Component extends DCLogic {
+renderVals() {
+const show = this.props.show ?? 'add';
+const dark = this.props.dark ?? false;
+const c = dark
+  ? { bg: '#111318', fg: '#e2e2e9', muted: '#c4c6d0', low: '#1d2024', high: '#282a2f', line: '#44474e', primary: '#aac7ff', onPrimary: '#0a305f', secC: '#3e4759', onSecC: '#dae2f9', menu: '#282a2f', ring: '#8e9099' }
+  : { bg: '#f9f9ff', fg: '#191c20', muted: '#44474e', low: '#f3f3fa', high: '#e7e8ee', line: '#c4c6d0', primary: '#415f91', onPrimary: '#ffffff', secC: '#dae2f9', onSecC: '#131c2b', menu: '#ededf4', ring: '#74777f' };
+const mono = '\'Roboto Mono\', monospace';
+const add = show === 'add';
+const facts = add
+  ? [['Device', 'phone-07', 'inherit'], ['Address', '10.67.0.31', mono], ['Profiles', 'LAN, Internet, Full', 'inherit']]
+  : [['Device', 'phone-07', 'inherit'], ['Address now', '10.67.0.31', mono], ['New address', '10.67.0.34', mono]];
+const corner = (i, n) => i === 0 ? '24px 24px 8px 8px' : i === n - 1 ? '8px 8px 24px 24px' : '8px';
+const level = (label, on) => ({ label, rule: false, role: 'menuitemradio', checked: on ? 'true' : 'false', mark: on ? 'M20 6 9 17l-5-5' : '' });
+const list = [
+  { name: 'Remote desktop', port: 'TCP 3389 · Reachable', level: 'Access: always, only with home · set by you', copy: 'Copy 10.66.0.22:3389' },
+  { name: 'SSH', port: 'TCP 22 · Reachable', level: 'Access: follows the profile', copy: 'Copy 10.66.0.22:22' },
+];
+return {
+  c, dark, add,
+  review: show !== 'services',
+  services: show === 'services',
+  title: add ? 'Add hub' : 'Replace office',
+  main: add ? 'Add and connect' : 'Replace office',
+  second: add ? 'Add only' : 'Cancel',
+  note: add
+    ? 'home stays your selected hub. hub-67 carries only its own LAN until you select it or a rule uses it.'
+    : 'This phone already has office. The new bundle replaces its keys and address. The name office and the rules that use it stay.',
+  facts: facts.map(([label, value, font], i) => ({ label, value, font, radius: corner(i, facts.length) })),
+  list: list.map((s, i) => ({ ...s, radius: corner(i, list.length), more: 'Access for ' + s.name })),
+  levels: [
+    level('desk-01\'s choice: follows the profile', false),
+    level('Follows the profile', false),
+    level('Also in the Internet profile', false),
+    level('Always, even while off', true),
+    { ...level('Only while home is selected', true), rule: true, role: 'menuitemcheckbox' },
+  ],
+};
+}
+}
+</script>
+</body>
+</html>
