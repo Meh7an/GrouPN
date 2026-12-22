@@ -403,3 +403,155 @@ records:
     status: active
     supersedes: null
     date: 2026-11-28
+  - id: D022
+    stage: S14
+    title: Brand intake
+    question: "Name in the wordmark, where the files live, which export sets"
+    axis: null
+    options: []
+    recommended: null
+    choice: brief
+    modules: []
+    values: ["name=GrouPN (capital P and N kept)", "folder=design/brand/", "exports=windows, macos, linux, ios and android (for later)", "general_web_set=not chosen (no favicon or social preview)", "canvas=https://claude.ai/artifact/KvwDefM8GV7WbbipjrXnmh", "design_system=design/DESIGN.md tokens; no Design System artifact used"]
+    reason: "Mehran's answers to the logo intake (spec mode, new decisions not covered by D015)."
+    decided_by: user
+    door: two-way
+    depends_on: [D010, D015]
+    constrains: [S14, S19]
+    revisit_if: "The product is renamed."
+    status: active
+    supersedes: null
+    date: 2026-12-07
+  - id: D023
+    stage: S14
+    title: Logo mark
+    question: "Which symbol becomes the GrouPN mark and app icon?"
+    axis: "how literally the mark carries the route idea"
+    options: [mark.split-route, mark.route-g, mark.peer-loop]
+    recommended: mark.split-route
+    choice: mark.route-g
+    modules: []
+    values: ["shape=a G drawn as one route: ring r14 on a 48 grid, opening between 1:30 and 3 o'clock, bar from 3 o'clock to a node at the center", "stroke=5 on 48, round caps and joins", "node=filled circle r4.5", "small=hinted 16-grid drawing for 16 to 24 px (ring r4.25, stroke 1.75, node r1.6)"]
+    reason: "Mehran's pick on the canvas; most ownable and holds up at 16 px."
+    decided_by: user
+    door: one-way
+    depends_on: [D022]
+    constrains: [S14, S19]
+    revisit_if: "The mark is confused with another product's."
+    status: active
+    supersedes: null
+    date: 2026-12-07
+  - id: D024
+    stage: S14
+    title: Wordmark
+    question: "How is the GrouPN wordmark made?"
+    axis: "font versus drawn letters"
+    options: [wordmark.atkinson-next, wordmark.plex-sans, wordmark.figtree, wordmark.system-live, wordmark.custom-monoline]
+    recommended: wordmark.atkinson-next
+    choice: wordmark.custom-monoline
+    modules: []
+    values: ["letters=monoline strokes, width 5 on a cap height of 32 (x-height 22), round caps and joins", "g=the mark's G", "license=none needed (drawn, no font)"]
+    reason: "Mehran's pick; pairs with the Route G."
+    decided_by: user
+    door: two-way
+    depends_on: [D023]
+    constrains: [S14]
+    revisit_if: "The wordmark blurs at header size."
+    status: active
+    supersedes: null
+    date: 2026-12-07
+  - id: D025
+    stage: S14
+    title: App icon tile
+    question: "Which ground does the Route G sit on?"
+    axis: "tile ground"
+    options: [tile.teal, tile.white, tile.ink]
+    recommended: tile.teal
+    choice: tile.teal
+    modules: []
+    values: ["tile=#00646e (color.tunnel.fill light), corner radius 11 on 48", "mark=#ffffff at 0.7 scale, 6.89:1", "macos=824 body on the 1024 canvas", "ios_android=full-bleed square, the system masks it", "ios_dark=#7bcdd9 G on transparent", "ios_tinted=white G on black"]
+    reason: "Mehran's pick; stands out on light and dark desktops."
+    decided_by: user
+    door: two-way
+    depends_on: [D023]
+    constrains: [S19]
+    revisit_if: "The teal icon is read as 'connected' while the VPN is off."
+    status: active
+    supersedes: null
+    date: 2026-12-07
+  - id: D026
+    stage: S14
+    title: Lockup
+    question: "How do the mark and the wordmark combine?"
+    axis: "integration of mark and wordmark"
+    options: [lockup.node-one-tone, lockup.node-pn-teal, lockup.tile-beside]
+    recommended: lockup.node-one-tone
+    choice: lockup.node-pn-teal
+    modules: []
+    values: ["g=carries the teal node (r5)", "pn=teal (#00646e light, #7bcdd9 dark)", "rest=ink #15191c light, #e8ecef dark", "kerning=r shoulder shortened by 1, o, u, P and N moved 4.5 units left (Mehran: r too far from o)"]
+    reason: "Mehran's pick with his kerning change."
+    decided_by: user
+    door: two-way
+    depends_on: [D023, D024]
+    constrains: [S19]
+    revisit_if: "Two teal parts compete at small sizes."
+    status: active
+    supersedes: null
+    date: 2026-12-07
+  - id: D027
+    stage: S14
+    title: Tray and menu-bar marks
+    question: "What do the tray and menu-bar icons show?"
+    axis: "continuity with the app icon versus showing split routes"
+    options: [tray.keep-route-marks, tray.g-state-marks]
+    recommended: tray.keep-route-marks
+    choice: tray.g-state-marks
+    modules: []
+    values: ["grid=16, stroke 1.5, round caps", "connected=G solid, node filled", "connecting=G dotted (0.1 2), node filled", "off=power sign: the G turned 90 degrees counterclockwise, ring open symmetrically at the top, bar from the top to a hollow node", "off_rules=power sign with a dashed ring (1.5 1.5), solid bar, filled node", "down=G dotted, hollow node, exclamation badge", "apps=Windows, macOS and Linux tray drawing changes are a follow-up"]
+    reason: "Mehran chose the G family and specified the off state himself; the dashed ring for off-rules was the recommended variant."
+    decided_by: user
+    door: two-way
+    depends_on: [D023, D015]
+    constrains: [S19]
+    revisit_if: "A state is hard to tell apart in a monochrome menu bar."
+    status: superseded
+    supersedes: null
+    date: 2026-12-07
+  - id: D028
+    stage: S19
+    title: Icon export toolchain
+    question: "How are the masters rasterized, and is the script kept?"
+    axis: null
+    options: [raster.swift-appkit, raster.librsvg, raster.librsvg-imagemagick]
+    recommended: raster.swift-appkit
+    choice: raster.swift-appkit
+    modules: []
+    values: ["script=design/brand/tools/export-icons.swift (AppKit SVG rendering, writes PNG and ICO)", "icns=iconutil", "installs=none"]
+    reason: "Mehran's pick; no new tools, and M7.1 can regenerate from the masters."
+    decided_by: user
+    door: two-way
+    depends_on: [D022]
+    constrains: []
+    revisit_if: "AppKit renders a master wrongly."
+    status: active
+    supersedes: null
+    date: 2026-12-07
+  - id: D029
+    stage: S14
+    title: Tray and menu-bar marks, tuned at 16 px
+    question: "What do the tray and menu-bar icons show?"
+    axis: "continuity with the app icon versus showing split routes"
+    options: [tray.keep-route-marks, tray.g-state-marks]
+    recommended: tray.keep-route-marks
+    choice: tray.g-state-marks
+    modules: []
+    values: ["grid=16, stroke 1.5, round caps", "connected=G solid, node filled r1.6", "connecting=G dotted (0.1 2.6), node filled", "off=power sign: the G turned 90 degrees counterclockwise, ring open symmetrically at the top, bar from the top to a hollow node (r1.75, stroke 1)", "off_rules=power sign with a dashed ring (0.75 3), solid bar, filled node", "down=G dotted (0.1 2.6), hollow node, exclamation badge cut out, ring clipped 0.75 around the badge", "apps=Windows, macOS and Linux tray drawing changes are a follow-up", "tuning=at 16 px the 0.1 2 dots merged, the 1.5 1.5 dashes closed under round caps and the r1.3 hollow node filled in; seen on an 8x contact sheet of the exported PNGs"]
+    reason: "D027 as chosen by Mehran, with dot, dash and node sizes widened so all five states differ at 16 px."
+    decided_by: user
+    door: two-way
+    depends_on: [D023, D015]
+    constrains: [S19]
+    revisit_if: "A state is hard to tell apart in a monochrome menu bar."
+    status: active
+    supersedes: D027
+    date: 2026-12-07

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GrouPN brand exports preview</title>
+<style>
+body{margin:0;font:13px system-ui,sans-serif;color:#15191c;background:#f6f7f8}
+.row{display:flex;gap:28px;align-items:flex-end;padding:14px 20px}
+.dark{background:#1d2226;color:#9aa4ab}
+.taskbar{background:#e9edf0}
+figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:6px}
+.big{image-rendering:pixelated}
+.inv{filter:invert(1)}
+h2{font-size:14px;margin:12px 20px 0}
+</style>
+</head>
+<body>
+<h2>Windows targetsize 16, 20, 24, 32, 48 at 1x, then enlarged 8x</h2>
+<div class="row taskbar">
+<figure><img src="windows/Assets/Square44x44Logo.targetsize-16.png" alt="">16</figure>
+<figure><img src="windows/Assets/Square44x44Logo.targetsize-20.png" alt="">20</figure>
+<figure><img src="windows/Assets/Square44x44Logo.targetsize-24.png" alt="">24</figure>
+<figure><img src="windows/Assets/Square44x44Logo.targetsize-32.png" alt="">32</figure>
+<figure><img src="windows/Assets/Square44x44Logo.targetsize-48.png" alt="">48</figure>
+<figure><img class="big" width="128" src="windows/Assets/Square44x44Logo.targetsize-16.png" alt="">16 x8</figure>
+<figure><img class="big" width="160" src="windows/Assets/Square44x44Logo.targetsize-20.png" alt="">20 x8</figure>
+<figure><img class="big" width="192" src="windows/Assets/Square44x44Logo.targetsize-24.png" alt="">24 x8</figure>
+<figure><img class="big" width="256" src="windows/Assets/Square44x44Logo.targetsize-32.png" alt="">32 x8</figure>
+</div>
+<div class="row dark">
+<figure><img src="windows/Assets/Square44x44Logo.targetsize-16.png" alt="">16</figure>
+<figure><img src="windows/Assets/Square44x44Logo.targetsize-24.png" alt="">24</figure>
+<figure><img src="windows/Assets/Square44x44Logo.targetsize-32.png" alt="">32</figure>
+<figure><img src="linux/hicolor/22x22/apps/groupn.app.png" alt="">Linux 22</figure>
+<figure><img src="macos/AppIcon.appiconset/icon_16x16.png" alt="">mac 16</figure>
+<figure><img src="macos/AppIcon.appiconset/icon_32x32.png" alt="">mac 32</figure>
+<figure><img class="big" width="128" src="macos/AppIcon.appiconset/icon_16x16.png" alt="">mac 16 x8</figure>
+<figure><img class="inv" width="128" src="linux/hicolor/symbolic/apps/groupn.app-symbolic.svg" alt="">symbolic</figure>
+<figure><img class="inv" width="16" src="linux/hicolor/symbolic/apps/groupn.app-symbolic.svg" alt="">symbolic 16</figure>
+</div>
+<h2>Menu-bar templates: connected, connecting, off, off with rules, down (16, 32 at 16, 16 enlarged 8x)</h2>
+<div class="row">
+<figure><img src="macos/menu-bar/TrayConnectedTemplate.png" alt=""><img width="16" src="macos/menu-bar/TrayConnectedTemplate@2x.png" alt=""><img class="big" width="128" src="macos/menu-bar/TrayConnectedTemplate.png" alt="">connected</figure>
+<figure><img src="macos/menu-bar/TrayConnectingTemplate.png" alt=""><img width="16" src="macos/menu-bar/TrayConnectingTemplate@2x.png" alt=""><img class="big" width="128" src="macos/menu-bar/TrayConnectingTemplate.png" alt="">connecting</figure>
+<figure><img src="macos/menu-bar/TrayOffTemplate.png" alt=""><img width="16" src="macos/menu-bar/TrayOffTemplate@2x.png" alt=""><img class="big" width="128" src="macos/menu-bar/TrayOffTemplate.png" alt="">off</figure>
+<figure><img src="macos/menu-bar/TrayOffRulesTemplate.png" alt=""><img width="16" src="macos/menu-bar/TrayOffRulesTemplate@2x.png" alt=""><img class="big" width="128" src="macos/menu-bar/TrayOffRulesTemplate.png" alt="">off, rules</figure>
+<figure><img src="macos/menu-bar/TrayDownTemplate.png" alt=""><img width="16" src="macos/menu-bar/TrayDownTemplate@2x.png" alt=""><img class="big" width="128" src="macos/menu-bar/TrayDownTemplate.png" alt="">down</figure>
+</div>
+<div class="row dark">
+<figure><img class="inv" width="16" src="macos/menu-bar/TrayConnectedTemplate@2x.png" alt=""><img class="inv" src="macos/menu-bar/TrayConnectedTemplate@2x.png" alt="">connected</figure>
+<figure><img class="inv" width="16" src="macos/menu-bar/TrayConnectingTemplate@2x.png" alt=""><img class="inv" src="macos/menu-bar/TrayConnectingTemplate@2x.png" alt="">connecting</figure>
+<figure><img class="inv" width="16" src="macos/menu-bar/TrayOffTemplate@2x.png" alt=""><img class="inv" src="macos/menu-bar/TrayOffTemplate@2x.png" alt="">off</figure>
+<figure><img class="inv" width="16" src="macos/menu-bar/TrayOffRulesTemplate@2x.png" alt=""><img class="inv" src="macos/menu-bar/TrayOffRulesTemplate@2x.png" alt="">off, rules</figure>
+<figure><img class="inv" width="16" src="macos/menu-bar/TrayDownTemplate@2x.png" alt=""><img class="inv" src="macos/menu-bar/TrayDownTemplate@2x.png" alt="">down</figure>
+</div>
+<h2>Logo masters</h2>
+<div class="row">
+<figure><img width="344" src="masters/logo.svg" alt="">logo</figure>
+<figure><img width="92" src="masters/logo.svg" alt="">24 px</figure>
+<figure><img width="344" src="masters/logo-mono.svg" alt="">mono</figure>
+<figure><img width="72" src="masters/mark.svg" alt="">mark</figure>
+</div>
+<div class="row dark">
+<figure><img width="344" src="masters/logo-dark.svg" alt="">dark</figure>
+<figure><img width="344" src="masters/logo-reversed.svg" alt="">reversed</figure>
+<figure><img width="72" src="masters/mark-dark.svg" alt="">mark dark</figure>
+</div>
+</body>
+</html>

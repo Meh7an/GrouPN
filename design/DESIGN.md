@@ -8,7 +8,7 @@
 | Locked on | 2026-11-28 |
 | Skill version | 1.0.0 |
 | Produced by | design-wizard, wizard mode, on Claude Code with a Design canvas |
-| Decision log | `design/_archive/decision-log.yaml` (21 records, 21 active) |
+| Decision log | `design/_archive/decision-log.yaml` (29 records, 28 active) |
 | Visual reference | Design canvas "GrouPN Client Design" (private artifact): https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR, Screens page; explorations on its Explorations page |
 
 Load before designing anything in this project:
@@ -66,6 +66,12 @@ Generated from the decision log. One row per active record.
 | S17 | Copy voice | `voice.plain` | Mixed audience, short strings | two-way | user | 2026-11-28 |
 | S18 | Data visualization | skipped | No charts | two-way | auto | 2026-11-28 |
 | S19 | Handoff | `handoff.code-first` | The apps are built from the repo | two-way | auto | 2026-11-28 |
+| S14 | Brand intake | GrouPN; files in `design/brand/`; Windows, macOS, Linux, iOS and Android sets | Mehran's answers | two-way | user | 2026-12-07 |
+| S14 | Logo mark | Route G: one route looping round to a node at the center | Most ownable; holds up at 16 px | one-way | user | 2026-12-07 |
+| S14 | Wordmark, lockup | Custom monoline; the G carries the teal node, PN in teal | Pairs with the Route G; r and o tightened | two-way | user | 2026-12-07 |
+| S14 | App icon tile | White G on a teal (`#00646e`) tile | Stands out on light and dark desktops | two-way | user | 2026-12-07 |
+| S14 | Tray marks | G state marks; off and off-with-rules are a power sign | One family with the app icon | two-way | user | 2026-12-07 |
+| S19 | Icon export | `design/brand/tools/export-icons.swift` (AppKit, iconutil), no installs | Regenerable from the masters | two-way | user | 2026-12-07 |
 
 Overrides waived by name: none.
 
@@ -106,6 +112,14 @@ The OS owns chrome, controls and selection. GrouPN owns only the content layer: 
 - Radius and depth: native materials; custom pieces use `radius.control` 4, `radius.card` 6, `radius.overlay` 8, `radius.tag` 10 and `radius.round` (hero and route nodes). No custom shadows.
 - Icons: the native set per OS (Fluent System Icons, SF Symbols, Adwaita symbolic). The only custom drawings are the route line glyphs and the GrouPN tray mark. The canvas uses Lucide (ISC) strokes as neutral stand-ins.
 - Motion: `motion.b-calm`. The hero and route line crossfade over 150 ms on a state change. The ring pulses (1.6 s) only while connecting. Reduced motion means no pulse and an instant swap, with no motion on tray actions.
+
+### Brand
+
+- Masters and every export live in `design/brand/` (see its README). Canvas: "GrouPN logo and app icon", https://claude.ai/artifact/KvwDefM8GV7WbbipjrXnmh.
+- Mark: the Route G, a ring (r14 on a 48 grid, stroke 5, round caps) open between 1:30 and 3 o'clock, with a bar from 3 o'clock to a filled node at the center. Sizes up to 24 px use a 16-grid drawing.
+- Logo: the custom monoline wordmark. Its G carries the teal node, and PN is teal; the other letters are ink (`#15191c`, dark `#e8ecef`). Variants: color, dark, mono, reversed.
+- App icon: a white G on a teal tile (`#00646e`, 6.89:1). On macOS it is an 824 body on the 1024 canvas; on iOS and Android it is full bleed and the system masks it.
+- Tray and menu bar: G state marks on a 16 grid. Connected is a solid G; connecting is a dotted G; off is a power sign (the G turned a quarter counterclockwise, with a hollow node); off with rules is the power sign with a dashed ring and a filled node; down is a dotted G with a badge. `design/screens/ScreenTray.dc.html` and the three apps still draw the route marks until the follow-up redraws them.
 
 ## Components
 
@@ -205,14 +219,15 @@ Native components used (all states come from the toolkit): buttons (primary in t
   - The app cannot front itself on a background event, so "VPN down" uses a user notification whose action opens the window.
   - Call `disableAutomaticTermination` at launch; M4.3 runs the long idle test.
 - **Navigation:**
-  - A `Picker(.segmented)` in the toolbar's principal slot for the four views.
-  - More is a toolbar Menu (`ellipsis.circle`): Import Bundle…, Diagnostics, Admin.
+  - The four views switch in a floating Liquid Glass bar at the window's bottom (`glassEffect(.regular)`, not interactive, so hovering changes no color; a material capsule on macOS 15): each view's SF Symbol (`power`, `person.2`, `server.rack`, `list.bullet`) over its name, the current one in a tunnel-tinted capsule; pages scroll under it. Canvas: GrouPN macOS in Liquid Glass.
+  - More is a toolbar Menu of plain dots (`ellipsis`, no menu arrow): Import Bundle…, Diagnostics, Admin.
   - Settings is the standard Settings scene (⌘,) and the app menu holds Quit.
   - Narrow uses NavigationStack; from 720 pt, list and detail sit side by side.
 - **Controls:**
-  - The primary button is `.borderedProminent` tinted with the tunnel color.
+  - Every button is a capsule: `.glass` by default, `.glassProminent` for the main action (tinted with the tunnel color) and for a sheet's default button; macOS 15 draws `.bordered` and `.borderedProminent` capsules. Segmented choices are glass capsules with a sliding accent pill; cards are continuous 14-point boxes with a faint fill.
+  - The window's hero is 160 points (glyph 38, label 17); while connected, tunnel-colored waves spread from it (one still halo with Reduce Motion).
   - Toggles use `.switch`; lists use List with sections; dialogs are `.alert` and `.sheet`.
-  - SF Symbols as needed, for example `doc`, `lock`, `exclamationmark.triangle`, `checkmark`, `xmark.circle`, `arrow.clockwise`, `plus`, `ellipsis.circle`.
+  - SF Symbols as needed, for example `doc`, `lock`, `exclamationmark.triangle`, `checkmark`, `xmark.circle`, `arrow.clockwise`, `plus`, `ellipsis`.
 - **Type:** hero `.largeTitle` or `.title`, section `.title3` or `.headline`, body `.body`, caption `.caption`, address `.body.monospaced()`.
 - **Tokens:**
   - Asset-catalog color sets named after the token path (`GrouPN/TunnelFill`), with Any, Dark and High Contrast appearances.
@@ -281,7 +296,7 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
 
 | Placeholder | Where it appears | Owner | Status |
 |---|---|---|---|
-| App icon and final product name ("GrouPN" may change) | Title bars, tray mark, About | Mehran | open |
+| App icon and final product name ("GrouPN" may change) | Title bars, tray mark, About | Mehran | done 2026-12-07: GrouPN, `design/brand/`; wiring into the apps and installers is open |
 | The local service's name per OS | Service-unreachable page | M3.1 | open |
 | Version strings | Settings, About | M7.2 | open |
 | Free address range text | Change-address dialog | M2.6 (address pool) | open |
@@ -340,3 +355,4 @@ Skipped (S18, D019): GrouPN shows no charts. Diagnostics shows plain numbers. If
 | 2026-11-28 | Hero control gets a power or cancel glyph above its label. The revoke button now reads "Revoke laptop-02" (the long label overflowed) | Mehran's review | none (two-way, no decision reopened) |
 | 2026-11-28 | Spec locked | Mehran approved the design | D021 |
 | 2026-11-28 | Popup hero grows from 72 to 96 px, and the window hero label goes from 15 to 14 px | Mehran: "Disconnect" filled the circle | none (two-way) |
+| 2026-12-07 | Logo, app icon and G tray marks designed; masters and platform exports in `design/brand/` | Mehran asked for a logo and standard formats | D022-D029 |
