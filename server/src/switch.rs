@@ -304,7 +304,8 @@ struct Switch<'a, H> {
     from_files: Vec<GeneratedFile>,
     to_files: Vec<GeneratedFile>,
     interface: WgInterface,
-    reality_port: u16,
+    /// The port the hub answers on at `127.0.0.1`.
+    local_port: u16,
     patience: Patience,
     say: &'a dyn Fn(&str),
 }
@@ -335,7 +336,7 @@ impl<H: Host> Switch<'_, H> {
             Step::WaitReady(engine) => Ok(wait_ready(
                 self.host,
                 engine.units(),
-                self.reality_port,
+                self.local_port,
                 self.patience,
             )?),
             Step::WriteMarker(engine) => Ok(engine.write(self.host)?),
@@ -413,7 +414,7 @@ pub fn switch(
         from_files: render::server_files(host, &deployment, from)?,
         to_files: render::server_files(host, &deployment, to)?,
         interface: WgInterface::read(host)?,
-        reality_port: deployment.settings().reality_port,
+        local_port: deployment.settings().local_port(),
         patience,
         say,
     };

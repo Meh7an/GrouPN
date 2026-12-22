@@ -4,7 +4,10 @@
 //! The plan names everything that changes, so the operator approves exactly what runs: the
 //! release and how it is installed, the hub to set up or keep, forwarding and the host firewall.
 
-use std::{fmt, net::Ipv4Addr};
+use std::{
+    fmt,
+    net::{Ipv4Addr, SocketAddrV4},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -13,8 +16,9 @@ use crate::{
     net::{DomainName, Overlay},
 };
 
-/// The plan's and the outcome's format; it changes with any field's meaning.
-pub const SETUP_FORMAT: u32 = 1;
+/// The plan's and the outcome's format; it changes with any field's meaning. 2: the nginx
+/// front (v0.3 M1.3).
+pub const SETUP_FORMAT: u32 = 2;
 
 /// Where `groupn-server setup` keeps each run's backup, one folder per run.
 pub const BACKUP_ROOT: &str = "/var/backups/groupn";
@@ -40,6 +44,9 @@ pub struct SetupRecord {
     pub firewall: Vec<FirewallOpening>,
     /// The forwarding file is in place.
     pub forwarding: bool,
+    /// The nginx front a setup put before the hub, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front: Option<NginxFront>,
 }
 
 /// What one setup run does to a host, in the order it runs.
@@ -60,6 +67,10 @@ pub struct SetupPlan {
     pub forwarding: bool,
     /// Host firewall openings for the REALITY port.
     pub firewall: Vec<FirewallOpening>,
+    /// nginx's stream module put on the public port before the new hub, which then listens on
+    /// a loopback port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front: Option<NginxFront>,
     /// Steps only the operator can take, such as a cloud provider's security list; shown, and
     /// the final dial waits for the operator to say they are done.
     pub operator_steps: Vec<String>,
@@ -74,7 +85,114 @@ impl SetupPlan {
             && self.hub == HubChange::Keep
             && !self.forwarding
             && self.firewall.is_empty()
+            && self.front.is_none()
     }
+}
+
+/// nginx's stream module in front of the hub, when nginx already serves HTTPS sites on the
+/// public port: TLS connections whose server name is the hub's REALITY name go to the hub, the
+/// rest to the sites, which move to a loopback port and get the client's address through the
+/// PROXY protocol.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NginxFront {
+    /// The name REALITY borrows, which devices send.
+    pub sni: DomainName,
+    /// The public port nginx keeps, 443.
+    pub public_port: u16,
+    /// Where the sites listen on `127.0.0.1` behind the front.
+    pub sites_port: u16,
+    /// A stream listener on `127.0.0.1` that takes the PROXY header off before the hub, which
+    /// does not read it.
+    pub hop_port: u16,
+    /// Where the hub listens on `127.0.0.1`.
+    pub hub_port: u16,
+    /// The stream module's file, loaded at the top of `nginx.conf` unless nginx loads it
+    /// already; `None` when nginx has it built in.
+    pub module: Option<String>,
+}
+
+impl NginxFront {
+    /// The hub's own listening address.
+    pub const fn hub_listen(&self) -> SocketAddrV4 {
+        SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.hub_port)
+    }
+}
+
+impl fmt::Display for NginxFront {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "nginx's stream module takes TCP {public} and sends {sni} to the hub on \
+             127.0.0.1:{hub} (through 127.0.0.1:{hop}, which drops the PROXY header); every \
+             other name goes to the sites, whose `listen {public}` lines move to \
+             127.0.0.1:{sites} with proxy_protocol, so they still see the client's address",
+            public = self.public_port,
+            sni = self.sni,
+            hub = self.hub_port,
+            hop = self.hop_port,
+            sites = self.sites_port,
+        )
+    }
+}
+
+/// The listen parameters a front carries over to the sites' loopback port. Anything else, such
+/// as `reuseport` or `quic`, binds per address and port, so it is refused rather than guessed.
+const FRONT_KEPT_PARAMETERS: [&str; 4] = ["ssl", "http2", "default_server", "default"];
+
+/// How a stream front treats one nginx `listen`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrontListen {
+    /// Another port, or a Unix socket: left as it is.
+    Other,
+    /// On the public port, in a form the front moves, with the parameters it keeps.
+    Movable { ipv6: bool, parameters: Vec<String> },
+    /// On the public port, in a form the front does not move: another address, or another
+    /// parameter.
+    Refused,
+}
+
+/// The host part and the port of a `listen` directive's arguments, such as `[::]:443 ssl`;
+/// `None` for a Unix socket or an address without a port.
+fn listen_address(arguments: &str) -> Option<(&str, u16)> {
+    let address = arguments.split_whitespace().next().unwrap_or_default();
+    let (host, port) = match address.rsplit_once(':') {
+        _ if address.starts_with("unix:") => return None,
+        Some(split) => split,
+        None if address.bytes().all(|byte| byte.is_ascii_digit()) => ("", address),
+        None => return None,
+    };
+    Some((host, port.parse().ok()?))
+}
+
+/// The TCP port a `listen` directive's arguments name, if any.
+pub fn listen_port(arguments: &str) -> Option<u16> {
+    listen_address(arguments).map(|(_, port)| port)
+}
+
+/// Reads a `listen` directive's arguments, such as `[::]:443 ssl`, against the public `port`.
+pub fn front_listen(arguments: &str, port: u16) -> FrontListen {
+    let Some((host, listen_port)) = listen_address(arguments) else {
+        return FrontListen::Other;
+    };
+    if listen_port != port {
+        return FrontListen::Other;
+    }
+    let words = arguments.split_whitespace().skip(1);
+    let ipv6 = match host {
+        "" | "*" | "0.0.0.0" => false,
+        "[::]" => true,
+        _ => return FrontListen::Refused,
+    };
+    let mut parameters = Vec::new();
+    for word in words {
+        if FRONT_KEPT_PARAMETERS.contains(&word) {
+            parameters.push(word.to_owned());
+        } else if !(ipv6 && word.starts_with("ipv6only=")) {
+            return FrontListen::Refused;
+        }
+    }
+    FrontListen::Movable { ipv6, parameters }
 }
 
 /// A release's files the setup needs, with the SHA-256 the signed `SHA256SUMS` gives each.
@@ -321,9 +439,32 @@ mod tests {
                 port: 443,
                 forward: true,
             }],
+            front: None,
             operator_steps: Vec::new(),
             notes: Vec::new(),
         }
+    }
+
+    fn front() -> NginxFront {
+        NginxFront {
+            sni: "www.microsoft.com".parse().unwrap(),
+            public_port: 443,
+            sites_port: 4443,
+            hop_port: 8444,
+            hub_port: 8443,
+            module: Some("/usr/lib/nginx/modules/ngx_stream_module.so".to_owned()),
+        }
+    }
+
+    #[test]
+    fn test_a_front_round_trips_and_a_plan_without_one_leaves_it_out() {
+        let mut plan = plan();
+        let json = serde_json::to_string(&plan).unwrap();
+        assert!(!json.contains("front"), "{json}");
+        plan.front = Some(front());
+        let json = serde_json::to_string(&plan).unwrap();
+        assert_eq!(serde_json::from_str::<SetupPlan>(&json).unwrap(), plan);
+        assert_eq!(front().hub_listen().to_string(), "127.0.0.1:8443");
     }
 
     #[test]
@@ -344,8 +485,39 @@ mod tests {
         plan.forwarding = false;
         plan.firewall.clear();
         assert!(plan.changes_nothing());
+        plan.front = Some(front());
+        assert!(!plan.changes_nothing());
+        plan.front = None;
         plan.notes.push("a note changes nothing".to_owned());
         assert!(plan.changes_nothing());
+    }
+
+    #[test]
+    fn test_front_moves_plain_listens_on_its_port_and_refuses_the_rest() {
+        let movable = |ipv6, parameters: &[&str]| FrontListen::Movable {
+            ipv6,
+            parameters: parameters.iter().map(|word| (*word).to_owned()).collect(),
+        };
+        for (arguments, expected) in [
+            ("443 ssl", movable(false, &["ssl"])),
+            (
+                "*:443 ssl http2 default_server",
+                movable(false, &["ssl", "http2", "default_server"]),
+            ),
+            ("0.0.0.0:443", movable(false, &[])),
+            ("[::]:443 ssl ipv6only=on", movable(true, &["ssl"])),
+            ("443 ssl reuseport", FrontListen::Refused),
+            ("443 quic", FrontListen::Refused),
+            ("203.0.113.10:443 ssl", FrontListen::Refused),
+            ("443 ipv6only=on", FrontListen::Refused),
+            ("80", FrontListen::Other),
+            ("[::]:80", FrontListen::Other),
+            ("127.0.0.1:4443 ssl", FrontListen::Other),
+            ("unix:/run/nginx.sock", FrontListen::Other),
+            ("localhost", FrontListen::Other),
+        ] {
+            assert_eq!(front_listen(arguments, 443), expected, "{arguments}");
+        }
     }
 
     #[test]

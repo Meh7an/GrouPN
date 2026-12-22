@@ -177,6 +177,7 @@ fn test_settings_round_trip_with_and_without_cdn() {
         }),
         overlay: Overlay::DEFAULT,
         reality_port: 443,
+        hub_listen: None,
     };
     repo::save_settings(&mut conn, &settings).unwrap();
     assert_eq!(
@@ -188,6 +189,7 @@ fn test_settings_round_trip_with_and_without_cdn() {
     settings.cdn = None;
     settings.overlay = "10.67.0.0/24".parse().unwrap();
     settings.reality_port = 8443;
+    settings.hub_listen = Some("127.0.0.1:8444".parse().unwrap());
     repo::save_settings(&mut conn, &settings).unwrap();
     assert_eq!(
         repo::load_settings(&mut conn).unwrap(),

@@ -8,11 +8,13 @@ use shared::{
     DomainName, Ipv4Network, Overlay,
     method::REALITY_PORT,
     setup::{
-        Dependencies, FirewallOpening, FreshHub, HubChange, Install, PackageManager, Release,
-        ReleaseFile, SETUP_FORMAT, SetupPlan, SetupRecord,
+        Dependencies, FirewallOpening, FreshHub, FrontListen, HubChange, Install, NginxFront,
+        PackageManager, Release, ReleaseFile, SETUP_FORMAT, SetupPlan, SetupRecord, front_listen,
+        listen_port,
     },
     survey::{
-        FirewallKind, ProviderKind, SudoVerdict, SurveyReport, Transport, VpnKind, WebServerKind,
+        FirewallKind, ProviderKind, StreamModule, SudoVerdict, SurveyReport, Transport, VpnKind,
+        WebServerKind,
     },
 };
 
@@ -23,8 +25,15 @@ const MIN_FREE_MIB: u64 = 300;
 /// Below this, the plan says the disk is tight.
 const TIGHT_FREE_MIB: u64 = 2048;
 
-/// The ports REALITY moves to, in this order, when 443 is taken.
+/// The ports REALITY moves to, in this order, when 443 is taken by something other than an
+/// nginx the front can go before, or `--port` asks.
 const OTHER_PORTS: [u16; 6] = [8443, 2053, 2083, 2087, 2096, 9443];
+
+/// Behind nginx's front, the loopback ports the sites, the hub and the PROXY hop take: the
+/// first free of each, each different.
+const FRONT_SITES_PORTS: [u16; 3] = [4443, 10443, 14443];
+const FRONT_HUB_PORTS: [u16; 3] = [8443, 9443, 18443];
+const FRONT_HOP_PORTS: [u16; 3] = [8444, 9444, 18444];
 
 /// The overlays a new hub takes, the first that nothing on the host uses: never 10.66.0.0/24,
 /// which every 0.2.x hub has, so that one device can join both.
@@ -96,9 +105,14 @@ pub enum Refusal {
     NoSystemd(String),
     Architecture(String),
     NoSudo,
-    Disk { available: u64 },
+    Disk {
+        available: u64,
+    },
     Distribution(String),
-    MissingFile { version: String, file: String },
+    MissingFile {
+        version: String,
+        file: String,
+    },
     NoAddress,
     NoPeer,
     PortTaken(u16),
@@ -106,6 +120,19 @@ pub enum Refusal {
     NoInterface,
     OverlayTaken(Overlay),
     NoOverlay,
+    /// nginx holds 443 without a loadable stream module; the package that brings it.
+    NoStreamModule {
+        package: &'static str,
+    },
+    /// nginx's `-V` could not be read, so the front cannot tell what nginx has.
+    UnknownNginx,
+    NginxStream(Vec<String>),
+    NginxRealIp(Vec<String>),
+    NginxListen {
+        file: String,
+        listen: String,
+    },
+    NoFrontPort,
 }
 
 impl fmt::Display for Refusal {
@@ -166,6 +193,39 @@ impl fmt::Display for Refusal {
                 "no overlay from 10.67.0.0/24 to 10.74.0.0/24 is free on the host; give one with \
                  --overlay",
             ),
+            Self::NoStreamModule { package } => write!(
+                f,
+                "nginx holds TCP 443 and has no loadable stream module with ssl_preread, which \
+                 the hub's front on 443 needs: install the distribution's {package} (its \
+                 version must match nginx's) and restart nginx, or give --port to leave nginx \
+                 alone and put the hub on another port"
+            ),
+            Self::UnknownNginx => f.write_str(
+                "nginx holds TCP 443, but `nginx -V` could not be read to see whether it has the \
+                 stream module; give --port to leave nginx alone and put the hub on another port",
+            ),
+            Self::NginxStream(files) => write!(
+                f,
+                "nginx has a stream block already ({}); the hub's front would need to share it. \
+                 Give --port to leave nginx alone",
+                files.join(", ")
+            ),
+            Self::NginxRealIp(files) => write!(
+                f,
+                "nginx sets the client's address itself ({}), which the front's PROXY protocol \
+                 would replace; give --port to leave nginx alone",
+                files.join(", ")
+            ),
+            Self::NginxListen { file, listen } => write!(
+                f,
+                "{file}: `listen {listen}` is on TCP 443 in a way the front does not move \
+                 (another address, or a parameter other than ssl, http2 and default_server); \
+                 change it by hand or give --port to leave nginx alone"
+            ),
+            Self::NoFrontPort => f.write_str(
+                "the loopback ports nginx's front would use behind 443 are all taken; give --port \
+                 to leave nginx alone",
+            ),
         }
     }
 }
@@ -188,28 +248,33 @@ pub fn plan(report: &SurveyReport, wanted: &Wanted) -> Result<SetupPlan, Refusal
     } else {
         None
     };
-    let (hub, port) = match installed {
+    let (hub, port, front) = match installed {
         Some(_) => {
             let (port, interface) = kept_hub(report, record);
             notes.push(format!(
                 "GrouPN is installed: its database, keys, overlay and interface ({interface}) \
                  stay; REALITY stays on TCP {port}"
             ));
-            (HubChange::Keep, port)
+            (HubChange::Keep, port, None)
         }
         None => {
-            let fresh = fresh_hub(report, wanted, &mut notes)?;
+            let (fresh, front) = fresh_hub(report, wanted, &mut notes)?;
             let port = fresh.reality_port;
-            (HubChange::Fresh(Box::new(fresh)), port)
+            (HubChange::Fresh(Box::new(fresh)), port, front)
         }
     };
     let forwarding = match hub {
         HubChange::Fresh(_) => false,
         HubChange::Keep => !record.is_some_and(|record| record.forwarding),
     };
-    let firewall = firewall(report, record, port);
-    let operator_steps = provider_steps(report, port);
-    notes.extend(host_notes(report));
+    let behind_front = front.is_some() || record.is_some_and(|record| record.front.is_some());
+    let (firewall, operator_steps) = if behind_front {
+        (Vec::new(), Vec::new())
+    } else {
+        (firewall(report, record, port), provider_steps(report, port))
+    };
+    let kept_front = record.and_then(|record| record.front.as_ref());
+    notes.extend(host_notes(report, front.as_ref(), kept_front));
     let mut files = vec![server_tarball(arch, &wanted.release.version)];
     if let Some(install) = &install {
         for file in install.files() {
@@ -242,6 +307,7 @@ pub fn plan(report: &SurveyReport, wanted: &Wanted) -> Result<SetupPlan, Refusal
         hub,
         forwarding,
         firewall,
+        front,
         operator_steps,
         notes,
     })
@@ -403,13 +469,23 @@ fn fresh_hub(
     report: &SurveyReport,
     wanted: &Wanted,
     notes: &mut Vec<String>,
-) -> Result<FreshHub, Refusal> {
+) -> Result<(FreshHub, Option<NginxFront>), Refusal> {
     if wanted.peers.is_empty() {
         return Err(Refusal::NoPeer);
     }
     let address = wanted.address.ok_or(Refusal::NoAddress)?;
-    let reality_port = reality_port(report, wanted.port)?;
-    if reality_port != REALITY_PORT {
+    let front = nginx_front(report, wanted)?;
+    let reality_port = match &front {
+        Some(_) => REALITY_PORT,
+        None => reality_port(report, wanted.port)?,
+    };
+    if let Some(front) = &front {
+        notes.push(format!(
+            "nginx keeps TCP 443 for its sites and the hub: devices dial 443, and the hub \
+             listens on 127.0.0.1:{}",
+            front.hub_port
+        ));
+    } else if reality_port != REALITY_PORT {
         let holder = port_holder(report, REALITY_PORT).unwrap_or_else(|| "a program".to_owned());
         notes.push(format!(
             "{holder} holds TCP 443 and keeps it; REALITY listens on TCP {reality_port}, which \
@@ -427,7 +503,7 @@ fn fresh_hub(
         "the new hub's overlay is {overlay}, apart from every 0.2.x hub's 10.66.0.0/24"
     ));
     notes.push("groupn-server init turns forwarding on through a sysctl.d file".to_owned());
-    Ok(FreshHub {
+    let fresh = FreshHub {
         address,
         sni: wanted.sni.clone(),
         overlay,
@@ -435,7 +511,92 @@ fn fresh_hub(
         reality_port,
         peers: wanted.peers.clone(),
         admin_keys: wanted.admin_keys.clone(),
-    })
+    };
+    Ok((fresh, front))
+}
+
+/// The front on 443 when nginx holds it and no `--port` was asked: nginx's stream module
+/// sends the hub's REALITY name to the hub and the rest to the sites. Refused when nginx cannot
+/// take it as the survey saw it; `--port` is the way around.
+fn nginx_front(report: &SurveyReport, wanted: &Wanted) -> Result<Option<NginxFront>, Refusal> {
+    if wanted.port.is_some() || port_holder(report, REALITY_PORT).as_deref() != Some("nginx") {
+        return Ok(None);
+    }
+    let Some(nginx) = report
+        .web_servers
+        .iter()
+        .find(|server| server.kind == WebServerKind::Nginx)
+    else {
+        return Ok(None);
+    };
+    let facts = nginx.nginx.clone().unwrap_or_default();
+    let module = match facts.stream {
+        Some(StreamModule::BuiltIn) => None,
+        Some(StreamModule::Dynamic { file: Some(file) }) => Some(file),
+        Some(StreamModule::Dynamic { file: None } | StreamModule::Absent) => {
+            return Err(Refusal::NoStreamModule {
+                package: stream_package(report),
+            });
+        }
+        None => return Err(Refusal::UnknownNginx),
+    };
+    if !facts.stream_blocks.is_empty() {
+        return Err(Refusal::NginxStream(facts.stream_blocks));
+    }
+    if !facts.real_ip.is_empty() {
+        return Err(Refusal::NginxRealIp(facts.real_ip));
+    }
+    for site in &nginx.sites {
+        for listen in &site.listens {
+            if front_listen(listen, REALITY_PORT) == FrontListen::Refused {
+                return Err(Refusal::NginxListen {
+                    file: site.file.clone(),
+                    listen: listen.clone(),
+                });
+            }
+        }
+    }
+    let named: Vec<u16> = nginx
+        .sites
+        .iter()
+        .flat_map(|site| &site.listens)
+        .filter_map(|listen| listen_port(listen))
+        .collect();
+    let sites_port = first_free(report, &FRONT_SITES_PORTS, &named)?;
+    let hub_port = first_free(
+        report,
+        &FRONT_HUB_PORTS,
+        &[&named[..], &[sites_port]].concat(),
+    )?;
+    let hop_port = first_free(
+        report,
+        &FRONT_HOP_PORTS,
+        &[&named[..], &[sites_port, hub_port]].concat(),
+    )?;
+    Ok(Some(NginxFront {
+        sni: wanted.sni.clone(),
+        public_port: REALITY_PORT,
+        sites_port,
+        hop_port,
+        hub_port,
+        module,
+    }))
+}
+
+/// The distribution's package with nginx's stream module.
+fn stream_package(report: &SurveyReport) -> &'static str {
+    match method(report) {
+        Ok(Method::Deb) => "libnginx-mod-stream",
+        _ => "nginx-mod-stream",
+    }
+}
+
+fn first_free(report: &SurveyReport, ports: &[u16], taken: &[u16]) -> Result<u16, Refusal> {
+    ports
+        .iter()
+        .copied()
+        .find(|port| !taken.contains(port) && port_free(report, *port))
+        .ok_or(Refusal::NoFrontPort)
 }
 
 /// Who listens on TCP `port`, as the survey named it.
@@ -597,7 +758,11 @@ fn provider_steps(report: &SurveyReport, port: u16) -> Vec<String> {
 }
 
 /// What the operator should know about the host itself.
-fn host_notes(report: &SurveyReport) -> Vec<String> {
+fn host_notes(
+    report: &SurveyReport,
+    front: Option<&NginxFront>,
+    kept_front: Option<&NginxFront>,
+) -> Vec<String> {
     let mut notes = Vec::new();
     if let Some(root) = report.system.disks.iter().find(|disk| disk.mount == "/")
         && root.available_mib < TIGHT_FREE_MIB
@@ -613,7 +778,21 @@ fn host_notes(report: &SurveyReport) -> Vec<String> {
     ) {
         notes.push("sudo may ask for your password once, when the plan is applied".to_owned());
     }
-    if report
+    if let Some(front) = front {
+        notes.push(format!(
+            "nginx's sites keep TCP 443 through its stream front: their 443 listens move to \
+             127.0.0.1:{} with the client's address carried; nginx's files are backed up, \
+             checked with `nginx -t` and reloaded once, and the hub then depends on nginx \
+             running",
+            front.sites_port
+        ));
+    } else if let Some(front) = kept_front {
+        notes.push(format!(
+            "nginx's stream front stays as set up: TCP {} for the sites and the hub, the sites on \
+             127.0.0.1:{}",
+            front.public_port, front.sites_port
+        ));
+    } else if report
         .web_servers
         .iter()
         .any(|server| server.kind == WebServerKind::Nginx && server.running)
@@ -645,7 +824,7 @@ fn host_notes(report: &SurveyReport) -> Vec<String> {
 mod tests {
     use shared::{
         setup::SetupRecord,
-        survey::{FirewallTool, SavedRules, VpnStack},
+        survey::{FirewallTool, NginxFacts, SavedRules, VpnStack},
     };
 
     use super::*;
@@ -715,7 +894,22 @@ mod tests {
             input_open_tcp: Vec::new(),
             input_open_udp: Vec::new(),
         });
+        nginx_facts(&mut report).stream = Some(StreamModule::Dynamic {
+            file: Some(STREAM_MODULE.to_owned()),
+        });
         report
+    }
+
+    const STREAM_MODULE: &str = "/usr/lib/nginx/modules/ngx_stream_module.so";
+
+    fn nginx_facts(report: &mut SurveyReport) -> &mut NginxFacts {
+        report
+            .web_servers
+            .iter_mut()
+            .find(|server| server.kind == WebServerKind::Nginx)
+            .unwrap()
+            .nginx
+            .get_or_insert_with(NginxFacts::default)
     }
 
     fn release() -> ReleaseIndex {
@@ -796,9 +990,17 @@ mod tests {
     }
 
     #[test]
-    fn test_nginx_on_443_moves_reality_to_8443_and_leaves_nginx() {
-        let plan = plan(&ubuntu_nginx(), &wanted()).unwrap();
+    fn test_nginx_on_443_with_a_port_asked_moves_reality_there_and_leaves_nginx() {
+        assert_eq!(
+            plan_err(&ubuntu_nginx(), &wanted()),
+            Refusal::UnknownNginx,
+            "the lab fixture predates nginx -V"
+        );
+        let mut on_8443 = wanted();
+        on_8443.port = Some(8443);
+        let plan = plan(&ubuntu_nginx(), &on_8443).unwrap();
         assert_eq!(fresh(&plan).reality_port, 8443);
+        assert_eq!(plan.front, None);
         assert!(
             plan.notes
                 .iter()
@@ -845,6 +1047,7 @@ mod tests {
             reality_port: 443,
             firewall: Vec::new(),
             forwarding: true,
+            front: None,
         });
         let plan = plan(&report, &wanted()).unwrap();
         assert!(plan.changes_nothing(), "{plan:?}");
@@ -860,8 +1063,148 @@ mod tests {
     }
 
     #[test]
-    fn test_oracle_like_arch_gets_the_tarballs_groupn0_and_8443() {
+    fn test_oracle_like_arch_gets_the_tarballs_groupn0_and_nginx_front_on_443() {
         let plan = plan(&oracle_like(), &wanted()).unwrap();
+        assert!(matches!(plan.install, Some(Install::Tarball { .. })));
+        let fresh = fresh(&plan);
+        assert_eq!(fresh.interface, "groupn0");
+        assert_eq!(fresh.reality_port, 443);
+        assert_eq!(
+            plan.front,
+            Some(NginxFront {
+                sni: "www.microsoft.com".parse().unwrap(),
+                public_port: 443,
+                sites_port: 4443,
+                hop_port: 8444,
+                hub_port: 8443,
+                module: Some(STREAM_MODULE.to_owned()),
+            })
+        );
+        assert!(plan.firewall.is_empty());
+        assert!(plan.operator_steps.is_empty(), "nginx serves 443 already");
+        assert!(
+            plan.notes
+                .iter()
+                .any(|note| note.starts_with("nginx's sites keep TCP 443")),
+            "{:?}",
+            plan.notes
+        );
+        assert!(
+            !plan
+                .notes
+                .iter()
+                .any(|note| note.contains("does not touch it"))
+        );
+    }
+
+    #[test]
+    fn test_nginx_without_a_loadable_stream_module_is_refused_unless_a_port_is_asked() {
+        let mut report = oracle_like();
+        nginx_facts(&mut report).stream = Some(StreamModule::Dynamic { file: None });
+        assert_eq!(
+            plan_err(&report, &wanted()),
+            Refusal::NoStreamModule {
+                package: "nginx-mod-stream"
+            }
+        );
+        nginx_facts(&mut report).stream = Some(StreamModule::Absent);
+        assert!(matches!(
+            plan_err(&report, &wanted()),
+            Refusal::NoStreamModule { .. }
+        ));
+        nginx_facts(&mut report).stream = Some(StreamModule::BuiltIn);
+        assert_eq!(
+            plan(&report, &wanted()).unwrap().front.unwrap().module,
+            None
+        );
+    }
+
+    #[test]
+    fn test_nginx_settings_the_front_would_override_are_refused() {
+        let mut report = oracle_like();
+        nginx_facts(&mut report).real_ip = vec!["/etc/nginx/sites-enabled/cf.conf".to_owned()];
+        assert!(matches!(
+            plan_err(&report, &wanted()),
+            Refusal::NginxRealIp(_)
+        ));
+        let mut report = oracle_like();
+        nginx_facts(&mut report).stream_blocks = vec!["/etc/nginx/nginx.conf".to_owned()];
+        assert!(matches!(
+            plan_err(&report, &wanted()),
+            Refusal::NginxStream(_)
+        ));
+        let mut report = oracle_like();
+        let nginx = report
+            .web_servers
+            .iter_mut()
+            .find(|server| server.kind == WebServerKind::Nginx)
+            .unwrap();
+        nginx.sites[0].listens.push("443 ssl reuseport".to_owned());
+        assert!(matches!(
+            plan_err(&report, &wanted()),
+            Refusal::NginxListen { listen, .. } if listen == "443 ssl reuseport"
+        ));
+    }
+
+    #[test]
+    fn test_a_second_run_behind_the_front_opens_nothing() {
+        let mut report = oracle_like();
+        report.firewall.tools.push(FirewallTool {
+            kind: FirewallKind::Ufw,
+            active: Some(true),
+            details: Vec::new(),
+        });
+        let first = plan(&report, &wanted()).unwrap();
+        report.groupn = hub_026().groupn;
+        let groupn = report.groupn.as_mut().unwrap();
+        groupn.setup = Some(SetupRecord {
+            version: VERSION.to_owned(),
+            interface: "groupn0".to_owned(),
+            overlay: "10.67.0.0/24".parse().unwrap(),
+            reality_port: 443,
+            firewall: Vec::new(),
+            forwarding: true,
+            front: first.front,
+        });
+        let again = plan(&report, &wanted()).unwrap();
+        assert!(again.changes_nothing(), "{again:?}");
+        assert!(again.operator_steps.is_empty());
+        assert!(
+            again
+                .notes
+                .iter()
+                .any(|note| note.starts_with("nginx's stream front stays"))
+        );
+        assert!(
+            !again
+                .notes
+                .iter()
+                .any(|note| note.contains("does not touch it"))
+        );
+    }
+
+    #[test]
+    fn test_front_ports_skip_those_nginx_names_though_nothing_listens_yet() {
+        let mut report = oracle_like();
+        let nginx = report
+            .web_servers
+            .iter_mut()
+            .find(|server| server.kind == WebServerKind::Nginx)
+            .unwrap();
+        nginx.sites[0].listens.push("127.0.0.1:4443 ssl".to_owned());
+        nginx.sites[0].listens.push("8443".to_owned());
+        let front = plan(&report, &wanted()).unwrap().front.unwrap();
+        assert_eq!(
+            (front.sites_port, front.hub_port, front.hop_port),
+            (10443, 9443, 8444)
+        );
+    }
+
+    #[test]
+    fn test_oracle_like_arch_with_a_port_asked_gets_the_tarballs_groupn0_and_8443() {
+        let mut on_8443 = wanted();
+        on_8443.port = Some(8443);
+        let plan = plan(&oracle_like(), &on_8443).unwrap();
         let Some(Install::Tarball {
             server,
             hub,
@@ -931,6 +1274,7 @@ mod tests {
             reality_port: 443,
             firewall: vec![opening],
             forwarding: true,
+            front: None,
         };
         assert!(firewall(&report, Some(&record), 443).is_empty());
     }

@@ -155,7 +155,16 @@ version podman podman --version
 version groupn-hub groupn-hub --version
 version tailscale tailscale version
 
-conf nginx '^[[:space:]]*(listen|server_name|stream|proxy_pass|ssl_preread)[[:space:];]' \
+if has nginx; then
+    rec "nginx-stream $(run nginx -V 2>&1 | tr ' ' '\n' \
+        | grep -E '^--with-stream(=dynamic|_ssl_preread_module)?$' | tr '\n' ' ')"
+fi
+for path in /usr/lib/nginx/modules/ngx_stream_module.so \
+    /usr/lib64/nginx/modules/ngx_stream_module.so /usr/share/nginx/modules/ngx_stream_module.so \
+    /etc/nginx/modules/ngx_stream_module.so; do
+    [ -e "$path" ] && rec "nginx-stream-module $path"
+done
+conf nginx '^[[:space:]]*(listen|server_name|stream|proxy_pass|ssl_preread|real_ip_header|set_real_ip_from)[[:space:];{]' \
     /etc/nginx/nginx.conf /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf \
     /etc/nginx/streams-enabled/*
 conf caddy '^[^[:space:]#].*[{]' /etc/caddy/Caddyfile /etc/caddy/conf.d/*

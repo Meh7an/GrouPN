@@ -1,6 +1,7 @@
 //! Waiting for units that were just started: each must be active and, with them, the hub's
-//! REALITY port must accept a connection. [`switch`](crate::switch) and
-//! [`init`](crate::init) start the same engine and wait the same way.
+//! local port must accept a connection. [`switch`](crate::switch) and
+//! [`init`](crate::init) start the same engine and wait the same way; the setup waits so for
+//! nginx's front too.
 
 use std::{
     net::{Ipv4Addr, SocketAddrV4},
@@ -53,7 +54,7 @@ enum Pending {
     Crashed(String),
 }
 
-/// Waits until every unit in `units` is active and `127.0.0.1:<reality_port>` accepts a
+/// Waits until every unit in `units` is active and `127.0.0.1:<port>` accepts a
 /// connection. A unit that was started and is `failed` or `activating` crashed or waits to
 /// restart, so waiting longer cannot help and the wait ends at once; a unit that is `inactive`
 /// may not have registered yet.
@@ -63,10 +64,10 @@ enum Pending {
 pub fn wait_ready(
     host: &impl Host,
     units: &[&str],
-    reality_port: u16,
+    port: u16,
     patience: Patience,
 ) -> Result<(), WaitError> {
-    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, reality_port);
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
     let mut waiting_for = String::new();
     for attempt in 0..patience.tries.max(1) {
         if attempt > 0 {

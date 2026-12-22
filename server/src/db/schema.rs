@@ -101,6 +101,7 @@ diesel::table! {
         cdn_edge -> Nullable<Text>,
         overlay -> Text,
         reality_port -> Integer,
+        hub_listen -> Nullable<Text>,
     }
 }
 

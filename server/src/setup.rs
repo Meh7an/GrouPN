@@ -20,7 +20,7 @@ use shared::{
     Timestamp,
     setup::{
         BACKUP_ROOT, DialFacts, FirewallOpening, FreshHub, HubChange, HubFacts, Install,
-        IssuedBundle, SETUP_FORMAT, SETUP_RECORD, SetupOutcome, SetupPlan, SetupRecord,
+        IssuedBundle, NginxFront, SETUP_FORMAT, SETUP_RECORD, SetupOutcome, SetupPlan, SetupRecord,
     },
 };
 
@@ -29,6 +29,7 @@ use crate::{
     db::{self, DbError, repo},
     error::Error,
     forwarding,
+    front::{self, FrontError, NGINX_UNIT, Prepared},
     host::{COMPANION_UNIT, DirMode, HUB_UNIT, Host, HostError, UnitAction, UnitState},
     init::{self, InitError, Options, PeerSpec},
     link::{DEFAULT_INTERFACE, WgInterface},
@@ -123,6 +124,8 @@ pub enum SetupError {
     UnknownFile(String),
     #[error("{file} does not match the signed SHA256SUMS: {found}")]
     Hash { file: String, found: String },
+    #[error("nginx's front cannot be set up, so nothing changed: {0}")]
+    Front(FrontError),
     #[error("cannot back up: {0}")]
     Backup(String),
     #[error("{step} failed: {cause}. Rolled back: {restored}")]
@@ -186,9 +189,16 @@ impl<H: Host> Setup<'_, H> {
             return Err(SetupError::Format(self.plan.format));
         }
         self.check_staged()?;
-        let backup = self.backup()?;
+        let front = self
+            .plan
+            .front
+            .as_ref()
+            .map(|front| front::prepare(self.host, front))
+            .transpose()
+            .map_err(SetupError::Front)?;
+        let backup = self.backup(front.as_ref())?;
         let mut done = vec![format!("backed up to {}", backup.display())];
-        match self.run(&backup, &mut done) {
+        match self.run(&backup, front.as_ref(), &mut done) {
             Ok((hub, bundles)) => Ok(SetupOutcome {
                 format: SETUP_FORMAT,
                 backup: backup.display().to_string(),
@@ -274,9 +284,10 @@ impl<H: Host> Setup<'_, H> {
         }
     }
 
-    /// Archives what exists of the hub's paths and records the rest, the package and the
-    /// units. A kept hub's companion is stopped first, so its database is copied whole.
-    fn backup(&self) -> Result<PathBuf, SetupError> {
+    /// Archives what exists of the hub's paths and the files nginx's front changes, and
+    /// records the rest, the package and the units. A kept hub's companion is stopped first, so
+    /// its database is copied whole.
+    fn backup(&self, front: Option<&Prepared>) -> Result<PathBuf, SetupError> {
         let failed = |error: &dyn fmt::Display| SetupError::Backup(error.to_string());
         let interface = self
             .interface()
@@ -316,6 +327,7 @@ impl<H: Host> Setup<'_, H> {
         let mut paths: Vec<String> = BACKED_UP.iter().map(|path| (*path).to_owned()).collect();
         paths.push(interface.conf_path());
         paths.extend(self.plan.firewall.iter().flat_map(firewall_files));
+        paths.extend(front.iter().flat_map(|front| front.paths()));
         paths.sort();
         paths.dedup();
         let (mut existed, mut absent) = (Vec::new(), Vec::new());
@@ -374,6 +386,7 @@ impl<H: Host> Setup<'_, H> {
     fn run(
         &self,
         backup: &Path,
+        front: Option<&Prepared>,
         done: &mut Vec<String>,
     ) -> Result<(HubFacts, Vec<IssuedBundle>), StepFailed> {
         let interface = self.interface()?;
@@ -404,6 +417,13 @@ impl<H: Host> Setup<'_, H> {
             self.open(opening, &interface, backup)?;
             done.push(format!("firewall: {opening}"));
         }
+        if let (Some(wanted), Some(prepared)) = (&self.plan.front, front) {
+            self.put_front(wanted, prepared, backup)?;
+            done.push(format!(
+                "nginx's stream front on TCP {}; the sites moved to 127.0.0.1:{}",
+                wanted.public_port, wanted.sites_port
+            ));
+        }
         let hub = self.facts(&interface)?;
         self.record(&hub)?;
         Ok((hub, bundles))
@@ -419,6 +439,7 @@ impl<H: Host> Setup<'_, H> {
             .read_file(path)
             .map_err(|error| (step, error))?
             .and_then(|text| serde_json::from_slice(&text).ok());
+        let earlier_front = earlier.as_ref().and_then(|record| record.front.clone());
         let mut firewall = earlier.map(|record| record.firewall).unwrap_or_default();
         for opening in &self.plan.firewall {
             if !firewall.contains(opening) {
@@ -436,6 +457,7 @@ impl<H: Host> Setup<'_, H> {
             reality_port: hub.dial.port,
             firewall,
             forwarding,
+            front: self.plan.front.clone().or(earlier_front),
         };
         let mut text = serde_json::to_string(&record).map_err(|error| (step, error))?;
         text.push('\n');
@@ -570,6 +592,7 @@ impl<H: Host> Setup<'_, H> {
             overlay: fresh.overlay,
             interface,
             reality_port: fresh.reality_port,
+            hub_listen: self.plan.front.as_ref().map(NginxFront::hub_listen),
         };
         let initialized = init::init(
             self.db,
@@ -694,6 +717,25 @@ impl<H: Host> Setup<'_, H> {
         })
     }
 
+    /// Puts nginx's stream front before the hub, after recording the reload that a rollback
+    /// needs once nginx's files are back.
+    fn put_front(
+        &self,
+        wanted: &NginxFront,
+        prepared: &Prepared,
+        backup: &Path,
+    ) -> Result<(), StepFailed> {
+        let step = "putting nginx's front before the hub";
+        self.record_reload(backup, &["systemctl", "reload", NGINX_UNIT])
+            .map_err(|error| (step, error))?;
+        front::apply(self.host, prepared, wanted, self.patience).map_err(|error| (step, error))?;
+        self.say(&format!(
+            "nginx's stream front takes TCP {} and sends {} to the hub",
+            wanted.public_port, wanted.sni
+        ));
+        Ok(())
+    }
+
     fn record_reload(&self, backup: &Path, words: &[&str]) -> Result<(), HostError> {
         let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
         update_manifest(self.host, backup, |manifest| {
@@ -713,7 +755,7 @@ impl<H: Host> Setup<'_, H> {
         wait_ready(
             self.host,
             &[HUB_UNIT, COMPANION_UNIT],
-            settings.reality_port,
+            settings.local_port(),
             self.patience,
         )
         .map_err(|error: WaitError| (step, error))?;
@@ -1004,11 +1046,15 @@ mod tests {
         time::Duration,
     };
 
-    use shared::setup::{Dependencies, PackageManager, Release, ReleaseFile};
+    use shared::{
+        hub::HUB_CONFIG_PATH as HUB_JSON,
+        setup::{Dependencies, PackageManager, Release, ReleaseFile},
+    };
 
     use super::*;
     use crate::{
         admin::test_keys::Ed25519Key,
+        front::{HTTP_CONF, STREAM_CONF, fake as nginx},
         host::fake::{Call, FakeHost},
         hub_binary::PACKAGED,
         testing::NOW,
@@ -1047,6 +1093,7 @@ mod tests {
             })),
             forwarding: false,
             firewall: vec![FirewallOpening::Ufw { port }],
+            front: None,
             operator_steps: Vec::new(),
             notes: Vec::new(),
         }
@@ -1349,6 +1396,114 @@ mod tests {
         )));
         let unit = host.file(COMPANION_UNIT_OVERRIDE).unwrap();
         assert!(unit.contains("ExecStart=/usr/local/bin/groupn-server serve\n"));
+    }
+
+    fn front_plan() -> SetupPlan {
+        let mut plan = fresh_plan(443);
+        plan.firewall.clear();
+        plan.front = Some(nginx::front());
+        plan
+    }
+
+    #[test]
+    fn test_a_hub_behind_nginx_listens_locally_and_the_front_goes_on_last() {
+        let plan = front_plan();
+        let host = nginx::with_nginx(host(8443), &nginx::dump());
+        let outcome = apply(&host, &plan).0.unwrap();
+
+        let hub_json = host.file(HUB_JSON).unwrap();
+        assert!(
+            hub_json.contains("\"listen\": \"127.0.0.1:8443\""),
+            "{hub_json}"
+        );
+        assert_eq!(outcome.hub.dial.port, 443);
+        assert!(
+            host.file(nginx::SITE_TARGET)
+                .unwrap()
+                .contains("listen 127.0.0.1:4443 ssl proxy_protocol;")
+        );
+        assert!(host.file(STREAM_CONF).unwrap().contains("ssl_preread on;"));
+        assert!(
+            host.file(HTTP_CONF)
+                .unwrap()
+                .contains("real_ip_header proxy_protocol;")
+        );
+        assert!(
+            outcome
+                .done
+                .iter()
+                .any(|line| line.starts_with("nginx's stream front"))
+        );
+
+        let runs = host.runs();
+        let archived = runs
+            .iter()
+            .find(|run| run.starts_with("tar -czPf"))
+            .unwrap();
+        assert!(archived.contains(" /etc/nginx/nginx.conf "), "{archived}");
+        assert!(archived.contains(nginx::SITE_TARGET), "{archived}");
+        let reloaded = runs
+            .iter()
+            .position(|run| run == "systemctl reload nginx.service")
+            .unwrap();
+        let tested = runs.iter().position(|run| run == "nginx -t").unwrap();
+        assert!(tested < reloaded);
+
+        let record: SetupRecord = serde_json::from_str(&host.file(SETUP_RECORD).unwrap()).unwrap();
+        assert_eq!(record.front, plan.front);
+        assert_eq!(record.reality_port, 443);
+        let manifest = read_manifest(&host, Path::new(&backup_dir())).unwrap();
+        assert!(manifest.absent.contains(&STREAM_CONF.to_owned()));
+        assert!(
+            manifest.reload.contains(
+                &["systemctl", "reload", "nginx.service"]
+                    .map(str::to_owned)
+                    .to_vec()
+            )
+        );
+    }
+
+    #[test]
+    fn test_a_front_nginx_refuses_changes_nothing() {
+        let plan = front_plan();
+        let stream = nginx::dump().replace("types {", "stream {\n}\ntypes {");
+        let host = nginx::with_nginx(host(8443), &stream);
+        let error = apply(&host, &plan).0.unwrap_err();
+        assert!(
+            matches!(error, SetupError::Front(FrontError::Stream(_))),
+            "{error}"
+        );
+        assert!(!host.runs().iter().any(|run| run.starts_with("tar")));
+        assert!(host.file(SETUP_RECORD).is_none());
+    }
+
+    #[test]
+    fn test_a_failed_nginx_test_rolls_the_front_and_the_hub_back() {
+        let plan = front_plan();
+        let host = nginx::with_nginx(host(8443), &nginx::dump()).failing_run("nginx -t");
+        let error = apply(&host, &plan).0.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("putting nginx's front before the hub failed"),
+            "{error}"
+        );
+        let runs = host.runs();
+        let restored = runs
+            .iter()
+            .position(|run| run.starts_with("tar -xzPpf"))
+            .unwrap();
+        let reloaded = runs
+            .iter()
+            .position(|run| run == "systemctl reload nginx.service")
+            .unwrap();
+        assert!(restored < reloaded, "{runs:?}");
+        assert!(
+            runs.iter()
+                .any(|run| run.starts_with(&format!("mv {STREAM_CONF} "))),
+            "{runs:?}"
+        );
+        assert!(!host.is_active(HUB_UNIT));
     }
 
     const INTERFACE_MARKER_PATH: &str = crate::link::INTERFACE_MARKER;

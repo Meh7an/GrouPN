@@ -2,7 +2,7 @@
 //! rendered from the same settings, keys and peers as `sing-box.json`. They are not part of
 //! gen.py's tree.
 
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{Ipv4Addr, SocketAddr};
 
 use shared::{
     CdnKeys, CdnSettings, ClientKeys, Host, Peer, ServerKeys, ServerSettings,
@@ -27,7 +27,8 @@ pub const HUB_CONF: &str = "server/hub.json";
 pub const HUB_UNIT: &str = "server/groupn-hub.service";
 
 /// The hub server's config: REALITY on `[::]` and the settings' REALITY port (443 as sing-box
-/// listened, unless 443 is taken on the host), the target (port 443) and server name
+/// listened, unless 443 is taken on the host), or on the hub's own local address behind a front
+/// such as nginx, the target (port 443) and server name
 /// from `REALITY_SNI`, the server's key and short id, and one user per active peer. With the CDN
 /// on, the origin listens as sing-box's `cdn-in` does: `0.0.0.0` on the origin port, with the
 /// secret path and the installed certificate and key, for the same users.
@@ -38,7 +39,7 @@ pub(crate) fn hub_config(
     peers: &[(&Peer, &ClientKeys)],
 ) -> HubConfig {
     HubConfig {
-        listen: SocketAddr::from((Ipv6Addr::UNSPECIFIED, settings.reality_port)),
+        listen: settings.hub_bind(),
         server_name: settings.reality_sni.clone(),
         target: HubTarget {
             host: Host::Domain(settings.reality_sni.clone()),

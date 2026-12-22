@@ -49,8 +49,9 @@ pub struct SetupArgs {
     /// The real TLS 1.3 site REALITY borrows.
     #[arg(long, default_value = DEFAULT_REALITY_TARGET)]
     target: DomainName,
-    /// The TCP port REALITY listens on for a new hub; 443 when free, else the first free of
-    /// 8443, 2053, 2083, 2087, 2096 and 9443.
+    /// The TCP port devices dial for a new hub. Without it: 443 when free; when nginx holds
+    /// 443, 443 through nginx's stream module in front of the sites and the hub; else the first
+    /// free of 8443, 2053, 2083, 2087, 2096 and 9443. Giving it leaves nginx alone.
     #[arg(long)]
     port: Option<u16>,
     /// A new hub's overlay, a private /24; the first of 10.67.0.0/24 to 10.74.0.0/24 the host

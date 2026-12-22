@@ -207,6 +207,36 @@ pub struct WebServer {
     pub sites: Vec<Site>,
     /// Config files it has that the survey account cannot read.
     pub unreadable: Vec<String>,
+    /// What a stream front needs to know about nginx (v0.3 M1.3); nginx only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nginx: Option<NginxFacts>,
+}
+
+/// What nginx's build and readable config say about putting a stream front on its port.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NginxFacts {
+    /// How nginx has its stream module with `ssl_preread`, from `nginx -V`; `None` when it
+    /// could not be read.
+    pub stream: Option<StreamModule>,
+    /// Readable files with a `stream` block.
+    pub stream_blocks: Vec<String>,
+    /// Readable files that set the client's address themselves (`real_ip_header`,
+    /// `set_real_ip_from`).
+    pub real_ip: Vec<String>,
+}
+
+/// nginx's stream module with `ssl_preread`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StreamModule {
+    /// Compiled into the binary.
+    BuiltIn,
+    /// A module file nginx loads; `file` is where the survey found it, `None` when the
+    /// distribution's package for it is not installed.
+    Dynamic { file: Option<String> },
+    /// Not built.
+    Absent,
 }
 
 /// The web servers and proxies the survey knows.

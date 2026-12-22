@@ -11,7 +11,7 @@
 use std::{
     fmt,
     io::ErrorKind,
-    net::Ipv4Addr,
+    net::{Ipv4Addr, SocketAddrV4},
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -205,8 +205,11 @@ pub struct Options {
     pub overlay: Overlay,
     /// The hub's WireGuard interface; `wg0` as every 0.2.x hub.
     pub interface: WgInterface,
-    /// The public TCP port REALITY listens on; 443 unless the host has it taken.
+    /// The public TCP port devices dial; 443 unless the host has it taken.
     pub reality_port: u16,
+    /// Where the hub listens instead of the public port, a loopback address behind a front
+    /// such as nginx (v0.3 M1.3).
+    pub hub_listen: Option<SocketAddrV4>,
 }
 
 /// What [`Options::check`] accepted.
@@ -216,6 +219,12 @@ struct Checked {
 }
 
 impl Options {
+    /// The port the hub answers on at `127.0.0.1`.
+    fn local_port(&self) -> u16 {
+        self.hub_listen
+            .map_or(self.reality_port, |listen| listen.port())
+    }
+
     fn check(&self) -> Result<Checked, InitError> {
         if self.peers.is_empty() {
             return Err(InitError::NoPeer);
@@ -230,6 +239,13 @@ impl Options {
         }
         if self.reality_port == 0 || RESERVED_TCP_PORTS.contains(&self.reality_port) {
             return Err(InitError::Port(self.reality_port));
+        }
+        if let Some(listen) = self.hub_listen
+            && (!listen.ip().is_loopback()
+                || listen.port() == 0
+                || RESERVED_TCP_PORTS.contains(&listen.port()))
+        {
+            return Err(InitError::Listen(listen));
         }
         for (option, mtu) in [("node-mtu", self.node_mtu), ("app-mtu", self.app_mtu)] {
             if mtu < MIN_MTU {
@@ -247,6 +263,7 @@ impl Options {
                 cdn: None,
                 overlay: self.overlay,
                 reality_port: self.reality_port,
+                hub_listen: self.hub_listen,
             },
             peers,
         })
@@ -329,9 +346,9 @@ pub enum Step {
     },
     DaemonReload,
     Unit(UnitAction, String),
-    /// Waits for the hub and the companion to be active and for the REALITY port to answer.
+    /// Waits for the hub and the companion to be active and for the hub's port to answer.
     WaitReady {
-        reality_port: u16,
+        port: u16,
     },
 }
 
@@ -373,10 +390,10 @@ impl fmt::Display for Step {
             }
             Self::DaemonReload => f.write_str("systemctl daemon-reload"),
             Self::Unit(action, unit) => write!(f, "systemctl {} {unit}", action.verb()),
-            Self::WaitReady { reality_port } => write!(
+            Self::WaitReady { port } => write!(
                 f,
                 "wait up to {READY_SECONDS} s for {HUB_UNIT} and {COMPANION_UNIT} to be active \
-                 and for 127.0.0.1:{reality_port} to accept a connection"
+                 and for 127.0.0.1:{port} to accept a connection"
             ),
         }
     }
@@ -426,7 +443,7 @@ pub fn steps(db: &Path, options: &Options) -> Vec<Step> {
             steps.push(Step::Unit(UnitAction::Start, unit));
         }
         steps.push(Step::WaitReady {
-            reality_port: options.reality_port,
+            port: options.local_port(),
         });
     }
     steps
@@ -605,6 +622,11 @@ pub enum InitError {
          {SERVER_PORT}, which the hub uses itself"
     )]
     Port(u16),
+    #[error(
+        "--listen {0} cannot be the hub's own address: it must be a loopback address on a port \
+         other than 0, {FRAME_PORT} and {SERVER_PORT}"
+    )]
+    Listen(SocketAddrV4),
     #[error("--{option} {mtu} is below {MIN_MTU}")]
     Mtu { option: &'static str, mtu: u16 },
     #[error("peer {0} is listed twice")]
@@ -761,10 +783,10 @@ impl<H: Host> Run<'_, H> {
                 }
                 Ok(self.host.unit_action(*action, unit)?)
             }
-            Step::WaitReady { reality_port } => Ok(wait_ready(
+            Step::WaitReady { port } => Ok(wait_ready(
                 self.host,
                 &[HUB_UNIT, COMPANION_UNIT],
-                *reality_port,
+                *port,
                 self.patience,
             )?),
         }
@@ -1269,6 +1291,7 @@ mod tests {
                 overlay: Overlay::DEFAULT,
                 interface: WgInterface::default(),
                 reality_port: REALITY_PORT,
+                hub_listen: None,
             };
             Self {
                 dir,
@@ -1435,6 +1458,50 @@ mod tests {
         assert_eq!(profile.overlay, lab.options.overlay);
         assert_eq!(profile.server.reality_port, 8443);
         assert_eq!(profile.address(), Ipv4Addr::new(10, 67, 0, 2));
+    }
+
+    #[test]
+    fn test_init_behind_a_front_listens_locally_and_bundles_the_public_port() {
+        let mut lab = Lab::new();
+        lab.options.overlay = "10.67.0.0/24".parse().unwrap();
+        lab.options.hub_listen = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8443));
+        let host = FakeHost::default()
+            .with_file(PACKAGED, "")
+            .with_file(COMPANION_UNIT_FILE, "")
+            .with_listener(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8443), HUB_UNIT);
+        let (result, lines) = lab.run(&host);
+        result.unwrap();
+
+        let hub_json = host.file(HUB_JSON).unwrap();
+        assert!(
+            hub_json.contains("\"listen\": \"127.0.0.1:8443\""),
+            "{hub_json}"
+        );
+        assert!(lines.iter().any(|line| line.contains("127.0.0.1:8443")));
+        check_installed(&mut lab.conn(), &host).unwrap();
+        let bundle = host.file(&lab.bundle_path("lab-01.groupn")).unwrap();
+        let profile = BundleFile::read(bundle.as_bytes()).unwrap();
+        assert_eq!(profile.server.reality_port, 443);
+    }
+
+    #[test]
+    fn test_init_refuses_a_hub_listen_that_is_not_loopback_or_is_reserved() {
+        for listen in [
+            "0.0.0.0:8443",
+            "203.0.113.10:8443",
+            "127.0.0.1:0",
+            "127.0.0.1:7001",
+        ] {
+            let mut lab = Lab::new();
+            let listen: SocketAddrV4 = listen.parse().unwrap();
+            lab.options.hub_listen = Some(listen);
+            let host = new_hub();
+            assert!(
+                matches!(refused(lab.run(&host).0), InitError::Listen(refused) if refused == listen),
+                "{listen}"
+            );
+            assert_untouched(&lab, &host);
+        }
     }
 
     #[test]
@@ -2362,7 +2429,7 @@ mod tests {
         let host = new_hub().inert_unit(HUB_UNIT);
         let (result, _) = lab.run(&host);
         let (number, step, _, message) = failed(refused(result));
-        assert_eq!((number, step), (19, Step::WaitReady { reality_port: 443 }));
+        assert_eq!((number, step), (19, Step::WaitReady { port: 443 }));
         assert!(
             message.contains("groupn-hub.service is not active"),
             "{message}"
@@ -2393,7 +2460,7 @@ mod tests {
         let host = new_hub().with_unit_states(HUB_UNIT, &[UnitState::Failed]);
         let result = init(&lab.db, &host, &lab.options, NOW, patient, &|_| {});
         let (_, step, _, message) = failed(refused(result));
-        assert_eq!(step, Step::WaitReady { reality_port: 443 });
+        assert_eq!(step, Step::WaitReady { port: 443 });
         assert!(
             message.contains("groupn-hub.service is failed"),
             "{message}"

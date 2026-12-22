@@ -489,7 +489,10 @@ mod system {
                 file.sync_all()?;
                 fs::rename(&staged, path)
             };
-            write().map_err(|source| file_error("write", path, source))
+            write().map_err(|source| {
+                let _ = fs::remove_file(&staged);
+                file_error("write", path, source)
+            })
         }
 
         fn wg_latest_handshakes(&self, link: &Link) -> Result<String, HostError> {

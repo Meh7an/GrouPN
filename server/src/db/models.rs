@@ -61,6 +61,7 @@ pub struct SettingsRow {
     pub cdn_edge: Option<Host>,
     pub overlay: Overlay,
     pub reality_port: i32,
+    pub hub_listen: Option<String>,
 }
 
 #[derive(Debug, Insertable)]
@@ -76,6 +77,7 @@ pub struct NewSettings<'a> {
     pub cdn_edge: Option<&'a Host>,
     pub overlay: Overlay,
     pub reality_port: i32,
+    pub hub_listen: Option<String>,
 }
 
 #[derive(Debug, Queryable, Selectable)]

@@ -93,6 +93,7 @@ pub fn save_settings(
         cdn_edge: cdn.and_then(|cdn| cdn.edge.as_ref()),
         overlay: server_settings.overlay,
         reality_port: i32::from(server_settings.reality_port),
+        hub_listen: server_settings.hub_listen.map(|listen| listen.to_string()),
     };
     diesel::replace_into(settings::table)
         .values(&row)
@@ -131,6 +132,10 @@ fn settings_from_row(row: SettingsRow) -> Result<ServerSettings, DbError> {
     let app_mtu = u16::try_from(row.app_mtu).map_err(|_| corrupt(TABLE, "app_mtu"))?;
     let reality_port =
         u16::try_from(row.reality_port).map_err(|_| corrupt(TABLE, "reality_port"))?;
+    let hub_listen = row
+        .hub_listen
+        .map(|text| text.parse().map_err(|_| corrupt(TABLE, "hub_listen")))
+        .transpose()?;
     let cdn = match (row.cdn_domain, row.cdn_origin_port, row.cdn_edge) {
         (Some(domain), Some(origin_port), edge) => Some(CdnSettings {
             domain,
@@ -148,5 +153,6 @@ fn settings_from_row(row: SettingsRow) -> Result<ServerSettings, DbError> {
         cdn,
         overlay: row.overlay,
         reality_port,
+        hub_listen,
     })
 }

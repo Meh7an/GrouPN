@@ -12,10 +12,10 @@ use shared::{
     method::{FRAME_PORT, REALITY_PORT, WG_PORT},
     survey::{
         AppArmor, Clock, Container, ContainerEngine, Containers, Disk, Firewall, FirewallKind,
-        FirewallTool, Forwarding, GroupnInstall, HTTP_PORT, Listener, OwnerEvidence, Package,
-        PathEntry, PortOwner, Provider, ProviderKind, RealityProbe, SURVEY_FORMAT, SavedRules,
-        Site, Sudo, SudoVerdict, SurveyReport, System, Transport, Unit, VpnKind, VpnStack,
-        WebServer, WebServerKind,
+        FirewallTool, Forwarding, GroupnInstall, HTTP_PORT, Listener, NginxFacts, OwnerEvidence,
+        Package, PathEntry, PortOwner, Provider, ProviderKind, RealityProbe, SURVEY_FORMAT,
+        SavedRules, Site, StreamModule, Sudo, SudoVerdict, SurveyReport, System, Transport, Unit,
+        VpnKind, VpnStack, WebServer, WebServerKind,
     },
 };
 
@@ -699,9 +699,49 @@ fn web_servers(raw: &Raw, facts: &Facts, notes: &mut Vec<String>) -> Vec<WebServ
             running: facts.running(names) || facts.unit_active(names),
             sites: sites(kind, &lines),
             unreadable: unreadable.iter().map(|path| (*path).to_owned()).collect(),
+            nginx: (kind == WebServerKind::Nginx).then(|| nginx_facts(raw, &lines)),
         });
     }
     servers
+}
+
+/// The stream module from `nginx -V`'s configure flags and the module files found, and the
+/// config lines a stream front must not override.
+fn nginx_facts(raw: &Raw, lines: &[ConfLine]) -> NginxFacts {
+    let stream = raw.first("nginx-stream").map(|flags| {
+        let flags: Vec<&str> = flags.split_whitespace().collect();
+        if !flags.contains(&"--with-stream_ssl_preread_module") {
+            StreamModule::Absent
+        } else if flags.contains(&"--with-stream") {
+            StreamModule::BuiltIn
+        } else if flags.contains(&"--with-stream=dynamic") {
+            StreamModule::Dynamic {
+                file: raw.first("nginx-stream-module").map(str::to_owned),
+            }
+        } else {
+            StreamModule::Absent
+        }
+    });
+    let mut facts = NginxFacts {
+        stream,
+        ..NginxFacts::default()
+    };
+    for line in lines {
+        let code = line.content.split('#').next().unwrap_or_default().trim();
+        let keyword = code
+            .split(|c: char| c.is_whitespace() || c == '{' || c == ';')
+            .next()
+            .unwrap_or_default();
+        let found = match keyword {
+            "stream" if code.contains('{') => &mut facts.stream_blocks,
+            "real_ip_header" | "set_real_ip_from" => &mut facts.real_ip,
+            _ => continue,
+        };
+        if !found.iter().any(|file| file == line.file) {
+            found.push(line.file.to_owned());
+        }
+    }
+    facts
 }
 
 fn sites(kind: WebServerKind, lines: &[ConfLine]) -> Vec<Site> {
@@ -1437,6 +1477,68 @@ mod tests {
         );
         assert_eq!(rules.input_open_tcp, [22]);
         assert!(rules.input_open_udp.is_empty());
+    }
+
+    #[test]
+    fn test_nginx_facts_when_arch_dynamic_module_reads_its_file_and_overrides() {
+        let output = format!(
+            "survey {SURVEY_FORMAT}\n\
+             nginx-stream --with-stream=dynamic --with-stream_ssl_preread_module\n\
+             nginx-stream-module /usr/lib/nginx/modules/ngx_stream_module.so\n\
+             done\n"
+        );
+        let raw = Raw::read(&output, SURVEY_FORMAT).unwrap();
+        let site = "/etc/nginx/sites-enabled/cf.conf";
+        let lines = [
+            ConfLine {
+                file: site,
+                content: "    set_real_ip_from 173.245.48.0/20;",
+            },
+            ConfLine {
+                file: site,
+                content: "    real_ip_header CF-Connecting-IP;",
+            },
+            ConfLine {
+                file: "/etc/nginx/nginx.conf",
+                content: "stream {",
+            },
+            ConfLine {
+                file: "/etc/nginx/nginx.conf",
+                content: "# stream {",
+            },
+        ];
+        let facts = nginx_facts(&raw, &lines);
+        assert_eq!(
+            facts.stream,
+            Some(StreamModule::Dynamic {
+                file: Some("/usr/lib/nginx/modules/ngx_stream_module.so".to_owned())
+            })
+        );
+        assert_eq!(facts.real_ip, [site]);
+        assert_eq!(facts.stream_blocks, ["/etc/nginx/nginx.conf"]);
+    }
+
+    #[test]
+    fn test_nginx_facts_when_flags_differ_tells_built_in_missing_and_unknown() {
+        for (flags, expected) in [
+            (
+                "--with-stream --with-stream_ssl_preread_module",
+                Some(StreamModule::BuiltIn),
+            ),
+            (
+                "--with-stream=dynamic --with-stream_ssl_preread_module",
+                Some(StreamModule::Dynamic { file: None }),
+            ),
+            ("--with-stream", Some(StreamModule::Absent)),
+            ("", Some(StreamModule::Absent)),
+        ] {
+            let output = format!("survey {SURVEY_FORMAT}\nnginx-stream {flags}\ndone\n");
+            let raw = Raw::read(&output, SURVEY_FORMAT).unwrap();
+            assert_eq!(nginx_facts(&raw, &[]).stream, expected, "{flags}");
+        }
+        let output = format!("survey {SURVEY_FORMAT}\ndone\n");
+        let raw = Raw::read(&output, SURVEY_FORMAT).unwrap();
+        assert_eq!(nginx_facts(&raw, &[]).stream, None);
     }
 
     #[test]

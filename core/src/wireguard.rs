@@ -159,6 +159,7 @@ mod tests {
             cdn: None,
             overlay,
             reality_port,
+            hub_listen: None,
         }
     }
 

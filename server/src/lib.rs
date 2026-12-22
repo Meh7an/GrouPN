@@ -30,6 +30,7 @@ pub mod db;
 pub mod engine;
 mod error;
 pub mod forwarding;
+pub mod front;
 pub mod host;
 pub mod hub_binary;
 pub mod identity;

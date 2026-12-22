@@ -39,10 +39,16 @@ pub fn plan(plan: &SetupPlan) -> String {
     }
     match &plan.hub {
         HubChange::Fresh(fresh) => steps.push(format!(
-            "set up a new hub with groupn-server init: {} on TCP {}, overlay {}, interface {}, \
-             REALITY target {}, {} peer(s), {} admin key(s)",
+            "set up a new hub with groupn-server init: {} on TCP {}{}, overlay {}, interface \
+             {}, REALITY target {}, {} peer(s), {} admin key(s)",
             fresh.address,
             fresh.reality_port,
+            plan.front
+                .as_ref()
+                .map_or_else(String::new, |front| format!(
+                    " (the hub on 127.0.0.1:{})",
+                    front.hub_port
+                )),
             fresh.overlay,
             fresh.interface,
             fresh.sni,
@@ -63,6 +69,20 @@ pub fn plan(plan: &SetupPlan) -> String {
             .iter()
             .map(|opening| format!("firewall: {opening}")),
     );
+    if let Some(front) = &plan.front {
+        if let Some(module) = &front.module {
+            steps.push(format!(
+                "nginx: load the stream module ({module}) at the top of nginx.conf unless \
+                 nginx loads it already"
+            ));
+        }
+        steps.push(format!("nginx front: {front}"));
+        steps.push(
+            "nginx: back up nginx.conf and each site file it changes (where the symlinks \
+             point), check with `nginx -t`, then reload nginx"
+                .to_owned(),
+        );
+    }
     steps.push(
         "wait for the hub, then record the setup in /etc/groupn/setup.json; any failure rolls \
          back to the backup"

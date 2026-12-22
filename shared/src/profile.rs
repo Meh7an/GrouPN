@@ -1,6 +1,10 @@
 //! Profiles, exit routes, the server's settings, and `ClientProfile`, all one device needs.
 
-use std::{fmt, net::Ipv4Addr, str::FromStr};
+use std::{
+    fmt,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4},
+    str::FromStr,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -121,6 +125,27 @@ pub struct ServerSettings {
         skip_serializing_if = "is_default_reality_port"
     )]
     pub reality_port: u16,
+    /// Where the hub listens when a front such as nginx holds the public port and passes the
+    /// hub's connections on (v0.3 M1.3); `None` when the hub listens on the public port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_listen: Option<SocketAddrV4>,
+}
+
+impl ServerSettings {
+    /// The address the hub server binds: [`Self::hub_listen`], else every address on the
+    /// public REALITY port.
+    pub fn hub_bind(&self) -> SocketAddr {
+        self.hub_listen.map_or_else(
+            || SocketAddr::from((Ipv6Addr::UNSPECIFIED, self.reality_port)),
+            SocketAddr::V4,
+        )
+    }
+
+    /// The port a check on the hub itself connects to at `127.0.0.1`.
+    pub fn local_port(&self) -> u16 {
+        self.hub_listen
+            .map_or(self.reality_port, |listen| listen.port())
+    }
 }
 
 /// The CDN fallback's settings.
@@ -383,12 +408,29 @@ mod tests {
             }),
             overlay: "10.67.0.0/24".parse().unwrap(),
             reality_port: 8443,
+            hub_listen: None,
         };
         let json = serde_json::to_string(&settings).unwrap();
+        assert!(!json.contains("hub_listen"), "{json}");
         assert_eq!(
             serde_json::from_str::<ServerSettings>(&json).unwrap(),
             settings
         );
+    }
+
+    #[test]
+    fn test_hub_binds_its_own_listen_behind_a_front_else_the_public_port() {
+        let mut settings: ServerSettings = serde_json::from_str(
+            r#"{"server_address":"198.51.100.10","reality_sni":"www.example.com",
+                "node_mtu":60000,"app_mtu":9000,"cdn":null}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.hub_bind().to_string(), "[::]:443");
+        assert_eq!(settings.local_port(), 443);
+        settings.hub_listen = Some("127.0.0.1:8443".parse().unwrap());
+        assert_eq!(settings.hub_bind().to_string(), "127.0.0.1:8443");
+        assert_eq!(settings.local_port(), 8443);
+        assert_eq!(settings.reality_port, 443);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 use std::{
     fs,
-    net::{Ipv4Addr, SocketAddr},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -145,9 +145,14 @@ enum Command {
         /// The hub's WireGuard interface; another name than wg0 when the host has one.
         #[arg(long, default_value_t = WgInterface::default())]
         interface: WgInterface,
-        /// The public TCP port REALITY listens on, when 443 is taken on the host.
+        /// The public TCP port devices dial, when 443 is taken on the host.
         #[arg(long, default_value_t = REALITY_PORT)]
         port: u16,
+        /// Where the hub listens when a front on the host, such as nginx's stream module,
+        /// holds the public port and passes the hub's connections on: a loopback address such
+        /// as 127.0.0.1:8443.
+        #[arg(long, value_name = "ADDRESS:PORT")]
+        listen: Option<SocketAddrV4>,
     },
     /// Applies a plan that `groupn hub setup` made and the operator approved, as root on the
     /// host, from the release files staged beside it: backs up, installs, sets up or keeps the
@@ -234,6 +239,7 @@ fn main() -> Result<ExitCode> {
             overlay,
             interface,
             port,
+            listen,
         } => {
             let admin_keys = admin_keys
                 .iter()
@@ -254,6 +260,7 @@ fn main() -> Result<ExitCode> {
                 overlay,
                 interface,
                 reality_port: port,
+                hub_listen: listen,
             };
             init_hub(&options, &db, plan)
         }
