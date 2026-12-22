@@ -223,7 +223,7 @@ impl<H: Host> Setup<'_, H> {
     }
 
     fn staged(&self, file: &str) -> PathBuf {
-        self.stage.join(file)
+        on_host(self.stage, file)
     }
 
     /// Checks each file the install uses against the plan's SHA-256, which the operator's
@@ -281,7 +281,7 @@ impl<H: Host> Setup<'_, H> {
         let interface = self
             .interface()
             .map_err(|failure| SetupError::Backup(failure.cause))?;
-        let dir = Path::new(BACKUP_ROOT).join(self.now.unix_seconds().to_string());
+        let dir = on_host(Path::new(BACKUP_ROOT), &self.now.unix_seconds().to_string());
         self.host
             .ensure_dir(&dir, DirMode::Private)
             .map_err(|error| failed(&error))?;
@@ -331,7 +331,7 @@ impl<H: Host> Setup<'_, H> {
             }
         }
         if !existed.is_empty() {
-            let archive = dir.join("files.tar.gz");
+            let archive = on_host(&dir, "files.tar.gz");
             let archive = archive.to_string_lossy();
             let mut words = vec!["tar", "-czPf", &archive];
             words.extend(existed.iter().map(String::as_str));
@@ -525,7 +525,7 @@ impl<H: Host> Setup<'_, H> {
 
     /// Unpacks one tarball beside it and installs its binary into [`TARBALL_BIN`].
     fn install_binary(&self, tarball: &str, binary: &str) -> Result<(), HostError> {
-        let unpacked = self.stage.join(format!("{binary}.unpacked"));
+        let unpacked = on_host(self.stage, &format!("{binary}.unpacked"));
         self.host.ensure_dir(&unpacked, DirMode::Private)?;
         let unpacked = unpacked.to_string_lossy();
         let tarball = self.staged(tarball);
@@ -565,7 +565,7 @@ impl<H: Host> Setup<'_, H> {
             app_mtu: init::DEFAULT_APP_MTU,
             peers,
             admin_keys: fresh.admin_keys.clone(),
-            bundles: backup.join("bundles"),
+            bundles: on_host(backup, "bundles"),
             start: true,
             overlay: fresh.overlay,
             interface,
@@ -792,8 +792,13 @@ pub fn open_saved_rules(saved: &str, rules: &[[&str; 7]]) -> String {
     text
 }
 
+/// `name` inside `dir` on the hub, joined with `/` whatever this binary was built for.
+fn on_host(dir: &Path, name: &str) -> PathBuf {
+    PathBuf::from(format!("{}/{name}", dir.display()))
+}
+
 fn manifest_path(backup: &Path) -> PathBuf {
-    backup.join("manifest.json")
+    on_host(backup, "manifest.json")
 }
 
 fn write_manifest(host: &impl Host, backup: &Path, manifest: &Manifest) -> Result<(), HostError> {
@@ -901,10 +906,10 @@ pub fn rollback(host: &impl Host, backup: &Path, say: &dyn Fn(&str)) -> Result<V
             );
         }
     }
-    let added = backup.join("added");
+    let added = on_host(backup, "added");
     for path in &manifest.absent {
         if host.file_exists(Path::new(path)).unwrap_or(false) {
-            let target = added.join(path.trim_start_matches('/'));
+            let target = on_host(&added, path.trim_start_matches('/'));
             let moved = target
                 .parent()
                 .map_or(Ok(()), |parent| host.ensure_dir(parent, DirMode::Private))
@@ -916,7 +921,7 @@ pub fn rollback(host: &impl Host, backup: &Path, say: &dyn Fn(&str)) -> Result<V
         }
     }
     if !manifest.existed.is_empty() {
-        let archive = backup.join("files.tar.gz");
+        let archive = on_host(backup, "files.tar.gz");
         attempt(
             format!("restored {}", manifest.existed.join(", ")),
             host.run(&["tar", "-xzPpf", &archive.to_string_lossy()])
