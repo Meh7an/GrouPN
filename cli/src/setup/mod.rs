@@ -171,6 +171,13 @@ pub async fn run(args: SetupArgs) -> Result<()> {
     .await
 }
 
+/// `sh -c '<command>'`, quoted so that sh and fish, the login shells ssh may hand it to, both
+/// pass `command` to sh unchanged. Each `'` becomes `'"'"'`; a command holds no backslash.
+fn in_sh(command: &str) -> String {
+    debug_assert!(!command.contains('\\'), "{command}");
+    format!("sh -c '{}'", command.replace('\'', r#"'"'"'"#))
+}
+
 /// The system `ssh` to one destination, with the operator's options.
 struct Ssh<'a> {
     destination: &'a str,
@@ -188,11 +195,13 @@ impl Ssh<'_> {
         command
     }
 
-    /// Runs `remote` on the host, with `input` on its stdin, and returns its stdout.
+    /// Runs `remote`, a POSIX shell command, on the host through `sh -c`, whatever the login
+    /// shell is (fish reads `(...)` and `$?` otherwise), with `input` on its stdin, and returns
+    /// its stdout.
     fn run(&self, remote: &str, input: Option<&[u8]>) -> Result<String> {
         let mut child = self
             .command(false)
-            .arg(remote)
+            .arg(in_sh(remote))
             .stdin(if input.is_some() {
                 Stdio::piped()
             } else {
@@ -501,7 +510,23 @@ async fn check(
 }
 
 /// Dials the hub over REALITY and VLESS as one of its peers, as a device's agent would.
+/// How many times the final check dials before it reports a failure: a new hub's first
+/// handshake waits on a live one with its REALITY target, which can take longer than one
+/// dial's timeout (`oracle`, 2026-12-22).
+const DIAL_ATTEMPTS: usize = 3;
+
 async fn dial(facts: &DialFacts) -> Result<()> {
+    let mut last = Ok(());
+    for _ in 0..DIAL_ATTEMPTS {
+        last = dial_once(facts).await;
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
+}
+
+async fn dial_once(facts: &DialFacts) -> Result<()> {
     let config = TransportConfig {
         reality: RealityExit::new(
             RealityServer {
@@ -552,4 +577,20 @@ fn roll_back(ssh: &Ssh<'_>, backup: Option<&str>) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_in_sh_hands_sh_the_command_unchanged_through_a_posix_login_shell() {
+        let command = "cd /tmp && (printf '%s\\n' 'a b' || echo x); status=$?; echo \"s=$status\"";
+        let command = command.replace("\\n", " ");
+        let remote = in_sh(&command);
+        assert!(remote.starts_with("sh -c '"), "{remote}");
+        let output = Command::new("sh").arg("-c").arg(&remote).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "a b s=0\n");
+    }
 }
