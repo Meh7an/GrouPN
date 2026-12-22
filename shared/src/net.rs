@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use crate::{
     encoding::serde_via_text,
     error::{DomainProblem, LabelProblem, ValidationError},
-    method,
 };
 
 /// The longest DNS label.
@@ -16,7 +15,89 @@ pub(crate) const MAX_LABEL_LEN: usize = 63;
 /// The longest domain name, without its final dot.
 const MAX_DOMAIN_LEN: usize = 253;
 
-/// The host part of an overlay address `10.66.0.<n>`, from 2 to 254. `.1` is the server.
+/// A hub's overlay network: a private /24 whose `.1` is the hub and its companion and whose `.2`
+/// to `.254` are the peers. Every 0.2.x hub has [`Overlay::DEFAULT`]; a hub set up by v0.3 gets
+/// its own, so that one device can join several hubs (v0.3 M0.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "diesel",
+    derive(diesel::AsExpression, diesel::FromSqlRow),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
+pub struct Overlay([u8; 3]);
+
+impl Overlay {
+    /// `10.66.0.0/24`, gen.py's `LAN` and every 0.2.x hub's overlay.
+    pub const DEFAULT: Self = Self([10, 66, 0]);
+
+    /// The prefix length of every overlay.
+    pub const PREFIX_LEN: u8 = 24;
+
+    /// Checks an overlay: a /24 in the private ranges (10/8, 172.16/12, 192.168/16).
+    ///
+    /// # Errors
+    /// [`ValidationError::Overlay`] for any other network.
+    pub fn new(network: Ipv4Network) -> Result<Self, ValidationError> {
+        let [a, b, c, _] = network.network().octets();
+        let private = a == 10 || (a == 172 && (16..32).contains(&b)) || (a == 192 && b == 168);
+        if network.prefix_len() == Self::PREFIX_LEN && private {
+            Ok(Self([a, b, c]))
+        } else {
+            Err(ValidationError::Overlay(network))
+        }
+    }
+
+    /// Returns the /24 that holds `address`, such as a device's own overlay address.
+    pub const fn containing(address: Ipv4Addr) -> Self {
+        let [a, b, c, _] = address.octets();
+        Self([a, b, c])
+    }
+
+    /// Returns the overlay address `<prefix>.<host>`.
+    pub const fn address(self, host: u8) -> Ipv4Addr {
+        let [a, b, c] = self.0;
+        Ipv4Addr::new(a, b, c, host)
+    }
+
+    /// Returns the hub's own address, `.1`, where the companion also listens.
+    pub const fn server_address(self) -> Ipv4Addr {
+        self.address(1)
+    }
+
+    /// Returns the overlay as a network.
+    pub fn network(self) -> Ipv4Network {
+        Ipv4Network::from_canonical_parts(self.address(0), Self::PREFIX_LEN)
+    }
+
+    /// Whether `address` lies in the overlay.
+    pub fn contains(self, address: Ipv4Addr) -> bool {
+        address.octets()[..3] == self.0
+    }
+}
+
+impl Default for Overlay {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl FromStr for Overlay {
+    type Err = ValidationError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::new(text.parse()?)
+    }
+}
+
+impl fmt::Display for Overlay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.network().fmt(f)
+    }
+}
+
+serde_via_text!(Overlay, to_string);
+
+/// The host part of an overlay address `<overlay>.<n>`, from 2 to 254. `.1` is the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
 #[cfg_attr(
@@ -49,18 +130,18 @@ impl HostNumber {
         self.0
     }
 
-    /// Returns the overlay address, `10.66.0.<n>`.
-    pub const fn address(self) -> Ipv4Addr {
-        method::overlay_address(self.0)
+    /// Returns the address in `overlay`, `<overlay>.<n>`.
+    pub const fn address(self, overlay: Overlay) -> Ipv4Addr {
+        overlay.address(self.0)
     }
 
-    /// Finds the host number of an overlay address.
+    /// Finds the host number of an address in `overlay`.
     ///
     /// # Errors
-    /// [`ValidationError::NotInOverlay`] outside `10.66.0.0/24`, and
+    /// [`ValidationError::NotInOverlay`] outside `overlay`, and
     /// [`ValidationError::HostNumber`] for `.0`, `.1` and `.255`.
-    pub fn from_address(address: Ipv4Addr) -> Result<Self, ValidationError> {
-        if method::is_overlay_address(address) {
+    pub fn from_address(overlay: Overlay, address: Ipv4Addr) -> Result<Self, ValidationError> {
+        if overlay.contains(address) {
             Self::new(address.octets()[3])
         } else {
             Err(ValidationError::NotInOverlay(address))
@@ -336,12 +417,45 @@ mod tests {
     #[test]
     fn test_host_number_address_round_trips() {
         let host = HostNumber::new(11).unwrap();
-        assert_eq!(host.address(), Ipv4Addr::new(10, 66, 0, 11));
-        assert_eq!(HostNumber::from_address(host.address()).unwrap(), host);
+        let overlay = Overlay::DEFAULT;
+        assert_eq!(host.address(overlay), Ipv4Addr::new(10, 66, 0, 11));
+        assert_eq!(
+            HostNumber::from_address(overlay, host.address(overlay)).unwrap(),
+            host
+        );
         assert!(matches!(
-            HostNumber::from_address(Ipv4Addr::new(10, 66, 1, 11)),
+            HostNumber::from_address(overlay, Ipv4Addr::new(10, 66, 1, 11)),
             Err(ValidationError::NotInOverlay(_))
         ));
+        let own: Overlay = "10.67.0.0/24".parse().unwrap();
+        assert_eq!(host.address(own), Ipv4Addr::new(10, 67, 0, 11));
+    }
+
+    #[test]
+    fn test_overlay_private_slash_24_only() {
+        let overlay: Overlay = "10.67.0.0/24".parse().unwrap();
+        assert_eq!(overlay.to_string(), "10.67.0.0/24");
+        assert_eq!(overlay.server_address(), Ipv4Addr::new(10, 67, 0, 1));
+        assert!(overlay.contains(Ipv4Addr::new(10, 67, 0, 200)));
+        assert!(!overlay.contains(Ipv4Addr::new(10, 66, 0, 200)));
+        assert_eq!(Overlay::containing(Ipv4Addr::new(10, 67, 0, 9)), overlay);
+        assert_eq!(serde_json::to_string(&overlay).unwrap(), "\"10.67.0.0/24\"");
+        for good in ["172.16.4.0/24", "172.31.255.0/24", "192.168.77.0/24"] {
+            assert!(good.parse::<Overlay>().is_ok(), "{good}");
+        }
+        for bad in [
+            "10.67.0.0/16",
+            "10.67.0.0/25",
+            "100.64.0.0/24",
+            "172.32.0.0/24",
+            "203.0.113.0/24",
+        ] {
+            assert!(
+                matches!(bad.parse::<Overlay>(), Err(ValidationError::Overlay(_))),
+                "{bad}"
+            );
+        }
+        assert!("10.67.0.1/24".parse::<Overlay>().is_err());
     }
 
     #[test]
@@ -401,7 +515,7 @@ mod tests {
         let apart: Ipv4Network = "192.168.0.0/16".parse().unwrap();
         assert!(wide.overlaps(&narrow) && narrow.overlaps(&wide));
         assert!(!wide.overlaps(&apart));
-        assert_eq!(method::overlay_network(), narrow);
+        assert_eq!(Overlay::DEFAULT.network(), narrow);
     }
 
     #[test]

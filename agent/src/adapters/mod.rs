@@ -38,7 +38,7 @@ pub use failover::{
 pub use linux::LinuxAdapters;
 #[cfg(target_os = "macos")]
 pub use macos::MacAdapters;
-use shared::{AdapterEnforcement, AdapterId, AdapterRules, AdapterStatus};
+use shared::{AdapterEnforcement, AdapterId, AdapterRules, AdapterStatus, Overlay};
 pub use source::{AdapterSource, NoAdapters, system_source};
 pub use table::AdapterTable;
 use tracing::warn;
@@ -90,6 +90,12 @@ impl Adapters {
             table: AdapterTable::default(),
             failover: Failover::new(FailoverConfig::default()),
         }
+    }
+
+    /// Sets the overlay of the profile in use, whose addresses mark GrouPN's own interface. It
+    /// changes only with the profile, before the tunnel comes up on it.
+    pub fn set_overlay(&mut self, overlay: Overlay) {
+        self.table.set_overlay(overlay);
     }
 
     /// Replaces the rules; they apply to the adapters at once.

@@ -36,4 +36,4 @@ pub use router::{
     ServicePin, TunnelState, WhenDown,
 };
 pub use rules::{AppMatcher, Matcher, active_app_rules, most_specific_first};
-pub use transport::{CdnExit, RealityExit, TransportConfig};
+pub use transport::{CdnExit, RealityExit, RealityServer, TransportConfig};

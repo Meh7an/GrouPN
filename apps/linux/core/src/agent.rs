@@ -11,12 +11,12 @@ use std::{
 };
 
 use contract::{
-    BundleSummary, RuleImport, ServiceLevelChange, ServiceView,
+    BundleSummary, InOverlay, RuleImport, ServiceLevelChange, ServiceView,
     v1::{self, DiagnosticsReport, agent_client::AgentClient},
 };
 use shared::{
     AdapterId, AdapterRule, AddressLease, AdminAction, AgentStatus, DomainMatch, Exit, HostNumber,
-    LocalService, Profile, RoutingRule, RuleListKind, RuleLists,
+    LocalService, Overlay, Profile, RoutingRule, RuleListKind, RuleLists,
     api::{
         AdminChallenge, AdminChallengeRequest, AdminSettings, AuditLog, FreeAddresses, Nonce,
         PeerList, SignedAdminAction, SshSignature,
@@ -692,8 +692,10 @@ impl Gateway {
     pub async fn create_admin_challenge(
         &self,
         action: AdminAction,
+        overlay: Overlay,
     ) -> Result<AdminChallenge, CallFailure> {
-        let request = v1::CreateAdminChallengeRequest::from(AdminChallengeRequest { action });
+        let request = AdminChallengeRequest { action };
+        let request = v1::CreateAdminChallengeRequest::from(InOverlay::new(request, overlay));
         let response = self
             .unary(|mut agent| async move { agent.create_admin_challenge(request).await })
             .await?;
@@ -784,7 +786,7 @@ impl Gateway {
     /// text, and the signed action sent back. Nothing is sent when the agent does not sign.
     pub async fn admin(&self, ssh: &SshAgentClient, request: AdminRequest) -> AdminAnswer {
         let challenge = self
-            .create_admin_challenge(request.action)
+            .create_admin_challenge(request.action, request.overlay)
             .await
             .map_err(AdminFailure::Call)?;
         let data = ssh::signed_data(&challenge.message).map_err(|_| AdminFailure::NotSigned)?;

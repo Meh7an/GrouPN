@@ -471,7 +471,7 @@ impl LanModel {
             .iter()
             .take(TRAY_PEER_LIMIT)
             .map(|status| {
-                let address = status.peer.address().to_string();
+                let address = status.peer.address(snapshot.overlay).to_string();
                 let label = [
                     status.peer.name().as_str(),
                     &self.text().presence_line(status.presence),
@@ -652,7 +652,8 @@ impl LanModel {
                 let heading = snapshot.find(&peer).map_or_else(
                     || peer.clone(),
                     |status| {
-                        strings::service_group_heading(&peer, &status.peer.address().to_string())
+                        let address = status.peer.address(snapshot.overlay).to_string();
+                        strings::service_group_heading(&peer, &address)
                     },
                 );
                 let rows = shown
@@ -714,7 +715,7 @@ impl LanModel {
                 text.detail_presence_line(status.presence),
             ]
             .join(strings::LINE_SEPARATOR),
-            address: peer.address().to_string(),
+            address: peer.address(snapshot.overlay).to_string(),
             is_phone,
             subnets_label: if subnets.len() == 1 {
                 strings::PUBLISHED_SUBNET_ONE

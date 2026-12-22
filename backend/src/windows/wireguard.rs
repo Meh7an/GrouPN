@@ -18,7 +18,7 @@ use router::{
     Network,
     socket2::{Domain, Protocol, Socket, Type},
 };
-use shared::{ClientProfile, Ipv4Network, Timestamp, method::SERVER_OVERLAY_ADDRESS};
+use shared::{ClientProfile, Ipv4Network, Overlay, Timestamp};
 use tokio::task::spawn_blocking;
 use windows_sys::{
     Win32::{Foundation::ERROR_MORE_DATA, NetworkManagement::Ndis::NET_LUID_LH},
@@ -156,13 +156,13 @@ impl WireGuard {
     ///
     /// # Errors
     /// Returns why the adapter or the socket failed; wg0 not up is [`io::ErrorKind::NotFound`].
-    pub fn nudge(&self) -> io::Result<()> {
+    pub fn nudge(&self, overlay: Overlay) -> io::Result<()> {
         let interface = self
             .interface()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "wg0 is not up"))?;
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
         bind_interface(&socket, false, interface.index)?;
-        let hub = SocketAddr::from((SERVER_OVERLAY_ADDRESS, DISCARD_PORT));
+        let hub = SocketAddr::from((overlay.server_address(), DISCARD_PORT));
         socket.send_to(&[0], &hub.into())?;
         Ok(())
     }
@@ -250,7 +250,7 @@ impl Shared {
         let mut adapter = self.lock();
         *adapter = None;
         self.release()?;
-        let address = IpAddr::V4(profile.peer.address());
+        let address = IpAddr::V4(profile.address());
         if let Some(holder) = network::holder_of(address, None)
             .map_err(Error::windows("reading this machine's addresses"))?
         {
@@ -305,7 +305,7 @@ impl Shared {
             return Ok(false);
         };
         let adapter = Adapter::open(Arc::new(Api::load(&self.dll)?), luid)?;
-        let address = IpAddr::V4(profile.peer.address());
+        let address = IpAddr::V4(profile.address());
         let holder = network::holder_with_prefix(address, None)
             .map_err(Error::windows("reading this machine's addresses"))?;
         let made_with = holder.and_then(|(_, prefix)| RoutePolicy::from_address_prefix_len(prefix));
@@ -478,7 +478,7 @@ impl Adapter {
 
     fn set_up(&self, profile: &ClientProfile, routes: RoutePolicy) -> Result<(), Error> {
         self.configure(&Config::for_profile(profile))?;
-        let address = IpAddr::V4(profile.peer.address());
+        let address = IpAddr::V4(profile.address());
         network::set_up_interface(AdapterSetup {
             luid: self.luid,
             family: Family::V4,

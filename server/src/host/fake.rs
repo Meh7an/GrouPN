@@ -10,6 +10,7 @@ use overlay_core::FileMode;
 use shared::HostNumber;
 
 use super::{DirMode, Host, HostError, UnitAction, UnitState};
+use crate::link::Link;
 
 /// One step the companion took on the fake hub, in order. Questions (a unit's state, a file's
 /// existence, a port) are not steps.
@@ -27,6 +28,10 @@ pub enum Call {
     DaemonReload,
     /// `groupn-hub check` ran, with this binary.
     CheckHubConfig(String),
+    /// `sysctl -p` loaded this file.
+    LoadSysctl(PathBuf),
+    /// A setup command ran, with its words.
+    Run(String),
 }
 
 impl Call {
@@ -55,9 +60,38 @@ pub struct FakeHost {
     hub_check_stderr: Option<String>,
     wg_missing: bool,
     unreadable: HashSet<PathBuf>,
+    /// Setup commands whose words start with one of these fail.
+    failing_runs: Vec<String>,
+    /// What a setup command whose words start with the key prints.
+    run_output: Vec<(String, String)>,
 }
 
 impl FakeHost {
+    /// Makes every setup command that starts with `prefix` fail.
+    pub fn failing_run(mut self, prefix: &str) -> Self {
+        self.failing_runs.push(prefix.to_owned());
+        self
+    }
+
+    /// Makes a setup command that starts with `prefix` print `output`.
+    pub fn with_run_output(mut self, prefix: &str, output: &str) -> Self {
+        self.run_output.push((prefix.to_owned(), output.to_owned()));
+        self
+    }
+
+    /// The setup commands run so far, in order, without taking the other calls.
+    pub fn runs(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|call| match call {
+                Call::Run(words) => Some(words.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// A TCP port that answers while `unit` is active.
     pub fn with_listener(mut self, address: SocketAddrV4, unit: &str) -> Self {
         self.listeners.push((address, unit.to_owned()));
@@ -226,11 +260,11 @@ impl Host for FakeHost {
         Ok(())
     }
 
-    fn wg_latest_handshakes(&self) -> Result<String, HostError> {
+    fn wg_latest_handshakes(&self, _link: &Link) -> Result<String, HostError> {
         Ok(self.handshakes.lock().unwrap().clone())
     }
 
-    fn wg_syncconf(&self, config: &str) -> Result<(), HostError> {
+    fn wg_syncconf(&self, _link: &Link, config: &str) -> Result<(), HostError> {
         if self.fail_syncconf {
             return Err(HostError::Command {
                 command: "wg syncconf",
@@ -242,12 +276,12 @@ impl Host for FakeHost {
         Ok(())
     }
 
-    fn set_phone_route(&self, host: HostNumber, mtu: u16) -> Result<(), HostError> {
+    fn set_phone_route(&self, _link: &Link, host: HostNumber, mtu: u16) -> Result<(), HostError> {
         self.record(Call::SetRoute(host, mtu));
         Ok(())
     }
 
-    fn remove_phone_route(&self, host: HostNumber) -> Result<(), HostError> {
+    fn remove_phone_route(&self, _link: &Link, host: HostNumber) -> Result<(), HostError> {
         self.record(Call::RemoveRoute(host));
         Ok(())
     }
@@ -354,5 +388,31 @@ impl Host for FakeHost {
                 .listeners
                 .iter()
                 .any(|(listening, unit)| *listening == address && self.is_active(unit))
+    }
+
+    fn load_sysctl(&self, path: &Path) -> Result<(), HostError> {
+        self.record(Call::LoadSysctl(path.to_owned()));
+        Ok(())
+    }
+
+    fn run(&self, command: &[&str]) -> Result<String, HostError> {
+        let words = command.join(" ");
+        if self
+            .failing_runs
+            .iter()
+            .any(|prefix| words.starts_with(prefix))
+        {
+            return Err(HostError::Run {
+                command: words,
+                detail: "exit status: 1: the fake was told to fail".to_owned(),
+            });
+        }
+        self.record(Call::Run(words.clone()));
+        Ok(self
+            .run_output
+            .iter()
+            .find(|(prefix, _)| words.starts_with(prefix))
+            .map(|(_, output)| output.clone())
+            .unwrap_or_default())
     }
 }

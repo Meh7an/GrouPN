@@ -2,23 +2,27 @@
 
 use std::net::IpAddr;
 
-use shared::{HostNumber, api::ApiError};
+use shared::{HostNumber, Overlay, api::ApiError};
 
 use crate::db::repo::StoredPeer;
 
-/// Finds the active peer whose own `10.66.0.N` address is `source`.
+/// Finds the active peer whose own address in `overlay` is `source`.
 ///
 /// Published subnets are part of a node's `AllowedIPs` but never identify anyone: a source
-/// inside one, the hub's own `10.66.0.1`, a free host, any address outside the overlay and
-/// any IPv6 address are all [`ApiError::NotAPeer`].
+/// inside one, the hub's own `.1`, a free host, any address outside the overlay and any IPv6
+/// address are all [`ApiError::NotAPeer`].
 ///
 /// # Errors
 /// [`ApiError::NotAPeer`].
-pub fn identify(peers: &[StoredPeer], source: IpAddr) -> Result<&StoredPeer, ApiError> {
+pub fn identify(
+    peers: &[StoredPeer],
+    overlay: Overlay,
+    source: IpAddr,
+) -> Result<&StoredPeer, ApiError> {
     let IpAddr::V4(address) = source else {
         return Err(ApiError::NotAPeer);
     };
-    let host = HostNumber::from_address(address).map_err(|_| ApiError::NotAPeer)?;
+    let host = HostNumber::from_address(overlay, address).map_err(|_| ApiError::NotAPeer)?;
     peers
         .iter()
         .find(|stored| stored.peer.host() == host)
@@ -64,17 +68,29 @@ mod tests {
     #[test]
     fn test_identify_own_overlay_address_is_that_peer() {
         let peers = peers();
-        let caller = identify(&peers, from([10, 66, 0, 11])).unwrap();
+        let caller = identify(&peers, Overlay::DEFAULT, from([10, 66, 0, 11])).unwrap();
         assert_eq!(caller.peer.name().as_str(), "desk-01");
-        let caller = identify(&peers, from([10, 66, 0, 2])).unwrap();
+        let caller = identify(&peers, Overlay::DEFAULT, from([10, 66, 0, 2])).unwrap();
         assert_eq!(caller.peer.name().as_str(), "office-router");
+    }
+
+    #[test]
+    fn test_identify_follows_the_hubs_own_overlay() {
+        let peers = peers();
+        let own: Overlay = "10.67.0.0/24".parse().unwrap();
+        let caller = identify(&peers, own, from([10, 67, 0, 11])).unwrap();
+        assert_eq!(caller.peer.name().as_str(), "desk-01");
+        assert_eq!(
+            identify(&peers, own, from([10, 66, 0, 11])).map(|_| ()),
+            Err(ApiError::NotAPeer)
+        );
     }
 
     #[test]
     fn test_identify_published_subnet_is_never_identity() {
         let peers = peers();
         assert_eq!(
-            identify(&peers, from([192, 168, 10, 2])).map(|_| ()),
+            identify(&peers, Overlay::DEFAULT, from([192, 168, 10, 2])).map(|_| ()),
             Err(ApiError::NotAPeer)
         );
     }
@@ -91,7 +107,7 @@ mod tests {
             IpAddr::V6(Ipv6Addr::LOCALHOST),
         ] {
             assert_eq!(
-                identify(&peers, source).map(|_| ()),
+                identify(&peers, Overlay::DEFAULT, source).map(|_| ()),
                 Err(ApiError::NotAPeer),
                 "{source}"
             );

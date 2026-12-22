@@ -2,15 +2,15 @@
 
 use shared::{
     AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry, AuditOutcome,
-    CdnSettings, ClientProfile, PhoneApp,
+    CdnSettings, ClientProfile, Overlay, PhoneApp,
     api::{
         AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError, AuditLog, SignedAdminAction,
     },
 };
 
 use super::{
-    EnumField, convert, convert_all, convert_optional, encode_all, number, parse, required,
-    required_timestamp, timestamp,
+    EnumField, InOverlay, convert, convert_all, convert_optional, encode_all, number, parse,
+    required, required_timestamp, timestamp,
 };
 use crate::{
     MappingError,
@@ -55,24 +55,25 @@ impl TryFrom<v1::CdnSettings> for CdnSettings {
     }
 }
 
-impl From<AdminAction> for v1::AdminAction {
-    fn from(action: AdminAction) -> Self {
+impl From<InOverlay<AdminAction>> for v1::AdminAction {
+    fn from(action: InOverlay<AdminAction>) -> Self {
         use admin_action::{
             Action, AddPeer, ExportBundle, ReaddressPeer, RevokePeer, SetCdn, SetPeerServices,
             SetPhoneApp, SetRealitySni, Unlock,
         };
 
-        let action = match action {
+        let overlay = action.overlay;
+        let action = match action.value {
             AdminAction::Unlock => Action::Unlock(Unlock {}),
             AdminAction::AddPeer { peer } => Action::AddPeer(AddPeer {
-                peer: Some(peer.into()),
+                peer: Some(InOverlay::new(peer, overlay).into()),
             }),
             AdminAction::RevokePeer { name } => Action::RevokePeer(RevokePeer {
                 name: name.to_string(),
             }),
             AdminAction::ReaddressPeer { name, host } => Action::ReaddressPeer(ReaddressPeer {
                 name: name.to_string(),
-                host: Some(host.into()),
+                host: Some(InOverlay::new(host, overlay).into()),
             }),
             AdminAction::ExportBundle { name } => Action::ExportBundle(ExportBundle {
                 name: name.to_string(),
@@ -144,10 +145,10 @@ impl TryFrom<v1::AdminAction> for AdminAction {
     }
 }
 
-impl From<AdminChallengeRequest> for v1::CreateAdminChallengeRequest {
-    fn from(request: AdminChallengeRequest) -> Self {
+impl From<InOverlay<AdminChallengeRequest>> for v1::CreateAdminChallengeRequest {
+    fn from(request: InOverlay<AdminChallengeRequest>) -> Self {
         Self {
-            action: Some(request.action.into()),
+            action: Some(request.with(request.value.action.clone()).into()),
         }
     }
 }
@@ -162,11 +163,16 @@ impl TryFrom<v1::CreateAdminChallengeRequest> for AdminChallengeRequest {
     }
 }
 
-impl From<AdminChallenge> for v1::AdminChallenge {
-    fn from(challenge: AdminChallenge) -> Self {
+impl From<InOverlay<AdminChallenge>> for v1::AdminChallenge {
+    fn from(challenge: InOverlay<AdminChallenge>) -> Self {
+        let InOverlay {
+            value: challenge,
+            overlay,
+        } = challenge;
+        let action = InOverlay::new(challenge.action, overlay);
         Self {
             nonce: challenge.nonce.to_string(),
-            action: Some(challenge.action.into()),
+            action: Some(action.into()),
             issued_at: Some(timestamp(challenge.issued_at)),
             expires_at: Some(timestamp(challenge.expires_at)),
             message: challenge.message,
@@ -221,6 +227,7 @@ impl TryFrom<v1::RunAdminActionRequest> for SignedAdminAction {
 /// `BundleExported.file`. The other outcomes ignore `export`.
 pub fn admin_outcome_to_proto(
     outcome: AdminOutcome,
+    overlay: Overlay,
     export: impl FnOnce(ClientProfile) -> Vec<v1::ExportedFile>,
 ) -> v1::AdminOutcome {
     use admin_outcome::{
@@ -231,13 +238,13 @@ pub fn admin_outcome_to_proto(
     let outcome = match outcome {
         AdminOutcome::Unlocked => Outcome::Unlocked(Unlocked {}),
         AdminOutcome::PeerAdded { peer } => Outcome::PeerAdded(PeerAdded {
-            peer: Some(peer.into()),
+            peer: Some(InOverlay::new(peer, overlay).into()),
         }),
         AdminOutcome::PeerRevoked { name } => Outcome::PeerRevoked(PeerRevoked {
             name: name.to_string(),
         }),
         AdminOutcome::PeerReaddressed { lease } => Outcome::PeerReaddressed(PeerReaddressed {
-            lease: Some(lease.into()),
+            lease: Some(InOverlay::new(lease, overlay).into()),
         }),
         AdminOutcome::BundleExported { profile } => {
             let files = export(*profile);
@@ -289,14 +296,15 @@ impl TryFrom<v1::AdminKeyRef> for AdminKeyRef {
     }
 }
 
-impl From<AuditOutcome> for v1::AuditOutcome {
-    fn from(outcome: AuditOutcome) -> Self {
+impl From<InOverlay<AuditOutcome>> for v1::AuditOutcome {
+    fn from(outcome: InOverlay<AuditOutcome>) -> Self {
         use audit_outcome::{Refused, Result as Case};
 
-        let result = match outcome {
+        let overlay = outcome.overlay;
+        let result = match outcome.value {
             AuditOutcome::Done => Case::Done(v1::Done {}),
             AuditOutcome::Refused { reason } => Case::Refused(Refused {
-                reason: Some(reason.into()),
+                reason: Some(InOverlay::new(reason, overlay).into()),
             }),
         };
         Self {
@@ -320,13 +328,15 @@ impl TryFrom<v1::AuditOutcome> for AuditOutcome {
     }
 }
 
-impl From<AuditEntry> for v1::AuditEntry {
-    fn from(entry: AuditEntry) -> Self {
+impl From<InOverlay<AuditEntry>> for v1::AuditEntry {
+    fn from(entry: InOverlay<AuditEntry>) -> Self {
+        let overlay = entry.overlay;
+        let entry = entry.value;
         Self {
             at: Some(timestamp(entry.at)),
-            action: Some(entry.action.into()),
+            action: Some(InOverlay::new(entry.action, overlay).into()),
             signer: entry.signer.map(Into::into),
-            outcome: Some(entry.outcome.into()),
+            outcome: Some(InOverlay::new(entry.outcome, overlay).into()),
         }
     }
 }
@@ -344,10 +354,16 @@ impl TryFrom<v1::AuditEntry> for AuditEntry {
     }
 }
 
-impl From<AuditLog> for v1::AuditLog {
-    fn from(log: AuditLog) -> Self {
+impl From<InOverlay<AuditLog>> for v1::AuditLog {
+    fn from(log: InOverlay<AuditLog>) -> Self {
+        let overlay = log.overlay;
         Self {
-            entries: encode_all(log.entries),
+            entries: log
+                .value
+                .entries
+                .into_iter()
+                .map(|entry| InOverlay::new(entry, overlay).into())
+                .collect(),
         }
     }
 }

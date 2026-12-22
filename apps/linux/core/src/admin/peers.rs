@@ -1,7 +1,7 @@
 //! Admin's Peers and Bundles pages (design/screens/ScreenAdmin.dc.html): every peer, the Add a
 //! Peer and Move dialogs, and the checks they make before anything is signed.
 
-use shared::{DeviceKind, HostNumber, Ipv4Network, Peer, PeerName, PeerStatus, method};
+use shared::{DeviceKind, HostNumber, Ipv4Network, Overlay, Peer, PeerName, PeerStatus};
 
 use crate::{address, lan::text::kind_name, strings};
 
@@ -11,6 +11,8 @@ pub struct AdminPeerRow {
     pub name: String,
     pub kind: DeviceKind,
     pub host: HostNumber,
+    /// The hub's overlay, which the address is in.
+    pub overlay: Overlay,
     /// "192.168.50.0/24, 10.1.0.0/16"; empty for a peer that routes none.
     pub subnets: String,
     /// A phone that runs GrouPN's Android app: its bundle is also shown as a code to scan.
@@ -18,12 +20,14 @@ pub struct AdminPeerRow {
 }
 
 impl AdminPeerRow {
-    pub fn from_status(status: &PeerStatus) -> Self {
+    /// The row of a peer in the hub's `overlay`.
+    pub fn from_status(status: &PeerStatus, overlay: Overlay) -> Self {
         let peer = &status.peer;
         Self {
             name: peer.name().to_string(),
             kind: peer.kind(),
             host: peer.host(),
+            overlay,
             subnets: peer
                 .subnets()
                 .iter()
@@ -35,7 +39,7 @@ impl AdminPeerRow {
     }
 
     pub fn address(&self) -> String {
-        self.host.address().to_string()
+        self.host.address(self.overlay).to_string()
     }
 
     pub fn kind_label(&self) -> &'static str {
@@ -147,10 +151,13 @@ pub struct AddPeerForm {
     /// The server's refusal of the rest, or a failed read of the free addresses.
     pub(super) error: Option<String>,
     pub(super) busy: bool,
+    /// The hub's overlay, which no subnet may overlap.
+    overlay: Overlay,
 }
 
-impl Default for AddPeerForm {
-    fn default() -> Self {
+impl AddPeerForm {
+    /// An empty form for a peer on the hub's `overlay`.
+    pub fn new(overlay: Overlay) -> Self {
         Self {
             name: String::new(),
             kind: DeviceKind::Node,
@@ -159,13 +166,16 @@ impl Default for AddPeerForm {
             name_refused: None,
             error: None,
             busy: false,
+            overlay,
         }
     }
-}
 
-impl AddPeerForm {
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub const fn overlay(&self) -> Overlay {
+        self.overlay
     }
 
     pub fn set_name(&mut self, name: &str) {
@@ -210,7 +220,7 @@ impl AddPeerForm {
         if !self.is_node() {
             return None;
         }
-        check_subnets(&split_subnets(&self.subnets)).err()
+        check_subnets(&split_subnets(&self.subnets), self.overlay).err()
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -233,7 +243,7 @@ impl AddPeerForm {
         let name = self.name.parse().ok()?;
         let host = self.host.host()?;
         let subnets = if self.is_node() {
-            check_subnets(&split_subnets(&self.subnets)).ok()?
+            check_subnets(&split_subnets(&self.subnets), self.overlay).ok()?
         } else {
             Vec::new()
         };
@@ -293,12 +303,12 @@ pub fn split_subnets(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Each subnet is a network address with its prefix, outside the overlay, listed once.
+/// Each subnet is a network address with its prefix, outside the hub's `overlay`, listed once.
 ///
 /// # Errors
 /// The first subnet that is not, worded for the field.
-pub fn check_subnets(subnets: &[&str]) -> Result<Vec<Ipv4Network>, String> {
-    let overlay = method::overlay_network();
+pub fn check_subnets(subnets: &[&str], overlay: Overlay) -> Result<Vec<Ipv4Network>, String> {
+    let overlay = overlay.network();
     let mut checked: Vec<Ipv4Network> = Vec::with_capacity(subnets.len());
     for &text in subnets {
         let network = text
@@ -325,7 +335,7 @@ mod tests {
 
     #[test]
     fn test_names_and_subnets_are_checked_before_anything_is_sent() {
-        let mut form = AddPeerForm::default();
+        let mut form = AddPeerForm::new(Overlay::DEFAULT);
         for (name, valid) in [
             ("desk-02", true),
             ("Desk-02", false),
@@ -336,7 +346,8 @@ mod tests {
             assert_eq!(form.name_error().is_none(), valid, "{name}");
         }
 
-        assert!(check_subnets(&["192.168.50.0/24", "10.1.0.0/16"]).is_ok());
+        let overlay = Overlay::DEFAULT;
+        assert!(check_subnets(&["192.168.50.0/24", "10.1.0.0/16"], overlay).is_ok());
         for (subnets, why) in [
             (vec!["192.168.50.1/24"], "host bits set"),
             (vec!["192.168.050.0/24"], "a leading zero"),
@@ -346,18 +357,21 @@ mod tests {
             (vec!["10.0.0.0/8"], "holds the overlay"),
             (vec!["192.168.50.0/24", "192.168.50.0/24"], "listed twice"),
         ] {
-            assert!(check_subnets(&subnets).is_err(), "{why}");
+            assert!(check_subnets(&subnets, overlay).is_err(), "{why}");
         }
         assert_eq!(
-            check_subnets(&["10.66.0.0/16"]),
+            check_subnets(&["10.66.0.0/16"], overlay),
             Err("10.66.0.0/16 overlaps the VPN's own addresses.".to_owned())
         );
+        let own: Overlay = "10.67.0.0/24".parse().unwrap();
+        assert!(check_subnets(&["10.66.0.0/24"], own).is_ok());
+        assert!(check_subnets(&["10.67.0.128/25"], own).is_err());
         assert_eq!(split_subnets("a, b;c  d"), vec!["a", "b", "c", "d"]);
     }
 
     #[test]
     fn test_a_phones_subnets_are_ignored() {
-        let mut form = AddPeerForm::default();
+        let mut form = AddPeerForm::new(Overlay::DEFAULT);
         form.set_subnets("not a subnet");
         assert!(form.subnets_error().is_some());
         form.set_kind(DeviceKind::App);

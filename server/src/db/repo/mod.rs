@@ -18,7 +18,7 @@ pub use peers::{
     insert_peer, readdress_peer, replace_services, revoke_peer, services, set_phone_app,
     set_reachability,
 };
-pub use server::{load_server_keys, load_settings, save_server_keys, save_settings};
+pub use server::{load_overlay, load_server_keys, load_settings, save_server_keys, save_settings};
 
 use super::DbError;
 

@@ -47,19 +47,14 @@ pub struct SurveyArgs {
 ///
 /// When ssh fails or the host's answer is not a complete survey.
 pub fn run(args: SurveyArgs) -> Result<()> {
-    if args.destination.starts_with('-') {
-        bail!("the destination cannot start with `-`");
-    }
-    let started = Timestamp::now();
-    let output = fetch(&args)?;
-    let finished = Timestamp::now();
     if args.raw {
-        print!("{output}");
+        print!(
+            "{}",
+            fetch(&args.destination, &args.target, &args.ssh_options)?
+        );
         return Ok(());
     }
-    let window = parse::Window { started, finished };
-    let report: SurveyReport = parse::parse(&output, &args.destination, window)
-        .with_context(|| format!("cannot read the survey of {}", args.destination))?;
+    let report = take(&args.destination, &args.target, &args.ssh_options)?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -68,18 +63,53 @@ pub fn run(args: SurveyArgs) -> Result<()> {
     Ok(())
 }
 
+/// Reads a recorded survey output, as the fixtures hold them, timed by its own `now` line.
+#[cfg(test)]
+pub(crate) fn fixture(name: &str, output: &str) -> SurveyReport {
+    let now: i64 = output
+        .lines()
+        .find_map(|line| line.strip_prefix("now "))
+        .and_then(|now| now.parse().ok())
+        .expect("a fixture has a now line");
+    let window = parse::Window {
+        started: Timestamp::from_unix_seconds(now - 1),
+        finished: Timestamp::from_unix_seconds(now + 2),
+    };
+    parse::parse(output, name, window).expect("a fixture parses")
+}
+
+/// Surveys `destination` and reads the report.
+///
+/// # Errors
+/// When ssh fails or the host's answer is not a complete survey.
+pub fn take(
+    destination: &str,
+    target: &DomainName,
+    ssh_options: &[String],
+) -> Result<SurveyReport> {
+    let started = Timestamp::now();
+    let output = fetch(destination, target, ssh_options)?;
+    let finished = Timestamp::now();
+    let window = parse::Window { started, finished };
+    parse::parse(&output, destination, window)
+        .with_context(|| format!("cannot read the survey of {destination}"))
+}
+
 /// Runs the script on the host through `ssh <destination> sh -s -- <target>`, feeding it on
 /// stdin so nothing is uploaded; ssh's own prompts and errors reach the terminal.
-fn fetch(args: &SurveyArgs) -> Result<String> {
+fn fetch(destination: &str, target: &DomainName, ssh_options: &[String]) -> Result<String> {
+    if destination.starts_with('-') {
+        bail!("the destination cannot start with `-`");
+    }
     let mut command = Command::new("ssh");
     command.arg("-T");
-    for option in &args.ssh_options {
+    for option in ssh_options {
         command.arg("-o").arg(option);
     }
     command
         .arg("--")
-        .arg(&args.destination)
-        .arg(format!("sh -s -- {}", args.target))
+        .arg(destination)
+        .arg(format!("sh -s -- {target}"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
@@ -93,8 +123,8 @@ fn fetch(args: &SurveyArgs) -> Result<String> {
     let _ = writer.join();
     if !output.status.success() {
         match output.status.code() {
-            Some(255) => bail!("ssh could not connect to {}", args.destination),
-            Some(code) => bail!("the survey on {} exited with {code}", args.destination),
+            Some(255) => bail!("ssh could not connect to {destination}"),
+            Some(code) => bail!("the survey on {destination} exited with {code}"),
             None => bail!("ssh was stopped by a signal"),
         }
     }

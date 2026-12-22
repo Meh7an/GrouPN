@@ -187,7 +187,7 @@ impl Direct {
         protector: Arc<Protector>,
         tun: &Arc<Tun>,
     ) -> Result<Self, String> {
-        let address = config.profile.peer.address();
+        let address = config.profile.address();
         let peers = config
             .peers
             .iter()

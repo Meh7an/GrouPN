@@ -99,6 +99,8 @@ diesel::table! {
         cdn_domain -> Nullable<Text>,
         cdn_origin_port -> Nullable<Integer>,
         cdn_edge -> Nullable<Text>,
+        overlay -> Text,
+        reality_port -> Integer,
     }
 }
 

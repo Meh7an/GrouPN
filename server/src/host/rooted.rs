@@ -10,6 +10,7 @@ use overlay_core::FileMode;
 use shared::HostNumber;
 
 use super::{DirMode, Host, HostError, UnitAction, UnitState};
+use crate::link::Link;
 
 /// A copy of the hub's installed files in a local folder, read-only: `/etc/wireguard/wg0.conf`
 /// is read from `<root>/etc/wireguard/wg0.conf`. The import and the installed-files check run
@@ -50,25 +51,25 @@ impl Host for RootedHost {
         })
     }
 
-    fn wg_latest_handshakes(&self) -> Result<String, HostError> {
+    fn wg_latest_handshakes(&self, _link: &Link) -> Result<String, HostError> {
         Err(HostError::ReadOnly {
             action: "run wg show",
         })
     }
 
-    fn wg_syncconf(&self, _config: &str) -> Result<(), HostError> {
+    fn wg_syncconf(&self, _link: &Link, _config: &str) -> Result<(), HostError> {
         Err(HostError::ReadOnly {
             action: "run wg syncconf",
         })
     }
 
-    fn set_phone_route(&self, _host: HostNumber, _mtu: u16) -> Result<(), HostError> {
+    fn set_phone_route(&self, _link: &Link, _host: HostNumber, _mtu: u16) -> Result<(), HostError> {
         Err(HostError::ReadOnly {
             action: "change a route",
         })
     }
 
-    fn remove_phone_route(&self, _host: HostNumber) -> Result<(), HostError> {
+    fn remove_phone_route(&self, _link: &Link, _host: HostNumber) -> Result<(), HostError> {
         Err(HostError::ReadOnly {
             action: "change a route",
         })
@@ -132,6 +133,18 @@ impl Host for RootedHost {
     fn tcp_reachable(&self, _address: SocketAddrV4, _timeout: Duration) -> bool {
         false
     }
+
+    fn load_sysctl(&self, _path: &Path) -> Result<(), HostError> {
+        Err(HostError::ReadOnly {
+            action: "run sysctl",
+        })
+    }
+
+    fn run(&self, _command: &[&str]) -> Result<String, HostError> {
+        Err(HostError::ReadOnly {
+            action: "run a setup command",
+        })
+    }
 }
 
 #[cfg(test)]
@@ -158,7 +171,13 @@ mod tests {
             Err(HostError::ReadOnly { .. })
         ));
         assert!(matches!(
-            host.wg_syncconf(""),
+            host.wg_syncconf(
+                &Link {
+                    interface: crate::link::WgInterface::default(),
+                    overlay: shared::Overlay::DEFAULT,
+                },
+                ""
+            ),
             Err(HostError::ReadOnly { .. })
         ));
         assert!(

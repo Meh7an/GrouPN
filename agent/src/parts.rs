@@ -5,7 +5,9 @@ use std::{net::Ipv4Addr, time::Duration};
 
 use overlay_core::{RouterPlan, TransportConfig};
 use router::PhysicalPath;
-use shared::{ClientProfile, DomainName, Exit, ExitFailure, PortHealth, RuleListKind, Timestamp};
+use shared::{
+    ClientProfile, DomainName, Exit, ExitFailure, Overlay, PortHealth, RuleListKind, Timestamp,
+};
 
 /// Wall-clock time for the status stream, which reports Unix seconds.
 pub trait Clock: Send + Sync + 'static {
@@ -155,13 +157,14 @@ pub trait TunnelBackend: Send + Sync + 'static {
         None
     }
 
-    /// Sends the hub one datagram through wg0, so that its WireGuard learns the endpoint of the
-    /// stream that replaced the last one at once instead of at this device's next packet. A
-    /// platform that cannot ignores it.
+    /// Sends the hub, at `overlay`'s `.1`, one datagram through wg0, so that its WireGuard learns
+    /// the endpoint of the stream that replaced the last one at once instead of at this device's
+    /// next packet. A platform that cannot ignores it.
     ///
     /// # Errors
     /// Returns why the datagram could not be sent.
-    fn nudge(&self) -> impl Future<Output = Result<(), BackendError>> + Send {
+    fn nudge(&self, overlay: Overlay) -> impl Future<Output = Result<(), BackendError>> + Send {
+        let _ = overlay;
         async { Ok(()) }
     }
 }

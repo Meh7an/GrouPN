@@ -3,7 +3,7 @@
 use std::net::Ipv4Addr;
 
 use contract::ServiceView;
-use shared::{AccessLevel, PeerStatus, Protocol, ServiceEntry, api::PeerList};
+use shared::{AccessLevel, Overlay, PeerStatus, Protocol, ServiceEntry, api::PeerList};
 
 use super::{
     levels::{self, LevelChoice},
@@ -105,16 +105,19 @@ pub struct LanSnapshot {
     pub peers: Vec<PeerStatus>,
     /// Every service the other peers announce, in the server's order, with this device's level.
     pub services: Vec<ServiceView>,
+    /// The hub's overlay, the /24 of this device's own address.
+    pub overlay: Overlay,
 }
 
 impl LanSnapshot {
     /// Builds a snapshot. This device is the peer at `own`; it and its own services are left
     /// out, since "my address" and "my services" have their own places.
     pub fn new(peers: PeerList, services: Vec<ServiceView>, own: Option<Ipv4Addr>) -> Self {
+        let overlay = own.map_or(Overlay::DEFAULT, Overlay::containing);
         let own_names: Vec<String> = peers
             .peers
             .iter()
-            .filter(|status| Some(status.peer.address()) == own)
+            .filter(|status| Some(status.peer.address(overlay)) == own)
             .map(|status| status.peer.name().as_str().to_owned())
             .collect();
         let is_own = |name: &str| own_names.iter().any(|own| own == name);
@@ -135,6 +138,7 @@ impl LanSnapshot {
         Self {
             peers: others,
             services,
+            overlay,
         }
     }
 
@@ -173,7 +177,7 @@ impl LanSnapshot {
                 strings::services_many,
             ));
         }
-        let address = peer.address().to_string();
+        let address = peer.address(self.overlay).to_string();
         let mut spoken = vec![name.to_owned()];
         spoken.extend(parts.iter().cloned());
         spoken.push(address.clone());
@@ -299,7 +303,7 @@ impl LanSnapshot {
     /// The peer's overlay address, empty when the snapshot does not hold the peer.
     fn address_of(&self, entry: &ServiceEntry) -> String {
         self.find(entry.peer.as_str())
-            .map(|status| status.peer.address().to_string())
+            .map(|status| status.peer.address(self.overlay).to_string())
             .unwrap_or_default()
     }
 }

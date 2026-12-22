@@ -8,9 +8,25 @@ use crate::{
     encoding::serde_via_text,
     error::{EncodedKind, ValidationError},
     keys::{RealityPublicKey, ShortId, VlessUuid, WgPrivateKey, WgPublicKey},
-    net::{DomainName, Host, HostNumber, Ipv4Network},
+    method::REALITY_PORT,
+    net::{DomainName, Host, HostNumber, Ipv4Network, Overlay},
     peer::Peer,
 };
+
+/// Whether `port` is [`REALITY_PORT`], which a 0.2.x file leaves out.
+fn is_default_reality_port(port: &u16) -> bool {
+    *port == REALITY_PORT
+}
+
+/// [`REALITY_PORT`], for a 0.2.x file that has no port.
+const fn default_reality_port() -> u16 {
+    REALITY_PORT
+}
+
+/// Whether `overlay` is [`Overlay::DEFAULT`], which a 0.2.x file leaves out.
+fn is_default_overlay(overlay: &Overlay) -> bool {
+    *overlay == Overlay::DEFAULT
+}
 
 /// The longest CDN WebSocket path accepted.
 const MAX_CDN_PATH_LEN: usize = 256;
@@ -96,6 +112,15 @@ pub struct ServerSettings {
     pub app_mtu: u16,
     /// The CDN fallback, when `CDN_DOMAIN` is set.
     pub cdn: Option<CdnSettings>,
+    /// The hub's overlay network (v0.3 M1.2).
+    #[serde(default, skip_serializing_if = "is_default_overlay")]
+    pub overlay: Overlay,
+    /// The hub's public REALITY port: 443 unless it is taken on the host (v0.3 M1.2).
+    #[serde(
+        default = "default_reality_port",
+        skip_serializing_if = "is_default_reality_port"
+    )]
+    pub reality_port: u16,
 }
 
 /// The CDN fallback's settings.
@@ -220,9 +245,17 @@ pub struct ClientProfile {
     pub app_hosts: Vec<HostNumber>,
     pub node_mtu: u16,
     pub app_mtu: u16,
+    /// The hub's overlay network; a 0.2.x bundle has none and means [`Overlay::DEFAULT`].
+    #[serde(default, skip_serializing_if = "is_default_overlay")]
+    pub overlay: Overlay,
 }
 
 impl ClientProfile {
+    /// Returns this device's own overlay address.
+    pub fn address(&self) -> Ipv4Addr {
+        self.peer.address(self.overlay)
+    }
+
     /// Returns the exit routes this device can use: REALITY, and the CDN once it is set up.
     pub fn exits(&self) -> Vec<Exit> {
         let mut exits = vec![Exit::Reality];
@@ -243,6 +276,12 @@ pub struct ServerEndpoint {
     pub short_id: ShortId,
     /// The hub's WireGuard public key.
     pub wg_public_key: WgPublicKey,
+    /// The public REALITY port; a 0.2.x bundle has none and means 443.
+    #[serde(
+        default = "default_reality_port",
+        skip_serializing_if = "is_default_reality_port"
+    )]
+    pub reality_port: u16,
 }
 
 /// What a device needs to dial the CDN exit route.
@@ -278,6 +317,7 @@ mod tests {
                 reality_public_key: format!("{}IiI", "IiIi".repeat(10)).parse().unwrap(),
                 short_id: "0123456789abcdef".parse().unwrap(),
                 wg_public_key: format!("{}REQ=", "RERE".repeat(10)).parse().unwrap(),
+                reality_port: REALITY_PORT,
             },
             cdn: Some(CdnEndpoint {
                 domain: "cdn.example.com".parse().unwrap(),
@@ -291,6 +331,7 @@ mod tests {
             app_hosts: vec![host(23)],
             node_mtu: 60000,
             app_mtu: 9000,
+            overlay: Overlay::DEFAULT,
         }
     }
 
@@ -340,6 +381,8 @@ mod tests {
                 origin_port: CdnPort::new(8443).unwrap(),
                 edge: None,
             }),
+            overlay: "10.67.0.0/24".parse().unwrap(),
+            reality_port: 8443,
         };
         let json = serde_json::to_string(&settings).unwrap();
         assert_eq!(
@@ -357,6 +400,26 @@ mod tests {
             profile
         );
         assert_eq!(profile.exits(), [Exit::Reality, Exit::Cdn]);
+    }
+
+    #[test]
+    fn test_client_profile_default_overlay_and_port_keep_the_0_2_form() {
+        let profile = sample_profile();
+        let json = serde_json::to_string(&profile).unwrap();
+        assert!(
+            !json.contains("overlay") && !json.contains("reality_port"),
+            "{json}"
+        );
+        assert_eq!(profile.address(), Ipv4Addr::new(10, 66, 0, 22));
+
+        let mut own = sample_profile();
+        own.overlay = "10.67.0.0/24".parse().unwrap();
+        own.server.reality_port = 8443;
+        let json = serde_json::to_string(&own).unwrap();
+        assert!(json.contains(r#""overlay":"10.67.0.0/24""#), "{json}");
+        assert!(json.contains(r#""reality_port":8443"#), "{json}");
+        assert_eq!(serde_json::from_str::<ClientProfile>(&json).unwrap(), own);
+        assert_eq!(own.address(), Ipv4Addr::new(10, 67, 0, 22));
     }
 
     #[test]

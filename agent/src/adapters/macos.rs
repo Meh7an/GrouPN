@@ -161,9 +161,14 @@ mod tests {
         let carrier = table.choose(&[]).expect("an adapter can carry").clone();
         println!("carrier: {} (index {})", carrier.name, carrier.index);
         for adapter in &adapters {
-            if adapter.owner().is_some() || adapter.protection().is_some() {
+            let overlay = shared::Overlay::DEFAULT;
+            if adapter.owner(overlay).is_some() || adapter.protection(overlay).is_some() {
                 assert_ne!(adapter.id, carrier.id, "{} is protected", adapter.name);
-                println!("kept out: {} ({:?})", adapter.name, adapter.protection());
+                println!(
+                    "kept out: {} ({:?})",
+                    adapter.name,
+                    adapter.protection(overlay)
+                );
             }
         }
         assert_ne!(

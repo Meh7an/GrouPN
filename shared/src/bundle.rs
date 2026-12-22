@@ -3,10 +3,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ClientProfile;
+use crate::{ClientProfile, Overlay, method::REALITY_PORT};
 
-/// The `format` every node bundle carries; a reader refuses any other.
+/// The `format` of a bundle from a hub on 10.66.0.0/24 and port 443, as every 0.2.x hub.
 pub const BUNDLE_FORMAT: &str = "groupn-bundle/1";
+
+/// The `format` of a bundle from a hub with its own overlay or REALITY port (v0.3 M1.2). A
+/// 0.2.x agent refuses it, rather than reading it as a 10.66.0.0/24 hub on 443.
+pub const BUNDLE_FORMAT_OWN_HUB: &str = "groupn-bundle/2";
 
 /// The file extension of a node bundle.
 pub const BUNDLE_EXTENSION: &str = "groupn";
@@ -25,10 +29,18 @@ pub struct BundleFile {
 pub struct NotABundle;
 
 impl BundleFile {
-    /// Wraps `profile` in the current bundle format.
+    /// Wraps `profile` in the oldest bundle format that carries it: [`BUNDLE_FORMAT`] for a
+    /// hub on the default overlay and port, else [`BUNDLE_FORMAT_OWN_HUB`].
     pub fn new(profile: ClientProfile) -> Self {
+        let default_hub =
+            profile.overlay == Overlay::DEFAULT && profile.server.reality_port == REALITY_PORT;
+        let format = if default_hub {
+            BUNDLE_FORMAT
+        } else {
+            BUNDLE_FORMAT_OWN_HUB
+        };
         Self {
-            format: BUNDLE_FORMAT.to_owned(),
+            format: format.to_owned(),
             profile,
         }
     }
@@ -46,10 +58,11 @@ impl BundleFile {
     /// Reads a bundle file and returns its profile.
     ///
     /// # Errors
-    /// [`NotABundle`] for anything but a [`BUNDLE_FORMAT`] file holding a valid profile.
+    /// [`NotABundle`] for anything but a [`BUNDLE_FORMAT`] or [`BUNDLE_FORMAT_OWN_HUB`] file
+    /// holding a valid profile.
     pub fn read(bytes: &[u8]) -> Result<ClientProfile, NotABundle> {
         let file: Self = serde_json::from_slice(bytes).map_err(|_| NotABundle)?;
-        if file.format != BUNDLE_FORMAT {
+        if ![BUNDLE_FORMAT, BUNDLE_FORMAT_OWN_HUB].contains(&file.format.as_str()) {
             return Err(NotABundle);
         }
         Ok(file.profile)
@@ -69,6 +82,10 @@ mod tests {
         );
         assert_eq!(
             BundleFile::read(br#"{"format":"groupn-bundle/2","profile":{}}"#),
+            Err(NotABundle)
+        );
+        assert_eq!(
+            BundleFile::read(br#"{"format":"groupn-bundle/3","profile":{}}"#),
             Err(NotABundle)
         );
     }

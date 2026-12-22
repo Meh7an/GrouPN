@@ -61,8 +61,9 @@ fn installed_hub() -> FakeHost {
         .map(|(_, path)| path)
         .filter(|path| path.starts_with("server/"))
         .fold(FakeHost::default(), |hub, path| {
-            let installed = server::render::installed_path(path).unwrap();
-            hub.with_file(installed, &golden(path))
+            let interface = server::link::WgInterface::default();
+            let installed = server::render::installed_path(path, &interface).unwrap();
+            hub.with_file(&installed, &golden(path))
         })
 }
 
@@ -83,7 +84,7 @@ impl Listener for Overlay {
                 let address = self
                     .tunnel
                     .profile()
-                    .map_or(Ipv4Addr::LOCALHOST, |profile| profile.peer.address());
+                    .map_or(Ipv4Addr::LOCALHOST, |profile| profile.address());
                 return (stream, SocketAddr::from((address, from.port())));
             }
         }
@@ -555,7 +556,7 @@ async fn test_address_change_moves_the_tunnel_and_is_confirmed_from_the_new_addr
     assert_eq!(lease.peer, "desk-01");
     assert_eq!(lease.host.unwrap().number, 20);
     let up = lab.tunnel.profile().unwrap();
-    assert_eq!(up.peer.address(), Ipv4Addr::new(10, 66, 0, 20));
+    assert_eq!(up.address(), Ipv4Addr::new(10, 66, 0, 20));
     assert_eq!(lab.saved().profile.unwrap().peer.host().get(), 20);
     assert_eq!(lab.status().address, Some(Ipv4Addr::new(10, 66, 0, 20)));
     let peers = lab.peers().await.unwrap().peers;
@@ -683,7 +684,10 @@ fn laptop_pin(port: u16) -> overlay_core::ServicePin {
 /// The pins of a plan that carries one service while WireGuard has no routes: the agent's own
 /// pin for its sync, and the service's.
 fn with_own(service: overlay_core::ServicePin) -> Vec<overlay_core::ServicePin> {
-    vec![crate::pins::companion().unwrap(), service]
+    vec![
+        crate::pins::companion(shared::Overlay::DEFAULT).unwrap(),
+        service,
+    ]
 }
 
 /// The view of laptop-02's tcp/`port`.

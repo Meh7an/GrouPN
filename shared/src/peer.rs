@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     encoding::serde_via_text,
     error::ValidationError,
-    method,
-    net::{HostNumber, Ipv4Network, check_label},
+    net::{HostNumber, Ipv4Network, Overlay, check_label},
     time::Timestamp,
 };
 
@@ -143,8 +142,8 @@ impl Peer {
     ///
     /// # Errors
     /// [`ValidationError::SubnetsOnApp`] when a phone lists subnets;
-    /// [`ValidationError::SubnetInOverlay`] or [`ValidationError::DuplicateSubnet`] for a bad
-    /// subnet.
+    /// [`ValidationError::DuplicateSubnet`] for a subnet listed twice. The hub's overlay is
+    /// checked with [`check_outside_overlay`].
     pub fn new(
         name: PeerName,
         kind: DeviceKind,
@@ -195,9 +194,9 @@ impl Peer {
         self.host
     }
 
-    /// Returns the peer's overlay address, its identity at the server (decision 5).
-    pub fn address(&self) -> Ipv4Addr {
-        self.host.address()
+    /// Returns the peer's address in `overlay`, its identity at the server (decision 5).
+    pub fn address(&self, overlay: Overlay) -> Ipv4Addr {
+        self.host.address(overlay)
     }
 
     /// Returns the real subnets the peer routes into the overlay, in gen.py's order.
@@ -228,8 +227,8 @@ impl TryFrom<UncheckedPeer> for Peer {
     }
 }
 
-/// Checks the subnets a peer publishes: only nodes publish, never inside the overlay, and
-/// never the same one twice.
+/// Checks the subnets a peer publishes: only nodes publish, and never the same one twice. The
+/// hub's own overlay is checked where it is known ([`check_outside_overlay`]).
 pub(crate) fn check_subnets(
     kind: DeviceKind,
     subnets: &[Ipv4Network],
@@ -237,16 +236,27 @@ pub(crate) fn check_subnets(
     if kind == DeviceKind::App && !subnets.is_empty() {
         return Err(ValidationError::SubnetsOnApp);
     }
-    let overlay = method::overlay_network();
     for (index, subnet) in subnets.iter().enumerate() {
-        if subnet.overlaps(&overlay) {
-            return Err(ValidationError::SubnetInOverlay(*subnet));
-        }
         if subnets[..index].contains(subnet) {
             return Err(ValidationError::DuplicateSubnet(*subnet));
         }
     }
     Ok(())
+}
+
+/// Checks that no published subnet overlaps the hub's overlay.
+///
+/// # Errors
+/// [`ValidationError::SubnetInOverlay`] for the first subnet that does.
+pub fn check_outside_overlay(
+    overlay: Overlay,
+    subnets: &[Ipv4Network],
+) -> Result<(), ValidationError> {
+    let network = overlay.network();
+    match subnets.iter().find(|subnet| subnet.overlaps(&network)) {
+        Some(subnet) => Err(ValidationError::SubnetInOverlay(*subnet)),
+        None => Ok(()),
+    }
 }
 
 /// Whether a peer is online, from its latest WireGuard handshake at the hub.
@@ -280,7 +290,7 @@ pub struct PeerStatus {
     pub presence: Presence,
 }
 
-/// A peer's address in the server's pool (`10.66.0.0/24`).
+/// A peer's address in the server's pool (the hub's overlay).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddressLease {
     pub peer: PeerName,
@@ -290,9 +300,9 @@ pub struct AddressLease {
 }
 
 impl AddressLease {
-    /// Returns the leased overlay address.
-    pub fn address(&self) -> Ipv4Addr {
-        self.host.address()
+    /// Returns the leased address in `overlay`.
+    pub fn address(&self, overlay: Overlay) -> Ipv4Addr {
+        self.host.address(overlay)
     }
 }
 
@@ -395,12 +405,14 @@ mod tests {
         let inside: Ipv4Network = "10.66.0.128/25".parse().unwrap();
         let wide: Ipv4Network = "10.0.0.0/8".parse().unwrap();
         let lan: Ipv4Network = "192.168.10.0/24".parse().unwrap();
-        for subnets in [vec![inside], vec![wide]] {
+        for subnets in [vec![inside], vec![lan, wide]] {
             assert!(matches!(
-                Peer::new(name("desk-01"), DeviceKind::Node, host(22), subnets),
+                check_outside_overlay(Overlay::DEFAULT, &subnets),
                 Err(ValidationError::SubnetInOverlay(_))
             ));
         }
+        let own: Overlay = "10.67.0.0/24".parse().unwrap();
+        assert_eq!(check_outside_overlay(own, &[inside, lan]), Ok(()));
         assert!(matches!(
             Peer::new(name("desk-01"), DeviceKind::Node, host(22), vec![lan, lan]),
             Err(ValidationError::DuplicateSubnet(_))
@@ -412,7 +424,7 @@ mod tests {
         let peer: Peer =
             serde_json::from_str(r#"{"name":"phone-03","kind":"app","host":23}"#).unwrap();
         assert!(peer.subnets().is_empty());
-        assert_eq!(peer.address(), Ipv4Addr::new(10, 66, 0, 23));
+        assert_eq!(peer.address(Overlay::DEFAULT), Ipv4Addr::new(10, 66, 0, 23));
     }
 
     #[test]
@@ -457,6 +469,9 @@ mod tests {
         };
         let json = serde_json::to_string(&lease).unwrap();
         assert_eq!(serde_json::from_str::<AddressLease>(&json).unwrap(), lease);
-        assert_eq!(lease.address(), Ipv4Addr::new(10, 66, 0, 22));
+        assert_eq!(
+            lease.address(Overlay::DEFAULT),
+            Ipv4Addr::new(10, 66, 0, 22)
+        );
     }
 }

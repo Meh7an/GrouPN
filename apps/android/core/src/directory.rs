@@ -5,8 +5,8 @@ use std::num::NonZeroU16;
 
 use agent::{Fault, pins::ServiceView};
 use shared::{
-    AccessLevel, DeviceKind, DomainMatch, LocalService, PeerStatus, Presence, Reachability,
-    RoutingRule, RuleListKind, ServiceSpec, api::ApiError,
+    AccessLevel, DeviceKind, DomainMatch, LocalService, Overlay, PeerStatus, Presence,
+    Reachability, RoutingRule, RuleListKind, ServiceSpec, api::ApiError,
 };
 
 use crate::CoreError;
@@ -31,8 +31,9 @@ pub struct PeerRecord {
     pub subnets: Vec<String>,
 }
 
-impl From<&PeerStatus> for PeerRecord {
-    fn from(status: &PeerStatus) -> Self {
+impl PeerRecord {
+    /// The record of a peer on the hub's `overlay`.
+    pub fn new(status: &PeerStatus, overlay: Overlay) -> Self {
         let peer = &status.peer;
         let (online, last_seen) = match status.presence {
             Presence::Online { last_handshake } => (true, Some(last_handshake)),
@@ -40,7 +41,7 @@ impl From<&PeerStatus> for PeerRecord {
         };
         Self {
             name: peer.name().to_string(),
-            address: peer.address().to_string(),
+            address: peer.address(overlay).to_string(),
             kind: match peer.kind() {
                 DeviceKind::Node => PeerKind::Computer,
                 DeviceKind::App => PeerKind::Phone,

@@ -13,15 +13,15 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
-use contract::v1;
+use contract::{InOverlay, v1};
 use shared::{
-    AddressLease, AdminAction, CdnPort, CdnSettings, DeviceKind, HostNumber, Peer, PhoneApp,
-    Timestamp,
+    AddressLease, AdminAction, CdnPort, CdnSettings, DeviceKind, HostNumber, Overlay, Peer,
+    PhoneApp, Timestamp,
     api::{ADMIN_SIGNATURE_NAMESPACE, AdminChallenge, AuditLog},
 };
 
 use crate::{
-    Client,
+    Client, hub_overlay,
     overlay::{free_hosts, parse_service},
     refused, show,
 };
@@ -186,11 +186,12 @@ pub async fn run(client: &mut Client, args: AdminArgs) -> Result<()> {
         AdminAction::ExportBundle { name } => name.to_string(),
         _ => String::new(),
     };
-    let outcome = signed(client, &key, action).await?;
+    let overlay = hub_overlay(client).await?;
+    let outcome = signed(client, &key, overlay, action).await?;
     if show_qr {
         return show_bundle_qr(outcome, &exported);
     }
-    report(outcome, out.as_deref())
+    report(outcome, overlay, out.as_deref())
 }
 
 fn show_bundle_qr(outcome: v1::AdminOutcome, name: &str) -> Result<()> {
@@ -296,9 +297,14 @@ fn confirm(action: &AdminAction) -> Result<bool> {
 }
 
 /// Asks for a challenge, signs its text with `key` and sends the signature.
-async fn signed(client: &mut Client, key: &Path, action: AdminAction) -> Result<v1::AdminOutcome> {
+async fn signed(
+    client: &mut Client,
+    key: &Path,
+    overlay: Overlay,
+    action: AdminAction,
+) -> Result<v1::AdminOutcome> {
     let request = v1::CreateAdminChallengeRequest {
-        action: Some(action.into()),
+        action: Some(InOverlay::new(action, overlay).into()),
     };
     let challenge = match client
         .create_admin_challenge(request)
@@ -359,7 +365,7 @@ fn sign(key: &Path, message: &str) -> Result<String> {
     Ok(signature.as_str().to_owned())
 }
 
-fn report(outcome: v1::AdminOutcome, out: Option<&Path>) -> Result<()> {
+fn report(outcome: v1::AdminOutcome, overlay: Overlay, out: Option<&Path>) -> Result<()> {
     use v1::admin_outcome::Outcome;
 
     match outcome.outcome.context("the agent sent an empty outcome")? {
@@ -370,7 +376,7 @@ fn report(outcome: v1::AdminOutcome, out: Option<&Path>) -> Result<()> {
                 "added {} ({}) at {}; export its bundle next",
                 peer.name(),
                 peer.kind(),
-                peer.host().address()
+                peer.address(overlay)
             );
         }
         Outcome::PeerRevoked(revoked) => println!("revoked {}", revoked.name),
@@ -379,7 +385,7 @@ fn report(outcome: v1::AdminOutcome, out: Option<&Path>) -> Result<()> {
             println!(
                 "moved {} to {}; it needs its new bundle",
                 lease.peer,
-                lease.host.address()
+                lease.address(overlay)
             );
         }
         Outcome::BundleExported(bundle) => {

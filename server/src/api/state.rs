@@ -75,8 +75,9 @@ impl<H: Host + Send + 'static> AppState<H> {
         F: FnOnce(&mut SqliteConnection, &H, &StoredPeer) -> Result<T, Error> + Send + 'static,
     {
         self.blocking(move |conn, host| {
+            let overlay = repo::load_overlay(conn)?;
             let peers = repo::active_peers(conn)?;
-            let caller = identify(&peers, source.ip())?;
+            let caller = identify(&peers, overlay, source.ip())?;
             work(conn, host, caller)
         })
         .await

@@ -388,7 +388,7 @@ impl Engine {
             .and_then(|host| HostNumber::new(host).map_err(invalid))?;
         let request = AddressChangeRequest { host };
         let lease = self.service()?.move_to_address(&request).await?;
-        Ok(lease.host.address().to_string())
+        Ok(lease.address(shared::Overlay::DEFAULT).to_string())
     }
 
     pub async fn diagnostics(&self, client: &str) -> Result<DiagnosticsReport, CoreError> {
@@ -658,12 +658,14 @@ mod tests {
                 reality_public_key: format!("{}IiI", "IiIi".repeat(10)).parse().unwrap(),
                 short_id: "0123456789abcdef".parse().unwrap(),
                 wg_public_key: format!("{}REQ=", "RERE".repeat(10)).parse().unwrap(),
+                reality_port: 443,
             },
             cdn: None,
             lan_routes: vec!["10.66.0.0/24".parse().unwrap()],
             app_hosts: vec![host(13)],
             node_mtu: 60000,
             app_mtu: 9000,
+            overlay: shared::Overlay::DEFAULT,
         };
         BundleFile::new(profile).to_json().unwrap().into_bytes()
     }

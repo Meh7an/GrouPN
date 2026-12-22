@@ -1,7 +1,7 @@
 //! Display names for the contract's values, and the wording of its errors.
 
 use contract::{AgentError, Error};
-use shared::{Exit, Profile, RuleError, RuleListKind, ValidationError, api::ApiError};
+use shared::{Exit, Overlay, Profile, RuleError, RuleListKind, ValidationError, api::ApiError};
 
 use crate::{CallFailure, strings};
 
@@ -61,7 +61,19 @@ pub fn describe(failure: &CallFailure) -> String {
     }
 }
 
-/// Words a typed refusal.
+/// Words a typed refusal on a page that knows the hub's `overlay`, so a taken address is named
+/// in full; the pages that change addresses use it.
+pub fn describe_refusal_in(error: &Error, overlay: Overlay) -> String {
+    match error {
+        Error::Server(ApiError::AddressTaken { host, by }) => {
+            strings::error_address_taken(&host.address(overlay).to_string(), by.as_str())
+        }
+        _ => describe_refusal(error),
+    }
+}
+
+/// Words a typed refusal. A taken address is named by its host number: only the pages that
+/// change addresses meet one, and they use [`describe_refusal_in`].
 pub fn describe_refusal(error: &Error) -> String {
     match error {
         Error::Agent(error) => describe_agent(error),
@@ -76,7 +88,7 @@ pub fn describe_refusal(error: &Error) -> String {
 fn describe_server(error: &ApiError) -> String {
     match error {
         ApiError::AddressTaken { host, by } => {
-            strings::error_address_taken(&host.address().to_string(), by.as_str())
+            strings::error_address_taken(&host.to_string(), by.as_str())
         }
         ApiError::PoolFull => strings::ERROR_POOL_FULL.to_owned(),
         ApiError::AdminOnly => strings::ERROR_ADMIN_ONLY.to_owned(),
@@ -158,8 +170,12 @@ mod tests {
         });
 
         assert_eq!(
-            describe_refusal(&taken),
+            describe_refusal_in(&taken, shared::Overlay::DEFAULT),
             "10.66.0.22 is used by desk-01. Pick a free address."
+        );
+        assert_eq!(
+            describe_refusal_in(&taken, "10.67.0.0/24".parse().unwrap()),
+            "10.67.0.22 is used by desk-01. Pick a free address."
         );
         assert_eq!(
             describe_refusal(&invalid),

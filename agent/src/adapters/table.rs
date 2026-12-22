@@ -7,7 +7,7 @@
 //! when it cannot carry traffic, and, unless a priority rule names it, when it is a tunnel or a
 //! virtual adapter: GrouPN's own TUN, Tailscale, another VPN, Docker or a VM bridge.
 
-use shared::{AdapterId, AdapterRule, AdapterRules, AdapterSkip, AdapterStatus};
+use shared::{AdapterId, AdapterRule, AdapterRules, AdapterSkip, AdapterStatus, Overlay};
 
 use super::Adapter;
 
@@ -16,6 +16,8 @@ use super::Adapter;
 pub struct AdapterTable {
     adapters: Vec<Adapter>,
     rules: AdapterRules,
+    /// The current profile's overlay, whose addresses mark GrouPN's own WireGuard interface.
+    overlay: Overlay,
 }
 
 impl AdapterTable {
@@ -23,12 +25,18 @@ impl AdapterTable {
         Self {
             adapters: Vec::new(),
             rules,
+            overlay: Overlay::DEFAULT,
         }
     }
 
     /// Replaces the adapters with what the OS lists now.
     pub fn set_adapters(&mut self, adapters: Vec<Adapter>) {
         self.adapters = adapters;
+    }
+
+    /// Sets the overlay of the profile in use.
+    pub fn set_overlay(&mut self, overlay: Overlay) {
+        self.overlay = overlay;
     }
 
     /// Replaces the rules, which apply to the adapters at once.
@@ -66,7 +74,7 @@ impl AdapterTable {
         if let Err(missing) = adapter.readiness() {
             return Some(missing);
         }
-        match (rule, adapter.protection()) {
+        match (rule, adapter.protection(self.overlay)) {
             (_, Some(AdapterSkip::GroupnTunnel)) => Some(AdapterSkip::GroupnTunnel),
             (AdapterRule::Prefer { .. }, _) => None,
             (AdapterRule::Automatic | AdapterRule::Never, protection) => protection,
@@ -273,6 +281,7 @@ mod tests {
         let only = AdapterTable {
             rules: rules(&[("wlan0", AdapterRule::Never)]),
             adapters: vec![wired("wlan0", 600)],
+            overlay: Overlay::DEFAULT,
         };
         assert_eq!(chosen(&only), None);
         assert_eq!(

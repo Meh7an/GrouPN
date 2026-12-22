@@ -22,10 +22,7 @@ use overlay_core::FileMode;
 pub use rooted::RootedHost;
 use shared::HostNumber;
 
-use crate::engine::Engine;
-
-/// The hub's WireGuard interface.
-pub const WG_INTERFACE: &str = "wg0";
+use crate::{engine::Engine, link::Link};
 
 /// The systemd unit that runs the server's sing-box.
 pub const SING_BOX_UNIT: &str = "sing-box.service";
@@ -38,9 +35,6 @@ pub const HUB_UNIT: &str = "groupn-hub.service";
 
 /// The systemd unit that runs the companion itself.
 pub const COMPANION_UNIT: &str = "groupn-server.service";
-
-/// The systemd unit that brings the hub's WireGuard interface up.
-pub const WG_QUICK_UNIT: &str = "wg-quick@wg0.service";
 
 /// Who may use a directory the companion creates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +139,8 @@ pub enum HostError {
     Output { command: &'static str, line: usize },
     #[error("cannot {action}: the hub is a read-only copy")]
     ReadOnly { action: &'static str },
+    #[error("`{command}` failed: {detail}")]
+    Run { command: String, detail: String },
 }
 
 /// The hub, as the companion changes and observes it.
@@ -161,31 +157,32 @@ pub trait Host: Sync {
     /// [`HostError::File`].
     fn write_file(&self, path: &Path, contents: &[u8], mode: FileMode) -> Result<(), HostError>;
 
-    /// Returns `wg show wg0 latest-handshakes`: one line per peer, its public key and the Unix
-    /// time of its latest handshake (0 if none). Unlike `dump`, it never prints a private key.
+    /// Returns `wg show <interface> latest-handshakes`: one line per peer, its public key and
+    /// the Unix time of its latest handshake (0 if none). Unlike `dump`, it never prints a
+    /// private key.
     ///
     /// # Errors
     /// [`HostError::Spawn`] or [`HostError::Command`].
-    fn wg_latest_handshakes(&self) -> Result<String, HostError>;
+    fn wg_latest_handshakes(&self, link: &Link) -> Result<String, HostError>;
 
     /// Hands WireGuard a new configuration through `wg syncconf`, which adds, changes and
     /// removes peers without touching the sessions of the others.
     ///
     /// # Errors
     /// [`HostError::Spawn`] or [`HostError::Command`].
-    fn wg_syncconf(&self, config: &str) -> Result<(), HostError>;
+    fn wg_syncconf(&self, link: &Link, config: &str) -> Result<(), HostError>;
 
     /// Adds or replaces the route to a phone, capped at `mtu`, as the server's PostUp does.
     ///
     /// # Errors
     /// [`HostError::Spawn`] or [`HostError::Command`].
-    fn set_phone_route(&self, host: HostNumber, mtu: u16) -> Result<(), HostError>;
+    fn set_phone_route(&self, link: &Link, host: HostNumber, mtu: u16) -> Result<(), HostError>;
 
     /// Removes the route to a phone; a route that is already gone is not an error.
     ///
     /// # Errors
     /// [`HostError::Spawn`] or [`HostError::Command`].
-    fn remove_phone_route(&self, host: HostNumber) -> Result<(), HostError>;
+    fn remove_phone_route(&self, link: &Link, host: HostNumber) -> Result<(), HostError>;
 
     /// Makes sing-box read its config again. Its live connections drop either way (measured
     /// on sing-box 1.14.4), so the nodes' streams redial.
@@ -257,6 +254,19 @@ pub trait Host: Sync {
 
     /// Whether a TCP connection to `address` opens within `timeout`.
     fn tcp_reachable(&self, address: SocketAddrV4, timeout: Duration) -> bool;
+
+    /// Applies the settings in a `sysctl.d` file now (`sysctl -p FILE`).
+    ///
+    /// # Errors
+    /// [`HostError::Spawn`] or [`HostError::Command`].
+    fn load_sysctl(&self, path: &Path) -> Result<(), HostError>;
+
+    /// Runs one of the setup's commands (a package manager, `tar`, `install`, a firewall tool)
+    /// and returns its standard output. `command[0]` is the program.
+    ///
+    /// # Errors
+    /// [`HostError::Run`] when it cannot start or exits with a failure, with its stderr.
+    fn run(&self, command: &[&str]) -> Result<String, HostError>;
 }
 
 /// A [`Host`] that holds back the engine's reload, sing-box's or the hub server's, and passes
@@ -295,20 +305,20 @@ impl<H: Host> Host for HeldReload<'_, H> {
         self.host.write_file(path, contents, mode)
     }
 
-    fn wg_latest_handshakes(&self) -> Result<String, HostError> {
-        self.host.wg_latest_handshakes()
+    fn wg_latest_handshakes(&self, link: &Link) -> Result<String, HostError> {
+        self.host.wg_latest_handshakes(link)
     }
 
-    fn wg_syncconf(&self, config: &str) -> Result<(), HostError> {
-        self.host.wg_syncconf(config)
+    fn wg_syncconf(&self, link: &Link, config: &str) -> Result<(), HostError> {
+        self.host.wg_syncconf(link, config)
     }
 
-    fn set_phone_route(&self, host: HostNumber, mtu: u16) -> Result<(), HostError> {
-        self.host.set_phone_route(host, mtu)
+    fn set_phone_route(&self, link: &Link, host: HostNumber, mtu: u16) -> Result<(), HostError> {
+        self.host.set_phone_route(link, host, mtu)
     }
 
-    fn remove_phone_route(&self, host: HostNumber) -> Result<(), HostError> {
-        self.host.remove_phone_route(host)
+    fn remove_phone_route(&self, link: &Link, host: HostNumber) -> Result<(), HostError> {
+        self.host.remove_phone_route(link, host)
     }
 
     fn reload_sing_box(&self) -> Result<(), HostError> {
@@ -351,6 +361,14 @@ impl<H: Host> Host for HeldReload<'_, H> {
 
     fn tcp_reachable(&self, address: SocketAddrV4, timeout: Duration) -> bool {
         self.host.tcp_reachable(address, timeout)
+    }
+
+    fn load_sysctl(&self, path: &Path) -> Result<(), HostError> {
+        self.host.load_sysctl(path)
+    }
+
+    fn run(&self, command: &[&str]) -> Result<String, HostError> {
+        self.host.run(command)
     }
 }
 
@@ -436,9 +454,8 @@ mod system {
     use overlay_core::FileMode;
     use shared::{HostNumber, hub::HUB_CONFIG_PATH};
 
-    use super::{
-        DirMode, HUB_UNIT, Host, HostError, SING_BOX_UNIT, UnitAction, UnitState, WG_INTERFACE,
-    };
+    use super::{DirMode, HUB_UNIT, Host, HostError, SING_BOX_UNIT, UnitAction, UnitState};
+    use crate::link::Link;
 
     /// The hub itself: files through std, commands through `wg`, `ip` and `systemctl`.
     #[derive(Debug, Default, Clone, Copy)]
@@ -475,43 +492,49 @@ mod system {
             write().map_err(|source| file_error("write", path, source))
         }
 
-        fn wg_latest_handshakes(&self) -> Result<String, HostError> {
+        fn wg_latest_handshakes(&self, link: &Link) -> Result<String, HostError> {
             run(
                 "wg show latest-handshakes",
                 "wg",
-                &["show", WG_INTERFACE, "latest-handshakes"],
+                &["show", link.interface.name(), "latest-handshakes"],
                 None,
             )
         }
 
-        fn wg_syncconf(&self, config: &str) -> Result<(), HostError> {
+        fn wg_syncconf(&self, link: &Link, config: &str) -> Result<(), HostError> {
             run(
                 "wg syncconf",
                 "wg",
-                &["syncconf", WG_INTERFACE, "/dev/stdin"],
+                &["syncconf", link.interface.name(), "/dev/stdin"],
                 Some(config),
             )
             .map(drop)
         }
 
-        fn set_phone_route(&self, host: HostNumber, mtu: u16) -> Result<(), HostError> {
-            let route = host_route(host);
+        fn set_phone_route(
+            &self,
+            link: &Link,
+            host: HostNumber,
+            mtu: u16,
+        ) -> Result<(), HostError> {
+            let route = host_route(link, host);
             let mtu = mtu.to_string();
+            let device = link.interface.name();
             run(
                 "ip route replace",
                 "ip",
-                &["route", "replace", &route, "dev", WG_INTERFACE, "mtu", &mtu],
+                &["route", "replace", &route, "dev", device, "mtu", &mtu],
                 None,
             )
             .map(drop)
         }
 
-        fn remove_phone_route(&self, host: HostNumber) -> Result<(), HostError> {
-            let route = host_route(host);
+        fn remove_phone_route(&self, link: &Link, host: HostNumber) -> Result<(), HostError> {
+            let route = host_route(link, host);
             match run(
                 "ip route del",
                 "ip",
-                &["route", "del", &route, "dev", WG_INTERFACE],
+                &["route", "del", &route, "dev", link.interface.name()],
                 None,
             ) {
                 Err(HostError::Command { stderr, .. }) if stderr.contains("No such process") => {
@@ -614,6 +637,32 @@ mod system {
         fn tcp_reachable(&self, address: SocketAddrV4, timeout: Duration) -> bool {
             TcpStream::connect_timeout(&address.into(), timeout).is_ok()
         }
+
+        fn load_sysctl(&self, path: &Path) -> Result<(), HostError> {
+            let path = path.to_string_lossy();
+            run("sysctl -p", "sysctl", &["-p", &path], None).map(drop)
+        }
+
+        fn run(&self, command: &[&str]) -> Result<String, HostError> {
+            let failed = |detail: String| HostError::Run {
+                command: command.join(" "),
+                detail,
+            };
+            let (program, args) = command
+                .split_first()
+                .ok_or_else(|| failed("no program".to_owned()))?;
+            let output = Command::new(program)
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|error| failed(error.to_string()))?;
+            if output.status.success() {
+                Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+            } else {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                Err(failed(format!("{}: {}", output.status, stderr.trim())))
+            }
+        }
     }
 
     fn file_error(action: &'static str, path: &Path, source: std::io::Error) -> HostError {
@@ -634,8 +683,8 @@ mod system {
         path.with_file_name(format!(".{name}.groupn-new"))
     }
 
-    fn host_route(host: HostNumber) -> String {
-        format!("{}/32", host.address())
+    fn host_route(link: &Link, host: HostNumber) -> String {
+        format!("{}/32", host.address(link.overlay))
     }
 
     fn run(

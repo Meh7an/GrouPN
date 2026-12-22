@@ -144,7 +144,7 @@ impl FirstRun {
         match answer {
             Ok(summary) => {
                 self.device = summary.peer.name().as_str().to_owned();
-                self.address = summary.peer.address().to_string();
+                self.address = summary.peer.address(summary.overlay).to_string();
                 self.file_error = None;
                 self.bundle = Some(bundle);
                 self.step = FirstRunStep::Review;
@@ -222,6 +222,7 @@ mod tests {
         BundleSummary {
             peer: Peer::new(name, DeviceKind::Node, host, Vec::new()).unwrap(),
             exits: vec![shared::Exit::Reality],
+            overlay: shared::Overlay::DEFAULT,
         }
     }
 

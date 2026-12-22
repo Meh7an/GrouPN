@@ -4,7 +4,7 @@
 //! app announces its own list again within a minute, so its page says so.
 
 use shared::{
-    AdminAction, DeviceKind, HostNumber, ServiceEntry, ServiceSpec,
+    AdminAction, DeviceKind, HostNumber, Overlay, ServiceEntry, ServiceSpec,
     api::{MAX_SERVICES, PeerList, ServiceList},
 };
 
@@ -16,6 +16,8 @@ pub struct ServicesPeerRow {
     pub name: String,
     pub kind: DeviceKind,
     pub host: HostNumber,
+    /// The hub's overlay, which the address is in.
+    pub overlay: Overlay,
     pub count: usize,
 }
 
@@ -32,7 +34,7 @@ impl ServicesPeerRow {
     /// "10.66.0.24 · 3 services", the row's second line.
     pub fn detail(&self) -> String {
         let count = text::count(self.count, strings::SERVICES_ONE, strings::services_many);
-        [self.host.address().to_string(), count].join(strings::LINE_SEPARATOR)
+        [self.host.address(self.overlay).to_string(), count].join(strings::LINE_SEPARATOR)
     }
 
     pub fn accessible_name(&self) -> String {
@@ -163,8 +165,13 @@ impl AdminServices {
         self.editor.as_mut().map(|(editor, _)| editor)
     }
 
-    /// Takes the peers and every announced service, read together.
-    pub fn finish_load(&mut self, answer: Result<(PeerList, ServiceList), CallFailure>) {
+    /// Takes the peers and every announced service, read together, the peers in the hub's
+    /// `overlay`.
+    pub fn finish_load(
+        &mut self,
+        answer: Result<(PeerList, ServiceList), CallFailure>,
+        overlay: Overlay,
+    ) {
         match answer {
             Ok((peers, services)) => {
                 let mut rows: Vec<ServicesPeerRow> = peers
@@ -176,6 +183,7 @@ impl AdminServices {
                             name: peer.name().to_string(),
                             kind: peer.kind(),
                             host: peer.host(),
+                            overlay,
                             count: services
                                 .services
                                 .iter()

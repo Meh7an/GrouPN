@@ -2,7 +2,7 @@
 //! `backend` crate. The router takes `backend`'s `TunPlatform` as it is.
 
 use ::backend::linux::{LinuxProbe, TunPlatform, WireGuard};
-use shared::{ClientProfile, PortHealth};
+use shared::{ClientProfile, Overlay, PortHealth};
 
 use crate::{
     iface,
@@ -71,11 +71,11 @@ impl TunnelBackend for WireGuard {
     }
 
     fn interface(&self, profile: &ClientProfile) -> Option<OverlayInterface> {
-        iface::holding(profile.peer.address())
+        iface::holding(profile.address())
     }
 
-    async fn nudge(&self) -> Result<(), BackendError> {
-        WireGuard::nudge(self)
+    async fn nudge(&self, overlay: Overlay) -> Result<(), BackendError> {
+        WireGuard::nudge(self, overlay)
             .await
             .map_err(|error| BackendError::new(described(&error)))
     }

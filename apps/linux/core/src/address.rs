@@ -7,7 +7,7 @@ use std::net::Ipv4Addr;
 
 use contract::Error;
 use shared::{
-    AddressLease, HostNumber,
+    AddressLease, HostNumber, Overlay,
     api::{ApiError, FreeAddresses},
 };
 
@@ -72,6 +72,11 @@ impl AddressChange {
         format!("{a}.{b}.{c}.")
     }
 
+    /// The hub's overlay: the /24 of this device's address.
+    fn overlay(&self) -> Overlay {
+        Overlay::containing(self.current)
+    }
+
     pub fn intro(&self) -> String {
         strings::address_change_now(&self.current.to_string())
     }
@@ -91,7 +96,7 @@ impl AddressChange {
         self.host = parse_host(text);
         self.field_error = match self.host {
             None => Some(strings::ADDRESS_NOT_A_NUMBER.to_owned()),
-            Some(host) if host.address() == self.current => {
+            Some(host) if host.address(self.overlay()) == self.current => {
                 Some(strings::address_is_current(&self.current.to_string()))
             }
             Some(_) => None,
@@ -165,11 +170,14 @@ impl AddressChange {
         self.changing = false;
         match answer {
             Ok(lease) => {
-                self.moved = Some(lease.address());
+                self.moved = Some(lease.address(self.overlay()));
                 true
             }
             Err(CallFailure::Refused(Error::Server(taken @ ApiError::AddressTaken { .. }))) => {
-                self.field_error = Some(names::describe_refusal(&Error::Server(taken)));
+                self.field_error = Some(names::describe_refusal_in(
+                    &Error::Server(taken),
+                    self.overlay(),
+                ));
                 false
             }
             Err(CallFailure::Unavailable) => {

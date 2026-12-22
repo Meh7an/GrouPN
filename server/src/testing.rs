@@ -15,7 +15,9 @@ use crate::{
     db,
     engine::{ENGINE_MARKER, Engine},
     host::fake::FakeHost,
-    import, render,
+    import,
+    link::WgInterface,
+    render,
 };
 
 pub(crate) const CASES: [&str; 3] = ["base", "cdn-edge-subnets", "cdn-no-edge-no-apps"];
@@ -66,8 +68,8 @@ pub(crate) fn installed_host(case: &str) -> FakeHost {
     server_paths(case)
         .iter()
         .fold(FakeHost::default(), |host, path| {
-            let installed = render::installed_path(path).unwrap();
-            host.with_file(installed, &case_file(case, path))
+            let installed = render::installed_path(path, &WgInterface::default()).unwrap();
+            host.with_file(&installed, &case_file(case, path))
         })
 }
 
@@ -79,7 +81,8 @@ pub(crate) fn hub_engine_host(case: &str, conn: &mut SqliteConnection) -> FakeHo
     files
         .iter()
         .fold(installed_host(case), |host, file| {
-            host.with_file(render::installed_path(&file.path).unwrap(), &file.contents)
+            let installed = render::installed_path(&file.path, &WgInterface::default()).unwrap();
+            host.with_file(&installed, &file.contents)
         })
         .with_file(ENGINE_MARKER, Engine::Hub.marker())
 }

@@ -21,6 +21,7 @@ pub fn probe_services(
     host: &impl Host,
     now: Timestamp,
 ) -> Result<usize, Error> {
+    let overlay = repo::load_overlay(conn)?;
     let peers = repo::active_peers(conn)?;
     let targets: Vec<(PeerName, NonZeroU16, SocketAddrV4)> = repo::services(conn)?
         .into_iter()
@@ -30,7 +31,7 @@ pub fn probe_services(
                 .iter()
                 .find(|peer| peer.peer.name() == &stored.peer)?
                 .peer
-                .address();
+                .address(overlay);
             let port = stored.service.spec.port;
             Some((stored.peer, port, SocketAddrV4::new(address, port.get())))
         })

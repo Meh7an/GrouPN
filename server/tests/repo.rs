@@ -17,9 +17,9 @@ use server::db::{
 };
 use shared::{
     AccessLevel, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AuditEntry, AuditOutcome, CdnKeys,
-    CdnPort, CdnSettings, DeviceKind, Host, HostNumber, KeyFingerprint, Peer, PeerName, Protocol,
-    Reachability, ServerSettings, ServerState, ServiceSpec, Timestamp, VlessUuid, WgPrivateKey,
-    WgPublicKey,
+    CdnPort, CdnSettings, DeviceKind, Host, HostNumber, KeyFingerprint, Overlay, Peer, PeerName,
+    Protocol, Reachability, ServerSettings, ServerState, ServiceSpec, Timestamp, VlessUuid,
+    WgPrivateKey, WgPublicKey,
     api::{ApiError, Nonce},
 };
 use tempfile::TempDir;
@@ -175,16 +175,25 @@ fn test_settings_round_trip_with_and_without_cdn() {
             origin_port: CdnPort::new(8443).unwrap(),
             edge: Some("104.16.0.1".parse::<Host>().unwrap()),
         }),
+        overlay: Overlay::DEFAULT,
+        reality_port: 443,
     };
     repo::save_settings(&mut conn, &settings).unwrap();
     assert_eq!(
         repo::load_settings(&mut conn).unwrap(),
         Some(settings.clone())
     );
+    assert_eq!(repo::load_overlay(&mut conn).unwrap(), Overlay::DEFAULT);
 
     settings.cdn = None;
+    settings.overlay = "10.67.0.0/24".parse().unwrap();
+    settings.reality_port = 8443;
     repo::save_settings(&mut conn, &settings).unwrap();
-    assert_eq!(repo::load_settings(&mut conn).unwrap(), Some(settings));
+    assert_eq!(
+        repo::load_settings(&mut conn).unwrap(),
+        Some(settings.clone())
+    );
+    assert_eq!(repo::load_overlay(&mut conn).unwrap(), settings.overlay);
 }
 
 #[test]

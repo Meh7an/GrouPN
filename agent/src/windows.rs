@@ -2,7 +2,7 @@
 //! `backend` crate. The router takes `backend`'s `TunPlatform` as it is.
 
 use ::backend::windows::{TunPlatform, WindowsProbe, WireGuard};
-use shared::{ClientProfile, PortHealth};
+use shared::{ClientProfile, Overlay, PortHealth};
 
 use crate::{
     parts::{
@@ -79,8 +79,8 @@ impl TunnelBackend for WireGuard {
         })
     }
 
-    async fn nudge(&self) -> Result<(), BackendError> {
-        WireGuard::nudge(self).map_err(|error| BackendError::new(described(&error)))
+    async fn nudge(&self, overlay: Overlay) -> Result<(), BackendError> {
+        WireGuard::nudge(self, overlay).map_err(|error| BackendError::new(described(&error)))
     }
 }
 

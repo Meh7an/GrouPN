@@ -7,6 +7,7 @@ use crate::{
     db::repo::{self, StoredPeer},
     error::Error,
     host::{Host, HostError},
+    link::Link,
 };
 
 const COMMAND: &str = "wg show latest-handshakes";
@@ -72,8 +73,9 @@ pub fn peer_statuses(
     host: &impl Host,
     now: Timestamp,
 ) -> Result<Vec<PeerStatus>, Error> {
+    let link = Link::read(conn, host)?;
     let peers = repo::active_peers(conn)?;
-    let handshakes = parse_handshakes(&host.wg_latest_handshakes()?)?;
+    let handshakes = parse_handshakes(&host.wg_latest_handshakes(&link)?)?;
     Ok(presence(&peers, &handshakes, now))
 }
 

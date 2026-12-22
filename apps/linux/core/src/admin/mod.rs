@@ -21,7 +21,7 @@ use contract::{
     v1::{ExportedFile, QrCode},
 };
 use shared::{
-    AdminAction, AgentStatus, ConnectionState, PeerName, Profile, Timestamp,
+    AdminAction, AgentStatus, ConnectionState, Overlay, PeerName, Profile, Timestamp,
     api::{AdminSettings, ApiError, AuditLog, FreeAddresses, PeerList, ServiceList},
 };
 
@@ -90,6 +90,8 @@ pub enum AdminRead {
 pub struct AdminRequest {
     pub key: SshKey,
     pub action: AdminAction,
+    /// The hub's overlay, in which the action's addresses are shown.
+    pub overlay: Overlay,
 }
 
 /// What a signed action did, as far as the app needs it.
@@ -254,6 +256,8 @@ pub struct AdminModel {
     pub services: AdminServices,
     /// The Server Settings area and its dialogs.
     pub settings: ServerSettings,
+    /// The hub's overlay, the /24 of this device's address in the last status.
+    overlay: Overlay,
 }
 
 impl std::fmt::Debug for AdminModel {
@@ -299,6 +303,7 @@ impl AdminModel {
             audit_error: None,
             services: AdminServices::default(),
             settings: ServerSettings::default(),
+            overlay: Overlay::DEFAULT,
         }
     }
 
@@ -456,6 +461,9 @@ impl AdminModel {
 
     /// Takes a status from the agent's stream.
     pub fn apply(&mut self, status: &AgentStatus) {
+        if let Some(address) = status.address {
+            self.overlay = Overlay::containing(address);
+        }
         let (connected, internet) = match &status.connection {
             ConnectionState::Connected { selection, .. } => {
                 (true, selection.profile == Profile::Internet)
@@ -602,6 +610,7 @@ impl AdminModel {
         Some(AdminRequest {
             key,
             action: AdminAction::Unlock,
+            overlay: self.overlay,
         })
     }
 
@@ -647,8 +656,11 @@ impl AdminModel {
     pub fn finish_load_peers(&mut self, answer: Result<PeerList, CallFailure>) {
         match answer {
             Ok(list) => {
-                let mut rows: Vec<AdminPeerRow> =
-                    list.peers.iter().map(AdminPeerRow::from_status).collect();
+                let mut rows: Vec<AdminPeerRow> = list
+                    .peers
+                    .iter()
+                    .map(|status| AdminPeerRow::from_status(status, self.overlay))
+                    .collect();
                 rows.sort_by_key(|row| row.host);
                 self.peers = rows;
                 self.peers_error = None;
@@ -660,7 +672,7 @@ impl AdminModel {
     /// Opens Add a Peer, and reads the free addresses for it.
     pub fn open_add(&mut self) {
         if self.can_change() && self.section == Section::Peers {
-            self.add_form = Some(AddPeerForm::default());
+            self.add_form = Some(AddPeerForm::new(self.overlay));
             self.want(AdminRead::Free);
         }
     }
@@ -748,7 +760,7 @@ impl AdminModel {
                 self.want(AdminRead::Peers);
             }
             Err(failure) => {
-                let reason = describe(failure);
+                let reason = describe_in(failure, self.overlay);
                 match server_refusal(failure) {
                     Some(ApiError::NameTaken { .. }) => form.refuse_name(reason),
                     Some(ApiError::AddressTaken { .. }) => form.host.refuse(reason),
@@ -795,13 +807,13 @@ impl AdminModel {
                 let address = form
                     .host
                     .host()
-                    .map(|host| host.address().to_string())
+                    .map(|host| host.address(self.overlay).to_string())
                     .unwrap_or_default();
                 self.notice = Some(strings::admin_moved(&form.row.name, &address));
                 self.move_form = None;
                 self.want(AdminRead::Peers);
             }
-            Err(failure) => form.host.refuse(describe(failure)),
+            Err(failure) => form.host.refuse(describe_in(failure, self.overlay)),
         }
     }
 
@@ -912,7 +924,7 @@ impl AdminModel {
                 self.audit = log
                     .entries
                     .iter()
-                    .map(|entry| AuditRow::from_entry(entry, self.clock.as_ref()))
+                    .map(|entry| AuditRow::from_entry(entry, self.overlay, self.clock.as_ref()))
                     .collect();
                 self.audit_loaded = true;
                 self.audit_error = None;
@@ -932,7 +944,7 @@ impl AdminModel {
     }
 
     pub fn finish_load_services(&mut self, answer: Result<(PeerList, ServiceList), CallFailure>) {
-        self.services.finish_load(answer);
+        self.services.finish_load(answer, self.overlay);
     }
 
     /// Opens the add dialog, or the edit dialog for a service of the open peer.
@@ -1103,7 +1115,11 @@ impl AdminModel {
             .key
             .clone()
             .ok_or_else(|| strings::ADMIN_LOCKED.to_owned())?;
-        Ok(AdminRequest { key, action })
+        Ok(AdminRequest {
+            key,
+            action,
+            overlay: self.overlay,
+        })
     }
 
     /// Starts a change made from a row, whose refusal shows above the list.
@@ -1217,6 +1233,17 @@ pub fn describe(failure: &AdminFailure) -> String {
     match failure {
         AdminFailure::Call(failure) => names::describe(failure),
         AdminFailure::NotSigned => strings::ADMIN_NOT_SIGNED.to_owned(),
+    }
+}
+
+/// Words a failed admin action on a page that changes addresses, so a taken address is named
+/// in the hub's `overlay`.
+fn describe_in(failure: &AdminFailure, overlay: Overlay) -> String {
+    match failure {
+        AdminFailure::Call(CallFailure::Refused(error)) => {
+            names::describe_refusal_in(error, overlay)
+        }
+        _ => describe(failure),
     }
 }
 

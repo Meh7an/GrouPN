@@ -7,7 +7,7 @@
 use contract::v1;
 use shared::{
     AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry,
-    AuditOutcome, DeviceKind, KeyFingerprint, PeerName, Timestamp,
+    AuditOutcome, DeviceKind, KeyFingerprint, Overlay, PeerName, Timestamp,
     api::{
         ADMIN_SIGNATURE_NAMESPACE, AdminChallenge, AdminSettings, ApiError, AuditLog, Nonce,
         SignedAdminAction, cdn_root_step, check_cdn,
@@ -119,7 +119,11 @@ impl Admin {
         let result = proof
             .and_then(|()| self.check(&challenge.action))
             .and_then(|()| match self.change_settings(&challenge.action) {
-                Some(outcome) => Ok(contract::admin_outcome_to_proto(outcome, |_| Vec::new())),
+                Some(outcome) => Ok(contract::admin_outcome_to_proto(
+                    outcome,
+                    Overlay::DEFAULT,
+                    |_| Vec::new(),
+                )),
                 None => play(&challenge.action),
             });
         let outcome = match &result {
@@ -198,7 +202,7 @@ pub(crate) fn outcome_of(action: &AdminAction, kind: Option<DeviceKind>) -> v1::
             AdminOutcome::SettingsChanged { root_step: None }
         }
     };
-    contract::admin_outcome_to_proto(outcome, |_| Vec::new())
+    contract::admin_outcome_to_proto(outcome, Overlay::DEFAULT, |_| Vec::new())
 }
 
 fn bundle_of(name: &PeerName, kind: Option<DeviceKind>) -> v1::AdminOutcome {

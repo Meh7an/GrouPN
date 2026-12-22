@@ -322,6 +322,7 @@ async fn test_admin_actions_are_signed_by_the_ssh_agent_and_verified() {
         let request = AdminRequest {
             key: key.clone(),
             action,
+            overlay: shared::Overlay::DEFAULT,
         };
         gateway.admin(&ssh, request)
     };
@@ -378,7 +379,17 @@ fn admin_fixture() -> (Gateway, SshAgentClient, [SocketFile; 2]) {
 
 async fn run_admin(gateway: &Gateway, ssh: &SshAgentClient, action: AdminAction) -> AdminAnswer {
     let key = ssh.list_keys().await.unwrap().usable.remove(0);
-    gateway.admin(ssh, AdminRequest { key, action }).await
+    let overlay = shared::Overlay::DEFAULT;
+    gateway
+        .admin(
+            ssh,
+            AdminRequest {
+                key,
+                action,
+                overlay,
+            },
+        )
+        .await
 }
 
 #[tokio::test]
@@ -469,6 +480,7 @@ async fn test_a_key_off_the_admin_list_is_refused_after_signing() {
             AdminRequest {
                 key,
                 action: AdminAction::Unlock,
+                overlay: shared::Overlay::DEFAULT,
             },
         )
         .await;

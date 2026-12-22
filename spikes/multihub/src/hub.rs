@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::Context;
 use overlay_core::TransportConfig;
-use shared::{Exit, Ipv4Network, bundle::BundleFile, method::OVERLAY_PREFIX_LEN};
+use shared::{Exit, Ipv4Network, Overlay, bundle::BundleFile};
 use tokio::{
     io::{ReadHalf, WriteHalf},
     sync::{mpsc, watch},
@@ -91,7 +91,7 @@ impl Hub {
 
         let (address, prefix_len) = spec
             .overlay
-            .unwrap_or((profile.peer.address(), OVERLAY_PREFIX_LEN));
+            .unwrap_or((profile.address(), Overlay::PREFIX_LEN));
         let allowed = match spec.overlay {
             Some(_) => vec![Ipv4Network::new(
                 wireguard::mask(address, prefix_len),

@@ -140,7 +140,7 @@ impl Session {
             Arc::clone(&host),
             Arc::clone(&protector),
             Interface {
-                overlay_address: (profile.peer.address(), overlay_prefix),
+                overlay_address: (profile.address(), overlay_prefix),
                 routes,
             },
             Overlay::new(overlay_networks.iter().filter_map(ipv4_network)),

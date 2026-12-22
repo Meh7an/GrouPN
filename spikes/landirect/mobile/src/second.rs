@@ -67,8 +67,8 @@ impl Config {
         let profile =
             shared::bundle::BundleFile::read(bundle).map_err(|error| error.to_string())?;
         let mut config = Self {
-            address: profile.peer.address(),
-            prefix_len: shared::method::OVERLAY_PREFIX_LEN,
+            address: profile.address(),
+            prefix_len: shared::Overlay::PREFIX_LEN,
             profile,
             dial: None,
             frame_port: 51822,

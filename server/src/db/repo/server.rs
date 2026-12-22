@@ -1,7 +1,7 @@
 use std::net::Ipv4Addr;
 
 use diesel::{OptionalExtension, QueryDsl, RunQueryDsl, SelectableHelper, SqliteConnection};
-use shared::{CdnKeys, CdnSettings, ServerKeys, ServerSettings};
+use shared::{CdnKeys, CdnSettings, Overlay, ServerKeys, ServerSettings};
 
 use super::corrupt;
 use crate::db::{
@@ -91,6 +91,8 @@ pub fn save_settings(
         cdn_domain: cdn.map(|cdn| &cdn.domain),
         cdn_origin_port: cdn.map(|cdn| cdn.origin_port),
         cdn_edge: cdn.and_then(|cdn| cdn.edge.as_ref()),
+        overlay: server_settings.overlay,
+        reality_port: i32::from(server_settings.reality_port),
     };
     diesel::replace_into(settings::table)
         .values(&row)
@@ -111,6 +113,14 @@ pub fn load_settings(conn: &mut SqliteConnection) -> Result<Option<ServerSetting
         .transpose()
 }
 
+/// Returns the hub's overlay: the settings' own, or [`Overlay::DEFAULT`] before they are stored.
+///
+/// # Errors
+/// As [`load_settings`].
+pub fn load_overlay(conn: &mut SqliteConnection) -> Result<Overlay, DbError> {
+    Ok(load_settings(conn)?.map_or(Overlay::DEFAULT, |settings| settings.overlay))
+}
+
 fn settings_from_row(row: SettingsRow) -> Result<ServerSettings, DbError> {
     const TABLE: &str = "settings";
     let server_address: Ipv4Addr = row
@@ -119,6 +129,8 @@ fn settings_from_row(row: SettingsRow) -> Result<ServerSettings, DbError> {
         .map_err(|_| corrupt(TABLE, "server_address"))?;
     let node_mtu = u16::try_from(row.node_mtu).map_err(|_| corrupt(TABLE, "node_mtu"))?;
     let app_mtu = u16::try_from(row.app_mtu).map_err(|_| corrupt(TABLE, "app_mtu"))?;
+    let reality_port =
+        u16::try_from(row.reality_port).map_err(|_| corrupt(TABLE, "reality_port"))?;
     let cdn = match (row.cdn_domain, row.cdn_origin_port, row.cdn_edge) {
         (Some(domain), Some(origin_port), edge) => Some(CdnSettings {
             domain,
@@ -134,5 +146,7 @@ fn settings_from_row(row: SettingsRow) -> Result<ServerSettings, DbError> {
         node_mtu,
         app_mtu,
         cdn,
+        overlay: row.overlay,
+        reality_port,
     })
 }

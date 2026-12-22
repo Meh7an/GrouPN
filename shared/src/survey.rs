@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     api::SERVER_PORT,
     method::{FRAME_PORT, REALITY_PORT, WG_PORT},
+    setup::SetupRecord,
     time::Timestamp,
 };
 
@@ -310,6 +311,9 @@ pub struct GroupnInstall {
     pub units: Vec<Unit>,
     /// Its data and config paths that exist.
     pub paths: Vec<PathEntry>,
+    /// What the last `groupn hub setup` left, when one ran (v0.3 M1.2).
+    #[serde(default)]
+    pub setup: Option<SetupRecord>,
 }
 
 /// A path that exists on the host.

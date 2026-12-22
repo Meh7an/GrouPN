@@ -22,10 +22,7 @@ use router::Network;
 use rtnetlink::packet_core::{
     NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
 };
-use shared::{
-    ClientProfile, Ipv4Network, Timestamp,
-    method::{LOCAL_FRAME_UDP_PORT, SERVER_OVERLAY_ADDRESS},
-};
+use shared::{ClientProfile, Ipv4Network, Overlay, Timestamp, method::LOCAL_FRAME_UDP_PORT};
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::Mutex;
 
@@ -110,7 +107,7 @@ impl WireGuard {
             .delete_link(LINK_NAME)
             .await
             .map_err(Error::kernel("removing the link up before"))?;
-        let address = IpAddr::V4(profile.peer.address());
+        let address = IpAddr::V4(profile.address());
         if let Some(index) = netlink
             .holder_of(address)
             .await
@@ -168,7 +165,7 @@ impl WireGuard {
             return Ok(false);
         };
         let holder = netlink
-            .holder_with_prefix(IpAddr::V4(profile.peer.address()))
+            .holder_with_prefix(IpAddr::V4(profile.address()))
             .await
             .map_err(Error::kernel("reading this machine's addresses"))?;
         let made_with = holder.and_then(|(_, prefix)| RoutePolicy::from_address_prefix_len(prefix));
@@ -236,14 +233,14 @@ impl WireGuard {
     ///
     /// # Errors
     /// Returns why the link or the socket failed; a missing link is [`io::ErrorKind::NotFound`].
-    pub async fn nudge(&self) -> io::Result<()> {
+    pub async fn nudge(&self, overlay: Overlay) -> io::Result<()> {
         let netlink = Netlink::connect()?;
         let link = netlink.link(LINK_NAME).await?.ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("{LINK_NAME} is not up"))
         })?;
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
         socket.bind_device_by_index_v4(NonZeroU32::new(link.index))?;
-        let hub = SocketAddr::from((SERVER_OVERLAY_ADDRESS, DISCARD_PORT));
+        let hub = SocketAddr::from((overlay.server_address(), DISCARD_PORT));
         socket.send_to(&[0], &hub.into())?;
         Ok(())
     }
@@ -284,7 +281,7 @@ async fn set_up(
     netlink
         .add_address(
             index,
-            IpAddr::V4(profile.peer.address()),
+            IpAddr::V4(profile.address()),
             policy.address_prefix_len(),
         )
         .await
@@ -321,7 +318,7 @@ fn routes(profile: &ClientProfile, policy: RoutePolicy) -> Vec<Route> {
         mtu: Some(u32::from(profile.app_mtu)),
         ..Route::on_link(
             Network {
-                address: IpAddr::V4(host.address()),
+                address: IpAddr::V4(host.address(profile.overlay)),
                 prefix_len: 32,
             },
             LINK_NAME,
@@ -507,6 +504,7 @@ mod tests {
                 reality_public_key: RealityPublicKey::from_bytes([3; 32]),
                 short_id: ShortId::from_bytes([2; 8]),
                 wg_public_key: WgPublicKey::from_bytes([9; 32]),
+                reality_port: 443,
             },
             cdn: None,
             lan_routes: vec![
@@ -516,6 +514,7 @@ mod tests {
             app_hosts: vec![HostNumber::new(30).unwrap(), HostNumber::new(31).unwrap()],
             node_mtu: 60000,
             app_mtu: 9000,
+            overlay: Overlay::DEFAULT,
         }
     }
 

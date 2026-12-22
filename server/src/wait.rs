@@ -8,8 +8,6 @@ use std::{
     time::Duration,
 };
 
-use shared::method::REALITY_PORT;
-
 use crate::host::{Host, HostError, UnitState};
 
 /// How long a started engine has to come up.
@@ -55,15 +53,20 @@ enum Pending {
     Crashed(String),
 }
 
-/// Waits until every unit in `units` is active and `127.0.0.1:443` accepts a connection. A unit
-/// that was started and is `failed` or `activating` crashed or waits to restart, so waiting
-/// longer cannot help and the wait ends at once; a unit that is `inactive` may not have
-/// registered yet.
+/// Waits until every unit in `units` is active and `127.0.0.1:<reality_port>` accepts a
+/// connection. A unit that was started and is `failed` or `activating` crashed or waits to
+/// restart, so waiting longer cannot help and the wait ends at once; a unit that is `inactive`
+/// may not have registered yet.
 ///
 /// # Errors
 /// [`WaitError::NotReady`] naming what was still missing at the end; [`WaitError::Host`].
-pub fn wait_ready(host: &impl Host, units: &[&str], patience: Patience) -> Result<(), WaitError> {
-    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, REALITY_PORT);
+pub fn wait_ready(
+    host: &impl Host,
+    units: &[&str],
+    reality_port: u16,
+    patience: Patience,
+) -> Result<(), WaitError> {
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, reality_port);
     let mut waiting_for = String::new();
     for attempt in 0..patience.tries.max(1) {
         if attempt > 0 {

@@ -24,10 +24,7 @@ use std::{
 };
 
 use router::socket2::Domain;
-use shared::{
-    ClientProfile, Ipv4Network,
-    method::{OVERLAY_PREFIX_LEN, overlay_network},
-};
+use shared::{ClientProfile, Ipv4Network, Overlay};
 
 /// What WireGuard's own interface routes: everything the profile lists, or nothing but the
 /// pinned services the router sends into it.
@@ -58,7 +55,7 @@ impl RoutePolicy {
     /// The prefix length of the overlay address on the interface.
     pub const fn address_prefix_len(self) -> u8 {
         match self {
-            Self::Full => OVERLAY_PREFIX_LEN,
+            Self::Full => Overlay::PREFIX_LEN,
             Self::PinnedOnly => 32,
         }
     }
@@ -72,7 +69,7 @@ impl RoutePolicy {
     /// `None` for one this crate did not make.
     pub const fn from_address_prefix_len(prefix_len: u8) -> Option<Self> {
         match prefix_len {
-            OVERLAY_PREFIX_LEN => Some(Self::Full),
+            Overlay::PREFIX_LEN => Some(Self::Full),
             32 => Some(Self::PinnedOnly),
             _ => None,
         }
@@ -109,7 +106,7 @@ pub(crate) fn subnet_routes(profile: &ClientProfile, policy: RoutePolicy) -> Vec
         .lan_routes
         .iter()
         .copied()
-        .filter(|network| *network != overlay_network())
+        .filter(|network| *network != profile.overlay.network())
         .collect()
 }
 
@@ -202,6 +199,7 @@ mod tests {
                 reality_public_key: RealityPublicKey::from_bytes([3; 32]),
                 short_id: ShortId::from_bytes([2; 8]),
                 wg_public_key: WgPublicKey::from_bytes([9; 32]),
+                reality_port: 443,
             },
             cdn: None,
             lan_routes: vec![
@@ -211,13 +209,14 @@ mod tests {
             app_hosts: Vec::new(),
             node_mtu: 60000,
             app_mtu: 9000,
+            overlay: Overlay::DEFAULT,
         }
     }
 
     #[test]
     fn test_full_keeps_the_overlay_prefix_and_pinned_only_is_a_host_address() {
         assert_eq!(RoutePolicy::default(), RoutePolicy::Full);
-        assert_eq!(RoutePolicy::Full.address_prefix_len(), OVERLAY_PREFIX_LEN);
+        assert_eq!(RoutePolicy::Full.address_prefix_len(), Overlay::PREFIX_LEN);
         assert_eq!(RoutePolicy::PinnedOnly.address_prefix_len(), 32);
         assert!(RoutePolicy::Full.installs_routes());
         assert!(!RoutePolicy::PinnedOnly.installs_routes());
@@ -231,6 +230,14 @@ mod tests {
 
         assert_eq!(full, ["192.168.40.0/24".parse::<Ipv4Network>().unwrap()]);
         assert!(subnet_routes(&profile, RoutePolicy::PinnedOnly).is_empty());
+
+        let mut own = profile;
+        own.overlay = "10.67.0.0/24".parse().unwrap();
+        own.lan_routes[0] = own.overlay.network();
+        assert_eq!(
+            subnet_routes(&own, RoutePolicy::Full),
+            ["192.168.40.0/24".parse::<Ipv4Network>().unwrap()]
+        );
     }
 
     #[test]
@@ -238,9 +245,9 @@ mod tests {
         let existing = |prefix| RoutePolicy::from_address_prefix_len(prefix);
         let kept = |prefix, wanted| existing(prefix) == Some(wanted);
 
-        assert!(kept(OVERLAY_PREFIX_LEN, RoutePolicy::Full));
+        assert!(kept(Overlay::PREFIX_LEN, RoutePolicy::Full));
         assert!(kept(32, RoutePolicy::PinnedOnly));
-        assert!(!kept(OVERLAY_PREFIX_LEN, RoutePolicy::PinnedOnly));
+        assert!(!kept(Overlay::PREFIX_LEN, RoutePolicy::PinnedOnly));
         assert!(!kept(32, RoutePolicy::Full));
         assert_eq!(existing(16), None, "an address this crate did not make");
     }

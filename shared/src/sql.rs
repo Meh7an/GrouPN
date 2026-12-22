@@ -17,9 +17,9 @@ use diesel::{
 
 use crate::{
     AccessLevel, AdminAction, AdminKeyAlgorithm, CdnPath, CdnPort, CertificatePem, DeviceKind,
-    DomainName, Host, HostNumber, Ipv4Network, KeyFingerprint, PeerName, PhoneApp, Protocol,
-    RealityPrivateKey, RealityPublicKey, ServiceName, ShortId, Timestamp, TlsPrivateKeyPem,
-    VlessUuid, WgPrivateKey, WgPublicKey,
+    DomainName, Host, HostNumber, Ipv4Network, KeyFingerprint, Overlay, PeerName, PhoneApp,
+    Protocol, RealityPrivateKey, RealityPublicKey, ServiceName, ShortId, Timestamp,
+    TlsPrivateKeyPem, VlessUuid, WgPrivateKey, WgPublicKey,
     api::{ApiError, Nonce},
 };
 
@@ -124,6 +124,7 @@ text_sql!(ServiceName, as_str);
 text_sql!(CertificatePem, as_str);
 text_sql!(TlsPrivateKeyPem, expose_text);
 text_sql!(Ipv4Network, to_string);
+text_sql!(Overlay, to_string);
 text_sql!(Host, to_string);
 
 enum_sql!(DeviceKind {

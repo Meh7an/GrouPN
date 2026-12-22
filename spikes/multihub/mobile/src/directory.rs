@@ -40,7 +40,7 @@ impl From<&PeerStatus> for PeerRecord {
         };
         Self {
             name: peer.name().to_string(),
-            address: peer.address().to_string(),
+            address: peer.address(shared::Overlay::DEFAULT).to_string(),
             kind: match peer.kind() {
                 DeviceKind::Node => PeerKind::Computer,
                 DeviceKind::App => PeerKind::Phone,

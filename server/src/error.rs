@@ -32,6 +32,12 @@ pub enum Error {
         crate::engine::ENGINE_MARKER
     )]
     EngineMarker { preview: String },
+    /// The interface marker holds something else than one interface name and a newline.
+    #[error(
+        "{} must hold one interface name and a newline, not {preview:?}",
+        crate::link::INTERFACE_MARKER
+    )]
+    InterfaceMarker { preview: String },
     #[error("the system random source failed")]
     Random,
 }

@@ -63,7 +63,7 @@ impl TunnelBackend for GotaTun {
         let mut device = self.device.lock().await;
         self.stop(&mut device).await;
         let networks = overlay_networks(profile);
-        let address = profile.peer.address();
+        let address = profile.address();
         let prefix_len = profile
             .lan_routes
             .iter()

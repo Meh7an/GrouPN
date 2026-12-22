@@ -490,7 +490,7 @@ impl Agent {
         if let Err(error) = self.wireguard.down().await {
             warn!(%error, "taking WireGuard down failed");
         }
-        info!(peer = %self.profile.peer.address(), "stopped");
+        info!(peer = %self.profile.address(), "stopped");
     }
 }
 

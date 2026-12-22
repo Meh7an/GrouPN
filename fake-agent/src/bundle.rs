@@ -13,7 +13,7 @@
 
 use contract::{AgentError, BundleSummary};
 use serde::Deserialize;
-use shared::{DeviceKind, Exit, Peer};
+use shared::{DeviceKind, Exit, Overlay, Peer};
 
 /// The `format` value every fake bundle carries.
 pub const FORMAT: &str = "groupn-fake-bundle/1";
@@ -41,6 +41,7 @@ pub fn read(bytes: &[u8]) -> Result<BundleSummary, AgentError> {
         DeviceKind::Node => Ok(BundleSummary {
             peer: bundle.peer,
             exits: bundle.exits,
+            overlay: Overlay::DEFAULT,
         }),
         DeviceKind::App => Err(AgentError::BundleForPhone {
             name: bundle.peer.name().clone(),
@@ -63,7 +64,10 @@ mod tests {
         let summary = read(NODE).unwrap();
         assert_eq!(summary.peer.name().as_str(), "laptop-07");
         assert_eq!(summary.peer.kind(), DeviceKind::Node);
-        assert_eq!(summary.peer.address(), Ipv4Addr::new(10, 66, 0, 21));
+        assert_eq!(
+            summary.peer.address(summary.overlay),
+            Ipv4Addr::new(10, 66, 0, 21)
+        );
         assert_eq!(summary.exits, vec![Exit::Reality]);
     }
 

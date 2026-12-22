@@ -3,7 +3,7 @@
 
 use std::net::Ipv4Addr;
 
-use shared::{AdapterId, AdapterKind, AdapterSkip, method::is_overlay_address};
+use shared::{AdapterId, AdapterKind, AdapterSkip, Overlay};
 
 /// The router's TUN and FakeIP ranges, inside `198.18.0.0/15`.
 const ROUTER_NETWORK: (Ipv4Addr, u8) = (Ipv4Addr::new(198, 18, 0, 0), 15);
@@ -37,16 +37,16 @@ pub struct Adapter {
 
 impl Adapter {
     /// Whose tunnel or virtual adapter this is. A name that says so settles it; otherwise a
-    /// tunnel or virtual adapter holding an address of the overlay, the router's ranges or the
-    /// shared space (Tailscale's) is. A wired adapter in the shared space, such as a carrier's
-    /// NAT, is no Tailscale.
-    pub fn owner(&self) -> Option<Owner> {
+    /// tunnel or virtual adapter holding an address of the hub's `overlay`, the router's ranges
+    /// or the shared space (Tailscale's) is. A wired adapter in the shared space, such as a
+    /// carrier's NAT, is no Tailscale.
+    pub fn owner(&self, overlay: Overlay) -> Option<Owner> {
         let name = self.name.to_ascii_lowercase();
         let virtual_adapter = matches!(self.kind, AdapterKind::Tunnel | AdapterKind::Virtual);
         let holds =
             |network| virtual_adapter && self.ipv4.iter().any(|&address| inside(address, network));
         if name.contains("groupn")
-            || (virtual_adapter && self.ipv4.iter().copied().any(is_overlay_address))
+            || (virtual_adapter && self.ipv4.iter().any(|&address| overlay.contains(address)))
             || holds(ROUTER_NETWORK)
         {
             Some(Owner::Groupn)
@@ -76,8 +76,8 @@ impl Adapter {
 
     /// Why the agent must not choose this adapter by itself even when it is ready: a tunnel or a
     /// virtual adapter could loop the outer socket back into a tunnel, or carry it to a VM.
-    pub fn protection(&self) -> Option<AdapterSkip> {
-        match (self.owner(), self.kind) {
+    pub fn protection(&self, overlay: Overlay) -> Option<AdapterSkip> {
+        match (self.owner(overlay), self.kind) {
             (Some(Owner::Groupn), _) => Some(AdapterSkip::GroupnTunnel),
             (Some(Owner::Tailscale), _) => Some(AdapterSkip::Tailscale),
             (None, AdapterKind::Tunnel) => Some(AdapterSkip::Vpn),
@@ -102,8 +102,8 @@ mod tests {
         let wired = adapter("eth0", AdapterKind::Wired);
 
         assert_eq!(wired.readiness(), Ok(()));
-        assert_eq!(wired.owner(), None);
-        assert_eq!(wired.protection(), None);
+        assert_eq!(wired.owner(Overlay::DEFAULT), None);
+        assert_eq!(wired.protection(Overlay::DEFAULT), None);
     }
 
     #[test]
@@ -126,9 +126,12 @@ mod tests {
         let mut by_address = adapter("utun4", AdapterKind::Tunnel);
         by_address.ipv4 = vec![Ipv4Addr::new(100, 100, 7, 1)];
 
-        assert_eq!(named.owner(), Some(Owner::Tailscale));
-        assert_eq!(by_address.owner(), Some(Owner::Tailscale));
-        assert_eq!(by_address.protection(), Some(AdapterSkip::Tailscale));
+        assert_eq!(named.owner(Overlay::DEFAULT), Some(Owner::Tailscale));
+        assert_eq!(by_address.owner(Overlay::DEFAULT), Some(Owner::Tailscale));
+        assert_eq!(
+            by_address.protection(Overlay::DEFAULT),
+            Some(AdapterSkip::Tailscale)
+        );
     }
 
     #[test]
@@ -136,8 +139,8 @@ mod tests {
         let mut carrier = adapter("eth0", AdapterKind::Wired);
         carrier.ipv4 = vec![Ipv4Addr::new(100, 72, 3, 9)];
 
-        assert_eq!(carrier.owner(), None);
-        assert_eq!(carrier.protection(), None);
+        assert_eq!(carrier.owner(Overlay::DEFAULT), None);
+        assert_eq!(carrier.protection(Overlay::DEFAULT), None);
     }
 
     #[test]
@@ -150,9 +153,28 @@ mod tests {
         overlay.ipv4 = vec![Ipv4Addr::new(10, 66, 0, 21)];
 
         for own in [named, router, overlay] {
-            assert_eq!(own.owner(), Some(Owner::Groupn), "{}", own.name);
-            assert_eq!(own.protection(), Some(AdapterSkip::GroupnTunnel));
+            assert_eq!(
+                own.owner(Overlay::DEFAULT),
+                Some(Owner::Groupn),
+                "{}",
+                own.name
+            );
+            assert_eq!(
+                own.protection(Overlay::DEFAULT),
+                Some(AdapterSkip::GroupnTunnel)
+            );
         }
+    }
+
+    #[test]
+    fn test_a_hubs_own_overlay_marks_its_tunnel_as_groupns() {
+        let own: Overlay = "10.67.0.0/24".parse().unwrap();
+        let mut utun = adapter("utun6", AdapterKind::Tunnel);
+        utun.ipv4 = vec![Ipv4Addr::new(10, 67, 0, 21)];
+
+        assert_eq!(utun.owner(own), Some(Owner::Groupn));
+        assert_eq!(utun.owner(Overlay::DEFAULT), None);
+        assert_eq!(utun.protection(Overlay::DEFAULT), Some(AdapterSkip::Vpn));
     }
 
     #[test]
@@ -161,8 +183,14 @@ mod tests {
         wireguard.ipv4 = vec![Ipv4Addr::new(10, 9, 0, 2)];
         let docker = adapter("docker0", AdapterKind::Virtual);
 
-        assert_eq!(wireguard.owner(), None);
-        assert_eq!(wireguard.protection(), Some(AdapterSkip::Vpn));
-        assert_eq!(docker.protection(), Some(AdapterSkip::Virtual));
+        assert_eq!(wireguard.owner(Overlay::DEFAULT), None);
+        assert_eq!(
+            wireguard.protection(Overlay::DEFAULT),
+            Some(AdapterSkip::Vpn)
+        );
+        assert_eq!(
+            docker.protection(Overlay::DEFAULT),
+            Some(AdapterSkip::Virtual)
+        );
     }
 }

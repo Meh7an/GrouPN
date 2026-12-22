@@ -93,12 +93,7 @@ pub(crate) fn server_files(
         ),
         GeneratedFile::new(
             "server/wg0.conf",
-            wireguard::server_conf(
-                &keys.wg_private_key,
-                settings.node_mtu,
-                settings.app_mtu,
-                &wg_peers,
-            ),
+            wireguard::server_conf(&keys.wg_private_key, settings, &wg_peers),
             FileMode::Secret,
         ),
         GeneratedFile::new(
@@ -146,7 +141,7 @@ fn reality_inbound(
     Inbound::Vless(VlessInbound {
         tag: "reality-in",
         listen: "::",
-        listen_port: REALITY_PORT,
+        listen_port: settings.reality_port,
         users: users(peers, Some(VISION_FLOW)),
         tls: InboundTls {
             enabled: true,

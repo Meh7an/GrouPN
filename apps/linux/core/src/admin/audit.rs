@@ -1,7 +1,7 @@
 //! The audit log's wording (design/screens/ScreenAdmin.dc.html): every admin change, who signed
 //! it, and the result, newest first.
 
-use shared::{AdminAction, AuditEntry, AuditOutcome, PhoneApp, Timestamp, api::ApiError};
+use shared::{AdminAction, AuditEntry, AuditOutcome, Overlay, PhoneApp, Timestamp, api::ApiError};
 
 use crate::strings;
 
@@ -32,14 +32,15 @@ pub struct AuditRow {
 }
 
 impl AuditRow {
-    pub fn from_entry(entry: &AuditEntry, clock: &dyn AdminClock) -> Self {
+    /// The line of `entry`, its addresses in the hub's `overlay`.
+    pub fn from_entry(entry: &AuditEntry, overlay: Overlay, clock: &dyn AdminClock) -> Self {
         let reason = match &entry.outcome {
             AuditOutcome::Done => None,
             AuditOutcome::Refused { reason } => Some(reason),
         };
         let title = match reason {
-            None => describe(&entry.action, true),
-            Some(_) => strings::audit_refused(&describe(&entry.action, false)),
+            None => describe(&entry.action, overlay, true),
+            Some(_) => strings::audit_refused(&describe(&entry.action, overlay, false)),
         };
         let mut parts = vec![when(entry.at, clock)];
         if let Some(signer) = &entry.signer {
@@ -83,8 +84,8 @@ pub fn when(at: Timestamp, clock: &dyn AdminClock) -> String {
 }
 
 /// "Revoked laptop-02" when `done`, else "Revoke laptop-02". A move names only the new
-/// address: the log does not keep the old one.
-pub fn describe(action: &AdminAction, done: bool) -> String {
+/// address, in the hub's `overlay`: the log does not keep the old one.
+pub fn describe(action: &AdminAction, overlay: Overlay, done: bool) -> String {
     let pick = |done_text: String, asked_text: String| if done { done_text } else { asked_text };
     match action {
         AdminAction::Unlock => if done {
@@ -94,7 +95,7 @@ pub fn describe(action: &AdminAction, done: bool) -> String {
         }
         .to_owned(),
         AdminAction::AddPeer { peer } => {
-            let (name, address) = (peer.name().as_str(), peer.address().to_string());
+            let (name, address) = (peer.name().as_str(), peer.address(overlay).to_string());
             pick(
                 strings::audit_added(name, &address),
                 strings::audit_add(name, &address),
@@ -105,7 +106,7 @@ pub fn describe(action: &AdminAction, done: bool) -> String {
             strings::audit_revoke(name.as_str()),
         ),
         AdminAction::ReaddressPeer { name, host } => {
-            let address = host.address().to_string();
+            let address = host.address(overlay).to_string();
             pick(
                 strings::audit_moved(name.as_str(), &address),
                 strings::audit_move(name.as_str(), &address),
@@ -221,7 +222,7 @@ pub(crate) mod tests {
             }),
             outcome: AuditOutcome::Done,
         };
-        let row = AuditRow::from_entry(&revoked, &clock);
+        let row = AuditRow::from_entry(&revoked, Overlay::DEFAULT, &clock);
         assert_eq!(row.title, "Revoked laptop-02");
         assert_eq!(row.detail, "Today 09:50 · signed by you@laptop-07 · done");
         assert!(!row.refused);
@@ -234,7 +235,7 @@ pub(crate) mod tests {
                 reason: ApiError::KeyNotAdmin,
             },
         };
-        let row = AuditRow::from_entry(&refused, &clock);
+        let row = AuditRow::from_entry(&refused, Overlay::DEFAULT, &clock);
         assert_eq!(row.title, "Unlock refused");
         assert_eq!(
             row.detail,
@@ -250,19 +251,32 @@ pub(crate) mod tests {
             name: "nas-04".parse().unwrap(),
             host: HostNumber::new(24).unwrap(),
         };
-        assert_eq!(describe(&moved, true), "Moved nas-04 to 10.66.0.24");
-        assert_eq!(describe(&moved, false), "Move nas-04 to 10.66.0.24");
+        assert_eq!(
+            describe(&moved, Overlay::DEFAULT, true),
+            "Moved nas-04 to 10.66.0.24"
+        );
+        assert_eq!(
+            describe(&moved, Overlay::DEFAULT, false),
+            "Move nas-04 to 10.66.0.24"
+        );
+        assert_eq!(
+            describe(&moved, "10.67.0.0/24".parse().unwrap(), true),
+            "Moved nas-04 to 10.67.0.24"
+        );
         let switched = AdminAction::SetPhoneApp {
             name: "phone-03".parse().unwrap(),
             app: PhoneApp::Groupn,
         };
-        assert_eq!(describe(&switched, true), "Switched phone-03 to GrouPN");
+        assert_eq!(
+            describe(&switched, Overlay::DEFAULT, true),
+            "Switched phone-03 to GrouPN"
+        );
         let back = AdminAction::SetPhoneApp {
             name: "phone-03".parse().unwrap(),
             app: PhoneApp::SingBox,
         };
         assert_eq!(
-            describe(&back, false),
+            describe(&back, Overlay::DEFAULT, false),
             "Switch phone-03 to the sing-box app"
         );
         assert_eq!(

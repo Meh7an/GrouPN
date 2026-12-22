@@ -10,9 +10,7 @@ use std::{
 
 use anyhow::Context;
 use overlay_core::TransportConfig;
-use shared::{
-    ClientProfile, Exit, Ipv4Network, WgPrivateKey, bundle::BundleFile, method::OVERLAY_PREFIX_LEN,
-};
+use shared::{ClientProfile, Exit, Ipv4Network, Overlay, WgPrivateKey, bundle::BundleFile};
 use tokio::{
     io::{ReadHalf, WriteHalf},
     sync::{mpsc, watch},
@@ -60,7 +58,7 @@ impl Place {
             .unwrap_or_else(|| SocketAddrV4::new(reality.server, reality.server_port));
         let (address, prefix_len) = spec
             .overlay
-            .unwrap_or((profile.peer.address(), OVERLAY_PREFIX_LEN));
+            .unwrap_or((profile.address(), Overlay::PREFIX_LEN));
         let allowed = match spec.overlay {
             Some(_) => vec![Ipv4Network::new(
                 wireguard::mask(address, prefix_len),

@@ -1,6 +1,6 @@
 //! Types and constants shared by every crate in the workspace.
 //!
-//! - [`method`]: the method's fixed overlay network and ports.
+//! - [`method`]: the method's fixed ports; [`Overlay`], a hub's own overlay network.
 //! - Peers, profiles and exit routes, and [`ClientProfile`], everything one device needs.
 //! - Routing rules (decision 9): [`RoutingRule`] and [`RuleLists`], and their rules file.
 //! - Adapter rules (v0.2 M3.3): [`AdapterRules`], and [`AdapterStatus`] for the status.
@@ -10,7 +10,8 @@
 //! - [`api`]: the messages between the agent and the server companion.
 //! - [`bundle`]: the `.groupn` file that carries a node's profile from the server to the agent.
 //! - [`hub`]: the hub server's config file, which the companion renders for `groupn-hub`.
-//! - [`survey`]: the report of a VPS's survey over SSH (v0.3 M1.1), which the planner reads.
+//! - [`survey`]: the report of a VPS's survey over SSH (v0.3 M1.1), which the planner reads;
+//!   [`setup`]: the plan made from it and what applying it did (v0.3 M1.2).
 //!
 //! Secret values (private keys, the short_id, VLESS UUIDs, the CDN's TLS key) have their own
 //! types: `Debug` and `Display` print [`REDACTED`], memory is wiped on drop, and only their
@@ -35,6 +36,7 @@ mod rules;
 mod rules_file;
 mod secret;
 mod service;
+pub mod setup;
 #[cfg(feature = "diesel")]
 mod sql;
 mod state_json;
@@ -57,10 +59,10 @@ pub use keys::{
     CertificatePem, RealityPrivateKey, RealityPublicKey, ShortId, TlsPrivateKeyPem, VlessUuid,
     WgPrivateKey, WgPublicKey,
 };
-pub use net::{DomainName, Host, HostNumber, Ipv4Network};
+pub use net::{DomainName, Host, HostNumber, Ipv4Network, Overlay};
 pub use peer::{
     AddressLease, DeviceKind, GROUPN_PHONE_MTU, ONLINE_WINDOW_SECONDS, Peer, PeerName, PeerStatus,
-    PhoneApp, Presence,
+    PhoneApp, Presence, check_outside_overlay,
 };
 pub use profile::{
     CdnEndpoint, CdnPath, CdnPort, CdnSettings, ClientProfile, Exit, Profile, ServerEndpoint,

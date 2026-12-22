@@ -13,8 +13,8 @@ use std::{
 use overlay_core::{RouterPlan, TransportConfig};
 use router::{PathLink, PhysicalPath};
 use shared::{
-    CdnEndpoint, ClientProfile, DeviceKind, DomainName, Exit, ExitFailure, Host, HostNumber, Peer,
-    PortHealth, RuleListKind, ServerEndpoint, Timestamp,
+    CdnEndpoint, ClientProfile, DeviceKind, DomainName, Exit, ExitFailure, Host, HostNumber,
+    Overlay, Peer, PortHealth, RuleListKind, ServerEndpoint, Timestamp,
 };
 use tokio::{
     io::{DuplexStream, ReadHalf, WriteHalf, duplex, split},
@@ -53,6 +53,7 @@ pub fn sample_profile() -> ClientProfile {
             reality_public_key: format!("{}IiI", "IiIi".repeat(10)).parse().unwrap(),
             short_id: "0123456789abcdef".parse().unwrap(),
             wg_public_key: format!("{}REQ=", "RERE".repeat(10)).parse().unwrap(),
+            reality_port: 443,
         },
         cdn: Some(CdnEndpoint {
             domain: "cdn.example.com".parse().unwrap(),
@@ -63,6 +64,7 @@ pub fn sample_profile() -> ClientProfile {
         app_hosts: vec![host(23)],
         node_mtu: 60000,
         app_mtu: 9000,
+        overlay: Overlay::DEFAULT,
     }
 }
 
@@ -533,7 +535,7 @@ impl TunnelBackend for Arc<FakeTunnel> {
         Some(fake_interface())
     }
 
-    async fn nudge(&self) -> Result<(), BackendError> {
+    async fn nudge(&self, _overlay: Overlay) -> Result<(), BackendError> {
         self.nudges.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }

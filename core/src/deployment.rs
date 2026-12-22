@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use shared::{
     CdnEndpoint, CdnKeys, CdnSettings, ClientKeys, ClientProfile, DeviceKind, HostNumber,
-    Ipv4Network, Peer, RuleLists, ServerEndpoint, ServerSettings, ServerState, method,
+    Ipv4Network, Overlay, Peer, RuleLists, ServerEndpoint, ServerSettings, ServerState,
 };
 
 use crate::{
@@ -92,7 +92,7 @@ impl Deployment {
     pub fn client_profile(&self, peer: &Peer) -> Result<ClientProfile, Error> {
         let keys = self.client_keys(peer)?;
         let server = &self.state.server;
-        let routes = overlay_routes(peer, &self.peers);
+        let routes = overlay_routes(self.settings.overlay, peer, &self.peers);
         Ok(ClientProfile {
             peer: peer.clone(),
             wg_private_key: keys.wg_private_key.clone(),
@@ -103,6 +103,7 @@ impl Deployment {
                 reality_public_key: server.reality_public_key,
                 short_id: server.short_id.clone(),
                 wg_public_key: server.wg_public_key,
+                reality_port: self.settings.reality_port,
             },
             cdn: self
                 .settings
@@ -118,6 +119,7 @@ impl Deployment {
             app_hosts: routes.app_hosts,
             node_mtu: self.settings.node_mtu,
             app_mtu: self.settings.app_mtu,
+            overlay: self.settings.overlay,
         })
     }
 
@@ -206,12 +208,12 @@ pub struct OverlayRoutes {
     pub app_hosts: Vec<HostNumber>,
 }
 
-/// The routes `peer` takes among `peers`, as gen.py derives them: the overlay network, then
+/// The routes `peer` takes among `peers`, as gen.py derives them: the hub's `overlay`, then
 /// every subnet the peers publish except `peer`'s own, and every phone, all in `peers`' order.
 /// The server and the agent both use it, so a peer list kept current gives the same routes as
 /// a new bundle.
-pub fn overlay_routes(peer: &Peer, peers: &[Peer]) -> OverlayRoutes {
-    let all_routes = std::iter::once(method::overlay_network()).chain(
+pub fn overlay_routes(overlay: Overlay, peer: &Peer, peers: &[Peer]) -> OverlayRoutes {
+    let all_routes = std::iter::once(overlay.network()).chain(
         peers
             .iter()
             .flat_map(|other| other.subnets().iter().cloned()),

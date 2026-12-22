@@ -25,10 +25,7 @@ use router::{
     Event, Network,
     socket2::{Domain, Protocol, Socket, Type},
 };
-use shared::{
-    ClientProfile, Ipv4Network, Timestamp,
-    method::{SERVER_OVERLAY_ADDRESS, overlay_network},
-};
+use shared::{ClientProfile, Ipv4Network, Overlay, Timestamp};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -178,7 +175,7 @@ impl WireGuard {
         if let Some(old) = running.take() {
             self.stop(old).await;
         }
-        let address = profile.peer.address();
+        let address = profile.address();
         if let Some(interface) = holder_of(address)? {
             return Err(Error::AddressTaken {
                 address: IpAddr::V4(address),
@@ -225,7 +222,7 @@ impl WireGuard {
     /// # Errors
     /// Returns why the utun or the socket failed; WireGuard not up is
     /// [`io::ErrorKind::NotFound`].
-    pub async fn nudge(&self) -> io::Result<()> {
+    pub async fn nudge(&self, overlay: Overlay) -> io::Result<()> {
         let name = self
             .running
             .lock()
@@ -236,7 +233,7 @@ impl WireGuard {
         let index = NonZeroU32::new(sys::interface_index(&name)?);
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
         socket.bind_device_by_index_v4(index)?;
-        let hub = SocketAddr::from((SERVER_OVERLAY_ADDRESS, DISCARD_PORT));
+        let hub = SocketAddr::from((overlay.server_address(), DISCARD_PORT));
         socket.send_to(&[0], &hub.into())?;
         Ok(())
     }
@@ -512,14 +509,14 @@ pub(crate) fn routes(profile: &ClientProfile, utun: &str, policy: RoutePolicy) -
     if !policy.installs_routes() {
         return Vec::new();
     }
-    let networks = std::iter::once(overlay_network())
+    let networks = std::iter::once(profile.overlay.network())
         .chain(subnet_routes(profile, policy))
         .map(|network| Route::on_interface(network_of(&network), utun));
     let phones = profile.app_hosts.iter().map(|host| Route {
         mtu: Some(u32::from(profile.app_mtu)),
         ..Route::on_interface(
             Network {
-                address: IpAddr::V4(host.address()),
+                address: IpAddr::V4(host.address(profile.overlay)),
                 prefix_len: 32,
             },
             utun,
@@ -691,6 +688,7 @@ mod tests {
                 reality_public_key: RealityPublicKey::from_bytes([3; 32]),
                 short_id: ShortId::from_bytes([2; 8]),
                 wg_public_key: WgPublicKey::from_bytes([9; 32]),
+                reality_port: 443,
             },
             cdn: None,
             lan_routes: vec![
@@ -700,6 +698,7 @@ mod tests {
             app_hosts: vec![HostNumber::new(30).unwrap()],
             node_mtu: 60000,
             app_mtu: 9000,
+            overlay: Overlay::DEFAULT,
         }
     }
 

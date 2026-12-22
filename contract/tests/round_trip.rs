@@ -3,8 +3,8 @@
 use std::{fmt::Debug, net::Ipv4Addr, num::NonZeroU16};
 
 use contract::{
-    AgentError, BundleSummary, Error, MappingError, PlaceRefusal, RuleImport, ServiceLevelChange,
-    ServiceView, SkipReason, SkippedLine, admin_outcome_to_proto, v1,
+    AgentError, BundleSummary, Error, InOverlay, MappingError, PlaceRefusal, RuleImport,
+    ServiceLevelChange, ServiceView, SkipReason, SkippedLine, admin_outcome_to_proto, v1,
 };
 use prost::Message;
 use shared::{
@@ -13,9 +13,9 @@ use shared::{
     AdminOutcome, AgentStatus, AppEnforcement, AppRule, AppRuleStatus, AuditEntry, AuditOutcome,
     CdnPort, CdnSettings, ClientProfile, ConnectionState, DeviceKind, DomainMatch, DomainProblem,
     EncodedKind, Exit, ExitFailure, ExitHealth, HealthCheck, HostNumber, LabelProblem,
-    LocalService, Peer, PeerName, PeerStatus, PhoneApp, PortHealth, Presence, ProcessEntry,
-    ProcessHealth, Profile, Protocol, Reachability, RealityPublicKey, RouteState, Routes,
-    RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint,
+    LocalService, Overlay, Peer, PeerName, PeerStatus, PhoneApp, PortHealth, Presence,
+    ProcessEntry, ProcessHealth, Profile, Protocol, Reachability, RealityPublicKey, RouteState,
+    Routes, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint,
     ServiceEntry, ServiceSpec, ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth,
     ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
     api::{
@@ -34,6 +34,19 @@ where
     let bytes = P::from(value.clone()).encode_to_vec();
     let decoded = P::decode(bytes.as_slice()).unwrap();
     assert_eq!(S::try_from(decoded).unwrap(), value);
+}
+
+/// As [`round_trip`], for a value whose host numbers are shown in a hub's overlay.
+fn round_trip_in<S, P>(value: S)
+where
+    S: Clone + Debug + PartialEq + TryFrom<P, Error = MappingError>,
+    P: From<InOverlay<S>> + Message + Default,
+{
+    for overlay in [Overlay::DEFAULT, "10.67.0.0/24".parse().unwrap()] {
+        let bytes = P::from(InOverlay::new(value.clone(), overlay)).encode_to_vec();
+        let decoded = P::decode(bytes.as_slice()).unwrap();
+        assert_eq!(S::try_from(decoded).unwrap(), value);
+    }
 }
 
 fn at(seconds: i64) -> Timestamp {
@@ -527,7 +540,9 @@ fn test_a_place_request_carries_its_list_and_the_response_one_of_three_results()
         v1::place_caller_response::Result::Refused(v1::PlaceCallerRefused {
             reason: v1::PlaceRefusal::NoRule.into(),
         }),
-        v1::place_caller_response::Result::Error(Error::Agent(AgentError::NoProfile).into()),
+        v1::place_caller_response::Result::Error(
+            InOverlay::new(Error::Agent(AgentError::NoProfile), Overlay::DEFAULT).into(),
+        ),
     ] {
         let response = v1::PlaceCallerResponse {
             result: Some(result),
@@ -642,7 +657,7 @@ fn test_health_check_from_revision_2_reads_without_the_new_fields() {
 
 #[test]
 fn test_peer_list_round_trips_with_presence() {
-    round_trip::<_, v1::PeerList>(PeerList {
+    round_trip_in::<_, v1::PeerList>(PeerList {
         peers: vec![
             PeerStatus {
                 peer: node(),
@@ -666,12 +681,12 @@ fn test_peer_list_round_trips_with_presence() {
 
 #[test]
 fn test_addresses_round_trip() {
-    round_trip::<_, v1::AddressLease>(AddressLease {
+    round_trip_in::<_, v1::AddressLease>(AddressLease {
         peer: name("royal-pc"),
         host: host(11),
         since: at(1_764_262_500),
     });
-    round_trip::<_, v1::FreeAddresses>(FreeAddresses {
+    round_trip_in::<_, v1::FreeAddresses>(FreeAddresses {
         hosts: vec![host(2), host(30), host(254)],
     });
     round_trip::<_, v1::RequestAddressRequest>(AddressChangeRequest { host: host(30) });
@@ -679,9 +694,11 @@ fn test_addresses_round_trip() {
 
 #[test]
 fn test_overlay_host_carries_the_address_for_display() {
-    let message = v1::OverlayHost::from(host(22));
+    let message = v1::OverlayHost::from(InOverlay::new(host(22), Overlay::DEFAULT));
     assert_eq!(message.number, 22);
     assert_eq!(message.address, "10.66.0.22");
+    let own = v1::OverlayHost::from(InOverlay::new(host(22), "10.67.0.0/24".parse().unwrap()));
+    assert_eq!(own.address, "10.67.0.22");
 }
 
 #[test]
@@ -933,6 +950,12 @@ fn test_bundle_summary_round_trips() {
     round_trip::<_, v1::BundleSummary>(BundleSummary {
         peer: node(),
         exits: vec![Exit::Reality],
+        overlay: Overlay::DEFAULT,
+    });
+    round_trip::<_, v1::BundleSummary>(BundleSummary {
+        peer: node(),
+        exits: vec![Exit::Reality],
+        overlay: "10.67.0.0/24".parse().unwrap(),
     });
 }
 
@@ -987,14 +1010,14 @@ fn test_every_admin_action_round_trips() {
         },
     ];
     for action in actions {
-        round_trip::<_, v1::AdminAction>(action.clone());
-        round_trip::<_, v1::CreateAdminChallengeRequest>(AdminChallengeRequest { action });
+        round_trip_in::<_, v1::AdminAction>(action.clone());
+        round_trip_in::<_, v1::CreateAdminChallengeRequest>(AdminChallengeRequest { action });
     }
 }
 
 #[test]
 fn test_admin_challenge_and_signature_round_trip() {
-    round_trip::<_, v1::AdminChallenge>(AdminChallenge {
+    round_trip_in::<_, v1::AdminChallenge>(AdminChallenge {
         nonce: nonce(),
         action: AdminAction::RevokePeer {
             name: name("laptop-02"),
@@ -1072,7 +1095,7 @@ fn test_audit_log_round_trips_with_every_refusal() {
             reason: ApiError::KeyNotAdmin,
         },
     });
-    round_trip::<_, v1::AuditLog>(AuditLog { entries });
+    round_trip_in::<_, v1::AuditLog>(AuditLog { entries });
 }
 
 #[test]
@@ -1215,7 +1238,7 @@ fn test_every_error_round_trips() {
         .map(Error::Agent),
     );
     for error in errors {
-        round_trip::<_, v1::Error>(error);
+        round_trip_in::<_, v1::Error>(error);
     }
 }
 
@@ -1230,12 +1253,14 @@ fn sample_profile() -> ClientProfile {
             reality_public_key: RealityPublicKey::from_bytes([3; 32]),
             short_id: ShortId::from_bytes([4; 8]),
             wg_public_key: WgPublicKey::from_bytes([5; 32]),
+            reality_port: 443,
         },
         cdn: None,
         lan_routes: vec!["10.66.0.0/24".parse().unwrap()],
         app_hosts: vec![host(26)],
         node_mtu: 60000,
         app_mtu: 9000,
+        overlay: Overlay::DEFAULT,
     }
 }
 
@@ -1280,7 +1305,11 @@ fn test_admin_outcome_maps_every_variant_and_exports_bundles_as_files() {
     ];
     let outcomes: Vec<Outcome> = cases
         .into_iter()
-        .map(|outcome| admin_outcome_to_proto(outcome, export).outcome.unwrap())
+        .map(|outcome| {
+            admin_outcome_to_proto(outcome, Overlay::DEFAULT, export)
+                .outcome
+                .unwrap()
+        })
         .collect();
     assert!(matches!(outcomes[0], Outcome::Unlocked(_)));
     assert!(matches!(&outcomes[1], Outcome::PeerAdded(added)
@@ -1319,7 +1348,8 @@ fn test_admin_outcome_with_several_files_leaves_the_single_file_unset() {
     let outcome = AdminOutcome::BundleExported {
         profile: Box::new(sample_profile()),
     };
-    let Some(Outcome::BundleExported(exported)) = admin_outcome_to_proto(outcome, export).outcome
+    let Some(Outcome::BundleExported(exported)) =
+        admin_outcome_to_proto(outcome, Overlay::DEFAULT, export).outcome
     else {
         panic!("expected BundleExported");
     };

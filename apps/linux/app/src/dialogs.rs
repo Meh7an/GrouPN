@@ -21,7 +21,7 @@ use groupn_linux_core::{
     status::ExitPicker,
     strings,
 };
-use shared::{AccessLevel, DeviceKind, DomainMatch, Exit, Protocol, RuleListKind};
+use shared::{AccessLevel, DeviceKind, DomainMatch, Exit, Overlay, Protocol, RuleListKind};
 
 use crate::{
     admin_view::name_titled,
@@ -372,9 +372,9 @@ fn render_suggestions(
     *shown.borrow_mut() = Some(suggestions);
 }
 
-/// "10.66.0.", shown before an admin address field.
-fn overlay_prefix() -> String {
-    let [a, b, c] = shared::method::OVERLAY_PREFIX;
+/// "10.66.0.", the hub's overlay shown before an admin address field.
+fn overlay_prefix(overlay: Overlay) -> String {
+    let [a, b, c, _] = overlay.server_address().octets();
     format!("{a}.{b}.{c}.")
 }
 
@@ -388,13 +388,19 @@ pub(crate) fn mark_error(row: &impl IsA<gtk::Widget>, error: bool) {
 }
 
 /// An address field with the overlay's prefix before it.
-fn host_entry(title: &str, input: &str, sink: &Sink, typed: fn(String) -> Intent) -> adw::EntryRow {
+fn host_entry(
+    title: &str,
+    input: &str,
+    overlay: Overlay,
+    sink: &Sink,
+    typed: fn(String) -> Intent,
+) -> adw::EntryRow {
     let entry = adw::EntryRow::builder()
         .title(title)
         .text(input)
         .input_purpose(gtk::InputPurpose::Digits)
         .build();
-    entry.add_prefix(&text(&overlay_prefix(), &["monospace", "numeric"]));
+    entry.add_prefix(&text(&overlay_prefix(overlay), &["monospace", "numeric"]));
     let sink = sink.clone();
     entry.connect_changed(move |entry| {
         intent::send(&sink, typed(entry.text().to_string()));
@@ -487,6 +493,7 @@ impl AddPeerDialog {
         let host = host_entry(
             strings::ADMIN_ADDRESS_LABEL,
             form.host.input(),
+            form.overlay(),
             sink,
             Intent::AdminPeerHost,
         );
@@ -606,7 +613,7 @@ impl AddPeerDialog {
             &self.suggestions,
             &self.shown,
             &self.host,
-            &overlay_prefix(),
+            &overlay_prefix(form.overlay()),
             form.host.suggestions(),
         );
     }
@@ -633,6 +640,7 @@ impl MoveDialog {
         let host = host_entry(
             strings::ADMIN_ADDRESS_LABEL,
             form.host.input(),
+            form.row.overlay,
             sink,
             Intent::AdminMoveHost,
         );
@@ -683,7 +691,7 @@ impl MoveDialog {
             &self.suggestions,
             &self.shown,
             &self.host,
-            &overlay_prefix(),
+            &overlay_prefix(form.row.overlay),
             form.host.suggestions(),
         );
     }

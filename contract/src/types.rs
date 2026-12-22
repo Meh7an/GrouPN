@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU16;
 
-use shared::{AccessLevel, Exit, Peer, PeerName, Protocol, ServiceEntry};
+use shared::{AccessLevel, Exit, Overlay, Peer, PeerName, Protocol, ServiceEntry};
 
 /// What a bundle file holds, for the review step before import.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +11,8 @@ pub struct BundleSummary {
     pub peer: Peer,
     /// The exit routes it can use.
     pub exits: Vec<Exit>,
+    /// The overlay of the bundle's hub. The message carries it as the peer's address.
+    pub overlay: Overlay,
 }
 
 /// An announced service as this device lists it: the announced entry and this device's own

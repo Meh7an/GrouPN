@@ -13,13 +13,15 @@ use std::{
     time::Duration,
 };
 
-use contract::{AgentError, BundleSummary, CONTRACT_REVISION, ServiceLevelChange, ServiceView, v1};
+use contract::{
+    AgentError, BundleSummary, CONTRACT_REVISION, InOverlay, ServiceLevelChange, ServiceView, v1,
+};
 use shared::{
     AccessLevel, AdapterEnforcement, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules,
     AdapterSkip, AdapterStatus, AddressLease, AdminAction, AgentStatus, AppEnforcement,
-    AppPlatform, AppRuleStatus, ConnectionState, DomainMatch, Exit, HostNumber, LocalService, Peer,
-    PeerName, Profile, RULES_FILE_NAME, RouteState, Routes, RoutingRule, RuleCounts, RuleListKind,
-    RuleLists, Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
+    AppPlatform, AppRuleStatus, ConnectionState, DomainMatch, Exit, HostNumber, LocalService,
+    Overlay, Peer, PeerName, Profile, RULES_FILE_NAME, RouteState, Routes, RoutingRule, RuleCounts,
+    RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
         SignedAdminAction, check_services,
@@ -45,13 +47,18 @@ use crate::{
 /// How many status messages wait for a slow watcher before the agent waits for it.
 const STATUS_BUFFER: usize = 16;
 
+/// The overlay of the fake world's hub, a 0.2.x hub's.
+const OVERLAY: Overlay = Overlay::DEFAULT;
+
 /// Builds a unary response from a result: `$ok` is the success case of the response's oneof.
 macro_rules! reply {
     ($response:ident, $oneof:ident, $ok:ident, $result:expr) => {
         v1::$response {
             result: Some(match $result {
                 Ok(value) => v1::$oneof::Result::$ok(value),
-                Err(error) => v1::$oneof::Result::Error(contract::Error::from(error).into()),
+                Err(error) => v1::$oneof::Result::Error(
+                    InOverlay::new(contract::Error::from(error), OVERLAY).into(),
+                ),
             }),
         }
     };
@@ -228,7 +235,10 @@ impl World {
             app_rules: self.app_rules(),
             adapters: self.adapters(),
             adapter_enforcement: self.adapter_enforcement,
-            address: self.device.as_ref().map(|device| device.peer.address()),
+            address: self
+                .device
+                .as_ref()
+                .map(|device| device.peer.address(OVERLAY)),
             health: health::check(self.health, self.connection, Timestamp::now()),
         }
     }
@@ -1193,7 +1203,7 @@ impl v1::agent_server::Agent for FakeAgent {
     ) -> Result<Response<v1::ListPeersResponse>, Status> {
         let result = self.peers();
         self.log("ListPeers", &result);
-        let result = result.map(v1::PeerList::from);
+        let result = result.map(|list| v1::PeerList::from(InOverlay::new(list, OVERLAY)));
         Ok(Response::new(reply!(
             ListPeersResponse,
             list_peers_response,
@@ -1223,7 +1233,7 @@ impl v1::agent_server::Agent for FakeAgent {
     ) -> Result<Response<v1::ListFreeAddressesResponse>, Status> {
         let result = self.free_addresses();
         self.log("ListFreeAddresses", &result);
-        let result = result.map(v1::FreeAddresses::from);
+        let result = result.map(|free| v1::FreeAddresses::from(InOverlay::new(free, OVERLAY)));
         Ok(Response::new(reply!(
             ListFreeAddressesResponse,
             list_free_addresses_response,
@@ -1239,7 +1249,7 @@ impl v1::agent_server::Agent for FakeAgent {
         let request = AddressChangeRequest::try_from(request.into_inner())?;
         let result = self.move_to(request.host).await;
         self.log("RequestAddress", &result);
-        let result = result.map(v1::AddressLease::from);
+        let result = result.map(|lease| v1::AddressLease::from(InOverlay::new(lease, OVERLAY)));
         Ok(Response::new(reply!(
             RequestAddressResponse,
             request_address_response,
@@ -1448,7 +1458,8 @@ impl v1::agent_server::Agent for FakeAgent {
             .lan
             .check_admin(&request.action)
             .and_then(|()| self.admin().check(&request.action));
-        let result = checked.map(|()| self.admin().challenge(request.action).into());
+        let result = checked
+            .map(|()| InOverlay::new(self.admin().challenge(request.action), OVERLAY).into());
         self.log("CreateAdminChallenge", &result);
         Ok(Response::new(reply!(
             CreateAdminChallengeResponse,
@@ -1485,7 +1496,7 @@ impl v1::agent_server::Agent for FakeAgent {
         &self,
         _request: Request<v1::GetAuditLogRequest>,
     ) -> Result<Response<v1::GetAuditLogResponse>, Status> {
-        let result: Result<_, ApiError> = Ok(self.admin().log().into());
+        let result: Result<_, ApiError> = Ok(InOverlay::new(self.admin().log(), OVERLAY).into());
         self.log("GetAuditLog", &result);
         Ok(Response::new(reply!(
             GetAuditLogResponse,
@@ -1624,7 +1635,7 @@ impl v1::agent_server::Agent for FakeAgent {
             Ok(Err(reason)) => Answer::Refused(v1::PlaceCallerRefused {
                 reason: v1::PlaceRefusal::from(reason).into(),
             }),
-            Err(error) => Answer::Error(error.into()),
+            Err(error) => Answer::Error(InOverlay::new(error, OVERLAY).into()),
         };
         Ok(Response::new(v1::PlaceCallerResponse {
             result: Some(answer),

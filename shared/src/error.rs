@@ -115,6 +115,8 @@ pub enum ValidationError {
     HostNumber(u8),
     #[error("{0} is not in the overlay network")]
     NotInOverlay(Ipv4Addr),
+    #[error("overlay {0} is not a /24 in 10/8, 172.16/12 or 192.168/16")]
+    Overlay(Ipv4Network),
     #[error("{input:?} is not a valid address")]
     Address { input: String },
     #[error("{input:?} has host bits set; the network is {network}")]

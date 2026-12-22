@@ -252,11 +252,12 @@ impl Engine {
         let service = self.service()?;
         let me = service.own_name().await;
         let peers = service.peers().await?;
+        let overlay = service.overlay();
         Ok(peers
             .peers
             .iter()
             .filter(|status| Some(status.peer.name()) != me.as_ref())
-            .map(PeerRecord::from)
+            .map(|status| PeerRecord::new(status, overlay))
             .collect())
     }
 
@@ -318,14 +319,15 @@ impl Engine {
             .collect())
     }
 
-    /// Moves this phone to `10.66.0.<host>` and returns its new address.
+    /// Moves this phone to `<overlay>.<host>` and returns its new address.
     pub async fn request_address(&self, host: u32) -> Result<String, CoreError> {
         let host = u8::try_from(host)
             .map_err(invalid)
             .and_then(|host| HostNumber::new(host).map_err(invalid))?;
         let request = AddressChangeRequest { host };
-        let lease = self.service()?.move_to_address(&request).await?;
-        Ok(lease.host.address().to_string())
+        let service = self.service()?;
+        let lease = service.move_to_address(&request).await?;
+        Ok(lease.address(service.overlay()).to_string())
     }
 
     pub async fn diagnostics(&self, client: &str) -> Result<DiagnosticsReport, CoreError> {
@@ -575,12 +577,14 @@ mod tests {
                 reality_public_key: format!("{}IiI", "IiIi".repeat(10)).parse().unwrap(),
                 short_id: "0123456789abcdef".parse().unwrap(),
                 wg_public_key: format!("{}REQ=", "RERE".repeat(10)).parse().unwrap(),
+                reality_port: 443,
             },
             cdn: None,
             lan_routes: vec!["10.66.0.0/24".parse().unwrap()],
             app_hosts: vec![host(13)],
             node_mtu: 60000,
             app_mtu: 9000,
+            overlay: shared::Overlay::DEFAULT,
         };
         BundleFile::new(profile).to_json().unwrap().into_bytes()
     }

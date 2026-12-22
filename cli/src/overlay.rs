@@ -3,6 +3,7 @@
 
 use std::{
     io::{self, BufRead, Write},
+    net::Ipv4Addr,
     num::NonZeroU16,
 };
 
@@ -14,7 +15,7 @@ use shared::{
     api::{FreeAddresses, PeerList},
 };
 
-use crate::{Client, refused, show};
+use crate::{Client, hub_overlay, refused, show};
 
 #[derive(Debug, Args)]
 pub struct ServicesArgs {
@@ -105,7 +106,8 @@ pub async fn peers(client: &mut Client, json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string(&peers)?);
     } else {
-        print!("{}", show::peers(&peers, Timestamp::now()));
+        let overlay = hub_overlay(client).await?;
+        print!("{}", show::peers(&peers, overlay, Timestamp::now()));
     }
     Ok(())
 }
@@ -194,7 +196,8 @@ pub async fn address(client: &mut Client, command: AddressCommand) -> Result<()>
         }
         AddressCommand::Request { host, yes } => {
             let host = HostNumber::new(host)?;
-            if !yes && !confirm_move(host)? {
+            let overlay = hub_overlay(client).await?;
+            if !yes && !confirm_move(host.address(overlay))? {
                 bail!("not moved");
             }
             let request = v1::RequestAddressRequest {
@@ -205,7 +208,7 @@ pub async fn address(client: &mut Client, command: AddressCommand) -> Result<()>
                 Some(v1::request_address_response::Result::Lease(lease)) => {
                     let lease = AddressLease::try_from(lease)
                         .context("the agent sent a lease this build cannot read")?;
-                    println!("{} now has {}", lease.peer, lease.address());
+                    println!("{} now has {}", lease.peer, lease.address(overlay));
                     Ok(())
                 }
                 Some(v1::request_address_response::Result::Error(error)) => Err(refused(error)),
@@ -366,11 +369,8 @@ async fn set_local_services(
     }
 }
 
-fn confirm_move(host: HostNumber) -> Result<bool> {
-    eprint!(
-        "Move this device to {}? The tunnel restarts on the new address. [y/N] ",
-        host.address()
-    );
+fn confirm_move(address: Ipv4Addr) -> Result<bool> {
+    eprint!("Move this device to {address}? The tunnel restarts on the new address. [y/N] ");
     io::stderr().flush()?;
     let mut answer = String::new();
     io::stdin().lock().read_line(&mut answer)?;

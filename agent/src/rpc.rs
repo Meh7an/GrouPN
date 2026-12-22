@@ -10,16 +10,16 @@
 use std::{fmt, io, num::NonZeroU16, sync::Arc, time::Duration};
 
 use contract::{
-    AgentError, BundleSummary, CONTRACT_REVISION, MappingError, ServiceLevelChange, ServiceView,
-    admin_outcome_to_proto, v1,
+    AgentError, BundleSummary, CONTRACT_REVISION, InOverlay, MappingError, ServiceLevelChange,
+    ServiceView, admin_outcome_to_proto, v1,
 };
 use ipc::PeerInfo;
 use shared::{
     AccessLevel, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules, AddressLease,
     AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
-    LocalService, Peer, PeerName, PeerStatus, Profile, Protocol, RULES_FILE_NAME, RoutingRule,
-    RuleError, RuleImport, RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec,
-    Timestamp, ValidationError,
+    LocalService, Overlay, Peer, PeerName, PeerStatus, Profile, Protocol, RULES_FILE_NAME,
+    RoutingRule, RuleError, RuleImport, RuleListKind, RuleLists, Selection, ServiceLevelOverride,
+    ServiceSpec, Timestamp, ValidationError,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, Exits, FreeAddresses, PeerList,
         ServiceList, SetServices, SignedAdminAction, check_services,
@@ -158,13 +158,15 @@ impl From<Error> for Fault {
 
 /// Builds a unary response from a result: `$ok` is the success case of the response's oneof.
 macro_rules! reply {
-    ($response:ident, $oneof:ident, $ok:ident, $result:expr) => {
+    ($service:expr, $response:ident, $oneof:ident, $ok:ident, $result:expr) => {
         match $result {
             Ok(value) => Ok(Response::new(v1::$response {
                 result: Some(v1::$oneof::Result::$ok(value)),
             })),
             Err(Fault::Refused(error)) => Ok(Response::new(v1::$response {
-                result: Some(v1::$oneof::Result::Error(error.into())),
+                result: Some(v1::$oneof::Result::Error(
+                    InOverlay::new(error, $service.overlay()).into(),
+                )),
             })),
             Err(Fault::Status(status)) => Err(status),
         }
@@ -307,6 +309,20 @@ impl AgentService {
         self.handle().status()
     }
 
+    /// The overlay of the hub this device's profile is on: the /24 of its own address, the
+    /// default before a profile is imported.
+    pub fn overlay(&self) -> Overlay {
+        self.status()
+            .borrow()
+            .address
+            .map_or(Overlay::DEFAULT, Overlay::containing)
+    }
+
+    /// The companion of the hub this device's profile is on.
+    fn companion(&self) -> Companion {
+        self.companion.on(self.overlay())
+    }
+
     /// Completes when a change asks for a sync round now.
     pub(crate) async fn woken(&self) {
         self.inner.wake.notified().await;
@@ -324,9 +340,9 @@ impl AgentService {
                 "this device is not connected to the server's network".to_owned(),
             ));
         }
-        let exits = self.companion.exits().await?;
-        let peers = self.companion.peers().await?;
-        let services = self.companion.services().await?;
+        let exits = self.companion().exits().await?;
+        let peers = self.companion().peers().await?;
+        let services = self.companion().services().await?;
         self.refresh(Some(&exits), Some(&peers.peers)).await;
         self.learn(Some(&peers.peers), Some(&services)).await;
         self.announce(Some(&services)).await
@@ -398,7 +414,7 @@ impl AgentService {
             return Ok(());
         }
         let count = wanted.len();
-        self.companion
+        self.companion()
             .set_services(&SetServices { services: wanted })
             .await?;
         info!(count, "announced this device's services");
@@ -440,7 +456,8 @@ impl AgentService {
     ) -> Result<v1::AdminChallenge, Fault> {
         let request = AdminChallengeRequest::try_from(request)?;
         self.check_overlay()?;
-        Ok(self.companion.admin_challenge(&request).await?.into())
+        let challenge = self.companion().admin_challenge(&request).await?;
+        Ok(InOverlay::new(challenge, self.overlay()).into())
     }
 
     async fn run_admin_now(
@@ -449,14 +466,14 @@ impl AgentService {
     ) -> Result<v1::AdminOutcome, Fault> {
         let signed = SignedAdminAction::try_from(request)?;
         self.check_overlay()?;
-        let outcome = self.companion.run_admin_action(&signed).await?;
+        let outcome = self.companion().run_admin_action(&signed).await?;
         let (files, qr) = match &outcome {
             AdminOutcome::BundleExported { profile } => {
                 (exported_files(profile)?, exported_qr(profile)?)
             }
             _ => (Vec::new(), None),
         };
-        let mut proto = admin_outcome_to_proto(outcome, |_| files);
+        let mut proto = admin_outcome_to_proto(outcome, self.overlay(), |_| files);
         if let Some(v1::admin_outcome::Outcome::BundleExported(exported)) = &mut proto.outcome {
             exported.qr = qr;
         }
@@ -466,16 +483,17 @@ impl AgentService {
     async fn audit_log_now(&self, request: v1::GetAuditLogRequest) -> Result<v1::AuditLog, Fault> {
         self.check_overlay()?;
         let limit = (request.limit > 0).then_some(request.limit);
-        Ok(self.companion.audit_log(limit).await?.into())
+        let log = self.companion().audit_log(limit).await?;
+        Ok(InOverlay::new(log, self.overlay()).into())
     }
 
     async fn server_settings_now(&self) -> Result<v1::ServerSettings, Fault> {
         self.check_overlay()?;
-        Ok(self.companion.admin_settings().await?.into())
+        Ok(self.companion().admin_settings().await?.into())
     }
 
     async fn list_peers_now(&self) -> Result<v1::PeerList, Fault> {
-        Ok(self.peers().await?.into())
+        Ok(InOverlay::new(self.peers().await?, self.overlay()).into())
     }
 
     /// The peers as the server lists them now; the profile and the saved directory follow.
@@ -484,7 +502,7 @@ impl AgentService {
     /// Without the overlay, or when the server does not answer.
     pub async fn peers(&self) -> Result<PeerList, Fault> {
         self.check_overlay()?;
-        let peers = self.companion.peers().await?;
+        let peers = self.companion().peers().await?;
         self.refresh(None, Some(&peers.peers)).await;
         self.learn(Some(&peers.peers), None).await;
         Ok(peers)
@@ -504,7 +522,7 @@ impl AgentService {
     /// When the server is reachable in principle but does not answer.
     pub async fn services(&self) -> Result<(Vec<ServiceView>, Option<Timestamp>), Fault> {
         if self.check_overlay().is_ok() {
-            let services = self.companion.services().await?;
+            let services = self.companion().services().await?;
             self.learn(None, Some(&services)).await;
             let overrides = self.saved().await.service_levels.clone();
             return Ok((pins::views(&services.services, &overrides), None));
@@ -574,7 +592,7 @@ impl AgentService {
     }
 
     async fn free_addresses_now(&self) -> Result<v1::FreeAddresses, Fault> {
-        Ok(self.free_addresses().await?.into())
+        Ok(InOverlay::new(self.free_addresses().await?, self.overlay()).into())
     }
 
     /// The host numbers the server has free.
@@ -583,7 +601,7 @@ impl AgentService {
     /// Without the overlay, or when the server does not answer.
     pub async fn free_addresses(&self) -> Result<FreeAddresses, Fault> {
         self.check_overlay()?;
-        Ok(self.companion.free_addresses().await?)
+        Ok(self.companion().free_addresses().await?)
     }
 
     async fn request_address_now(
@@ -591,7 +609,8 @@ impl AgentService {
         request: v1::RequestAddressRequest,
     ) -> Result<v1::AddressLease, Fault> {
         let request = AddressChangeRequest::try_from(request)?;
-        Ok(self.move_to_address(&request).await?.into())
+        let lease = self.move_to_address(&request).await?;
+        Ok(InOverlay::new(lease, self.overlay()).into())
     }
 
     /// Moves this device: the server's lease, the profile saved with the new address, WireGuard
@@ -607,7 +626,7 @@ impl AgentService {
         self.check_overlay()?;
         let mut saved = self.saved().await;
         let profile = saved.profile.clone().ok_or(AgentError::NoProfile)?;
-        let lease = self.companion.request_address(request).await?;
+        let lease = self.companion().request_address(request).await?;
         if lease.host == profile.peer.host() {
             return Ok(lease);
         }
@@ -640,7 +659,7 @@ impl AgentService {
     async fn confirm_address(&self) -> bool {
         for _ in 0..CONFIRM_TRIES {
             tokio::time::sleep(CONFIRM_EVERY).await;
-            if self.companion.peers().await.is_ok() {
+            if self.companion().peers().await.is_ok() {
                 return true;
             }
         }
@@ -732,19 +751,24 @@ impl AgentService {
         let status = self.handle().status().borrow().clone();
         let mode = mode_of(status.connection, status.selection);
         let known = Known::new(&saved.directory, &saved.service_levels);
-        let mut lines: Vec<String> =
-            pins::kept(mode, profile.peer.name(), &known.peers, &known.services)
-                .into_iter()
-                .map(|kept| {
-                    format!(
-                        "{}  {}/{}  {}",
-                        kept.peer, kept.pin.protocol, kept.pin.port, kept.level
-                    )
-                })
-                .collect();
+        let mut lines: Vec<String> = pins::kept(
+            mode,
+            profile.overlay,
+            profile.peer.name(),
+            &known.peers,
+            &known.services,
+        )
+        .into_iter()
+        .map(|kept| {
+            format!(
+                "{}  {}/{}  {}",
+                kept.peer, kept.pin.protocol, kept.pin.port, kept.level
+            )
+        })
+        .collect();
         if !lines.is_empty()
             && pins::carries_pins_alone(mode)
-            && let Some(own) = pins::companion()
+            && let Some(own) = pins::companion(profile.overlay)
         {
             lines.push(format!(
                 "the agent's own  {}/{}  its sync with the hub, not a service",
@@ -1029,6 +1053,7 @@ fn read_bundle(bytes: &[u8]) -> Result<(ClientProfile, BundleSummary), Fault> {
     let summary = BundleSummary {
         peer: profile.peer.clone(),
         exits: profile.exits(),
+        overlay: profile.overlay,
     };
     Ok((profile, summary))
 }
@@ -1114,6 +1139,7 @@ impl v1::agent_server::Agent for AgentService {
             contract_revision: CONTRACT_REVISION,
         };
         reply!(
+            self,
             GetAgentInfoResponse,
             get_agent_info_response,
             Info,
@@ -1160,6 +1186,7 @@ impl v1::agent_server::Agent for AgentService {
             .map(Selection::try_from)
             .transpose()?;
         reply!(
+            self,
             ConnectResponse,
             connect_response,
             Done,
@@ -1172,6 +1199,7 @@ impl v1::agent_server::Agent for AgentService {
         _request: Request<v1::DisconnectRequest>,
     ) -> Result<Response<v1::DisconnectResponse>, Status> {
         reply!(
+            self,
             DisconnectResponse,
             disconnect_response,
             Done,
@@ -1187,7 +1215,7 @@ impl v1::agent_server::Agent for AgentService {
         let result = self
             .change_selection(|selection| selection.profile = profile)
             .await;
-        reply!(SetProfileResponse, set_profile_response, Done, result)
+        reply!(self, SetProfileResponse, set_profile_response, Done, result)
     }
 
     async fn set_exit(
@@ -1198,7 +1226,7 @@ impl v1::agent_server::Agent for AgentService {
         let result = self
             .change_selection(|selection| selection.exit = exit)
             .await;
-        reply!(SetExitResponse, set_exit_response, Done, result)
+        reply!(self, SetExitResponse, set_exit_response, Done, result)
     }
 
     async fn list_peers(
@@ -1206,7 +1234,7 @@ impl v1::agent_server::Agent for AgentService {
         _request: Request<v1::ListPeersRequest>,
     ) -> Result<Response<v1::ListPeersResponse>, Status> {
         let result = self.list_peers_now().await;
-        reply!(ListPeersResponse, list_peers_response, Peers, result)
+        reply!(self, ListPeersResponse, list_peers_response, Peers, result)
     }
 
     async fn list_services(
@@ -1215,6 +1243,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::ListServicesResponse>, Status> {
         let result = self.list_services_now().await;
         reply!(
+            self,
             ListServicesResponse,
             list_services_response,
             Services,
@@ -1228,6 +1257,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::ListFreeAddressesResponse>, Status> {
         let result = self.free_addresses_now().await;
         reply!(
+            self,
             ListFreeAddressesResponse,
             list_free_addresses_response,
             Free,
@@ -1241,6 +1271,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::RequestAddressResponse>, Status> {
         let result = self.request_address_now(request.into_inner()).await;
         reply!(
+            self,
             RequestAddressResponse,
             request_address_response,
             Lease,
@@ -1254,6 +1285,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::ListLocalServicesResponse>, Status> {
         let services = self.local_services().await;
         reply!(
+            self,
             ListLocalServicesResponse,
             list_local_services_response,
             Services,
@@ -1267,6 +1299,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::SetLocalServicesResponse>, Status> {
         let result = self.set_local_services_now(request.into_inner()).await;
         reply!(
+            self,
             SetLocalServicesResponse,
             set_local_services_response,
             Services,
@@ -1280,6 +1313,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::ListRulesResponse>, Status> {
         let rules = self.rule_lists().await;
         reply!(
+            self,
             ListRulesResponse,
             list_rules_response,
             Rules,
@@ -1292,7 +1326,7 @@ impl v1::agent_server::Agent for AgentService {
         request: Request<v1::AddRuleRequest>,
     ) -> Result<Response<v1::AddRuleResponse>, Status> {
         let result = self.add_rule_now(request.into_inner()).await;
-        reply!(AddRuleResponse, add_rule_response, Rule, result)
+        reply!(self, AddRuleResponse, add_rule_response, Rule, result)
     }
 
     async fn update_rule(
@@ -1300,7 +1334,7 @@ impl v1::agent_server::Agent for AgentService {
         request: Request<v1::UpdateRuleRequest>,
     ) -> Result<Response<v1::UpdateRuleResponse>, Status> {
         let result = self.update_rule_now(request.into_inner()).await;
-        reply!(UpdateRuleResponse, update_rule_response, Rule, result)
+        reply!(self, UpdateRuleResponse, update_rule_response, Rule, result)
     }
 
     async fn remove_rule(
@@ -1309,6 +1343,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::RemoveRuleResponse>, Status> {
         let result = self.remove_rule_now(request.into_inner()).await;
         reply!(
+            self,
             RemoveRuleResponse,
             remove_rule_response,
             RemovedFrom,
@@ -1321,7 +1356,13 @@ impl v1::agent_server::Agent for AgentService {
         request: Request<v1::ImportRulesRequest>,
     ) -> Result<Response<v1::ImportRulesResponse>, Status> {
         let result = self.import_rules_now(request.into_inner()).await;
-        reply!(ImportRulesResponse, import_rules_response, Report, result)
+        reply!(
+            self,
+            ImportRulesResponse,
+            import_rules_response,
+            Report,
+            result
+        )
     }
 
     async fn export_rules(
@@ -1333,6 +1374,7 @@ impl v1::agent_server::Agent for AgentService {
             content: self.rules_file().await.into_bytes(),
         };
         reply!(
+            self,
             ExportRulesResponse,
             export_rules_response,
             File,
@@ -1346,6 +1388,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::PreviewBundleResponse>, Status> {
         let result = read_bundle(&request.into_inner().bundle).map(|(_, summary)| summary.into());
         reply!(
+            self,
             PreviewBundleResponse,
             preview_bundle_response,
             Summary,
@@ -1361,6 +1404,7 @@ impl v1::agent_server::Agent for AgentService {
         let start = Profile::try_from(request.start_profile())?;
         let result = self.import(&request.bundle, start, request.connect).await;
         reply!(
+            self,
             ImportBundleResponse,
             import_bundle_response,
             Summary,
@@ -1374,6 +1418,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::CreateAdminChallengeResponse>, Status> {
         let result = self.admin_challenge_now(request.into_inner()).await;
         reply!(
+            self,
             CreateAdminChallengeResponse,
             create_admin_challenge_response,
             Challenge,
@@ -1387,6 +1432,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::RunAdminActionResponse>, Status> {
         let result = self.run_admin_now(request.into_inner()).await;
         reply!(
+            self,
             RunAdminActionResponse,
             run_admin_action_response,
             Outcome,
@@ -1399,7 +1445,13 @@ impl v1::agent_server::Agent for AgentService {
         request: Request<v1::GetAuditLogRequest>,
     ) -> Result<Response<v1::GetAuditLogResponse>, Status> {
         let result = self.audit_log_now(request.into_inner()).await;
-        reply!(GetAuditLogResponse, get_audit_log_response, Log, result)
+        reply!(
+            self,
+            GetAuditLogResponse,
+            get_audit_log_response,
+            Log,
+            result
+        )
     }
 
     async fn get_server_settings(
@@ -1408,6 +1460,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::GetServerSettingsResponse>, Status> {
         let result = self.server_settings_now().await;
         reply!(
+            self,
             GetServerSettingsResponse,
             get_server_settings_response,
             Settings,
@@ -1426,6 +1479,7 @@ impl v1::agent_server::Agent for AgentService {
             text: report.text,
         };
         reply!(
+            self,
             ExportDiagnosticsResponse,
             export_diagnostics_response,
             Report,
@@ -1440,7 +1494,13 @@ impl v1::agent_server::Agent for AgentService {
         let result = self
             .updates()
             .map(|updates| updates_to_proto(&updates.view()));
-        reply!(GetUpdatesResponse, get_updates_response, Updates, result)
+        reply!(
+            self,
+            GetUpdatesResponse,
+            get_updates_response,
+            Updates,
+            result
+        )
     }
 
     async fn set_auto_update(
@@ -1453,6 +1513,7 @@ impl v1::agent_server::Agent for AgentService {
             v1::Done {}
         });
         reply!(
+            self,
             SetAutoUpdateResponse,
             set_auto_update_response,
             Done,
@@ -1469,6 +1530,7 @@ impl v1::agent_server::Agent for AgentService {
             v1::Done {}
         });
         reply!(
+            self,
             CheckForUpdatesResponse,
             check_for_updates_response,
             Done,
@@ -1482,6 +1544,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::SetServiceLevelResponse>, Status> {
         let result = self.set_service_level_now(request.into_inner()).await;
         reply!(
+            self,
             SetServiceLevelResponse,
             set_service_level_response,
             Done,
@@ -1503,7 +1566,9 @@ impl v1::agent_server::Agent for AgentService {
                 reason: v1::PlaceRefusal::from(reason).into(),
             }),
             Err(error) => match Fault::from(error) {
-                Fault::Refused(error) => Answer::Error(error.into()),
+                Fault::Refused(error) => {
+                    Answer::Error(InOverlay::new(error, self.overlay()).into())
+                }
                 Fault::Status(status) => return Err(status),
             },
         };
@@ -1518,6 +1583,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::ListAdapterRulesResponse>, Status> {
         let rules = self.saved().await.adapter_rules.clone();
         reply!(
+            self,
             ListAdapterRulesResponse,
             list_adapter_rules_response,
             Rules,
@@ -1531,6 +1597,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::SetAdapterRuleResponse>, Status> {
         let result = self.set_adapter_rule_now(request.into_inner()).await;
         reply!(
+            self,
             SetAdapterRuleResponse,
             set_adapter_rule_response,
             Entry,
@@ -1544,6 +1611,7 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::ClearAdapterRuleResponse>, Status> {
         let result = self.clear_adapter_rule_now(request.into_inner()).await;
         reply!(
+            self,
             ClearAdapterRuleResponse,
             clear_adapter_rule_response,
             Cleared,

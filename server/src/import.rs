@@ -6,7 +6,7 @@
 
 use diesel::{Connection, SqliteConnection};
 use serde::Deserialize;
-use shared::{Peer, PeerName, ServerSettings, ServerState, StateError, Timestamp};
+use shared::{Overlay, Peer, PeerName, ServerSettings, ServerState, StateError, Timestamp};
 
 use crate::{
     db::{
@@ -16,6 +16,7 @@ use crate::{
     engine::Engine,
     error::Error,
     host::Host,
+    link::WgInterface,
     pool,
     render::{self, Mismatch},
 };
@@ -84,7 +85,7 @@ pub fn import(
 ) -> Result<ImportReport, ImportError> {
     let input: ImportInput = serde_json::from_str(input_json).map_err(ImportError::Input)?;
     let state = ServerState::from_json(state_json)?;
-    check_peers(&input.peers)?;
+    check_peers(input.settings.overlay, &input.peers)?;
     let orphans = state
         .clients()
         .iter()
@@ -112,7 +113,8 @@ pub fn import(
         let deployment = render::deployment(conn)?;
         let engine = Engine::read(host)?;
         let files = render::server_files(host, &deployment, engine)?;
-        let drift = render::compare_installed(host, &files)?;
+        let interface = WgInterface::read(host)?;
+        let drift = render::compare_installed(host, &interface, &files)?;
         if !drift.is_empty() {
             return Err(ImportError::Drift(drift));
         }
@@ -125,7 +127,7 @@ pub fn import(
 
 /// Checks the `CLIENTS` list as the companion will keep it: distinct names and hosts, and no
 /// two peers publishing overlapping subnets.
-fn check_peers(peers: &[Peer]) -> Result<(), ImportError> {
+fn check_peers(overlay: Overlay, peers: &[Peer]) -> Result<(), ImportError> {
     for (index, peer) in peers.iter().enumerate() {
         let earlier = &peers[..index];
         let refused = |reason: String| ImportError::Peer {
@@ -136,7 +138,7 @@ fn check_peers(peers: &[Peer]) -> Result<(), ImportError> {
             return Err(refused("listed twice".to_owned()));
         }
         pool::check_host_free(earlier, peer.host(), None)
-            .and_then(|()| pool::check_subnets_free(earlier, peer))
+            .and_then(|()| pool::check_subnets_free(overlay, earlier, peer))
             .map_err(|refusal| refused(refusal.to_string()))?;
     }
     Ok(())

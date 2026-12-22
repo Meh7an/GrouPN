@@ -10,6 +10,7 @@ use crate::{
     engine::Engine,
     error::Error,
     host::Host,
+    link::{Link, WgInterface},
     render::{self, SING_BOX_CONF, WG_CONF},
 };
 
@@ -76,21 +77,22 @@ pub fn apply(
     routes: &[RouteChange],
 ) -> Result<Applied, Error> {
     let engine = Engine::read(host)?;
+    let link = Link::read(conn, host)?;
     let deployment = render::deployment(conn)?;
     let files = render::server_files(host, &deployment, engine)?;
     let wg_conf = rendered(&files, WG_CONF)?;
     let engine_conf = rendered(&files, config_path(engine))?;
-    let wg_conf_written = write_if_changed(host, wg_conf)?;
+    let wg_conf_written = write_if_changed(host, &link.interface, wg_conf)?;
     let mut reload = false;
     let cdn_data = files
         .iter()
         .filter(|file| CDN_DATA.contains(&file.path.as_str()));
     for file in cdn_data.chain([engine_conf]) {
-        if write_if_changed(host, file)? && reloads_on(engine, &file.path) {
+        if write_if_changed(host, &link.interface, file)? && reloads_on(engine, &file.path) {
             reload = true;
         }
     }
-    host.wg_syncconf(&strip_wg_quick(&wg_conf.contents))?;
+    host.wg_syncconf(&link, &strip_wg_quick(&wg_conf.contents))?;
     for route in routes {
         match *route {
             RouteChange::Set(phone, app) => {
@@ -99,9 +101,9 @@ pub fn apply(
                     PhoneApp::Groupn => app_mtu.min(GROUPN_PHONE_MTU),
                     PhoneApp::SingBox => app_mtu,
                 };
-                host.set_phone_route(phone, mtu)?;
+                host.set_phone_route(&link, phone, mtu)?;
             }
-            RouteChange::Remove(phone) => host.remove_phone_route(phone)?,
+            RouteChange::Remove(phone) => host.remove_phone_route(&link, phone)?,
         }
     }
     if reload {
@@ -138,10 +140,14 @@ fn rendered<'a>(
 }
 
 /// Writes `file` at its installed path unless the hub has it already; returns whether it wrote.
-pub(crate) fn write_if_changed(host: &impl Host, file: &GeneratedFile) -> Result<bool, Error> {
-    let installed = render::installed_path(&file.path)
+pub(crate) fn write_if_changed(
+    host: &impl Host,
+    interface: &WgInterface,
+    file: &GeneratedFile,
+) -> Result<bool, Error> {
+    let installed = render::installed_path(&file.path, interface)
         .ok_or_else(|| Error::NotInstallable(file.path.clone()))?;
-    let path = Path::new(installed);
+    let path = Path::new(&installed);
     if host.read_file(path)?.as_deref() == Some(file.contents.as_bytes()) {
         return Ok(false);
     }

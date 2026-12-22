@@ -10,7 +10,7 @@ use std::{fmt, path::Path};
 
 use diesel::SqliteConnection;
 use overlay_core::GeneratedFile;
-use shared::{hub::HUB_CONFIG_PATH, method::REALITY_PORT};
+use shared::hub::HUB_CONFIG_PATH;
 
 /// How long [`switch`] waits for the new engine.
 pub use crate::wait::Patience;
@@ -20,6 +20,7 @@ use crate::{
     error::Error,
     host::{Host, HostError, UnitAction},
     hub_binary::{self, MANUAL, PACKAGED},
+    link::WgInterface,
     render::{self, WG_CONF},
     wait::{READY_SECONDS, WaitError, wait_ready},
 };
@@ -90,8 +91,8 @@ impl fmt::Display for Step {
             Self::Unit(action, unit) => write!(f, "systemctl {} {unit}", action.verb()),
             Self::WaitReady(engine) => write!(
                 f,
-                "wait up to {READY_SECONDS} s for {} to be active and for 127.0.0.1:{REALITY_PORT} \
-                 to accept a connection",
+                "wait up to {READY_SECONDS} s for {} to be active and for the REALITY port on \
+                 127.0.0.1 to accept a connection",
                 engine.unit()
             ),
             Self::WriteMarker(engine) => write!(f, "write {ENGINE_MARKER} as {engine}"),
@@ -302,6 +303,8 @@ struct Switch<'a, H> {
     to: Engine,
     from_files: Vec<GeneratedFile>,
     to_files: Vec<GeneratedFile>,
+    interface: WgInterface,
+    reality_port: u16,
     patience: Patience,
     say: &'a dyn Fn(&str),
 }
@@ -329,7 +332,12 @@ impl<H: Host> Switch<'_, H> {
             Step::WriteUnits(engine) => self.write(engine, is_unit),
             Step::DaemonReload => Ok(self.host.daemon_reload()?),
             Step::Unit(action, unit) => Ok(self.host.unit_action(action, unit)?),
-            Step::WaitReady(engine) => Ok(wait_ready(self.host, engine.units(), self.patience)?),
+            Step::WaitReady(engine) => Ok(wait_ready(
+                self.host,
+                engine.units(),
+                self.reality_port,
+                self.patience,
+            )?),
             Step::WriteMarker(engine) => Ok(engine.write(self.host)?),
         }
     }
@@ -341,8 +349,9 @@ impl<H: Host> Switch<'_, H> {
             &self.from_files
         };
         for file in files.iter().filter(|file| wanted(file)) {
-            if write_if_changed(self.host, file)? {
-                let installed = render::installed_path(&file.path).unwrap_or(&file.path);
+            if write_if_changed(self.host, &self.interface, file)? {
+                let installed = render::installed_path(&file.path, &self.interface)
+                    .unwrap_or_else(|| file.path.clone());
                 (self.say)(&format!("  wrote {installed}"));
             }
         }
@@ -403,6 +412,8 @@ pub fn switch(
         to,
         from_files: render::server_files(host, &deployment, from)?,
         to_files: render::server_files(host, &deployment, to)?,
+        interface: WgInterface::read(host)?,
+        reality_port: deployment.settings().reality_port,
         patience,
         say,
     };
@@ -464,7 +475,7 @@ mod tests {
         time::Duration,
     };
 
-    use shared::{DeviceKind, HostNumber, Peer};
+    use shared::{DeviceKind, HostNumber, Peer, method::REALITY_PORT};
 
     use super::*;
     use crate::{

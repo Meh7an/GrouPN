@@ -3,7 +3,7 @@
 
 use shared::{
     ClientProfile, DeviceKind, Exit, Profile, RoutingRule, RuleListKind, RuleLists,
-    method::{FRAME_PORT, LOCAL_SING_BOX_TCP_PORT, REALITY_PORT, WG_PORT},
+    method::{FRAME_PORT, LOCAL_SING_BOX_TCP_PORT, WG_PORT},
 };
 
 use crate::{
@@ -108,7 +108,7 @@ fn exit_outbound(profile: &ClientProfile, exit: Exit) -> Option<VlessOutbound> {
             Some(VlessOutbound {
                 tag: exit.as_str(),
                 server: server.address.to_string(),
-                server_port: REALITY_PORT,
+                server_port: server.reality_port,
                 uuid,
                 flow: Some(VISION_FLOW),
                 domain_resolver: None,
@@ -224,7 +224,7 @@ fn client_config(
         endpoints.push(Endpoint::Wireguard(WireguardEndpoint {
             tag: LAN_ENDPOINT,
             mtu: profile.app_mtu,
-            address: [format!("{}/32", profile.peer.address())],
+            address: [format!("{}/32", profile.address())],
             private_key: profile.wg_private_key.expose_text().to_string(),
             peers: [WireguardPeer {
                 address: "127.0.0.1",

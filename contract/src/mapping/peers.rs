@@ -1,13 +1,13 @@
 //! Peers, presence and addresses.
 
 use shared::{
-    AddressLease, DeviceKind, HostNumber, Peer, PeerStatus, PhoneApp, Presence,
+    AddressLease, DeviceKind, HostNumber, Overlay, Peer, PeerStatus, PhoneApp, Presence,
     api::{AddressChangeRequest, FreeAddresses, PeerList},
 };
 
 use super::{
-    EnumField, convert, convert_all, decode_enums, encode_all, encode_enums, number,
-    optional_timestamp, parse, parse_all, required, required_timestamp, timestamp,
+    EnumField, convert, convert_all, decode_enums, encode_enums, number, optional_timestamp, parse,
+    parse_all, required, required_timestamp, timestamp,
 };
 use crate::{
     BundleSummary, MappingError,
@@ -24,11 +24,34 @@ pub(super) fn host_number(value: u32, field: &'static str) -> Result<HostNumber,
     HostNumber::new(number(value, field)?).map_err(|source| MappingError::Invalid { field, source })
 }
 
-impl From<HostNumber> for v1::OverlayHost {
-    fn from(host: HostNumber) -> Self {
+/// A value whose host numbers are shown as addresses in `overlay`, the overlay of the hub the
+/// agent is on: a message carries each host's address for display, as the apps show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InOverlay<T> {
+    pub value: T,
+    pub overlay: Overlay,
+}
+
+impl<T> InOverlay<T> {
+    /// Pairs `value` with the overlay its host numbers live in.
+    pub const fn new(value: T, overlay: Overlay) -> Self {
+        Self { value, overlay }
+    }
+
+    /// The same overlay around another value.
+    pub(super) const fn with<U>(&self, value: U) -> InOverlay<U> {
+        InOverlay {
+            value,
+            overlay: self.overlay,
+        }
+    }
+}
+
+impl From<InOverlay<HostNumber>> for v1::OverlayHost {
+    fn from(host: InOverlay<HostNumber>) -> Self {
         Self {
-            number: u32::from(host.get()),
-            address: host.address().to_string(),
+            number: u32::from(host.value.get()),
+            address: host.value.address(host.overlay).to_string(),
         }
     }
 }
@@ -42,12 +65,14 @@ impl TryFrom<v1::OverlayHost> for HostNumber {
     }
 }
 
-impl From<Peer> for v1::Peer {
-    fn from(peer: Peer) -> Self {
+impl From<InOverlay<Peer>> for v1::Peer {
+    fn from(peer: InOverlay<Peer>) -> Self {
+        let host = peer.with(peer.value.host());
+        let peer = peer.value;
         Self {
             name: peer.name().to_string(),
             kind: peer.kind().encode(),
-            host: Some(peer.host().into()),
+            host: Some(host.into()),
             subnets: peer.subnets().iter().map(ToString::to_string).collect(),
             groupn_app: peer.is_groupn_phone(),
         }
@@ -114,10 +139,14 @@ impl TryFrom<v1::Presence> for Presence {
     }
 }
 
-impl From<PeerStatus> for v1::PeerStatus {
-    fn from(status: PeerStatus) -> Self {
+impl From<InOverlay<PeerStatus>> for v1::PeerStatus {
+    fn from(status: InOverlay<PeerStatus>) -> Self {
+        let InOverlay {
+            value: status,
+            overlay,
+        } = status;
         Self {
-            peer: Some(status.peer.into()),
+            peer: Some(InOverlay::new(status.peer, overlay).into()),
             presence: Some(status.presence.into()),
         }
     }
@@ -134,10 +163,16 @@ impl TryFrom<v1::PeerStatus> for PeerStatus {
     }
 }
 
-impl From<PeerList> for v1::PeerList {
-    fn from(list: PeerList) -> Self {
+impl From<InOverlay<PeerList>> for v1::PeerList {
+    fn from(list: InOverlay<PeerList>) -> Self {
+        let overlay = list.overlay;
         Self {
-            peers: encode_all(list.peers),
+            peers: list
+                .value
+                .peers
+                .into_iter()
+                .map(|status| InOverlay::new(status, overlay).into())
+                .collect(),
         }
     }
 }
@@ -152,11 +187,13 @@ impl TryFrom<v1::PeerList> for PeerList {
     }
 }
 
-impl From<AddressLease> for v1::AddressLease {
-    fn from(lease: AddressLease) -> Self {
+impl From<InOverlay<AddressLease>> for v1::AddressLease {
+    fn from(lease: InOverlay<AddressLease>) -> Self {
+        let host = lease.with(lease.value.host);
+        let lease = lease.value;
         Self {
             peer: lease.peer.to_string(),
-            host: Some(lease.host.into()),
+            host: Some(host.into()),
             since: Some(timestamp(lease.since)),
         }
     }
@@ -174,10 +211,16 @@ impl TryFrom<v1::AddressLease> for AddressLease {
     }
 }
 
-impl From<FreeAddresses> for v1::FreeAddresses {
-    fn from(free: FreeAddresses) -> Self {
+impl From<InOverlay<FreeAddresses>> for v1::FreeAddresses {
+    fn from(free: InOverlay<FreeAddresses>) -> Self {
+        let overlay = free.overlay;
         Self {
-            hosts: encode_all(free.hosts),
+            hosts: free
+                .value
+                .hosts
+                .into_iter()
+                .map(|host| InOverlay::new(host, overlay).into())
+                .collect(),
         }
     }
 }
@@ -195,7 +238,7 @@ impl TryFrom<v1::FreeAddresses> for FreeAddresses {
 impl From<BundleSummary> for v1::BundleSummary {
     fn from(summary: BundleSummary) -> Self {
         Self {
-            peer: Some(summary.peer.into()),
+            peer: Some(InOverlay::new(summary.peer, summary.overlay).into()),
             exits: encode_enums(summary.exits),
         }
     }
@@ -204,10 +247,19 @@ impl From<BundleSummary> for v1::BundleSummary {
 impl TryFrom<v1::BundleSummary> for BundleSummary {
     type Error = MappingError;
 
+    /// The overlay is the /24 of the peer's address; a message without one (an older agent's
+    /// has it too) is [`Overlay::DEFAULT`].
     fn try_from(summary: v1::BundleSummary) -> Result<Self, Self::Error> {
+        let overlay = summary
+            .peer
+            .as_ref()
+            .and_then(|peer| peer.host.as_ref())
+            .and_then(|host| host.address.parse().ok())
+            .map_or(Overlay::DEFAULT, Overlay::containing);
         Ok(Self {
             peer: convert(summary.peer, "BundleSummary.peer")?,
             exits: decode_enums(summary.exits, "BundleSummary.exits")?,
+            overlay,
         })
     }
 }

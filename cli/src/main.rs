@@ -6,6 +6,7 @@ mod admin;
 mod overlay;
 mod qr;
 mod run;
+mod setup;
 mod show;
 mod survey;
 
@@ -19,7 +20,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use contract::v1::{self, agent_client::AgentClient};
 use ipc::Endpoint;
-use shared::AgentStatus;
+use shared::{AgentStatus, Overlay};
 use tonic::transport::Channel;
 
 type Client = AgentClient<Channel>;
@@ -125,6 +126,9 @@ enum HubCommand {
     /// containers, other VPNs, an existing GrouPN, firewalls, forwarding, sudo and the REALITY
     /// target.
     Survey(survey::SurveyArgs),
+    /// Sets up or upgrades a hub on a VPS: surveys it, shows the plan, and on your yes applies
+    /// it as root with one sudo, backing up first; then dials the hub from here.
+    Setup(Box<setup::SetupArgs>),
 }
 
 #[derive(Debug, Subcommand)]
@@ -241,9 +245,11 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<()> {
-    if let Command::Hub(HubCommand::Survey(args)) = cli.command {
-        return survey::run(args);
-    }
+    let command = match cli.command {
+        Command::Hub(HubCommand::Survey(args)) => return survey::run(args),
+        Command::Hub(HubCommand::Setup(args)) => return setup::run(*args).await,
+        other => other,
+    };
     let endpoint = cli
         .endpoint
         .as_deref()
@@ -251,12 +257,12 @@ async fn run(cli: Cli) -> Result<()> {
     let channel = ipc::channel(&endpoint)
         .await
         .with_context(|| format!("cannot reach the agent at {endpoint}"));
-    let channel = match (channel, &cli.command) {
+    let channel = match (channel, &command) {
         (Err(error), Command::Run(args)) => return run::unreachable(args, error),
         (channel, _) => channel?,
     };
     let mut client = Client::new(channel);
-    match cli.command {
+    match command {
         Command::Info => info(&mut client).await,
         Command::Status { watch, json } => status(&mut client, watch, json).await,
         Command::Connect { profile, exit } => connect(&mut client, profile, exit).await,
@@ -375,6 +381,26 @@ async fn info(client: &mut Client) -> Result<()> {
         Some(v1::get_agent_info_response::Result::Error(error)) => Err(refused(error)),
         None => bail!("the agent sent an empty answer"),
     }
+}
+
+/// The overlay of the hub this device is on: the /24 of its own address in the agent's status,
+/// the default before a profile is imported.
+///
+/// # Errors
+/// When the agent sends no status or one this build cannot read.
+async fn hub_overlay(client: &mut Client) -> Result<Overlay> {
+    let mut stream = client
+        .watch_status(v1::WatchStatusRequest {})
+        .await?
+        .into_inner();
+    let status = stream
+        .message()
+        .await?
+        .and_then(|message| message.status)
+        .context("the agent sent no status")?;
+    let status =
+        AgentStatus::try_from(status).context("the agent sent a status this build cannot read")?;
+    Ok(status.address.map_or(Overlay::DEFAULT, Overlay::containing))
 }
 
 async fn status(client: &mut Client, watch: bool, json: bool) -> Result<()> {
@@ -675,7 +701,7 @@ mod tests {
     use super::*;
 
     fn answer(error: AgentError) -> v1::Error {
-        contract::Error::Agent(error).into()
+        contract::InOverlay::new(contract::Error::Agent(error), Overlay::DEFAULT).into()
     }
 
     #[test]

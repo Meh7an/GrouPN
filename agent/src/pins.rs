@@ -11,7 +11,8 @@ use std::num::NonZeroU16;
 pub use contract::ServiceView;
 use overlay_core::{Mode, ServicePin};
 use shared::{
-    AccessLevel, Peer, PeerName, Protocol, ServiceEntry, ServiceLevelOverride, api::SERVER_SOCKET,
+    AccessLevel, Overlay, Peer, PeerName, Protocol, ServiceEntry, ServiceLevelOverride,
+    api::server_socket,
 };
 
 use crate::store::Directory;
@@ -73,9 +74,16 @@ fn kept_in(mode: Mode, level: AccessLevel) -> bool {
 /// The services pinned in `mode`, sorted by address, port and protocol, without duplicates.
 ///
 /// A service of `own` is never pinned, nor is one whose peer is not in `peers`: the address is
-/// the peer's overlay address, so a revoked peer, or a service its peer no longer announces,
-/// loses its pin with the next list, and a peer that moved is pinned at its new address.
-pub fn kept(mode: Mode, own: &PeerName, peers: &[Peer], services: &[ServiceView]) -> Vec<Kept> {
+/// the peer's address in the hub's `overlay`, so a revoked peer, or a service its peer no longer
+/// announces, loses its pin with the next list, and a peer that moved is pinned at its new
+/// address.
+pub fn kept(
+    mode: Mode,
+    overlay: Overlay,
+    own: &PeerName,
+    peers: &[Peer],
+    services: &[ServiceView],
+) -> Vec<Kept> {
     let mut kept: Vec<Kept> = services
         .iter()
         .filter(|view| kept_in(mode, view.effective_level()))
@@ -84,7 +92,7 @@ pub fn kept(mode: Mode, own: &PeerName, peers: &[Peer], services: &[ServiceView]
             let peer = peers.iter().find(|peer| peer.name() == &view.entry.peer)?;
             Some(Kept {
                 pin: ServicePin {
-                    address: peer.address(),
+                    address: peer.address(overlay),
                     protocol: view.entry.service.protocol,
                     port: view.entry.service.port,
                 },
@@ -101,11 +109,12 @@ pub fn kept(mode: Mode, own: &PeerName, peers: &[Peer], services: &[ServiceView]
 /// The pins of [`kept`].
 pub fn pins(
     mode: Mode,
+    overlay: Overlay,
     own: &PeerName,
     peers: &[Peer],
     services: &[ServiceView],
 ) -> Vec<ServicePin> {
-    kept(mode, own, peers, services)
+    kept(mode, overlay, own, peers, services)
         .into_iter()
         .map(|kept| kept.pin)
         .collect()
@@ -117,21 +126,23 @@ pub fn carries_pins_alone(mode: Mode) -> bool {
     matches!(mode, Mode::Off | Mode::Internet)
 }
 
-/// The pin of the agent's own sync with the server companion at the hub's overlay address: not
-/// a service, never counted or listed as one.
-pub fn companion() -> Option<ServicePin> {
+/// The pin of the agent's own sync with the server companion at the address of the hub on
+/// `overlay`: not a service, never counted or listed as one.
+pub fn companion(overlay: Overlay) -> Option<ServicePin> {
+    let socket = server_socket(overlay);
     Some(ServicePin {
-        address: *SERVER_SOCKET.ip(),
+        address: *socket.ip(),
         protocol: Protocol::Tcp,
-        port: NonZeroU16::new(SERVER_SOCKET.port())?,
+        port: NonZeroU16::new(socket.port())?,
     })
 }
 
 /// The pins the router gets in `mode`: those of `services`, and the agent's own while WireGuard
-/// is up carrying pins alone, so the sync still reaches the hub without an interface route.
-pub fn plan_pins(mode: Mode, mut services: Vec<ServicePin>) -> Vec<ServicePin> {
+/// is up carrying pins alone, so the sync still reaches the hub on `overlay` without an
+/// interface route.
+pub fn plan_pins(mode: Mode, overlay: Overlay, mut services: Vec<ServicePin>) -> Vec<ServicePin> {
     if carries_pins_alone(mode) && !services.is_empty() {
-        services.extend(companion());
+        services.extend(companion(overlay));
         services.sort_by_key(sort_key);
         services.dedup();
     }
@@ -202,7 +213,13 @@ mod tests {
     }
 
     fn pinned(mode: Mode, services: &[ServiceView]) -> Vec<ServicePin> {
-        pins(mode, &name("desk-01"), &[peer("nas-04", 21)], services)
+        pins(
+            mode,
+            Overlay::DEFAULT,
+            &name("desk-01"),
+            &[peer("nas-04", 21)],
+            services,
+        )
     }
 
     #[test]
@@ -265,7 +282,13 @@ mod tests {
         ];
         let peers = [peer("desk-01", 11), peer("nas-04", 21)];
 
-        let own = pins(Mode::Off, &name("desk-01"), &peers, &services);
+        let own = pins(
+            Mode::Off,
+            Overlay::DEFAULT,
+            &name("desk-01"),
+            &peers,
+            &services,
+        );
 
         assert_eq!(own.len(), 1);
         assert_eq!(own[0].address, Ipv4Addr::new(10, 66, 0, 21));
@@ -281,7 +304,16 @@ mod tests {
         ))];
 
         assert!(pinned(Mode::Off, &services).is_empty());
-        assert!(pins(Mode::Off, &name("desk-01"), &[], &services).is_empty());
+        assert!(
+            pins(
+                Mode::Off,
+                Overlay::DEFAULT,
+                &name("desk-01"),
+                &[],
+                &services
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -294,15 +326,55 @@ mod tests {
         ))];
         let own = name("desk-01");
 
-        let before = pins(Mode::Off, &own, &[peer("nas-04", 21)], &services);
-        let moved = pins(Mode::Off, &own, &[peer("nas-04", 30)], &services);
-        let withdrawn = pins(Mode::Off, &own, &[peer("nas-04", 30)], &[]);
-        let revoked = pins(Mode::Off, &own, &[], &services);
+        let before = pins(
+            Mode::Off,
+            Overlay::DEFAULT,
+            &own,
+            &[peer("nas-04", 21)],
+            &services,
+        );
+        let moved = pins(
+            Mode::Off,
+            Overlay::DEFAULT,
+            &own,
+            &[peer("nas-04", 30)],
+            &services,
+        );
+        let withdrawn = pins(
+            Mode::Off,
+            Overlay::DEFAULT,
+            &own,
+            &[peer("nas-04", 30)],
+            &[],
+        );
+        let revoked = pins(Mode::Off, Overlay::DEFAULT, &own, &[], &services);
 
         assert_eq!(before[0].address, Ipv4Addr::new(10, 66, 0, 21));
         assert_eq!(moved[0].address, Ipv4Addr::new(10, 66, 0, 30));
         assert!(withdrawn.is_empty());
         assert!(revoked.is_empty());
+    }
+
+    #[test]
+    fn test_pins_and_the_companion_follow_the_hubs_own_overlay() {
+        let services = [ServiceView::from(entry(
+            "nas-04",
+            Protocol::Tcp,
+            22,
+            AccessLevel::Full,
+        ))];
+        let overlay: Overlay = "10.67.0.0/24".parse().unwrap();
+        let pinned = pins(
+            Mode::Off,
+            overlay,
+            &name("desk-01"),
+            &[peer("nas-04", 21)],
+            &services,
+        );
+        assert_eq!(pinned[0].address, Ipv4Addr::new(10, 67, 0, 21));
+        let own = companion(overlay).unwrap();
+        assert_eq!(own.address, Ipv4Addr::new(10, 67, 0, 1));
+        assert!(plan_pins(Mode::Off, overlay, pinned).contains(&own));
     }
 
     #[test]
@@ -316,7 +388,13 @@ mod tests {
         // Two peers at one address (a stale list): one pin.
         let peers = [peer("nas-04", 21), peer("lab-02", 5), peer("same-03", 21)];
 
-        let pins = pins(Mode::Off, &name("desk-01"), &peers, &services);
+        let pins = pins(
+            Mode::Off,
+            Overlay::DEFAULT,
+            &name("desk-01"),
+            &peers,
+            &services,
+        );
 
         let keys: Vec<(Ipv4Addr, u16)> = pins
             .iter()
@@ -338,6 +416,7 @@ mod tests {
 
         let kept = kept(
             Mode::Internet,
+            Overlay::DEFAULT,
             &name("desk-01"),
             &[peer("nas-04", 21)],
             &services,
@@ -381,7 +460,7 @@ mod tests {
 
     #[test]
     fn test_plan_pins_add_the_companion_only_where_wireguard_carries_pins_alone() {
-        let own = companion().unwrap();
+        let own = companion(Overlay::DEFAULT).unwrap();
         assert_eq!(
             (own.address, own.protocol, own.port.get()),
             (Ipv4Addr::new(10, 66, 0, 1), Protocol::Tcp, 8066)
@@ -398,14 +477,17 @@ mod tests {
             (Mode::Lan, false),
             (Mode::Full, false),
         ] {
-            let planned = plan_pins(mode, vec![service]);
+            let planned = plan_pins(mode, Overlay::DEFAULT, vec![service]);
 
             assert_eq!(planned.contains(&own), carries, "{mode:?}");
             assert!(planned.contains(&service), "{mode:?}");
             assert_eq!(carries_pins_alone(mode), carries, "{mode:?}");
         }
         for mode in Mode::ALL {
-            assert!(plan_pins(mode, Vec::new()).is_empty(), "{mode:?}");
+            assert!(
+                plan_pins(mode, Overlay::DEFAULT, Vec::new()).is_empty(),
+                "{mode:?}"
+            );
         }
     }
 

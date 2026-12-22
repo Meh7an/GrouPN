@@ -7,7 +7,7 @@ pub(crate) mod test_keys;
 
 use diesel::SqliteConnection;
 use shared::{
-    AdminAction, AdminKeyAlgorithm, AdminKeyRef, HostNumber, KeyFingerprint, PRODUCT_NAME,
+    AdminAction, AdminKeyAlgorithm, AdminKeyRef, HostNumber, KeyFingerprint, Overlay, PRODUCT_NAME,
     Timestamp,
     api::{ADMIN_SIGNATURE_NAMESPACE, AdminChallenge, ApiError, Nonce, SshSignature},
 };
@@ -64,6 +64,7 @@ pub struct Redeemed {
 /// Fails only if the action cannot be written as JSON.
 pub fn challenge_message(
     nonce: &Nonce,
+    overlay: Overlay,
     caller: HostNumber,
     issued_at: Timestamp,
     expires_at: Timestamp,
@@ -76,7 +77,7 @@ pub fn challenge_message(
          issued: {issued}\n\
          expires: {expires}\n\
          {ACTION_LINE}{action}\n",
-        caller_address = caller.address(),
+        caller_address = caller.address(overlay),
         issued = issued_at.unix_seconds(),
         expires = expires_at.unix_seconds(),
         action = serde_json::to_string(action)?,
@@ -103,7 +104,8 @@ pub fn issue_challenge(
         now.unix_seconds()
             .saturating_add(CHALLENGE_LIFETIME_SECONDS),
     );
-    let message = challenge_message(&nonce, caller, now, expires_at, &action)
+    let overlay = repo::load_overlay(conn)?;
+    let message = challenge_message(&nonce, overlay, caller, now, expires_at, &action)
         .map_err(overlay_core::Error::Json)?;
     repo::issue_challenge(
         conn,

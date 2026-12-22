@@ -39,7 +39,7 @@ pub fn parse(output: &str, host: &str, window: Window) -> Result<SurveyReport> {
     let mut notes = Vec::new();
     let web_servers = web_servers(&raw, &facts, &mut notes);
     let listeners = listeners(&raw, &facts, &web_servers);
-    let groupn = groupn(&facts);
+    let groupn = groupn(&raw, &facts);
     let report = SurveyReport {
         format: SURVEY_FORMAT,
         host: host.to_owned(),
@@ -956,11 +956,16 @@ fn vpn_stacks(raw: &Raw, facts: &Facts, groupn_present: bool) -> Vec<VpnStack> {
     stacks
 }
 
-fn groupn(facts: &Facts) -> Option<GroupnInstall> {
+fn groupn(raw: &Raw, facts: &Facts) -> Option<GroupnInstall> {
+    let ours = |name: &str| {
+        name.starts_with("groupn-")
+            || name == "wg-quick@wg0.service"
+            || name == "wg-quick@groupn0.service"
+    };
     let units: Vec<Unit> = facts
         .units
         .iter()
-        .filter(|unit| unit.name.starts_with("groupn-") || unit.name == "wg-quick@wg0.service")
+        .filter(|unit| ours(&unit.name))
         .cloned()
         .collect();
     let paths: Vec<PathEntry> = facts
@@ -976,11 +981,16 @@ fn groupn(facts: &Facts) -> Option<GroupnInstall> {
         || facts.has_bin(&["groupn-server", "groupn-hub"])
         || units.iter().any(|unit| unit.name.starts_with("groupn-"))
         || !paths.is_empty();
+    let (record, _) = conf_lines(raw.lines("conf groupn-setup"));
+    let setup = record
+        .first()
+        .and_then(|line| serde_json::from_str(line.content).ok());
     present.then(|| GroupnInstall {
         server_version,
         hub_version: facts.version("groupn-hub"),
         units,
         paths,
+        setup,
     })
 }
 

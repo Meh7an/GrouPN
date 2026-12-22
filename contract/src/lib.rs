@@ -18,8 +18,8 @@ mod types;
 
 pub use error::{AgentError, Error, MappingError};
 pub use mapping::{
-    admin_outcome_to_proto, rule_import_to_proto, service_list_as_of, service_list_to_proto,
-    timestamp_to_proto,
+    InOverlay, admin_outcome_to_proto, rule_import_to_proto, service_list_as_of,
+    service_list_to_proto, timestamp_to_proto,
 };
 pub use shared::{RuleImport, SkipReason, SkippedLine};
 pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};

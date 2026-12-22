@@ -70,7 +70,7 @@ fn preview(profile: &ClientProfile) -> BundlePreview {
     BundlePreview {
         name: peer.name().to_string(),
         kind,
-        address: peer.address().to_string(),
+        address: profile.address().to_string(),
         exits: profile.exits().into_iter().map(Into::into).collect(),
     }
 }

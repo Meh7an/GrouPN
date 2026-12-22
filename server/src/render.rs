@@ -13,18 +13,16 @@ use crate::{
     error::Error,
     host::Host,
     hub_binary,
+    link::WgInterface,
 };
 
 /// Where the hub server's unit is installed.
 pub const HUB_UNIT_PATH: &str = "/etc/systemd/system/groupn-hub.service";
 
-/// Where the server's WireGuard config is installed.
-pub const WG_CONF_PATH: &str = "/etc/wireguard/wg0.conf";
-
-/// Where gen.py's README installs each file of `out/server/` on the hub, and where the hub
+/// Where gen.py's README installs each file of `out/server/` on the hub but `wg0.conf`, which
+/// goes where the hub's interface wants it ([`WgInterface::conf_path`]), and where the hub
 /// server's two files go.
-const INSTALLED: [(&str, &str); 10] = [
-    (WG_CONF, WG_CONF_PATH),
+const INSTALLED: [(&str, &str); 9] = [
     ("server/sing-box.json", "/etc/groupn/sing-box.json"),
     (
         "server/wgframe.service",
@@ -113,15 +111,25 @@ pub fn hub_files(
         .hub_files(hub_binary::for_rendering(host)?)?
         .into_iter()
         .map(|file| {
-            installed_path(&file.path)
+            fixed_path(&file.path)
                 .ok_or_else(|| Error::NotInstallable(file.path.clone()))
                 .map(|installed| (file, installed))
         })
         .collect()
 }
 
-/// Returns where a file of `out/server/` is installed on the hub.
-pub fn installed_path(out_path: &str) -> Option<&'static str> {
+/// Returns where a file of `out/server/` is installed on the hub, `wg0.conf` at `interface`'s
+/// config path.
+pub fn installed_path(out_path: &str, interface: &WgInterface) -> Option<String> {
+    if out_path == WG_CONF {
+        Some(interface.conf_path())
+    } else {
+        fixed_path(out_path).map(str::to_owned)
+    }
+}
+
+/// Returns where a file of `out/server/` other than `wg0.conf` is installed on the hub.
+fn fixed_path(out_path: &str) -> Option<&'static str> {
     INSTALLED
         .iter()
         .find(|(rendered, _)| *rendered == out_path)
@@ -153,25 +161,26 @@ pub struct Mismatch {
 /// [`Error::Host`] when an installed file cannot be read.
 pub fn compare_installed(
     host: &impl Host,
+    interface: &WgInterface,
     files: &[GeneratedFile],
 ) -> Result<Vec<Mismatch>, Error> {
     let mut mismatches = Vec::new();
     for file in files {
-        let Some(installed) = installed_path(&file.path) else {
+        let Some(installed) = installed_path(&file.path, interface) else {
             mismatches.push(Mismatch {
                 path: file.path.clone(),
                 drift: Drift::NotInstalled,
             });
             continue;
         };
-        let drift = match host.read_file(Path::new(installed))? {
+        let drift = match host.read_file(Path::new(&installed))? {
             None => Some(Drift::Missing),
             Some(contents) if contents != file.contents.as_bytes() => Some(Drift::Differs),
             Some(_) => None,
         };
         if let Some(drift) = drift {
             mismatches.push(Mismatch {
-                path: installed.to_owned(),
+                path: installed,
                 drift,
             });
         }
@@ -187,7 +196,9 @@ pub fn compare_installed(
 /// names no engine; otherwise as [`deployment`], [`server_files`] and [`compare_installed`].
 pub fn check_installed(conn: &mut SqliteConnection, host: &impl Host) -> Result<(), Error> {
     let engine = Engine::read(host)?;
-    let mismatches = compare_installed(host, &server_files(host, &deployment(conn)?, engine)?)?;
+    let interface = WgInterface::read(host)?;
+    let files = server_files(host, &deployment(conn)?, engine)?;
+    let mismatches = compare_installed(host, &interface, &files)?;
     if mismatches.is_empty() {
         Ok(())
     } else {
@@ -229,7 +240,11 @@ mod tests {
             for file in &files {
                 assert_eq!(file.contents, case_file(case, &file.path), "{case}");
             }
-            assert_eq!(compare_installed(&host, &files).unwrap(), [], "{case}");
+            assert_eq!(
+                compare_installed(&host, &WgInterface::default(), &files).unwrap(),
+                [],
+                "{case}"
+            );
         }
     }
 
@@ -261,7 +276,7 @@ mod tests {
             );
             for file in &files {
                 assert!(
-                    installed_path(&file.path).is_some(),
+                    installed_path(&file.path, &WgInterface::default()).is_some(),
                     "{case}: {}",
                     file.path
                 );
@@ -459,7 +474,7 @@ mod tests {
         let host = FakeHost::default().with_file("/etc/wireguard/wg0.conf", "[Interface]\n");
         let deployment = deployment(&mut db.conn).unwrap();
         let files = server_files(&host, &deployment, Engine::SingBox).unwrap();
-        let mismatches = compare_installed(&host, &files).unwrap();
+        let mismatches = compare_installed(&host, &WgInterface::default(), &files).unwrap();
         assert_eq!(mismatches.len(), files.len());
         for mismatch in mismatches {
             let expected = if mismatch.path == "/etc/wireguard/wg0.conf" {
@@ -469,5 +484,24 @@ mod tests {
             };
             assert_eq!(mismatch.drift, expected, "{}", mismatch.path);
         }
+    }
+
+    #[test]
+    fn test_check_installed_reads_the_wg_conf_of_the_marked_interface() {
+        let case = "base";
+        let (mut db, _) = imported(case);
+        let wg0 = hub_engine_host(case, &mut db.conn);
+        let conf = wg0.file("/etc/wireguard/wg0.conf").unwrap();
+        let own = wg0
+            .with_file(crate::link::INTERFACE_MARKER, "groupn0\n")
+            .with_file("/etc/wireguard/groupn0.conf", &conf);
+        assert!(check_installed(&mut db.conn, &own).is_ok());
+
+        let elsewhere = own.with_file("/etc/wireguard/groupn0.conf", "[Interface]\n");
+        let Err(Error::Drift(mismatches)) = check_installed(&mut db.conn, &elsewhere) else {
+            panic!("expected drift");
+        };
+        assert_eq!(mismatches.len(), 1);
+        assert_eq!(mismatches[0].path, "/etc/wireguard/groupn0.conf");
     }
 }

@@ -7,9 +7,9 @@
 use diesel::{Insertable, Queryable, Selectable, sqlite::Sqlite};
 use shared::{
     AccessLevel, AdminAction, AdminKeyAlgorithm, CdnPath, CdnPort, CertificatePem, DeviceKind,
-    DomainName, Host, HostNumber, Ipv4Network, KeyFingerprint, PeerName, PhoneApp, Protocol,
-    RealityPrivateKey, RealityPublicKey, ServiceName, ShortId, Timestamp, TlsPrivateKeyPem,
-    VlessUuid, WgPrivateKey, WgPublicKey,
+    DomainName, Host, HostNumber, Ipv4Network, KeyFingerprint, Overlay, PeerName, PhoneApp,
+    Protocol, RealityPrivateKey, RealityPublicKey, ServiceName, ShortId, Timestamp,
+    TlsPrivateKeyPem, VlessUuid, WgPrivateKey, WgPublicKey,
     api::{ApiError, Nonce},
 };
 
@@ -59,6 +59,8 @@ pub struct SettingsRow {
     pub cdn_domain: Option<DomainName>,
     pub cdn_origin_port: Option<CdnPort>,
     pub cdn_edge: Option<Host>,
+    pub overlay: Overlay,
+    pub reality_port: i32,
 }
 
 #[derive(Debug, Insertable)]
@@ -72,6 +74,8 @@ pub struct NewSettings<'a> {
     pub cdn_domain: Option<&'a DomainName>,
     pub cdn_origin_port: Option<CdnPort>,
     pub cdn_edge: Option<&'a Host>,
+    pub overlay: Overlay,
+    pub reality_port: i32,
 }
 
 #[derive(Debug, Queryable, Selectable)]

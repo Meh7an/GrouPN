@@ -26,7 +26,8 @@ pub const HUB_CONF: &str = "server/hub.json";
 /// The `out/` path of the hub server's unit.
 pub const HUB_UNIT: &str = "server/groupn-hub.service";
 
-/// The hub server's config: REALITY on `[::]:443` as sing-box listens, the target and server name
+/// The hub server's config: REALITY on `[::]` and the settings' REALITY port (443 as sing-box
+/// listened, unless 443 is taken on the host), the target (port 443) and server name
 /// from `REALITY_SNI`, the server's key and short id, and one user per active peer. With the CDN
 /// on, the origin listens as sing-box's `cdn-in` does: `0.0.0.0` on the origin port, with the
 /// secret path and the installed certificate and key, for the same users.
@@ -37,7 +38,7 @@ pub(crate) fn hub_config(
     peers: &[(&Peer, &ClientKeys)],
 ) -> HubConfig {
     HubConfig {
-        listen: SocketAddr::from((Ipv6Addr::UNSPECIFIED, REALITY_PORT)),
+        listen: SocketAddr::from((Ipv6Addr::UNSPECIFIED, settings.reality_port)),
         server_name: settings.reality_sni.clone(),
         target: HubTarget {
             host: Host::Domain(settings.reality_sni.clone()),

@@ -19,14 +19,19 @@ use server::{
     host::{Host, RootedHost},
     import,
     init::{self, PeerSpec},
-    render, settings, switch,
+    link::WgInterface,
+    render, settings, setup, switch,
 };
-use shared::{DomainName, KeyFingerprint, Timestamp, api::SERVER_SOCKET};
+use shared::{
+    DomainName, KeyFingerprint, Overlay, Timestamp,
+    method::REALITY_PORT,
+    setup::{OUTCOME_MARKER, SetupPlan},
+};
 
 const DEFAULT_DB: &str = "/var/lib/groupn/server.db";
 
 #[derive(Debug, Parser)]
-#[command(name = "groupn-server", about = "GrouPN's server companion")]
+#[command(name = "groupn-server", version, about = "GrouPN's server companion")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -38,8 +43,9 @@ enum Command {
     Serve {
         #[arg(long, default_value = DEFAULT_DB)]
         db: PathBuf,
-        #[arg(long, default_value_t = SocketAddr::V4(SERVER_SOCKET))]
-        listen: SocketAddr,
+        /// Where to listen; the hub's overlay address (`.1`) and port 8066 by default.
+        #[arg(long)]
+        listen: Option<SocketAddr>,
     },
     /// Imports gen.py's state.json and edit block into an empty database, once. Nothing is
     /// kept unless the rendering equals the installed server files.
@@ -104,9 +110,9 @@ enum Command {
         /// The real TLS 1.3 site REALITY borrows.
         #[arg(long, default_value = "www.microsoft.com")]
         sni: DomainName,
-        #[arg(long, default_value_t = 60000)]
+        #[arg(long, default_value_t = init::DEFAULT_NODE_MTU)]
         node_mtu: u16,
-        #[arg(long, default_value_t = 9000)]
+        #[arg(long, default_value_t = init::DEFAULT_APP_MTU)]
         app_mtu: u16,
         /// A device to add, with its overlay host number (2-254): `lab-01:node:2`,
         /// `phone-03:app:3` for the sing-box app or `phone-04:android:4` for GrouPN's Android
@@ -132,6 +138,35 @@ enum Command {
         /// does.
         #[arg(long)]
         plan: bool,
+        /// The hub's own overlay network, a private /24. A device can join several hubs only
+        /// if their overlays differ.
+        #[arg(long, default_value_t = Overlay::DEFAULT)]
+        overlay: Overlay,
+        /// The hub's WireGuard interface; another name than wg0 when the host has one.
+        #[arg(long, default_value_t = WgInterface::default())]
+        interface: WgInterface,
+        /// The public TCP port REALITY listens on, when 443 is taken on the host.
+        #[arg(long, default_value_t = REALITY_PORT)]
+        port: u16,
+    },
+    /// Applies a plan that `groupn hub setup` made and the operator approved, as root on the
+    /// host, from the release files staged beside it: backs up, installs, sets up or keeps the
+    /// hub, and rolls back if a step fails. With --rollback, puts back a backup instead.
+    Setup {
+        /// The plan, as JSON.
+        #[arg(long, required_unless_present_any = ["rollback", "backups"])]
+        plan: Option<PathBuf>,
+        /// The folder the plan's release files were staged in.
+        #[arg(long, required_unless_present_any = ["rollback", "backups"])]
+        stage: Option<PathBuf>,
+        #[arg(long, default_value = DEFAULT_DB)]
+        db: PathBuf,
+        /// Restores this backup folder (under /var/backups/groupn) instead of applying a plan.
+        #[arg(long, conflicts_with_all = ["plan", "stage", "backups"])]
+        rollback: Option<PathBuf>,
+        /// Lists the backup folders, newest first.
+        #[arg(long, conflicts_with_all = ["plan", "stage"])]
+        backups: bool,
     },
     /// Installs the CDN fallback's firewall unit, which the companion cannot write itself,
     /// once the CDN fallback is on. Then: systemctl daemon-reload and enable --now.
@@ -196,6 +231,9 @@ fn main() -> Result<ExitCode> {
             db,
             no_start,
             plan,
+            overlay,
+            interface,
+            port,
         } => {
             let admin_keys = admin_keys
                 .iter()
@@ -213,9 +251,29 @@ fn main() -> Result<ExitCode> {
                 admin_keys,
                 bundles,
                 start: !no_start,
+                overlay,
+                interface,
+                reality_port: port,
             };
             init_hub(&options, &db, plan)
         }
+        Command::Setup {
+            plan,
+            stage,
+            db,
+            rollback,
+            backups,
+        } => match (plan, stage, rollback) {
+            _ if backups => {
+                for backup in setup::backups(&hub()?)? {
+                    println!("{backup}");
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+            (_, _, Some(backup)) => roll_back(&hub()?, &backup),
+            (Some(plan), Some(stage), None) => apply_setup(&hub()?, &plan, &stage, &db),
+            _ => bail!("give --plan and --stage, --rollback or --backups"),
+        },
         Command::InstallCdnUnit { db, root } => {
             let db = existing(&db)?;
             match root {
@@ -297,6 +355,39 @@ fn init_hub(options: &init::Options, db: &Path, plan: bool) -> Result<ExitCode> 
     Ok(ExitCode::SUCCESS)
 }
 
+/// Applies a plan, saying each step on stderr; the outcome goes to stdout after
+/// [`OUTCOME_MARKER`], for `groupn hub setup` to read.
+fn apply_setup(host: &impl Host, plan: &Path, stage: &Path, db: &Path) -> Result<ExitCode> {
+    let text =
+        fs::read_to_string(plan).with_context(|| format!("cannot read {}", plan.display()))?;
+    let plan: SetupPlan = serde_json::from_str(&text)
+        .with_context(|| format!("{} is not a setup plan", plan.display()))?;
+    let outcome = setup::Setup {
+        host,
+        plan: &plan,
+        stage,
+        db,
+        now: Timestamp::now(),
+        patience: switch::Patience::ready(),
+        say: &|line| eprintln!("{line}"),
+    }
+    .apply()?;
+    println!("{OUTCOME_MARKER}");
+    println!("{}", serde_json::to_string(&outcome)?);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn roll_back(host: &impl Host, backup: &Path) -> Result<ExitCode> {
+    eprintln!("rolling back to {}", backup.display());
+    match setup::rollback(host, backup, &|line| eprintln!("{line}")) {
+        Ok(_) => {
+            eprintln!("rolled back");
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(left) => bail!("the rollback did not complete: {left}"),
+    }
+}
+
 fn install_cdn_unit(host: &impl Host, db: &Path) -> Result<ExitCode> {
     let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
     let engine = Engine::read(host)?;
@@ -304,9 +395,9 @@ fn install_cdn_unit(host: &impl Host, db: &Path) -> Result<ExitCode> {
     let Some(unit) = files.iter().find(|file| file.path == settings::CDN_UNIT) else {
         bail!("the CDN fallback is off, so there is no unit to install");
     };
-    let installed = render::installed_path(&unit.path)
+    let installed = render::installed_path(&unit.path, &WgInterface::read(host)?)
         .with_context(|| format!("{} has no installed path", unit.path))?;
-    host.write_file(Path::new(installed), unit.contents.as_bytes(), unit.mode)?;
+    host.write_file(Path::new(&installed), unit.contents.as_bytes(), unit.mode)?;
     println!(
         "installed {installed}; now run: systemctl daemon-reload && systemctl enable --now cdn-firewall.service"
     );
@@ -359,7 +450,7 @@ fn check_on(host: &impl Host, db: &Path) -> Result<ExitCode> {
     let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
     let engine = Engine::read(host)?;
     let files = render::server_files(host, &render::deployment(&mut conn)?, engine)?;
-    let mismatches = render::compare_installed(host, &files)?;
+    let mismatches = render::compare_installed(host, &WgInterface::read(host)?, &files)?;
     println!("comparing against the {engine} engine");
     for mismatch in &mismatches {
         println!("{:?}\t{}", mismatch.drift, mismatch.path);
@@ -394,8 +485,9 @@ fn hub() -> Result<RootedHost> {
 }
 
 #[cfg(target_os = "linux")]
-fn serve(db: &Path, listen: SocketAddr) -> Result<()> {
+fn serve(db: &Path, listen: Option<SocketAddr>) -> Result<()> {
     use server::{api, host::SystemHost};
+    use shared::api::server_socket;
     use tokio::{
         net::TcpListener,
         signal::unix::{SignalKind, signal},
@@ -403,6 +495,13 @@ fn serve(db: &Path, listen: SocketAddr) -> Result<()> {
 
     const POOL_SIZE: u32 = 4;
 
+    let listen = match listen {
+        Some(listen) => listen,
+        None => {
+            let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
+            SocketAddr::V4(server_socket(repo::load_overlay(&mut conn)?))
+        }
+    };
     let runtime = tokio::runtime::Runtime::new().context("cannot start the runtime")?;
     runtime.block_on(async {
         let pool = db::open_pool(db, POOL_SIZE)
@@ -431,6 +530,6 @@ fn serve(db: &Path, listen: SocketAddr) -> Result<()> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn serve(_db: &Path, _listen: SocketAddr) -> Result<()> {
+fn serve(_db: &Path, _listen: Option<SocketAddr>) -> Result<()> {
     bail!("the companion serves on the hub only (Linux)")
 }

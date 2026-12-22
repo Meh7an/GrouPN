@@ -1,7 +1,7 @@
-//! The address pool of `10.66.0.0/24` and the published subnets: which hosts are free, and
-//! which addresses and subnets a peer may take.
+//! The address pool of the hub's overlay (`10.66.0.0/24` on every 0.2.x hub) and the published
+//! subnets: which hosts are free, and which addresses and subnets a peer may take.
 
-use shared::{HostNumber, Ipv4Network, Peer, PeerName, api::ApiError};
+use shared::{HostNumber, Ipv4Network, Overlay, Peer, PeerName, api::ApiError};
 
 /// Every host number no peer in `peers` holds, lowest first.
 pub fn free_hosts<'a>(peers: impl IntoIterator<Item = &'a Peer>) -> Vec<HostNumber> {
@@ -41,15 +41,22 @@ pub fn check_host_free<'a>(
     }
 }
 
-/// Checks that none of `candidate`'s subnets overlaps a subnet another peer publishes: two
-/// peers routing the same addresses would make the hub's `AllowedIPs` ambiguous.
+/// Checks that none of `candidate`'s subnets overlaps the hub's `overlay` or a subnet another
+/// peer publishes: two peers routing the same addresses would make the hub's `AllowedIPs`
+/// ambiguous.
 ///
 /// # Errors
-/// [`ApiError::Invalid`] naming both subnets and the other peer.
+/// [`ApiError::Invalid`] naming the subnet and the overlay, or both subnets and the other peer.
 pub fn check_subnets_free<'a>(
+    overlay: Overlay,
     peers: impl IntoIterator<Item = &'a Peer>,
     candidate: &Peer,
 ) -> Result<(), ApiError> {
+    shared::check_outside_overlay(overlay, candidate.subnets()).map_err(|error| {
+        ApiError::Invalid {
+            message: error.to_string(),
+        }
+    })?;
     for other in peers {
         if other.name() == candidate.name() {
             continue;
@@ -137,18 +144,34 @@ mod tests {
         for subnet in ["192.168.10.0/24", "192.168.10.128/25", "192.168.0.0/16"] {
             let candidate = node("lab-05", 4, &[subnet]);
             assert!(matches!(
-                check_subnets_free(&peers, &candidate),
+                check_subnets_free(Overlay::DEFAULT, &peers, &candidate),
                 Err(ApiError::Invalid { .. })
             ));
         }
         let candidate = node("lab-05", 4, &["192.168.11.0/24"]);
-        assert_eq!(check_subnets_free(&peers, &candidate), Ok(()));
+        assert_eq!(
+            check_subnets_free(Overlay::DEFAULT, &peers, &candidate),
+            Ok(())
+        );
     }
 
     #[test]
     fn test_check_subnets_free_ignores_the_peers_own_subnets() {
         let peers = [node("office-router", 2, &["192.168.10.0/24"])];
         let same = node("office-router", 2, &["192.168.10.0/24"]);
-        assert_eq!(check_subnets_free(&peers, &same), Ok(()));
+        assert_eq!(check_subnets_free(Overlay::DEFAULT, &peers, &same), Ok(()));
+    }
+
+    #[test]
+    fn test_check_subnets_free_refuses_the_hubs_own_overlay_only() {
+        let inside = node("lab-05", 4, &["10.66.0.128/25"]);
+        let own: Overlay = "10.67.0.0/24".parse().unwrap();
+        assert!(matches!(
+            check_subnets_free(Overlay::DEFAULT, &[], &inside),
+            Err(ApiError::Invalid { .. })
+        ));
+        assert_eq!(check_subnets_free(own, &[], &inside), Ok(()));
+        let wide = node("lab-05", 4, &["10.0.0.0/8"]);
+        assert!(check_subnets_free(own, &[], &wide).is_err());
     }
 }

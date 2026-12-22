@@ -128,8 +128,9 @@ for name in nginx caddy apache2 httpd haproxy traefik xray sing-box v2ray openvp
     path=$(command -v "$name" 2>/dev/null) && rec "bin $name $path"
 done
 for path in /usr/local/x-ui/x-ui /etc/x-ui /opt/marzban /var/lib/marzban /opt/outline \
-    /opt/groupn-hub /etc/groupn /etc/groupn/hub.json /var/lib/groupn /var/lib/groupn/server.db \
-    /etc/wireguard /etc/wireguard/wg0.conf /etc/openvpn /usr/local/etc/xray /etc/xray \
+    /opt/groupn-hub /etc/groupn /etc/groupn/hub.json /etc/groupn/interface /var/lib/groupn \
+    /var/lib/groupn/server.db /etc/wireguard /etc/wireguard/wg0.conf \
+    /etc/wireguard/groupn0.conf /etc/openvpn /usr/local/etc/xray /etc/xray \
     /etc/sing-box /usr/local/vpnserver /opt/vpnserver /usr/libexec/softether; do
     [ -e "$path" ] || continue
     kind=f
@@ -195,6 +196,7 @@ conf sudoers "^[^#]*NOPASSWD" /etc/sudoers /etc/sudoers.d/*
 rec "ip-forward $(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)"
 conf sysctl '^[[:space:]]*net[./]ipv4[./]ip_forward' /etc/sysctl.conf /etc/sysctl.d/*.conf \
     /run/sysctl.d/*.conf /usr/lib/sysctl.d/*.conf /lib/sysctl.d/*.conf
+conf groupn-setup '^[{]' /etc/groupn/setup.json
 rec "apparmor $(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)"
 for file in /etc/apparmor.d/*; do
     [ -f "$file" ] && grep -qE '^[[:space:]]*profile[[:space:]]+wg-quick' "$file" 2>/dev/null &&

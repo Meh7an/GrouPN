@@ -1,6 +1,6 @@
-//! The agent's client to the server companion (M3.3, M3.4): JSON over plain HTTP to
-//! `10.66.0.1:8066`, through the overlay. The server knows the agent by its overlay source
-//! address, so no request names the caller.
+//! The agent's client to the server companion (M3.3, M3.4): JSON over plain HTTP to the hub's
+//! overlay address and port 8066 (`10.66.0.1:8066` on every 0.2.x hub), through the overlay.
+//! The server knows the agent by its overlay source address, so no request names the caller.
 
 use std::{net::SocketAddr, time::Duration};
 
@@ -16,11 +16,11 @@ use hyper_util::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use shared::{
-    AddressLease, AdminOutcome,
+    AddressLease, AdminOutcome, Overlay,
     api::{
         AddressChangeRequest, AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError,
-        AuditLog, ErrorBody, Exits, FreeAddresses, PeerList, SERVER_SOCKET, ServiceList,
-        SetServices, SignedAdminAction, paths,
+        AuditLog, ErrorBody, Exits, FreeAddresses, PeerList, ServiceList, SetServices,
+        SignedAdminAction, paths, server_socket,
     },
 };
 
@@ -48,28 +48,46 @@ pub enum CompanionError {
 #[derive(Debug, Clone)]
 pub struct Companion {
     address: SocketAddr,
+    /// Set for a stub: [`Companion::on`] then keeps this address.
+    fixed: bool,
     client: Client<HttpConnector, Full<Bytes>>,
 }
 
 impl Default for Companion {
+    /// The companion of a hub on [`Overlay::DEFAULT`]; [`Companion::on`] moves it to the hub
+    /// the profile names.
     fn default() -> Self {
-        Self::new(SocketAddr::V4(SERVER_SOCKET))
+        Self {
+            fixed: false,
+            ..Self::new(SocketAddr::V4(server_socket(Overlay::DEFAULT)))
+        }
     }
 }
 
 impl Companion {
-    /// A client to the companion at `address`; tests point it at a stub. Every call opens its
-    /// own connection: one kept open would stay bound to the old overlay address after an
+    /// A client to the companion at `address` only; tests point it at a stub. Every call opens
+    /// its own connection: one kept open would stay bound to the old overlay address after an
     /// address change, and the hub drops what it sends.
     pub fn new(address: SocketAddr) -> Self {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(SERVER_TIMEOUT));
         Self {
             address,
+            fixed: true,
             client: Client::builder(TokioExecutor::new())
                 .pool_max_idle_per_host(0)
                 .build(connector),
         }
+    }
+
+    /// The same client, at the companion of the hub on `overlay`; a stub stays where it is.
+    #[must_use]
+    pub fn on(&self, overlay: Overlay) -> Self {
+        let mut moved = self.clone();
+        if !self.fixed {
+            moved.address = SocketAddr::V4(server_socket(overlay));
+        }
+        moved
     }
 
     /// Asks for a challenge to sign for one admin action.

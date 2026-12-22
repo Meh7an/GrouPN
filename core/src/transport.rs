@@ -5,8 +5,7 @@ use std::net::Ipv4Addr;
 
 use serde::Serialize;
 use shared::{
-    CdnPath, ClientProfile, DomainName, Host, RealityPublicKey, ShortId, VlessUuid,
-    method::REALITY_PORT,
+    CdnPath, ClientProfile, DomainName, Host, RealityPublicKey, ServerEndpoint, ShortId, VlessUuid,
 };
 
 use crate::sing_box::{CDN_EDGE_PORT, VISION_FLOW};
@@ -45,20 +44,51 @@ pub struct CdnExit {
     pub uuid: VlessUuid,
 }
 
+/// Where a REALITY exit dials and what it proves, without the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RealityServer {
+    pub address: Ipv4Addr,
+    pub port: u16,
+    pub server_name: DomainName,
+    pub public_key: RealityPublicKey,
+    pub short_id: ShortId,
+}
+
+impl RealityExit {
+    /// The exit to `server` as the user `uuid`, with Vision.
+    pub fn new(server: RealityServer, uuid: VlessUuid) -> Self {
+        Self {
+            server: server.address,
+            server_port: server.port,
+            server_name: server.server_name,
+            public_key: server.public_key,
+            short_id: server.short_id,
+            uuid,
+            flow: VISION_FLOW,
+        }
+    }
+}
+
+impl From<&ServerEndpoint> for RealityServer {
+    fn from(endpoint: &ServerEndpoint) -> Self {
+        Self {
+            address: endpoint.address,
+            port: endpoint.reality_port,
+            server_name: endpoint.reality_sni.clone(),
+            public_key: endpoint.reality_public_key,
+            short_id: endpoint.short_id.clone(),
+        }
+    }
+}
+
 impl TransportConfig {
     /// Builds the exits from a device's profile.
     pub fn new(profile: &ClientProfile) -> Self {
-        let server = &profile.server;
         Self {
-            reality: RealityExit {
-                server: server.address,
-                server_port: REALITY_PORT,
-                server_name: server.reality_sni.clone(),
-                public_key: server.reality_public_key,
-                short_id: server.short_id.clone(),
-                uuid: profile.vless_uuid.clone(),
-                flow: VISION_FLOW,
-            },
+            reality: RealityExit::new(
+                RealityServer::from(&profile.server),
+                profile.vless_uuid.clone(),
+            ),
             cdn: profile.cdn.as_ref().map(|cdn| CdnExit {
                 server: cdn
                     .edge

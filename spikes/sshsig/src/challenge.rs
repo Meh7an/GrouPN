@@ -32,7 +32,7 @@ pub fn challenge_message(
          issued: {issued}\n\
          expires: {expires}\n\
          action: {action}\n",
-        caller_address = caller.address(),
+        caller_address = caller.address(shared::Overlay::DEFAULT),
         issued = issued_at.unix_seconds(),
         expires = expires_at.unix_seconds(),
         action = serde_json::to_string(action)?,

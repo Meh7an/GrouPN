@@ -217,6 +217,7 @@ mod tests {
                 reality_public_key: RealityPublicKey::from_bytes([3; 32]),
                 short_id: ShortId::from_bytes([2; 8]),
                 wg_public_key: WgPublicKey::from_bytes([9; 32]),
+                reality_port: 443,
             },
             cdn: None,
             lan_routes: vec![
@@ -226,6 +227,7 @@ mod tests {
             app_hosts: Vec::new(),
             node_mtu: 60000,
             app_mtu: 9000,
+            overlay: shared::Overlay::DEFAULT,
         }
     }
 

@@ -1,4 +1,5 @@
-//! Messages between the agent and the server companion: JSON over WireGuard to 10.66.0.1.
+//! Messages between the agent and the server companion: JSON over WireGuard to the hub's
+//! overlay address (`.1`, 10.66.0.1 on every 0.2.x hub).
 //!
 //! The server knows the caller by its own overlay source address (decision 5), so no request
 //! names the caller. Readers ignore unknown fields, so either side can gain fields first.
@@ -11,20 +12,21 @@ use crate::{
     admin::{AdminAction, AuditEntry},
     encoding::{self, serde_via_text},
     error::{EncodedKind, ValidationError},
-    method::SERVER_OVERLAY_ADDRESS,
-    net::{DomainName, HostNumber},
+    net::{DomainName, HostNumber, Overlay},
     peer::{PeerName, PeerStatus},
     profile::{CdnEndpoint, CdnSettings, ServerEndpoint},
     service::{ServiceEntry, ServiceSpec},
     time::Timestamp,
 };
 
-/// The companion's TCP port. It listens on [`SERVER_OVERLAY_ADDRESS`] only, in plain HTTP:
+/// The companion's TCP port. It listens on the hub's overlay address only, in plain HTTP:
 /// WireGuard already encrypts the traffic and proves the caller (Mehran, 2026-12-04).
 pub const SERVER_PORT: u16 = 8066;
 
-/// The companion's address on the overlay.
-pub const SERVER_SOCKET: SocketAddrV4 = SocketAddrV4::new(SERVER_OVERLAY_ADDRESS, SERVER_PORT);
+/// Returns the companion's address on `overlay`.
+pub const fn server_socket(overlay: Overlay) -> SocketAddrV4 {
+    SocketAddrV4::new(overlay.server_address(), SERVER_PORT)
+}
 
 /// The companion's routes. Every one answers only a peer calling from its own overlay
 /// address.

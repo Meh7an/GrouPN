@@ -7,8 +7,8 @@ use contract::{BundleSummary, ServiceView, v1};
 pub use shared::status_text::status;
 use shared::{
     AdapterEnforcement, AdapterId, AdapterRule, AdapterStatus, AppEnforcement, AppRule,
-    AppRuleStatus, AuditOutcome, DeviceKind, LocalService, Presence, Protocol, Reachability,
-    RoutingRule, RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
+    AppRuleStatus, AuditOutcome, DeviceKind, LocalService, Overlay, Presence, Protocol,
+    Reachability, RoutingRule, RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
     api::{AuditLog, PeerList},
     status_text::ago,
 };
@@ -260,8 +260,9 @@ pub fn audit(log: &AuditLog, now: Timestamp) -> Result<String> {
     Ok(text)
 }
 
-/// Every peer, one per line: name, node or phone, address, presence, and published subnets.
-pub fn peers(list: &PeerList, now: Timestamp) -> String {
+/// Every peer, one per line: name, node or phone, address in the hub's `overlay`, presence, and
+/// published subnets.
+pub fn peers(list: &PeerList, overlay: Overlay, now: Timestamp) -> String {
     let mut text = String::new();
     if list.peers.is_empty() {
         text.push_str("(no peers)\n");
@@ -285,7 +286,7 @@ pub fn peers(list: &PeerList, now: Timestamp) -> String {
             text,
             "{:<16}{kind:<7}{:<14}{presence}",
             peer.name().as_str(),
-            peer.address().to_string()
+            peer.address(overlay).to_string()
         );
         if !peer.subnets().is_empty() {
             let subnets: Vec<String> = peer.subnets().iter().map(ToString::to_string).collect();

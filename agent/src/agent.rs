@@ -940,6 +940,7 @@ where
             match check_exit(&profile, saved.selection.exit) {
                 Ok(()) => {
                     self.state.transport_config = Some(TransportConfig::new(&profile));
+                    self.adapters.set_overlay(profile.overlay);
                     self.state.profile = Some(profile);
                     self.state.selection = Some(saved.selection);
                 }
@@ -1002,6 +1003,7 @@ where
         self.state.edge = None;
         self.state.known = Known::default();
         self.state.transport_config = Some(TransportConfig::new(&profile));
+        self.adapters.set_overlay(profile.overlay);
         self.state.profile = Some(profile);
         self.state.selection = Some(selection);
         self.sync_off().await
@@ -1098,6 +1100,7 @@ where
             .selection
             .map(|selection| available(&profile, selection));
         self.state.transport_config = Some(config);
+        self.adapters.set_overlay(profile.overlay);
         self.state.profile = Some(profile);
         self.state.selection = selection;
         let Some(selection) = selection else {
@@ -1426,7 +1429,10 @@ where
             return;
         }
         self.state.nudge_owed = false;
-        if let Err(error) = self.parts.tunnel.nudge().await {
+        let Some(overlay) = self.state.profile.as_ref().map(|profile| profile.overlay) else {
+            return;
+        };
+        if let Err(error) = self.parts.tunnel.nudge(overlay).await {
             warn!(%error, "sending the hub a datagram through the new stream failed");
         }
     }
@@ -1830,7 +1836,13 @@ where
             return Vec::new();
         };
         let known = &self.state.known;
-        pins::pins(mode, profile.peer.name(), &known.peers, &known.services)
+        pins::pins(
+            mode,
+            profile.overlay,
+            profile.peer.name(),
+            &known.peers,
+            &known.services,
+        )
     }
 
     async fn sync_off_logged(&mut self) {
@@ -1844,7 +1856,7 @@ where
             return Ok(());
         };
         let server_address = self.server_address(profile);
-        let pins = pins::plan_pins(mode, self.pins(mode));
+        let pins = pins::plan_pins(mode, profile.overlay, self.pins(mode));
         let plan = RouterPlan::new(RouterInput {
             lists: &self.enforced_rules(),
             mode,
@@ -2050,7 +2062,7 @@ where
             app_rules: self.app_rule_status(),
             adapters: self.adapters.status(),
             adapter_enforcement: self.settings.adapter_enforcement,
-            address: state.profile.as_ref().map(|profile| profile.peer.address()),
+            address: state.profile.as_ref().map(ClientProfile::address),
             health: state.health.clone(),
         };
         let previous = self.status.borrow().connection;
@@ -2285,7 +2297,7 @@ mod tests {
     use std::sync::Arc;
 
     use overlay_core::Route;
-    use shared::{AppPlatform, DomainMatch, RouteState, RoutingRule, RuleListKind};
+    use shared::{AppPlatform, DomainMatch, Overlay, RouteState, RoutingRule, RuleListKind};
     use tokio::time::{sleep, timeout};
 
     use super::*;
@@ -3701,7 +3713,7 @@ mod tests {
     }
 
     fn companion_pin() -> ServicePin {
-        pins::companion().unwrap()
+        pins::companion(Overlay::DEFAULT).unwrap()
     }
 
     /// The plan's pins that are services: without the agent's own.

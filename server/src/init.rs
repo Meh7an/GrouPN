@@ -19,8 +19,8 @@ use std::{
 use diesel::{Connection, QueryDsl, RunQueryDsl, SqliteConnection};
 use overlay_core::{FileMode, HUB_CONF, HUB_UNIT as HUB_UNIT_OUT, ensure_keys};
 use shared::{
-    DeviceKind, DomainName, HostNumber, Peer, PeerName, PhoneApp, ServerSettings, Timestamp,
-    ValidationError, hub::HUB_CONFIG_PATH, method::is_overlay_address,
+    DeviceKind, DomainName, HostNumber, Overlay, Peer, PeerName, PhoneApp, ServerSettings,
+    Timestamp, ValidationError, api::SERVER_PORT, hub::HUB_CONFIG_PATH, method::FRAME_PORT,
 };
 
 use crate::{
@@ -34,24 +34,43 @@ use crate::{
     },
     engine::{ENGINE_MARKER, Engine},
     error::Error,
-    host::{COMPANION_UNIT, DirMode, HUB_UNIT, Host, HostError, UnitAction, WG_QUICK_UNIT},
+    forwarding,
+    host::{COMPANION_UNIT, DirMode, HUB_UNIT, Host, HostError, UnitAction},
     hub_binary::{self, MANUAL, PACKAGED},
+    link::{INTERFACE_MARKER, WgInterface},
     pool,
-    render::{self, WG_CONF, WG_CONF_PATH},
+    render::{self, WG_CONF},
     wait::{Patience, READY_SECONDS, WaitError, wait_ready},
 };
 
 /// The lowest MTU accepted: IPv6's minimum, which WireGuard needs.
 const MIN_MTU: u16 = 1280;
 
-/// Where the package ships the companion's unit, or an administrator copied it.
-const COMPANION_UNIT_PATHS: [&str; 2] = [
+/// A node's WireGuard MTU over wgframe unless init is told otherwise (gen.py's `NODE_MTU`).
+pub const DEFAULT_NODE_MTU: u16 = 60000;
+
+/// A phone's WireGuard MTU unless init is told otherwise (gen.py's `APP_MTU`).
+pub const DEFAULT_APP_MTU: u16 = 9000;
+
+/// Where the package ships the companion's unit, or an administrator (or `setup`, from a
+/// release tarball) put it.
+pub const COMPANION_UNIT_PATHS: [&str; 2] = [
     "/usr/lib/systemd/system/groupn-server.service",
     "/etc/systemd/system/groupn-server.service",
 ];
 
-/// The units init enables and starts, in this order.
-const START_ORDER: [&str; 3] = [WG_QUICK_UNIT, HUB_UNIT, COMPANION_UNIT];
+/// The TCP ports the hub uses on the host for itself, which REALITY cannot take.
+const RESERVED_TCP_PORTS: [u16; 2] = [FRAME_PORT, SERVER_PORT];
+
+/// The units init enables and starts, in this order: the interface's wg-quick unit, the hub
+/// server and the companion.
+fn start_order(interface: &WgInterface) -> [String; 3] {
+    [
+        interface.quick_unit(),
+        HUB_UNIT.to_owned(),
+        COMPANION_UNIT.to_owned(),
+    ]
+}
 
 /// The unit whose running means firewalld is enforcing.
 const FIREWALLD_UNIT: &str = "firewalld.service";
@@ -106,7 +125,7 @@ fn ufw_enabled(host: &impl Host) -> bool {
         .is_some_and(|(_, value)| value.trim().trim_matches('"').eq_ignore_ascii_case("yes"))
 }
 
-/// The directory of `wg0.conf`, which only root may enter.
+/// The directory of the WireGuard config, which only root may enter.
 const WG_DIR: &str = "/etc/wireguard";
 
 /// One `--peer NAME:node|app|android:HOST`: `app` is a sing-box phone, `android` a phone running
@@ -182,6 +201,12 @@ pub struct Options {
     pub bundles: PathBuf,
     /// Enables and starts the units after setting up.
     pub start: bool,
+    /// The hub's own overlay network; [`Overlay::DEFAULT`] as every 0.2.x hub.
+    pub overlay: Overlay,
+    /// The hub's WireGuard interface; `wg0` as every 0.2.x hub.
+    pub interface: WgInterface,
+    /// The public TCP port REALITY listens on; 443 unless the host has it taken.
+    pub reality_port: u16,
 }
 
 /// What [`Options::check`] accepted.
@@ -199,9 +224,12 @@ impl Options {
             || self.address.is_loopback()
             || self.address.is_multicast()
             || self.address.is_broadcast()
-            || is_overlay_address(self.address));
+            || self.overlay.contains(self.address));
         if !public {
             return Err(InitError::Address(self.address));
+        }
+        if self.reality_port == 0 || RESERVED_TCP_PORTS.contains(&self.reality_port) {
+            return Err(InitError::Port(self.reality_port));
         }
         for (option, mtu) in [("node-mtu", self.node_mtu), ("app-mtu", self.app_mtu)] {
             if mtu < MIN_MTU {
@@ -217,6 +245,8 @@ impl Options {
                 node_mtu: self.node_mtu,
                 app_mtu: self.app_mtu,
                 cdn: None,
+                overlay: self.overlay,
+                reality_port: self.reality_port,
             },
             peers,
         })
@@ -273,12 +303,19 @@ pub enum Step {
         peers: usize,
     },
     /// Renders the hub engine's set from the database and writes this file of it, named by its
-    /// path under `out/`.
-    Write(&'static str),
+    /// path under `out/`, at its installed path for `interface`.
+    Write {
+        out: &'static str,
+        interface: WgInterface,
+    },
     /// Runs `groupn-hub check` on the config just written.
     CheckHubConfig,
     /// Records the hub engine in the marker the companion reads.
     WriteMarker,
+    /// Records an interface other than `wg0` in its marker.
+    WriteInterfaceMarker(WgInterface),
+    /// Writes the forwarding `sysctl.d` file and loads it.
+    Forwarding,
     /// Writes one peer's bundle into the bundle directory.
     WriteBundle {
         peer: PeerName,
@@ -291,9 +328,11 @@ pub enum Step {
         line: String,
     },
     DaemonReload,
-    Unit(UnitAction, &'static str),
-    /// Waits for the hub and the companion to be active and for port 443 to answer.
-    WaitReady,
+    Unit(UnitAction, String),
+    /// Waits for the hub and the companion to be active and for the REALITY port to answer.
+    WaitReady {
+        reality_port: u16,
+    },
 }
 
 impl fmt::Display for Step {
@@ -309,12 +348,23 @@ impl fmt::Display for Step {
                 "store the hub's new keys, the settings and {peers} peer(s) with new keys, in \
                  one transaction"
             ),
-            Self::Write(out) => write!(f, "write {}", render::installed_path(out).unwrap_or(out)),
+            Self::Write { out, interface } => {
+                let installed = render::installed_path(out, interface);
+                write!(f, "write {}", installed.as_deref().unwrap_or(out))
+            }
             Self::CheckHubConfig => write!(
                 f,
                 "run the hub binary found above with: check --config {HUB_CONFIG_PATH}"
             ),
             Self::WriteMarker => write!(f, "write {ENGINE_MARKER} as {}", Engine::Hub),
+            Self::WriteInterfaceMarker(interface) => {
+                write!(f, "write {INTERFACE_MARKER} as {interface}")
+            }
+            Self::Forwarding => write!(
+                f,
+                "write {} (net.ipv4.ip_forward = 1) and load it with sysctl -p",
+                forwarding::SYSCTL_FILE
+            ),
             Self::WriteBundle { peer, dir } => {
                 write!(f, "write the bundle of {peer} into {}", dir.display())
             }
@@ -323,10 +373,10 @@ impl fmt::Display for Step {
             }
             Self::DaemonReload => f.write_str("systemctl daemon-reload"),
             Self::Unit(action, unit) => write!(f, "systemctl {} {unit}", action.verb()),
-            Self::WaitReady => write!(
+            Self::WaitReady { reality_port } => write!(
                 f,
                 "wait up to {READY_SECONDS} s for {HUB_UNIT} and {COMPANION_UNIT} to be active \
-                 and for 127.0.0.1:443 to accept a connection"
+                 and for 127.0.0.1:{reality_port} to accept a connection"
             ),
         }
     }
@@ -334,17 +384,25 @@ impl fmt::Display for Step {
 
 /// The steps of an init, in order.
 pub fn steps(db: &Path, options: &Options) -> Vec<Step> {
+    let write = |out| Step::Write {
+        out,
+        interface: options.interface.clone(),
+    };
     let mut steps = vec![
         Step::CreateDatabase(db.to_owned()),
         Step::Store {
             peers: options.peers.len(),
         },
-        Step::Write(WG_CONF),
-        Step::Write(HUB_CONF),
+        write(WG_CONF),
+        write(HUB_CONF),
         Step::CheckHubConfig,
-        Step::Write(HUB_UNIT_OUT),
+        write(HUB_UNIT_OUT),
         Step::WriteMarker,
     ];
+    if !options.interface.is_default() {
+        steps.push(Step::WriteInterfaceMarker(options.interface.clone()));
+    }
+    steps.push(Step::Forwarding);
     steps.extend(options.peers.iter().map(|spec| Step::WriteBundle {
         peer: spec.name.clone(),
         dir: options.bundles.clone(),
@@ -363,11 +421,13 @@ pub fn steps(db: &Path, options: &Options) -> Vec<Step> {
     );
     steps.push(Step::DaemonReload);
     if options.start {
-        for unit in START_ORDER {
-            steps.push(Step::Unit(UnitAction::Enable, unit));
+        for unit in start_order(&options.interface) {
+            steps.push(Step::Unit(UnitAction::Enable, unit.clone()));
             steps.push(Step::Unit(UnitAction::Start, unit));
         }
-        steps.push(Step::WaitReady);
+        steps.push(Step::WaitReady {
+            reality_port: options.reality_port,
+        });
     }
     steps
 }
@@ -501,7 +561,7 @@ pub struct Left {
     exists: Vec<String>,
     /// What stops a second init until it is removed.
     remove: Vec<String>,
-    stopped: Vec<&'static str>,
+    stopped: Vec<String>,
     not_stopped: Vec<String>,
 }
 
@@ -540,6 +600,11 @@ pub enum InitError {
     NoPeer,
     #[error("--address {0} cannot be the hub's public address")]
     Address(Ipv4Addr),
+    #[error(
+        "--port {0} cannot be REALITY's port: it must be 1-65535 and not {FRAME_PORT} or \
+         {SERVER_PORT}, which the hub uses itself"
+    )]
+    Port(u16),
     #[error("--{option} {mtu} is below {MIN_MTU}")]
     Mtu { option: &'static str, mtu: u16 },
     #[error("peer {0} is listed twice")]
@@ -647,7 +712,7 @@ struct Run<'a, H> {
     conn: Option<SqliteConnection>,
     made: Made,
     /// The units enabled or started, which a failure stops.
-    touched: Vec<&'static str>,
+    touched: Vec<String>,
     bundles: Vec<WrittenBundle>,
     admin_keys: Vec<shared::AdminKeyRef>,
 }
@@ -661,7 +726,7 @@ impl<H: Host> Run<'_, H> {
         match step {
             Step::CreateDatabase(db) => self.create_database(db),
             Step::Store { .. } => self.store(),
-            Step::Write(out) => self.write(out),
+            Step::Write { out, interface } => self.write(out, interface),
             Step::CheckHubConfig => {
                 let binary = hub_binary::resolve(self.host)?.ok_or(StepError::HubBinaryGone)?;
                 Ok(self.host.check_hub_config(binary)?)
@@ -670,6 +735,16 @@ impl<H: Host> Run<'_, H> {
                 ensure_parent(self.host, ENGINE_MARKER)?;
                 Engine::Hub.write(self.host)?;
                 self.made.blocking(ENGINE_MARKER);
+                Ok(())
+            }
+            Step::WriteInterfaceMarker(interface) => {
+                interface.write(self.host)?;
+                self.made.blocking(INTERFACE_MARKER);
+                Ok(())
+            }
+            Step::Forwarding => {
+                forwarding::ensure(self.host)?;
+                self.made.overwritable(forwarding::SYSCTL_FILE);
                 Ok(())
             }
             Step::WriteBundle { peer, dir } => self.write_bundle(peer, dir),
@@ -682,13 +757,14 @@ impl<H: Host> Run<'_, H> {
             Step::DaemonReload => Ok(self.host.daemon_reload()?),
             Step::Unit(action, unit) => {
                 if *action != UnitAction::Disable && !self.touched.contains(unit) {
-                    self.touched.push(unit);
+                    self.touched.push(unit.clone());
                 }
                 Ok(self.host.unit_action(*action, unit)?)
             }
-            Step::WaitReady => Ok(wait_ready(
+            Step::WaitReady { reality_port } => Ok(wait_ready(
                 self.host,
                 &[HUB_UNIT, COMPANION_UNIT],
+                *reality_port,
                 self.patience,
             )?),
         }
@@ -731,7 +807,7 @@ impl<H: Host> Run<'_, H> {
         Ok(())
     }
 
-    fn write(&mut self, out: &'static str) -> Result<(), StepError> {
+    fn write(&mut self, out: &'static str, interface: &WgInterface) -> Result<(), StepError> {
         let host = self.host;
         let deployment = render::deployment(self.conn()?)?;
         let files = render::server_files(host, &deployment, Engine::Hub)?;
@@ -739,10 +815,10 @@ impl<H: Host> Run<'_, H> {
             .iter()
             .find(|file| file.path == out)
             .ok_or(Error::NotRendered(out))?;
-        let installed =
-            render::installed_path(out).ok_or_else(|| Error::NotInstallable(out.to_owned()))?;
-        ensure_parent(host, installed)?;
-        write_if_changed(host, file)?;
+        let installed = render::installed_path(out, interface)
+            .ok_or_else(|| Error::NotInstallable(out.to_owned()))?;
+        ensure_parent(host, &installed)?;
+        write_if_changed(host, interface, file)?;
         if installed == render::HUB_UNIT_PATH {
             self.made.overwritable(installed);
         } else {
@@ -804,13 +880,13 @@ impl<H: Host> Run<'_, H> {
         if !self.touched.is_empty() {
             say("stopping the units init started");
         }
-        for unit in self.touched.iter().rev().copied() {
+        for unit in self.touched.iter().rev() {
             let stopped = self
                 .host
                 .unit_action(UnitAction::Stop, unit)
                 .and_then(|()| self.host.unit_action(UnitAction::Disable, unit));
             match stopped {
-                Ok(()) => left.stopped.push(unit),
+                Ok(()) => left.stopped.push(unit.clone()),
                 Err(error) => left.not_stopped.push(format!("{unit}: {error}")),
             }
         }
@@ -899,9 +975,13 @@ fn read_checks(db: &Path, host: &impl Host, options: &Options) -> Vec<CheckResul
             wanted: format!("{} does not exist or holds no server keys", db.display()),
             outcome: database,
         },
-        absent(Path::new(WG_CONF_PATH), "a WireGuard config"),
+        absent(
+            Path::new(&options.interface.conf_path()),
+            "a WireGuard config",
+        ),
         absent(Path::new(HUB_CONFIG_PATH), "a hub server config"),
         absent(Path::new(ENGINE_MARKER), "an engine marker"),
+        absent(Path::new(INTERFACE_MARKER), "an interface marker"),
         absent(
             &options.bundles,
             "an existing bundle directory (init makes it new; or give another with --bundles)",
@@ -1065,15 +1145,16 @@ pub fn init(
 /// and the warnings. It holds no key.
 fn summary(options: &Options, done: &Initialized) -> Vec<String> {
     let mut lines = Vec::new();
+    let units = start_order(&options.interface);
     lines.push(if done.started {
         format!(
             "the hub is set up and running: {} are enabled and started",
-            START_ORDER.join(", ")
+            units.join(", ")
         )
     } else {
         format!(
             "the hub is set up, but nothing was started; to start it: systemctl enable --now {}",
-            START_ORDER.join(" ")
+            units.join(" ")
         )
     });
     lines.push(format!(
@@ -1155,7 +1236,10 @@ mod tests {
     };
 
     const HUB_JSON: &str = "/etc/groupn/hub.json";
+    const WG_CONF_PATH: &str = "/etc/wireguard/wg0.conf";
+    const WG_QUICK_UNIT: &str = "wg-quick@wg0.service";
     const COMPANION_UNIT_FILE: &str = "/usr/lib/systemd/system/groupn-server.service";
+    const START_ORDER: [&str; 3] = [WG_QUICK_UNIT, HUB_UNIT, COMPANION_UNIT];
     const PATIENCE: Patience = Patience {
         tries: 3,
         interval: Duration::ZERO,
@@ -1182,6 +1266,9 @@ mod tests {
                 admin_keys: vec![admin.public()],
                 bundles: dir.path().join("groupn-bundles"),
                 start: true,
+                overlay: Overlay::DEFAULT,
+                interface: WgInterface::default(),
+                reality_port: REALITY_PORT,
             };
             Self {
                 dir,
@@ -1315,6 +1402,56 @@ mod tests {
     }
 
     #[test]
+    fn test_init_with_its_own_overlay_interface_and_port_uses_them_everywhere() {
+        let mut lab = Lab::new();
+        lab.options.overlay = "10.67.0.0/24".parse().unwrap();
+        lab.options.interface = "groupn0".parse().unwrap();
+        lab.options.reality_port = 8443;
+        let host = FakeHost::default()
+            .with_file(PACKAGED, "")
+            .with_file(COMPANION_UNIT_FILE, "")
+            .with_listener(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8443), HUB_UNIT);
+        let (result, lines) = lab.run(&host);
+        result.unwrap();
+
+        assert_eq!(host.file(INTERFACE_MARKER).as_deref(), Some("groupn0\n"));
+        assert!(host.file(WG_CONF_PATH).is_none());
+        let conf = host.file("/etc/wireguard/groupn0.conf").unwrap();
+        assert!(conf.contains("Address = 10.67.0.1/24\n"), "{conf}");
+        assert!(conf.contains("AllowedIPs = 10.67.0.2/32\n"), "{conf}");
+        let hub_json = host.file(HUB_JSON).unwrap();
+        assert!(hub_json.contains("\"listen\": \"[::]:8443\""), "{hub_json}");
+        assert!(host.is_active("wg-quick@groupn0.service"));
+        assert!(!host.is_active(WG_QUICK_UNIT));
+        check_installed(&mut lab.conn(), &host).unwrap();
+        assert!(lines.iter().any(|line| line.contains("127.0.0.1:8443")));
+
+        let bundle = host.file(&lab.bundle_path("lab-01.groupn")).unwrap();
+        assert!(
+            bundle.contains("\"format\": \"groupn-bundle/2\""),
+            "{bundle}"
+        );
+        let profile = BundleFile::read(bundle.as_bytes()).unwrap();
+        assert_eq!(profile.overlay, lab.options.overlay);
+        assert_eq!(profile.server.reality_port, 8443);
+        assert_eq!(profile.address(), Ipv4Addr::new(10, 67, 0, 2));
+    }
+
+    #[test]
+    fn test_init_refuses_a_reality_port_the_hub_uses_itself() {
+        for port in [0, 7001, 8066] {
+            let mut lab = Lab::new();
+            lab.options.reality_port = port;
+            let host = new_hub();
+            assert!(
+                matches!(refused(lab.run(&host).0), InitError::Port(refused) if refused == port),
+                "{port}"
+            );
+            assert_untouched(&lab, &host);
+        }
+    }
+
+    #[test]
     fn test_init_runs_its_host_actions_in_order() {
         let lab = Lab::new();
         let host = new_hub();
@@ -1329,6 +1466,8 @@ mod tests {
             dir("/etc/systemd/system"),
             write(HUB_UNIT_PATH),
             write(ENGINE_MARKER),
+            write(forwarding::SYSCTL_FILE),
+            Call::LoadSysctl(forwarding::SYSCTL_FILE.into()),
             dir(&lab.bundles()),
             write(&lab.bundle_path("lab-01.groupn")),
             dir(&lab.bundle_path("phone-03")),
@@ -1358,8 +1497,8 @@ mod tests {
         check_installed(&mut lab.conn(), &host).unwrap();
 
         let numbered: Vec<_> = lines.iter().filter(|line| line.starts_with('[')).collect();
-        assert_eq!(numbered.len(), 11);
-        assert!(numbered[10].starts_with("[11/11] systemctl daemon-reload"));
+        assert_eq!(numbered.len(), 12);
+        assert!(numbered[11].starts_with("[12/12] systemctl daemon-reload"));
         assert!(lines.iter().any(|line| line.contains(
             "nothing was started; to start it: systemctl enable --now wg-quick@wg0.service \
              groupn-hub.service groupn-server.service"
@@ -1384,6 +1523,7 @@ mod tests {
             "  ok: /etc/wireguard/wg0.conf does not exist".to_owned(),
             "  ok: /etc/groupn/hub.json does not exist".to_owned(),
             "  ok: /etc/groupn/engine does not exist".to_owned(),
+            "  ok: /etc/groupn/interface does not exist".to_owned(),
             format!("  ok: {} does not exist", lab.bundles()),
             "  ok: groupn-hub is installed at /usr/bin/groupn-hub or /usr/local/bin/groupn-hub"
                 .to_owned(),
@@ -1396,17 +1536,20 @@ mod tests {
             "  5. run the hub binary found above with: check --config /etc/groupn/hub.json"
                 .to_owned(),
             "  7. write /etc/groupn/engine as hub".to_owned(),
-            format!("  8. write the bundle of lab-01 into {}", lab.bundles()),
-            "  10. add admin key 1 of 1 to the database".to_owned(),
-            "  11. systemctl daemon-reload".to_owned(),
-            "  12. systemctl enable wg-quick@wg0.service".to_owned(),
-            "  18. wait up to 10 s for groupn-hub.service and groupn-server.service to be \
+            "  8. write /etc/sysctl.d/90-groupn-forwarding.conf (net.ipv4.ip_forward = 1) and \
+             load it with sysctl -p"
+                .to_owned(),
+            format!("  9. write the bundle of lab-01 into {}", lab.bundles()),
+            "  11. add admin key 1 of 1 to the database".to_owned(),
+            "  12. systemctl daemon-reload".to_owned(),
+            "  13. systemctl enable wg-quick@wg0.service".to_owned(),
+            "  19. wait up to 10 s for groupn-hub.service and groupn-server.service to be \
              active and for 127.0.0.1:443 to accept a connection"
                 .to_owned(),
         ] {
             assert!(lines.contains(&line), "{line}");
         }
-        assert_eq!(steps(&lab.db, &lab.options).len(), 18);
+        assert_eq!(steps(&lab.db, &lab.options).len(), 19);
         assert!(
             lines
                 .last()
@@ -1579,12 +1722,12 @@ mod tests {
         let (result, lines) = lab.run(&host);
         let done = result.unwrap();
         let numbered: Vec<_> = lines.iter().filter(|line| line.starts_with('[')).collect();
-        assert_eq!(numbered.len(), 18);
+        assert_eq!(numbered.len(), 19);
         for (index, line) in numbered.iter().enumerate() {
-            assert!(line.starts_with(&format!("[{}/18] ", index + 1)), "{line}");
+            assert!(line.starts_with(&format!("[{}/19] ", index + 1)), "{line}");
         }
         assert!(numbered[0].contains("create the database"));
-        let after = &lines[18..];
+        let after = &lines[19..];
         assert!(after[0].starts_with("the hub is set up and running: wg-quick@wg0.service"));
         let bundles = lab.bundles();
         assert!(
@@ -2153,7 +2296,7 @@ mod tests {
         let removable = failure.left.remove.clone();
         let (number, step, _, message) = failed(error);
         assert_eq!((number, step), (5, Step::CheckHubConfig));
-        assert!(message.contains("[5/18] run the hub binary"), "{message}");
+        assert!(message.contains("[5/19] run the hub binary"), "{message}");
         assert!(message.contains("unknown field"), "{message}");
         assert!(message.contains("now exists: "), "{message}");
         let db = lab.db.display().to_string();
@@ -2180,10 +2323,10 @@ mod tests {
         let (number, step, _, message) = failed(refused(result));
         assert_eq!(
             (number, step),
-            (15, Step::Unit(UnitAction::Start, HUB_UNIT))
+            (16, Step::Unit(UnitAction::Start, HUB_UNIT.to_owned()))
         );
         assert!(
-            message.contains("[15/18] systemctl start groupn-hub.service"),
+            message.contains("[16/19] systemctl start groupn-hub.service"),
             "{message}"
         );
         assert!(
@@ -2219,7 +2362,7 @@ mod tests {
         let host = new_hub().inert_unit(HUB_UNIT);
         let (result, _) = lab.run(&host);
         let (number, step, _, message) = failed(refused(result));
-        assert_eq!((number, step), (18, Step::WaitReady));
+        assert_eq!((number, step), (19, Step::WaitReady { reality_port: 443 }));
         assert!(
             message.contains("groupn-hub.service is not active"),
             "{message}"
@@ -2250,7 +2393,7 @@ mod tests {
         let host = new_hub().with_unit_states(HUB_UNIT, &[UnitState::Failed]);
         let result = init(&lab.db, &host, &lab.options, NOW, patient, &|_| {});
         let (_, step, _, message) = failed(refused(result));
-        assert_eq!(step, Step::WaitReady);
+        assert_eq!(step, Step::WaitReady { reality_port: 443 });
         assert!(
             message.contains("groupn-hub.service is failed"),
             "{message}"

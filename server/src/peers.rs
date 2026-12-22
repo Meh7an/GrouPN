@@ -207,6 +207,7 @@ pub fn request_address(
 /// [`ApiError::NameTaken`], [`ApiError::AddressTaken`] or [`ApiError::Invalid`] (an
 /// overlapping subnet) as [`Error::Refused`]; otherwise [`Error::Db`].
 pub fn check_new_peer(conn: &mut SqliteConnection, peer: &Peer) -> Result<(), Error> {
+    let overlay = repo::load_overlay(conn)?;
     let active = repo::active_peers(conn)?;
     let others = active.iter().map(|stored| &stored.peer);
     if others.clone().any(|other| other.name() == peer.name()) {
@@ -215,7 +216,7 @@ pub fn check_new_peer(conn: &mut SqliteConnection, peer: &Peer) -> Result<(), Er
         }));
     }
     pool::check_host_free(others.clone(), peer.host(), None)?;
-    pool::check_subnets_free(others, peer)?;
+    pool::check_subnets_free(overlay, others, peer)?;
     Ok(())
 }
 

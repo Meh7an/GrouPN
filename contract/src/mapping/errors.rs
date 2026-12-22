@@ -5,7 +5,7 @@ use shared::{
     api::ApiError,
 };
 
-use super::{EnumField, convert, number, parse, parse_address, required, service_port};
+use super::{EnumField, InOverlay, convert, number, parse, parse_address, required, service_port};
 use crate::{
     AgentError, Error, MappingError,
     v1::{self, agent_error, api_error, error, rule_error, validation_error},
@@ -41,12 +41,13 @@ enum_mapping!(TextProblem <=> TextProblem {
     EdgeWhitespace <=> EdgeWhitespace,
 });
 
-impl From<Error> for v1::Error {
-    fn from(error: Error) -> Self {
+impl From<InOverlay<Error>> for v1::Error {
+    fn from(error: InOverlay<Error>) -> Self {
         use error::Kind;
 
-        let kind = match error {
-            Error::Server(error) => Kind::Server(error.into()),
+        let overlay = error.overlay;
+        let kind = match error.value {
+            Error::Server(error) => Kind::Server(InOverlay::new(error, overlay).into()),
             Error::Invalid(error) => Kind::Invalid(error.into()),
             Error::Rule(error) => Kind::Rule(error.into()),
             Error::Agent(error) => Kind::Agent(error.into()),
@@ -70,14 +71,16 @@ impl TryFrom<v1::Error> for Error {
     }
 }
 
-impl From<ApiError> for v1::ApiError {
-    fn from(error: ApiError) -> Self {
+impl From<InOverlay<ApiError>> for v1::ApiError {
+    fn from(error: InOverlay<ApiError>) -> Self {
         use api_error::{
             AddressTaken, AdminOnly, ChallengeExpired, ChallengeUnknown, ChallengeUsed, Code,
             Invalid, KeyNotAdmin, NameTaken, NotAPeer, PeerNotFound, PoolFull, ServerFailure,
             SignatureInvalid,
         };
 
+        let overlay = error.overlay;
+        let error = error.value;
         let code = match error {
             ApiError::NotAPeer => Code::NotAPeer(NotAPeer {}),
             ApiError::PeerNotFound { name } => Code::PeerNotFound(PeerNotFound {
@@ -87,7 +90,7 @@ impl From<ApiError> for v1::ApiError {
                 name: name.to_string(),
             }),
             ApiError::AddressTaken { host, by } => Code::AddressTaken(AddressTaken {
-                host: Some(host.into()),
+                host: Some(InOverlay::new(host, overlay).into()),
                 by: by.to_string(),
             }),
             ApiError::PoolFull => Code::PoolFull(PoolFull {}),
@@ -159,6 +162,9 @@ impl From<ValidationError> for v1::ValidationError {
                 })
             }
             ValidationError::Address { input } => Problem::Address(invalid::Address { input }),
+            ValidationError::Overlay(network) => Problem::Address(invalid::Address {
+                input: network.to_string(),
+            }),
             ValidationError::HostBitsSet { input, network } => {
                 Problem::HostBitsSet(invalid::HostBitsSet {
                     input,

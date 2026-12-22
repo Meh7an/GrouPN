@@ -125,7 +125,7 @@ pub(crate) fn refreshed(
     }
     if let Some(peers) = peers {
         let peers: Vec<Peer> = peers.iter().map(|status| status.peer.clone()).collect();
-        let routes = overlay_core::overlay_routes(&profile.peer, &peers);
+        let routes = overlay_core::overlay_routes(profile.overlay, &profile.peer, &peers);
         refreshed.lan_routes = routes.lan_routes;
         refreshed.app_hosts = routes.app_hosts;
     }
