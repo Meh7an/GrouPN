@@ -284,6 +284,7 @@ fn test_overlay_host_address_is_ignored_on_input() {
 fn test_range_rules_are_read_as_shared_stores_them() {
     let cidr = |text: &str| v1::RoutingRule {
         rule: Some(v1::routing_rule::Rule::Cidr(text.to_owned())),
+        profile: None,
     };
     assert_eq!(
         RoutingRule::try_from(cidr("203.0.113.7/32")).unwrap(),
@@ -305,6 +306,7 @@ fn test_range_rules_are_read_as_shared_stores_them() {
     ));
     let ip = v1::RoutingRule {
         rule: Some(v1::routing_rule::Rule::Ip("300.1.1.1".to_owned())),
+        profile: None,
     };
     assert!(matches!(
         RoutingRule::try_from(ip),
@@ -316,9 +318,44 @@ fn test_range_rules_are_read_as_shared_stores_them() {
 }
 
 #[test]
+fn test_a_rule_for_bad_ports_or_a_bad_profile_is_refused_with_the_field() {
+    let port = |text: &str, profile: Option<&str>| v1::RoutingRule {
+        rule: Some(v1::routing_rule::Rule::Port(text.to_owned())),
+        profile: profile.map(str::to_owned),
+    };
+    for text in ["tcp/0", "tcp/443-80", "443", "sctp/443"] {
+        assert!(
+            matches!(
+                RoutingRule::try_from(port(text, None)),
+                Err(MappingError::Invalid {
+                    field: "RoutingRule.port",
+                    ..
+                })
+            ),
+            "{text}"
+        );
+    }
+    let lists = v1::RuleLists {
+        always: vec![port("tcp/443", Some("oracle"))],
+        never: Vec::new(),
+    };
+    assert!(
+        matches!(
+            RuleLists::try_from(lists),
+            Err(MappingError::Invalid {
+                field: "RoutingRule.profile",
+                ..
+            })
+        ),
+        "the lists carry the id, not the name"
+    );
+}
+
+#[test]
 fn test_same_rule_in_both_lists_is_refused() {
     let address = |text: &str| v1::RoutingRule {
         rule: Some(v1::routing_rule::Rule::Ip(text.to_owned())),
+        profile: None,
     };
     let lists = v1::RuleLists {
         always: vec![address("198.51.100.7")],

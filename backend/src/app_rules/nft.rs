@@ -1,5 +1,8 @@
 //! The nftables ruleset that marks a cgroup's packets, as text for `nft -f -`.
 
+use std::collections::BTreeSet;
+
+use router::AppGroup;
 use shared::RuleListKind;
 
 use super::{LISTS, cgroup_name, mark};
@@ -7,7 +10,7 @@ use super::{LISTS, cgroup_name, mark};
 /// The table that holds every rule of the agent's.
 pub const TABLE: &str = "groupn_apps";
 
-/// The ruleset that leaves the table holding the marks of `lists` and nothing else.
+/// The ruleset that leaves the table holding the marks of `groups` and nothing else.
 ///
 /// It is one transaction: the table is declared (made when missing), deleted and made anew, so
 /// no packet ever sees a moment without its rule. M0.3 measured that deleting the table in one
@@ -20,29 +23,27 @@ pub const TABLE: &str = "groupn_apps";
 /// takes the TUN's address for the same reason the other way round: the socket picked the
 /// physical one, which the router does not serve and the reply could not reach under strict
 /// reverse-path filtering.
-pub fn ruleset(lists: &[RuleListKind], tun: &str) -> String {
+pub fn ruleset(groups: &[AppGroup], tun: &str) -> String {
     let mut text = format!("table inet {TABLE}\ndelete table inet {TABLE}\n");
-    let wanted: Vec<RuleListKind> = LISTS
-        .into_iter()
-        .filter(|list| lists.contains(list))
-        .collect();
+    let wanted: BTreeSet<AppGroup> = groups.iter().copied().collect();
     if wanted.is_empty() {
         return text;
     }
     text.push_str(&format!("table inet {TABLE} {{\n"));
     text.push_str("    chain out {\n");
     text.push_str("        type route hook output priority mangle; policy accept;\n");
-    for &list in &wanted {
+    for &group in &wanted {
         text.push_str(&format!(
             "        socket cgroupv2 level 1 \"{}\" meta mark set 0x{:08x}\n",
-            cgroup_name(list),
-            mark(list)
+            cgroup_name(group),
+            mark(group.list())
         ));
     }
     text.push_str("    }\n");
     text.push_str("    chain post {\n");
     text.push_str("        type nat hook postrouting priority srcnat; policy accept;\n");
-    for &list in &wanted {
+    let marked = |list: &RuleListKind| wanted.iter().any(|group| group.list() == *list);
+    for list in LISTS.into_iter().filter(marked) {
         let interface = match list {
             RuleListKind::Never => format!("!= \"{tun}\""),
             RuleListKind::Always => format!("\"{tun}\""),
@@ -58,7 +59,11 @@ pub fn ruleset(lists: &[RuleListKind], tun: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use shared::{ProfileId, WgPublicKey};
+
     use super::*;
+
+    const ALWAYS: AppGroup = AppGroup::Always(None);
 
     const BOTH: &str = "\
 table inet groupn_apps
@@ -79,15 +84,27 @@ table inet groupn_apps {
 
     #[test]
     fn test_ruleset_marks_both_lists_and_masquerades_each_one_by_its_link() {
-        let lists = [RuleListKind::Always, RuleListKind::Never];
+        let groups = [ALWAYS, AppGroup::Never];
 
-        assert_eq!(ruleset(&lists, "groupn-router"), BOTH);
+        assert_eq!(ruleset(&groups, "groupn-router"), BOTH);
+    }
+
+    #[test]
+    fn test_ruleset_gives_a_named_profiles_cgroup_the_always_mark_and_no_second_masquerade() {
+        let hub = ProfileId::from_hub_key(WgPublicKey::from_bytes([0xab; 32]));
+
+        let text = ruleset(&[ALWAYS, AppGroup::Always(Some(hub))], "groupn-router");
+
+        let marked = "\"groupn-always-abababababababab\" meta mark set 0x0067726f";
+        assert!(text.contains(marked), "{text}");
+        assert!(text.contains("\"groupn-always\" meta mark set 0x0067726f"));
+        assert_eq!(text.matches("masquerade").count(), 1);
     }
 
     #[test]
     fn test_ruleset_of_one_list_names_only_that_cgroup() {
-        let never = ruleset(&[RuleListKind::Never], "groupn-router");
-        let always = ruleset(&[RuleListKind::Always], "groupn-router");
+        let never = ruleset(&[AppGroup::Never], "groupn-router");
+        let always = ruleset(&[ALWAYS], "groupn-router");
 
         assert!(never.contains("\"groupn-never\"") && !never.contains("groupn-always"));
         assert!(never.contains("oifname != \"groupn-router\" masquerade"));
@@ -98,7 +115,7 @@ table inet groupn_apps {
 
     #[test]
     fn test_ruleset_is_one_transaction_that_declares_then_deletes_then_makes_the_table() {
-        let text = ruleset(&[RuleListKind::Never], "groupn-router");
+        let text = ruleset(&[AppGroup::Never], "groupn-router");
         let lines: Vec<&str> = text.lines().collect();
 
         assert_eq!(lines[0], "table inet groupn_apps");
@@ -117,16 +134,16 @@ table inet groupn_apps {
 
     #[test]
     fn test_ruleset_names_the_tun_it_is_given() {
-        let text = ruleset(&[RuleListKind::Always], "tun7");
+        let text = ruleset(&[ALWAYS], "tun7");
 
         assert!(text.contains("oifname \"tun7\" masquerade"));
         assert!(!text.contains("groupn-router"));
     }
 
     #[test]
-    fn test_ruleset_repeated_lists_are_marked_once() {
-        let lists = [RuleListKind::Never, RuleListKind::Never];
+    fn test_ruleset_repeated_groups_are_marked_once() {
+        let groups = [AppGroup::Never, AppGroup::Never];
 
-        assert_eq!(ruleset(&lists, "t").matches("meta mark set").count(), 1);
+        assert_eq!(ruleset(&groups, "t").matches("meta mark set").count(), 1);
     }
 }

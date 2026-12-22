@@ -188,7 +188,7 @@ impl From<ServiceLevelChange> for v1::SetServiceLevelRequest {
     }
 }
 
-/// An empty `profile` is read as unset, since both mean the current profile.
+/// An empty `profile` is read as unset, since both mean every profile.
 impl TryFrom<v1::SetServiceLevelRequest> for ServiceLevelChange {
     type Error = MappingError;
 

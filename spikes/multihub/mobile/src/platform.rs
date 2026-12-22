@@ -10,7 +10,8 @@ use std::{
 
 use agent::parts::{OverlayInterface, OverlayPlatform};
 use router::{
-    DnsCapture, FlowKey, FlowOwners, NetworkConfig, PathLink, PhysicalPath, Platform, TunConfig,
+    AppGroup, DnsCapture, FlowKey, FlowOwners, NetworkConfig, PathLink, PhysicalPath, Platform,
+    TunConfig,
     socket2::{Domain, Socket},
 };
 use shared::AppId;
@@ -175,7 +176,8 @@ impl Platform for AndroidPlatform {
             .owners
             .0
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = wanted.app_marks.always.clone();
+            .unwrap_or_else(PoisonError::into_inner) =
+            wanted.app_marks.rule(AppGroup::Always(None)).cloned();
         self.tun.set_router_network(
             wanted.tun_routes.clone(),
             wanted.excluded_routes.clone(),

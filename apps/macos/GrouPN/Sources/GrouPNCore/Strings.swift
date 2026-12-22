@@ -376,6 +376,7 @@ public enum Strings {
     static let ruleKindAddress = "One address"
     static let ruleKindRange = "Address range"
     static let ruleKindApp = "Application"
+    static let ruleKindPorts = "Ports"
     static func ruleOverrides(_ value: String) -> String { "overrides \(value)" }
     static func ruleOptions(_ value: String) -> String { "More options for \(value)" }
     public static let ruleEdit = "Edit…"

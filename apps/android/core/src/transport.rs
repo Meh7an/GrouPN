@@ -50,6 +50,10 @@ impl Transport for ProtectedTransport {
         VpnExit::new(self.client.clone())
     }
 
+    fn dial_failures(&self) -> u32 {
+        self.client.dial_failures()
+    }
+
     async fn connect(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
         Transport::connect(&self.client, config, exit).await
     }

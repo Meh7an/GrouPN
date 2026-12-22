@@ -11,8 +11,8 @@ use std::{
     thread::JoinHandle,
 };
 
-use overlay_core::{PlanEntry, ROUTER_FAKE_IP_RANGE, RouterPlan};
-use shared::{AppPlatform, ProfileId, RoutingRule, RuleListKind};
+use overlay_core::{PlanEntry, ROUTER_FAKE_IP_RANGE, RouterPlan, Verdict};
+use shared::{AppPlatform, ProfileId, RoutingRule};
 use tokio::{
     runtime::Handle,
     sync::{mpsc, watch},
@@ -187,12 +187,10 @@ impl<P: Platform, E: Exit> Router<P, E> {
             life.swept = true;
         }
         let table = Table::new(plan);
-        if !table.is_up() {
-            self.core.exits.forget();
-        }
+        self.core.exits.forget_all_but(table.up());
         self.core.flows.switch(table);
         // An *always* application's marked traffic is routed into the TUN, whatever the routes.
-        let needs_tun = !wanted.tun_routes.is_empty() || wanted.app_marks.always.is_some();
+        let needs_tun = !wanted.tun_routes.is_empty() || wanted.app_marks.has_always();
         self.wanted.store(needs_tun, Ordering::Release);
         if !needs_tun {
             let closed = self
@@ -375,25 +373,20 @@ impl<P: Platform, E: Exit> Router<P, E> {
     }
 }
 
-/// The lists whose applications a marking platform must mark for `plan`, each with a rule of
-/// that list: the first application rule that the plan holds for the current profile and decides
-/// for that list. A list with none is not marked, which is also how a rule's removal frees the
-/// applications already in its group.
+/// The groups of applications a marking platform must mark for `plan`, each with the first
+/// application rule of the plan that decides for that group. A group with none is not marked,
+/// which is also how a rule's removal frees the applications already in it.
 fn app_marks(plan: &RouterPlan) -> AppMarks {
     let matcher = plan.app_matcher(AppPlatform::Linux);
     let mut marks = AppMarks::default();
-    for (rule, list) in plan.entries.iter().filter_map(PlanEntry::list_entry) {
-        let RoutingRule::App(app) = rule else {
+    for entry in plan.entries.iter().filter_map(PlanEntry::list_entry) {
+        let RoutingRule::App(app) = entry.rule else {
             continue;
         };
-        if app.profile().is_some() || matcher.list(app.id()) != Some(list) {
-            continue;
+        let verdict = Verdict::from(entry);
+        if matcher.verdict(app.id()) == Some(verdict) {
+            marks.add(verdict.into(), app.id());
         }
-        let slot = match list {
-            RuleListKind::Always => &mut marks.always,
-            RuleListKind::Never => &mut marks.never,
-        };
-        slot.get_or_insert_with(|| app.id().clone());
     }
     marks
 }

@@ -17,6 +17,10 @@ pub trait CgroupFs: Send + Sync {
     /// `ResourceBusy` while a process is in it; otherwise why the OS refused.
     fn remove(&self, name: &str) -> io::Result<()>;
 
+    /// Returns the names of the top-level cgroups that start with `prefix`; none when they cannot
+    /// be read.
+    fn starting_with(&self, prefix: &str) -> Vec<String>;
+
     /// Moves the process `pid`, with all its threads, into the cgroup `name`.
     ///
     /// # Errors
@@ -121,6 +125,17 @@ mod sys {
             }
         }
 
+        fn starting_with(&self, prefix: &str) -> Vec<String> {
+            let Ok(entries) = fs::read_dir(&self.root) else {
+                return Vec::new();
+            };
+            entries
+                .flatten()
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| name.starts_with(prefix))
+                .collect()
+        }
+
         fn place(&self, name: &str, pid: u32) -> io::Result<()> {
             fs::write(self.dir(name).join("cgroup.procs"), format!("{pid}\n"))
         }
@@ -215,6 +230,23 @@ mod sys {
             assert_eq!(error.kind(), io::ErrorKind::ResourceBusy);
             assert!(root.join("groupn-never").exists());
             clean(&root);
+        }
+
+        #[test]
+        fn test_starting_with_names_the_cgroups_of_that_prefix_alone() {
+            let root = root(true);
+            let cgroups = cgroups(&root);
+            for name in ["groupn-always", "groupn-always-0a", "user.slice"] {
+                cgroups.ensure(name).unwrap();
+            }
+
+            assert_eq!(
+                cgroups.starting_with("groupn-always-"),
+                ["groupn-always-0a"]
+            );
+            assert!(cgroups.starting_with("none").is_empty());
+            clean(&root);
+            assert!(cgroups.starting_with("groupn").is_empty());
         }
 
         #[test]

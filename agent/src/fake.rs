@@ -11,10 +11,10 @@ use std::{
 };
 
 use overlay_core::{RouterPlan, TransportConfig};
-use router::{PathLink, PhysicalPath};
+use router::{AppGroup, PathLink, PhysicalPath};
 use shared::{
     CdnEndpoint, ClientProfile, DeviceKind, DomainName, Exit, ExitFailure, Host, HostNumber,
-    Overlay, Peer, PortHealth, ProfileId, RuleListKind, ServerEndpoint, Timestamp,
+    Overlay, Peer, PortHealth, ProfileId, ServerEndpoint, Timestamp,
     tunnel::{LinkSpec, Slot},
 };
 use tokio::{
@@ -77,6 +77,7 @@ pub struct FakeTransport {
     edges: Mutex<Vec<Host>>,
     failing: Mutex<Option<ExitFailure>>,
     disconnects: AtomicU32,
+    dial_failures: AtomicU32,
     far_ends: Arc<Mutex<Vec<DuplexStream>>>,
     /// The adapter the transport dials on now; `None` leaves the route to the OS.
     bound: Arc<Mutex<Option<u32>>>,
@@ -105,6 +106,11 @@ impl FakeTransport {
 
     pub fn fail_with(&self, failure: Option<ExitFailure>) {
         *lock(&self.failing) = failure;
+    }
+
+    /// Counts a dial through the exit as failed, as a flow's does.
+    pub fn fail_a_dial(&self) {
+        self.dial_failures.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn connects(&self) -> Vec<Exit> {
@@ -188,6 +194,10 @@ impl Transport for Arc<FakeTransport> {
 
     fn router_exit(&self) -> Arc<FakeTransport> {
         Arc::clone(self)
+    }
+
+    fn dial_failures(&self) -> u32 {
+        self.dial_failures.load(Ordering::Relaxed)
     }
 
     async fn connect(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
@@ -284,7 +294,7 @@ pub struct FakeRouter {
     path: Mutex<PhysicalPath>,
     hand_overs: AtomicU32,
     interfaces: Mutex<Vec<Option<OverlayInterface>>>,
-    placed: Mutex<Vec<(u32, u32, RuleListKind)>>,
+    placed: Mutex<Vec<(u32, u32, AppGroup)>>,
     adapters: Mutex<Vec<Option<u32>>>,
     place_refusal: Mutex<Option<PlaceError>>,
     /// Why every plan is refused, while set.
@@ -353,8 +363,8 @@ impl FakeRouter {
             .expect("a plan was applied")
     }
 
-    /// Each process the agent placed, as its pid, its user and the list it was placed for.
-    pub fn placed(&self) -> Vec<(u32, u32, RuleListKind)> {
+    /// Each process the agent placed, as its pid, its user and the group it was placed in.
+    pub fn placed(&self) -> Vec<(u32, u32, AppGroup)> {
         lock(&self.placed).clone()
     }
 
@@ -402,11 +412,10 @@ impl Router for Arc<FakeRouter> {
     }
 
     async fn apply(&self, plan: &RouterPlan) -> Result<(), BackendError> {
-        let has_app = plan.entries.iter().any(|entry| {
-            entry
-                .list_entry()
-                .is_some_and(|(rule, _)| matches!(rule, shared::RoutingRule::App(_)))
-        });
+        let has_app = plan
+            .entries
+            .iter()
+            .any(|entry| entry.list_entry().is_some_and(|entry| entry.rule.is_app()));
         let refusal = lock(&self.apply_refusal)
             .clone()
             .or_else(|| lock(&self.app_refusal).clone().filter(|_| has_app));
@@ -447,16 +456,11 @@ impl Router for Arc<FakeRouter> {
         lock(&self.adapters).push(index);
     }
 
-    async fn place_process(
-        &self,
-        pid: u32,
-        uid: u32,
-        list: RuleListKind,
-    ) -> Result<(), PlaceError> {
+    async fn place_process(&self, pid: u32, uid: u32, group: AppGroup) -> Result<(), PlaceError> {
         if let Some(error) = lock(&self.place_refusal).clone() {
             return Err(error);
         }
-        lock(&self.placed).push((pid, uid, list));
+        lock(&self.placed).push((pid, uid, group));
         Ok(())
     }
 }

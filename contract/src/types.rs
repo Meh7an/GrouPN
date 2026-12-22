@@ -60,6 +60,6 @@ pub struct ServiceLevelChange {
     pub port: NonZeroU16,
     /// The new override; `None` clears it, so the announced level applies again.
     pub level: Option<AccessLevel>,
-    /// The profile the change is for. Always `None` in v0.2: the current profile.
+    /// The hub profile the change is for, by its name or its id; `None` for every profile.
     pub profile: Option<String>,
 }

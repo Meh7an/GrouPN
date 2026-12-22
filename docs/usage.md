@@ -55,8 +55,8 @@ name and the access peers get, and choose whether the other peers see it (announ
 
 ## Routing rules
 
-**Rules** holds two lists, **Always via VPN** and **Never via VPN**, of domains, addresses and
-applications. How they work, what each OS can enforce, adapter rules and rules files are in
+**Rules** holds two lists, **Always via VPN** and **Never via VPN**, of domains, addresses,
+applications and ports. How they work, what each OS can enforce, adapter rules and rules files are in
 [routing.md](routing.md).
 
 ## Updates
@@ -89,15 +89,15 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn import FILE [--profile P] [--connect]` | Imports a bundle as this device's profile |
 | `groupn peers [--json]` | Every peer with its presence (LAN or Full) |
 | `groupn services [--json]` | The services the peers announce, with levels; the saved list while off or in Internet |
-| `groupn services level PEER tcp/22 lan\|internet\|full\|default` | Sets or clears your own level for a peer's service |
+| `groupn services level PEER tcp/22 lan\|internet\|full\|default [--via HUB]` | Sets or clears your own level for a peer's service, for every hub or for one |
 | `groupn services local` | This device's own services |
 | `groupn services add tcp/445=Files[@full] [--hidden]` | Adds a service on this device, with the level peers get |
 | `groupn services remove\|announce\|hide tcp/445` | Removes, shows or hides a service |
 | `groupn address free` | The free host numbers |
 | `groupn address request N [--yes]` | Moves this device to `10.66.0.N` |
 | `groupn rules list` | Both rule lists; an application rule says how far this device enforces it |
-| `groupn rules add always\|never VALUE [--exact]` | Adds a rule; `app:PATH` adds an application |
-| `groupn rules update RULE [--to VALUE] [--list L] [--exact]` | Changes a rule's value or list |
+| `groupn rules add always\|never VALUE [--exact] [--via HUB]` | Adds a rule; `app:PATH` adds an application, `tcp/443` ports; `--via` sends an always rule through one hub |
+| `groupn rules update RULE [--to VALUE] [--list L] [--exact] [--via HUB\|--via-selected]` | Changes a rule's value, list or hub |
 | `groupn rules remove RULE` | Removes a rule |
 | `groupn rules import FILE [--dry-run]` | Adds the rules from a rules file, and sets its adapter rules |
 | `groupn rules export [FILE]` | Writes both lists, and the adapter rules, as a rules file |
@@ -105,7 +105,7 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn adapters prefer ADAPTER N` | Tries the adapter first, lower N before higher |
 | `groupn adapters never ADAPTER` | Never uses the adapter for the tunnel or direct traffic |
 | `groupn adapters auto ADAPTER` | Takes the adapter's rule away |
-| `groupn run [--via-vpn\|--direct] -- APP [ARGS]` | Linux: starts an application in the group of its application rule's list, or of the flag's |
+| `groupn run [--via-vpn\|--via HUB\|--direct] -- APP [ARGS]` | Linux: starts an application in the group of its application rule's list, or of the flag's |
 | `groupn update [on\|off\|check]` | How automatic updates stand; turns them on or off; checks now |
 | `groupn diagnostics [--out FILE]` | Saves a diagnostics report; `-` prints it |
 | `groupn admin ...` | Admin actions; see [admin.md](admin.md) |

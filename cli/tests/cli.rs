@@ -141,7 +141,7 @@ async fn test_application_rules_are_added_listed_exported_imported_and_removed()
 
     let exported = fake.groupn(&["rules", "export"]);
     let file = stdout(&exported);
-    assert!(file.contains("(groupn-rules/3)"), "{file}");
+    assert!(file.contains("(groupn-rules/4)"), "{file}");
     assert!(
         file.contains("\n[always]\napp:/usr/bin/firefox\n"),
         "{file}"
@@ -161,6 +161,52 @@ async fn test_application_rules_are_added_listed_exported_imported_and_removed()
         text.contains("skipped line 3: app:, application is not valid"),
         "{text}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_port_rule_is_stored_and_an_unknown_profile_is_named_in_the_refusal() {
+    let fake = Fake::start(Scenario::Ready);
+
+    let ports = fake.groupn(&["rules", "add", "always", "udp/50000-65535"]);
+    assert_eq!(
+        stdout(&ports),
+        "stored udp/50000-65535\n",
+        "{}",
+        stderr(&ports)
+    );
+    let listed = stdout(&fake.groupn(&["rules", "list"]));
+    assert!(listed.contains("  udp/50000-65535\n"), "{listed}");
+
+    for args in [
+        ["rules", "add", "always", "tcp/443", "--via", "nowhere"].as_slice(),
+        &["rules", "update", "udp/50000-65535", "--via", "nowhere"],
+        &[
+            "services", "level", "nas-04", "tcp/8080", "full", "--via", "nowhere",
+        ],
+    ] {
+        let refused = fake.groupn(args);
+        assert!(!refused.status.success(), "{args:?}");
+        assert!(
+            stderr(&refused).contains("nowhere"),
+            "{args:?}: {}",
+            stderr(&refused)
+        );
+    }
+    let never = fake.groupn(&["rules", "add", "never", "tcp/25", "--via", "nowhere"]);
+    assert!(
+        stderr(&never).contains("only an always rule can name a profile"),
+        "{}",
+        stderr(&never)
+    );
+    let both = fake.groupn(&[
+        "rules",
+        "update",
+        "udp/50000-65535",
+        "--via",
+        "x",
+        "--via-selected",
+    ]);
+    assert!(stderr(&both).contains("cannot be used with"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -714,7 +760,7 @@ async fn test_a_rules_file_with_adapters_is_imported_and_exported_by_the_cli() {
     let text = stdout(&import);
     assert!(text.contains("\nset 2 adapter rules\n"), "{text}");
     assert!(text.contains("skipped line 4: prefer x eth1"), "{text}");
-    assert!(exported.contains("(groupn-rules/3)"), "{exported}");
+    assert!(exported.contains("(groupn-rules/4)"), "{exported}");
     assert!(
         exported.ends_with("\n[adapters]\nprefer 1 {3F25}\nnever eth0\n"),
         "{exported}"

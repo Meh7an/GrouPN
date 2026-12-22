@@ -985,10 +985,12 @@ extension Groupn_Agent_V1_Agent {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > Adds the rules of a rules file (groupn-rules/3: UTF-8 text with [always] and [never]
+        /// > Adds the rules of a rules file (groupn-rules/4: UTF-8 text with [always] and [never]
         /// > headers, one value per line, "=" before a domain for that domain only, "app:" before an
-        /// > application's identifier, "#" comments; a file of groupn-rules/1 has no application lines
-        /// > and imports as before) to the end of their lists; it never removes or moves a rule. An
+        /// > application's identifier, "tcp/" or "udp/" before a port or a range of ports, "#" comments;
+        /// > a file of an earlier format imports as before) to the end of their lists; it never removes
+        /// > or moves a rule. The rules under [always profile=NAME] go through that hub profile, by its
+        /// > name or its id (revision 24); under a name this device does not have they are skipped. An
         /// > [adapters] section (revision 19) sets adapters' rules, "prefer NUMBER ID" or "never ID" per
         /// > line, replacing the rule an adapter has. With dry_run set it changes nothing and returns the
         /// > preview.
@@ -1014,7 +1016,7 @@ extension Groupn_Agent_V1_Agent {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > Returns both lists as a rules file (groupn-rules/3), and the adapter rules after them under
+        /// > Returns both lists as a rules file (groupn-rules/4), and the adapter rules after them under
         /// > [adapters] when there are any.
         ///
         /// - Parameters:
@@ -2109,10 +2111,12 @@ extension Groupn_Agent_V1_Agent {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > Adds the rules of a rules file (groupn-rules/3: UTF-8 text with [always] and [never]
+        /// > Adds the rules of a rules file (groupn-rules/4: UTF-8 text with [always] and [never]
         /// > headers, one value per line, "=" before a domain for that domain only, "app:" before an
-        /// > application's identifier, "#" comments; a file of groupn-rules/1 has no application lines
-        /// > and imports as before) to the end of their lists; it never removes or moves a rule. An
+        /// > application's identifier, "tcp/" or "udp/" before a port or a range of ports, "#" comments;
+        /// > a file of an earlier format imports as before) to the end of their lists; it never removes
+        /// > or moves a rule. The rules under [always profile=NAME] go through that hub profile, by its
+        /// > name or its id (revision 24); under a name this device does not have they are skipped. An
         /// > [adapters] section (revision 19) sets adapters' rules, "prefer NUMBER ID" or "never ID" per
         /// > line, replacing the rule an adapter has. With dry_run set it changes nothing and returns the
         /// > preview.
@@ -2149,7 +2153,7 @@ extension Groupn_Agent_V1_Agent {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > Returns both lists as a rules file (groupn-rules/3), and the adapter rules after them under
+        /// > Returns both lists as a rules file (groupn-rules/4), and the adapter rules after them under
         /// > [adapters] when there are any.
         ///
         /// - Parameters:
@@ -3389,10 +3393,12 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > Adds the rules of a rules file (groupn-rules/3: UTF-8 text with [always] and [never]
+    /// > Adds the rules of a rules file (groupn-rules/4: UTF-8 text with [always] and [never]
     /// > headers, one value per line, "=" before a domain for that domain only, "app:" before an
-    /// > application's identifier, "#" comments; a file of groupn-rules/1 has no application lines
-    /// > and imports as before) to the end of their lists; it never removes or moves a rule. An
+    /// > application's identifier, "tcp/" or "udp/" before a port or a range of ports, "#" comments;
+    /// > a file of an earlier format imports as before) to the end of their lists; it never removes
+    /// > or moves a rule. The rules under [always profile=NAME] go through that hub profile, by its
+    /// > name or its id (revision 24); under a name this device does not have they are skipped. An
     /// > [adapters] section (revision 19) sets adapters' rules, "prefer NUMBER ID" or "never ID" per
     /// > line, replacing the rule an adapter has. With dry_run set it changes nothing and returns the
     /// > preview.
@@ -3424,7 +3430,7 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > Returns both lists as a rules file (groupn-rules/3), and the adapter rules after them under
+    /// > Returns both lists as a rules file (groupn-rules/4), and the adapter rules after them under
     /// > [adapters] when there are any.
     ///
     /// - Parameters:
@@ -4617,10 +4623,12 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > Adds the rules of a rules file (groupn-rules/3: UTF-8 text with [always] and [never]
+    /// > Adds the rules of a rules file (groupn-rules/4: UTF-8 text with [always] and [never]
     /// > headers, one value per line, "=" before a domain for that domain only, "app:" before an
-    /// > application's identifier, "#" comments; a file of groupn-rules/1 has no application lines
-    /// > and imports as before) to the end of their lists; it never removes or moves a rule. An
+    /// > application's identifier, "tcp/" or "udp/" before a port or a range of ports, "#" comments;
+    /// > a file of an earlier format imports as before) to the end of their lists; it never removes
+    /// > or moves a rule. The rules under [always profile=NAME] go through that hub profile, by its
+    /// > name or its id (revision 24); under a name this device does not have they are skipped. An
     /// > [adapters] section (revision 19) sets adapters' rules, "prefer NUMBER ID" or "never ID" per
     /// > line, replacing the rule an adapter has. With dry_run set it changes nothing and returns the
     /// > preview.
@@ -4656,7 +4664,7 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > Returns both lists as a rules file (groupn-rules/3), and the adapter rules after them under
+    /// > Returns both lists as a rules file (groupn-rules/4), and the adapter rules after them under
     /// > [adapters] when there are any.
     ///
     /// - Parameters:

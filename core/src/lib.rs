@@ -33,7 +33,7 @@ pub use keygen::{
 };
 pub use router::{
     Mode, PlanEntry, PlanMatch, Policy, ROUTER_FAKE_IP_RANGE, Route, RouterInput, RouterPlan,
-    ServicePin, TunnelState, WhenDown,
+    ServicePin, TunnelState, WhenDown, is_private,
 };
-pub use rules::{AppMatcher, Matcher, active_app_rules, most_specific_first};
+pub use rules::{AppMatcher, Matcher, Verdict, active_app_rules, most_specific_first};
 pub use transport::{CdnExit, RealityExit, RealityServer, TransportConfig};

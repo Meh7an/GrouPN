@@ -376,7 +376,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
     }
 
     async fn carry(&self, flow: &mut Flow, ends: Ends, first: Vec<u8>) {
-        if let Route::Vpn(profile) = flow.route {
+        while let Route::Vpn(profile) = flow.route {
             let dialed = match self.exits.way(profile) {
                 Some(way) => way.exit.connect_tcp(&vpn_target(&flow.subject)).await,
                 None => Err(no_exit()),
@@ -469,13 +469,16 @@ impl<P: Platform, E: Exit> Core<P, E> {
         let reply = match parsed.answer(list, &self.pool, table.captures_all()) {
             Answer::Reply(reply) => Some(reply),
             Answer::Upstream => {
-                let mut route = table.query_route(list, table.is_up());
+                let mut failed = Vec::new();
+                let mut route = table.query_route(parsed.name(), &failed);
                 let mut reply = None;
-                if let Route::Vpn(profile) = route {
+                while let Route::Vpn(profile) = route {
                     reply = self.through_exit(profile, &parsed, query).await;
-                    if reply.is_none() {
-                        route = table.query_route(list, false);
+                    if reply.is_some() {
+                        break;
                     }
+                    failed.push(profile);
+                    route = table.query_route(parsed.name(), &failed);
                 }
                 if reply.is_none() && route == Route::Direct {
                     let forwarded = direct::forward(&self.platform, query, over_tcp).await;
@@ -632,7 +635,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
 
     /// Opens the flow's way out; `None` when it is refused.
     async fn open_udp(&self, flow: &mut Flow) -> io::Result<Option<Way<E>>> {
-        if let Route::Vpn(profile) = flow.route {
+        while let Route::Vpn(profile) = flow.route {
             let dialed = match self.exits.way(profile) {
                 Some(way) => way.exit.connect_udp(&vpn_target(&flow.subject)).await,
                 None => Err(no_exit()),

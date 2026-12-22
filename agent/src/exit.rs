@@ -53,6 +53,10 @@ impl Transport for Client {
         VpnExit::new(self.clone())
     }
 
+    fn dial_failures(&self) -> u32 {
+        Client::dial_failures(self)
+    }
+
     async fn connect(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
         Client::connect(self, config, exit).await.map_err(|error| {
             warn!(?exit, ?error, "the exit failed");

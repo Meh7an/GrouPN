@@ -16,16 +16,16 @@ use std::{
 
 use contract::PlaceRefusal;
 use overlay_core::{
-    Mode, RouterInput, RouterPlan, ServicePin, TransportConfig, TunnelState, WhenDown,
+    Mode, RouterInput, RouterPlan, ServicePin, TransportConfig, TunnelState, Verdict, WhenDown,
     active_app_rules,
 };
-use router::PhysicalPath;
+use router::{AppGroup, PhysicalPath};
 use shared::{
     AdapterEnforcement, AdapterId, AdapterRules, AgentStatus, AppId, AppRuleStatus, CdnEndpoint,
     ClientProfile, ConnectionState, DomainName, Exit, ExitFailure, ExitHealth, HealthCheck, Host,
     HubProfile, PortHealth, ProcessEntry, ProcessHealth, Profile, ProfileId, ProfileName,
-    ReconnectCause as Cause, RoutingRule, RuleListKind, RuleLists, Selection, StreamHealth,
-    Timestamp, TunnelHealth,
+    ReconnectCause as Cause, RoutingRule, RuleEntry, RuleListKind, RuleLists, Selection,
+    StreamHealth, Timestamp, TunnelHealth,
     method::LOCAL_FRAME_UDP_PORT,
     tunnel::{LinkSpec, Slot},
 };
@@ -214,7 +214,7 @@ enum Command {
     },
     Place {
         caller: Option<Caller>,
-        list: RuleListKind,
+        group: AppGroup,
         reply: Reply,
     },
     SetProfiles {
@@ -368,19 +368,19 @@ impl AgentHandle {
         .await
     }
 
-    /// Places the calling process in the group of the applications of `list`: its traffic, and
-    /// its children's, follows the application rules of that list for as long as it lives. A
-    /// launcher asks for itself before it starts an application, and `caller` is what the
-    /// connection says it is, `None` when the transport could not tell.
+    /// Places the calling process in `group`: its traffic, and its children's, follows the
+    /// application rules of that group for as long as it lives. A launcher asks for itself
+    /// before it starts an application, and `caller` is what the connection says it is, `None`
+    /// when the transport could not tell.
     ///
     /// # Errors
-    /// [`Error::Placement`] when this agent places no processes, no application rule is in
-    /// `list`, or `caller` is unknown or gone; [`Error::NoProfile`] before an import, since the
-    /// rules act only with a profile; [`Error::Backend`] when the OS refused.
-    pub async fn place(&self, caller: Option<Caller>, list: RuleListKind) -> Result<(), Error> {
+    /// [`Error::Placement`] when this agent places no processes, no application rule that acts is
+    /// in `group`, or `caller` is unknown or gone; [`Error::NoProfile`] before an import, since
+    /// the rules act only with a profile; [`Error::Backend`] when the OS refused.
+    pub async fn place(&self, caller: Option<Caller>, group: AppGroup) -> Result<(), Error> {
         self.call(|reply| Command::Place {
             caller,
-            list,
+            group,
             reply,
         })
         .await
@@ -892,9 +892,9 @@ where
             Command::SetServices { known, reply } => (self.set_services(*known).await, reply),
             Command::Place {
                 caller,
-                list,
+                group,
                 reply,
-            } => (self.place(caller, list).await, reply),
+            } => (self.place(caller, group).await, reply),
             Command::SetProfiles { hub, others, reply } => {
                 (self.set_profiles(hub, others).await, reply)
             }
@@ -1126,9 +1126,10 @@ where
         self.sync_off().await
     }
 
-    /// Keeps `lists` only once the router has them. When the router refuses, the previous rules
-    /// are put back and applied again, so the rules, the router and the status agree on the old
-    /// ones, and the error says why and whether the old ones came back.
+    /// Keeps `lists` only once the router has them, and runs the exits of the profiles they name.
+    /// When the router refuses, the previous rules are put back and applied again, so the rules,
+    /// the router and the status agree on the old ones, and the error says why and whether the
+    /// old ones came back.
     async fn set_rules(&mut self, lists: RuleLists) -> Result<(), Error> {
         let previous = std::mem::replace(&mut self.state.rules, lists);
         let Err(cause) = self.apply_rules().await else {
@@ -1143,8 +1144,9 @@ where
         Err(Error::not_applied(&cause, restored))
     }
 
-    /// Sets the exit and the router for the rules as they are now.
+    /// Sets the exits and the router for the rules as they are now.
     async fn apply_rules(&mut self) -> Result<(), Error> {
+        self.sync_others(None).await;
         if self.state.connection == ConnectionState::Off {
             self.sync_off().await
         } else {
@@ -1160,7 +1162,7 @@ where
             return self.select(selection).await;
         }
         if let Some(hub) = self.selected_hub() {
-            shared::check_overlay(&hub, self.others.values().map(|other| &other.hub))?;
+            shared::check_overlay(&hub, self.linked_hubs())?;
         }
         if selection.profile.uses_overlay() {
             self.check_frame_port().await?;
@@ -1253,7 +1255,8 @@ where
 
     /// While off, keeps the exit connected, and WireGuard with it, for *always* rules and for the
     /// services kept while off, or lets them go. Only the exit is for the rules: with no service
-    /// kept WireGuard goes down, and where one is the tunnel stays up for its pin alone.
+    /// kept WireGuard goes down, and where one is the tunnel stays up for its pin alone. A rule
+    /// that names another profile keeps that profile's exit, not this one.
     async fn sync_off(&mut self) -> Result<(), Error> {
         let kept = !self.pins(Mode::Off).is_empty();
         if !kept {
@@ -1261,10 +1264,7 @@ where
         }
         let exit = self.state.selection.map(|selection| selection.exit);
         match exit {
-            Some(exit)
-                if (self.enforced_rules().counts().always > 0 || kept)
-                    && self.state.profile.is_some() =>
-            {
+            Some(exit) if (self.has_own_always_rule() || kept) && self.state.profile.is_some() => {
                 self.ensure_exit(exit).await;
             }
             _ => self.release_exit().await,
@@ -1275,10 +1275,10 @@ where
         self.apply_router().await
     }
 
-    /// Places a launcher's process in the group of `list`, once the agent has something to mark
-    /// it for: a profile, since the rules act only with one, and an application rule of that
-    /// list for the current profile.
-    async fn place(&mut self, caller: Option<Caller>, list: RuleListKind) -> Result<(), Error> {
+    /// Places a launcher's process in `group`, once the agent has something to mark it for: a
+    /// profile, since the rules act only with one, and an application rule of that group that
+    /// acts.
+    async fn place(&mut self, caller: Option<Caller>, group: AppGroup) -> Result<(), Error> {
         if !self.settings.apps.places_processes() {
             return Err(Error::Placement(PlaceRefusal::NotSupported));
         }
@@ -1286,23 +1286,17 @@ where
             return Err(Error::NoProfile);
         }
         let has_rule = self
-            .state
-            .rules
-            .list(list)
-            .iter()
-            .any(|rule| matches!(rule, RoutingRule::App(app) if app.profile().is_none()));
+            .enforced_rules()
+            .entries()
+            .any(|entry| entry.rule.is_app() && AppGroup::from(Verdict::from(entry)) == group);
         if !has_rule {
             return Err(Error::Placement(PlaceRefusal::NoRule));
         }
         let Some(Caller { pid, uid }) = caller else {
             return Err(Error::Placement(PlaceRefusal::UnknownCaller));
         };
-        self.parts.router.place_process(pid, uid, list).await?;
-        info!(
-            pid,
-            ?list,
-            "placed a process in the group of an application list"
-        );
+        self.parts.router.place_process(pid, uid, group).await?;
+        info!(pid, ?group, "placed a process in a group of applications");
         Ok(())
     }
 
@@ -2025,6 +2019,7 @@ where
             },
             when_down: WHEN_DOWN,
             exit: self.selected_id(),
+            others_up: &self.others_up(),
             hub_addresses: &hub_addresses,
             pins: &pins,
             apps_capture_all: self.settings.apps.captures_all(),
@@ -2101,21 +2096,55 @@ where
     }
 
     /// The rules the agent acts on: the stored ones, without the application rules while this
-    /// OS's agent does not enforce them yet, and without the ones it can never enforce (Safari
-    /// on macOS), so that they neither keep the exit up nor change the router's plan.
+    /// OS's agent does not enforce them yet, without the ones it can never enforce (Safari on
+    /// macOS), and without the ones that name a profile this device no longer has, so that they
+    /// neither keep an exit up nor change the router's plan.
     fn enforced_rules(&self) -> Cow<'_, RuleLists> {
-        let apps = self.settings.apps;
-        if !apps.enforcement.is_enforced() {
-            Cow::Owned(self.state.rules.without_apps())
-        } else if self.not_enforceable().is_empty() {
-            Cow::Borrowed(&self.state.rules)
+        let rules = &self.state.rules;
+        if rules.entries().all(|entry| self.is_enforced(entry)) {
+            Cow::Borrowed(rules)
         } else {
-            Cow::Owned(
-                self.state
-                    .rules
-                    .without_apps_where(|rule| apps.cannot_enforce(rule.id())),
-            )
+            Cow::Owned(rules.filtered(|entry| self.is_enforced(entry)))
         }
+    }
+
+    fn is_enforced(&self, entry: RuleEntry<'_>) -> bool {
+        let apps = self.settings.apps;
+        let enforceable = match entry.rule {
+            RoutingRule::App(app) => {
+                apps.enforcement.is_enforced() && !apps.cannot_enforce(app.id())
+            }
+            _ => true,
+        };
+        enforceable && entry.via.is_none_or(|profile| self.has_profile(profile))
+    }
+
+    /// Whether this device holds the hub profile `id`, connected or not.
+    fn has_profile(&self, id: ProfileId) -> bool {
+        self.selected_id() == Some(id) || self.state.others.iter().any(|hub| hub.id() == id)
+    }
+
+    /// Whether an *always* rule sends traffic through the selected profile's exit: one that
+    /// names no profile, or this one.
+    fn has_own_always_rule(&self) -> bool {
+        let selected = self.selected_id();
+        self.enforced_rules().entries().any(|entry| {
+            entry.list == RuleListKind::Always
+                && entry.via.is_none_or(|profile| Some(profile) == selected)
+        })
+    }
+
+    /// Whether every *always* rule's exit carries traffic.
+    fn always_up(&self) -> bool {
+        let selected = self.selected_id();
+        let up = self.others_up();
+        self.enforced_rules()
+            .entries()
+            .filter(|entry| entry.list == RuleListKind::Always)
+            .all(|entry| match entry.via {
+                Some(profile) if Some(profile) != selected => up.contains(&profile),
+                _ => self.state.exit.up,
+            })
     }
 
     /// The stored application rules that this OS's agent cannot enforce, in list order.
@@ -2220,7 +2249,7 @@ where
                 state.connection,
                 state.selection,
                 self.enforced_rules().counts(),
-                state.exit.up,
+                self.always_up(),
             ),
             rules: state.rules.counts(),
             services_kept: u32::try_from(self.pins(self.current_mode()).len()).unwrap_or(u32::MAX),
@@ -3277,7 +3306,8 @@ mod tests {
         assert!(
             plan.entries
                 .iter()
-                .all(|entry| { !matches!(entry.list_entry(), Some((RoutingRule::App(_), _))) })
+                .filter_map(|entry| entry.list_entry())
+                .all(|entry| !entry.rule.is_app())
         );
         agent.router.refuse_app_plans(None);
         agent

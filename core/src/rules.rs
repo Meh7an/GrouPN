@@ -5,14 +5,46 @@
 //! `shared`'s, so the apps list the rules as the router decides them.
 //!
 //! Application rules (M3.2) decide before both. They never overlap, so they have a lookup of
-//! their own, [`AppMatcher`], and no entry of the other tables.
+//! their own, [`AppMatcher`], and no entry of the other tables. Port rules (v0.3 M2.2) decide
+//! after both.
+//!
+//! An *always* rule may name the hub profile it sends traffic through (v0.3 M2.2). While that
+//! hub is not reachable the rule is skipped and the next match decides, so the lookups give every
+//! match in order ([`Verdict`]), not the first alone.
 
 use std::{cmp::Reverse, collections::HashMap, net::Ipv4Addr};
 
 pub use shared::most_specific_first;
-use shared::{AppId, AppPlatform, AppRule, RoutingRule, RuleListKind, RuleLists};
+use shared::{
+    AppId, AppPlatform, AppRule, PortRule, ProfileId, Protocol, RoutingRule, RuleEntry,
+    RuleListKind, RuleLists,
+};
 
 use crate::router::Mode;
+
+/// What a rule that matches a flow says about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Verdict {
+    pub list: RuleListKind,
+    /// The profile an *always* rule names; `None` is the selected one.
+    pub via: Option<ProfileId>,
+}
+
+impl From<RuleListKind> for Verdict {
+    /// The verdict of a rule on `list` that names no profile.
+    fn from(list: RuleListKind) -> Self {
+        Self { list, via: None }
+    }
+}
+
+impl From<RuleEntry<'_>> for Verdict {
+    fn from(entry: RuleEntry<'_>) -> Self {
+        Self {
+            list: entry.list,
+            via: entry.via,
+        }
+    }
+}
 
 /// Consecutive entries of one list and one kind (domains or addresses), which a first-match
 /// engine can take as a single rule.
@@ -24,15 +56,15 @@ pub(crate) struct Run<'a> {
 
 impl Run<'_> {
     pub fn is_domains(&self) -> bool {
-        self.rules.first().is_some_and(|rule| is_domain(rule))
+        self.rules.first().is_some_and(|rule| rule.is_domain())
     }
 }
 
-pub(crate) fn runs<'a>(entries: &[(&'a RoutingRule, RuleListKind)]) -> Vec<Run<'a>> {
+pub(crate) fn runs<'a>(entries: &[RuleEntry<'a>]) -> Vec<Run<'a>> {
     let mut runs: Vec<Run<'a>> = Vec::new();
-    for &(rule, list) in entries {
+    for &RuleEntry { rule, list, .. } in entries {
         match runs.last_mut() {
-            Some(run) if run.list == list && run.is_domains() == is_domain(rule) => {
+            Some(run) if run.list == list && run.is_domains() == rule.is_domain() => {
                 run.rules.push(rule)
             }
             _ => runs.push(Run {
@@ -44,39 +76,43 @@ pub(crate) fn runs<'a>(entries: &[(&'a RoutingRule, RuleListKind)]) -> Vec<Run<'
     runs
 }
 
-pub(crate) fn is_domain(rule: &RoutingRule) -> bool {
-    matches!(rule, RoutingRule::Domain(_) | RoutingRule::DomainSuffix(_))
-}
-
-/// An address entry as a network and prefix length; `None` for a domain.
+/// An address entry as a network and prefix length; `None` for any other kind.
 pub(crate) fn network(rule: &RoutingRule) -> Option<(Ipv4Addr, u8)> {
     match rule {
         RoutingRule::Ip(address) => Some((*address, 32)),
         RoutingRule::Cidr(network) => Some((network.network(), network.prefix_len())),
-        RoutingRule::Domain(_) | RoutingRule::DomainSuffix(_) | RoutingRule::App(_) => None,
+        RoutingRule::Domain(_)
+        | RoutingRule::DomainSuffix(_)
+        | RoutingRule::App(_)
+        | RoutingRule::Port(_) => None,
     }
 }
 
-/// The application rules that apply to the current profile, each with its list, in the lists'
-/// order. A rule for a named profile waits for the profile it is for.
-pub(crate) fn current_apps(lists: &RuleLists) -> impl Iterator<Item = (&AppRule, RuleListKind)> {
-    [RuleListKind::Always, RuleListKind::Never]
-        .into_iter()
-        .flat_map(move |kind| {
-            lists.list(kind).iter().filter_map(move |rule| match rule {
-                RoutingRule::App(app) if app.profile().is_none() => Some((app, kind)),
-                _ => None,
-            })
-        })
+/// The application rules, each with its list, in the lists' order.
+pub(crate) fn apps(lists: &RuleLists) -> impl Iterator<Item = (&AppRule, RuleListKind)> {
+    lists.entries().filter_map(|entry| match entry.rule {
+        RoutingRule::App(app) => Some((app, entry.list)),
+        _ => None,
+    })
+}
+
+/// Whether an *always* rule names ports. Its traffic goes to any address, so only a TUN that
+/// takes everything sees it.
+pub(crate) fn has_always_port(lists: &RuleLists) -> bool {
+    lists
+        .list(RuleListKind::Always)
+        .iter()
+        .any(RoutingRule::is_port)
 }
 
 /// How many application rules act in `mode`: the *always* ones, which send an application
 /// through the VPN whatever the profile says, and in the Internet and Full profiles the *never*
 /// ones too, which keep an application out of what the profile sends through it. In `off` and
-/// `lan` a *never* rule has nothing to keep direct.
+/// `lan` a *never* rule has nothing to keep direct, except from an *always* port rule.
 pub fn active_app_rules(lists: &RuleLists, mode: Mode) -> u32 {
-    let active = current_apps(lists)
-        .filter(|&(_, list)| list == RuleListKind::Always || mode.captures_all())
+    let never_acts = mode.captures_all() || has_always_port(lists);
+    let active = apps(lists)
+        .filter(|&(_, list)| list == RuleListKind::Always || never_acts)
         .count();
     u32::try_from(active).unwrap_or(u32::MAX)
 }
@@ -109,7 +145,10 @@ pub(crate) fn domain_names(lists: &RuleLists, kind: RuleListKind) -> Vec<String>
             RoutingRule::Domain(name) | RoutingRule::DomainSuffix(name) => {
                 Some(name.as_str().to_owned())
             }
-            RoutingRule::Ip(_) | RoutingRule::Cidr(_) | RoutingRule::App(_) => None,
+            RoutingRule::Ip(_)
+            | RoutingRule::Cidr(_)
+            | RoutingRule::App(_)
+            | RoutingRule::Port(_) => None,
         })
         .collect()
 }
@@ -123,13 +162,15 @@ fn mask(prefix: u8) -> u32 {
     u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0)
 }
 
-/// Looks up which list a name or an address falls in, for the agent's router.
+/// Looks up the rules a name, an address or a port matches, for the agent's router.
 #[derive(Debug, Default)]
 pub struct Matcher {
-    exact: HashMap<String, RuleListKind>,
-    suffix: HashMap<String, RuleListKind>,
-    /// Network, prefix length and list, longest prefix first.
-    networks: Vec<(u32, u8, RuleListKind)>,
+    exact: HashMap<String, Verdict>,
+    suffix: HashMap<String, Verdict>,
+    /// Network, prefix length and verdict, longest prefix first.
+    networks: Vec<(u32, u8, Verdict)>,
+    /// Ports and verdict, the narrowest range first.
+    ports: Vec<(PortRule, Verdict)>,
 }
 
 impl Matcher {
@@ -139,58 +180,77 @@ impl Matcher {
     }
 
     /// Builds the lookup tables from entries in any order, as a `RouterPlan` carries them.
-    pub fn from_entries<'a>(
-        entries: impl IntoIterator<Item = (&'a RoutingRule, RuleListKind)>,
-    ) -> Self {
+    pub fn from_entries<'a>(entries: impl IntoIterator<Item = RuleEntry<'a>>) -> Self {
         let mut matcher = Self::default();
-        for (rule, kind) in entries {
-            matcher.insert(rule, kind);
+        for entry in entries {
+            matcher.insert(entry);
         }
         matcher
             .networks
             .sort_by_key(|&(_, prefix, _)| Reverse(prefix));
+        matcher.ports.sort_by_key(|(ports, _)| ports.width());
         matcher
     }
 
-    fn insert(&mut self, rule: &RoutingRule, kind: RuleListKind) {
-        match rule {
+    fn insert(&mut self, entry: RuleEntry<'_>) {
+        let verdict = Verdict::from(entry);
+        match entry.rule {
             RoutingRule::Domain(name) => {
-                self.exact.insert(name.as_str().to_owned(), kind);
+                self.exact.insert(name.as_str().to_owned(), verdict);
             }
             RoutingRule::DomainSuffix(name) => {
-                self.suffix.insert(name.as_str().to_owned(), kind);
+                self.suffix.insert(name.as_str().to_owned(), verdict);
             }
-            RoutingRule::Ip(_) | RoutingRule::Cidr(_) => {
+            rule @ (RoutingRule::Ip(_) | RoutingRule::Cidr(_)) => {
                 if let Some((network, prefix)) = network(rule) {
-                    self.networks.push((u32::from(network), prefix, kind));
+                    self.networks.push((u32::from(network), prefix, verdict));
                 }
             }
+            RoutingRule::Port(ports) => self.ports.push((*ports, verdict)),
             RoutingRule::App(_) => {}
         }
     }
 
     /// Returns the list a name falls in. `name` may carry a trailing dot and any case.
     pub fn domain(&self, name: &str) -> Option<RuleListKind> {
-        let name = name.trim_end_matches('.').to_ascii_lowercase();
-        if let Some(&kind) = self.exact.get(&name) {
-            return Some(kind);
-        }
-        let mut rest = name.as_str();
-        loop {
-            if let Some(&kind) = self.suffix.get(rest) {
-                return Some(kind);
-            }
-            rest = rest.split_once('.')?.1;
-        }
+        self.domain_verdicts(name)
+            .first()
+            .map(|verdict| verdict.list)
     }
 
     /// Returns the list an address falls in.
     pub fn ip(&self, address: Ipv4Addr) -> Option<RuleListKind> {
+        self.ip_verdicts(address).next().map(|verdict| verdict.list)
+    }
+
+    /// Every rule a name matches, most specific first. `name` may carry a trailing dot and any
+    /// case.
+    pub fn domain_verdicts(&self, name: &str) -> Vec<Verdict> {
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        let mut verdicts: Vec<Verdict> = self.exact.get(&name).copied().into_iter().collect();
+        let mut rest = Some(name.as_str());
+        while let Some(suffix) = rest {
+            verdicts.extend(self.suffix.get(suffix));
+            rest = suffix.split_once('.').map(|(_, parent)| parent);
+        }
+        verdicts
+    }
+
+    /// Every rule an address matches, most specific first.
+    pub fn ip_verdicts(&self, address: Ipv4Addr) -> impl Iterator<Item = Verdict> {
         let address = u32::from(address);
         self.networks
             .iter()
-            .find(|&&(network, prefix, _)| address & mask(prefix) == network)
-            .map(|&(_, _, kind)| kind)
+            .filter(move |&&(network, prefix, _)| address & mask(prefix) == network)
+            .map(|&(_, _, verdict)| verdict)
+    }
+
+    /// Every rule a port matches, the narrowest range first.
+    pub fn port_verdicts(&self, protocol: Protocol, port: u16) -> impl Iterator<Item = Verdict> {
+        self.ports
+            .iter()
+            .filter(move |(ports, _)| ports.holds(protocol, port))
+            .map(|&(_, verdict)| verdict)
     }
 }
 
@@ -199,43 +259,45 @@ impl Matcher {
 #[derive(Debug)]
 pub struct AppMatcher {
     platform: AppPlatform,
-    lists: HashMap<String, RuleListKind>,
+    verdicts: HashMap<String, Verdict>,
 }
 
 impl AppMatcher {
-    /// Builds the lookup from entries in any order, as a `RouterPlan` carries them. Only an
-    /// application rule for the current profile counts. Where two rules name the same
-    /// application on `platform`, which only a case-insensitive OS lets two spellings do, the
-    /// *never* rule decides.
+    /// Builds the lookup from entries in any order, as a `RouterPlan` carries them. Where two
+    /// rules name the same application on `platform`, which only a case-insensitive OS lets two
+    /// spellings do, the *never* rule decides, else the first.
     pub fn from_entries<'a>(
         platform: AppPlatform,
-        entries: impl IntoIterator<Item = (&'a RoutingRule, RuleListKind)>,
+        entries: impl IntoIterator<Item = RuleEntry<'a>>,
     ) -> Self {
-        let mut lists: HashMap<String, RuleListKind> = HashMap::new();
-        for (rule, kind) in entries {
-            let RoutingRule::App(app) = rule else {
+        let mut verdicts: HashMap<String, Verdict> = HashMap::new();
+        for entry in entries {
+            let RoutingRule::App(app) = entry.rule else {
                 continue;
             };
-            if app.profile().is_some() {
-                continue;
-            }
+            let verdict = Verdict::from(entry);
             let key = app.id().match_key(platform).into_owned();
-            let held = lists.entry(key).or_insert(kind);
-            if kind == RuleListKind::Never {
-                *held = kind;
+            let held = verdicts.entry(key).or_insert(verdict);
+            if verdict.list == RuleListKind::Never {
+                *held = verdict;
             }
         }
-        Self { platform, lists }
+        Self { platform, verdicts }
     }
 
     /// Whether no application has a rule.
     pub fn is_empty(&self) -> bool {
-        self.lists.is_empty()
+        self.verdicts.is_empty()
     }
 
     /// Returns the list an application falls in.
     pub fn list(&self, app: &AppId) -> Option<RuleListKind> {
-        self.lists
+        self.verdict(app).map(|verdict| verdict.list)
+    }
+
+    /// Returns what an application's rule says.
+    pub fn verdict(&self, app: &AppId) -> Option<Verdict> {
+        self.verdicts
             .get(app.match_key(self.platform).as_ref())
             .copied()
     }
@@ -287,20 +349,23 @@ mod tests {
     ) -> Option<RuleListKind> {
         let entries = most_specific_first(lists);
         let by_name = name.and_then(|name| {
-            entries.iter().find_map(|&(rule, kind)| match rule {
-                RoutingRule::Domain(entry) => (entry.as_str() == name).then_some(kind),
-                RoutingRule::DomainSuffix(entry) => {
-                    let entry = entry.as_str();
-                    let hit = name == entry || name.ends_with(&format!(".{entry}"));
-                    hit.then_some(kind)
+            entries.iter().find_map(|entry| match entry.rule {
+                RoutingRule::Domain(domain) => (domain.as_str() == name).then_some(entry.list),
+                RoutingRule::DomainSuffix(domain) => {
+                    let domain = domain.as_str();
+                    let hit = name == domain || name.ends_with(&format!(".{domain}"));
+                    hit.then_some(entry.list)
                 }
-                RoutingRule::Ip(_) | RoutingRule::Cidr(_) | RoutingRule::App(_) => None,
+                RoutingRule::Ip(_)
+                | RoutingRule::Cidr(_)
+                | RoutingRule::App(_)
+                | RoutingRule::Port(_) => None,
             })
         });
         by_name.or_else(|| {
-            entries.iter().find_map(|&(rule, kind)| {
-                let (network, prefix) = network(rule)?;
-                (u32::from(address) & mask(prefix) == u32::from(network)).then_some(kind)
+            entries.iter().find_map(|entry| {
+                let (network, prefix) = network(entry.rule)?;
+                (u32::from(address) & mask(prefix) == u32::from(network)).then_some(entry.list)
             })
         })
     }
@@ -470,7 +535,7 @@ mod tests {
         let mut lists = RuleLists::new();
         for (kind, ids) in [(RuleListKind::Always, always), (RuleListKind::Never, never)] {
             for id in ids {
-                let rule = RoutingRule::App(AppRule::new(app(id), None));
+                let rule = RoutingRule::App(AppRule::new(app(id)));
                 lists.add(kind, rule).unwrap();
             }
         }
@@ -494,16 +559,83 @@ mod tests {
     }
 
     #[test]
-    fn test_app_matcher_ignores_domains_addresses_and_other_profiles() {
-        let mut lists = lists(&[("example.com", SUFFIX), ("203.0.113.0/24", SUFFIX)], &[]);
-        let scoped = RoutingRule::App(AppRule::new(app("/usr/bin/w"), Some("work".to_owned())));
-        lists.add(RuleListKind::Always, scoped).unwrap();
+    fn test_app_matcher_ignores_domains_addresses_and_ports() {
+        let lists = lists(
+            &[
+                ("example.com", SUFFIX),
+                ("203.0.113.0/24", SUFFIX),
+                ("tcp/443", SUFFIX),
+            ],
+            &[],
+        );
 
         let matcher = app_matcher(AppPlatform::Linux, &lists);
 
         assert!(matcher.is_empty());
-        assert_eq!(matcher.list(&app("/usr/bin/w")), None);
         assert_eq!(active_app_rules(&lists, Mode::Full), 0);
+    }
+
+    fn hub(byte: u8) -> ProfileId {
+        ProfileId::from_hub_key(shared::WgPublicKey::from_bytes([byte; 32]))
+    }
+
+    fn via(profile: ProfileId) -> Verdict {
+        Verdict {
+            list: RuleListKind::Always,
+            via: Some(profile),
+        }
+    }
+
+    /// Makes the *always* rule `value` go through `profile`.
+    fn send(lists: &mut RuleLists, (value, kind): (&str, DomainMatch), profile: ProfileId) {
+        let rule = RoutingRule::parse(value, kind).unwrap();
+        assert!(lists.set_via(&rule, Some(profile)));
+    }
+
+    #[test]
+    fn test_app_matcher_gives_the_profile_a_rule_names() {
+        let mut lists = app_lists(&["/usr/bin/a", "/usr/bin/b"], &[]);
+        send(&mut lists, ("app:/usr/bin/a", EXACT), hub(7));
+
+        let matcher = app_matcher(AppPlatform::Linux, &lists);
+
+        assert_eq!(matcher.verdict(&app("/usr/bin/a")), Some(via(hub(7))));
+        assert_eq!(
+            matcher.verdict(&app("/usr/bin/b")),
+            Some(RuleListKind::Always.into())
+        );
+    }
+
+    #[test]
+    fn test_verdicts_give_every_match_most_specific_first() {
+        let mut lists = lists(
+            &[
+                ("example.com", SUFFIX),
+                ("cdn.example.com", EXACT),
+                ("203.0.113.7", SUFFIX),
+                ("tcp/1-1000", SUFFIX),
+                ("tcp/443", SUFFIX),
+            ],
+            &[("cdn.example.com", SUFFIX), ("203.0.113.0/24", SUFFIX)],
+        );
+        send(&mut lists, ("cdn.example.com", EXACT), hub(7));
+        send(&mut lists, ("203.0.113.7", SUFFIX), hub(8));
+        send(&mut lists, ("tcp/443", SUFFIX), hub(9));
+        let matcher = Matcher::new(&lists);
+        let always = Verdict::from(RuleListKind::Always);
+        let never = Verdict::from(RuleListKind::Never);
+
+        assert_eq!(
+            matcher.domain_verdicts("CDN.example.com."),
+            [via(hub(7)), never, always]
+        );
+        let by_address: Vec<Verdict> = matcher.ip_verdicts(Ipv4Addr::new(203, 0, 113, 7)).collect();
+        assert_eq!(by_address, [via(hub(8)), never]);
+        let by_port =
+            |protocol, port| -> Vec<Verdict> { matcher.port_verdicts(protocol, port).collect() };
+        assert_eq!(by_port(Protocol::Tcp, 443), [via(hub(9)), always]);
+        assert_eq!(by_port(Protocol::Tcp, 80), [always]);
+        assert_eq!(by_port(Protocol::Udp, 443), []);
     }
 
     #[test]
@@ -576,9 +708,19 @@ mod tests {
     }
 
     #[test]
+    fn test_active_app_rules_count_the_never_ones_beside_an_always_port_rule() {
+        let mut lists = app_lists(&[], &["/usr/bin/c"]);
+        assert_eq!(active_app_rules(&lists, Mode::Off), 0);
+        let ports = RoutingRule::parse("tcp/443", EXACT).unwrap();
+        lists.add(RuleListKind::Always, ports).unwrap();
+
+        assert_eq!(active_app_rules(&lists, Mode::Off), 1);
+    }
+
+    #[test]
     fn test_other_tables_leave_application_rules_out() {
         let mut lists = lists(&[("example.com", SUFFIX)], &[("203.0.113.7", SUFFIX)]);
-        let rule = RoutingRule::App(AppRule::new(app("/usr/bin/a"), None));
+        let rule = RoutingRule::App(AppRule::new(app("/usr/bin/a")));
         lists.add(RuleListKind::Always, rule).unwrap();
 
         assert_eq!(domain_names(&lists, RuleListKind::Always), ["example.com"]);

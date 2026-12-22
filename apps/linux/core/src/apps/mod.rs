@@ -259,10 +259,7 @@ mod tests {
             "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox %u\n",
         );
         let mut rules = RuleLists::new();
-        let rule = RoutingRule::App(AppRule::new(
-            firefox.to_str().unwrap().parse().unwrap(),
-            None,
-        ));
+        let rule = RoutingRule::App(AppRule::new(firefox.to_str().unwrap().parse().unwrap()));
         rules.add(RuleListKind::Always, rule.clone()).unwrap();
         let wrapper = places.user_dir.join("firefox.desktop");
 

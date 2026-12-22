@@ -11,7 +11,7 @@ use std::num::NonZeroU16;
 pub use contract::ServiceView;
 use overlay_core::{Mode, ServicePin};
 use shared::{
-    AccessLevel, Overlay, Peer, PeerName, Protocol, ServiceEntry, ServiceLevelOverride,
+    AccessLevel, Overlay, Peer, PeerName, ProfileId, Protocol, ServiceEntry, ServiceLevelOverride,
     api::server_socket,
 };
 
@@ -25,11 +25,15 @@ pub struct Known {
 }
 
 impl Known {
-    /// The directory's services with this device's levels applied.
-    pub fn new(directory: &Directory, overrides: &[ServiceLevelOverride]) -> Self {
+    /// The directory's services with this device's levels under the profile `selected` applied.
+    pub fn new(
+        directory: &Directory,
+        overrides: &[ServiceLevelOverride],
+        selected: Option<ProfileId>,
+    ) -> Self {
         Self {
             peers: directory.peers.clone(),
-            services: views(&directory.services, overrides),
+            services: views(&directory.services, overrides, selected),
         }
     }
 }
@@ -42,21 +46,31 @@ pub struct Kept {
     pub level: AccessLevel,
 }
 
-/// The announced services with `overrides` applied. An override for a service that is not in
-/// `entries` is ignored, as is one for a profile: v0.2 has the one.
-pub fn views(entries: &[ServiceEntry], overrides: &[ServiceLevelOverride]) -> Vec<ServiceView> {
+/// The announced services with `overrides` applied. One that names the profile `selected` comes
+/// before one that names none; one that names another profile is ignored (v0.3 M2.2), as is one
+/// for a service that is not in `entries`.
+pub fn views(
+    entries: &[ServiceEntry],
+    overrides: &[ServiceLevelOverride],
+    selected: Option<ProfileId>,
+) -> Vec<ServiceView> {
+    let level = |entry: &ServiceEntry, profile: Option<ProfileId>| {
+        overrides
+            .iter()
+            .find(|over| {
+                over.profile == profile
+                    && over.peer == entry.peer
+                    && over.protocol == entry.service.protocol
+                    && over.port == entry.service.port
+            })
+            .map(|over| over.level)
+    };
     entries
         .iter()
         .map(|entry| ServiceView {
-            local_level: overrides
-                .iter()
-                .find(|over| {
-                    over.profile.is_none()
-                        && over.peer == entry.peer
-                        && over.protocol == entry.service.protocol
-                        && over.port == entry.service.port
-                })
-                .map(|over| over.level),
+            local_level: selected
+                .and_then(|profile| level(entry, Some(profile)))
+                .or_else(|| level(entry, None)),
             entry: entry.clone(),
         })
         .collect()
@@ -439,7 +453,7 @@ mod tests {
             change("gone-01", Protocol::Tcp, 22, AccessLevel::Full),
         ];
 
-        let views = views(&entries, &overrides);
+        let views = views(&entries, &overrides, None);
 
         let locals: Vec<Option<AccessLevel>> = views.iter().map(|view| view.local_level).collect();
         assert_eq!(locals, [Some(AccessLevel::Full), None, None]);
@@ -448,14 +462,24 @@ mod tests {
     }
 
     #[test]
-    fn test_views_ignore_an_override_for_another_profile() {
+    fn test_views_take_the_selected_profiles_override_then_the_one_for_every_profile() {
+        let hub = |byte| ProfileId::from_hub_key(shared::WgPublicKey::from_bytes([byte; 32]));
         let entries = [entry("nas-04", Protocol::Tcp, 22, AccessLevel::Lan)];
-        let mut other = change("nas-04", Protocol::Tcp, 22, AccessLevel::Full);
-        other.profile = Some("work".to_owned());
+        let every = change("nas-04", Protocol::Tcp, 22, AccessLevel::Internet);
+        let on_hub = ServiceLevelOverride {
+            level: AccessLevel::Full,
+            profile: Some(hub(1)),
+            ..every.clone()
+        };
+        let local = |overrides: &[ServiceLevelOverride], selected| {
+            views(&entries, overrides, selected)[0].local_level
+        };
 
-        let views = views(&entries, &[other]);
-
-        assert_eq!(views[0].local_level, None);
+        let both = [every, on_hub.clone()];
+        assert_eq!(local(&both, Some(hub(1))), Some(AccessLevel::Full));
+        assert_eq!(local(&both, Some(hub(2))), Some(AccessLevel::Internet));
+        assert_eq!(local(&both, None), Some(AccessLevel::Internet));
+        assert_eq!(local(&[on_hub], Some(hub(2))), None, "another hub's level");
     }
 
     #[test]
@@ -502,6 +526,7 @@ mod tests {
         let known = Known::new(
             &directory,
             &[change("nas-04", Protocol::Tcp, 22, AccessLevel::Full)],
+            None,
         );
 
         assert_eq!(known.peers, directory.peers);

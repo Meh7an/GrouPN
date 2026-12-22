@@ -144,6 +144,8 @@ pub enum ValidationError {
     ServiceName(TextProblem),
     #[error("application is not valid: {0}")]
     AppId(TextProblem),
+    #[error("{input:?} is not a protocol and its ports, such as tcp/443 or udp/50000-65535")]
+    Ports { input: String },
     #[error("{input:?} is not lan, internet or full")]
     AccessLevel { input: String },
     #[error("adapter is not valid: {0}")]

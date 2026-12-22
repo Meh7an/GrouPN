@@ -58,7 +58,8 @@ public enum RuleText {
     /// The rule's value as the lists show it: a name, an address or a range.
     public static func value(of rule: RoutingRule) -> String {
         switch rule.rule {
-        case .domain(let value), .domainSuffix(let value), .ip(let value), .cidr(let value):
+        case .domain(let value), .domainSuffix(let value), .ip(let value), .cidr(let value),
+            .port(let value):
             value
         case .app(let app):
             "app:" + app.id
@@ -74,6 +75,7 @@ public enum RuleText {
         case .domainSuffix: Strings.ruleKindSuffix
         case .ip: Strings.ruleKindAddress
         case .app: Strings.ruleKindApp
+        case .port: Strings.ruleKindPorts
         case .cidr, nil: Strings.ruleKindRange
         }
     }
@@ -89,7 +91,7 @@ public enum RuleText {
     public static func isDomain(_ rule: RoutingRule) -> Bool {
         switch rule.rule {
         case .domain, .domainSuffix: true
-        case .ip, .cidr, .app, nil: false
+        case .ip, .cidr, .app, .port, nil: false
         }
     }
 
@@ -154,6 +156,8 @@ public enum RuleText {
         case .domainSuffix(let name): labels(name) * 2
         case .cidr: network(of: rule)?.prefix ?? 0
         case .app: 0
+        // Ports decide after every address.
+        case .port: -1
         case .ip, nil: addressBits
         }
     }
@@ -174,7 +178,7 @@ public enum RuleText {
                 return nil
             }
             return (address, Int(prefix))
-        case .domain, .domainSuffix, .app, nil:
+        case .domain, .domainSuffix, .app, .port, nil:
             return nil
         }
     }

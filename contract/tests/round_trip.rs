@@ -10,8 +10,8 @@ use prost::Message;
 use shared::{
     AccessLevel, AdapterEnforcement, AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules,
     AdapterSkip, AdapterStatus, AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef,
-    AdminOutcome, AgentStatus, AppEnforcement, AppRule, AppRuleStatus, AuditEntry, AuditOutcome,
-    CdnPort, CdnSettings, ClientProfile, ConnectionState, DeviceKind, DomainMatch, DomainProblem,
+    AdminOutcome, AgentStatus, AppEnforcement, AppRuleStatus, AuditEntry, AuditOutcome, CdnPort,
+    CdnSettings, ClientProfile, ConnectionState, DeviceKind, DomainMatch, DomainProblem,
     EncodedKind, Exit, ExitFailure, ExitHealth, HealthCheck, HostNumber, LabelProblem,
     LocalService, Overlay, Peer, PeerName, PeerStatus, PhoneApp, PortHealth, Presence,
     ProcessEntry, ProcessHealth, Profile, ProfileId, ProfileStatus, Protocol, Reachability,
@@ -572,6 +572,7 @@ fn test_a_place_refusal_round_trips_and_unspecified_and_unknown_ones_are_refused
 fn test_a_place_request_carries_its_list_and_the_response_one_of_three_results() {
     let request = v1::PlaceCallerRequest {
         list: v1::RuleList::Never.into(),
+        profile: None,
     };
     let decoded = v1::PlaceCallerRequest::decode(request.encode_to_vec().as_slice()).unwrap();
     assert_eq!(
@@ -907,25 +908,64 @@ fn test_app_rules_round_trip_in_a_list_and_alone() {
     round_trip::<_, v1::RuleLists>(lists);
 
     round_trip::<_, v1::RoutingRule>(rule("app:/opt/C#/run"));
-    let scoped = RoutingRule::App(AppRule::new(
-        "/usr/bin/work".parse().unwrap(),
-        Some("work".to_owned()),
-    ));
-    round_trip::<_, v1::RoutingRule>(scoped);
 }
 
 #[test]
-fn test_app_rule_with_an_empty_profile_name_reads_as_the_current_profile() {
+fn test_rules_for_ports_and_for_a_profile_round_trip_in_a_list() {
+    let hub = ProfileId::from_hub_key(WgPublicKey::from_bytes([7; 32]));
+    let mut lists = RuleLists::new();
+    for value in ["app:discord", "udp/50000-65535", "tcp/443"] {
+        lists.add(RuleListKind::Always, rule(value)).unwrap();
+    }
+    lists.add(RuleListKind::Never, rule("tcp/25")).unwrap();
+    for value in ["app:discord", "tcp/443"] {
+        assert!(lists.set_via(&rule(value), Some(hub)));
+    }
+
+    let message = v1::RuleLists::from(lists.clone());
+
+    let profiles: Vec<Option<&str>> = message
+        .always
+        .iter()
+        .map(|rule| rule.profile.as_deref())
+        .collect();
+    let id = hub.to_text();
+    assert_eq!(profiles, [Some(id.as_str()), None, Some(id.as_str())]);
+    round_trip::<_, v1::RuleLists>(lists);
+    round_trip::<_, v1::RoutingRule>(rule("udp/50000-65535"));
+}
+
+#[test]
+fn test_a_never_rule_reads_without_the_profile_it_names() {
     let message = v1::RoutingRule {
-        rule: Some(v1::routing_rule::Rule::App(v1::AppRule {
-            id: "/usr/bin/firefox".to_owned(),
-            profile: Some(String::new()),
-        })),
+        profile: Some(ProfileId::from_hub_key(WgPublicKey::from_bytes([7; 32])).to_text()),
+        ..rule("tcp/25").into()
     };
 
-    let read = RoutingRule::try_from(message).unwrap();
+    let lists = RuleLists::try_from(v1::RuleLists {
+        always: Vec::new(),
+        never: vec![message],
+    })
+    .unwrap();
 
-    assert_eq!(read, rule("app:/usr/bin/firefox"));
+    assert_eq!(lists.via(&rule("tcp/25")), None);
+}
+
+#[test]
+fn test_a_rule_with_an_empty_profile_reads_as_the_selected_profiles() {
+    let message = v1::RoutingRule {
+        profile: Some(String::new()),
+        ..rule("app:/usr/bin/firefox").into()
+    };
+
+    let lists = RuleLists::try_from(v1::RuleLists {
+        always: vec![message],
+        never: Vec::new(),
+    })
+    .unwrap();
+
+    assert_eq!(lists.via(&rule("app:/usr/bin/firefox")), None);
+    assert_eq!(lists.counts().always, 1);
 }
 
 #[test]
@@ -936,6 +976,7 @@ fn test_app_rule_with_a_bad_id_is_refused_with_the_field() {
                 id: id.to_owned(),
                 profile: None,
             })),
+            profile: None,
         };
 
         let error = RoutingRule::try_from(message).unwrap_err();
@@ -1212,6 +1253,9 @@ fn every_validation_error() -> Vec<ValidationError> {
     errors.extend(texts.into_iter().map(ValidationError::AdapterId));
     errors.push(ValidationError::AdapterLine {
         input: "prefer x eth0".to_owned(),
+    });
+    errors.push(ValidationError::Ports {
+        input: "tcp/443-80".to_owned(),
     });
     errors.extend([
         ValidationError::HostNumber(255),

@@ -2,13 +2,15 @@
 //! stay on the physical network, or, for a pinned service, on the WireGuard interface.
 
 use std::{
+    collections::BTreeMap,
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
 
-use shared::{AppId, RuleListKind};
+use overlay_core::Verdict;
+use shared::{AppId, ProfileId, RuleListKind};
 use socket2::{Domain, Socket};
 use tokio::sync::watch;
 
@@ -73,32 +75,80 @@ pub enum DnsCapture {
     All,
 }
 
-/// The application rule lists whose applications' traffic a platform marks itself (Linux: one
-/// cgroup per list), each with one of its application rules.
-///
-/// A flow that still reaches the TUN is attributed to its list through [`Platform::owners`],
-/// which names that rule: the router then decides it as it decides the rule's own application.
-/// A list with no application rule is `None`, and nothing is marked for it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AppMarks {
-    /// An *always* application rule: its applications' traffic must enter the TUN.
-    pub always: Option<AppId>,
-    /// A *never* application rule: its applications' traffic must keep out of the TUN.
-    pub never: Option<AppId>,
+/// The applications whose rules send their traffic the same way, which a marking platform keeps
+/// together (Linux: one cgroup per group).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AppGroup {
+    /// The *never* rules' applications: their traffic must keep out of the TUN.
+    Never,
+    /// The applications of the *always* rules that name this profile, or none for the selected
+    /// one: their traffic must enter the TUN.
+    Always(Option<ProfileId>),
 }
 
-impl AppMarks {
-    /// The rule that stands for `list`.
-    pub fn rule(&self, list: RuleListKind) -> Option<&AppId> {
-        match list {
-            RuleListKind::Always => self.always.as_ref(),
-            RuleListKind::Never => self.never.as_ref(),
+impl AppGroup {
+    /// The rule list the group's rules are on.
+    pub const fn list(self) -> RuleListKind {
+        match self {
+            Self::Never => RuleListKind::Never,
+            Self::Always(_) => RuleListKind::Always,
         }
     }
+}
 
-    /// Whether no list has an application rule.
+impl From<Verdict> for AppGroup {
+    fn from(verdict: Verdict) -> Self {
+        match verdict.list {
+            RuleListKind::Never => Self::Never,
+            RuleListKind::Always => Self::Always(verdict.via),
+        }
+    }
+}
+
+/// The groups whose applications' traffic a platform marks itself, each with one of its
+/// application rules.
+///
+/// A flow that still reaches the TUN is attributed to its group through [`Platform::owners`],
+/// which names that rule: the router then decides it as it decides the rule's own application.
+/// Nothing is marked for a group that has no application rule.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppMarks(BTreeMap<AppGroup, AppId>);
+
+impl AppMarks {
+    /// Makes `rule` stand for `group`, unless another does already.
+    pub fn add(&mut self, group: AppGroup, rule: &AppId) {
+        self.0.entry(group).or_insert_with(|| rule.clone());
+    }
+
+    /// The rule that stands for `group`.
+    pub fn rule(&self, group: AppGroup) -> Option<&AppId> {
+        self.0.get(&group)
+    }
+
+    /// The groups to mark, *never* first.
+    pub fn groups(&self) -> impl Iterator<Item = AppGroup> {
+        self.0.keys().copied()
+    }
+
+    /// Whether any group's traffic must enter the TUN.
+    pub fn has_always(&self) -> bool {
+        self.groups()
+            .any(|group| matches!(group, AppGroup::Always(_)))
+    }
+
+    /// Whether no group has an application rule.
     pub fn is_empty(&self) -> bool {
-        self.always.is_none() && self.never.is_none()
+        self.0.is_empty()
+    }
+}
+
+impl<'a> FromIterator<(AppGroup, &'a AppId)> for AppMarks {
+    fn from_iter<I: IntoIterator<Item = (AppGroup, &'a AppId)>>(rules: I) -> Self {
+        let mut marks = Self::default();
+        for (group, rule) in rules {
+            marks.add(group, rule);
+        }
+        marks
     }
 }
 
@@ -117,7 +167,7 @@ pub struct NetworkConfig {
     /// sockets connect. Where the bound socket needs no route (Linux, macOS) the platform sets
     /// nothing. They are also in `tun_routes`, which is what takes the flows into the router.
     pub overlay_routes: Vec<Network>,
-    /// The lists whose applications' traffic the platform marks, when it [`marks
+    /// The groups of applications whose traffic the platform marks, when it [`marks
     /// applications`](Platform::marks_apps); empty elsewhere.
     pub app_marks: AppMarks,
 }
@@ -224,7 +274,7 @@ pub trait Platform: Send + Sync + 'static {
         &NoOwners
     }
 
-    /// Whether the platform marks an application's traffic itself, by the lists in
+    /// Whether the platform marks an application's traffic itself, by the groups in
     /// [`NetworkConfig::app_marks`] (Linux). A plan's *always* application rule then needs the TUN
     /// up in every mode, since the marked traffic is routed into it, and the platform's
     /// [`owners`](Self::owners) tells the router which marked flows reach the TUN.
@@ -232,15 +282,15 @@ pub trait Platform: Send + Sync + 'static {
         false
     }
 
-    /// Places the process `pid`, of user `uid`, in the group whose traffic the platform marks
-    /// for `list`, for as long as the process lives. A launcher calls it for itself before it
-    /// starts an application.
+    /// Places the process `pid`, of user `uid`, in `group`, whose traffic the platform marks, for
+    /// as long as the process lives. A launcher calls it for itself before it starts an
+    /// application.
     ///
     /// # Errors
     /// `Unsupported` where the platform marks nothing; `PermissionDenied` when `pid` is gone or
     /// is not a process of `uid`; otherwise why the OS refused.
-    fn place_process(&self, pid: u32, uid: u32, list: RuleListKind) -> io::Result<()> {
-        let _ = (pid, uid, list);
+    fn place_process(&self, pid: u32, uid: u32, group: AppGroup) -> io::Result<()> {
+        let _ = (pid, uid, group);
         Err(io::ErrorKind::Unsupported.into())
     }
 

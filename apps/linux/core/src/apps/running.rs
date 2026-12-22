@@ -28,12 +28,12 @@ pub struct Process {
 impl Process {
     /// The rule list whose group the process is in.
     pub fn list(&self) -> Option<RuleListKind> {
-        let within = |group: &str| {
-            self.cgroup
-                .strip_prefix(group)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        };
-        if within(ALWAYS_GROUP) {
+        let after = |group: &str| self.cgroup.strip_prefix(group);
+        let within =
+            |group| after(group).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+        // The groups of the rules that name a hub profile: "/groupn-always-0a1b2c3d4e5f6071".
+        let of_profile = after(ALWAYS_GROUP).is_some_and(|rest| rest.starts_with('-'));
+        if within(ALWAYS_GROUP) || of_profile {
             Some(RuleListKind::Always)
         } else if within(NEVER_GROUP) {
             Some(RuleListKind::Never)
@@ -144,6 +144,10 @@ mod tests {
         assert_eq!(
             process("/x", "/groupn-never").list(),
             Some(RuleListKind::Never)
+        );
+        assert_eq!(
+            process("/x", "/groupn-always-0a1b2c3d4e5f6071").list(),
+            Some(RuleListKind::Always)
         );
         assert_eq!(process("/x", "/groupn-alwaysx").list(), None);
         assert!(process("/x", "/user.slice/app-gnome-x-1.scope").is_app());

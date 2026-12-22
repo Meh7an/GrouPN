@@ -4,7 +4,10 @@ use std::{
     io,
     net::{Ipv4Addr, SocketAddr},
     pin::Pin,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU32, Ordering},
+    },
     task::{Context, Poll},
     time::Duration,
 };
@@ -108,6 +111,7 @@ struct Inner {
     events: Option<mpsc::Sender<Event>>,
     cdn_roots: Arc<RootCertStore>,
     bind: Mutex<Option<Bind>>,
+    dial_failures: AtomicU32,
 }
 
 #[derive(Clone)]
@@ -141,6 +145,7 @@ impl Client {
                 events,
                 cdn_roots: Arc::new(roots),
                 bind: Mutex::new(None),
+                dial_failures: AtomicU32::new(0),
             }),
         }
     }
@@ -165,8 +170,15 @@ impl Client {
                 events: None,
                 cdn_roots: Arc::clone(&self.inner.cdn_roots),
                 bind: Mutex::new(None),
+                dial_failures: AtomicU32::new(0),
             }),
         }
+    }
+
+    /// How many dials through the exit have failed since the client was made: what a client with
+    /// no event channel tells its exit's health by.
+    pub fn dial_failures(&self) -> u32 {
+        self.inner.dial_failures.load(Ordering::Relaxed)
     }
 
     /// Connects `exit`, replacing any other, once its handshake has gone through.
@@ -363,6 +375,7 @@ impl Client {
             Ok(_) => Err(Error::NotConnected),
             Err(error) => {
                 warn!(%error, exit = active.exit.as_str(), "a dial failed");
+                self.inner.dial_failures.fetch_add(1, Ordering::Relaxed);
                 if let Some(events) = &self.inner.events {
                     let _ = events.try_send(Event::ExitFailed(error.failure()));
                 }
@@ -779,6 +792,31 @@ mod tests {
         assert!(fresh.inner.events.is_none());
         assert!(Arc::ptr_eq(&fresh.inner.cdn_roots, &client.inner.cdn_roots));
         assert!(client.bind().is_some(), "the original keeps its bind");
+    }
+
+    #[tokio::test]
+    async fn test_a_failed_dial_is_counted_through_a_connected_exit_only() {
+        let (port, _kept) = fake_exit(Answer::Garbage).await;
+        let client = Client::new(None);
+        let target = Target::from(SocketAddr::from((Ipv4Addr::LOCALHOST, 443)));
+
+        assert!(client.connect_tcp(&target).await.is_err());
+        assert_eq!(client.dial_failures(), 0, "no exit was there to fail");
+
+        let config = TransportConfig {
+            reality: exit_at(port),
+            cdn: None,
+        };
+        *client.active_lock() = Some(Active {
+            exit: Exit::Reality,
+            config: Arc::new(config),
+            kill: Arc::default(),
+        });
+        for failures in 1..=2 {
+            assert!(client.connect_tcp(&target).await.is_err());
+            assert_eq!(client.dial_failures(), failures);
+        }
+        assert_eq!(client.fresh().dial_failures(), 0);
     }
 
     #[tokio::test]

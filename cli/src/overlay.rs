@@ -39,6 +39,10 @@ enum ServicesCommand {
         /// The service, as `tcp/22`.
         service: String,
         level: LevelArg,
+        /// The hub profile the level is for, by name or id: it acts while that profile is the
+        /// selected one, before a level set without this. Every profile when left out.
+        #[arg(long, value_name = "PROFILE")]
+        via: Option<String>,
     },
     /// Adds a service on this device, as `tcp/445=Files` or `tcp/445=Files@full` (the level
     /// peers get by default: lan, internet or full); announced unless `--hidden`.
@@ -142,7 +146,8 @@ pub async fn services(client: &mut Client, args: ServicesArgs) -> Result<()> {
             peer,
             service,
             level,
-        } => return set_level(client, &peer, &service, level).await,
+            via,
+        } => return set_level(client, &peer, &service, level, via).await,
         ServicesCommand::Local => {
             if json {
                 println!("{}", serde_json::to_string(&local)?);
@@ -264,8 +269,19 @@ pub fn parse_service(text: &str) -> Result<ServiceSpec> {
     })
 }
 
-/// Sets, or with `default` clears, this device's level for a peer's service.
-async fn set_level(client: &mut Client, peer: &str, service: &str, level: LevelArg) -> Result<()> {
+/// Sets, or with `default` clears, this device's level for a peer's service, under the hub
+/// profile `via` names or under every one.
+async fn set_level(
+    client: &mut Client,
+    peer: &str,
+    service: &str,
+    level: LevelArg,
+    via: Option<String>,
+) -> Result<()> {
+    let under = via
+        .as_ref()
+        .map(|profile| format!(" while {profile} is selected"))
+        .unwrap_or_default();
     let (protocol, port) =
         parse_key(service).with_context(|| format!("{service}: name a service as tcp/22"))?;
     let change = ServiceLevelChange {
@@ -273,7 +289,7 @@ async fn set_level(client: &mut Client, peer: &str, service: &str, level: LevelA
         protocol,
         port,
         level: level.level(),
-        profile: None,
+        profile: via,
     };
     let answer = client
         .set_service_level(v1::SetServiceLevelRequest::from(change))
@@ -282,7 +298,11 @@ async fn set_level(client: &mut Client, peer: &str, service: &str, level: LevelA
         Some(v1::set_service_level_response::Result::Done(_)) => {
             match level.level() {
                 Some(level) => println!(
-                    "{peer} {} is {level} on this device",
+                    "{peer} {} is {level} on this device{under}",
+                    show::service_key(protocol, port)
+                ),
+                None if !under.is_empty() => println!(
+                    "{peer} {} has no level of its own{under}",
                     show::service_key(protocol, port)
                 ),
                 None => println!(

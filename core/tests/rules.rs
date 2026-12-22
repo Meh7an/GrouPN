@@ -156,7 +156,7 @@ fn test_sing_box_profiles_with_rules_match_goldens() {
 }
 
 #[test]
-fn test_application_rules_do_not_change_the_sing_box_profiles() {
+fn test_application_port_and_profile_rules_do_not_change_the_sing_box_profiles() {
     let deployment = deployment("cdn-edge-subnets");
     let profile = deployment
         .client_profile(peer(&deployment, "desk-01"))
@@ -165,10 +165,15 @@ fn test_application_rules_do_not_change_the_sing_box_profiles() {
     for (kind, value) in [
         (RuleListKind::Always, "app:/usr/bin/firefox"),
         (RuleListKind::Never, "app:com.apple.Safari"),
+        (RuleListKind::Always, "tcp/443"),
+        (RuleListKind::Always, "elsewhere.example"),
     ] {
         let rule = RoutingRule::parse(value, DomainMatch::Exact).unwrap();
         with_apps.add(kind, rule).unwrap();
     }
+    let elsewhere = RoutingRule::parse("elsewhere.example", DomainMatch::Exact).unwrap();
+    let hub = ProfileId::from_hub_key(WgPublicKey::from_bytes([7; 32]));
+    assert!(with_apps.set_via(&elsewhere, Some(hub)));
 
     for kind in Profile::ALL {
         let plain = sing_box_profile(&profile, kind, Exit::Reality, &sample_lists()).unwrap();
@@ -199,6 +204,7 @@ fn test_router_plans_match_goldens() {
             tunnel,
             when_down,
             exit: Some(ProfileId::from_hub_key(WgPublicKey::from_bytes([4; 32]))),
+            others_up: &[],
             hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
             pins: &[],
             apps_capture_all: false,

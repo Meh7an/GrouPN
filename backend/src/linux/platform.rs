@@ -20,11 +20,10 @@ use std::{
 };
 
 use router::{
-    Device, DnsCapture, FlowOwners, NetworkConfig, NoOwners, PacketIo, PathLink, PhysicalPath,
-    Platform, TUN, TunConfig, Wake,
+    AppGroup, Device, DnsCapture, FlowOwners, NetworkConfig, NoOwners, PacketIo, PathLink,
+    PhysicalPath, Platform, TUN, TunConfig, Wake,
     socket2::{Domain, Socket},
 };
-use shared::RuleListKind;
 use tokio::{
     sync::{Mutex as AsyncMutex, watch},
     task::{JoinHandle, spawn_blocking},
@@ -825,8 +824,8 @@ impl Platform for TunPlatform {
         true
     }
 
-    fn place_process(&self, pid: u32, uid: u32, list: RuleListKind) -> io::Result<()> {
-        lock(&self.shared.apps).place(list, pid, uid)
+    fn place_process(&self, pid: u32, uid: u32, group: AppGroup) -> io::Result<()> {
+        lock(&self.shared.apps).place(group, pid, uid)
     }
 
     async fn release_apps(&self) -> io::Result<()> {

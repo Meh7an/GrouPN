@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use contract::v1;
-use shared::{ConnectionState, ProfileStatus};
+use shared::{ConnectionState, ProfileNames, ProfileStatus};
 
 use crate::{Client, done, refused};
 
@@ -85,19 +85,20 @@ pub async fn run(client: &mut Client, command: Option<ProfilesCommand>) -> Resul
     }
 }
 
-async fn list(client: &mut Client, json: bool) -> Result<()> {
-    let answer = client.list_profiles(v1::ListProfilesRequest {}).await?;
-    let list = match answer.into_inner().result {
-        Some(v1::list_profiles_response::Result::Profiles(list)) => list,
-        Some(v1::list_profiles_response::Result::Error(error)) => return Err(refused(error)),
-        None => bail!("the agent sent an empty answer"),
-    };
-    let profiles = list
-        .profiles
+/// The names of this device's hub profiles, for the rules and levels that name one.
+///
+/// # Errors
+/// A refusal, or an answer this build cannot read.
+pub async fn names(client: &mut Client) -> Result<ProfileNames> {
+    let profiles = statuses(client).await?;
+    Ok(profiles
         .into_iter()
-        .map(ProfileStatus::try_from)
-        .collect::<Result<Vec<_>, _>>()
-        .context("the agent sent profiles this build cannot read")?;
+        .map(|profile| (profile.id, profile.name))
+        .collect())
+}
+
+async fn list(client: &mut Client, json: bool) -> Result<()> {
+    let profiles = statuses(client).await?;
     if json {
         for profile in &profiles {
             println!("{}", serde_json::to_string(profile)?);
@@ -106,6 +107,20 @@ async fn list(client: &mut Client, json: bool) -> Result<()> {
         print!("{}", table(&profiles));
     }
     Ok(())
+}
+
+async fn statuses(client: &mut Client) -> Result<Vec<ProfileStatus>> {
+    let answer = client.list_profiles(v1::ListProfilesRequest {}).await?;
+    let list = match answer.into_inner().result {
+        Some(v1::list_profiles_response::Result::Profiles(list)) => list,
+        Some(v1::list_profiles_response::Result::Error(error)) => return Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    };
+    list.profiles
+        .into_iter()
+        .map(ProfileStatus::try_from)
+        .collect::<Result<Vec<_>, _>>()
+        .context("the agent sent profiles this build cannot read")
 }
 
 /// The profiles as a table: a star marks the selected one.

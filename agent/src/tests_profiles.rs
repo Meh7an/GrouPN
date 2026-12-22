@@ -1,7 +1,9 @@
 //! Several hubs at once (v0.3 M2.1), through the service on fake parts: profiles imported beside
 //! each other and connected together, each through its own exit and link; an overlay that
 //! overlaps refused; one hub that drops while the other stays; a switch of the selected profile
-//! that keeps both links; and a restart that hands both links over.
+//! that keeps both links; and a restart that hands both links over. Rules and service levels that
+//! name a profile (v0.3 M2.2) follow: the exit a rule holds without a link, a rule skipped while
+//! its exit is down, and one that waits for a removed profile.
 
 use std::{
     net::{Ipv4Addr, SocketAddr},
@@ -9,13 +11,19 @@ use std::{
     time::Duration,
 };
 
-use contract::AgentError;
+use contract::{AgentError, v1};
 use shared::{
-    AgentStatus, ClientProfile, ConnectionState, Exit, ExitFailure, HubProfile, Profile, ProfileId,
-    Selection, WgPublicKey, tunnel::Slot,
+    AccessLevel, AgentStatus, ClientProfile, ConnectionState, DomainMatch, Exit, ExitFailure,
+    HubProfile, Profile, ProfileId, RoutingRule, Selection, WgPublicKey, tunnel::Slot,
 };
 use tempfile::TempDir;
-use tokio::{sync::watch, task::JoinHandle, time::timeout};
+use tokio::{
+    sync::watch,
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
+use tonic::Request;
+use v1::agent_server::Agent as _;
 
 use crate::{
     Agent, AgentHandle, Parts, Settings,
@@ -177,6 +185,104 @@ impl Lab {
         lab
     }
 
+    /// Two hubs of which only dehost is connected, with an *always* rule for `example.org`
+    /// through `oracle`.
+    async fn oracle_for_a_rule() -> Self {
+        let lab = Self::two_hubs().await;
+        lab.service.disconnect_profile("oracle").await.unwrap();
+        lab.until(|status| status.profiles[1].connection == ConnectionState::Off)
+            .await;
+        lab.always_via("example.org", "oracle").await;
+        lab
+    }
+
+    /// Adds an *always* rule for `value` through the profile `profile` names.
+    async fn always_via(&self, value: &str, profile: &str) {
+        let request = v1::AddRuleRequest {
+            list: v1::RuleList::Always.into(),
+            value: value.to_owned(),
+            domain_match: v1::DomainMatch::WithSubdomains.into(),
+            profile: Some(profile.to_owned()),
+        };
+        let answer = self.service.add_rule(Request::new(request)).await.unwrap();
+        assert!(
+            matches!(
+                answer.get_ref().result,
+                Some(v1::add_rule_response::Result::Rule(v1::RoutingRule {
+                    profile: Some(_),
+                    ..
+                }))
+            ),
+            "{answer:?}"
+        );
+    }
+
+    /// Changes the *always* rule for `old` into one for `new`, with `profile` as the request
+    /// carries it.
+    async fn change_always(&self, old: &str, new: &str, profile: Option<&str>) {
+        let request = v1::UpdateRuleRequest {
+            rule: Some(rule(old).into()),
+            list: v1::RuleList::Always.into(),
+            value: new.to_owned(),
+            domain_match: v1::DomainMatch::WithSubdomains.into(),
+            profile: profile.map(str::to_owned),
+        };
+        let answer = self
+            .service
+            .update_rule(Request::new(request))
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                answer.get_ref().result,
+                Some(v1::update_rule_response::Result::Rule(_))
+            ),
+            "{answer:?}"
+        );
+    }
+
+    /// Sets this device's level for laptop-02's tcp/22 under `profile`.
+    async fn level(
+        &self,
+        level: Option<AccessLevel>,
+        profile: Option<&str>,
+    ) -> v1::set_service_level_response::Result {
+        let request = v1::SetServiceLevelRequest {
+            peer: "laptop-02".to_owned(),
+            transport: v1::Transport::Tcp.into(),
+            port: 22,
+            level: level.map(|level| v1::AccessLevel::from(level).into()),
+            profile: profile.map(str::to_owned),
+        };
+        let answer = self
+            .service
+            .set_service_level(Request::new(request))
+            .await
+            .unwrap();
+        answer.into_inner().result.unwrap()
+    }
+
+    /// Waits until the router's last plan has `up` as the other profiles whose exits carry
+    /// traffic.
+    async fn until_up(&self, up: &[ProfileId]) {
+        let found = async {
+            while self.router.last_plan().others_up != up {
+                sleep(Duration::from_millis(100)).await;
+            }
+        };
+        timeout(WAIT, found)
+            .await
+            .unwrap_or_else(|_| panic!("the plan did not come: {:?}", self.router.last_plan()));
+    }
+
+    /// Whether the router has an exit for the profile `id`.
+    fn has_exit(&self, id: ProfileId) -> bool {
+        self.router
+            .exits()
+            .iter()
+            .any(|(profile, _)| *profile == id)
+    }
+
     /// Stops the agent as a dropped service does, and waits until it has.
     async fn stop(self) -> (TempDir, Arc<FakeTunnel>) {
         let Self {
@@ -208,6 +314,10 @@ fn both_connected(status: &AgentStatus) -> bool {
 
 fn second(slot: u8) -> Slot {
     Slot::new(slot).unwrap()
+}
+
+fn rule(value: &str) -> RoutingRule {
+    RoutingRule::parse(value, DomainMatch::WithSubdomains).unwrap()
 }
 
 #[tokio::test]
@@ -408,6 +518,186 @@ async fn test_disconnecting_another_profile_takes_its_link_down_and_removing_for
         ),
         "the selected one stays"
     );
+}
+
+#[tokio::test]
+async fn test_a_rule_for_a_disconnected_profile_holds_its_exit_without_its_link() {
+    let lab = Lab::two_hubs().await;
+    lab.service.disconnect_profile("oracle").await.unwrap();
+    lab.until(|status| status.profiles[1].connection == ConnectionState::Off)
+        .await;
+    assert!(!lab.has_exit(id(&oracle())), "nothing holds it");
+
+    lab.always_via("example.org", "oracle").await;
+
+    lab.until_up(&[id(&oracle())]).await;
+    let ruled = Arc::clone(lab.transport.fresh_ones().last().unwrap());
+    assert_eq!(ruled.connects(), [Exit::Reality]);
+    assert!(lab.has_exit(id(&oracle())));
+    assert!(lab.tunnel.slot(second(1)).link().is_none());
+    assert_eq!(
+        lab.status().profiles[1].connection,
+        ConnectionState::Off,
+        "it shows as the user left it"
+    );
+    let plan = lab.router.last_plan();
+    assert!(
+        plan.excluded_routes
+            .contains(&"198.51.100.20/32".to_owned()),
+        "its hub is dialed outside the capture: {plan:?}"
+    );
+
+    let rule = rule("example.org");
+    assert_eq!(lab.saved().rules.via(&rule), Some(id(&oracle())));
+    lab.service
+        .edit_rules(|rules| Ok(rules.remove(&rule)))
+        .await
+        .unwrap();
+    lab.until_up(&[]).await;
+    assert!(
+        !lab.has_exit(id(&oracle())),
+        "the rule was all that held it"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_a_rules_exit_that_stops_answering_is_skipped_until_it_answers_again() {
+    let lab = Lab::oracle_for_a_rule().await;
+    lab.until_up(&[id(&oracle())]).await;
+    let ruled = Arc::clone(lab.transport.fresh_ones().last().unwrap());
+
+    ruled.fail_with(Some(ExitFailure::Timeout));
+    ruled.fail_a_dial();
+    lab.until_up(&[]).await;
+    assert!(
+        connected(&lab.status().connection),
+        "the selected profile is not touched"
+    );
+
+    ruled.fail_with(None);
+    lab.until_up(&[id(&oracle())]).await;
+}
+
+#[tokio::test]
+async fn test_connecting_and_disconnecting_a_ruled_profile_keeps_its_exit() {
+    let lab = Lab::oracle_for_a_rule().await;
+    let dialed = lab.transport.fresh_ones().len();
+
+    lab.service.connect_profile("oracle").await.unwrap();
+    lab.until(both_connected).await;
+    assert!(lab.tunnel.slot(second(1)).link().is_some());
+
+    lab.service.disconnect_profile("oracle").await.unwrap();
+    lab.until(|status| status.profiles[1].connection == ConnectionState::Off)
+        .await;
+    assert!(lab.tunnel.slot(second(1)).link().is_none());
+    assert_eq!(lab.router.last_plan().others_up, [id(&oracle())]);
+    assert_eq!(
+        lab.transport.fresh_ones().len(),
+        dialed,
+        "one exit through both changes"
+    );
+}
+
+#[tokio::test]
+async fn test_a_rule_waits_for_a_removed_profile_and_acts_again_once_it_is_imported() {
+    let lab = Lab::oracle_for_a_rule().await;
+    let named = |lab: &Lab| {
+        let plan = lab.router.last_plan();
+        plan.entries
+            .iter()
+            .filter_map(|entry| entry.list_entry())
+            .filter(|entry| entry.via == Some(id(&oracle())))
+            .count()
+    };
+    assert_eq!(named(&lab), 1);
+
+    lab.service.remove_profile("oracle").await.unwrap();
+
+    lab.until_up(&[]).await;
+    assert_eq!(named(&lab), 0, "it does not act");
+    assert_eq!(
+        lab.saved().rules.via(&rule("example.org")),
+        Some(id(&oracle())),
+        "and stays in the list"
+    );
+
+    lab.service
+        .import_profile(oracle(), LAN, Some("back".parse().unwrap()))
+        .await
+        .unwrap();
+
+    lab.until_up(&[id(&oracle())]).await;
+    assert_eq!(named(&lab), 1, "the id is the hub's, whatever its name");
+}
+
+#[tokio::test]
+async fn test_while_off_only_the_exit_a_rule_names_is_held() {
+    let lab = Lab::oracle_for_a_rule().await;
+
+    lab.service.disconnect_now().await.unwrap();
+
+    let off = lab.status();
+    assert_eq!(off.connection, ConnectionState::Off);
+    assert_eq!(lab.router.last_plan().others_up, [id(&oracle())]);
+    let before = lab.transport.disconnects();
+    assert!(before > 0, "dehost's exit is let go");
+
+    lab.change_always("example.org", "example.org", Some(""))
+        .await;
+
+    lab.until_up(&[]).await;
+    let saved = lab.saved().rules;
+    assert_eq!(saved.via(&rule("example.org")), None);
+    assert!(
+        lab.transport.connects().len() > 1,
+        "the rule is the selected profile's now, so dehost's exit is dialed"
+    );
+}
+
+#[tokio::test]
+async fn test_changing_a_rule_keeps_its_profile_unless_the_request_names_one() {
+    let lab = Lab::oracle_for_a_rule().await;
+
+    lab.change_always("example.org", "udp/50000-65535", None)
+        .await;
+    assert_eq!(
+        lab.saved().rules.via(&rule("udp/50000-65535")),
+        Some(id(&oracle()))
+    );
+
+    lab.change_always("udp/50000-65535", "udp/50000-65535", Some("dehost"))
+        .await;
+    assert_eq!(
+        lab.saved().rules.via(&rule("udp/50000-65535")),
+        Some(id(&sample_profile()))
+    );
+}
+
+#[tokio::test]
+async fn test_a_service_level_for_another_profile_is_kept_beside_the_one_for_all() {
+    use v1::set_service_level_response::Result as Answer;
+    let lab = Lab::two_hubs().await;
+
+    let here = lab.level(Some(AccessLevel::Full), Some("dehost")).await;
+    assert!(
+        matches!(here, Answer::Error(_)),
+        "dehost's directory is known, and laptop-02 announced nothing"
+    );
+    for level in [AccessLevel::Internet, AccessLevel::Full] {
+        let there = lab.level(Some(level), Some("oracle")).await;
+        assert!(matches!(there, Answer::Done(_)), "{there:?}");
+    }
+
+    let levels = lab.saved().service_levels;
+    assert_eq!(levels.len(), 1, "the second replaced the first");
+    assert_eq!(
+        (levels[0].profile, levels[0].level),
+        (Some(id(&oracle())), AccessLevel::Full)
+    );
+
+    lab.level(None, Some("oracle")).await;
+    assert!(lab.saved().service_levels.is_empty());
 }
 
 #[tokio::test]

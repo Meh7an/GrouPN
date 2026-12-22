@@ -1,7 +1,8 @@
 //! Routing rules, the two lists, and rules-file imports.
 
 use shared::{
-    AppRule, DomainMatch, RoutingRule, RuleCounts, RuleListKind, RuleLists, ValidationError,
+    AppRule, DomainMatch, ProfileId, RoutingRule, RuleCounts, RuleListKind, RuleLists,
+    ValidationError,
 };
 
 use super::{EnumField, convert_all, encode_all, parse, parse_address, required};
@@ -31,14 +32,28 @@ impl From<RoutingRule> for v1::RoutingRule {
             RoutingRule::Cidr(network) => Rule::Cidr(network.to_string()),
             RoutingRule::App(rule) => Rule::App(v1::AppRule {
                 id: rule.id().to_string(),
-                profile: rule.profile().map(str::to_owned),
+                profile: None,
             }),
+            RoutingRule::Port(rule) => Rule::Port(rule.to_string()),
         };
-        Self { rule: Some(rule) }
+        Self {
+            rule: Some(rule),
+            profile: None,
+        }
+    }
+}
+
+/// Turns a rule and the hub profile it goes through, which is no part of [`RoutingRule`], into
+/// its message.
+pub fn rule_to_proto(rule: RoutingRule, via: Option<ProfileId>) -> v1::RoutingRule {
+    v1::RoutingRule {
+        profile: via.map(|profile| profile.to_text()),
+        ..rule.into()
     }
 }
 
 /// Reads a rule as `shared` stores it: a `/32` range becomes its address, and `/0` is refused.
+/// The profile it goes through is left to the reader of the lists.
 impl TryFrom<v1::RoutingRule> for RoutingRule {
     type Error = MappingError;
 
@@ -52,10 +67,8 @@ impl TryFrom<v1::RoutingRule> for RoutingRule {
             }
             Rule::Ip(address) => Self::Ip(parse_address(&address, "RoutingRule.ip")?),
             Rule::Cidr(range) => read_range(&range)?,
-            Rule::App(rule) => Self::App(AppRule::new(
-                parse(&rule.id, "RoutingRule.app.id")?,
-                rule.profile,
-            )),
+            Rule::App(rule) => Self::App(AppRule::new(parse(&rule.id, "RoutingRule.app.id")?)),
+            Rule::Port(ports) => Self::Port(parse(&ports, "RoutingRule.port")?),
         })
     }
 }
@@ -97,7 +110,13 @@ impl From<v1::RuleCounts> for RuleCounts {
 
 impl From<RuleLists> for v1::RuleLists {
     fn from(lists: RuleLists) -> Self {
-        let encode = |kind| encode_all(lists.list(kind).to_vec());
+        let encode = |kind| {
+            lists
+                .list(kind)
+                .iter()
+                .map(|rule| rule_to_proto(rule.clone(), lists.via(rule)))
+                .collect()
+        };
         Self {
             always: encode(RuleListKind::Always),
             never: encode(RuleListKind::Never),
@@ -105,7 +124,8 @@ impl From<RuleLists> for v1::RuleLists {
     }
 }
 
-/// Reads both lists, refusing a rule that appears twice.
+/// Reads both lists, refusing a rule that appears twice. A *never* rule goes direct, so a profile
+/// on one is dropped.
 impl TryFrom<v1::RuleLists> for RuleLists {
     type Error = MappingError;
 
@@ -116,8 +136,16 @@ impl TryFrom<v1::RuleLists> for RuleLists {
             (RuleListKind::Never, lists.never),
         ];
         for (kind, list) in entries {
-            for rule in convert_all::<_, RoutingRule>(list)? {
-                rules.add(kind, rule).map_err(MappingError::Rule)?;
+            for message in list {
+                let via = message
+                    .profile
+                    .as_deref()
+                    .filter(|profile| !profile.is_empty())
+                    .map(|profile| parse(profile, "RoutingRule.profile"))
+                    .transpose()?;
+                let rule = RoutingRule::try_from(message)?;
+                rules.add(kind, rule.clone()).map_err(MappingError::Rule)?;
+                rules.set_via(&rule, via);
             }
         }
         Ok(rules)

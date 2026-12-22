@@ -18,7 +18,7 @@ mod types;
 
 pub use error::{AgentError, Error, MappingError};
 pub use mapping::{
-    InOverlay, admin_outcome_to_proto, rule_import_to_proto, service_list_as_of,
+    InOverlay, admin_outcome_to_proto, rule_import_to_proto, rule_to_proto, service_list_as_of,
     service_list_to_proto, timestamp_to_proto,
 };
 pub use shared::{RuleImport, SkipReason, SkippedLine};
@@ -71,7 +71,10 @@ pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
 /// `DisconnectProfile`, `SelectProfile`, `RenameProfile` and `RemoveProfile`,
 /// `AgentStatus.profiles` with `ProfileStatus`, `ImportBundleRequest.name`, and
 /// `AgentError.ProfileNotFound` and `ProfileConflict`.
-pub const CONTRACT_REVISION: u32 = 23;
+/// Revision 24 adds profile rules (v0.3 M2.2): `RoutingRule.port` and `RoutingRule.profile`, a hub
+/// profile in `AddRuleRequest`, `UpdateRuleRequest` and `SetServiceLevelRequest`,
+/// `PlaceCallerRequest.profile`, `ValidationError.Ports`, and the rules file `groupn-rules/4`.
+pub const CONTRACT_REVISION: u32 = 24;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

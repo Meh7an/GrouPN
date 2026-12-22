@@ -9,6 +9,8 @@ use std::{
 };
 
 use contract::{AgentError, CONTRACT_REVISION, v1};
+#[cfg(unix)]
+use router::AppGroup;
 use shared::{
     AgentStatus, ConnectionState, DeviceKind, Exit, Peer, PortHealth, Profile, RuleListKind,
     bundle::BundleFile,
@@ -252,7 +254,10 @@ impl Served {
     #[cfg(unix)]
     async fn place(&mut self, list: v1::RuleList) -> v1::place_caller_response::Result {
         self.client
-            .place_caller(v1::PlaceCallerRequest { list: list.into() })
+            .place_caller(v1::PlaceCallerRequest {
+                list: list.into(),
+                profile: None,
+            })
             .await
             .unwrap()
             .into_inner()
@@ -597,7 +602,8 @@ async fn test_application_rules_are_stored_and_listed_and_the_status_says_they_w
         assert!(matches!(
             added.result,
             Some(v1::add_rule_response::Result::Rule(v1::RoutingRule {
-                rule: Some(v1::routing_rule::Rule::App(_))
+                rule: Some(v1::routing_rule::Rule::App(_)),
+                profile: None,
             }))
         ));
     }
@@ -814,7 +820,7 @@ async fn test_a_rules_file_sets_adapter_rules_and_the_export_writes_them_after_t
         panic!("rules exported");
     };
     let text = String::from_utf8(exported.content).unwrap();
-    assert!(text.contains("(groupn-rules/3)"), "{text}");
+    assert!(text.contains("(groupn-rules/4)"), "{text}");
     assert!(
         text.ends_with("\n[adapters]\nprefer 1 {3F25}\nnever Wi-Fi #2\n"),
         "{text}"
@@ -859,11 +865,63 @@ async fn test_a_caller_is_placed_by_the_pid_and_user_its_connection_has() {
     assert_eq!(
         served.router.placed(),
         [
-            (std::process::id(), uid, RuleListKind::Never),
-            (std::process::id(), uid, RuleListKind::Always),
+            (std::process::id(), uid, AppGroup::Never),
+            (std::process::id(), uid, AppGroup::Always(None)),
         ],
         "the process on the other end of the socket, and no other"
     );
+    served.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_caller_is_placed_in_the_group_of_the_profile_its_rule_names() {
+    let place = Place::new();
+    let mut served = place.serve_placing().await;
+    served.import(node_bundle(), false).await;
+    let id = shared::ProfileId::of(&sample_profile());
+    let added = served
+        .client
+        .add_rule(v1::AddRuleRequest {
+            list: v1::RuleList::Always.into(),
+            value: "app:/usr/bin/discord".to_owned(),
+            domain_match: v1::DomainMatch::WithSubdomains.into(),
+            profile: Some(id.to_text()),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(matches!(
+        added.result,
+        Some(v1::add_rule_response::Result::Rule(_))
+    ));
+
+    assert_eq!(
+        refused_as(served.place(v1::RuleList::Always).await),
+        v1::PlaceRefusal::NoRule,
+        "no rule is for the group without a profile"
+    );
+    let placed = served
+        .client
+        .place_caller(v1::PlaceCallerRequest {
+            list: v1::RuleList::Always.into(),
+            profile: Some(id.to_text()),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+
+    assert!(matches!(
+        placed.result,
+        Some(v1::place_caller_response::Result::Placed(_))
+    ));
+    let groups: Vec<AppGroup> = served
+        .router
+        .placed()
+        .into_iter()
+        .map(|(_, _, group)| group)
+        .collect();
+    assert_eq!(groups, [AppGroup::Always(Some(id))]);
     served.stop().await;
 }
 
@@ -949,7 +1007,10 @@ async fn test_placing_without_a_list_is_a_malformed_call() {
 
     let status = served
         .client
-        .place_caller(v1::PlaceCallerRequest { list: 0 })
+        .place_caller(v1::PlaceCallerRequest {
+            list: 0,
+            profile: None,
+        })
         .await
         .unwrap_err();
 
@@ -1103,22 +1164,36 @@ async fn test_a_connect_the_router_refuses_leaves_the_agent_off_with_its_rules()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn test_a_rule_for_a_named_profile_is_refused_by_the_agent() {
+async fn test_a_rule_for_an_unknown_profile_or_on_never_with_one_is_refused() {
     let place = Place::new();
     let mut served = place.serve().await;
+    let request = |list: v1::RuleList| v1::AddRuleRequest {
+        list: list.into(),
+        value: "app:/usr/bin/firefox".to_owned(),
+        domain_match: v1::DomainMatch::WithSubdomains.into(),
+        profile: Some("work".to_owned()),
+    };
 
-    let status = served
+    let unknown = served
         .client
-        .add_rule(v1::AddRuleRequest {
-            list: v1::RuleList::Always.into(),
-            value: "app:/usr/bin/firefox".to_owned(),
-            domain_match: v1::DomainMatch::WithSubdomains.into(),
-            profile: Some("work".to_owned()),
-        })
+        .add_rule(request(v1::RuleList::Always))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::add_rule_response::Result::Error(error)) = unknown.result else {
+        panic!("a rule for a profile this device does not have is refused");
+    };
+    assert!(matches!(
+        agent_error(Some(error)),
+        AgentError::ProfileNotFound { profile } if profile == "work"
+    ));
+
+    let never = served
+        .client
+        .add_rule(request(v1::RuleList::Never))
         .await
         .unwrap_err();
-
-    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    assert_eq!(never.code(), tonic::Code::InvalidArgument);
     assert!(place.saved().rules.is_empty());
     served.stop().await;
 }

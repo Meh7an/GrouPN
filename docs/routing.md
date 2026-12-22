@@ -1,14 +1,18 @@
 # Routing
 
 The profile decides what goes through the VPN by default ([usage.md](usage.md#connecting)). On top
-of it, GrouPN has four kinds of settings, which decide in this order, first match wins:
+of it, GrouPN has these kinds of settings, which decide in this order, first match wins:
 
 1. **Service levels:** a peer's service stays reachable in the Internet profile or while GrouPN is
    off ([below](#service-levels)).
 2. **Application rules:** everything one application does goes through the VPN or stays direct
    ([below](#application-rules)).
 3. **Domain and address rules,** the more specific first ([below](#domain-and-address-rules)).
-4. **The profile.**
+4. **Port rules,** the narrower range first ([below](#port-rules)).
+5. **The profile.**
+
+On a device that has joined several hubs, an *always* rule may name the hub it goes through
+([below](#rules-for-one-hub)); that changes where its traffic leaves, not the order above.
 
 **Adapter rules** then decide which network adapter the result leaves by, the tunnel's included
 ([below](#network-adapters)).
@@ -61,6 +65,12 @@ note under it (`saved list, as of 5m 0s ago`), and levels can still be changed. 
 never synced shows no services. A service the peer withdraws, or a peer that is revoked, loses its
 level at the next sync.
 
+On a device with several hubs, a level is for every hub unless you name one:
+`groupn services level PEER tcp/22 full --via oracle` acts while `oracle` is the selected hub, and
+comes before a level set without `--via`. The two are kept apart, so `default --via oracle` clears
+only that one. A level for a hub that is not selected is taken as you type it, since its services
+are not known then.
+
 ## Domain and address rules
 
 **Rules** holds two lists:
@@ -78,6 +88,49 @@ be reached, always rules go direct until it is back ("VPN down, rules bypassed")
 through the hub that fails or takes over 5 seconds is not enough for that: the agent first asks
 the hub for a handshake of its own, and the hub counts as unreachable only if that fails too.
 Connections that fail meanwhile share that one check.
+
+## Port rules
+
+A port rule matches everything sent to a port, or to a range of ports, on the internet: `tcp/443`
+or `udp/50000-65535`. It decides after every other rule, so a domain, an address or an application
+on the other list wins over it, and of two port rules that overlap the narrower one wins. Private
+addresses are left out: a port rule never touches your own network or a hub's.
+
+```text
+groupn rules add always udp/50000-65535
+```
+
+Unlike a domain or an address, a port says nothing about where a connection goes, so the agent has
+to see them all. While an *always* port rule exists it takes all of this device's traffic, on every
+OS and even while GrouPN is off, and sends what no rule claims straight back out.
+
+## Rules for one hub
+
+An *always* rule goes through whichever hub is selected. On a device that has joined several, it may
+name one instead, and then goes through that hub whichever is selected:
+
+```text
+groupn rules add always app:com.hnc.Discord --via oracle
+groupn rules update app:com.hnc.Discord --via dehost
+groupn rules update app:com.hnc.Discord --via-selected
+```
+
+`groupn rules list` shows the hub after the rule (`via oracle`). Any always rule can name one:
+applications, domains, addresses and ports. A *never* rule goes direct, so it cannot. The apps do
+not show a rule's hub yet.
+
+- **The hub is not connected.** The rule needs only the hub's exit, so the agent holds that open and
+  leaves the hub's network off. The hub still shows as off, and its peers are not reachable.
+- **The hub cannot be reached.** The rule is skipped until it can, and its traffic goes as if the
+  rule did not exist: through another rule that matches, or as the profile says. This is unlike a
+  rule that names no hub, which goes direct while the selected hub is down.
+- **The hub is renamed.** Nothing changes: the rule holds the hub itself, not its name.
+- **The hub is removed.** The rule stays on its list, marked INACTIVE, and does nothing until that
+  hub's bundle is imported again.
+
+An application's name lookups are made by the OS, not by the application, so an application rule
+does not cover them. An application that must not have its names looked up through the selected hub
+needs a domain rule for them too.
 
 ## Application rules
 
@@ -126,14 +179,20 @@ nothing on that device (a rule for Safari on macOS, see below).
 ### On Linux: start the application with `groupn run`
 
 Linux cannot tell which program opened a connection after the fact, so the agent keeps two
-control groups (cgroups), one for each list, and marks every packet of a group. A program is in a
-group because it was started in it, and `groupn run` does that:
+control groups (cgroups), one for each list, and one more for each hub that an application rule
+names, and marks every packet of a group. A program is in a group because it was started in it,
+and `groupn run` does that:
 
 ```text
 groupn run -- firefox                  # the rule for firefox picks the list
 groupn run --via-vpn -- firefox        # always, whatever the profile says
 groupn run --direct -- curl https://example.com
+groupn run --via oracle -- curl https://example.com   # always, through that hub
 ```
+
+Each hub that an application rule names has a group of its own beside the two. A program stays in
+the group it was started in, so after you change which hub its rule names, quit it and start it
+again.
 
 `groupn run` finds the program on `PATH` the way a shell does, follows symlinks, and looks for
 an `app:` rule that names it (by the path it was found at, or the path that points to). Without
@@ -182,8 +241,10 @@ What to know:
   sends it by the same rule, so a name on the *always* list does not pull a *never* application
   into the VPN.
 - The agent needs `nft` (nftables), `ip` (iproute2) and cgroup v2, which every current
-  distribution has. It makes `/sys/fs/cgroup/groupn-never` and `groupn-always`, a table named
-  `groupn_apps`, and `ip` rules with priorities 4750 to 4752 and tables 4752 and 4753. If it
+  distribution has. It makes `/sys/fs/cgroup/groupn-never` and `groupn-always`, a
+  `groupn-always-` group with the start of the hub's key (16 hex digits) for each hub a rule
+  names, a table named `groupn_apps`, and `ip` rules with priorities 4750 to 4752 and tables 4752
+  and 4753. If it
   cannot (no `nft` or `ip`, no cgroup v2), the change that needed them is refused, and the
   rules and the tunnel stay as they were (see below).
 - An *always* group fails closed. Its table holds a blackhole default route behind the route
@@ -470,12 +531,15 @@ Rules can be exported to a file and imported on another device, from the menu on
 `groupn rules export` and `groupn rules import`. The file is plain text:
 
 ```text
-# GrouPN routing rules (groupn-rules/3)
+# GrouPN routing rules (groupn-rules/4)
 [always]
 example.com
 =intranet.example.org
 203.0.113.0/24
 app:/usr/bin/firefox
+[always profile=oracle]
+app:/usr/bin/discord
+udp/50000-65535
 [never]
 198.51.100.7
 app:C:\Program Files\Foo\foo.exe
@@ -503,6 +567,10 @@ changed. A version 2 file is a valid version 3 file. A device that only knows ve
 differ from device to device, a file from another device names adapters this one does not have:
 those rules wait, shown as not present.
 
-A header may carry a profile for later versions, as in `[always profile=work]` or
-`[adapters profile=work]`. This version has one profile: a header with no profile, or an empty one,
-is for it, and a section for a named profile is skipped.
+`groupn-rules/4` adds port lines and the hub an *always* section goes through, as in
+`[always profile=oracle]`: a name `groupn profiles` lists, or the hub's ID. A header with no
+profile, or an empty one, is for whichever hub is selected. An export writes the name, or the ID
+of a hub this device no longer has. An import takes any ID, and the rule waits for its hub; a
+section with a name this device does not know is skipped, and so are `[never]` and `[adapters]`
+sections that name one. A version 3 file is a valid version 4 file. A device that only knows
+version 3 skips the port lines and the sections that name a hub, and imports the rest.

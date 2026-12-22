@@ -168,49 +168,22 @@ fn windows_key(text: &str) -> String {
         .collect()
 }
 
-/// A rule for one application, with the profile it is for.
-///
-/// `profile` is always `None` in v0.2, which has one profile: the rule then applies to the
-/// current profile. It is in the stored schema, the contract and the rules file already, so that
-/// several profiles need neither a migration nor a wire change.
+/// A rule for one application. The hub profile its traffic goes through is kept beside the rule,
+/// as for every kind ([`RuleLists::via`](crate::RuleLists::via)).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "UncheckedAppRule")]
 pub struct AppRule {
     id: AppId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    profile: Option<String>,
 }
 
 impl AppRule {
-    /// Makes a rule for `id`. An empty profile name means the current profile, as `None` does.
-    pub fn new(id: AppId, profile: Option<String>) -> Self {
-        Self {
-            id,
-            profile: profile.filter(|name| !name.is_empty()),
-        }
+    /// Makes a rule for `id`.
+    pub const fn new(id: AppId) -> Self {
+        Self { id }
     }
 
     /// Returns the application the rule names.
-    pub fn id(&self) -> &AppId {
+    pub const fn id(&self) -> &AppId {
         &self.id
-    }
-
-    /// Returns the profile the rule is for; `None` is the current profile.
-    pub fn profile(&self) -> Option<&str> {
-        self.profile.as_deref()
-    }
-}
-
-#[derive(Deserialize)]
-struct UncheckedAppRule {
-    id: AppId,
-    #[serde(default)]
-    profile: Option<String>,
-}
-
-impl From<UncheckedAppRule> for AppRule {
-    fn from(unchecked: UncheckedAppRule) -> Self {
-        Self::new(unchecked.id, unchecked.profile)
     }
 }
 
@@ -344,38 +317,11 @@ mod tests {
     }
 
     #[test]
-    fn test_app_rule_empty_profile_is_the_current_profile() {
-        let rule = AppRule::new(id("firefox"), Some(String::new()));
+    fn test_app_rule_serde_is_the_object_0_2_wrote() {
+        let rule = AppRule::new(id("firefox"));
+        let json = serde_json::to_string(&rule).unwrap();
 
-        assert_eq!(rule, AppRule::new(id("firefox"), None));
-        assert_eq!(rule.profile(), None);
-        assert_eq!(
-            AppRule::new(id("firefox"), Some("work".to_owned())).profile(),
-            Some("work")
-        );
-    }
-
-    #[test]
-    fn test_app_rule_serde_omits_an_empty_profile_and_reads_it_back() {
-        let plain = AppRule::new(id("firefox"), None);
-        let json = serde_json::to_string(&plain).unwrap();
         assert_eq!(json, r#"{"id":"firefox"}"#);
-        assert_eq!(serde_json::from_str::<AppRule>(&json).unwrap(), plain);
-
-        let scoped = AppRule::new(id("firefox"), Some("work".to_owned()));
-        let json = serde_json::to_string(&scoped).unwrap();
-        assert_eq!(json, r#"{"id":"firefox","profile":"work"}"#);
-        assert_eq!(serde_json::from_str::<AppRule>(&json).unwrap(), scoped);
-
-        let empty: AppRule = serde_json::from_str(r#"{"id":"firefox","profile":""}"#).unwrap();
-        assert_eq!(empty, plain);
-    }
-
-    #[test]
-    fn test_app_rule_for_another_profile_is_another_rule() {
-        let current = AppRule::new(id("firefox"), None);
-        let scoped = AppRule::new(id("firefox"), Some("work".to_owned()));
-
-        assert_ne!(current, scoped);
+        assert_eq!(serde_json::from_str::<AppRule>(&json).unwrap(), rule);
     }
 }

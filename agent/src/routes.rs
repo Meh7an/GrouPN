@@ -3,8 +3,8 @@
 use shared::{ConnectionState, RouteState, Routes, RuleCounts, Selection};
 
 /// The route lines for `connection`. `selection` is the one the next connect uses while off;
-/// `exit_up` says whether the exit carries traffic, which matters while off with *always*
-/// rules, since [`ConnectionState::Off`] has no down state of its own.
+/// `exit_up` says whether every exit the *always* rules use carries traffic, which matters while
+/// off with *always* rules, since [`ConnectionState::Off`] has no down state of its own.
 ///
 /// Internet traffic in `internet` and `full` waits while REALITY is down (Locked Decisions,
 /// 2026-12-02), and *always* entries fail open (decision 9).

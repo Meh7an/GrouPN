@@ -10,10 +10,11 @@
 use std::{fmt, io, num::NonZeroU16, sync::Arc, time::Duration};
 
 use contract::{
-    AgentError, BundleSummary, CONTRACT_REVISION, InOverlay, MappingError, ServiceLevelChange,
-    ServiceView, admin_outcome_to_proto, v1,
+    AgentError, BundleSummary, CONTRACT_REVISION, InOverlay, MappingError, PlaceRefusal,
+    ServiceLevelChange, ServiceView, admin_outcome_to_proto, rule_to_proto, v1,
 };
 use ipc::PeerInfo;
+use router::AppGroup;
 use shared::{
     AccessLevel, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules, AddressLease,
     AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
@@ -236,7 +237,7 @@ impl AgentService {
             adapter_rules: saved.adapter_rules.clone(),
             connect,
             left: start.left,
-            known: Known::new(&saved.directory, &saved.service_levels),
+            known: saved.known(),
         };
         if let Err(error) = handle.resume(resumed).await {
             warn!(%error, "the saved state was refused");
@@ -389,8 +390,7 @@ impl AgentService {
         if !changed {
             return;
         }
-        let known = Known::new(&saved.directory, &saved.service_levels);
-        if let Err(error) = self.handle().set_services(known).await {
+        if let Err(error) = self.handle().set_services(saved.known()).await {
             warn!(%error, "the router refused the plan for the services kept");
         }
     }
@@ -542,12 +542,12 @@ impl AgentService {
         if self.check_overlay().is_ok() {
             let services = self.companion().services().await?;
             self.learn(None, Some(&services)).await;
-            let overrides = self.saved().await.service_levels.clone();
-            return Ok((pins::views(&services.services, &overrides), None));
+            let saved = self.saved().await;
+            let (levels, selected) = (&saved.service_levels, saved.selected_id());
+            return Ok((pins::views(&services.services, levels, selected), None));
         }
         let saved = self.saved().await;
-        let views = pins::views(&saved.directory.services, &saved.service_levels);
-        Ok((views, saved.directory.services_as_of))
+        Ok((saved.known().services, saved.directory.services_as_of))
     }
 
     async fn set_service_level_now(
@@ -555,18 +555,12 @@ impl AgentService {
         request: v1::SetServiceLevelRequest,
     ) -> Result<v1::Done, Fault> {
         let change = ServiceLevelChange::try_from(request)?;
-        if change.profile.is_some() {
-            return Err(Fault::Status(Status::invalid_argument(
-                "service levels are for the current profile in this version: leave profile unset",
-            )));
-        }
-        self.set_level_for(change.peer, change.protocol, change.port, change.level)
-            .await?;
+        self.change_level(change).await?;
         Ok(v1::Done {})
     }
 
-    /// Sets, or with no level clears, this device's level for one announced service, and
-    /// applies it at once: the pins follow without a reconnect.
+    /// Sets, or with no level clears, this device's level for one announced service under every
+    /// profile.
     ///
     /// # Errors
     /// For a service the saved directory does not hold, or a plan the agent refuses.
@@ -577,8 +571,37 @@ impl AgentService {
         port: NonZeroU16,
         level: Option<AccessLevel>,
     ) -> Result<(), Fault> {
+        self.change_level(ServiceLevelChange {
+            peer,
+            protocol,
+            port,
+            level,
+            profile: None,
+        })
+        .await
+    }
+
+    /// Sets, or with no level clears, this device's level for one announced service, and
+    /// applies it at once: the pins follow without a reconnect. A level for a named hub profile
+    /// acts while that profile is the selected one (v0.3 M2.2).
+    ///
+    /// # Errors
+    /// For a profile this device does not have, a service the saved directory does not hold
+    /// (which it can only tell for the selected profile's hub), or a plan the agent refuses.
+    async fn change_level(&self, change: ServiceLevelChange) -> Result<(), Fault> {
+        let ServiceLevelChange {
+            peer,
+            protocol,
+            port,
+            level,
+            profile,
+        } = change;
         let mut saved = self.saved().await;
-        if !saved.directory.announces(&peer, protocol, port) {
+        let profile = profile
+            .map(|key| Self::find_profile(&saved, &key))
+            .transpose()?;
+        let of_selected = profile.is_none() || profile == saved.selected_id();
+        if of_selected && !saved.directory.announces(&peer, protocol, port) {
             return Err(AgentError::ServiceNotFound {
                 peer,
                 protocol,
@@ -588,7 +611,7 @@ impl AgentService {
         }
         let mut levels = saved.service_levels.clone();
         levels.retain(|over| {
-            over.profile.is_some()
+            over.profile != profile
                 || over.peer != peer
                 || over.protocol != protocol
                 || over.port != port
@@ -599,10 +622,10 @@ impl AgentService {
                 protocol,
                 port,
                 level,
-                profile: None,
+                profile,
             });
         }
-        let known = Known::new(&saved.directory, &levels);
+        let known = Known::new(&saved.directory, &levels, saved.selected_id());
         self.handle().set_services(known).await?;
         saved.service_levels = levels;
         self.save(&saved);
@@ -768,7 +791,7 @@ impl AgentService {
         };
         let status = self.handle().status().borrow().clone();
         let mode = mode_of(status.connection, status.selection);
-        let known = Known::new(&saved.directory, &saved.service_levels);
+        let known = saved.known();
         let mut lines: Vec<String> = pins::kept(
             mode,
             profile.overlay,
@@ -1072,7 +1095,9 @@ impl AgentService {
     /// The rule lists and adapter rules as a rules file.
     pub async fn rules_file(&self) -> String {
         let saved = self.saved().await;
-        saved.rules.to_rules_file_with(&saved.adapter_rules)
+        saved
+            .rules
+            .to_rules_file_with(&saved.adapter_rules, &saved.names())
     }
 
     /// Changes the rule lists with `change`, then hands the result to the agent and saves it,
@@ -1100,29 +1125,75 @@ impl AgentService {
     }
 
     async fn add_rule_now(&self, request: v1::AddRuleRequest) -> Result<v1::RoutingRule, Fault> {
-        refuse_profile(request.profile.as_deref())?;
         let list = RuleListKind::try_from(request.list())?;
         let rule = parse_rule(&request.value, request.domain_match())?;
-        self.edit_rules(|rules| Ok(rules.add(list, rule.clone())?))
-            .await?;
-        Ok(rule.into())
+        let via = self.rule_profile(request.profile.as_deref(), list).await?;
+        self.edit_rules(|rules| {
+            rules.add(list, rule.clone())?;
+            rules.set_via(&rule, via);
+            Ok(())
+        })
+        .await?;
+        Ok(rule_to_proto(rule, via))
+    }
+
+    /// Places `caller` in the group of the application rules `request` names; returns why not,
+    /// when the agent does not.
+    async fn place_now(
+        &self,
+        caller: Option<Caller>,
+        request: &v1::PlaceCallerRequest,
+    ) -> Result<Option<PlaceRefusal>, Fault> {
+        let list = RuleListKind::try_from(request.list())?;
+        let via = self.rule_profile(request.profile.as_deref(), list).await?;
+        let group = AppGroup::from(overlay_core::Verdict { list, via });
+        match self.handle().place(caller, group).await {
+            Ok(()) => Ok(None),
+            Err(Error::Placement(reason)) => Ok(Some(reason)),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The hub profile a rule on `list` is asked to go through; `None` when `key` is unset or
+    /// empty, which is the selected profile. A *never* rule goes direct and can name none.
+    async fn rule_profile(
+        &self,
+        key: Option<&str>,
+        list: RuleListKind,
+    ) -> Result<Option<ProfileId>, Fault> {
+        let Some(key) = key.filter(|key| !key.is_empty()) else {
+            return Ok(None);
+        };
+        if list == RuleListKind::Never {
+            return Err(Fault::Status(Status::invalid_argument(
+                "a never rule goes direct: only an always rule can name a profile",
+            )));
+        }
+        let saved = self.saved().await;
+        Self::find_profile(&saved, key).map(Some)
     }
 
     async fn update_rule_now(
         &self,
         request: v1::UpdateRuleRequest,
     ) -> Result<v1::RoutingRule, Fault> {
-        refuse_profile(request.profile.as_deref())?;
         let list = RuleListKind::try_from(request.list())?;
         let new = parse_rule(&request.value, request.domain_match())?;
         let old = required_rule(request.rule, "UpdateRuleRequest.rule")?;
-        self.edit_rules(|rules| {
-            Ok(rules
-                .replace(&old, list, new.clone())
-                .ok_or(AgentError::RuleNotFound { rule: old })??)
-        })
-        .await?;
-        Ok(new.into())
+        let changed = request.profile.is_some();
+        let via = self.rule_profile(request.profile.as_deref(), list).await?;
+        let via = self
+            .edit_rules(|rules| {
+                rules
+                    .replace(&old, list, new.clone())
+                    .ok_or(AgentError::RuleNotFound { rule: old })??;
+                if changed {
+                    rules.set_via(&new, via);
+                }
+                Ok(rules.via(&new))
+            })
+            .await?;
+        Ok(rule_to_proto(new, via))
     }
 
     async fn remove_rule_now(&self, request: v1::RemoveRuleRequest) -> Result<i32, Fault> {
@@ -1160,7 +1231,7 @@ impl AgentService {
         let mut saved = self.saved().await;
         let mut rules = saved.rules.clone();
         let mut adapter_rules = saved.adapter_rules.clone();
-        let mut import = rules.import(content);
+        let mut import = rules.import_with(content, &saved.names());
         let adapters = adapter_rules.import(content);
         import.skipped.extend(adapters.skipped);
         import.skipped.sort_by_key(|skipped| skipped.line);
@@ -1249,11 +1320,11 @@ fn read_bundle(bytes: &[u8]) -> Result<(ClientProfile, BundleSummary), Fault> {
     Ok((profile, summary))
 }
 
-/// Refuses a rule for a named profile: this version has one, and a rule is for it.
+/// Refuses an adapter rule for a named profile: every profile's sockets use the same adapters.
 fn refuse_profile(profile: Option<&str>) -> Result<(), Fault> {
     match profile {
         Some(name) if !name.is_empty() => Err(Fault::Status(Status::invalid_argument(
-            "rules are for the current profile in this version: leave profile unset",
+            "adapter rules are for every profile in this version: leave profile unset",
         ))),
         _ => Ok(()),
     }
@@ -1758,18 +1829,15 @@ impl v1::agent_server::Agent for AgentService {
         use v1::place_caller_response::Result as Answer;
 
         let caller = caller_of(request.extensions().get::<PeerInfo>());
-        let list = RuleListKind::try_from(request.get_ref().list())?;
-        let answer = match self.handle().place(caller, list).await {
-            Ok(()) => Answer::Placed(v1::Done {}),
-            Err(Error::Placement(reason)) => Answer::Refused(v1::PlaceCallerRefused {
+        let answer = match self.place_now(caller, request.get_ref()).await {
+            Ok(None) => Answer::Placed(v1::Done {}),
+            Ok(Some(reason)) => Answer::Refused(v1::PlaceCallerRefused {
                 reason: v1::PlaceRefusal::from(reason).into(),
             }),
-            Err(error) => match Fault::from(error) {
-                Fault::Refused(error) => {
-                    Answer::Error(InOverlay::new(error, self.overlay()).into())
-                }
-                Fault::Status(status) => return Err(status),
-            },
+            Err(Fault::Refused(error)) => {
+                Answer::Error(InOverlay::new(error, self.overlay()).into())
+            }
+            Err(Fault::Status(status)) => return Err(status),
         };
         Ok(Response::new(v1::PlaceCallerResponse {
             result: Some(answer),

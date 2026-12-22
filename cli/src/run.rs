@@ -16,15 +16,19 @@ use std::{
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use contract::{PlaceRefusal, v1};
-use shared::{AppId, RoutingRule, RuleListKind, RuleLists};
+use shared::{AppId, ProfileId, ProfileNames, RoutingRule, RuleListKind, RuleLists};
 
-use super::{Client, refused};
+use super::{Client, profiles, refused};
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
     /// Sends the application's traffic through the VPN, whatever the profile says.
     #[arg(long, conflicts_with = "direct")]
     via_vpn: bool,
+    /// Sends the application's traffic through this hub profile, by name or id, whichever is
+    /// selected.
+    #[arg(long, value_name = "PROFILE", conflicts_with = "direct")]
+    via: Option<String>,
     /// Keeps the application's traffic off the VPN, whatever the profile says.
     #[arg(long)]
     direct: bool,
@@ -40,7 +44,7 @@ pub struct RunArgs {
 impl RunArgs {
     /// The list the flags choose, if one.
     fn forced(&self) -> Option<RuleListKind> {
-        match (self.via_vpn, self.direct) {
+        match (self.via_vpn || self.via.is_some(), self.direct) {
             (true, _) => Some(RuleListKind::Always),
             (_, true) => Some(RuleListKind::Never),
             _ => None,
@@ -52,6 +56,13 @@ impl RunArgs {
     fn opens_anyway(&self) -> bool {
         self.from_desktop && self.forced() == Some(RuleListKind::Never)
     }
+}
+
+/// The group of applications to be placed in: a list, and the hub profile its rules name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Group {
+    list: RuleListKind,
+    via: Option<ProfileId>,
 }
 
 /// What to start once the agent has placed this process.
@@ -164,23 +175,45 @@ async fn place(client: &mut Client, args: &RunArgs, around: &Surroundings) -> Re
     let program = find_program(name, around)?;
     let names = rule_names(&program)?;
     let rules = listed_rules(client).await?;
-    let list = choose(&rules, &names, args.forced())?;
+    let profiles = if args.via.is_some() || rules.entries().any(|entry| entry.via.is_some()) {
+        profiles::names(client).await?
+    } else {
+        ProfileNames::default()
+    };
+    let via = args
+        .via
+        .as_deref()
+        .map(|key| {
+            profiles.find(key).with_context(|| {
+                format!("no profile is called {key}; `groupn profiles` shows them")
+            })
+        })
+        .transpose()?;
+    let group = choose(&rules, &names, args.forced(), via, &profiles)?;
+    let launch = Launch {
+        program,
+        name: name.clone(),
+        args: rest.to_vec(),
+    };
+    // A rule for a profile this device no longer has does not act, so it must not keep the
+    // application's menu entry from opening either.
+    if args.from_desktop && group.via.is_some_and(|id| profiles.name(id).is_none()) {
+        eprintln!("groupn: starting it outside its group: its rule's profile is not on the device");
+        return Ok(launch);
+    }
     let answer = client
         .place_caller(v1::PlaceCallerRequest {
-            list: v1::RuleList::from(list).into(),
+            list: v1::RuleList::from(group.list).into(),
+            profile: group.via.map(|profile| profile.to_text()),
         })
         .await?
         .into_inner();
     match answer.result {
-        Some(v1::place_caller_response::Result::Placed(_)) => Ok(Launch {
-            program,
-            name: name.clone(),
-            args: rest.to_vec(),
-        }),
+        Some(v1::place_caller_response::Result::Placed(_)) => Ok(launch),
         Some(v1::place_caller_response::Result::Refused(refusal)) => {
             let reason = PlaceRefusal::try_from(refusal.reason())
                 .context("the agent refused for a reason this build cannot read")?;
-            bail!("{}", refusal_text(reason, list, &names[0]))
+            bail!("{}", refusal_text(reason, group, &names[0], &profiles))
         }
         Some(v1::place_caller_response::Result::Error(error)) => Err(refused(error)),
         None => bail!("the agent sent an empty answer"),
@@ -195,13 +228,25 @@ const fn word(list: RuleListKind) -> &'static str {
     }
 }
 
-fn refusal_text(reason: PlaceRefusal, list: RuleListKind, app: &AppId) -> String {
+fn refusal_text(
+    reason: PlaceRefusal,
+    group: Group,
+    app: &AppId,
+    profiles: &ProfileNames,
+) -> String {
     match reason {
         PlaceRefusal::NoRule => {
-            let list = word(list);
+            let list = word(group.list);
+            let (whose, flag) = match group.via {
+                Some(profile) => {
+                    let name = profiles.label(profile);
+                    (format!(" via {name}"), format!(" --via {name}"))
+                }
+                None => Default::default(),
+            };
             format!(
-                "no {list} application rule exists, so nothing marks the traffic of its group; \
-                 add one first, as in `groupn rules add {list} app:{app}`"
+                "no {list} application rule{whose} exists, so nothing marks the traffic of its \
+                 group; add one first, as in `groupn rules add {list} app:{app}{flag}`"
             )
         }
         other => other.to_string(),
@@ -284,36 +329,56 @@ fn rule_names(program: &Path) -> Result<Vec<AppId>> {
     Ok(names)
 }
 
-/// The list to place the application in: the one the flags choose, else the one that holds its
-/// rule. A flag that contradicts the application's own rule is refused, so the rules stay the
-/// one place that says where an application goes.
+/// The group to place the application in: the one the flags choose, else the one of its rule. A
+/// flag that contradicts the application's own rule is refused, so the rules stay the one place
+/// that says where an application goes; `--via-vpn` names no profile, so it takes the rule's.
 fn choose(
     rules: &RuleLists,
     names: &[AppId],
     forced: Option<RuleListKind>,
-) -> Result<RuleListKind> {
+    via: Option<ProfileId>,
+    profiles: &ProfileNames,
+) -> Result<Group> {
     // The name the rule gives the application, which `rules update` must be told.
     let holder = |kind| {
-        rules.list(kind).iter().find_map(|rule| match rule {
-            RoutingRule::App(app) if app.profile().is_none() && names.contains(app.id()) => {
-                Some(app.id())
-            }
-            _ => None,
-        })
+        rules
+            .entries()
+            .filter(|entry| entry.list == kind)
+            .find_map(|entry| match entry.rule {
+                RoutingRule::App(app) if names.contains(app.id()) => Some((
+                    Group {
+                        list: kind,
+                        via: entry.via,
+                    },
+                    app.id(),
+                )),
+                _ => None,
+            })
     };
     let app = &names[0];
     // A rule in both lists is decided by *never*, as the router does.
-    let own = holder(RuleListKind::Never)
-        .map(|id| (RuleListKind::Never, id))
-        .or_else(|| holder(RuleListKind::Always).map(|id| (RuleListKind::Always, id)));
+    let own = holder(RuleListKind::Never).or_else(|| holder(RuleListKind::Always));
     match (forced, own) {
-        (Some(wanted), Some((own, rule))) if wanted != own => bail!(
+        (Some(wanted), Some((own, rule))) if wanted != own.list => bail!(
             "app:{rule} is on the {} list, which this contradicts; change the rule first, \
              as in `groupn rules update app:{rule} --list {}`",
-            word(own),
+            word(own.list),
             word(wanted)
         ),
-        (Some(list), _) | (None, Some((list, _))) => Ok(list),
+        (Some(_), Some((own, rule))) if via.is_some_and(|wanted| own.via != Some(wanted)) => {
+            let goes = own.via.map_or_else(
+                || "whichever profile is selected".to_owned(),
+                |profile| profiles.label(profile),
+            );
+            let wanted = via.map(|profile| profiles.label(profile));
+            bail!(
+                "app:{rule} goes through {goes}, which this contradicts; change the rule first, \
+                 as in `groupn rules update app:{rule} --via {}`",
+                wanted.unwrap_or_default()
+            )
+        }
+        (_, Some((own, _))) => Ok(own),
+        (Some(list), None) => Ok(Group { list, via }),
         (None, None) => bail!(
             "no application rule names {app}; add one, as in `groupn rules add always app:{app}`, \
              or say where it goes with --via-vpn or --direct"
@@ -357,6 +422,15 @@ mod tests {
 
     fn names(paths: &[&str]) -> Vec<AppId> {
         paths.iter().map(|path| path.parse().unwrap()).collect()
+    }
+
+    /// The list chosen where neither a flag nor the device names a hub profile.
+    fn choose(
+        rules: &RuleLists,
+        names: &[AppId],
+        forced: Option<RuleListKind>,
+    ) -> Result<RuleListKind> {
+        super::choose(rules, names, forced, None, &ProfileNames::default()).map(|group| group.list)
     }
 
     #[test]
@@ -461,15 +535,50 @@ mod tests {
     }
 
     #[test]
-    fn test_a_rule_for_another_profile_does_not_name_the_application() {
-        let mut lists = RuleLists::new();
-        let scoped = RoutingRule::App(shared::AppRule::new(
-            "/usr/bin/curl".parse().unwrap(),
-            Some("work".to_owned()),
-        ));
-        lists.add(RuleListKind::Never, scoped).unwrap();
+    fn test_the_profile_of_the_applications_rule_is_part_of_its_group() {
+        let hub = |byte| ProfileId::from_hub_key(shared::WgPublicKey::from_bytes([byte; 32]));
+        let (oracle, dehost) = (hub(7), hub(8));
+        let profiles = ProfileNames::from_iter([
+            (oracle, "oracle".parse().unwrap()),
+            (dehost, "dehost".parse().unwrap()),
+        ]);
+        let mut lists = rules(&["app:/usr/bin/discord", "app:/usr/bin/curl"], &[]);
+        let discord = RoutingRule::parse("app:/usr/bin/discord", DomainMatch::Exact).unwrap();
+        lists.set_via(&discord, Some(oracle));
+        let choose = |app, via: Option<ProfileId>| {
+            let forced = Some(RuleListKind::Always);
+            super::choose(&lists, &names(&[app]), forced, via, &profiles)
+        };
+        let through = |via| Group {
+            list: RuleListKind::Always,
+            via,
+        };
 
-        assert!(choose(&lists, &names(&["/usr/bin/curl"]), None).is_err());
+        for via in [None, Some(oracle)] {
+            let group = choose("/usr/bin/discord", via).unwrap();
+            assert_eq!(group, through(Some(oracle)), "{via:?}");
+        }
+        assert_eq!(choose("/usr/bin/curl", None).unwrap(), through(None));
+        assert_eq!(
+            choose("/usr/bin/vlc", Some(oracle)).unwrap(),
+            through(Some(oracle)),
+            "an application no rule names"
+        );
+
+        let other = choose("/usr/bin/discord", Some(dehost)).unwrap_err();
+        assert!(
+            other
+                .to_string()
+                .contains("app:/usr/bin/discord goes through oracle, which this contradicts"),
+            "{other}"
+        );
+        let unset = choose("/usr/bin/curl", Some(oracle)).unwrap_err();
+        assert!(
+            unset
+                .to_string()
+                .contains("rules update app:/usr/bin/curl --via oracle"),
+            "{unset}"
+        );
     }
 
     #[test]
@@ -483,11 +592,17 @@ mod tests {
     fn test_the_flags_choose_a_list_and_none_means_the_rule_does() {
         let args = |via_vpn, direct| RunArgs {
             via_vpn,
+            via: None,
             direct,
             from_desktop: false,
             command: Vec::new(),
         };
+        let via = RunArgs {
+            via: Some("oracle".to_owned()),
+            ..args(false, false)
+        };
 
+        assert_eq!(via.forced(), Some(RuleListKind::Always));
         assert_eq!(args(true, false).forced(), Some(RuleListKind::Always));
         assert_eq!(args(false, true).forced(), Some(RuleListKind::Never));
         assert_eq!(args(false, false).forced(), None);
@@ -515,6 +630,7 @@ mod tests {
     fn test_only_a_menu_entrys_never_app_opens_when_it_cannot_be_placed() {
         let args = |via_vpn, direct, from_desktop| RunArgs {
             via_vpn,
+            via: None,
             direct,
             from_desktop,
             command: vec![OsString::from("/no/such/program")],
@@ -539,8 +655,27 @@ mod tests {
     #[test]
     fn test_a_no_rule_refusal_says_how_to_add_one() {
         let app: AppId = "/usr/bin/curl".parse().unwrap();
+        let oracle = ProfileId::from_hub_key(shared::WgPublicKey::from_bytes([7; 32]));
+        let profiles = ProfileNames::from_iter([(oracle, "oracle".parse().unwrap())]);
+        let never = Group {
+            list: RuleListKind::Never,
+            via: None,
+        };
+        let through = Group {
+            list: RuleListKind::Always,
+            via: Some(oracle),
+        };
 
-        let text = refusal_text(PlaceRefusal::NoRule, RuleListKind::Never, &app);
+        let text = refusal_text(PlaceRefusal::NoRule, through, &app, &profiles);
+        assert!(
+            text.contains("no always application rule via oracle exists"),
+            "{text}"
+        );
+        assert!(
+            text.contains("`groupn rules add always app:/usr/bin/curl --via oracle`"),
+            "{text}"
+        );
+        let text = refusal_text(PlaceRefusal::NoRule, never, &app, &profiles);
 
         assert!(text.contains("no never application rule exists"), "{text}");
         assert!(
@@ -548,7 +683,7 @@ mod tests {
             "{text}"
         );
         assert_eq!(
-            refusal_text(PlaceRefusal::NotSupported, RuleListKind::Never, &app),
+            refusal_text(PlaceRefusal::NotSupported, never, &app, &profiles),
             PlaceRefusal::NotSupported.to_string()
         );
     }

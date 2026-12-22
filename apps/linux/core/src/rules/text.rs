@@ -40,6 +40,7 @@ pub fn kind(rule: &RoutingRule) -> &'static str {
         RoutingRule::Ip(_) => strings::RULE_KIND_ADDRESS,
         RoutingRule::Cidr(_) => strings::RULE_KIND_RANGE,
         RoutingRule::App(_) => strings::RULE_KIND_APP,
+        RoutingRule::Port(_) => strings::RULE_KIND_PORTS,
     }
 }
 
@@ -50,7 +51,8 @@ pub fn domain_match(rule: &RoutingRule) -> DomainMatch {
         RoutingRule::DomainSuffix(_)
         | RoutingRule::Ip(_)
         | RoutingRule::Cidr(_)
-        | RoutingRule::App(_) => DomainMatch::WithSubdomains,
+        | RoutingRule::App(_)
+        | RoutingRule::Port(_) => DomainMatch::WithSubdomains,
     }
 }
 

@@ -7,8 +7,9 @@ use contract::{BundleSummary, ServiceView, v1};
 pub use shared::status_text::status;
 use shared::{
     AdapterEnforcement, AdapterId, AdapterRule, AdapterStatus, AppEnforcement, AppRule,
-    AppRuleStatus, AuditOutcome, DeviceKind, LocalService, Overlay, Presence, Protocol,
-    Reachability, RoutingRule, RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
+    AppRuleStatus, AuditOutcome, DeviceKind, LocalService, Overlay, Presence, ProfileId,
+    ProfileNames, Protocol, Reachability, RoutingRule, RuleImport, RuleListKind, RuleLists,
+    SkipReason, Timestamp,
     api::{AuditLog, PeerList},
     status_text::ago,
 };
@@ -34,10 +35,22 @@ fn app_mark(app: &AppRule, status: Option<&AppRuleStatus>) -> &'static str {
     }
 }
 
+/// Says which hub profile a rule goes through, after its mark; nothing for one that goes through
+/// whichever is selected.
+fn via_mark(via: Option<ProfileId>, names: &ProfileNames) -> String {
+    match via {
+        None => String::new(),
+        Some(id) => match names.name(id) {
+            Some(name) => format!("  via {name}"),
+            None => format!("  via {id}, INACTIVE: this device has no such profile"),
+        },
+    }
+}
+
 /// Both lists, one rule per line, exact domains and applications marked. An application rule
 /// says how far this device's agent enforces it, `status` being the agent's application rule
-/// status.
-pub fn rules(rules: &RuleLists, status: Option<&AppRuleStatus>) -> String {
+/// status, and a rule for a hub profile names it from `names`.
+pub fn rules(rules: &RuleLists, status: Option<&AppRuleStatus>, names: &ProfileNames) -> String {
     let mut text = String::new();
     for kind in [RuleListKind::Always, RuleListKind::Never] {
         let _ = writeln!(text, "{kind}:");
@@ -49,9 +62,13 @@ pub fn rules(rules: &RuleLists, status: Option<&AppRuleStatus>) -> String {
             let mark = match entry {
                 RoutingRule::Domain(_) => "  (exact)",
                 RoutingRule::App(app) => app_mark(app, status),
-                RoutingRule::DomainSuffix(_) | RoutingRule::Ip(_) | RoutingRule::Cidr(_) => "",
+                RoutingRule::DomainSuffix(_)
+                | RoutingRule::Ip(_)
+                | RoutingRule::Cidr(_)
+                | RoutingRule::Port(_) => "",
             };
-            let _ = writeln!(text, "  {}{mark}", rule(entry));
+            let via = via_mark(rules.via(entry), names);
+            let _ = writeln!(text, "  {}{mark}{via}", rule(entry));
         }
     }
     text
@@ -468,14 +485,20 @@ mod tests {
     fn test_rules_mark_each_application_by_how_far_it_is_enforced() {
         let lists = app_lists();
 
-        let not_yet = rules(&lists, Some(&status(AppEnforcement::NotYet, &[])));
+        let names = ProfileNames::default();
+
+        let not_yet = rules(&lists, Some(&status(AppEnforcement::NotYet, &[])), &names);
         assert!(
             not_yet.contains("  app:/usr/bin/firefox  (app, not enforced on this device yet)\n"),
             "{not_yet}"
         );
         assert!(not_yet.contains("  example.com\n"), "{not_yet}");
 
-        let best = rules(&lists, Some(&status(AppEnforcement::BestEffort, &[])));
+        let best = rules(
+            &lists,
+            Some(&status(AppEnforcement::BestEffort, &[])),
+            &names,
+        );
         assert!(
             best.contains("  app:com.apple.Safari  (app, best-effort)\n"),
             "{best}"
@@ -483,9 +506,32 @@ mod tests {
 
         let exact = status(AppEnforcement::Exact, &[]);
         for known in [None, Some(&exact)] {
-            let plain = rules(&lists, known);
+            let plain = rules(&lists, known, &names);
             assert!(plain.contains("  app:/usr/bin/firefox  (app)\n"), "{plain}");
         }
+    }
+
+    #[test]
+    fn test_rules_name_the_hub_profile_and_say_when_the_device_has_no_such_profile() {
+        let mut lists = app_lists();
+        let parse = |value| RoutingRule::parse(value, shared::DomainMatch::WithSubdomains).unwrap();
+        lists.add(RuleListKind::Always, parse("tcp/443")).unwrap();
+        let hub = |byte| ProfileId::from_hub_key(shared::WgPublicKey::from_bytes([byte; 32]));
+        lists.set_via(&parse("app:/usr/bin/firefox"), Some(hub(7)));
+        lists.set_via(&parse("tcp/443"), Some(hub(9)));
+        let names = ProfileNames::from_iter([(hub(7), "oracle".parse().unwrap())]);
+
+        let text = rules(&lists, None, &names);
+
+        assert!(
+            text.contains("  app:/usr/bin/firefox  (app)  via oracle\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("  tcp/443  via {}, INACTIVE: ", hub(9))),
+            "{text}"
+        );
+        assert!(text.contains("  example.com\n"), "{text}");
     }
 
     fn status(enforcement: AppEnforcement, not_enforceable: &[&str]) -> AppRuleStatus {
@@ -505,7 +551,7 @@ mod tests {
         let lists = app_lists();
         let status = status(AppEnforcement::BestEffort, &["com.apple.Safari"]);
 
-        let text = rules(&lists, Some(&status));
+        let text = rules(&lists, Some(&status), &ProfileNames::default());
 
         assert!(
             text.contains(

@@ -1,4 +1,4 @@
-//! The rules file (`groupn-rules/3`): both rule lists and the adapter rules as plain UTF-8 text,
+//! The rules file (`groupn-rules/4`): both rule lists and the adapter rules as plain UTF-8 text,
 //! for import and export.
 //!
 //! ```text
@@ -7,6 +7,9 @@
 //! =intranet.example.org
 //! 203.0.113.0/24
 //! app:/usr/bin/firefox
+//! [always profile=oracle]
+//! app:com.hnc.Discord
+//! udp/50000-65535
 //! [never]
 //! 198.51.100.7
 //! app:C:\Program Files\Foo\foo.exe
@@ -36,10 +39,15 @@
 //! its lines as outside a list. An adapter line sets the adapter's rule, replacing the one it
 //! has, since an adapter has one; a line that changes nothing is not counted.
 //!
-//! The profile a rule is for is reserved for several profiles: a header may carry it as
-//! `[always profile=NAME]`. It is empty in versions 2 and 3, and a header with no name
-//! (`profile=`) is the same as one without the field, meaning the current profile. This version
-//! has one profile and skips a section for a named one.
+//! Version 4 adds port lines, `tcp/443` or `udp/50000-65535`, and the hub profile the rules of an
+//! *always* section go through: `[always profile=NAME]`, the NAME being a profile's name or its
+//! id's text. A header with no name (`profile=`) is the same as one without the field, meaning
+//! the selected profile. An export writes the id of a hub this device has not joined, and an
+//! import takes any id, so such a rule waits for its hub; a name this device does not know is
+//! skipped with its section. A *never* rule goes direct, so its header names no profile, and an
+//! `[adapters]` section for a named profile is skipped. A version 3 file is a valid version 4
+//! file; an agent that only knows version 3 skips the port lines and the sections that name a
+//! profile.
 
 use std::num::NonZeroU16;
 
@@ -47,13 +55,17 @@ use crate::{
     PRODUCT_NAME,
     adapter::{AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules},
     error::ValidationError,
+    hub_profile::{ProfileId, ProfileNames},
     rules::{
         APP_RULE_PREFIX, DomainMatch, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists,
     },
 };
 
 /// The format's name, written in the first line of every export.
-pub const RULES_FILE_FORMAT: &str = "groupn-rules/3";
+pub const RULES_FILE_FORMAT: &str = "groupn-rules/4";
+
+/// The format before port rules and rules for a named profile, which an import still reads.
+pub const RULES_FILE_FORMAT_V3: &str = "groupn-rules/3";
 
 /// The format before adapter rules, which an import still reads.
 pub const RULES_FILE_FORMAT_V2: &str = "groupn-rules/2";
@@ -107,12 +119,12 @@ pub struct AdapterImport {
 }
 
 /// What a section header of a rules file names.
-enum Header {
-    /// `[always]` or `[never]`, for the current profile.
-    List(RuleListKind),
+enum Header<'a> {
+    /// `[always]` or `[never]`, with the profile it names, if any.
+    List(RuleListKind, Option<&'a str>),
     /// `[adapters]`; `current_profile` is false for one that names a profile.
     Adapters { current_profile: bool },
-    /// Any other header, including a list's for a named profile.
+    /// Any other header.
     Other,
 }
 
@@ -143,8 +155,15 @@ fn lines(content: &[u8]) -> impl Iterator<Item = (u32, String)> {
 impl RuleLists {
     /// Adds every rule of a rules file to the end of its list, in file order, and reports the
     /// lines it skipped. An import never removes or moves a rule. The `[adapters]` section is
-    /// not this import's: [`AdapterRules::import`] reads it.
+    /// not this import's: [`AdapterRules::import`] reads it. No profile's name is known here, as
+    /// [`import_with`](Self::import_with) knows them.
     pub fn import(&mut self, content: &[u8]) -> RuleImport {
+        self.import_with(content, &ProfileNames::default())
+    }
+
+    /// Imports a rules file as [`import`](Self::import) does, on a device whose hub profiles are
+    /// `names`, which a section's `profile=` is looked up in.
+    pub fn import_with(&mut self, content: &[u8], names: &ProfileNames) -> RuleImport {
         let mut import = RuleImport {
             added: RuleCounts::default(),
             skipped: Vec::new(),
@@ -152,16 +171,21 @@ impl RuleLists {
         let mut section = Section::Outside;
         for (line, text) in lines(content) {
             let reason = if let Some(name) = header(&text) {
-                let (next, reason) = match header_named(name) {
-                    Header::List(kind) => (Section::Read(kind), None),
-                    Header::Adapters { .. } => (Section::Passed, None),
-                    Header::Other => (Section::Outside, Some(invalid_header(&text))),
+                section = match header_named(name) {
+                    Header::List(kind, None) => Section::Read((kind, None)),
+                    Header::List(RuleListKind::Always, Some(key)) => profile_named(key, names)
+                        .map_or(Section::Outside, |profile| {
+                            Section::Read((RuleListKind::Always, Some(profile)))
+                        }),
+                    Header::Adapters { .. } => Section::Passed,
+                    Header::List(RuleListKind::Never, Some(_)) | Header::Other => Section::Outside,
                 };
-                section = next;
-                reason
+                matches!(section, Section::Outside).then(|| invalid_header(&text))
             } else {
                 match section {
-                    Section::Read(kind) => self.import_line(kind, &text, &mut import.added).err(),
+                    Section::Read(target) => {
+                        self.import_line(target, &text, &mut import.added).err()
+                    }
                     Section::Passed => None,
                     Section::Outside => Some(SkipReason::Invalid(ValidationError::RuleOutsideList)),
                 }
@@ -174,20 +198,21 @@ impl RuleLists {
     }
 
     /// Writes both lists as a rules file: a short header, then `[always]` and `[never]` with
-    /// each list's rules in order. A rule for a named profile, which this version never makes,
-    /// follows its list under a header that names the profile.
+    /// each list's rules in order. The rules that name a profile follow their list under a header
+    /// that names it, by its id.
     pub fn to_rules_file(&self) -> String {
-        self.to_rules_file_with(&AdapterRules::new())
+        self.to_rules_file_with(&AdapterRules::new(), &ProfileNames::default())
     }
 
-    /// Writes both lists as [`to_rules_file`](Self::to_rules_file) does, and `adapters` after
-    /// them under `[adapters]`, when there are any.
-    pub fn to_rules_file_with(&self, adapters: &AdapterRules) -> String {
+    /// Writes both lists as [`to_rules_file`](Self::to_rules_file) does, with the name `names` has
+    /// for a profile, and `adapters` after them under `[adapters]`, when there are any.
+    pub fn to_rules_file_with(&self, adapters: &AdapterRules, names: &ProfileNames) -> String {
         let mut file = format!(
             "{COMMENT_MARK} {PRODUCT_NAME} routing rules ({RULES_FILE_FORMAT})\n\
              {COMMENT_MARK} A domain matches its subdomains too; \"{EXACT_MARK}\" before it \
              matches that domain only.\n\
-             {COMMENT_MARK} \"{APP_RULE_PREFIX}\" before a path or an ID names an application.\n"
+             {COMMENT_MARK} \"{APP_RULE_PREFIX}\" before a path or an ID names an application; \
+             \"tcp/443\" and \"udp/50000-65535\" name ports.\n"
         );
         if !adapters.is_empty() {
             file.push_str(&format!(
@@ -203,16 +228,18 @@ impl RuleLists {
             file.push_str(&format!("\n[{name}]\n"));
             push_rules(
                 &mut file,
-                rules.iter().filter(|rule| profile_of(rule).is_none()),
+                rules.iter().filter(|rule| self.via(rule).is_none()),
             );
-            let mut profiles: Vec<&str> = rules.iter().filter_map(profile_of).collect();
+            let mut profiles: Vec<(String, ProfileId)> = rules
+                .iter()
+                .filter_map(|rule| self.via(rule))
+                .map(|profile| (names.label(profile), profile))
+                .collect();
             profiles.sort_unstable();
             profiles.dedup();
-            for profile in profiles {
-                file.push_str(&format!("\n[{name} {PROFILE_KEY}={profile}]\n"));
-                let scoped = rules
-                    .iter()
-                    .filter(|rule| profile_of(rule) == Some(profile));
+            for (label, profile) in profiles {
+                file.push_str(&format!("\n[{name} {PROFILE_KEY}={label}]\n"));
+                let scoped = rules.iter().filter(|rule| self.via(rule) == Some(profile));
                 push_rules(&mut file, scoped);
             }
         }
@@ -222,7 +249,7 @@ impl RuleLists {
 
     fn import_line(
         &mut self,
-        kind: RuleListKind,
+        (kind, profile): (RuleListKind, Option<ProfileId>),
         text: &str,
         added: &mut RuleCounts,
     ) -> Result<(), SkipReason> {
@@ -231,9 +258,10 @@ impl RuleLists {
             None => (text, DomainMatch::WithSubdomains),
         };
         let rule = RoutingRule::parse(value, domain_match).map_err(SkipReason::Invalid)?;
-        self.add(kind, rule).map_err(|error| match error {
+        self.add(kind, rule.clone()).map_err(|error| match error {
             RuleError::AlreadyInList { list, .. } => SkipReason::AlreadyIn(list),
         })?;
+        self.set_via(&rule, profile);
         match kind {
             RuleListKind::Always => added.always += 1,
             RuleListKind::Never => added.never += 1,
@@ -258,7 +286,7 @@ impl AdapterRules {
                     Header::Adapters {
                         current_profile: false,
                     } => Section::Outside,
-                    Header::List(_) | Header::Other => Section::Passed,
+                    Header::List(..) | Header::Other => Section::Passed,
                 };
                 matches!(section, Section::Outside).then(|| invalid_header(&text))
             } else {
@@ -362,15 +390,9 @@ fn push_rules<'a>(file: &mut String, rules: impl Iterator<Item = &'a RoutingRule
     }
 }
 
-/// The profile a rule is for; `None` is the current profile.
-fn profile_of(rule: &RoutingRule) -> Option<&str> {
-    match rule {
-        RoutingRule::App(rule) => rule.profile(),
-        RoutingRule::Domain(_)
-        | RoutingRule::DomainSuffix(_)
-        | RoutingRule::Ip(_)
-        | RoutingRule::Cidr(_) => None,
-    }
+/// The profile a header names: one of `names`, or any hub by its id's text.
+fn profile_named(key: &str, names: &ProfileNames) -> Option<ProfileId> {
+    names.find(key).or_else(|| key.parse().ok())
 }
 
 /// Returns the name inside `[...]`, or `None` when the line is not a header.
@@ -378,29 +400,33 @@ fn header(text: &str) -> Option<&str> {
     text.strip_prefix('[')?.strip_suffix(']').map(str::trim)
 }
 
-/// What a header names: `always`, `never` or `adapters`, with `profile=` and no name after it at
-/// most for the current profile. A list's header for a named profile is [`Header::Other`], as
-/// this version has one profile; an adapters header for one says so.
-fn header_named(header: &str) -> Header {
+/// What a header names: `always`, `never` or `adapters`, with the `profile=` field at most after
+/// it. The field with no name is the same as none.
+fn header_named(header: &str) -> Header<'_> {
     let mut words = header.split_whitespace();
     let Some(name) = words.next() else {
         return Header::Other;
     };
-    let current_profile = match (words.next(), words.next()) {
-        (None, _) => true,
-        (Some(field), None) => field
-            .split_once('=')
-            .is_some_and(|(key, value)| key.eq_ignore_ascii_case(PROFILE_KEY) && value.is_empty()),
-        _ => false,
+    let field = words.next();
+    if words.next().is_some() {
+        return Header::Other;
+    }
+    // The first `=` ends the key; an id's text may end in one of its own.
+    let profile = match field.map(|field| field.split_once('=')) {
+        None => None,
+        Some(Some((key, value))) if key.eq_ignore_ascii_case(PROFILE_KEY) => {
+            Some(value).filter(|value| !value.is_empty())
+        }
+        Some(_) => return Header::Other,
     };
     if name.eq_ignore_ascii_case(ADAPTERS_SECTION) {
-        Header::Adapters { current_profile }
-    } else if !current_profile {
-        Header::Other
+        Header::Adapters {
+            current_profile: profile.is_none(),
+        }
     } else if name.eq_ignore_ascii_case("always") {
-        Header::List(RuleListKind::Always)
+        Header::List(RuleListKind::Always, profile)
     } else if name.eq_ignore_ascii_case("never") {
-        Header::List(RuleListKind::Never)
+        Header::List(RuleListKind::Never, profile)
     } else {
         Header::Other
     }
@@ -415,7 +441,7 @@ fn invalid_header(text: &str) -> SkipReason {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{app::AppRule, error::TextProblem};
+    use crate::{WgPublicKey, error::TextProblem};
 
     fn rule(input: &str) -> RoutingRule {
         RoutingRule::parse(input, DomainMatch::WithSubdomains).unwrap()
@@ -563,7 +589,7 @@ mod tests {
             .add(RuleListKind::Never, rule("203.0.113.0/24"))
             .unwrap();
         let file = lists.to_rules_file();
-        assert!(file.starts_with("# GrouPN routing rules (groupn-rules/3)\n"));
+        assert!(file.starts_with("# GrouPN routing rules (groupn-rules/4)\n"));
         assert!(file.contains("\n[always]\nexample.com\n=intranet.example.org\n"));
         assert!(file.ends_with("\n[never]\n203.0.113.0/24\n"));
 
@@ -797,7 +823,7 @@ mod tests {
     }
 
     #[test]
-    fn test_import_skips_a_section_for_a_named_profile() {
+    fn test_import_skips_a_section_for_a_profile_this_device_does_not_know() {
         let mut lists = RuleLists::new();
         let file = "[always]\napp:/usr/bin/a\n[always profile=work]\napp:/usr/bin/b\n\
                     [never]\napp:/usr/bin/c\n";
@@ -825,31 +851,101 @@ mod tests {
         assert_eq!(lists.list(RuleListKind::Never), [rule("app:/usr/bin/c")]);
     }
 
+    fn hub(byte: u8) -> ProfileId {
+        ProfileId::from_hub_key(WgPublicKey::from_bytes([byte; 32]))
+    }
+
+    fn names() -> ProfileNames {
+        [(hub(7), "oracle".parse().unwrap())].into_iter().collect()
+    }
+
     #[test]
-    fn test_export_writes_a_rule_for_a_named_profile_under_its_own_header() {
+    fn test_import_sends_a_named_profiles_section_through_it() {
         let mut lists = RuleLists::new();
-        let scoped = RoutingRule::App(AppRule::new(
-            "/usr/bin/work".parse().unwrap(),
-            Some("work".to_owned()),
-        ));
+        let file = format!(
+            "[always]\nexample.com\n[Always Profile=Oracle]\napp:com.hnc.Discord\n\
+             udp/50000-65535  # voice\n[always profile={}]\n203.0.113.7\n",
+            hub(9).to_text()
+        );
+
+        let import = lists.import_with(file.as_bytes(), &names());
+
+        assert!(import.skipped.is_empty(), "{:?}", import.skipped);
+        assert_eq!(import.added.always, 4);
+        assert_eq!(lists.via(&rule("example.com")), None);
+        assert_eq!(lists.via(&rule("app:com.hnc.Discord")), Some(hub(7)));
+        assert_eq!(lists.via(&rule("udp/50000-65535")), Some(hub(7)));
+        assert_eq!(lists.via(&rule("203.0.113.7")), Some(hub(9)));
+    }
+
+    #[test]
+    fn test_import_refuses_a_never_section_for_a_named_profile() {
+        let mut lists = RuleLists::new();
+
+        let import = lists.import_with(b"[never profile=oracle]\nexample.com\n", &names());
+
+        assert_eq!(import.skipped.len(), 2);
+        assert!(lists.is_empty());
+    }
+
+    #[test]
+    fn test_import_leaves_the_profile_of_a_rule_already_there_alone() {
+        let mut lists = RuleLists::new();
         lists
-            .add(RuleListKind::Always, rule("app:/usr/bin/a"))
+            .add(RuleListKind::Always, rule("example.com"))
             .unwrap();
-        lists.add(RuleListKind::Always, scoped).unwrap();
 
-        let file = lists.to_rules_file();
+        let import = lists.import_with(b"[always profile=oracle]\nexample.com\n", &names());
 
-        assert!(
-            file.contains(
-                "\n[always]\napp:/usr/bin/a\n\n[always profile=work]\napp:/usr/bin/work\n"
-            )
-        );
-        let mut imported = RuleLists::new();
-        imported.import(file.as_bytes());
         assert_eq!(
-            imported.list(RuleListKind::Always),
-            [rule("app:/usr/bin/a")]
+            import.skipped[0].reason,
+            SkipReason::AlreadyIn(RuleListKind::Always)
         );
+        assert_eq!(lists.via(&rule("example.com")), None);
+    }
+
+    #[test]
+    fn test_export_writes_the_rules_of_each_profile_under_its_own_header() {
+        let mut lists = RuleLists::new();
+        for value in [
+            "app:/usr/bin/a",
+            "app:/usr/bin/work",
+            "tcp/443",
+            "x.example",
+        ] {
+            lists.add(RuleListKind::Always, rule(value)).unwrap();
+        }
+        lists.set_via(&rule("app:/usr/bin/work"), Some(hub(7)));
+        lists.set_via(&rule("x.example"), Some(hub(9)));
+
+        let file = lists.to_rules_file_with(&AdapterRules::new(), &names());
+
+        assert!(file.contains("\n[always]\napp:/usr/bin/a\ntcp/443\n"));
+        assert!(file.contains("\n[always profile=oracle]\napp:/usr/bin/work\n"));
+        assert!(file.contains(&format!(
+            "\n[always profile={}]\nx.example\n",
+            hub(9).to_text()
+        )));
+        let mut imported = RuleLists::new();
+        let import = imported.import_with(file.as_bytes(), &names());
+        assert!(import.skipped.is_empty(), "{:?}", import.skipped);
+        assert_eq!(imported.counts(), lists.counts());
+        for entry in lists.entries() {
+            assert_eq!(imported.via(entry.rule), entry.via, "{}", entry.rule);
+        }
+    }
+
+    #[test]
+    fn test_import_of_a_version_3_file_is_as_before() {
+        let mut lists = RuleLists::new();
+        let file = "# GrouPN routing rules (groupn-rules/3)\n[always]\nexample.com\n\
+                    [adapters]\nnever eth0\n";
+
+        let import = lists.import_with(file.as_bytes(), &names());
+
+        assert!(import.skipped.is_empty());
+        assert_eq!(lists.via(&rule("example.com")), None);
+        assert_eq!(RULES_FILE_FORMAT_V3, "groupn-rules/3");
     }
 
     #[test]
@@ -1065,9 +1161,9 @@ mod tests {
         adapters.set(adapter_entry("{3F25}", prefer(1)));
         adapters.set(adapter_entry("Wi-Fi #2", AdapterRule::Never));
 
-        let file = lists.to_rules_file_with(&adapters);
+        let file = lists.to_rules_file_with(&adapters, &ProfileNames::default());
 
-        assert!(file.contains("(groupn-rules/3)"));
+        assert!(file.contains("(groupn-rules/4)"));
         assert!(
             file.ends_with("\n[adapters]\nprefer 1 {3F25}\nnever Wi-Fi #2\n"),
             "{file}"
@@ -1091,7 +1187,7 @@ mod tests {
         let mut lists = RuleLists::new();
         lists.import(V2_FILE.as_bytes());
 
-        let file = lists.to_rules_file_with(&AdapterRules::new());
+        let file = lists.to_rules_file_with(&AdapterRules::new(), &ProfileNames::default());
 
         assert!(!file.contains("adapters"));
         assert_eq!(file, lists.to_rules_file());
@@ -1107,7 +1203,7 @@ mod tests {
             Some("work".to_owned()),
         ));
 
-        let file = RuleLists::new().to_rules_file_with(&adapters);
+        let file = RuleLists::new().to_rules_file_with(&adapters, &ProfileNames::default());
 
         assert!(
             file.ends_with("\n[adapters]\nprefer 1 eth0\n\n[adapters profile=work]\nnever eth1\n")

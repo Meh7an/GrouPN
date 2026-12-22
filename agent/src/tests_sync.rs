@@ -762,13 +762,15 @@ async fn test_set_service_level_refuses_what_it_cannot_apply() {
         let status = lab.set_level(ssh(port, None)).await.unwrap_err();
         assert_eq!(status.code(), tonic::Code::InvalidArgument, "port {port}");
     }
-    let profiled = lab.set_level(ssh(22, Some("work"))).await.unwrap_err();
-    assert_eq!(profiled.code(), tonic::Code::InvalidArgument);
-    assert!(
-        profiled.message().contains("profile"),
-        "{}",
-        profiled.message()
-    );
+    let profiled = lab
+        .set_level(ssh(22, Some("work")))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(matches!(
+        profiled,
+        contract::Error::Agent(AgentError::ProfileNotFound { profile }) if profile == "work"
+    ));
     let elsewhere = lab.set_level(ssh(23, None)).await.unwrap().unwrap_err();
     assert!(matches!(
         elsewhere,

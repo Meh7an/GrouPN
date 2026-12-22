@@ -137,15 +137,15 @@ impl RulesModel {
         let ordered = most_specific_first(&self.saved);
         ordered
             .iter()
-            .filter(|(rule, list)| self.filter.shows(rule, *list))
-            .map(|&(rule, list)| {
+            .filter(|entry| self.filter.shows(entry.rule, entry.list))
+            .map(|entry| {
                 let overridden = ordered
                     .iter()
-                    .find(|&&(other, other_list)| {
-                        other_list != list && text::overrides(rule, other)
+                    .find(|other| {
+                        other.list != entry.list && text::overrides(entry.rule, other.rule)
                     })
-                    .map(|&(other, _)| other);
-                RuleRow::new(rule, list, overridden)
+                    .map(|other| other.rule);
+                RuleRow::new(entry.rule, entry.list, overridden)
             })
             .collect()
     }
@@ -363,8 +363,8 @@ impl RulesModel {
         }
         let others = most_specific_first(&self.saved)
             .into_iter()
-            .filter(|&(other, _)| Some(other) != rule)
-            .map(|(other, list)| (other.clone(), list))
+            .filter(|other| Some(other.rule) != rule)
+            .map(|other| (other.rule.clone(), other.list))
             .collect();
         self.editor = Some(RuleEditor::new(row.as_ref(), self.start_list(), others));
     }

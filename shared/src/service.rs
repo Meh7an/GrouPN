@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     encoding::serde_via_text,
     error::{TextProblem, ValidationError},
+    hub_profile::ProfileId,
     peer::PeerName,
     time::Timestamp,
 };
@@ -112,11 +113,11 @@ pub struct ServiceLevelOverride {
     pub protocol: Protocol,
     pub port: NonZeroU16,
     pub level: AccessLevel,
-    /// The profile the override is for. Always `None` in v0.2, which has one profile: the
-    /// override then applies to the current profile. It exists so that several profiles need
-    /// neither a migration nor a wire change.
+    /// The hub profile the override acts under, while that one is the selected profile (v0.3
+    /// M2.2). `None`, all that v0.2 writes, acts under whichever is selected, unless one naming
+    /// it is set too. A 0.2.x agent keeps an override that names a profile and does not use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile: Option<String>,
+    pub profile: Option<ProfileId>,
 }
 
 impl fmt::Display for ServiceLevelOverride {
@@ -337,22 +338,26 @@ mod tests {
         }
     }
 
-    fn level_override(profile: Option<&str>) -> ServiceLevelOverride {
+    fn level_override(profile: Option<ProfileId>) -> ServiceLevelOverride {
         ServiceLevelOverride {
             peer: "nas-04".parse().unwrap(),
             protocol: Protocol::Tcp,
             port: NonZeroU16::new(8080).unwrap(),
             level: AccessLevel::Internet,
-            profile: profile.map(str::to_owned),
+            profile,
         }
+    }
+
+    fn hub() -> ProfileId {
+        ProfileId::from_hub_key(crate::WgPublicKey::from_bytes([7; 32]))
     }
 
     #[test]
     fn test_service_level_override_displays_stably() {
         assert_eq!(level_override(None).to_string(), "nas-04 tcp/8080 internet");
         assert_eq!(
-            level_override(Some("work")).to_string(),
-            "nas-04 tcp/8080 internet (profile work)"
+            level_override(Some(hub())).to_string(),
+            format!("nas-04 tcp/8080 internet (profile {})", hub().to_text())
         );
     }
 
@@ -367,11 +372,11 @@ mod tests {
             serde_json::from_str::<ServiceLevelOverride>(&json).unwrap(),
             level_override(None)
         );
-        let with_profile = serde_json::to_string(&level_override(Some("work"))).unwrap();
-        assert!(with_profile.ends_with(r#""profile":"work"}"#));
+        let with_profile = serde_json::to_string(&level_override(Some(hub()))).unwrap();
+        assert!(with_profile.ends_with(&format!(r#""profile":"{}"}}"#, hub().to_text())));
         assert_eq!(
             serde_json::from_str::<ServiceLevelOverride>(&with_profile).unwrap(),
-            level_override(Some("work"))
+            level_override(Some(hub()))
         );
     }
 }

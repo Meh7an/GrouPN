@@ -27,7 +27,7 @@ use crate::{
     fake::{Asked, DOH_ANSWER, FakeExit, FakePlatform, Host, Outcome, PROFILE, VPN},
     net::Target,
     packet,
-    platform::{DnsCapture, NetworkConfig},
+    platform::{AppGroup, DnsCapture, NetworkConfig},
 };
 
 const DIRECT: &[u8] = b"direct";
@@ -70,6 +70,7 @@ fn pinned_plan(
         tunnel,
         when_down: WhenDown::Wait,
         exit: Some(PROFILE),
+        others_up: &[],
         hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
         pins,
         apps_capture_all: false,
@@ -570,7 +571,7 @@ async fn test_a_lost_tun_resets_the_platform_and_never_clears_it() {
     );
     assert!(
         matches!(asked.last(), Some(Asked::Configure(wanted))
-        if wanted.app_marks.always.is_some()),
+        if wanted.app_marks.has_always()),
         "the marks are configured again: {asked:?}"
     );
     assert_eq!(rig.platform.released.load(Ordering::Relaxed), 0);
@@ -946,6 +947,7 @@ fn app_plan(lists: &RuleLists, mode: Mode) -> RouterPlan {
         tunnel: TunnelState::Up,
         when_down: WhenDown::Wait,
         exit: Some(PROFILE),
+        others_up: &[],
         hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
         pins: &[],
         apps_capture_all: true,
@@ -1069,13 +1071,16 @@ async fn test_a_marking_platform_gets_a_rule_of_each_list_and_keeps_the_tun_up_f
             .await
             .unwrap();
 
-        let wanted = configured(&rig);
+        let marks = configured(&rig).app_marks;
         assert_eq!(
-            wanted.app_marks.always,
-            Some(ALWAYS_APP.parse().unwrap()),
+            marks.rule(AppGroup::Always(None)),
+            Some(&ALWAYS_APP.parse().unwrap()),
             "{mode:?}"
         );
-        assert_eq!(wanted.app_marks.never, Some(NEVER_APP.parse().unwrap()));
+        assert_eq!(
+            marks.rule(AppGroup::Never),
+            Some(&NEVER_APP.parse().unwrap())
+        );
         assert_eq!(rig.router.tun_up(), Some(true), "{mode:?}");
     }
 }
@@ -1093,7 +1098,7 @@ async fn test_an_always_app_rule_opens_the_tun_in_off_with_no_route_and_no_captu
     let wanted = configured(&rig);
     assert!(wanted.tun_routes.is_empty());
     assert_eq!(wanted.dns, DnsCapture::None);
-    assert!(wanted.app_marks.always.is_some() && wanted.app_marks.never.is_none());
+    assert!(wanted.app_marks.groups().eq([AppGroup::Always(None)]));
     assert_eq!(rig.router.tun_up(), Some(true));
     assert_eq!(rig.opens(), 1);
 
@@ -1135,21 +1140,116 @@ async fn test_a_platform_that_marks_nothing_is_given_no_marks() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_a_rule_for_another_profile_marks_nothing() {
+async fn test_rules_for_another_profile_have_a_group_of_their_own() {
     let rig = marking_rig().await;
-    let mut lists = RuleLists::new();
-    let scoped = RoutingRule::App(shared::AppRule::new(
-        "/apps/work".parse().unwrap(),
-        Some("work".to_owned()),
-    ));
-    lists.add(RuleListKind::Always, scoped).unwrap();
+    let mut lists = lists(
+        &["app:/apps/always", "app:/apps/work", "app:/apps/also"],
+        &[],
+    );
+    send(&mut lists, "app:/apps/work", OTHER);
+    send(&mut lists, "app:/apps/also", OTHER);
 
     rig.router
         .apply(&plan(&lists, Mode::Off, TunnelState::Up))
         .await
         .unwrap();
 
-    assert_eq!(rig.router.tun_up(), None);
+    let marks = configured(&rig).app_marks;
+    let groups = [AppGroup::Always(None), AppGroup::Always(Some(OTHER))];
+    assert!(marks.groups().eq(groups));
+    let own = marks.rule(AppGroup::Always(Some(OTHER))).unwrap().as_str();
+    assert!(["/apps/work", "/apps/also"].contains(&own), "{own}");
+}
+
+/// A hub profile that is not the selected one.
+const OTHER: ProfileId = ProfileId::from_hub_key(WgPublicKey::from_bytes([9; 32]));
+
+/// Makes the *always* rule `value` go through `profile`.
+fn send(lists: &mut RuleLists, value: &str, profile: ProfileId) {
+    let rule = RoutingRule::parse(value, DomainMatch::WithSubdomains).unwrap();
+    assert!(lists.set_via(&rule, Some(profile)));
+}
+
+/// A plan in `off` where the selected profile is up, and [`OTHER`] is when `other_up`.
+fn two_hub_plan(lists: &RuleLists, other_up: bool) -> RouterPlan {
+    let others_up: &[ProfileId] = if other_up { &[OTHER] } else { &[] };
+    RouterPlan::new(RouterInput {
+        lists,
+        mode: Mode::Off,
+        tunnel: TunnelState::Up,
+        when_down: WhenDown::Wait,
+        exit: Some(PROFILE),
+        others_up,
+        hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
+        pins: &[],
+        apps_capture_all: false,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_rule_that_names_a_profile_goes_through_that_profiles_exit() {
+    let mut lists = lists(&["always.example", "other.example"], &[]);
+    send(&mut lists, "other.example", OTHER);
+    let rig = Rig::applied(&two_hub_plan(&lists, true)).await;
+    let (selected, other) = (FakeExit::default(), FakeExit::default());
+    let exits = vec![(PROFILE, selected.clone()), (OTHER, other.clone())];
+    rig.router.set_exits(exits);
+    let mut host = rig.platform.host();
+    let reply = Rig::vpn_reply(b"ping");
+
+    for name in ["always.example", "other.example"] {
+        let target = SocketAddrV4::new(host.address(name), rig.port);
+        let got = host.fetch(target, b"ping", reply.len());
+        assert_eq!(got, Outcome::Data(reply.clone()), "{name}");
+    }
+
+    assert_eq!(selected.targets(), [rig.name("always.example")]);
+    assert_eq!(other.targets(), [rig.name("other.example")]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_flow_whose_named_profile_is_down_or_cannot_dial_takes_the_next_rule() {
+    let mut lists = lists(&["always.example", "www.always.example"], &[]);
+    send(&mut lists, "www.always.example", OTHER);
+    for other_up in [false, true] {
+        let rig = Rig::applied(&two_hub_plan(&lists, other_up)).await;
+        let selected = FakeExit::default();
+        rig.router.set_exits(vec![(PROFILE, selected.clone())]);
+        let mut host = rig.platform.host();
+        let reply = Rig::vpn_reply(b"ping");
+        let target = SocketAddrV4::new(host.address("www.always.example"), rig.port);
+
+        let got = host.fetch(target, b"ping", reply.len());
+
+        assert_eq!(got, Outcome::Data(reply), "{other_up}");
+        assert_eq!(selected.targets(), [rig.name("www.always.example")]);
+        let udp = host.datagram(4001, target, b"ping");
+        assert_eq!(udp, Some(Rig::vpn_reply(b"ping")), "{other_up}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_an_always_port_rule_takes_that_port_alone_through_the_exit_in_off() {
+    let rig = Rig::new().await;
+    let lists = lists(&[&format!("tcp/{}", rig.port)], &[]);
+    rig.router
+        .apply(&plan(&lists, Mode::Off, TunnelState::Up))
+        .await
+        .unwrap();
+    let mut host = rig.platform.host();
+
+    rig.through_exit(&mut host, PUBLIC, rig.address(PUBLIC));
+    rig.direct(&mut host, Ipv4Addr::LOCALHOST);
+    let wanted = configured(&rig);
+
+    assert_eq!(wanted.dns, DnsCapture::All);
+    assert!(wanted.tun_routes.len() >= 4);
+    let udp = SocketAddrV4::new(Ipv4Addr::LOCALHOST, rig.port);
+    assert_eq!(
+        host.datagram(4001, udp, b"ping").as_deref(),
+        Some(DIRECT),
+        "another protocol is not the rule's"
+    );
 }
 
 /// The owner of a flow that reaches the TUN from a marked group is a rule of that group's list:

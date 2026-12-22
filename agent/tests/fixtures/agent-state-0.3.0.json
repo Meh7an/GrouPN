@@ -48,6 +48,25 @@
       }
     ]
   },
+  "newer_rules": [
+    {
+      "list": "always",
+      "position": 1,
+      "rule": {
+        "app": {
+          "id": "discord"
+        }
+      },
+      "profile": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+    },
+    {
+      "list": "always",
+      "position": 2,
+      "rule": {
+        "port": "udp/50000-65535"
+      }
+    }
+  ],
   "adapter_rules": [
     {
       "id": "aa:bb:cc:dd:ee:ff",
@@ -73,6 +92,13 @@
       "protocol": "tcp",
       "port": 22,
       "level": "full"
+    },
+    {
+      "peer": "nas-04",
+      "protocol": "tcp",
+      "port": 22,
+      "level": "internet",
+      "profile": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
     }
   ],
   "directory": {

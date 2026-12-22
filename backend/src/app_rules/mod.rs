@@ -1,9 +1,11 @@
 //! Per-application rules on Linux (M3.2): cgroups, an nftables mark, `ip rule` and a lookup of
 //! the flows that still reach the TUN.
 //!
-//! The agent owns one top-level cgroup per rule list, `groupn-never` and `groupn-always`. A
-//! launcher places a process in one before it execs the application, and the process keeps it
-//! for its life. An nftables rule marks every packet of a cgroup, and `ip rule` routes the mark:
+//! The agent owns one top-level cgroup per rule list, `groupn-never` and `groupn-always`, and one
+//! more per hub profile that an *always* rule names (v0.3 M2.2), which shares the *always* mark
+//! and differs only in the rule its flows are decided by. A launcher places a process in one
+//! before it execs the application, and the process keeps it for its life. An nftables rule
+//! marks every packet of a cgroup, and `ip rule` routes the mark:
 //! a *never* application's packets keep to the physical link and its masquerade, an *always*
 //! application's go into the TUN. Where an application's flow reaches the TUN all the same (a
 //! FakeIP flow of a *never* application, every flow of an *always* one), [`CgroupOwners`] names
@@ -30,19 +32,31 @@ pub use diag::SockDiag;
 pub use owners::{CgroupOwners, SharedGroups};
 #[cfg(target_os = "linux")]
 pub use policy::Via;
+use router::AppGroup;
 #[cfg(target_os = "linux")]
 pub use routing::{AppRouting, SysCommands, Want};
 use shared::RuleListKind;
 
-/// The top-level cgroup of a rule list.
-pub const fn cgroup_name(list: RuleListKind) -> &'static str {
-    match list {
-        RuleListKind::Never => "groupn-never",
-        RuleListKind::Always => "groupn-always",
+/// What the name of every named profile's cgroup starts with.
+pub const PROFILE_CGROUPS: &str = "groupn-always-";
+
+/// How many bytes of a hub's key name its cgroup.
+const NAMED_BYTES: usize = 8;
+
+/// The top-level cgroup of a group.
+pub fn cgroup_name(group: AppGroup) -> String {
+    match group {
+        AppGroup::Never => "groupn-never".to_owned(),
+        AppGroup::Always(None) => "groupn-always".to_owned(),
+        AppGroup::Always(Some(profile)) => profile.hub_key().as_bytes()[..NAMED_BYTES]
+            .iter()
+            .fold(PROFILE_CGROUPS.to_owned(), |name, byte| {
+                format!("{name}{byte:02x}")
+            }),
     }
 }
 
-/// The firewall mark of a rule list's cgroup: "grn" and a byte for the list, apart from the
+/// The firewall mark of a rule list's cgroups: "grn" and a byte for the list, apart from the
 /// marks WireGuard and other tools use.
 pub const fn mark(list: RuleListKind) -> u32 {
     match list {

@@ -7,15 +7,25 @@
 //! An application rule (M3.2) is a rule of the same lists, written `app:` before the
 //! application's identifier, such as `app:/usr/bin/firefox`. A domain never holds a colon, so the
 //! prefix is unambiguous. Application rules decide before every domain and address rule.
+//!
+//! A port rule (v0.3 M2.2, [`PortRule`]) decides after them, as the broadest kind.
+//!
+//! An *always* rule may name the hub profile its traffic goes through ([`RuleLists::via`]); one
+//! that names none goes through the selected profile. The profile is no part of what a rule is:
+//! one target is in one list once, whichever profile it names. A *never* rule goes direct, so it
+//! names none.
 
-use std::{cmp::Reverse, fmt, net::Ipv4Addr};
+use std::{cmp::Reverse, collections::HashMap, fmt, net::Ipv4Addr};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     app::AppRule,
     error::ValidationError,
+    hub_profile::ProfileId,
     net::{DomainName, Ipv4Network, looks_like_ipv4},
+    port_rule::PortRule,
+    rules_saved::SavedRules,
 };
 
 /// What an application rule's value starts with.
@@ -38,6 +48,8 @@ pub enum RoutingRule {
     Cidr(Ipv4Network),
     /// Every flow of one application.
     App(AppRule),
+    /// Every flow to a port of a public destination.
+    Port(PortRule),
 }
 
 /// How a domain rule matches, as the add form's Match choice sets it.
@@ -53,17 +65,19 @@ pub enum DomainMatch {
 
 impl RoutingRule {
     /// Parses one value as the add form takes it: an IPv4 address (`203.0.113.7`), an IPv4
-    /// range (`203.0.113.0/24`), an application (`app:/usr/bin/firefox`) or a domain.
-    /// `domain_match` applies to domains only. An application rule is for the current profile.
+    /// range (`203.0.113.0/24`), an application (`app:/usr/bin/firefox`), a port or a range of
+    /// ports (`tcp/443`, `udp/50000-65535`) or a domain. `domain_match` applies to domains only.
     ///
     /// # Errors
     /// [`ValidationError::Address`] for a malformed address or range (such as `300.1.1.1`),
     /// [`ValidationError::HostBitsSet`], [`ValidationError::ZeroPrefix`],
-    /// [`ValidationError::AppId`], or [`ValidationError::Domain`].
+    /// [`ValidationError::AppId`], [`ValidationError::Ports`], or [`ValidationError::Domain`].
     pub fn parse(input: &str, domain_match: DomainMatch) -> Result<Self, ValidationError> {
         if let Some(app) = input.strip_prefix(APP_RULE_PREFIX) {
-            let id = app.parse()?;
-            return Ok(Self::App(AppRule::new(id, None)));
+            return Ok(Self::App(AppRule::new(app.parse()?)));
+        }
+        if PortRule::is_written(input) {
+            return input.parse().map(Self::Port);
         }
         if input.contains('/') {
             return input.parse::<Ipv4Network>().and_then(Self::from_network);
@@ -93,9 +107,26 @@ impl RoutingRule {
         matches!(self, Self::App(_))
     }
 
-    /// How specific the rule is among rules of its kind, domains or addresses; where two
+    /// Whether the rule names ports.
+    pub fn is_port(&self) -> bool {
+        matches!(self, Self::Port(_))
+    }
+
+    /// Where the rule's kind stands in the order of decision, the first being 0: applications,
+    /// domains, addresses, then ports.
+    const fn rank(&self) -> u8 {
+        match self {
+            Self::App(_) => 0,
+            Self::Domain(_) | Self::DomainSuffix(_) => 1,
+            Self::Ip(_) | Self::Cidr(_) => 2,
+            Self::Port(_) => 3,
+        }
+    }
+
+    /// How specific the rule is among rules of its kind: domains, addresses or ports; where two
     /// overlap, the more specific wins. A domain counts its labels twice, plus one when exact;
-    /// an address counts its prefix length. Applications never overlap, so they count zero.
+    /// an address counts its prefix length; ports count the ports left out. Applications never
+    /// overlap, so they count zero.
     pub fn specificity(&self) -> usize {
         let labels = |name: &DomainName| name.as_str().split('.').count();
         match self {
@@ -104,6 +135,7 @@ impl RoutingRule {
             Self::Ip(_) => 32,
             Self::Cidr(network) => usize::from(network.prefix_len()),
             Self::App(_) => 0,
+            Self::Port(ports) => usize::from(u16::MAX) - ports.width(),
         }
     }
 
@@ -118,7 +150,7 @@ impl RoutingRule {
 }
 
 impl fmt::Display for RoutingRule {
-    /// Writes the rule's value, without its match kind or profile. An application is written as
+    /// Writes the rule's value, without its match kind. An application is written as
     /// [`RoutingRule::parse`] reads it, with its `app:` prefix.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -126,6 +158,7 @@ impl fmt::Display for RoutingRule {
             Self::Ip(address) => write!(f, "{address}"),
             Self::Cidr(network) => write!(f, "{network}"),
             Self::App(rule) => write!(f, "{APP_RULE_PREFIX}{}", rule.id()),
+            Self::Port(ports) => write!(f, "{ports}"),
         }
     }
 }
@@ -138,6 +171,7 @@ enum UncheckedRule {
     Ip(Ipv4Addr),
     Cidr(Ipv4Network),
     App(AppRule),
+    Port(PortRule),
 }
 
 impl TryFrom<UncheckedRule> for RoutingRule {
@@ -150,6 +184,7 @@ impl TryFrom<UncheckedRule> for RoutingRule {
             UncheckedRule::Ip(address) => Ok(Self::Ip(address)),
             UncheckedRule::Cidr(network) => Self::from_network(network),
             UncheckedRule::App(rule) => Ok(Self::App(rule)),
+            UncheckedRule::Port(ports) => Ok(Self::Port(ports)),
         }
     }
 }
@@ -198,13 +233,25 @@ impl RuleCounts {
     }
 }
 
+/// One rule with its list and the profile it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuleEntry<'a> {
+    pub rule: &'a RoutingRule,
+    pub list: RuleListKind,
+    /// The profile an *always* rule sends its traffic through; `None` is the selected one, and
+    /// what every *never* rule has.
+    pub via: Option<ProfileId>,
+}
+
 /// A device's two rule lists. A rule is in at most one list, once; each list keeps the order
-/// rules were added in.
+/// rules were added in. They are saved in two fields, so a 0.2.x agent still reads its own rules.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "UncheckedRuleLists")]
+#[serde(into = "SavedRules", try_from = "SavedRules")]
 pub struct RuleLists {
     always: Vec<RoutingRule>,
     never: Vec<RoutingRule>,
+    /// The profile of each *always* rule that names one.
+    via: HashMap<RoutingRule, ProfileId>,
 }
 
 impl RuleLists {
@@ -248,36 +295,55 @@ impl RuleLists {
         }
     }
 
+    /// Every rule of both lists in the order they were added, *always* before *never*.
+    pub fn entries(&self) -> impl Iterator<Item = RuleEntry<'_>> {
+        [RuleListKind::Always, RuleListKind::Never]
+            .into_iter()
+            .flat_map(move |list| {
+                self.list(list).iter().map(move |rule| RuleEntry {
+                    rule,
+                    list,
+                    via: self.via(rule),
+                })
+            })
+    }
+
+    /// Returns the lists with only the rules `keep` is true for.
+    pub fn filtered(&self, keep: impl Fn(RuleEntry<'_>) -> bool) -> Self {
+        let mut kept = Self::new();
+        for entry in self.entries().filter(|&entry| keep(entry)) {
+            kept.list_mut(entry.list).push(entry.rule.clone());
+            if let Some(profile) = entry.via {
+                kept.via.insert(entry.rule.clone(), profile);
+            }
+        }
+        kept
+    }
+
     /// Returns the lists without their application rules, for an agent that does not enforce
     /// them.
     pub fn without_apps(&self) -> Self {
-        let kept = |rules: &[RoutingRule]| {
-            rules
-                .iter()
-                .filter(|rule| !rule.is_app())
-                .cloned()
-                .collect()
-        };
-        Self {
-            always: kept(&self.always),
-            never: kept(&self.never),
-        }
+        self.filtered(|entry| !entry.rule.is_app())
     }
 
-    /// Returns the lists without the application rules `left_out` is true for, for an agent that
-    /// cannot enforce those.
-    pub fn without_apps_where(&self, left_out: impl Fn(&AppRule) -> bool) -> Self {
-        let kept = |rules: &[RoutingRule]| {
-            rules
-                .iter()
-                .filter(|rule| !matches!(rule, RoutingRule::App(app) if left_out(app)))
-                .cloned()
-                .collect()
-        };
-        Self {
-            always: kept(&self.always),
-            never: kept(&self.never),
+    /// The profile `rule` sends its traffic through; `None` when it names none, which is the
+    /// selected one, or is in no list.
+    pub fn via(&self, rule: &RoutingRule) -> Option<ProfileId> {
+        self.via.get(rule).copied()
+    }
+
+    /// Makes the *always* rule `rule` go through `profile`, or through the selected profile again
+    /// for `None`. Returns whether it is in that list; a *never* rule goes direct and names no
+    /// profile.
+    pub fn set_via(&mut self, rule: &RoutingRule, profile: Option<ProfileId>) -> bool {
+        if !self.always.contains(rule) {
+            return false;
         }
+        match profile {
+            Some(profile) => self.via.insert(rule.clone(), profile),
+            None => self.via.remove(rule),
+        };
+        true
     }
 
     /// Returns the list that holds `rule`, if any.
@@ -299,27 +365,40 @@ impl RuleLists {
         if let Some(list) = self.find(&rule) {
             return Err(RuleError::AlreadyInList { rule, list });
         }
-        match kind {
-            RuleListKind::Always => self.always.push(rule),
-            RuleListKind::Never => self.never.push(rule),
+        self.list_mut(kind).push(rule);
+        Ok(())
+    }
+
+    /// Adds `rule` to list `kind` before its rule number `position`, or at its end when it holds
+    /// fewer.
+    ///
+    /// # Errors
+    /// As [`add`](Self::add).
+    pub(crate) fn insert(
+        &mut self,
+        kind: RuleListKind,
+        position: usize,
+        rule: RoutingRule,
+    ) -> Result<(), RuleError> {
+        if let Some(list) = self.find(&rule) {
+            return Err(RuleError::AlreadyInList { rule, list });
         }
+        let list = self.list_mut(kind);
+        list.insert(position.min(list.len()), rule);
         Ok(())
     }
 
     /// Removes `rule` from whichever list holds it, and returns that list.
     pub fn remove(&mut self, rule: &RoutingRule) -> Option<RuleListKind> {
         let kind = self.find(rule)?;
-        let list = match kind {
-            RuleListKind::Always => &mut self.always,
-            RuleListKind::Never => &mut self.never,
-        };
-        list.retain(|kept| kept != rule);
+        self.list_mut(kind).retain(|kept| kept != rule);
+        self.via.remove(rule);
         Some(kind)
     }
 
     /// Replaces `old` with `new` in list `kind`: in `old`'s place when `old` is in that list
-    /// already, at its end otherwise. Returns `None`, changing nothing, when no list holds
-    /// `old`.
+    /// already, at its end otherwise. An *always* rule that stays one keeps its profile. Returns
+    /// `None`, changing nothing, when no list holds `old`.
     ///
     /// # Errors
     /// [`RuleError::AlreadyInList`] when a list holds `new` as another rule than `old`.
@@ -334,6 +413,11 @@ impl RuleLists {
             && let Some(list) = self.find(&new)
         {
             return Some(Err(RuleError::AlreadyInList { rule: new, list }));
+        }
+        if let Some(profile) = self.via.remove(old)
+            && kind == RuleListKind::Always
+        {
+            self.via.insert(new.clone(), profile);
         }
         if from == kind {
             if let Some(slot) = self.list_mut(kind).iter_mut().find(|kept| *kept == old) {
@@ -354,46 +438,14 @@ impl RuleLists {
     }
 }
 
-/// Every entry of both lists with its list, in the order the router decides: applications first,
-/// then domains by label count, an exact entry before a suffix entry of the same length, then
-/// addresses by prefix length. Entries of equal rank keep the lists' order, *always* before
-/// *never*.
-pub fn most_specific_first(lists: &RuleLists) -> Vec<(&RoutingRule, RuleListKind)> {
-    let mut entries: Vec<_> = [RuleListKind::Always, RuleListKind::Never]
-        .into_iter()
-        .flat_map(|kind| lists.list(kind).iter().map(move |rule| (rule, kind)))
-        .collect();
-    entries.sort_by_key(|(rule, _)| {
-        (
-            !rule.is_app(),
-            !rule.is_domain(),
-            Reverse(rule.specificity()),
-        )
-    });
+/// Every entry of both lists, in the order the router decides: applications first, then domains
+/// by label count, an exact entry before a suffix entry of the same length, then addresses by
+/// prefix length, then ports, the narrower range first. Entries of equal rank keep the lists'
+/// order, *always* before *never*.
+pub fn most_specific_first(lists: &RuleLists) -> Vec<RuleEntry<'_>> {
+    let mut entries: Vec<_> = lists.entries().collect();
+    entries.sort_by_key(|entry| (entry.rule.rank(), Reverse(entry.rule.specificity())));
     entries
-}
-
-#[derive(Deserialize)]
-struct UncheckedRuleLists {
-    #[serde(default)]
-    always: Vec<RoutingRule>,
-    #[serde(default)]
-    never: Vec<RoutingRule>,
-}
-
-impl TryFrom<UncheckedRuleLists> for RuleLists {
-    type Error = RuleError;
-
-    fn try_from(unchecked: UncheckedRuleLists) -> Result<Self, Self::Error> {
-        let mut lists = Self::new();
-        for rule in unchecked.always {
-            lists.add(RuleListKind::Always, rule)?;
-        }
-        for rule in unchecked.never {
-            lists.add(RuleListKind::Never, rule)?;
-        }
-        Ok(lists)
-    }
 }
 
 #[cfg(test)]
@@ -402,6 +454,17 @@ mod tests {
 
     fn rule(input: &str) -> RoutingRule {
         RoutingRule::parse(input, DomainMatch::WithSubdomains).unwrap()
+    }
+
+    fn order(lists: &RuleLists) -> Vec<String> {
+        most_specific_first(lists)
+            .into_iter()
+            .map(|entry| format!("{:?} {}", entry.list, entry.rule))
+            .collect()
+    }
+
+    fn hub(byte: u8) -> ProfileId {
+        ProfileId::from_hub_key(crate::WgPublicKey::from_bytes([byte; 32]))
     }
 
     #[test]
@@ -421,13 +484,8 @@ mod tests {
             .add(RuleListKind::Never, exact("example.com"))
             .unwrap();
 
-        let order: Vec<String> = most_specific_first(&lists)
-            .into_iter()
-            .map(|(rule, kind)| format!("{kind:?} {rule}"))
-            .collect();
-
         assert_eq!(
-            order,
+            order(&lists),
             [
                 "Always api.service.test",
                 "Never cdn.example.com",
@@ -626,7 +684,7 @@ mod tests {
 
     #[test]
     fn test_rule_lists_serde_refuses_a_rule_in_both_lists() {
-        let json = r#"{"always":[{"ip":"1.2.3.4"}],"never":[{"cidr":"1.2.3.4/32"}]}"#;
+        let json = r#"{"rules":{"always":[{"ip":"1.2.3.4"}],"never":[{"cidr":"1.2.3.4/32"}]}}"#;
         assert!(serde_json::from_str::<RuleLists>(json).is_err());
     }
 
@@ -643,10 +701,7 @@ mod tests {
         ] {
             let parsed = rule(input);
             assert!(parsed.is_app(), "{input}");
-            assert_eq!(
-                parsed,
-                RoutingRule::App(AppRule::new(id.parse().unwrap(), None))
-            );
+            assert_eq!(parsed, RoutingRule::App(AppRule::new(id.parse().unwrap())));
             assert_eq!(parsed.to_string(), input);
         }
     }
@@ -764,19 +819,120 @@ mod tests {
     }
 
     #[test]
-    fn test_rule_lists_without_apps_where_drops_only_the_apps_it_names() {
+    fn test_rule_lists_filtered_drops_only_what_it_is_told_to() {
         let both = lists(
             &["a.example", "app:/usr/bin/a", "app:/usr/bin/keep"],
             &["app:/usr/bin/b", "b.example"],
         );
 
-        let kept = both.without_apps_where(|app| app.id().as_str() != "/usr/bin/keep");
+        let kept = both.filtered(|entry| match entry.rule {
+            RoutingRule::App(app) => app.id().as_str() == "/usr/bin/keep",
+            _ => true,
+        });
 
         assert_eq!(
             kept,
             lists(&["a.example", "app:/usr/bin/keep"], &["b.example"])
         );
-        assert_eq!(both.without_apps_where(|_| false), both);
+        assert_eq!(both.filtered(|_| true), both);
+    }
+
+    #[test]
+    fn test_routing_rule_parse_reads_ports_before_a_range() {
+        assert!(rule("tcp/443").is_port());
+        assert_eq!(rule("UDP/50000-65535").to_string(), "udp/50000-65535");
+        assert!(matches!(
+            RoutingRule::parse("tcp/0", DomainMatch::Exact),
+            Err(ValidationError::Ports { .. })
+        ));
+        assert!(matches!(
+            RoutingRule::parse("sctp/443", DomainMatch::Exact),
+            Err(ValidationError::Address { .. })
+        ));
+        assert_eq!(
+            serde_json::to_string(&rule("tcp/443")).unwrap(),
+            r#"{"port":"tcp/443"}"#
+        );
+    }
+
+    #[test]
+    fn test_most_specific_first_puts_ports_last_and_the_narrower_first() {
+        let lists = lists(
+            &["tcp/1-65535", "0.0.0.0/1", "udp/50000-65535"],
+            &["tcp/443"],
+        );
+
+        assert_eq!(
+            order(&lists),
+            [
+                "Always 0.0.0.0/1",
+                "Never tcp/443",
+                "Always udp/50000-65535",
+                "Always tcp/1-65535",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_rule_lists_only_an_always_rule_names_a_profile() {
+        let mut lists = lists(&["a.example"], &["b.example"]);
+
+        assert!(lists.set_via(&rule("a.example"), Some(hub(7))));
+        assert!(!lists.set_via(&rule("b.example"), Some(hub(7))));
+        assert!(!lists.set_via(&rule("c.example"), Some(hub(7))));
+
+        assert_eq!(lists.via(&rule("a.example")), Some(hub(7)));
+        assert_eq!(lists.via(&rule("b.example")), None);
+        assert!(lists.set_via(&rule("a.example"), None));
+        assert_eq!(lists.via(&rule("a.example")), None);
+    }
+
+    #[test]
+    fn test_rule_lists_one_target_is_in_one_list_once_whatever_its_profile() {
+        let mut lists = lists(&["a.example"], &[]);
+        lists.set_via(&rule("a.example"), Some(hub(7)));
+
+        assert!(lists.add(RuleListKind::Always, rule("a.example")).is_err());
+        assert!(lists.add(RuleListKind::Never, rule("a.example")).is_err());
+    }
+
+    #[test]
+    fn test_rule_lists_replace_keeps_the_profile_until_the_rule_goes_direct() {
+        let mut lists = lists(&["a.example"], &[]);
+        lists.set_via(&rule("a.example"), Some(hub(7)));
+
+        lists.replace(&rule("a.example"), RuleListKind::Always, rule("b.example"));
+        assert_eq!(lists.via(&rule("b.example")), Some(hub(7)));
+        assert_eq!(lists.via(&rule("a.example")), None);
+
+        lists.replace(&rule("b.example"), RuleListKind::Never, rule("b.example"));
+        assert_eq!(lists.via(&rule("b.example")), None);
+        lists.replace(&rule("b.example"), RuleListKind::Always, rule("b.example"));
+        assert_eq!(lists.via(&rule("b.example")), None);
+    }
+
+    #[test]
+    fn test_rule_lists_a_removed_rule_forgets_its_profile() {
+        let mut lists = lists(&["a.example"], &[]);
+        lists.set_via(&rule("a.example"), Some(hub(7)));
+
+        lists.remove(&rule("a.example"));
+        lists.add(RuleListKind::Always, rule("a.example")).unwrap();
+
+        assert_eq!(lists.via(&rule("a.example")), None);
+    }
+
+    #[test]
+    fn test_rule_lists_filtered_keeps_the_profiles_of_what_it_keeps() {
+        let mut both = lists(&["a.example", "app:/usr/bin/a"], &[]);
+        both.set_via(&rule("a.example"), Some(hub(7)));
+        both.set_via(&rule("app:/usr/bin/a"), Some(hub(8)));
+
+        let kept = both.without_apps();
+
+        let mut expected = lists(&["a.example"], &[]);
+        expected.set_via(&rule("a.example"), Some(hub(7)));
+        assert_eq!(kept, expected);
     }
 
     #[test]
@@ -786,13 +942,8 @@ mod tests {
             &["app:/usr/bin/b", "cdn.example.com"],
         );
 
-        let order: Vec<String> = most_specific_first(&lists)
-            .into_iter()
-            .map(|(rule, kind)| format!("{kind:?} {rule}"))
-            .collect();
-
         assert_eq!(
-            order,
+            order(&lists),
             [
                 "Always app:/usr/bin/a",
                 "Never app:/usr/bin/b",
@@ -810,7 +961,8 @@ mod tests {
         assert_eq!(json, r#"{"app":{"id":"/usr/bin/firefox"}}"#);
         assert_eq!(serde_json::from_str::<RoutingRule>(&json).unwrap(), app);
 
-        let before = r#"{"always":[{"domain_suffix":"example.com"},{"ip":"1.2.3.4"}],"never":[]}"#;
+        let before =
+            r#"{"rules":{"always":[{"domain_suffix":"example.com"},{"ip":"1.2.3.4"}],"never":[]}}"#;
         let lists: RuleLists = serde_json::from_str(before).unwrap();
         assert_eq!(lists.counts().total(), 2);
         assert!(serde_json::from_str::<RoutingRule>(r#"{"app":{"id":""}}"#).is_err());

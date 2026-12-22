@@ -130,13 +130,14 @@ pub fn plan(
     plan
 }
 
-/// The app rules of the current profile with their lists.
+/// The app rules with their lists. A rule that names a hub profile needs no more here: `groupn
+/// run --via-vpn` takes the profile from the rule.
 fn app_rules(rules: &RuleLists) -> impl Iterator<Item = (&AppId, RuleListKind)> {
     [RuleListKind::Never, RuleListKind::Always]
         .into_iter()
         .flat_map(move |list| {
             rules.list(list).iter().filter_map(move |rule| match rule {
-                RoutingRule::App(app) if app.profile().is_none() => Some((app.id(), list)),
+                RoutingRule::App(app) => Some((app.id(), list)),
                 _ => None,
             })
         })
@@ -267,7 +268,7 @@ mod tests {
         let mut lists = RuleLists::new();
         for (list, ids) in [(RuleListKind::Always, always), (RuleListKind::Never, never)] {
             for id in ids {
-                let rule = RoutingRule::App(AppRule::new(id.parse().unwrap(), None));
+                let rule = RoutingRule::App(AppRule::new(id.parse().unwrap()));
                 lists.add(list, rule).unwrap();
             }
         }

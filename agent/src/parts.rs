@@ -4,9 +4,9 @@
 use std::{net::Ipv4Addr, time::Duration};
 
 use overlay_core::{RouterPlan, TransportConfig};
-use router::PhysicalPath;
+use router::{AppGroup, PhysicalPath};
 use shared::{
-    DomainName, Exit, ExitFailure, Overlay, PortHealth, ProfileId, RuleListKind, Timestamp,
+    DomainName, Exit, ExitFailure, Overlay, PortHealth, ProfileId, Timestamp,
     tunnel::{LinkSpec, Slot},
 };
 
@@ -195,6 +195,11 @@ pub trait Transport: Clone + Send + Sync + 'static {
     /// The router's way through this transport's exit.
     fn router_exit(&self) -> Self::RouterExit;
 
+    /// How many dials through the exit have failed since the transport was made. A
+    /// [`fresh`](Self::fresh) transport reports no events, so this is what says its exit may be
+    /// down.
+    fn dial_failures(&self) -> u32;
+
     /// Connects `exit`, replacing any exit connected before, and returns once a handshake has
     /// gone through. The agent also calls it to probe an exit that went down.
     ///
@@ -295,9 +300,9 @@ pub trait Router: Send + Sync + 'static {
         async {}
     }
 
-    /// Places the process `pid`, which is user `uid`'s, in the group whose applications follow
-    /// the rules of `list` for as long as the process lives (Linux: a cgroup). A router whose OS
-    /// marks no application's traffic refuses.
+    /// Places the process `pid`, which is user `uid`'s, in `group`, whose applications' rules it
+    /// follows for as long as it lives (Linux: a cgroup). A router whose OS marks no
+    /// application's traffic refuses.
     ///
     /// # Errors
     /// [`PlaceError::UnknownCaller`] when `pid` is gone or not `uid`'s; otherwise why the OS
@@ -306,9 +311,9 @@ pub trait Router: Send + Sync + 'static {
         &self,
         pid: u32,
         uid: u32,
-        list: RuleListKind,
+        group: AppGroup,
     ) -> impl Future<Output = Result<(), PlaceError>> + Send {
-        let _ = (pid, uid, list);
+        let _ = (pid, uid, group);
         async {
             Err(PlaceError::Failed(BackendError::new(
                 "this platform places no processes",

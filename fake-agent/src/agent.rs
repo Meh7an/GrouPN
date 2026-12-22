@@ -20,8 +20,9 @@ use shared::{
     AccessLevel, AdapterEnforcement, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules,
     AdapterSkip, AdapterStatus, AddressLease, AdminAction, AgentStatus, AppEnforcement,
     AppPlatform, AppRuleStatus, ConnectionState, DomainMatch, Exit, HostNumber, LocalService,
-    Overlay, Peer, PeerName, Profile, RULES_FILE_NAME, RouteState, Routes, RoutingRule, RuleCounts,
-    RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
+    Overlay, Peer, PeerName, Profile, ProfileNames, RULES_FILE_NAME, RouteState, Routes,
+    RoutingRule, RuleCounts, RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec,
+    Timestamp,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
         SignedAdminAction, check_services,
@@ -307,7 +308,9 @@ impl World {
         let platform = self.app_platform;
         let apps = self
             .rules
-            .without_apps_where(|app| app.id().not_enforceable(platform))
+            .filtered(|entry| {
+                !matches!(entry.rule, RoutingRule::App(app) if app.id().not_enforceable(platform))
+            })
             .app_counts();
         let not_enforceable = [RuleListKind::Always, RuleListKind::Never]
             .into_iter()
@@ -883,7 +886,7 @@ impl FakeAgent {
                 protocol: change.protocol,
                 port: change.port,
                 level,
-                profile: change.profile,
+                profile: None,
             });
         }
         self.publish(&world);
@@ -1008,7 +1011,7 @@ impl FakeAgent {
     }
 
     /// Answers a placement as the real agent does where it enforces by placing: it needs a
-    /// profile and an application rule in the list for the current profile, and an agent that
+    /// profile and an application rule in the list that names no hub profile, and an agent that
     /// enforces nothing yet places nothing.
     fn place(
         &self,
@@ -1023,9 +1026,8 @@ impl FakeAgent {
         }
         let has_rule = world
             .rules
-            .list(list)
-            .iter()
-            .any(|rule| matches!(rule, RoutingRule::App(app) if app.profile().is_none()));
+            .entries()
+            .any(|entry| entry.list == list && entry.rule.is_app() && entry.via.is_none());
         if !has_rule {
             return Ok(Err(contract::PlaceRefusal::NoRule));
         }
@@ -1044,14 +1046,41 @@ impl FakeAgent {
     }
 }
 
-/// Refuses a rule for a named profile, as the real agent does: this version has one profile.
+/// Refuses an adapter rule for a named profile, as the real agent does: every profile's sockets
+/// use the same adapters.
 fn refuse_profile(profile: Option<&str>) -> Result<(), Status> {
     match profile {
         Some(name) if !name.is_empty() => Err(Status::invalid_argument(
-            "rules are for the current profile in this version: leave profile unset",
+            "adapter rules are for every profile in this version: leave profile unset",
         )),
         _ => Ok(()),
     }
+}
+
+/// Refuses a named hub profile as the real agent refuses one the device does not have: the fake
+/// device holds none until the apps' profile screens script them (v0.3 M2.3).
+fn check_profile(profile: Option<&str>) -> Result<(), contract::Error> {
+    match profile {
+        Some(name) if !name.is_empty() => Err(AgentError::ProfileNotFound {
+            profile: name.to_owned(),
+        }
+        .into()),
+        _ => Ok(()),
+    }
+}
+
+/// As [`check_profile`], for a rule on `list`: a *never* rule goes direct and can name none.
+fn check_rule_profile(
+    profile: Option<&str>,
+    list: RuleListKind,
+) -> Result<Result<(), contract::Error>, Status> {
+    let checked = check_profile(profile);
+    if checked.is_err() && list == RuleListKind::Never {
+        return Err(Status::invalid_argument(
+            "a never rule goes direct: only an always rule can name a profile",
+        ));
+    }
+    Ok(checked)
 }
 
 /// Where each kind of traffic goes in a state: the fake's stand-in for M2.2's policy.
@@ -1316,13 +1345,15 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::AddRuleRequest>,
     ) -> Result<Response<v1::AddRuleResponse>, Status> {
         let request = request.into_inner();
-        refuse_profile(request.profile.as_deref())?;
         let list = RuleListKind::try_from(request.list())?;
         let domain_match = DomainMatch::try_from(request.domain_match()).unwrap_or_default();
-        let result = self.change_rules(|rules| {
-            let rule = RoutingRule::parse(&request.value, domain_match)?;
-            rules.add(list, rule.clone())?;
-            Ok(v1::RoutingRule::from(rule))
+        let profile = check_rule_profile(request.profile.as_deref(), list)?;
+        let result = profile.and_then(|()| {
+            self.change_rules(|rules| {
+                let rule = RoutingRule::parse(&request.value, domain_match)?;
+                rules.add(list, rule.clone())?;
+                Ok(v1::RoutingRule::from(rule))
+            })
         });
         self.log("AddRule", &result);
         Ok(Response::new(reply!(
@@ -1338,18 +1369,20 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::UpdateRuleRequest>,
     ) -> Result<Response<v1::UpdateRuleResponse>, Status> {
         let request = request.into_inner();
-        refuse_profile(request.profile.as_deref())?;
         let list = RuleListKind::try_from(request.list())?;
         let domain_match = DomainMatch::try_from(request.domain_match()).unwrap_or_default();
+        let profile = check_rule_profile(request.profile.as_deref(), list)?;
         let old = RoutingRule::try_from(request.rule.ok_or(contract::MappingError::Missing {
             field: "UpdateRuleRequest.rule",
         })?)?;
-        let result = self.change_rules(|rules| {
-            let new = RoutingRule::parse(&request.value, domain_match)?;
-            rules
-                .replace(&old, list, new.clone())
-                .ok_or_else(|| AgentError::RuleNotFound { rule: old.clone() })??;
-            Ok(v1::RoutingRule::from(new))
+        let result = profile.and_then(|()| {
+            self.change_rules(|rules| {
+                let new = RoutingRule::parse(&request.value, domain_match)?;
+                rules
+                    .replace(&old, list, new.clone())
+                    .ok_or_else(|| AgentError::RuleNotFound { rule: old.clone() })??;
+                Ok(v1::RoutingRule::from(new))
+            })
         });
         self.log("UpdateRule", &result);
         Ok(Response::new(reply!(
@@ -1407,7 +1440,7 @@ impl v1::agent_server::Agent for FakeAgent {
             name: RULES_FILE_NAME.to_owned(),
             content: world
                 .rules
-                .to_rules_file_with(&world.adapter_rules)
+                .to_rules_file_with(&world.adapter_rules, &ProfileNames::default())
                 .into_bytes(),
         });
         self.log("ExportRules", &result);
@@ -1607,12 +1640,9 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::SetServiceLevelRequest>,
     ) -> Result<Response<v1::SetServiceLevelResponse>, Status> {
         let change = ServiceLevelChange::try_from(request.into_inner())?;
-        if change.profile.is_some() {
-            return Err(Status::invalid_argument(
-                "service levels are for the current profile in this version: leave profile unset",
-            ));
-        }
-        let result = self.override_level(change).map(|()| v1::Done {});
+        let result = check_profile(change.profile.as_deref())
+            .and_then(|()| Ok(self.override_level(change)?))
+            .map(|()| v1::Done {});
         self.log("SetServiceLevel", &result);
         Ok(Response::new(reply!(
             SetServiceLevelResponse,
@@ -1628,8 +1658,10 @@ impl v1::agent_server::Agent for FakeAgent {
     ) -> Result<Response<v1::PlaceCallerResponse>, Status> {
         use v1::place_caller_response::Result as Answer;
 
-        let list = RuleListKind::try_from(request.get_ref().list())?;
-        let placed = self.place(list);
+        let request = request.get_ref();
+        let list = RuleListKind::try_from(request.list())?;
+        let placed =
+            check_rule_profile(request.profile.as_deref(), list)?.and_then(|()| self.place(list));
         self.log("PlaceCaller", &placed);
         let answer = match placed {
             Ok(Ok(())) => Answer::Placed(v1::Done {}),
@@ -2213,7 +2245,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_set_service_level_refuses_a_profile() {
+    async fn test_set_service_level_refuses_a_profile_the_device_does_not_have() {
         let agent = agent(Scenario::Connected, false);
         let request = Request::new(v1::SetServiceLevelRequest {
             peer: "nas-04".to_owned(),
@@ -2222,8 +2254,14 @@ mod tests {
             level: Some(v1::AccessLevel::Full.into()),
             profile: Some("work".to_owned()),
         });
-        let status = agent.set_service_level(request).await.unwrap_err();
-        assert_eq!(status.code(), tonic::Code::InvalidArgument);
+        let answer = agent.set_service_level(request).await.unwrap().into_inner();
+        let Some(v1::set_service_level_response::Result::Error(error)) = answer.result else {
+            panic!("the fake device has no such profile");
+        };
+        assert!(matches!(
+            contract::Error::try_from(error).unwrap(),
+            contract::Error::Agent(AgentError::ProfileNotFound { .. })
+        ));
     }
 
     #[tokio::test]
@@ -2803,7 +2841,10 @@ mod tests {
 
     async fn place(agent: &FakeAgent, list: v1::RuleList) -> v1::place_caller_response::Result {
         agent
-            .place_caller(Request::new(v1::PlaceCallerRequest { list: list.into() }))
+            .place_caller(Request::new(v1::PlaceCallerRequest {
+                list: list.into(),
+                profile: None,
+            }))
             .await
             .unwrap()
             .into_inner()
@@ -2855,8 +2896,16 @@ mod tests {
     async fn test_a_rule_for_a_named_profile_is_refused_and_an_empty_name_is_not() {
         let agent = agent(Scenario::Ready, false);
 
-        let refused = add_rule_in_profile(&agent, "app:/a", Some("work")).await;
-        assert_eq!(refused.unwrap_err().code(), tonic::Code::InvalidArgument);
+        let refused = add_rule_in_profile(&agent, "app:/a", Some("work"))
+            .await
+            .unwrap();
+        let Some(v1::add_rule_response::Result::Error(error)) = refused.result else {
+            panic!("the fake device has no such profile");
+        };
+        assert!(matches!(
+            contract::Error::try_from(error).unwrap(),
+            contract::Error::Agent(AgentError::ProfileNotFound { .. })
+        ));
         assert!(
             add_rule_in_profile(&agent, "app:/a", Some(""))
                 .await

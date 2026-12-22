@@ -21,10 +21,14 @@
 //! claims goes straight back out.
 //!
 //! A platform that marks an application's traffic itself ([`Platform::marks_apps`], Linux) needs
-//! no capture. The plan's lists reach it as [`NetworkConfig::app_marks`], each with one rule
-//! that stands for it, and an *always* rule keeps the TUN open in every mode, since the marked
-//! traffic is routed into it. The platform's owners then report the flows of a marked group as
-//! that rule, so the router decides them by the list.
+//! no capture. The plan's application rules reach it as [`NetworkConfig::app_marks`], grouped by
+//! where they send traffic, each group with one rule that stands for it, and an *always* rule
+//! keeps the TUN open in every mode, since the marked traffic is routed into it. The platform's
+//! owners then report the flows of a marked group as that rule, so the router decides them by it.
+//!
+//! An *always* rule may name another hub profile than the selected one (v0.3 M2.2). When that
+//! profile's exit is down, or its dial fails, the rule is skipped and the flow goes where the
+//! next rule it matches, or the mode, sends it.
 
 mod core;
 mod direct;
@@ -54,8 +58,8 @@ pub use exit::{DatagramReceiver, DatagramSender, Exit};
 pub use net::{Network, Target};
 pub use owner::{FlowKey, FlowOwners, Lookup, NoOwners, resolve};
 pub use platform::{
-    AppMarks, Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform,
-    TunConfig, Wake,
+    AppGroup, AppMarks, Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath,
+    Platform, TunConfig, Wake,
 };
 pub use router::{Event, Limits, MAX_TCP_FLOWS, Router, TUN};
 pub use socket2;

@@ -111,6 +111,45 @@ impl fmt::Display for ProfileName {
 
 serde_via_text!(ProfileName, as_str);
 
+/// The names of the hubs a device has joined, for text that names one: a rule keeps the hub's
+/// id, and people read and type its name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileNames(Vec<(ProfileId, ProfileName)>);
+
+impl ProfileNames {
+    /// The id `key` names: a profile's name in any case, or its id's text.
+    pub fn find(&self, key: &str) -> Option<ProfileId> {
+        let lower = key.to_ascii_lowercase();
+        self.0
+            .iter()
+            .find(|(id, name)| name.as_str() == lower || id.to_text() == key)
+            .map(|(id, _)| *id)
+    }
+
+    /// The name of the profile `id`; `None` for a hub this device has not joined.
+    pub fn name(&self, id: ProfileId) -> Option<&ProfileName> {
+        self.0
+            .iter()
+            .find(|(known, _)| *known == id)
+            .map(|(_, name)| name)
+    }
+
+    /// What stands for the profile `id` in text: its name, or its id's text for a hub this
+    /// device has not joined.
+    pub fn label(&self, id: ProfileId) -> String {
+        match self.name(id) {
+            Some(name) => name.to_string(),
+            None => id.to_text(),
+        }
+    }
+}
+
+impl FromIterator<(ProfileId, ProfileName)> for ProfileNames {
+    fn from_iter<I: IntoIterator<Item = (ProfileId, ProfileName)>>(names: I) -> Self {
+        Self(names.into_iter().collect())
+    }
+}
+
 /// One hub this device has joined, as the agent keeps it. The profile holds the WireGuard
 /// private key and the VLESS UUID, which `Debug` redacts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +278,19 @@ mod tests {
             serde_json::to_string(&id).unwrap(),
             format!("\"{}\"", id.to_text())
         );
+    }
+
+    #[test]
+    fn test_profile_names_find_a_hub_by_name_or_id_and_label_an_unknown_one_by_id() {
+        let oracle = hub("oracle", "10.67.0.0/24", 5);
+        let gone = hub("gone", "10.68.0.0/24", 6).id();
+        let names: ProfileNames = [(oracle.id(), oracle.name.clone())].into_iter().collect();
+
+        assert_eq!(names.find("Oracle"), Some(oracle.id()));
+        assert_eq!(names.find(&oracle.id().to_text()), Some(oracle.id()));
+        assert_eq!(names.find("gone"), None);
+        assert_eq!(names.label(oracle.id()), "oracle");
+        assert_eq!(names.label(gone), gone.to_text());
     }
 
     #[test]

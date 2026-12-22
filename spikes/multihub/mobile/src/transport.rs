@@ -60,6 +60,10 @@ impl Transport for ProtectedTransport {
         Dispatch::new(vec![way], Vec::new(), 0)
     }
 
+    fn dial_failures(&self) -> u32 {
+        self.client.dial_failures()
+    }
+
     async fn connect(&self, config: &TransportConfig, exit: Exit) -> Result<(), ExitFailure> {
         Transport::connect(&self.client, config, exit).await
     }

@@ -34,9 +34,11 @@ mod keys;
 pub mod method;
 mod net;
 mod peer;
+mod port_rule;
 mod profile;
 mod rules;
 mod rules_file;
+mod rules_saved;
 mod secret;
 mod service;
 pub mod setup;
@@ -59,7 +61,9 @@ pub use admin::{
 };
 pub use app::{AppId, AppPlatform, AppRule, MAX_APP_ID_CHARS};
 pub use error::{DomainProblem, EncodedKind, LabelProblem, TextProblem, ValidationError};
-pub use hub_profile::{HubProfile, ProfileConflict, ProfileId, ProfileName, check_overlay};
+pub use hub_profile::{
+    HubProfile, ProfileConflict, ProfileId, ProfileName, ProfileNames, check_overlay,
+};
 pub use keys::{
     CertificatePem, RealityPrivateKey, RealityPublicKey, ShortId, TlsPrivateKeyPem, VlessUuid,
     WgPrivateKey, WgPublicKey,
@@ -69,17 +73,18 @@ pub use peer::{
     AddressLease, DeviceKind, GROUPN_PHONE_MTU, ONLINE_WINDOW_SECONDS, Peer, PeerName, PeerStatus,
     PhoneApp, Presence, check_outside_overlay,
 };
+pub use port_rule::PortRule;
 pub use profile::{
     CdnEndpoint, CdnPath, CdnPort, CdnSettings, ClientProfile, Exit, Profile, ServerEndpoint,
     ServerSettings,
 };
 pub use rules::{
-    APP_RULE_PREFIX, DomainMatch, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists,
-    most_specific_first,
+    APP_RULE_PREFIX, DomainMatch, RoutingRule, RuleCounts, RuleEntry, RuleError, RuleListKind,
+    RuleLists, most_specific_first,
 };
 pub use rules_file::{
-    AdapterImport, RULES_FILE_FORMAT, RULES_FILE_FORMAT_V1, RULES_FILE_FORMAT_V2, RULES_FILE_NAME,
-    RuleImport, SkipReason, SkippedLine,
+    AdapterImport, RULES_FILE_FORMAT, RULES_FILE_FORMAT_V1, RULES_FILE_FORMAT_V2,
+    RULES_FILE_FORMAT_V3, RULES_FILE_NAME, RuleImport, SkipReason, SkippedLine,
 };
 pub use secret::REDACTED;
 pub use service::{

@@ -75,11 +75,20 @@ impl<E: Exit> Exits<E> {
         *lock(&self.by_profile) = ways;
     }
 
-    /// Closes every resolver connection, as when the tunnel goes down.
+    /// Closes every resolver connection, as when the TUN closes.
     pub fn forget(&self) {
-        self.first.doh.forget();
-        for way in lock(&self.by_profile).values() {
-            way.doh.forget();
+        self.forget_all_but(&[]);
+    }
+
+    /// Closes the resolver connections of every profile but those of `up`, whose exits went down.
+    pub fn forget_all_but(&self, up: &[ProfileId]) {
+        if up.is_empty() {
+            self.first.doh.forget();
+        }
+        for (profile, way) in lock(&self.by_profile).iter() {
+            if !up.contains(profile) {
+                way.doh.forget();
+            }
         }
     }
 }

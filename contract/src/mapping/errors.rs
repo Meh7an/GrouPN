@@ -212,6 +212,7 @@ impl From<ValidationError> for v1::ValidationError {
             ValidationError::AdapterLine { input } => {
                 Problem::AdapterLine(invalid::AdapterLine { input })
             }
+            ValidationError::Ports { input } => Problem::Ports(invalid::Ports { input }),
             ValidationError::AccessLevel { input } => {
                 Problem::AccessLevel(invalid::AccessLevel { input })
             }
@@ -285,6 +286,7 @@ impl TryFrom<v1::ValidationError> for ValidationError {
                 "ValidationError.AdapterId.problem",
             )?),
             Problem::AdapterLine(error) => Self::AdapterLine { input: error.input },
+            Problem::Ports(error) => Self::Ports { input: error.input },
             Problem::AccessLevel(error) => Self::AccessLevel { input: error.input },
             Problem::RuleListHeader(error) => Self::RuleListHeader { input: error.input },
             Problem::RuleOutsideList(_) => Self::RuleOutsideList,

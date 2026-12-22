@@ -8,8 +8,9 @@ use std::{
 
 use overlay_core::{
     AppMatcher, Matcher, PlanEntry, PlanMatch, Policy, Route, RouterPlan, ServicePin, TunnelState,
+    Verdict, is_private,
 };
-use shared::{AppId, AppPlatform, Protocol, RuleListKind};
+use shared::{AppId, AppPlatform, ProfileId, Protocol, RuleListKind};
 use tokio::sync::oneshot;
 
 use crate::lock;
@@ -21,7 +22,8 @@ const PUBLIC: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 #[derive(Debug)]
 pub struct Table {
     policy: Policy,
-    up: bool,
+    /// The profiles whose exits carry traffic, the selected one among them.
+    up: Vec<ProfileId>,
     /// Whether the TUN takes all traffic, which the mode alone does not say.
     captures_all: bool,
     matcher: Matcher,
@@ -64,9 +66,13 @@ impl Table {
                 PlanMatch::List { .. } => {}
             }
         }
+        let selected = plan.exit.filter(|_| plan.tunnel == TunnelState::Up);
         Self {
             policy: plan.policy(),
-            up: plan.tunnel == TunnelState::Up,
+            up: selected
+                .into_iter()
+                .chain(plan.others_up.iter().copied())
+                .collect(),
             captures_all: plan.captures_all(),
             matcher: plan.matcher(),
             apps: plan.app_matcher(platform),
@@ -95,7 +101,7 @@ impl Table {
     }
 
     /// Whether the TUN takes all internet traffic: in the profiles that route it, and while an
-    /// *always* application rule needs the router to see every flow.
+    /// *always* application or port rule needs the router to see every flow.
     pub fn captures_all(&self) -> bool {
         self.captures_all
     }
@@ -113,8 +119,9 @@ impl Table {
         !self.apps.is_empty()
     }
 
-    pub fn is_up(&self) -> bool {
-        self.up
+    /// The profiles whose exits carry traffic.
+    pub fn up(&self) -> &[ProfileId] {
+        &self.up
     }
 
     /// The list a name is on.
@@ -122,24 +129,36 @@ impl Table {
         self.matcher.domain(name)
     }
 
-    /// The flow's list: its application's, else its name's, else its address's. A flow whose
-    /// owner is not known has no application rule.
-    fn verdict(&self, subject: &Subject) -> Option<RuleListKind> {
-        let by_app = subject.owner.as_ref().and_then(|app| self.apps.list(app));
-        let by_name = || subject.domain.as_deref().and_then(|name| self.list(name));
-        by_app.or_else(by_name).or_else(|| {
-            (!subject.fake)
-                .then(|| self.matcher.ip(*subject.destination.ip()))
-                .flatten()
-        })
+    /// What each rule the flow matches says, in the order that decides: its application's, then
+    /// its name's, then its address's, then its port's. A flow whose owner is not known has no
+    /// application rule, and one to a private address no port rule.
+    fn verdicts(&self, subject: &Subject) -> Vec<Verdict> {
+        let address = *subject.destination.ip();
+        let mut verdicts: Vec<Verdict> = subject
+            .owner
+            .as_ref()
+            .and_then(|app| self.apps.verdict(app))
+            .into_iter()
+            .collect();
+        if let Some(name) = &subject.domain {
+            verdicts.extend(self.matcher.domain_verdicts(name));
+        }
+        if !subject.fake {
+            verdicts.extend(self.matcher.ip_verdicts(address));
+        }
+        if subject.fake || !is_private(address) {
+            let port = subject.destination.port();
+            verdicts.extend(self.matcher.port_verdicts(subject.protocol, port));
+        }
+        verdicts
     }
 
     pub fn route(&self, subject: &Subject) -> Route {
-        self.route_when(subject, self.up)
+        self.route_without(subject, &[])
     }
 
-    /// The flow's route with the tunnel up or down, whatever the plan says.
-    pub fn route_when(&self, subject: &Subject, up: bool) -> Route {
+    /// The flow's route with the exits of `failed` down, whatever the plan says.
+    pub fn route_without(&self, subject: &Subject, failed: &[ProfileId]) -> Route {
         let address = *subject.destination.ip();
         if !subject.fake && self.is_pinned_address(address) {
             return if self.is_pinned(subject.protocol, subject.destination.into()) {
@@ -148,15 +167,25 @@ impl Table {
                 Route::Refuse
             };
         }
-        self.policy.route(self.verdict(subject), address, up)
+        self.policy
+            .route(self.verdicts(subject), address, |profile| {
+                self.carries(profile, failed)
+            })
     }
 
-    /// Where a query for a name on `list` goes.
-    pub fn query_route(&self, list: Option<RuleListKind>, up: bool) -> Route {
-        self.policy.route(list, PUBLIC, up)
+    /// Where a query for `name` goes with the exits of `failed` down.
+    pub fn query_route(&self, name: &str, failed: &[ProfileId]) -> Route {
+        self.policy
+            .route(self.matcher.domain_verdicts(name), PUBLIC, |profile| {
+                self.carries(profile, failed)
+            })
     }
 
-    /// Whether `other` decides by the same mode and rules, so only the tunnel's state differs.
+    fn carries(&self, profile: ProfileId, failed: &[ProfileId]) -> bool {
+        self.up.contains(&profile) && !failed.contains(&profile)
+    }
+
+    /// Whether `other` decides by the same mode and rules, so only the exits' state differs.
     fn same_rules(&self, other: &Self) -> bool {
         self.policy.mode == other.policy.mode
             && self.policy.when_down == other.policy.when_down
@@ -203,6 +232,8 @@ pub struct Flow {
     pub table: Arc<Table>,
     pub subject: Subject,
     pub route: Route,
+    /// The profiles whose exits failed to dial the flow.
+    failed: Vec<ProfileId>,
 }
 
 /// Ends when a new plan moves the flow or the TUN closes.
@@ -235,6 +266,7 @@ impl Flows {
             table,
             subject,
             route,
+            failed: Vec::new(),
         };
         Some((flow, ended))
     }
@@ -273,9 +305,13 @@ impl Flows {
 }
 
 impl Flow {
-    /// Routes the flow as if the tunnel were down, after its dial failed.
+    /// Routes the flow as if the exit it was to take were down, after its dial failed. Each call
+    /// leaves one more profile out, so a flow tries each profile at most once.
     pub fn fall_back(&mut self) {
-        self.route = self.table.route_when(&self.subject, false);
+        if let Route::Vpn(profile) = self.route {
+            self.failed.push(profile);
+        }
+        self.route = self.table.route_without(&self.subject, &self.failed);
         if let Some(live) = lock(&self.flows.inner).live.get_mut(&self.id) {
             live.route = self.route;
         }
@@ -345,6 +381,7 @@ mod tests {
                 tunnel,
                 when_down: WhenDown::Wait,
                 exit: Some(PROFILE),
+                others_up: &[],
                 hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
                 pins,
                 apps_capture_all: capture,
@@ -727,6 +764,174 @@ mod tests {
         other.fall_back();
 
         assert_eq!((always.route, other.route), (Route::Direct, Route::Refuse));
+    }
+
+    const SECOND: ProfileId = ProfileId::from_hub_key(shared::WgPublicKey::from_bytes([8; 32]));
+    const THIRD: ProfileId = ProfileId::from_hub_key(shared::WgPublicKey::from_bytes([9; 32]));
+
+    /// A table whose *always* rules may name a profile, with those of `others_up` up beside the
+    /// selected one.
+    fn profile_table(
+        always: &[(&str, Option<ProfileId>)],
+        never: &[&str],
+        mode: Mode,
+        others_up: &[ProfileId],
+    ) -> Table {
+        let mut lists = RuleLists::new();
+        for &(entry, via) in always {
+            let rule = RoutingRule::parse(entry, DomainMatch::WithSubdomains).unwrap();
+            lists.add(RuleListKind::Always, rule.clone()).unwrap();
+            assert!(lists.set_via(&rule, via));
+        }
+        for entry in never {
+            let rule = RoutingRule::parse(entry, DomainMatch::WithSubdomains).unwrap();
+            lists.add(RuleListKind::Never, rule).unwrap();
+        }
+        Table::for_platform(
+            &RouterPlan::new(RouterInput {
+                lists: &lists,
+                mode,
+                tunnel: TunnelState::Up,
+                when_down: WhenDown::Wait,
+                exit: Some(PROFILE),
+                others_up,
+                hub_addresses: &[],
+                pins: &[],
+                apps_capture_all: true,
+            }),
+            AppPlatform::Linux,
+        )
+    }
+
+    /// Rules of each kind that all match [`matched`], in the order that decides.
+    const KINDS: [&str; 5] = [
+        "app:/apps/a",
+        "www.a.example",
+        "a.example",
+        "203.0.113.0/24",
+        "tcp/443",
+    ];
+
+    fn matched() -> Subject {
+        app_flow(Some("/apps/a"), Some("www.a.example"))
+    }
+
+    #[test]
+    fn test_route_the_earlier_kind_decides_for_every_pair_of_kinds() {
+        for mode in Mode::ALL {
+            for (at, first) in KINDS.into_iter().enumerate() {
+                for &later in &KINDS[at + 1..] {
+                    let to_second = [(first, Some(SECOND)), (later, Some(THIRD))];
+                    let both = profile_table(&to_second, &[], mode, &[SECOND, THIRD]);
+                    let never_later =
+                        profile_table(&[(first, Some(SECOND))], &[later], mode, &[SECOND]);
+                    let never_first =
+                        profile_table(&[(later, Some(THIRD))], &[first], mode, &[THIRD]);
+
+                    let case = format!("{mode:?} {first} {later}");
+                    let second = Route::Vpn(SECOND);
+                    assert_eq!(both.route(&matched()), second, "{case}");
+                    assert_eq!(never_later.route(&matched()), second, "{case}");
+                    assert_eq!(never_first.route(&matched()), Route::Direct, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_route_a_rule_whose_profile_is_down_leaves_the_flow_to_the_later_kind() {
+        for mode in Mode::ALL {
+            for (at, first) in KINDS.into_iter().enumerate() {
+                let alone = profile_table(&[(first, Some(SECOND))], &[], mode, &[]);
+                let rest = if mode.captures_all() {
+                    VPN
+                } else {
+                    Route::Direct
+                };
+                assert_eq!(alone.route(&matched()), rest, "{mode:?} {first}");
+
+                for &later in &KINDS[at + 1..] {
+                    let named = (first, Some(SECOND));
+                    let global = profile_table(&[named, (later, None)], &[], mode, &[]);
+                    let third = profile_table(&[named, (later, Some(THIRD))], &[], mode, &[THIRD]);
+                    let never = profile_table(&[named], &[later], mode, &[]);
+
+                    let case = format!("{mode:?} {first} {later}");
+                    assert_eq!(global.route(&matched()), VPN, "{case}");
+                    assert_eq!(third.route(&matched()), Route::Vpn(THIRD), "{case}");
+                    assert_eq!(never.route(&matched()), Route::Direct, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_route_a_port_rule_is_for_public_and_fake_addresses_of_its_protocol() {
+        let table = table(&["tcp/443"], &[], Mode::Off, TunnelState::Up);
+        let udp = Subject {
+            protocol: Protocol::Udp,
+            ..subject([203, 0, 113, 7], None, false)
+        };
+
+        assert_eq!(table.route(&subject([203, 0, 113, 7], None, false)), VPN);
+        let fake = subject([198, 18, 0, 1], Some("a.example"), true);
+        assert_eq!(table.route(&fake), VPN);
+        for private in [[192, 168, 1, 7], [10, 0, 0, 7], [127, 0, 0, 1]] {
+            let flow = subject(private, None, false);
+            assert_eq!(table.route(&flow), Route::Direct, "{private:?}");
+        }
+        assert_eq!(table.route(&udp), Route::Direct);
+    }
+
+    #[test]
+    fn test_fall_back_tries_the_next_profile_and_each_only_once() {
+        let rules = [
+            ("app:/apps/a", Some(SECOND)),
+            ("a.example", Some(THIRD)),
+            ("203.0.113.0/24", Some(SECOND)),
+            ("tcp/443", None),
+        ];
+        let flows = opened(profile_table(&rules, &[], Mode::Off, &[SECOND, THIRD]));
+        let (mut flow, _ended) = flows.start(matched()).unwrap();
+
+        let mut routes = vec![flow.route];
+        while matches!(flow.route, Route::Vpn(_)) {
+            flow.fall_back();
+            routes.push(flow.route);
+        }
+
+        assert_eq!(
+            routes,
+            [Route::Vpn(SECOND), Route::Vpn(THIRD), VPN, Route::Direct]
+        );
+    }
+
+    #[test]
+    fn test_query_route_follows_the_names_rules_and_leaves_failed_profiles_out() {
+        let rules = [("www.a.example", Some(SECOND)), ("a.example", None)];
+        let table = profile_table(&rules, &[], Mode::Off, &[SECOND]);
+
+        let route = |failed: &[ProfileId]| table.query_route("www.a.example", failed);
+
+        assert_eq!(route(&[]), Route::Vpn(SECOND));
+        assert_eq!(route(&[SECOND]), VPN);
+        assert_eq!(route(&[SECOND, PROFILE]), Route::Direct);
+        assert_eq!(table.query_route("b.example", &[]), Route::Direct);
+    }
+
+    #[test]
+    fn test_switch_on_a_rules_new_profile_ends_its_flows_and_on_an_exits_state_none() {
+        let through =
+            |via, up: &[ProfileId]| profile_table(&[("a.example", Some(via))], &[], Mode::Off, up);
+        let flows = opened(through(SECOND, &[SECOND, THIRD]));
+        let named = subject([198, 18, 0, 1], Some("a.example"), true);
+        let (_flow, mut ended) = flows.start(named).unwrap();
+
+        flows.switch(through(SECOND, &[THIRD]));
+        assert!(!is_ended(&mut ended));
+        flows.switch(through(THIRD, &[SECOND, THIRD]));
+
+        assert!(is_ended(&mut ended));
     }
 
     #[test]

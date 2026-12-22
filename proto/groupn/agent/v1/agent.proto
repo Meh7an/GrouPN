@@ -67,15 +67,17 @@ service Agent {
   rpc UpdateRule(UpdateRuleRequest) returns (UpdateRuleResponse);
   // Removes a rule from whichever list holds it.
   rpc RemoveRule(RemoveRuleRequest) returns (RemoveRuleResponse);
-  // Adds the rules of a rules file (groupn-rules/3: UTF-8 text with [always] and [never]
+  // Adds the rules of a rules file (groupn-rules/4: UTF-8 text with [always] and [never]
   // headers, one value per line, "=" before a domain for that domain only, "app:" before an
-  // application's identifier, "#" comments; a file of groupn-rules/1 has no application lines
-  // and imports as before) to the end of their lists; it never removes or moves a rule. An
+  // application's identifier, "tcp/" or "udp/" before a port or a range of ports, "#" comments;
+  // a file of an earlier format imports as before) to the end of their lists; it never removes
+  // or moves a rule. The rules under [always profile=NAME] go through that hub profile, by its
+  // name or its id (revision 24); under a name this device does not have they are skipped. An
   // [adapters] section (revision 19) sets adapters' rules, "prefer NUMBER ID" or "never ID" per
   // line, replacing the rule an adapter has. With dry_run set it changes nothing and returns the
   // preview.
   rpc ImportRules(ImportRulesRequest) returns (ImportRulesResponse);
-  // Returns both lists as a rules file (groupn-rules/3), and the adapter rules after them under
+  // Returns both lists as a rules file (groupn-rules/4), and the adapter rules after them under
   // [adapters] when there are any.
   rpc ExportRules(ExportRulesRequest) returns (ExportRulesResponse);
 
@@ -658,7 +660,8 @@ message LocalServiceList {
 // Routing rules
 // ----------------------------------------------------------------------------------------------
 
-// One routing rule. A range is never /32 (that is an address) and never /0; IPv4 only.
+// One routing rule. A range is never /32 (that is an address) and never /0; IPv4 only. The rules
+// decide in this order, after the pinned services: applications, domains and addresses, ports.
 message RoutingRule {
   oneof rule {
     // This domain only.
@@ -672,7 +675,15 @@ message RoutingRule {
     // Every flow of one application (revision 14). It decides before every domain and address
     // rule, and after a pinned service.
     AppRule app = 5;
+    // Every flow to a public address on these ports, such as "tcp/443" or "udp/50000-65535"
+    // (revision 24). It decides after every other rule.
+    string port = 6;
   }
+  // The hub profile an always rule sends its traffic through, by its id (ProfileStatus.id);
+  // unset for the selected profile (revision 24). It may name a hub this device no longer has:
+  // the rule then does nothing until that hub's bundle is imported again. A request that names a
+  // rule by this message leaves it out: the target alone says which rule it is.
+  optional string profile = 7;
 }
 
 // An application rule. The application is named as the OS names it, and nothing else is stored.
@@ -682,8 +693,7 @@ message AppRule {
   // "/" against "\"; on macOS the bundle id or the executable's path. Two ids are the same rule
   // when they compare equal that way, whichever OS the agent runs on.
   string id = 1;
-  // Reserved for several profiles. Unset in this version: the rule is for the current profile.
-  // An empty name is the same as unset.
+  // Never set, and ignored: RoutingRule.profile names the profile, for every kind of rule.
   optional string profile = 2;
 }
 
@@ -1244,6 +1254,11 @@ message ValidationError {
   message AdapterLine {
     string input = 1;
   }
+  // A port rule that is not "tcp/PORT", "udp/PORT" or a range of ports, lowest first, each 1 to
+  // 65535 (revision 24).
+  message Ports {
+    string input = 1;
+  }
 
   oneof problem {
     Encoding encoding = 1;
@@ -1265,6 +1280,7 @@ message ValidationError {
     AppId app_id = 17;
     AdapterId adapter_id = 18;
     AdapterLine adapter_line = 19;
+    Ports ports = 20;
   }
 }
 
@@ -1499,12 +1515,14 @@ message ListRulesResponse {
 message AddRuleRequest {
   RuleList list = 1;
   // An IPv4 address ("203.0.113.7"), an IPv4 range ("203.0.113.0/24"), an application
-  // ("app:/usr/bin/firefox", revision 14) or a domain.
+  // ("app:/usr/bin/firefox", revision 14), ports ("tcp/443", "udp/50000-65535", revision 24) or
+  // a domain.
   string value = 2;
-  // How a domain matches; the agent ignores it for addresses, ranges and applications.
+  // How a domain matches; the agent ignores it for every other kind.
   DomainMatch domain_match = 3;
-  // Reserved for several profiles (revision 14). Leave it unset: the rule is for the current
-  // profile. A name is refused with the gRPC status INVALID_ARGUMENT.
+  // The hub profile an always rule goes through, by its name or its id; unset or empty for the
+  // selected profile (revision 24). AgentError.ProfileNotFound when there is none. A never rule
+  // goes direct: a profile for one is refused with the gRPC status INVALID_ARGUMENT.
   optional string profile = 4;
 }
 
@@ -1524,7 +1542,8 @@ message UpdateRuleRequest {
   // Its new value and match, as AddRuleRequest takes them.
   string value = 3;
   DomainMatch domain_match = 4;
-  // Reserved for several profiles (revision 14), as in AddRuleRequest.
+  // Its profile, as in AddRuleRequest, but unset keeps the one the rule has; empty makes it the
+  // selected profile again (revision 24). A rule that moves to the never list loses it.
   optional string profile = 5;
 }
 
@@ -1761,15 +1780,19 @@ message SetServiceLevelRequest {
   // This device's own level for the service; unset clears the override, so the announced level
   // applies again.
   optional AccessLevel level = 4;
-  // Reserved for several profiles. Leave it unset: the override is for the current profile.
+  // The hub profile the override is for, by its name or its id: it acts while that profile is the
+  // selected one, before an override for every profile. Unset or empty is every profile
+  // (revision 24). Each profile's override is set and cleared on its own.
   optional string profile = 5;
 }
 
 message SetServiceLevelResponse {
   oneof result {
     Done done = 1;
-    // AgentError.ServiceNotFound when no announced service matches. A port outside 1 to 65535
-    // is a malformed message: the gRPC status INVALID_ARGUMENT.
+    // AgentError.ServiceNotFound when no announced service matches; the services of a hub that
+    // is not the selected one are not known, so an override for one is taken as given.
+    // AgentError.ProfileNotFound when there is no such profile. A port outside 1 to 65535 is a
+    // malformed message: the gRPC status INVALID_ARGUMENT.
     Error error = 2;
   }
 }
@@ -1782,6 +1805,9 @@ message PlaceCallerRequest {
   // The list whose applications' traffic the caller's follows: RULE_LIST_ALWAYS goes through
   // the VPN, RULE_LIST_NEVER stays direct. Unspecified is a malformed message.
   RuleList list = 1;
+  // With RULE_LIST_ALWAYS, the hub profile that the application's rule names, by its name or its
+  // id; unset or empty for a rule that names none (revision 24).
+  optional string profile = 2;
 }
 
 // Why the agent did not place the caller.

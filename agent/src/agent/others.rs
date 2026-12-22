@@ -1,18 +1,22 @@
-//! The connected profiles that are not the selected one (v0.3 M2.1). Each has an exit of its own
-//! (REALITY), wgframe on its slot's port and a WireGuard link of its own, and carries its overlay
-//! and published subnets alone: no internet, no rules, no pins until M2.2. The selected profile
-//! stays the agent's own state machine; these follow it in the health pass and the probes.
+//! The running profiles that are not the selected one (v0.3 M2.1). Each has an exit of its own
+//! (REALITY). A connected one also has wgframe on its slot's port and a WireGuard link of its own,
+//! which carry its overlay and published subnets. The selected profile stays the agent's own state
+//! machine; these follow it in the health pass and the probes.
+//!
+//! An *always* rule may name one of them (v0.3 M2.2), and its traffic then leaves through that
+//! profile's exit. The rule needs the exit alone, so a profile that a rule names runs without a
+//! link while the user has it disconnected, and shows as off.
 //!
 //! A switch of the selected profile hands the links over in place, so the TCP sessions on both
 //! overlays stay: the one selected next stops being an other with its link kept, the one selected
 //! before becomes an other with its link kept.
 
-use std::net::Ipv4Addr;
+use std::{collections::BTreeSet, net::Ipv4Addr};
 
 use overlay_core::TransportConfig;
 use shared::{
-    ConnectionState, Exit, HubProfile, ProfileId, ProfileStatus, Selection, Timestamp,
-    check_overlay,
+    ConnectionState, Exit, ExitFailure, HubProfile, ProfileId, ProfileName, ProfileStatus,
+    RuleListKind, Selection, Timestamp, check_overlay,
     tunnel::{LinkSpec, Slot},
 };
 use tokio::time::Instant;
@@ -26,23 +30,32 @@ use crate::{
     parts::{Clock, RoutePolicy, Router, SystemProbe, Transport, TunnelBackend},
 };
 
-/// A connected profile that is not the selected one.
+/// A running profile that is not the selected one.
 #[derive(Debug)]
 pub(super) struct Other<T> {
     pub(super) hub: HubProfile,
     pub(super) transport: T,
     config: TransportConfig,
-    /// The link as it was brought up: its subnets leave out what other links route.
-    link: LinkSpec,
-    exit_up: bool,
+    pub(super) exit_up: bool,
+    /// The transport's count of failed dials when its exit was last dialed.
+    dial_failures: u32,
     /// When the exit was last dialed; `None` before the first dial.
     last_dial: Option<Instant>,
     /// When the exit went down, for slowing the dials.
     down_since: Option<Instant>,
     /// When it last became connected, or went down.
     since: Timestamp,
+    /// Its link; `None` while it runs for the rules that name it alone.
+    link: Option<Link>,
+}
+
+/// The link of a connected profile that is not the selected one, and the stream under it.
+#[derive(Debug)]
+struct Link {
+    /// The link as it was brought up: its subnets leave out what other links route.
+    spec: LinkSpec,
     frame: Option<Frame>,
-    link_up: bool,
+    up: bool,
     /// Whether the hub is owed a datagram once wgframe's new stream is open.
     nudge_owed: bool,
     /// Whether its stream has been open since it was last dialed, so a stream that stops
@@ -52,28 +65,7 @@ pub(super) struct Other<T> {
     stream_failures: u32,
 }
 
-impl<T: Transport> Other<T> {
-    fn connection(&self) -> ConnectionState {
-        let selection = self.hub.selection;
-        let open = self.stream_open();
-        match (self.exit_up, self.link_up && open) {
-            (true, true) => ConnectionState::Connected {
-                selection,
-                since: self.since,
-            },
-            (true, false) if self.was_open => ConnectionState::Reconnecting {
-                selection,
-                since: self.since,
-                cause: Some(shared::ReconnectCause::Stream),
-            },
-            (false, _) if self.last_dial.is_some() => ConnectionState::Down {
-                selection,
-                since: self.since,
-            },
-            _ => ConnectionState::Connecting { selection },
-        }
-    }
-
+impl Link {
     fn stream_open(&self) -> bool {
         self.frame
             .as_ref()
@@ -90,6 +82,45 @@ impl<T: Transport> Other<T> {
         let failing = failures > self.stream_failures && !self.stream_open();
         self.stream_failures = failures;
         failing
+    }
+}
+
+impl<T: Transport> Other<T> {
+    /// The connection as the status shows it: off without a link, as the user left it.
+    fn connection(&self) -> ConnectionState {
+        let Some(link) = &self.link else {
+            return ConnectionState::Off;
+        };
+        let selection = self.hub.selection;
+        match (self.exit_up, link.up && link.stream_open()) {
+            (true, true) => ConnectionState::Connected {
+                selection,
+                since: self.since,
+            },
+            (true, false) if link.was_open => ConnectionState::Reconnecting {
+                selection,
+                since: self.since,
+                cause: Some(shared::ReconnectCause::Stream),
+            },
+            (false, _) if self.last_dial.is_some() => ConnectionState::Down {
+                selection,
+                since: self.since,
+            },
+            _ => ConnectionState::Connecting { selection },
+        }
+    }
+
+    /// Whether a stream or a flow failed to open through an exit that counts as up, which asks
+    /// whether the exit still answers.
+    fn exit_doubtful(&mut self) -> bool {
+        let stream = self.link.as_mut().is_some_and(Link::stream_failing);
+        self.exit_up && (stream || self.transport.dial_failures() != self.dial_failures)
+    }
+
+    /// Whether it runs on what `hub` says, its name, selection and connection aside: those change
+    /// without a new exit.
+    fn runs(&self, hub: &HubProfile) -> bool {
+        self.hub.slot == hub.slot && self.hub.profile == hub.profile
     }
 
     /// The exit the other profiles dial: REALITY, which needs no name looked up first.
@@ -111,8 +142,8 @@ where
     }
 
     /// Takes the selected profile's name and slot, and the other profiles as they are now:
-    /// those connected are brought up, the rest taken down. A profile already up stays up when
-    /// nothing it is made of changed.
+    /// those connected or named by a rule are brought up, the rest taken down. A profile already
+    /// up stays up when nothing it is made of changed.
     pub(super) async fn set_profiles(
         &mut self,
         hub: Option<SelectedHub>,
@@ -121,34 +152,114 @@ where
         if let Some(hub) = hub {
             self.state.hub = Some(hub);
         }
-        let wanted: Vec<HubProfile> = others
+        self.state.others = others;
+        self.sync_others(None).await;
+        self.drop_unadopted_slots().await;
+        self.apply_router_logged().await;
+        Ok(())
+    }
+
+    /// Brings the running profiles in line with the hub profiles and the rules: a connected one
+    /// runs with its link, one only a rule names runs its exit alone, and any other is stopped.
+    /// `kept` is the slot of a link that is up already, as the profile's that was the selected
+    /// one a moment ago. The caller applies the router's plan afterwards.
+    pub(super) async fn sync_others(&mut self, kept: Option<Slot>) {
+        let ruled = self.ruled_profiles();
+        let selected = self.selected_id();
+        let wanted: Vec<HubProfile> = self
+            .state
+            .others
             .iter()
-            .filter(|other| other.connected && Some(other.id()) != self.selected_id())
+            .filter(|hub| Some(hub.id()) != selected)
+            .filter(|hub| hub.connected || ruled.contains(&hub.id()))
             .cloned()
             .collect();
-        self.state.others = others;
         let stale: Vec<ProfileId> = self
             .others
             .iter()
             .filter(|(id, running)| {
                 !wanted
                     .iter()
-                    .any(|hub| hub.id() == **id && *hub == running.hub)
+                    .any(|hub| hub.id() == **id && running.runs(hub))
             })
             .map(|(id, _)| *id)
             .collect();
         for id in stale {
             self.stop_other(id, false).await;
         }
+        self.state
+            .refused
+            .retain(|(id, _)| wanted.iter().any(|hub| hub.id() == *id));
         for hub in wanted {
-            if !self.others.contains_key(&hub.id()) {
-                self.start_other(hub, false).await;
-            }
+            let link_up = kept == Some(hub.slot);
+            self.sync_other(hub, link_up, &ruled).await;
         }
-        self.drop_unadopted_slots().await;
         self.publish_exits();
-        self.apply_router_logged().await;
-        Ok(())
+    }
+
+    /// Runs `hub` as [`sync_others`](Self::sync_others) says. A connected one that cannot sit
+    /// next to the connected profiles gets no link, and the status says why.
+    async fn sync_other(&mut self, hub: HubProfile, link_up: bool, ruled: &BTreeSet<ProfileId>) {
+        let id = hub.id();
+        self.state.refused.retain(|(refused, _)| *refused != id);
+        let has_room = self.others.contains_key(&id)
+            || self.others.len() + 1 < usize::from(self.settings.max_profiles);
+        let admitted = if has_room {
+            self.admit(&hub)
+        } else {
+            Err(Error::OneProfileOnly)
+        };
+        let linked = match admitted {
+            Ok(()) => hub.connected,
+            Err(refusal) if hub.connected => {
+                warn!(profile = %hub.name, %refusal, "a profile was not connected");
+                self.state.refused.push((id, refusal.to_string()));
+                false
+            }
+            Err(_) => false,
+        };
+        if !has_room || !(linked || ruled.contains(&id)) {
+            return;
+        }
+        match self.others.get_mut(&id) {
+            Some(running) => running.hub = hub,
+            None => self.start_other(hub).await,
+        }
+        let has_link = self
+            .others
+            .get(&id)
+            .is_some_and(|other| other.link.is_some());
+        match (linked, has_link) {
+            (true, false) => self.link_other(id, link_up).await,
+            (false, true) => self.unlink_other(id).await,
+            _ => {}
+        }
+    }
+
+    /// The profiles that the enforced *always* rules name, the selected one among them.
+    fn ruled_profiles(&self) -> BTreeSet<ProfileId> {
+        self.enforced_rules()
+            .entries()
+            .filter(|entry| entry.list == RuleListKind::Always)
+            .filter_map(|entry| entry.via)
+            .collect()
+    }
+
+    /// The other profiles whose exits carry traffic, for the rules that name them.
+    pub(super) fn others_up(&self) -> Vec<ProfileId> {
+        self.others
+            .iter()
+            .filter(|(_, other)| other.exit_up)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// The hub profiles among the others that have a link.
+    pub(super) fn linked_hubs(&self) -> impl Iterator<Item = &HubProfile> {
+        self.others
+            .values()
+            .filter(|other| other.link.is_some())
+            .map(|other| &other.hub)
     }
 
     /// Makes `to` the selected profile, and `others` the rest. The links of both stay up where
@@ -195,15 +306,8 @@ where
         info!(profile = %to.name, "the selected profile changed");
         self.events.record(format!("selected profile: {}", to.name));
 
-        self.state.others = others.clone();
-        for hub in others {
-            let id = hub.id();
-            if hub.connected && id != to.id() && !self.others.contains_key(&id) {
-                let kept = link_kept && hub.slot == leaving_slot;
-                self.start_other(hub, kept).await;
-            }
-        }
-        self.publish_exits();
+        self.state.others = others;
+        self.sync_others(link_kept.then_some(leaving_slot)).await;
         if to.connected {
             self.connect(Some(selection)).await
         } else {
@@ -211,80 +315,117 @@ where
         }
     }
 
-    /// Brings `hub` up as another profile: its own exit, wgframe and link. `link_up` says its
-    /// link is up already, as when it was the selected profile a moment ago. A profile that
-    /// cannot sit next to the connected ones is not brought up, and the status says why.
-    async fn start_other(&mut self, hub: HubProfile, link_up: bool) {
+    /// Runs `hub` as another profile with an exit of its own, dialed at once, and no link yet.
+    async fn start_other(&mut self, hub: HubProfile) {
         let id = hub.id();
-        self.state.refused.retain(|(refused, _)| *refused != id);
-        if let Err(refusal) = self.admit(&hub) {
-            warn!(profile = %hub.name, %refusal, "a profile was not connected");
-            self.state.refused.push((id, refusal.to_string()));
-            return;
-        }
         let transport = self.parts.transport.fresh();
         transport.bind_adapter(self.state.bound_adapter);
-        let taken = self.routed_subnets();
-        let link = LinkSpec::hub(&hub.profile, hub.slot).without_subnets(&taken);
-        let config = TransportConfig::new(&hub.profile);
-        let now = self.parts.clock.now();
-        let frame = Frame::start(
-            self.frame_listen(hub.slot),
-            self.settings.frame_stall_timeout,
-            transport.upstream(),
-        );
-        info!(profile = %hub.name, slot = %hub.slot, "connecting another profile");
+        info!(profile = %hub.name, slot = %hub.slot, "starting another profile's exit");
         self.others.insert(
             id,
             Other {
+                config: TransportConfig::new(&hub.profile),
                 hub,
                 transport,
-                config,
-                link,
                 exit_up: false,
+                dial_failures: 0,
                 last_dial: None,
                 down_since: None,
-                since: now,
-                frame: Some(frame),
-                link_up,
-                nudge_owed: link_up,
-                was_open: false,
-                stream_failures: 0,
+                since: self.parts.clock.now(),
+                link: None,
             },
         );
+        self.publish_exits();
         // Its hub's address leaves the capture before it is dialed.
         self.apply_router_logged().await;
         self.dial_other(id).await;
+    }
+
+    /// Gives the running other profile `id` its wgframe and link. `link_up` says the link is up
+    /// already.
+    async fn link_other(&mut self, id: ProfileId, link_up: bool) {
+        let taken = self.routed_subnets();
+        let Some(other) = self.others.get(&id) else {
+            return;
+        };
+        let hub = &other.hub;
+        info!(profile = %hub.name, slot = %hub.slot, "connecting another profile");
+        let link = Link {
+            spec: LinkSpec::hub(&hub.profile, hub.slot).without_subnets(&taken),
+            frame: Some(Frame::start(
+                self.frame_listen(hub.slot),
+                self.settings.frame_stall_timeout,
+                other.transport.upstream(),
+            )),
+            up: link_up,
+            nudge_owed: link_up,
+            was_open: false,
+            stream_failures: 0,
+        };
+        if let Some(other) = self.others.get_mut(&id) {
+            other.link = Some(link);
+        }
         if !link_up {
             self.other_link_up(id).await;
         }
-        self.publish_exits();
+    }
+
+    /// Takes the link of the other profile `id` down and leaves its exit to the rules.
+    async fn unlink_other(&mut self, id: ProfileId) {
+        let Some(other) = self.others.get_mut(&id) else {
+            return;
+        };
+        let (slot, name) = (other.hub.slot, other.hub.name.clone());
+        let Some(link) = other.link.take() else {
+            return;
+        };
+        self.drop_link(link, slot, &name).await;
+        info!(profile = %name, "another profile went off; its exit stays for the rules");
+    }
+
+    /// Stops the wgframe of `link` and takes it down when it is up.
+    async fn drop_link(&mut self, link: Link, slot: Slot, name: &ProfileName) {
+        drop(link.frame);
+        if link.up
+            && let Err(error) = self.tunnel(slot).down().await
+        {
+            warn!(profile = %name, %error, "taking another profile's link down failed");
+        }
     }
 
     /// Why `hub` cannot be connected next to the profiles that are.
     fn admit(&self, hub: &HubProfile) -> Result<(), Error> {
-        if self.others.len() + 1 >= usize::from(self.settings.max_profiles) {
-            return Err(Error::OneProfileOnly);
-        }
         let selected = self.selected_hub();
         let connected = selected
             .iter()
             .filter(|_| self.state.connection != ConnectionState::Off)
-            .chain(self.others.values().map(|other| &other.hub));
+            .chain(self.linked_hubs());
         check_overlay(hub, connected).map_err(Error::from)
     }
 
-    /// Dials the exit of the other profile `id`, and records how it went.
+    /// Dials the exit of the other profile `id`, and records how it went. When the exit went up
+    /// or down and a rule names the profile, the router follows: the rule acts again, or is
+    /// skipped.
     async fn dial_other(&mut self, id: ProfileId) {
         let Some(other) = self.others.get(&id) else {
             return;
         };
+        let was_up = other.exit_up;
         let (transport, config) = (other.transport.clone(), other.config.clone());
         let outcome = transport.connect(&config, Other::<T>::EXIT).await;
+        self.record_dial(id, outcome);
+        let is_up = self.others.get(&id).is_some_and(|other| other.exit_up);
+        if is_up != was_up && self.ruled_profiles().contains(&id) {
+            self.apply_router_logged().await;
+        }
+    }
+
+    fn record_dial(&mut self, id: ProfileId, outcome: Result<(), ExitFailure>) {
         let now = self.parts.clock.now();
         let Some(other) = self.others.get_mut(&id) else {
             return;
         };
+        other.dial_failures = other.transport.dial_failures();
         other.last_dial = Some(Instant::now());
         match outcome {
             Ok(()) => {
@@ -311,7 +452,10 @@ where
         let Some(other) = self.others.get(&id) else {
             return;
         };
-        let (slot, link, name) = (other.hub.slot, other.link.clone(), other.hub.name.clone());
+        let Some(link) = other.link.as_ref().map(|link| link.spec.clone()) else {
+            return;
+        };
+        let (slot, name) = (other.hub.slot, other.hub.name.clone());
         let adopt = self.state.adopt_slots.contains(&slot);
         self.state.adopt_slots.retain(|left| *left != slot);
         let tunnel = self.tunnel(slot);
@@ -330,10 +474,14 @@ where
                 }
             }
         };
-        if let Some(other) = self.others.get_mut(&id) {
-            other.link_up = up;
-            other.nudge_owed = kept;
+        if let Some(link) = self.link_mut(id) {
+            link.up = up;
+            link.nudge_owed = kept;
         }
+    }
+
+    fn link_mut(&mut self, id: ProfileId) -> Option<&mut Link> {
+        self.others.get_mut(&id)?.link.as_mut()
     }
 
     /// Takes the other profile `id` down: its wgframe, its exit and, unless `keep_link`, its
@@ -342,16 +490,14 @@ where
         let Some(other) = self.others.remove(&id) else {
             return false;
         };
-        drop(other.frame);
         other.transport.disconnect().await;
-        if other.link_up
-            && !keep_link
-            && let Err(error) = self.tunnel(other.hub.slot).down().await
-        {
-            warn!(profile = %other.hub.name, %error, "taking another profile's link down failed");
+        let link_up = other.link.as_ref().is_some_and(|link| link.up);
+        if let Some(mut link) = other.link {
+            link.up &= !keep_link;
+            self.drop_link(link, other.hub.slot, &other.hub.name).await;
         }
         info!(profile = %other.hub.name, "another profile went off");
-        other.link_up
+        link_up
     }
 
     /// The health pass of the other profiles: a link that went is brought up again, a hub owed a
@@ -360,24 +506,26 @@ where
     pub(super) async fn others_pass(&mut self, dial: bool) {
         let ids: Vec<ProfileId> = self.others.keys().copied().collect();
         for id in ids {
-            let failing = self.others.get_mut(&id).is_some_and(|other| {
-                if other.stream_open() {
-                    other.was_open = true;
+            let doubtful = self.others.get_mut(&id).is_some_and(|other| {
+                if let Some(link) = other.link.as_mut().filter(|link| link.stream_open()) {
+                    link.was_open = true;
                 }
-                other.stream_failing() && other.exit_up
+                other.exit_doubtful()
             });
-            if failing {
-                info!("another profile's stream does not open; checking its exit");
+            if doubtful {
+                info!("a dial through another profile's exit failed; checking the exit");
             }
-            if failing || (dial && self.other_dial_due(id)) {
+            if doubtful || (dial && self.other_dial_due(id)) {
                 self.dial_other(id).await;
             }
             let Some(other) = self.others.get(&id) else {
                 continue;
             };
-            let (slot, overlay, link_up) =
-                (other.hub.slot, other.hub.profile.overlay, other.link_up);
-            let open = other.stream_open();
+            let Some(link) = &other.link else {
+                continue;
+            };
+            let (slot, overlay) = (other.hub.slot, other.hub.profile.overlay);
+            let (link_up, open) = (link.up, link.stream_open());
             let stats = if link_up {
                 self.tunnel(slot).stats().await.ok()
             } else {
@@ -387,13 +535,13 @@ where
                 self.other_link_up(id).await;
                 continue;
             }
-            let owed = self.others.get(&id).is_some_and(|other| other.nudge_owed);
+            let owed = self.link_mut(id).is_some_and(|link| link.nudge_owed);
             if owed && open {
                 if let Err(error) = self.tunnel(slot).nudge(overlay).await {
                     warn!(%error, "sending another profile's hub a datagram failed");
                 }
-                if let Some(other) = self.others.get_mut(&id) {
-                    other.nudge_owed = false;
+                if let Some(link) = self.link_mut(id) {
+                    link.nudge_owed = false;
                 }
             }
         }
@@ -434,10 +582,12 @@ where
                 .get(&id)
                 .map(|other| self.frame_listen(other.hub.slot));
             let stall = self.settings.frame_stall_timeout;
-            if let (Some(other), Some(listen)) = (self.others.get_mut(&id), listen) {
-                other.frame = None;
-                other.frame = Some(Frame::start(listen, stall, other.transport.upstream()));
-                other.nudge_owed = other.link_up;
+            if let (Some(other), Some(listen)) = (self.others.get_mut(&id), listen)
+                && let Some(link) = &mut other.link
+            {
+                link.frame = None;
+                link.frame = Some(Frame::start(listen, stall, other.transport.upstream()));
+                link.nudge_owed = link.up;
             }
         }
     }
@@ -455,9 +605,9 @@ where
         let others = std::mem::take(&mut self.others);
         let mut left = Vec::new();
         for (_, other) in others {
-            drop(other.frame);
+            let up = other.link.is_some_and(|link| link.up);
             other.transport.disconnect().await;
-            if !other.link_up {
+            if !up {
                 continue;
             }
             let slot = other.hub.slot;
@@ -516,13 +666,14 @@ where
             .chain(
                 self.others
                     .values()
-                    .flat_map(|other| other.link.subnets.clone()),
+                    .filter_map(|other| other.link.as_ref())
+                    .flat_map(|link| link.spec.subnets.clone()),
             )
             .collect()
     }
 
-    /// Gives the router each connected profile's exit: the selected profile's through the
-    /// agent's own transport, the others' through theirs. With no other profile connected the
+    /// Gives the router each running profile's exit: the selected profile's through the
+    /// agent's own transport, the others' through theirs. With no other profile running the
     /// router keeps the exit it was made with, which is the agent's own transport, so a device
     /// of one hub drives it as before.
     pub(super) fn publish_exits(&mut self) {

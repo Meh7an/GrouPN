@@ -7,8 +7,8 @@ use std::{
 };
 
 use overlay_core::RouterPlan;
-use router::PhysicalPath;
-use shared::{DomainName, ProfileId, RuleListKind};
+use router::{AppGroup, PhysicalPath};
+use shared::{DomainName, ProfileId};
 use tokio::{
     io::{ReadHalf, WriteHalf},
     runtime::{Handle, RuntimeFlavor},
@@ -119,18 +119,15 @@ impl<P: OverlayPlatform, E: router::Exit> Router for router::Router<P, E> {
         router::Router::platform(self).set_adapter(index);
     }
 
-    async fn place_process(
-        &self,
-        pid: u32,
-        uid: u32,
-        list: RuleListKind,
-    ) -> Result<(), PlaceError> {
+    async fn place_process(&self, pid: u32, uid: u32, group: AppGroup) -> Result<(), PlaceError> {
         let platform = router::Router::platform(self);
         // The cgroup's file and the table are quick; a reload of the table starts a program,
         // where the runtime is told as for the interface below.
         let placed = match Handle::current().runtime_flavor() {
-            RuntimeFlavor::MultiThread => block_in_place(|| platform.place_process(pid, uid, list)),
-            _ => platform.place_process(pid, uid, list),
+            RuntimeFlavor::MultiThread => {
+                block_in_place(|| platform.place_process(pid, uid, group))
+            }
+            _ => platform.place_process(pid, uid, group),
         };
         placed.map_err(|error| match error.kind() {
             io::ErrorKind::PermissionDenied => PlaceError::UnknownCaller,
@@ -272,6 +269,7 @@ mod tests {
             tunnel: TunnelState::Up,
             when_down: WhenDown::Wait,
             exit: None,
+            others_up: &[],
             hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
             pins: &[],
             apps_capture_all: false,
@@ -301,7 +299,7 @@ mod tests {
         let (events, _receiver) = mpsc::channel(1);
         let router = router::Router::new(NoTun, VpnExit::new(Client::new(None)), events);
 
-        let refused = Router::place_process(&router, 1, 1000, RuleListKind::Never).await;
+        let refused = Router::place_process(&router, 1, 1000, AppGroup::Never).await;
 
         let Err(PlaceError::Failed(error)) = refused else {
             panic!("{refused:?}");

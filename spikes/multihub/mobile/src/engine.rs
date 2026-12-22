@@ -10,8 +10,8 @@ use std::{
 
 use agent::{
     Agent, AgentHandle, AgentService, Parts, Resumed, Scoped, Settings, apps::AppRuleSupport,
-    diagnostics::DiagnosticsSources, parts::SystemClock, pins::Known, relay_events,
-    relay_network_changes, relay_router_events, resume::Left, store::Store,
+    diagnostics::DiagnosticsSources, parts::SystemClock, relay_events, relay_network_changes,
+    relay_router_events, resume::Left, store::Store,
 };
 use router::Limits;
 use shared::{
@@ -152,7 +152,7 @@ impl Engine {
             adapter_rules: saved.adapter_rules.clone(),
             connect: false,
             left: Left::default(),
-            known: Known::new(&saved.directory, &saved.service_levels),
+            known: saved.known(),
         };
         if let Err(error) = handle.resume(resumed).await {
             warn!(%error, "the saved state was refused");

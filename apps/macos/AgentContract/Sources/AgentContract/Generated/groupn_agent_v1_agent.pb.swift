@@ -2744,7 +2744,8 @@ public nonisolated struct Groupn_Agent_V1_LocalServiceList: Sendable {
   public init() {}
 }
 
-/// One routing rule. A range is never /32 (that is an address) and never /0; IPv4 only.
+/// One routing rule. A range is never /32 (that is an address) and never /0; IPv4 only. The rules
+/// decide in this order, after the pinned services: applications, domains and addresses, ports.
 public nonisolated struct Groupn_Agent_V1_RoutingRule: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -2798,6 +2799,29 @@ public nonisolated struct Groupn_Agent_V1_RoutingRule: Sendable {
     set {rule = .app(newValue)}
   }
 
+  /// Every flow to a public address on these ports, such as "tcp/443" or "udp/50000-65535"
+  /// (revision 24). It decides after every other rule.
+  public var port: String {
+    get {
+      if case .port(let v)? = rule {return v}
+      return String()
+    }
+    set {rule = .port(newValue)}
+  }
+
+  /// The hub profile an always rule sends its traffic through, by its id (ProfileStatus.id);
+  /// unset for the selected profile (revision 24). It may name a hub this device no longer has:
+  /// the rule then does nothing until that hub's bundle is imported again. A request that names a
+  /// rule by this message leaves it out: the target alone says which rule it is.
+  public var profile: String {
+    get {_profile ?? String()}
+    set {_profile = newValue}
+  }
+  /// Returns true if `profile` has been explicitly set.
+  public var hasProfile: Bool {self._profile != nil}
+  /// Clears the value of `profile`. Subsequent reads from it will return its default value.
+  public mutating func clearProfile() {self._profile = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Rule: Equatable, Sendable {
@@ -2812,10 +2836,15 @@ public nonisolated struct Groupn_Agent_V1_RoutingRule: Sendable {
     /// Every flow of one application (revision 14). It decides before every domain and address
     /// rule, and after a pinned service.
     case app(Groupn_Agent_V1_AppRule)
+    /// Every flow to a public address on these ports, such as "tcp/443" or "udp/50000-65535"
+    /// (revision 24). It decides after every other rule.
+    case port(String)
 
   }
 
   public init() {}
+
+  fileprivate var _profile: String? = nil
 }
 
 /// An application rule. The application is named as the OS names it, and nothing else is stored.
@@ -2830,8 +2859,7 @@ public nonisolated struct Groupn_Agent_V1_AppRule: Sendable {
   /// when they compare equal that way, whichever OS the agent runs on.
   public var id: String = String()
 
-  /// Reserved for several profiles. Unset in this version: the rule is for the current profile.
-  /// An empty name is the same as unset.
+  /// Never set, and ignored: RoutingRule.profile names the profile, for every kind of rule.
   public var profile: String {
     get {_profile ?? String()}
     set {_profile = newValue}
@@ -4342,6 +4370,14 @@ public nonisolated struct Groupn_Agent_V1_ValidationError: Sendable {
     set {problem = .adapterLine(newValue)}
   }
 
+  public var ports: Groupn_Agent_V1_ValidationError.Ports {
+    get {
+      if case .ports(let v)? = problem {return v}
+      return Groupn_Agent_V1_ValidationError.Ports()
+    }
+    set {problem = .ports(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Problem: Equatable, Sendable {
@@ -4364,6 +4400,7 @@ public nonisolated struct Groupn_Agent_V1_ValidationError: Sendable {
     case appID(Groupn_Agent_V1_ValidationError.AppId)
     case adapterID(Groupn_Agent_V1_ValidationError.AdapterId)
     case adapterLine(Groupn_Agent_V1_ValidationError.AdapterLine)
+    case ports(Groupn_Agent_V1_ValidationError.Ports)
 
   }
 
@@ -4614,6 +4651,20 @@ public nonisolated struct Groupn_Agent_V1_ValidationError: Sendable {
   /// A line of a rules file's [adapters] section that is not "prefer NUMBER ID" or "never ID",
   /// the number being 1 to 65535 (revision 19).
   public nonisolated struct AdapterLine: Sendable {
+    // SwiftProtobuf.Message conformance is added in an extension below. See the
+    // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+    // methods supported on all messages.
+
+    public var input: String = String()
+
+    public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+    public init() {}
+  }
+
+  /// A port rule that is not "tcp/PORT", "udp/PORT" or a range of ports, lowest first, each 1 to
+  /// 65535 (revision 24).
+  public nonisolated struct Ports: Sendable {
     // SwiftProtobuf.Message conformance is added in an extension below. See the
     // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
     // methods supported on all messages.
@@ -5621,14 +5672,16 @@ public nonisolated struct Groupn_Agent_V1_AddRuleRequest: Sendable {
   public var list: Groupn_Agent_V1_RuleList = .unspecified
 
   /// An IPv4 address ("203.0.113.7"), an IPv4 range ("203.0.113.0/24"), an application
-  /// ("app:/usr/bin/firefox", revision 14) or a domain.
+  /// ("app:/usr/bin/firefox", revision 14), ports ("tcp/443", "udp/50000-65535", revision 24) or
+  /// a domain.
   public var value: String = String()
 
-  /// How a domain matches; the agent ignores it for addresses, ranges and applications.
+  /// How a domain matches; the agent ignores it for every other kind.
   public var domainMatch: Groupn_Agent_V1_DomainMatch = .unspecified
 
-  /// Reserved for several profiles (revision 14). Leave it unset: the rule is for the current
-  /// profile. A name is refused with the gRPC status INVALID_ARGUMENT.
+  /// The hub profile an always rule goes through, by its name or its id; unset or empty for the
+  /// selected profile (revision 24). AgentError.ProfileNotFound when there is none. A never rule
+  /// goes direct: a profile for one is refused with the gRPC status INVALID_ARGUMENT.
   public var profile: String {
     get {_profile ?? String()}
     set {_profile = newValue}
@@ -5704,7 +5757,8 @@ public nonisolated struct Groupn_Agent_V1_UpdateRuleRequest: Sendable {
 
   public var domainMatch: Groupn_Agent_V1_DomainMatch = .unspecified
 
-  /// Reserved for several profiles (revision 14), as in AddRuleRequest.
+  /// Its profile, as in AddRuleRequest, but unset keeps the one the rule has; empty makes it the
+  /// selected profile again (revision 24). A rule that moves to the never list loses it.
   public var profile: String {
     get {_profile ?? String()}
     set {_profile = newValue}
@@ -6528,7 +6582,9 @@ public nonisolated struct Groupn_Agent_V1_SetServiceLevelRequest: Sendable {
   /// Clears the value of `level`. Subsequent reads from it will return its default value.
   public mutating func clearLevel() {self._level = nil}
 
-  /// Reserved for several profiles. Leave it unset: the override is for the current profile.
+  /// The hub profile the override is for, by its name or its id: it acts while that profile is the
+  /// selected one, before an override for every profile. Unset or empty is every profile
+  /// (revision 24). Each profile's override is set and cleared on its own.
   public var profile: String {
     get {_profile ?? String()}
     set {_profile = newValue}
@@ -6561,8 +6617,10 @@ public nonisolated struct Groupn_Agent_V1_SetServiceLevelResponse: Sendable {
     set {result = .done(newValue)}
   }
 
-  /// AgentError.ServiceNotFound when no announced service matches. A port outside 1 to 65535
-  /// is a malformed message: the gRPC status INVALID_ARGUMENT.
+  /// AgentError.ServiceNotFound when no announced service matches; the services of a hub that
+  /// is not the selected one are not known, so an override for one is taken as given.
+  /// AgentError.ProfileNotFound when there is no such profile. A port outside 1 to 65535 is a
+  /// malformed message: the gRPC status INVALID_ARGUMENT.
   public var error: Groupn_Agent_V1_Error {
     get {
       if case .error(let v)? = result {return v}
@@ -6575,8 +6633,10 @@ public nonisolated struct Groupn_Agent_V1_SetServiceLevelResponse: Sendable {
 
   public nonisolated enum OneOf_Result: Equatable, Sendable {
     case done(Groupn_Agent_V1_Done)
-    /// AgentError.ServiceNotFound when no announced service matches. A port outside 1 to 65535
-    /// is a malformed message: the gRPC status INVALID_ARGUMENT.
+    /// AgentError.ServiceNotFound when no announced service matches; the services of a hub that
+    /// is not the selected one are not known, so an override for one is taken as given.
+    /// AgentError.ProfileNotFound when there is no such profile. A port outside 1 to 65535 is a
+    /// malformed message: the gRPC status INVALID_ARGUMENT.
     case error(Groupn_Agent_V1_Error)
 
   }
@@ -6593,9 +6653,22 @@ public nonisolated struct Groupn_Agent_V1_PlaceCallerRequest: Sendable {
   /// the VPN, RULE_LIST_NEVER stays direct. Unspecified is a malformed message.
   public var list: Groupn_Agent_V1_RuleList = .unspecified
 
+  /// With RULE_LIST_ALWAYS, the hub profile that the application's rule names, by its name or its
+  /// id; unset or empty for a rule that names none (revision 24).
+  public var profile: String {
+    get {_profile ?? String()}
+    set {_profile = newValue}
+  }
+  /// Returns true if `profile` has been explicitly set.
+  public var hasProfile: Bool {self._profile != nil}
+  /// Clears the value of `profile`. Subsequent reads from it will return its default value.
+  public mutating func clearProfile() {self._profile = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+
+  fileprivate var _profile: String? = nil
 }
 
 public nonisolated struct Groupn_Agent_V1_PlaceCallerRefused: Sendable {
@@ -9558,7 +9631,7 @@ nonisolated extension Groupn_Agent_V1_LocalServiceList: SwiftProtobuf.Message, S
 
 nonisolated extension Groupn_Agent_V1_RoutingRule: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".RoutingRule"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}domain\0\u{3}domain_suffix\0\u{1}ip\0\u{1}cidr\0\u{1}app\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}domain\0\u{3}domain_suffix\0\u{1}ip\0\u{1}cidr\0\u{1}app\0\u{1}port\0\u{1}profile\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -9611,6 +9684,15 @@ nonisolated extension Groupn_Agent_V1_RoutingRule: SwiftProtobuf.Message, SwiftP
           self.rule = .app(v)
         }
       }()
+      case 6: try {
+        var v: String?
+        try decoder.decodeSingularStringField(value: &v)
+        if let v = v {
+          if self.rule != nil {try decoder.handleConflictingOneOf()}
+          self.rule = .port(v)
+        }
+      }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self._profile) }()
       default: break
       }
     }
@@ -9642,13 +9724,21 @@ nonisolated extension Groupn_Agent_V1_RoutingRule: SwiftProtobuf.Message, SwiftP
       guard case .app(let v)? = self.rule else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
     }()
+    case .port?: try {
+      guard case .port(let v)? = self.rule else { preconditionFailure() }
+      try visitor.visitSingularStringField(value: v, fieldNumber: 6)
+    }()
     case nil: break
     }
+    try { if let v = self._profile {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 7)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Groupn_Agent_V1_RoutingRule, rhs: Groupn_Agent_V1_RoutingRule) -> Bool {
     if lhs.rule != rhs.rule {return false}
+    if lhs._profile != rhs._profile {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -11981,7 +12071,7 @@ nonisolated extension Groupn_Agent_V1_ApiError.ServerFailure: SwiftProtobuf.Mess
 
 nonisolated extension Groupn_Agent_V1_ValidationError: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ValidationError"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}encoding\0\u{3}peer_name\0\u{3}host_number\0\u{3}not_in_overlay\0\u{1}address\0\u{3}host_bits_set\0\u{3}zero_prefix\0\u{1}domain\0\u{3}subnet_in_overlay\0\u{3}duplicate_subnet\0\u{3}subnets_on_app\0\u{3}cdn_port\0\u{3}service_name\0\u{3}rule_list_header\0\u{3}rule_outside_list\0\u{3}access_level\0\u{3}app_id\0\u{3}adapter_id\0\u{3}adapter_line\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}encoding\0\u{3}peer_name\0\u{3}host_number\0\u{3}not_in_overlay\0\u{1}address\0\u{3}host_bits_set\0\u{3}zero_prefix\0\u{1}domain\0\u{3}subnet_in_overlay\0\u{3}duplicate_subnet\0\u{3}subnets_on_app\0\u{3}cdn_port\0\u{3}service_name\0\u{3}rule_list_header\0\u{3}rule_outside_list\0\u{3}access_level\0\u{3}app_id\0\u{3}adapter_id\0\u{3}adapter_line\0\u{1}ports\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -12236,6 +12326,19 @@ nonisolated extension Groupn_Agent_V1_ValidationError: SwiftProtobuf.Message, Sw
           self.problem = .adapterLine(v)
         }
       }()
+      case 20: try {
+        var v: Groupn_Agent_V1_ValidationError.Ports?
+        var hadOneofValue = false
+        if let current = self.problem {
+          hadOneofValue = true
+          if case .ports(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.problem = .ports(v)
+        }
+      }()
       default: break
       }
     }
@@ -12322,6 +12425,10 @@ nonisolated extension Groupn_Agent_V1_ValidationError: SwiftProtobuf.Message, Sw
     case .adapterLine?: try {
       guard case .adapterLine(let v)? = self.problem else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 19)
+    }()
+    case .ports?: try {
+      guard case .ports(let v)? = self.problem else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 20)
     }()
     case nil: break
     }
@@ -12890,6 +12997,36 @@ nonisolated extension Groupn_Agent_V1_ValidationError.AdapterLine: SwiftProtobuf
   }
 
   public static func ==(lhs: Groupn_Agent_V1_ValidationError.AdapterLine, rhs: Groupn_Agent_V1_ValidationError.AdapterLine) -> Bool {
+    if lhs.input != rhs.input {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_ValidationError.Ports: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = Groupn_Agent_V1_ValidationError.protoMessageName + ".Ports"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}input\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.input) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.input.isEmpty {
+      try visitor.visitSingularStringField(value: self.input, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_ValidationError.Ports, rhs: Groupn_Agent_V1_ValidationError.Ports) -> Bool {
     if lhs.input != rhs.input {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
@@ -16562,7 +16699,7 @@ nonisolated extension Groupn_Agent_V1_SetServiceLevelResponse: SwiftProtobuf.Mes
 
 nonisolated extension Groupn_Agent_V1_PlaceCallerRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PlaceCallerRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}list\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}list\0\u{1}profile\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -16571,20 +16708,29 @@ nonisolated extension Groupn_Agent_V1_PlaceCallerRequest: SwiftProtobuf.Message,
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularEnumField(value: &self.list) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._profile) }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if self.list != .unspecified {
       try visitor.visitSingularEnumField(value: self.list, fieldNumber: 1)
     }
+    try { if let v = self._profile {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Groupn_Agent_V1_PlaceCallerRequest, rhs: Groupn_Agent_V1_PlaceCallerRequest) -> Bool {
     if lhs.list != rhs.list {return false}
+    if lhs._profile != rhs._profile {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

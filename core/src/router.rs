@@ -21,16 +21,25 @@
 //! takes all traffic in every mode ([`RouterPlan::app_capture`]); the router sends what no rule
 //! claims straight back out.
 //!
-//! Several hubs (v0.3 M2.1): [`Route::Vpn`] names the profile whose exit carries the flow, which
-//! is the selected one until profile rules (M2.2), and every connected hub's address stays out of
-//! the capture.
+//! Several hubs (v0.3 M2.1): [`Route::Vpn`] names the profile whose exit carries the flow, and
+//! every connected hub's address stays out of the capture.
+//!
+//! Profile rules (v0.3 M2.2): an *always* rule goes through the selected profile, or through the
+//! one it names. While the named profile's exit is down the rule is skipped: the flow goes where
+//! it would without that rule. An *always* rule that names none fails open to the direct path as
+//! before.
+//!
+//! Port rules (v0.3 M2.2) decide last of the rules, after domains and addresses, and for public
+//! addresses only. An *always* one makes the TUN take all traffic in every mode and on every OS
+//! ([`RouterPlan::port_capture`]), since its traffic goes to any address. A query to port 53 is
+//! answered by the router itself before any rule, so no port rule moves DNS.
 
 use std::{fmt, net::Ipv4Addr, num::NonZeroU16, str::FromStr};
 
 use serde::Serialize;
-use shared::{AppPlatform, ProfileId, Protocol, RoutingRule, RuleListKind, RuleLists};
+use shared::{AppPlatform, ProfileId, Protocol, RoutingRule, RuleEntry, RuleListKind, RuleLists};
 
-use crate::rules::{self, AppMatcher, Matcher, cidr_text};
+use crate::rules::{self, AppMatcher, Matcher, Verdict, cidr_text};
 
 /// The FakeIP range the agent's DNS answers the rules' names from (M0.7).
 pub const ROUTER_FAKE_IP_RANGE: &str = "198.18.0.0/16";
@@ -141,32 +150,46 @@ pub struct ServicePin {
 pub struct Policy {
     pub mode: Mode,
     pub when_down: WhenDown,
-    /// The profile whose exit carries the VPN flows: the selected one; `None` without a profile,
-    /// which no flow goes through.
+    /// The selected profile, whose exit carries every VPN flow no rule sends elsewhere; `None`
+    /// without a profile, which no such flow goes through.
     pub exit: Option<ProfileId>,
 }
 
 impl Policy {
-    /// `verdict` is the domain's list if the flow's domain matched one, else the address's.
-    pub fn route(&self, verdict: Option<RuleListKind>, target: Ipv4Addr, tunnel_up: bool) -> Route {
-        let vpn = self.exit.filter(|_| tunnel_up).map(Route::Vpn);
-        match (verdict, vpn) {
-            (Some(RuleListKind::Never), _) => Route::Direct,
-            (Some(RuleListKind::Always), Some(vpn)) => vpn,
-            // Decision 9: *always* entries fail open until the tunnel recovers.
-            (Some(RuleListKind::Always), None) => Route::Direct,
-            (None, _) if !self.mode.captures_all() || is_private(target) => Route::Direct,
-            (None, Some(vpn)) => vpn,
-            (None, None) => match self.when_down {
-                WhenDown::Wait => Route::Refuse,
-                WhenDown::Direct => Route::Direct,
-            },
+    /// Where a flow to `target` goes. `verdicts` are what the rules it matches say, in the order
+    /// of decision; `up` tells whether a profile's exit carries traffic.
+    pub fn route(
+        &self,
+        verdicts: impl IntoIterator<Item = Verdict>,
+        target: Ipv4Addr,
+        up: impl Fn(ProfileId) -> bool,
+    ) -> Route {
+        let selected = self.exit.filter(|&profile| up(profile)).map(Route::Vpn);
+        for verdict in verdicts {
+            match (verdict.list, verdict.via) {
+                (RuleListKind::Never, _) => return Route::Direct,
+                // Decision 9: *always* entries fail open until the tunnel recovers.
+                (RuleListKind::Always, None) => return selected.unwrap_or(Route::Direct),
+                (RuleListKind::Always, Some(profile)) if up(profile) => {
+                    return Route::Vpn(profile);
+                }
+                // The hub it names is not there, so the rule is not either.
+                (RuleListKind::Always, Some(_)) => {}
+            }
         }
+        if !self.mode.captures_all() || is_private(target) {
+            return Route::Direct;
+        }
+        selected.unwrap_or(match self.when_down {
+            WhenDown::Wait => Route::Refuse,
+            WhenDown::Direct => Route::Direct,
+        })
     }
 }
 
-/// The method sends `ip_is_private` traffic direct.
-fn is_private(address: Ipv4Addr) -> bool {
+/// Whether `address` is on no public network: the method sends `ip_is_private` traffic direct,
+/// and no port rule is for it.
+pub fn is_private(address: Ipv4Addr) -> bool {
     address.is_private()
         || address.is_loopback()
         || address.is_link_local()
@@ -182,8 +205,10 @@ pub struct RouterInput<'a> {
     pub mode: Mode,
     pub tunnel: TunnelState,
     pub when_down: WhenDown,
-    /// The profile whose exit carries the VPN flows, as [`Policy::exit`].
+    /// The selected profile, as [`Policy::exit`]; `tunnel` is its exit's state.
     pub exit: Option<ProfileId>,
+    /// The other profiles whose exits carry traffic now, for the rules that name them.
+    pub others_up: &'a [ProfileId],
     /// Every connected hub's own address, kept out of the capture so no tunnel loops into
     /// itself.
     pub hub_addresses: &'a [Ipv4Addr],
@@ -206,6 +231,9 @@ pub enum PlanMatch {
     List {
         rule: RoutingRule,
         list: RuleListKind,
+        /// The profile an *always* rule names.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via: Option<ProfileId>,
     },
     /// Exactly this address, protocol and port.
     Pin(ServicePin),
@@ -222,10 +250,14 @@ pub struct PlanEntry {
 }
 
 impl PlanEntry {
-    /// The rule and its list, when this is an entry of a rule list.
-    pub fn list_entry(&self) -> Option<(&RoutingRule, RuleListKind)> {
+    /// The rule with its list and profile, when this is an entry of a rule list.
+    pub fn list_entry(&self) -> Option<RuleEntry<'_>> {
         match &self.matches {
-            PlanMatch::List { rule, list } => Some((rule, *list)),
+            PlanMatch::List { rule, list, via } => Some(RuleEntry {
+                rule,
+                list: *list,
+                via: *via,
+            }),
             PlanMatch::Pin(_) | PlanMatch::Address { .. } => None,
         }
     }
@@ -238,8 +270,11 @@ pub struct RouterPlan {
     pub tunnel: TunnelState,
     /// What unmatched internet traffic does while the tunnel is down.
     pub when_down: WhenDown,
-    /// The profile whose exit carries the VPN flows.
+    /// The selected profile, as [`Policy::exit`].
     pub exit: Option<ProfileId>,
+    /// The other profiles whose exits carry traffic.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub others_up: Vec<ProfileId>,
     /// The routes the TUN takes. Empty means the agent needs no TUN in this state.
     pub tun_routes: Vec<String>,
     /// Routes kept on the physical interface although a TUN route covers them.
@@ -257,8 +292,12 @@ pub struct RouterPlan {
     /// whatever the mode.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub app_capture: bool,
+    /// Whether the TUN takes all traffic for an *always* port rule, whatever the mode.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub port_capture: bool,
     /// Every entry, in the order that decides: pins, then application rules, then the rest most
-    /// specific first. The first one that matches decides.
+    /// specific first. The first one that matches decides, one for a profile that is down left
+    /// out; such an entry has the route of a flow that matches nothing else.
     pub entries: Vec<PlanEntry>,
     /// Where a flow that matches no entry goes, for a public address.
     pub unmatched: Route,
@@ -275,6 +314,7 @@ impl RouterPlan {
             tunnel,
             when_down,
             exit,
+            others_up,
             hub_addresses,
             pins,
             apps_capture_all,
@@ -284,20 +324,23 @@ impl RouterPlan {
             when_down,
             exit,
         };
-        let up = tunnel == TunnelState::Up;
+        let up = |profile| is_up(profile, exit, tunnel, others_up);
         let public = Ipv4Addr::new(192, 0, 2, 1);
         let private = Ipv4Addr::new(192, 168, 0, 1);
 
-        let always_app = rules::current_apps(lists).any(|(_, list)| list == RuleListKind::Always);
+        let always_app = rules::apps(lists).any(|(_, list)| list == RuleListKind::Always);
         let app_capture = apps_capture_all && always_app;
+        let port_capture = rules::has_always_port(lists);
         let mut hubs: Vec<(Ipv4Addr, u8)> =
             hub_addresses.iter().map(|&address| (address, 32)).collect();
         hubs.sort_unstable();
         hubs.dedup();
         let mut fake_ip_domains = rules::domain_names(lists, RuleListKind::Always);
-        let (mut tun_routes, excluded_routes) = if mode.captures_all() || app_capture {
+        let captures_all = mode.captures_all() || app_capture || port_capture;
+        let (mut tun_routes, excluded_routes) = if captures_all {
             // An *always* application rule decides before an address rule, so no *never* range
-            // may leave the capture while the router has to tell applications apart.
+            // may leave the capture while the router has to tell applications apart. A port rule
+            // decides after it, so for one alone they may.
             let never = rules::excludable_never_networks(lists)
                 .into_iter()
                 .filter(|&network| !app_capture && !rules::holds(FAKE_IP_NETWORK, network));
@@ -345,12 +388,13 @@ impl RouterPlan {
         });
         let listed = rules::most_specific_first(lists)
             .into_iter()
-            .map(|(rule, list)| PlanEntry {
+            .map(|entry| PlanEntry {
                 matches: PlanMatch::List {
-                    rule: rule.clone(),
-                    list,
+                    rule: entry.rule.clone(),
+                    list: entry.list,
+                    via: entry.via,
                 },
-                route: policy.route(Some(list), public, up),
+                route: policy.route([Verdict::from(entry)], public, up),
             });
         let entries = pinned.chain(refused).chain(listed).collect();
 
@@ -359,22 +403,29 @@ impl RouterPlan {
             tunnel,
             when_down,
             exit,
+            others_up: others_up.to_vec(),
             tun_routes,
             excluded_routes,
             fake_ip_range: (!fake_ip_domains.is_empty()).then_some(ROUTER_FAKE_IP_RANGE),
             fake_ip_domains,
             pins,
             app_capture,
+            port_capture,
             entries,
-            unmatched: policy.route(None, public, up),
-            unmatched_private: policy.route(None, private, up),
+            unmatched: policy.route([], public, up),
+            unmatched_private: policy.route([], private, up),
         }
     }
 
     /// Whether the TUN takes all internet traffic: in `internet` and `full`, and while an
-    /// *always* application rule needs the router to see every flow.
+    /// *always* application or port rule needs the router to see every flow.
     pub fn captures_all(&self) -> bool {
-        self.mode.captures_all() || self.app_capture
+        self.mode.captures_all() || self.app_capture || self.port_capture
+    }
+
+    /// Whether `profile`'s exit carries traffic, as the plan was told.
+    pub fn is_up(&self, profile: ProfileId) -> bool {
+        is_up(profile, self.exit, self.tunnel, &self.others_up)
     }
 
     /// The lookup for the plan's application rules, compared as `platform` compares them.
@@ -397,6 +448,21 @@ impl RouterPlan {
     /// The lookup tables for the plan's rule list entries; pins are not in them.
     pub fn matcher(&self) -> Matcher {
         Matcher::from_entries(self.entries.iter().filter_map(PlanEntry::list_entry))
+    }
+}
+
+/// Whether `profile`'s exit carries traffic: the selected one's by `tunnel`, another's by its
+/// place in `others_up`.
+fn is_up(
+    profile: ProfileId,
+    selected: Option<ProfileId>,
+    tunnel: TunnelState,
+    others_up: &[ProfileId],
+) -> bool {
+    if selected == Some(profile) {
+        tunnel == TunnelState::Up
+    } else {
+        others_up.contains(&profile)
     }
 }
 
@@ -434,6 +500,11 @@ mod tests {
         }
     }
 
+    /// Where a flow whose first match is a rule on `list` that names no profile goes.
+    fn route(policy: Policy, list: Option<RuleListKind>, target: Ipv4Addr, up: bool) -> Route {
+        policy.route(list.map(Verdict::from), target, |_| up)
+    }
+
     fn plan(lists: &RuleLists, mode: Mode, tunnel: TunnelState) -> RouterPlan {
         pinned_plan(lists, mode, tunnel, &[])
     }
@@ -450,6 +521,7 @@ mod tests {
             tunnel,
             when_down: WhenDown::Wait,
             exit: Some(EXIT),
+            others_up: &[],
             hub_addresses: &[SERVER],
             pins,
             apps_capture_all: false,
@@ -463,6 +535,7 @@ mod tests {
             tunnel: TunnelState::Up,
             when_down: WhenDown::Wait,
             exit: Some(EXIT),
+            others_up: &[],
             hub_addresses: &[SERVER],
             pins: &[],
             apps_capture_all,
@@ -493,8 +566,8 @@ mod tests {
         for mode in Mode::ALL {
             let policy = policy(mode, WhenDown::Wait);
 
-            assert_eq!(policy.route(ALWAYS, PUBLIC, true), VPN);
-            assert_eq!(policy.route(ALWAYS, PUBLIC, false), Route::Direct);
+            assert_eq!(route(policy, ALWAYS, PUBLIC, true), VPN);
+            assert_eq!(route(policy, ALWAYS, PUBLIC, false), Route::Direct);
         }
     }
 
@@ -503,27 +576,82 @@ mod tests {
         for mode in Mode::ALL {
             let policy = policy(mode, WhenDown::Wait);
 
-            assert_eq!(policy.route(NEVER, PUBLIC, true), Route::Direct);
-            assert_eq!(policy.route(NEVER, PUBLIC, false), Route::Direct);
+            assert_eq!(route(policy, NEVER, PUBLIC, true), Route::Direct);
+            assert_eq!(route(policy, NEVER, PUBLIC, false), Route::Direct);
         }
+    }
+
+    const OTHER: ProfileId = ProfileId::from_hub_key(shared::WgPublicKey::from_bytes([7; 32]));
+
+    fn via(profile: ProfileId) -> Verdict {
+        Verdict {
+            list: RuleListKind::Always,
+            via: Some(profile),
+        }
+    }
+
+    #[test]
+    fn test_route_a_named_profile_carries_the_flow_in_every_mode() {
+        for mode in Mode::ALL {
+            let policy = policy(mode, WhenDown::Wait);
+
+            let both = policy.route([via(OTHER)], PUBLIC, |_| true);
+            let alone = policy.route([via(OTHER)], PUBLIC, |profile| profile == OTHER);
+
+            assert_eq!(both, Route::Vpn(OTHER), "{mode:?}");
+            assert_eq!(alone, Route::Vpn(OTHER), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn test_route_a_rule_for_a_profile_that_is_down_is_skipped() {
+        let selected_up = |profile| profile == EXIT;
+        let always = Verdict::from(RuleListKind::Always);
+        let never = Verdict::from(RuleListKind::Never);
+
+        for mode in Mode::ALL {
+            let policy = policy(mode, WhenDown::Wait);
+            let route = |next: &[Verdict]| {
+                let verdicts = [via(OTHER)].into_iter().chain(next.iter().copied());
+                policy.route(verdicts, PUBLIC, selected_up)
+            };
+
+            assert_eq!(route(&[]), policy.route([], PUBLIC, selected_up));
+            assert_eq!(route(&[always]), VPN, "{mode:?}");
+            assert_eq!(route(&[never]), Route::Direct, "{mode:?}");
+            assert_eq!(route(&[via(EXIT), never]), VPN, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn test_route_a_rule_that_names_the_selected_profile_waits_with_the_rest_when_it_is_down() {
+        let full = policy(Mode::Full, WhenDown::Wait);
+
+        assert_eq!(full.route([via(EXIT)], PUBLIC, |_| false), Route::Refuse);
+        assert_eq!(route(full, ALWAYS, PUBLIC, false), Route::Direct);
     }
 
     #[test]
     fn test_route_unmatched_follows_mode_and_when_down() {
         assert_eq!(
-            policy(Mode::Off, WhenDown::Wait).route(None, PUBLIC, true),
+            route(policy(Mode::Off, WhenDown::Wait), None, PUBLIC, true),
             Route::Direct
         );
         assert_eq!(
-            policy(Mode::Full, WhenDown::Wait).route(None, PUBLIC, true),
+            route(policy(Mode::Full, WhenDown::Wait), None, PUBLIC, true),
             VPN
         );
         assert_eq!(
-            policy(Mode::Internet, WhenDown::Wait).route(None, PUBLIC, false),
+            route(policy(Mode::Internet, WhenDown::Wait), None, PUBLIC, false),
             Route::Refuse
         );
         assert_eq!(
-            policy(Mode::Internet, WhenDown::Direct).route(None, PUBLIC, false),
+            route(
+                policy(Mode::Internet, WhenDown::Direct),
+                None,
+                PUBLIC,
+                false
+            ),
             Route::Direct
         );
     }
@@ -532,14 +660,72 @@ mod tests {
     fn test_route_private_unmatched_goes_direct() {
         let policy = policy(Mode::Full, WhenDown::Wait);
 
-        assert_eq!(
-            policy.route(None, Ipv4Addr::new(192, 168, 1, 63), true),
-            Route::Direct
-        );
-        assert_eq!(
-            policy.route(ALWAYS, Ipv4Addr::new(192, 168, 1, 63), true),
-            VPN
-        );
+        let private = Ipv4Addr::new(192, 168, 1, 63);
+
+        assert_eq!(route(policy, None, private, true), Route::Direct);
+        assert_eq!(route(policy, ALWAYS, private, true), VPN);
+    }
+
+    #[test]
+    fn test_plan_port_capture_takes_everything_in_every_mode_and_on_every_os() {
+        let lists = lists(&["udp/50000-65535"], &["198.51.100.0/24"]);
+
+        for mode in Mode::ALL {
+            for marks_apps in [false, true] {
+                let plan = app_plan(&lists, mode, !marks_apps);
+
+                assert!(plan.port_capture && plan.captures_all(), "{mode:?}");
+                assert!(!plan.app_capture);
+                assert_eq!(plan.tun_routes, SPLIT_DEFAULT);
+                assert_eq!(
+                    plan.excluded_routes,
+                    ["203.0.113.10/32", "198.51.100.0/24"],
+                    "an address decides before a port, so the range may stay out"
+                );
+            }
+        }
+        assert_eq!(app_plan(&lists, Mode::Off, false).unmatched, Route::Direct);
+    }
+
+    #[test]
+    fn test_plan_a_never_port_rule_captures_nothing_by_itself() {
+        let plan = plan(&lists(&[], &["tcp/443"]), Mode::Off, TunnelState::Up);
+
+        assert!(!plan.port_capture);
+        assert!(plan.tun_routes.is_empty());
+    }
+
+    #[test]
+    fn test_plan_sends_an_entry_through_the_profile_it_names() {
+        let mut lists = lists(&["a.example", "b.example"], &[]);
+        let named = RoutingRule::parse("a.example", DomainMatch::WithSubdomains).unwrap();
+        lists.set_via(&named, Some(OTHER));
+        let plan = |others_up| {
+            RouterPlan::new(RouterInput {
+                lists: &lists,
+                mode: Mode::Off,
+                tunnel: TunnelState::Up,
+                when_down: WhenDown::Wait,
+                exit: Some(EXIT),
+                others_up,
+                hub_addresses: &[SERVER],
+                pins: &[],
+                apps_capture_all: false,
+            })
+        };
+
+        let up = plan(&[OTHER]);
+        let down = plan(&[]);
+
+        assert!(up.is_up(OTHER) && up.is_up(EXIT) && !down.is_up(OTHER));
+        assert_eq!(up.entries[0].route, Route::Vpn(OTHER));
+        assert_eq!(up.entries[1].route, VPN);
+        assert_eq!(down.entries[0].route, Route::Direct);
+        assert_eq!(up.tun_routes, down.tun_routes);
+        assert_eq!(up.fake_ip_domains, ["a.example", "b.example"]);
+        let json = serde_json::to_value(&up.entries).unwrap();
+        assert_eq!(json[0]["via"], OTHER.to_text());
+        assert!(json[1].get("via").is_none());
     }
 
     #[test]
@@ -793,6 +979,7 @@ mod tests {
                     tunnel: TunnelState::Down,
                     when_down,
                     exit: Some(EXIT),
+                    others_up: &[],
                     hub_addresses: &[SERVER],
                     pins: &pins,
                     apps_capture_all: false,
@@ -907,15 +1094,15 @@ mod tests {
     }
 
     #[test]
-    fn test_plan_app_capture_ignores_a_rule_for_another_profile() {
-        let mut lists = RuleLists::new();
-        let scoped = RoutingRule::App(shared::AppRule::new(
-            "/usr/bin/w".parse().unwrap(),
-            Some("work".to_owned()),
-        ));
-        lists.add(RuleListKind::Always, scoped).unwrap();
+    fn test_plan_app_capture_stays_while_the_profile_a_rule_names_is_down() {
+        let mut lists = app_lists(&["/usr/bin/w"], &[], &[]);
+        let rule = RoutingRule::parse("app:/usr/bin/w", DomainMatch::Exact).unwrap();
+        lists.set_via(&rule, Some(OTHER));
 
-        assert!(!app_plan(&lists, Mode::Off, true).app_capture);
+        let plan = app_plan(&lists, Mode::Off, true);
+
+        assert!(plan.app_capture);
+        assert_eq!(plan.entries[0].route, Route::Direct);
     }
 
     #[test]
@@ -1043,6 +1230,7 @@ mod tests {
             tunnel: TunnelState::Up,
             when_down: WhenDown::Wait,
             exit: Some(EXIT),
+            others_up: &[],
             hub_addresses: &[SECOND_HUB, SERVER, SECOND_HUB],
             pins,
             apps_capture_all: false,
@@ -1093,6 +1281,7 @@ mod tests {
             tunnel: TunnelState::Up,
             when_down: WhenDown::Wait,
             exit: None,
+            others_up: &[],
             hub_addresses: &[],
             pins: &[],
             apps_capture_all: false,

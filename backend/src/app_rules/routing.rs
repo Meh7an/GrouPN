@@ -7,12 +7,12 @@
 
 use std::{io, sync::Arc};
 
-use router::AppMarks;
+use router::{AppGroup, AppMarks};
 use shared::RuleListKind;
 use tracing::{debug, info, warn};
 
 use super::{
-    LISTS, cgroup_name,
+    LISTS, PROFILE_CGROUPS, cgroup_name,
     cgroups::CgroupFs,
     nft,
     owners::{Group, Groups, SharedGroups},
@@ -115,7 +115,7 @@ mod sys {
 /// What the router's plan and the physical network need of the application rules now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Want {
-    /// The lists to mark, each with the rule that stands for it.
+    /// The groups to mark, each with the rule that stands for it.
     pub marks: AppMarks,
     /// The TUN's link name.
     pub tun: String,
@@ -125,19 +125,15 @@ pub struct Want {
 }
 
 impl Want {
-    /// The lists to mark, in ruleset order.
-    fn lists(&self) -> Vec<RuleListKind> {
-        LISTS
-            .into_iter()
-            .filter(|&list| self.marks.rule(list).is_some())
-            .collect()
+    /// Whether any group of `list` is marked.
+    fn marks_list(&self, list: RuleListKind) -> bool {
+        self.marks.groups().any(|group| group.list() == list)
     }
 }
 
 /// What is in place for one list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Applied {
-    id: u64,
     /// The routes last run, to run them again only when the physical path moved.
     routes: Vec<Vec<String>>,
 }
@@ -147,7 +143,7 @@ struct State {
     never: Option<Applied>,
     always: Option<Applied>,
     /// The cgroup ids the loaded ruleset holds; `None` while this run has loaded none.
-    loaded: Option<Vec<(RuleListKind, u64)>>,
+    loaded: Option<Vec<(AppGroup, u64)>>,
     /// What was last asked for, to load again when a cgroup is made again.
     want: Option<Want>,
     /// Whether this run made a cgroup that may still exist.
@@ -207,25 +203,25 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
     /// differs from what is in place.
     ///
     /// The routes and rules come first and the table last: a mark does nothing until the table
-    /// loads, and by then it has somewhere to go. A list that is no longer wanted loses its
+    /// loads, and by then it has somewhere to go. A list with no group wanted any more loses its
     /// marks first and its rules after.
     ///
     /// # Errors
     /// Why a cgroup, a command or the table failed; what was done stays, and the caller
     /// [`clear`](Self::clear)s.
     pub fn apply(&mut self, want: &Want) -> io::Result<()> {
-        let lists = want.lists();
-        if lists.is_empty() && !self.state.held && !self.state.inherited {
+        let groups: Vec<AppGroup> = want.marks.groups().collect();
+        if groups.is_empty() && !self.state.held && !self.state.inherited {
             self.state.want = None;
             return Ok(());
         }
         let mut ids = Vec::new();
-        for &list in &lists {
-            ids.push((list, self.fs.ensure(cgroup_name(list))?));
+        for &group in &groups {
+            ids.push((group, self.fs.ensure(&cgroup_name(group))?));
             self.state.held = true;
         }
-        for &(list, id) in &ids {
-            self.set_policy(list, id, want)?;
+        for list in LISTS.into_iter().filter(|&list| want.marks_list(list)) {
+            self.set_policy(list, want)?;
         }
         let load = if ids.is_empty() {
             self.state.loaded.is_some() || self.state.inherited
@@ -233,26 +229,26 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
             self.state.loaded.as_ref() != Some(&ids)
         };
         if load {
-            self.load_table(&lists, &want.tun)?;
+            self.load_table(&groups, &want.tun)?;
             self.state.loaded = (!ids.is_empty()).then(|| ids.clone());
         }
-        for list in LISTS.into_iter().filter(|list| !lists.contains(list)) {
+        for list in LISTS.into_iter().filter(|&list| !want.marks_list(list)) {
             self.drop_policy(list);
-            self.release_cgroup(list);
         }
+        self.release_cgroups_but(&groups);
         self.state.inherited = false;
         self.state.want = Some(want.clone());
         self.publish(want, &ids);
         Ok(())
     }
 
-    /// Places the process `pid`, which must be `uid`'s, in the cgroup of `list`, making the
+    /// Places the process `pid`, which must be `uid`'s, in the cgroup of `group`, making the
     /// cgroup when it is missing. When the cgroup is a new one under a table that holds the old
     /// id, the table loads again first.
     ///
     /// # Errors
     /// `PermissionDenied` when `pid` is gone or is not `uid`'s; otherwise why the OS refused.
-    pub fn place(&mut self, list: RuleListKind, pid: u32, uid: u32) -> io::Result<()> {
+    pub fn place(&mut self, group: AppGroup, pid: u32, uid: u32) -> io::Result<()> {
         let denied = |reason: String| io::Error::new(io::ErrorKind::PermissionDenied, reason);
         match self.fs.process_uid(pid) {
             Ok(owner) if owner == uid => {}
@@ -262,22 +258,22 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
             }
             Err(error) => return Err(error),
         }
-        let name = cgroup_name(list);
-        let id = self.fs.ensure(name)?;
+        let name = cgroup_name(group);
+        let id = self.fs.ensure(&name)?;
         self.state.held = true;
         if let Some(want) = self.state.want.clone()
-            && want.lists().contains(&list)
+            && want.marks.rule(group).is_some()
             && self
                 .state
                 .loaded
                 .iter()
                 .flatten()
-                .all(|&(held, loaded)| held != list || loaded != id)
+                .all(|&(held, loaded)| held != group || loaded != id)
         {
             info!(%name, id, "the cgroup was made again; loading the table again");
             self.apply(&want)?;
         }
-        self.fs.place(name, pid)
+        self.fs.place(&name, pid)
     }
 
     /// Removes everything this run set and, once [`inherit`](Self::inherit) was called, what the
@@ -306,9 +302,7 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
             self.drop_policy(list);
         }
         self.state.held = false;
-        for list in LISTS {
-            self.release_cgroup(list);
-        }
+        self.release_cgroups_but(&[]);
         self.state.loaded = None;
         self.state.want = None;
         self.state.inherited = false;
@@ -317,7 +311,7 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
 
     /// Makes the routes and rules of `list`: the routes whenever they differ from the last run's,
     /// the rules once.
-    fn set_policy(&mut self, list: RuleListKind, id: u64, want: &Want) -> io::Result<()> {
+    fn set_policy(&mut self, list: RuleListKind, want: &Want) -> io::Result<()> {
         let policy = policy::commands(list, &want.tun, want.v4.as_ref(), want.v6.as_ref());
         let first = self.state.slot(list).is_none() || self.state.inherited;
         let moved = self
@@ -336,7 +330,6 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
             }
         }
         *self.state.slot(list) = Some(Applied {
-            id,
             routes: policy.routes,
         });
         Ok(())
@@ -354,9 +347,22 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
         }
     }
 
-    /// Removes the cgroup of `list` when no process is in it.
-    fn release_cgroup(&mut self, list: RuleListKind) {
-        let name = cgroup_name(list);
+    /// Removes every cgroup of the agent's but those of `kept`, the ones an earlier run made for
+    /// a hub's profile among them.
+    fn release_cgroups_but(&mut self, kept: &[AppGroup]) {
+        let kept: Vec<String> = kept.iter().map(|&group| cgroup_name(group)).collect();
+        let mut names = vec![
+            cgroup_name(AppGroup::Never),
+            cgroup_name(AppGroup::Always(None)),
+        ];
+        names.extend(self.fs.starting_with(PROFILE_CGROUPS));
+        for name in names.iter().filter(|name| !kept.contains(name)) {
+            self.release_cgroup(name);
+        }
+    }
+
+    /// Removes the cgroup `name` when no process is in it.
+    fn release_cgroup(&mut self, name: &str) {
         match self.fs.remove(name) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::ResourceBusy => {
@@ -367,21 +373,21 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
         }
     }
 
-    fn load_table(&mut self, lists: &[RuleListKind], tun: &str) -> io::Result<()> {
-        let output =
-            match self
-                .commands
-                .run("nft", &words(&["-f", "-"]), Some(&nft::ruleset(lists, tun)))
-            {
-                Ok(output) => output,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::NotFound,
-                        "nft is not installed; application rules need nftables",
-                    ));
-                }
-                Err(error) => return Err(error),
-            };
+    fn load_table(&mut self, groups: &[AppGroup], tun: &str) -> io::Result<()> {
+        let output = match self.commands.run(
+            "nft",
+            &words(&["-f", "-"]),
+            Some(&nft::ruleset(groups, tun)),
+        ) {
+            Ok(output) => output,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "nft is not installed; application rules need nftables",
+                ));
+            }
+            Err(error) => return Err(error),
+        };
         if output.success {
             return Ok(());
         }
@@ -431,16 +437,12 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
         )))
     }
 
-    fn publish(&self, want: &Want, ids: &[(RuleListKind, u64)]) {
-        let mut groups = Groups::default();
-        for &(list, id) in ids {
-            let group = want.marks.rule(list).map(|rule| Group {
-                id,
-                rule: rule.clone(),
-            });
-            groups.set(list, group);
-        }
-        self.groups.replace(groups);
+    fn publish(&self, want: &Want, ids: &[(AppGroup, u64)]) {
+        let marked = ids.iter().filter_map(|&(group, id)| {
+            let rule = want.marks.rule(group)?.clone();
+            Some((group, Group { id, rule }))
+        });
+        self.groups.replace(marked.collect());
     }
 }
 
@@ -455,6 +457,8 @@ mod tests {
         net::Ipv4Addr,
         sync::{Mutex, MutexGuard, PoisonError},
     };
+
+    use shared::{ProfileId, WgPublicKey};
 
     use super::*;
 
@@ -530,6 +534,12 @@ mod tests {
                     Ok(())
                 }
             }
+        }
+
+        fn starting_with(&self, prefix: &str) -> Vec<String> {
+            let mut names = self.names();
+            names.retain(|name| name.starts_with(prefix));
+            names
         }
 
         fn place(&self, name: &str, pid: u32) -> io::Result<()> {
@@ -639,12 +649,34 @@ mod tests {
         }
     }
 
+    const ALWAYS: AppGroup = AppGroup::Always(None);
+    const WORK: AppGroup = AppGroup::Always(Some(ProfileId::from_hub_key(
+        WgPublicKey::from_bytes([7; 32]),
+    )));
+    const WORK_CGROUP: &str = "groupn-always-0707070707070707";
+
+    fn marks(groups: &[AppGroup]) -> AppMarks {
+        let mut marks = AppMarks::default();
+        for &group in groups {
+            let rule = match group {
+                AppGroup::Never => "/apps/never",
+                AppGroup::Always(None) => "/apps/always",
+                AppGroup::Always(Some(_)) => "/apps/work",
+            };
+            marks.add(group, &rule.parse().unwrap());
+        }
+        marks
+    }
+
     fn want(never: bool, always: bool) -> Want {
+        let never = never.then_some(AppGroup::Never);
+        let groups: Vec<AppGroup> = never.into_iter().chain(always.then_some(ALWAYS)).collect();
+        want_groups(&groups)
+    }
+
+    fn want_groups(groups: &[AppGroup]) -> Want {
         Want {
-            marks: AppMarks {
-                never: never.then(|| "/apps/never".parse().unwrap()),
-                always: always.then(|| "/apps/always".parse().unwrap()),
-            },
+            marks: marks(groups),
             tun: "groupn-router".to_owned(),
             v4: Some(eth0()),
             v6: None,
@@ -683,7 +715,58 @@ mod tests {
         assert!(position(&calls, "table 4752") < calls.len() - 1);
         let ruleset = rig.commands.inputs();
         assert_eq!(ruleset.len(), 1);
-        assert_eq!(ruleset[0], nft::ruleset(&LISTS, "groupn-router"));
+        assert_eq!(
+            ruleset[0],
+            nft::ruleset(&[AppGroup::Never, ALWAYS], "groupn-router")
+        );
+    }
+
+    #[test]
+    fn test_a_named_profiles_group_has_a_cgroup_of_its_own_and_the_always_policy_once() {
+        let mut rig = Rig::new();
+
+        rig.routing.apply(&want_groups(&[ALWAYS, WORK])).unwrap();
+
+        assert_eq!(rig.fs.names(), ["groupn-always", WORK_CGROUP]);
+        let rules = rig
+            .commands
+            .take()
+            .iter()
+            .filter(|call| call.contains("-4 rule add"))
+            .count();
+        assert_eq!(rules, 1);
+        let groups = rig.groups.get();
+        let work = groups.get(WORK).unwrap();
+        assert_eq!(Some(work.id), rig.fs.id(WORK_CGROUP));
+        assert_eq!(work.rule, "/apps/work".parse().unwrap());
+
+        rig.routing.apply(&want_groups(&[WORK])).unwrap();
+
+        assert_eq!(rig.fs.names(), [WORK_CGROUP]);
+        assert_eq!(rig.commands.take(), ["nft -f -"], "the policy stays");
+    }
+
+    #[test]
+    fn test_clear_and_sweep_remove_a_named_profiles_cgroup_an_earlier_run_left() {
+        let mut rig = Rig::new();
+        rig.fs.recreate(WORK_CGROUP);
+
+        rig.routing.sweep();
+
+        assert!(rig.fs.names().is_empty());
+        rig.routing.apply(&want_groups(&[WORK])).unwrap();
+        rig.routing.clear();
+        assert!(rig.fs.names().is_empty());
+    }
+
+    #[test]
+    fn test_place_moves_the_process_into_a_named_profiles_cgroup() {
+        let mut rig = Rig::new();
+        rig.fs.add_user(500, 1000);
+
+        rig.routing.place(WORK, 500, 1000).unwrap();
+
+        assert_eq!(rig.fs.procs(WORK_CGROUP), [500]);
     }
 
     #[test]
@@ -809,7 +892,10 @@ mod tests {
         );
         let ids = (rig.fs.id("groupn-never"), rig.fs.id("groupn-always"));
         assert!(ids.0.is_some() && ids.1.is_some(), "the cgroups stay");
-        assert!(rig.groups.get().always.is_some(), "the owners stay known");
+        assert!(
+            rig.groups.get().get(ALWAYS).is_some(),
+            "the owners stay known"
+        );
     }
 
     #[test]
@@ -919,10 +1005,10 @@ mod tests {
         rig.routing.apply(&want(true, false)).unwrap();
 
         let groups = rig.groups.get();
-        let never = groups.never.unwrap();
+        let never = groups.get(AppGroup::Never).unwrap();
         assert_eq!(Some(never.id), rig.fs.id("groupn-never"));
         assert_eq!(never.rule, "/apps/never".parse().unwrap());
-        assert!(groups.always.is_none());
+        assert!(groups.get(ALWAYS).is_none());
     }
 
     #[test]
@@ -970,7 +1056,7 @@ mod tests {
         let loads = rig.commands.inputs();
         assert!(loads[1].starts_with("table inet groupn_apps\ndelete table inet groupn_apps\n"));
         assert_eq!(
-            rig.groups.get().never.map(|group| group.id),
+            rig.groups.get().get(AppGroup::Never).map(|group| group.id),
             rig.fs.id("groupn-never")
         );
     }
@@ -996,7 +1082,7 @@ mod tests {
         );
         assert_eq!(rig.fs.names(), ["groupn-always"]);
         assert!(!rig.commands.inputs()[1].contains("groupn-never"));
-        assert!(rig.groups.get().never.is_none());
+        assert!(rig.groups.get().get(AppGroup::Never).is_none());
     }
 
     #[test]
@@ -1004,7 +1090,7 @@ mod tests {
         let mut rig = Rig::new();
         rig.routing.apply(&want(true, false)).unwrap();
         rig.fs.add_user(500, 1000);
-        rig.routing.place(RuleListKind::Never, 500, 1000).unwrap();
+        rig.routing.place(AppGroup::Never, 500, 1000).unwrap();
 
         rig.routing.apply(&want(false, false)).unwrap();
 
@@ -1064,7 +1150,7 @@ mod tests {
         let mut rig = Rig::new();
         rig.routing.apply(&want(true, false)).unwrap();
         rig.fs.add_user(7, 1);
-        rig.routing.place(RuleListKind::Never, 7, 1).unwrap();
+        rig.routing.place(AppGroup::Never, 7, 1).unwrap();
         rig.routing.clear();
         assert_eq!(rig.fs.names(), ["groupn-never"]);
         rig.commands.take();
@@ -1121,7 +1207,7 @@ mod tests {
                 .any(|call| call == "ip -4 rule del priority 4750")
         );
         assert_eq!(
-            rig.groups.get().always.map(|group| group.id),
+            rig.groups.get().get(ALWAYS).map(|group| group.id),
             rig.fs.id("groupn-always")
         );
     }
@@ -1228,17 +1314,11 @@ mod tests {
         let mut rig = Rig::new();
         rig.fs.add_user(500, 1000);
 
-        let error = rig
-            .routing
-            .place(RuleListKind::Never, 500, 1001)
-            .unwrap_err();
+        let error = rig.routing.place(AppGroup::Never, 500, 1001).unwrap_err();
 
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert!(rig.fs.names().is_empty());
-        let gone = rig
-            .routing
-            .place(RuleListKind::Never, 501, 1000)
-            .unwrap_err();
+        let gone = rig.routing.place(AppGroup::Never, 501, 1000).unwrap_err();
         assert_eq!(gone.kind(), io::ErrorKind::PermissionDenied);
         assert!(gone.to_string().contains("gone"));
     }
@@ -1248,7 +1328,7 @@ mod tests {
         let mut rig = Rig::new();
         rig.fs.add_user(500, 1000);
 
-        rig.routing.place(RuleListKind::Always, 500, 1000).unwrap();
+        rig.routing.place(ALWAYS, 500, 1000).unwrap();
 
         assert_eq!(rig.fs.procs("groupn-always"), [500]);
         assert_eq!(
@@ -1266,12 +1346,12 @@ mod tests {
         rig.fs.recreate("groupn-always");
         rig.fs.add_user(500, 1000);
 
-        rig.routing.place(RuleListKind::Always, 500, 1000).unwrap();
+        rig.routing.place(ALWAYS, 500, 1000).unwrap();
 
         assert_eq!(rig.commands.take(), ["nft -f -"]);
         assert_eq!(rig.fs.procs("groupn-always"), [500]);
         assert_eq!(
-            rig.groups.get().always.map(|group| group.id),
+            rig.groups.get().get(ALWAYS).map(|group| group.id),
             rig.fs.id("groupn-always")
         );
     }
@@ -1283,7 +1363,7 @@ mod tests {
         rig.commands.take();
         rig.fs.add_user(500, 1000);
 
-        rig.routing.place(RuleListKind::Never, 500, 1000).unwrap();
+        rig.routing.place(AppGroup::Never, 500, 1000).unwrap();
 
         assert_eq!(rig.commands.take(), Vec::<String>::new());
     }
@@ -1292,7 +1372,7 @@ mod tests {
     fn test_a_process_placed_while_nothing_is_marked_stays_in_its_cgroup_when_marks_come() {
         let mut rig = Rig::new();
         rig.fs.add_user(500, 1000);
-        rig.routing.place(RuleListKind::Never, 500, 1000).unwrap();
+        rig.routing.place(AppGroup::Never, 500, 1000).unwrap();
         let id = rig.fs.id("groupn-never");
 
         rig.routing.apply(&want(true, false)).unwrap();
@@ -1325,10 +1405,12 @@ mod lab {
 
     fn want() -> Want {
         Want {
-            marks: AppMarks {
-                never: Some("/apps/never".parse().unwrap()),
-                always: Some("/apps/always".parse().unwrap()),
-            },
+            marks: [
+                (AppGroup::Never, &"/apps/never".parse().unwrap()),
+                (AppGroup::Always(None), &"/apps/always".parse().unwrap()),
+            ]
+            .into_iter()
+            .collect(),
             // The loopback link stands in for the TUN, which these checks do not need.
             tun: "lo".to_owned(),
             v4: None,

@@ -70,6 +70,7 @@ public static class RuleText
             RoutingRule.RuleOneofCase.Ip => rule.Ip,
             RoutingRule.RuleOneofCase.Cidr => rule.Cidr,
             RoutingRule.RuleOneofCase.App => AppPrefix + rule.App.Id,
+            RoutingRule.RuleOneofCase.Port => rule.Port,
             _ => "",
         };
 
@@ -81,6 +82,7 @@ public static class RuleText
             RoutingRule.RuleOneofCase.DomainSuffix => Strings.RuleKindSuffix,
             RoutingRule.RuleOneofCase.Ip => Strings.RuleKindAddress,
             RoutingRule.RuleOneofCase.App => Strings.RuleKindApp,
+            RoutingRule.RuleOneofCase.Port => Strings.RuleKindPorts,
             _ => Strings.RuleKindRange,
         };
 
@@ -151,6 +153,8 @@ public static class RuleText
             RoutingRule.RuleOneofCase.Cidr =>
                 TryNetwork(rule, out _, out var prefix) ? prefix : 0,
             RoutingRule.RuleOneofCase.App => 0,
+            // Ports decide after every address.
+            RoutingRule.RuleOneofCase.Port => -1,
             _ => AddressBits,
         };
 

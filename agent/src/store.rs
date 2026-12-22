@@ -21,6 +21,10 @@
 //! 0.2.x build rolled back to runs it as before; `hub` gives its name and link slot, and
 //! `profiles` holds the other hubs. Both are written only once they say something, so a file of
 //! one profile with its default name on the first slot is exactly what 0.2.x wrote.
+//!
+//! Rules for ports and rules that name a hub (v0.3 M2.2) are saved in `newer_rules`, beside
+//! `rules`, which keeps what 0.2.x reads: rolled back to, such a build runs the rules it knows
+//! and writes the others back untouched.
 
 use std::{
     fmt,
@@ -33,12 +37,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 use shared::{
     AdapterRules, ClientProfile, Exit, HubProfile, LocalService, Peer, PeerName, Profile,
-    ProfileConflict, ProfileId, ProfileName, Protocol, RuleLists, Selection, ServiceEntry,
-    ServiceLevelOverride, Timestamp, tunnel::Slot,
+    ProfileConflict, ProfileId, ProfileName, ProfileNames, Protocol, RuleLists, Selection,
+    ServiceEntry, ServiceLevelOverride, Timestamp, tunnel::Slot,
 };
 use tracing::error;
 
-use crate::SelectedHub;
+use crate::{SelectedHub, pins::Known};
 
 /// The `format` of the file this build writes; a file of another format, but the one before, is
 /// set aside.
@@ -96,6 +100,8 @@ pub struct Saved {
     pub format: String,
     pub profile: Option<ClientProfile>,
     pub selection: Option<Selection>,
+    /// The fields `rules` and, for the rules 0.2.x does not read, `newer_rules`.
+    #[serde(flatten)]
     pub rules: RuleLists,
     /// The rules for network adapters, which may name an adapter that is not present now; absent
     /// in files written before them.
@@ -168,13 +174,27 @@ impl Saved {
             .collect()
     }
 
-    /// The id of the profile `key` names: its name, or its id's text.
-    pub fn find(&self, key: &str) -> Option<ProfileId> {
-        let lower = key.to_ascii_lowercase();
+    /// The selected profile's id; `None` without one.
+    pub fn selected_id(&self) -> Option<ProfileId> {
+        self.profile.as_ref().map(ProfileId::of)
+    }
+
+    /// The name of every hub profile.
+    pub fn names(&self) -> ProfileNames {
         self.hubs()
             .into_iter()
-            .find(|hub| hub.name.as_str() == lower || hub.id().to_text() == key)
-            .map(|hub| hub.id())
+            .map(|hub| (hub.id(), hub.name))
+            .collect()
+    }
+
+    /// The id of the profile `key` names: its name, or its id's text.
+    pub fn find(&self, key: &str) -> Option<ProfileId> {
+        self.names().find(key)
+    }
+
+    /// The peers and services last read, with this device's levels under the selected profile.
+    pub fn known(&self) -> Known {
+        Known::new(&self.directory, &self.service_levels, self.selected_id())
     }
 
     /// The name `name` asked for, or the profile's default, made unique among the profiles
@@ -555,16 +575,34 @@ mod tests {
         }
     }
 
-    /// `full_state` with its hub named and a second hub beside it, as 0.3.0 saves them.
+    /// The level `nas-04`'s SSH has while the second hub is the selected one.
+    fn level_on_oracle() -> ServiceLevelOverride {
+        ServiceLevelOverride {
+            level: shared::AccessLevel::Internet,
+            profile: Some(oracle().id()),
+            ..full_state().service_levels[0].clone()
+        }
+    }
+
+    /// `full_state` with its hub named and a second hub beside it, a rule and a level for that
+    /// hub, and a port rule, as 0.3.0 saves them.
     fn full_state_0_3() -> Saved {
-        Saved {
+        let mut state = Saved {
             hub: Some(SelectedHub {
                 name: "dehost".parse().unwrap(),
                 slot: Slot::FIRST,
             }),
             profiles: vec![oracle()],
             ..full_state()
+        };
+        let discord = RoutingRule::parse("app:discord", DomainMatch::Exact).unwrap();
+        let ports = RoutingRule::parse("udp/50000-65535", DomainMatch::Exact).unwrap();
+        for rule in [&discord, &ports] {
+            state.rules.add(RuleListKind::Always, rule.clone()).unwrap();
         }
+        assert!(state.rules.set_via(&discord, Some(oracle().id())));
+        state.service_levels.push(level_on_oracle());
+        state
     }
 
     #[test]
@@ -596,12 +634,16 @@ mod tests {
             serde_json::from_str(STATE_0_3_0).unwrap();
         let hub = fields.remove("hub").unwrap();
         let profiles = fields.remove("profiles").unwrap();
+        let newer_rules = fields.remove("newer_rules").unwrap();
         let as_0_2: Saved = serde_json::from_value(serde_json::Value::Object(fields)).unwrap();
-        assert_eq!(as_0_2, full_state());
+        let mut known = full_state();
+        known.service_levels.push(level_on_oracle());
+        assert_eq!(as_0_2, known);
 
         let mut unknown = serde_json::Map::new();
         unknown.insert("hub".to_owned(), hub);
         unknown.insert("profiles".to_owned(), profiles);
+        unknown.insert("newer_rules".to_owned(), newer_rules);
         let written = serde_json::to_value(Saved {
             unknown: Unknown(unknown),
             ..as_0_2

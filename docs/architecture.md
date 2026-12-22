@@ -76,7 +76,8 @@ admin mode show as unavailable rather than failing.
 
 Users' view of routing is in [routing.md](routing.md). Underneath, one ordered list decides each
 connection: pinned services, then application rules, then domain and address rules (the more
-specific first), then the profile. Adapter rules then decide where it leaves.
+specific first), then port rules (the narrower first), then the profile. Adapter rules then decide
+where it leaves.
 
 - **Pinned services.** A service at the Internet or Full level is a pinned `/32` and port. While
   the profile would not reach it (Internet, or off), the agent keeps WireGuard up without its
@@ -92,9 +93,17 @@ specific first), then the profile. Adapter rules then decide where it leaves.
   a private FakeIP range, and reads the name from the traffic itself: the TLS server name, the
   HTTP Host header, or the QUIC handshake. Protocols that carry none of these need an address or
   range entry.
+- **Rules for a hub profile.** An *always* rule may name one of the hubs the device has joined, by
+  its WireGuard key. The agent then keeps that hub's exit up beside the selected one, without its
+  WireGuard link when the user has it disconnected, and the router sends the rule's flows to that
+  exit. While the exit is down the evaluator leaves the rule out, so the flow goes to the next
+  entry that matches; an *always* entry that names no hub goes direct instead. The rules are saved
+  in a field of their own that 0.2.x keeps and ignores, so a rollback loses none.
+- **Port rules.** An *always* port entry makes the TUN take all traffic whatever the profile, as
+  no route can select a port; what no entry claims goes straight back out.
 - **Application rules.** On Linux the agent keeps one cgroup per list (`groupn-always`,
-  `groupn-never`) and marks their packets with nftables (`socket cgroupv2`), with `ip` rules
-  that send each mark its own way; an *always* group's table ends in a blackhole, so it fails
+  `groupn-never`), and one per hub that an application rule names, and marks their packets with
+  nftables (`socket cgroupv2`), with `ip` rules that send each mark its own way; an *always* group's table ends in a blackhole, so it fails
   closed. `groupn run` and the app's menu entries start programs in a group. On Windows and
   macOS, while an *always* application rule exists, the TUN takes all traffic and the router
   asks the OS which process owns each new connection (IP Helper's tables on Windows, the process

@@ -286,7 +286,7 @@ impl Core {
         self.runtime.block_on(self.engine.set_apps(list, &packages))
     }
 
-    /// Adds a rules file's rules (`groupn-rules/3`) to the lists.
+    /// Adds a rules file's rules (`groupn-rules/4`) to the lists.
     ///
     /// # Errors
     /// Returns the agent's refusal of the new plan.

@@ -56,6 +56,7 @@ pub fn plan(mode: Mode, pins: &[Pin], server: Ipv4Addr, tunnel_up: bool) -> Rout
         },
         when_down: WhenDown::Wait,
         exit: Some(ProfileId::from_hub_key(WgPublicKey::from_bytes([0; 32]))),
+        others_up: &[],
         hub_addresses: &[server],
         pins: &[],
         apps_capture_all: false,
@@ -70,6 +71,7 @@ pub fn plan(mode: Mode, pins: &[Pin], server: Ipv4Addr, tunnel_up: bool) -> Rout
                 matches: PlanMatch::List {
                     rule: RoutingRule::Ip(address),
                     list: RuleListKind::Never,
+                    via: None,
                 },
                 route: Route::Direct,
             },
@@ -263,7 +265,7 @@ mod tests {
             let plan = plan(mode, &pins, HUB, true);
 
             assert_eq!(
-                plan.entries[0].list_entry().map(|(rule, _)| rule),
+                plan.entries[0].list_entry().map(|entry| entry.rule),
                 Some(&RoutingRule::Ip(SERVICE))
             );
             assert_eq!(plan.entries[0].route, Route::Direct);

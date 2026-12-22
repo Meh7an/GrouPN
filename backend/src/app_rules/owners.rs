@@ -1,54 +1,57 @@
 //! Who owns a flow that reaches the TUN: the cgroup its socket was made in, mapped to the rule
 //! list it stands for.
 //!
-//! The cgroup says which list launched the application, not which application it is, so the
-//! owner reported for a flow is a rule of that list (the one the router handed the platform in
-//! `AppMarks`). The router then decides the flow as it decides that rule, which puts it before
+//! The cgroup says which group's launch started the application, not which application it is, so
+//! the owner reported for a flow is a rule of that group (the one the router handed the platform
+//! in `AppMarks`). The router then decides the flow as it decides that rule, which puts it before
 //! the domain and address rules exactly as a rule of any OS does.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
-use router::{FlowKey, FlowOwners};
-use shared::{AppId, Protocol, RuleListKind};
+use router::{AppGroup, FlowKey, FlowOwners};
+use shared::{AppId, Protocol};
 
 use super::diag::Socket;
 use crate::batch::{Batched, Table};
 
-/// One list's cgroup and the rule that stands for its applications.
+/// One group's cgroup and the rule that stands for its applications.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub id: u64,
     pub rule: AppId,
 }
 
-/// The marked lists' cgroups, as the agent made them.
+/// The marked groups' cgroups, as the agent made them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Groups {
-    pub never: Option<Group>,
-    pub always: Option<Group>,
-}
+pub struct Groups(BTreeMap<AppGroup, Group>);
 
 impl Groups {
-    /// Sets or clears the group of `list`.
-    pub fn set(&mut self, list: RuleListKind, group: Option<Group>) {
-        match list {
-            RuleListKind::Never => self.never = group,
-            RuleListKind::Always => self.always = group,
-        }
+    /// The cgroup of `group`, when it is marked.
+    #[cfg(test)]
+    pub fn get(&self, group: AppGroup) -> Option<&Group> {
+        self.0.get(&group)
     }
 
-    /// Whether no list is marked.
+    /// Whether no group is marked.
     pub fn is_empty(&self) -> bool {
-        self.never.is_none() && self.always.is_none()
+        self.0.is_empty()
     }
 
     /// The rule that stands for the applications of the cgroup `id`.
     pub fn owner(&self, id: u64) -> Option<&AppId> {
-        [&self.never, &self.always]
-            .into_iter()
-            .flatten()
+        self.0
+            .values()
             .find(|group| group.id == id)
             .map(|group| &group.rule)
+    }
+}
+
+impl FromIterator<(AppGroup, Group)> for Groups {
+    fn from_iter<I: IntoIterator<Item = (AppGroup, Group)>>(groups: I) -> Self {
+        Self(groups.into_iter().collect())
     }
 }
 
@@ -163,6 +166,8 @@ mod tests {
         sync::atomic::{AtomicU32, Ordering},
     };
 
+    use shared::{ProfileId, WgPublicKey};
+
     use super::*;
 
     const TUN: Ipv4Addr = Ipv4Addr::new(198, 19, 0, 1);
@@ -188,18 +193,24 @@ mod tests {
         }
     }
 
+    const WORK: u64 = 300;
+
     fn groups() -> Arc<SharedGroups> {
+        let hub = ProfileId::from_hub_key(WgPublicKey::from_bytes([7; 32]));
         let groups = SharedGroups::default();
-        groups.replace(Groups {
-            never: Some(Group {
-                id: NEVER,
-                rule: "/apps/never".parse().unwrap(),
-            }),
-            always: Some(Group {
-                id: ALWAYS,
-                rule: "/apps/always".parse().unwrap(),
-            }),
-        });
+        groups.replace(
+            [
+                (AppGroup::Never, NEVER, "/apps/never"),
+                (AppGroup::Always(None), ALWAYS, "/apps/always"),
+                (AppGroup::Always(Some(hub)), WORK, "/apps/work"),
+            ]
+            .into_iter()
+            .map(|(group, id, rule)| {
+                let rule = rule.parse().unwrap();
+                (group, Group { id, rule })
+            })
+            .collect(),
+        );
         Arc::new(groups)
     }
 
@@ -242,6 +253,7 @@ mod tests {
                 socket(TUN, 40000, REMOTE, Some(NEVER)),
                 socket(TUN, 40001, REMOTE, Some(ALWAYS)),
                 socket(TUN, 40002, REMOTE, Some(7)),
+                socket(TUN, 40004, REMOTE, Some(WORK)),
             ],
             ..Fixed::default()
         });
@@ -251,12 +263,19 @@ mod tests {
             flow(Protocol::Tcp, 40001),
             flow(Protocol::Tcp, 40002),
             flow(Protocol::Tcp, 40003),
+            flow(Protocol::Tcp, 40004),
         ]);
 
         assert_eq!(
             found,
-            [id("/apps/never"), id("/apps/always"), None, None],
-            "a cgroup that is no list's, and a flow with no socket, have no owner"
+            [
+                id("/apps/never"),
+                id("/apps/always"),
+                None,
+                None,
+                id("/apps/work")
+            ],
+            "a cgroup that is no group's, and a flow with no socket, have no owner"
         );
     }
 
@@ -378,15 +397,12 @@ mod tests {
     }
 
     #[test]
-    fn test_groups_name_the_rule_of_a_cgroup_and_forget_a_cleared_one() {
-        let mut groups = groups().get();
+    fn test_groups_name_the_rule_of_a_cgroup_and_no_other() {
+        let groups = groups().get();
+
         assert_eq!(groups.owner(NEVER), id("/apps/never").as_ref());
-
-        groups.set(RuleListKind::Never, None);
-
-        assert_eq!(groups.owner(NEVER), None);
+        assert_eq!(groups.owner(7), None);
         assert!(!groups.is_empty());
-        groups.set(RuleListKind::Always, None);
-        assert!(groups.is_empty());
+        assert!(Groups::default().is_empty());
     }
 }

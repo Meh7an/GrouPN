@@ -21,7 +21,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use contract::v1::{self, agent_client::AgentClient};
 use ipc::Endpoint;
-use shared::{AgentStatus, Overlay};
+use shared::{AgentStatus, Overlay, ProfileNames};
 use tonic::transport::Channel;
 
 type Client = AgentClient<Channel>;
@@ -158,16 +158,20 @@ enum UpdateCommand {
 enum RulesCommand {
     /// Both lists, in the order the rules were added.
     List,
-    /// Adds an address, a range, a domain or an application (`app:/usr/bin/firefox`) to the end
-    /// of a list.
+    /// Adds an address, a range, a domain, an application (`app:/usr/bin/firefox`) or ports
+    /// (`tcp/443`, `udp/50000-65535`) to the end of a list.
     Add {
         list: ListArg,
         value: String,
         /// A domain matches itself only, not its subdomains.
         #[arg(long)]
         exact: bool,
+        /// The hub profile an always rule goes through, by name or id; whichever is selected
+        /// when left out.
+        #[arg(long, value_name = "PROFILE")]
+        via: Option<String>,
     },
-    /// Replaces a rule: a new value, the other list, or both.
+    /// Replaces a rule: a new value, the other list, another hub profile, or several of them.
     Update {
         /// The rule as listed.
         rule: String,
@@ -180,10 +184,16 @@ enum RulesCommand {
         /// The new domain matches itself only.
         #[arg(long)]
         exact: bool,
+        /// The hub profile an always rule goes through, by name or id; unchanged when left out.
+        #[arg(long, value_name = "PROFILE", conflicts_with = "via_selected")]
+        via: Option<String>,
+        /// The rule goes through whichever hub profile is selected again.
+        #[arg(long)]
+        via_selected: bool,
     },
     /// Removes a rule from whichever list holds it.
     Remove { rule: String },
-    /// Adds the rules of a rules file (groupn-rules/1, 2 or 3) to the end of their lists, and
+    /// Adds the rules of a rules file (groupn-rules/1 to 4) to the end of their lists, and
     /// sets the adapter rules of its `[adapters]` section.
     Import {
         file: PathBuf,
@@ -521,19 +531,29 @@ async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
                     } else {
                         None
                     };
-                    print!("{}", show::rules(&rules, status.as_ref()));
+                    let names = if rules.entries().any(|entry| entry.via.is_some()) {
+                        profiles::names(client).await?
+                    } else {
+                        ProfileNames::default()
+                    };
+                    print!("{}", show::rules(&rules, status.as_ref(), &names));
                     Ok(())
                 }
                 Some(v1::list_rules_response::Result::Error(error)) => Err(refused(error)),
                 None => bail!("the agent sent an empty answer"),
             }
         }
-        RulesCommand::Add { list, value, exact } => {
+        RulesCommand::Add {
+            list,
+            value,
+            exact,
+            via,
+        } => {
             let request = v1::AddRuleRequest {
                 list: v1::RuleList::from(list).into(),
                 value,
                 domain_match: domain_match(exact).into(),
-                profile: None,
+                profile: via,
             };
             let answer = client.add_rule(request).await?;
             stored(answer.into_inner().result.map(|result| match result {
@@ -546,6 +566,8 @@ async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
             to,
             list,
             exact,
+            via,
+            via_selected,
         } => {
             let (old, current) = listed_rule(client, &rule).await?;
             let request = v1::UpdateRuleRequest {
@@ -553,7 +575,8 @@ async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
                 value: to.unwrap_or(rule),
                 domain_match: domain_match(exact).into(),
                 rule: Some(old),
-                profile: None,
+                // Empty asks for the selected profile; unset keeps the rule's.
+                profile: via.or_else(|| via_selected.then(String::new)),
             };
             let answer = client.update_rule(request).await?;
             stored(answer.into_inner().result.map(|result| match result {

@@ -180,8 +180,10 @@ fn client_config(
     outbound: VlessOutbound,
     lists: &RuleLists,
 ) -> ClientConfig {
-    // These files are for sing-box, which gets no per-application rules from them.
-    let lists = &lists.without_apps();
+    // These files are for sing-box, which gets no per-application and no port rules from them,
+    // and which knows this one hub alone.
+    let lists = &lists
+        .filtered(|entry| !entry.rule.is_app() && !entry.rule.is_port() && entry.via.is_none());
     let tag = exit.as_str();
     let node = profile.peer.kind() == DeviceKind::Node;
     let want_lan = kind.uses_overlay();
@@ -191,7 +193,7 @@ fn client_config(
     let entries = rules::most_specific_first(lists);
     let runs = rules::runs(&entries);
     let has_always = !lists.list(RuleListKind::Always).is_empty();
-    let has_domains = entries.iter().any(|(rule, _)| rules::is_domain(rule));
+    let has_domains = entries.iter().any(|entry| entry.rule.is_domain());
     let never_domains = !rules::domain_names(lists, RuleListKind::Never).is_empty();
     let lan_capture = !want_net && has_always;
     let fake_ip = lan_capture && !rules::domain_names(lists, RuleListKind::Always).is_empty();
