@@ -5,6 +5,7 @@ using GrouPN.ViewModels;
 using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Agent;
 using GrouPN.ViewModels.Diagnostics;
+using GrouPN.ViewModels.Hubs;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Rules;
 using GrouPN.ViewModels.Settings;
@@ -90,6 +91,7 @@ public partial class App : Application
         var shell = new ShellViewModel(
             _gateway,
             status,
+            new HubsViewModel(_gateway, new WindowsClipboard()),
             new FirstRunViewModel(_gateway, picker),
             lan,
             rules,
@@ -100,10 +102,20 @@ public partial class App : Application
 
         var quit = new RelayCommand(Quit);
         _main = new MainWindow(shell, quit);
-        _popup = new TrayPopupWindow(status, OpenMain);
+        void OpenHubs()
+        {
+            // Execute alone would open the page over first run or while the service is away.
+            if (shell.ShowHubsCommand.CanExecute(null))
+            {
+                shell.ShowHubsCommand.Execute(null);
+            }
+            OpenMain();
+        }
+        _popup = new TrayPopupWindow(status, OpenMain, OpenHubs);
         _popup.Prewarm();
         _tray = new TrayIcon(
             status,
+            shell.Hubs,
             lan,
             new RelayCommand(TogglePopup),
             new RelayCommand(OpenMain),
@@ -112,6 +124,7 @@ public partial class App : Application
                 shell.ShowPeersCommand.Execute(null);
                 OpenMain();
             }),
+            new RelayCommand(OpenHubs),
             quit);
         // The tray menu lists the peers, so they are read while connected with no page shown.
         lan.SetBackground(true);

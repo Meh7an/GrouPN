@@ -14,10 +14,24 @@
 
     <ScrollViewer>
         <StackPanel Padding="16,12,16,16" Spacing="12">
-            <TextBlock
-                AutomationProperties.HeadingLevel="Level1"
-                Style="{StaticResource SubtitleTextBlockStyle}"
-                Text="{x:Bind Admin.Title, Mode=OneWay}" />
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    VerticalAlignment="Center"
+                    AutomationProperties.HeadingLevel="Level1"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Text="{x:Bind Admin.Title, Mode=OneWay}"
+                    TextWrapping="Wrap" />
+                <HyperlinkButton
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Command="{x:Bind ShowHubs, Mode=OneWay}"
+                    Content="{x:Bind vm:Strings.ChangeHub}"
+                    Visibility="{x:Bind local:AdminView.ShowsChangeHub(Admin.Section, Admin.HasHubName), Mode=OneWay}" />
+            </Grid>
 
             <!-- Unavailable: the server answers admin only over the VPN in LAN or Full. -->
             <StackPanel
@@ -155,6 +169,12 @@
                             Title="{x:Bind vm:Strings.AdminHubAudit}" />
                     </StackPanel>
                 </Border>
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AdminOtherHubNote}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Admin.HasHubName, Mode=OneWay}" />
             </StackPanel>
 
             <!-- Peers and Bundles share the list and its messages. -->

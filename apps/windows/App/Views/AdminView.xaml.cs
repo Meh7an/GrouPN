@@ -1,3 +1,4 @@
+using System.Windows.Input;
 using GrouPN.ViewModels;
 using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Local;
@@ -32,9 +33,22 @@ public sealed partial class AdminView : UserControl, IAdminPeersHost
         typeof(AdminView),
         new PropertyMetadata(null));
 
+    public static readonly DependencyProperty ShowHubsProperty = DependencyProperty.Register(
+        nameof(ShowHubs),
+        typeof(ICommand),
+        typeof(AdminView),
+        new PropertyMetadata(null));
+
     public AdminView()
     {
         InitializeComponent();
+    }
+
+    /// <summary>Change hub, which opens the Hubs page.</summary>
+    public ICommand? ShowHubs
+    {
+        get => (ICommand?)GetValue(ShowHubsProperty);
+        set => SetValue(ShowHubsProperty, value);
     }
 
     public AdminViewModel? Admin
@@ -51,6 +65,10 @@ public sealed partial class AdminView : UserControl, IAdminPeersHost
     /// </summary>
     public static Visibility Shows(AdminSection section, int index) =>
         (int)section == index ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Only the areas' page, whose title names the hub, leads to the others.</summary>
+    public static Visibility ShowsChangeHub(AdminSection section, bool hasHubName) =>
+        section == AdminSection.Hub && hasHubName ? Visibility.Visible : Visibility.Collapsed;
 
     public static Visibility ShowsPeerList(AdminSection section) =>
         section is AdminSection.Peers or AdminSection.Bundles

@@ -28,7 +28,7 @@ public sealed partial class PeersView : UserControl
     {
         if (args.ClickedItem is PeerRow row)
         {
-            Shell?.OpenPeer(row.Name);
+            Shell?.OpenPeer(row);
         }
     }
 }

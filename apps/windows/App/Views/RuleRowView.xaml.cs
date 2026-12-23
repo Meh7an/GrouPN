@@ -32,6 +32,15 @@ public sealed partial class RuleRowView : UserControl
         set => SetValue(RowProperty, value);
     }
 
+    /// <summary>An always rule that works has the solid tag.</summary>
+    public static Visibility IsSolid(bool isAlways, bool isInactive) =>
+        isAlways && !isInactive ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>
+    /// A long path is cut after two lines, unless a hub follows it: 0 shows every line.
+    /// </summary>
+    public static int DetailLines(RowHub hub) => hub.Through is null ? 2 : 0;
+
     private async void OnEdit(object sender, RoutedEventArgs args)
     {
         if (Row is { } row && Host() is { } host)

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
   The left-click popup at the tray icon (design/screens/ScreenTray.dc.html): the Status content
-  at popup size, no tabs, plus Open GrouPN.
+  at popup size, no tabs, plus Open GrouPN; where there are several hubs, also how many are
+  connected and Manage hubs (design/screens/ScreenTrayHubs.dc.html).
 -->
 <Window
     x:Class="GrouPN.Views.TrayPopupWindow"
@@ -69,6 +70,23 @@
                 Text="{x:Bind vm:Strings.ProfileHint}"
                 TextWrapping="WrapWholeWords"
                 Visibility="{x:Bind ViewModel.IsProfileHintVisible, Mode=OneWay}" />
+            <Grid
+                ColumnSpacing="8"
+                Visibility="{x:Bind ViewModel.IsHubsRowVisible, Mode=OneWay}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    VerticalAlignment="Center"
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind ViewModel.PopupHubsLine, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords" />
+                <HyperlinkButton
+                    Grid.Column="1"
+                    Click="OnManageHubsClick"
+                    Content="{x:Bind vm:Strings.ManageHubs}" />
+            </Grid>
             <TextBlock
                 HorizontalAlignment="Center"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"

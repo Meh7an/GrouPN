@@ -63,6 +63,9 @@
                             Command="{x:Bind Shell.ShowImportCommand}"
                             Text="{x:Bind vm:Strings.MoreImportBundle}" />
                         <MenuFlyoutItem
+                            Command="{x:Bind Shell.ShowHubsCommand}"
+                            Text="{x:Bind vm:Strings.MoreHubs}" />
+                        <MenuFlyoutItem
                             Command="{x:Bind Shell.ShowAdaptersCommand}"
                             Text="{x:Bind vm:Strings.AdaptersMenu}" />
                         <MenuFlyoutItem
@@ -122,6 +125,7 @@
                 <views:StatusView
                     ShowAdapters="{x:Bind Shell.ShowAdaptersCommand}"
                     ShowDiagnostics="{x:Bind Shell.ShowDiagnosticsCommand}"
+                    ShowHubs="{x:Bind Shell.ShowHubsCommand}"
                     ShowRules="{x:Bind Shell.ShowRulesCommand}"
                     ShowServices="{x:Bind Shell.ShowServicesCommand}"
                     ViewModel="{x:Bind Shell.Status}"
@@ -143,6 +147,7 @@
                     Visibility="{x:Bind local:MainPage.Is(Shell.Page, 6), Mode=OneWay}" />
                 <views:AdminView
                     Admin="{x:Bind Shell.Admin}"
+                    ShowHubs="{x:Bind Shell.ShowHubsCommand}"
                     Visibility="{x:Bind local:MainPage.Is(Shell.Page, 7), Mode=OneWay}" />
                 <views:DiagnosticsView
                     Diagnostics="{x:Bind Shell.Diagnostics}"
@@ -153,6 +158,10 @@
                 <views:AdaptersView
                     Adapters="{x:Bind Shell.Adapters}"
                     Visibility="{x:Bind local:MainPage.Is(Shell.Page, 10), Mode=OneWay}" />
+                <views:HubsView
+                    AddHub="{x:Bind Shell.ShowAddHubCommand}"
+                    Hubs="{x:Bind Shell.Hubs}"
+                    Visibility="{x:Bind local:MainPage.Is(Shell.Page, 11), Mode=OneWay}" />
             </Grid>
         </ContentControl>
     </Grid>

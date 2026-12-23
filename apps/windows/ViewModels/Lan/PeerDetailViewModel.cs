@@ -10,11 +10,13 @@ namespace GrouPN.ViewModels.Lan;
 public sealed partial class PeerDetailViewModel : ObservableObject
 {
     private readonly EventHandler _onSnapshot;
+    private readonly string _address;
 
-    internal PeerDetailViewModel(LanViewModel lan, string name)
+    internal PeerDetailViewModel(LanViewModel lan, string name, string address)
     {
         Lan = lan;
         Name = name;
+        _address = address;
         SubnetHint = Names.Format(Strings.SubnetHint, name);
         NoServicesText = Names.Format(Strings.NoServicesAnnounced, name);
         _onSnapshot = (_, _) => Render();
@@ -74,7 +76,7 @@ public sealed partial class PeerDetailViewModel : ObservableObject
     private void Render()
     {
         var snapshot = Lan.Snapshot;
-        if (snapshot?.Find(Name) is not { } status)
+        if (snapshot?.Find(Name, _address) is not { } status)
         {
             // Without a read (not connected), the page shows the LAN's own message instead.
             IsGone = snapshot is not null;
@@ -93,7 +95,8 @@ public sealed partial class PeerDetailViewModel : ObservableObject
         SubnetsLabel = Subnets.Count == 1
             ? Strings.PublishedSubnetOne
             : Strings.PublishedSubnetMany;
-        Services = [.. snapshot.ServicesOf(Name).Select(entry => snapshot.Row(entry, Lan.Text))];
+        Services = [.. snapshot.ServicesOf(Name)
+            .Select(entry => snapshot.Row(entry, Lan.Text, Lan.HubName))];
         IsServicesVisible = !IsPhone;
         IsNoServicesVisible = !IsPhone && Services.Count == 0;
     }

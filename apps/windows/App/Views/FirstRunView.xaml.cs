@@ -32,7 +32,10 @@ public sealed partial class FirstRunView : UserControl
         set => SetValue(ViewModelProperty, value);
     }
 
-    /// <summary>"Set up GrouPN" on first run, "Import bundle" from More.</summary>
+    /// <summary>
+    /// "Set up GrouPN" on first run, "Import bundle" from More, "Add hub" or "Replace office"
+    /// once a hub is there.
+    /// </summary>
     public string Heading
     {
         get => (string)GetValue(HeadingProperty);

@@ -40,6 +40,12 @@ public sealed partial class StatusView : UserControl
         typeof(StatusView),
         new PropertyMetadata(null));
 
+    public static readonly DependencyProperty ShowHubsProperty = DependencyProperty.Register(
+        nameof(ShowHubs),
+        typeof(ICommand),
+        typeof(StatusView),
+        new PropertyMetadata(null));
+
     private readonly UISettings _settings = new();
 
     public StatusView()
@@ -84,14 +90,26 @@ public sealed partial class StatusView : UserControl
         set => SetValue(ShowRulesProperty, value);
     }
 
+    /// <summary>The Hubs row's Manage hubs, which opens the Hubs page.</summary>
+    public ICommand? ShowHubs
+    {
+        get => (ICommand?)GetValue(ShowHubsProperty);
+        set => SetValue(ShowHubsProperty, value);
+    }
+
+    /// <summary>The address starts its row where its label sits over it, else after it.</summary>
+    public static int AddressColumn(bool labelOver) => labelOver ? 0 : 1;
+
+    public static int AddressSpan(bool labelOver) => labelOver ? 2 : 1;
+
     /// <summary>
-    /// Change exit route and Adapters sit beside their rows' text, or under it once large text
-    /// would squeeze the text out.
+    /// Manage hubs, Change exit route and Adapters sit beside their rows' text, or under it once
+    /// large text would squeeze the text out.
     /// </summary>
     private void PlaceExitLink()
     {
         var stacked = TextScale.IsLarge(_settings);
-        foreach (var link in new[] { ExitLink, NetworkLink })
+        foreach (var link in new[] { HubsLink, ExitLink, NetworkLink })
         {
             Grid.SetRow(link, stacked ? 1 : 0);
             Grid.SetColumn(link, stacked ? 0 : 2);

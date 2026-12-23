@@ -61,6 +61,8 @@ public sealed record PeerRow(
 /// <param name="LevelIndex">The level menu's checked choice, as <see cref="LevelText"/>'s.</param>
 /// <param name="DefaultChoice">The menu's first choice: the peer's level, named.</param>
 /// <param name="IsKept">From the saved list: reachable now by its level.</param>
+/// <param name="IsForHub">This device's own level is for the selected hub alone.</param>
+/// <param name="Hub">The selected hub's name where there are several; null with one.</param>
 public sealed record ServiceRow(
     string Peer,
     string Name,
@@ -78,8 +80,19 @@ public sealed record ServiceRow(
     string AccessLine = "",
     int LevelIndex = LevelText.DefaultIndex,
     string DefaultChoice = "",
-    bool IsKept = false)
+    bool IsKept = false,
+    bool IsForHub = false,
+    string? Hub = null)
 {
+    /// <summary>The level menu offers a level for the selected hub alone.</summary>
+    public bool HasHubChoice => Hub is not null;
+
+    /// <summary>The peer's own choice holds for every hub, so there is no level to narrow.</summary>
+    public bool CanSetHubOnly => HasHubChoice && LevelIndex != LevelText.DefaultIndex;
+
+    /// <summary>"Only while home is selected".</summary>
+    public string HubOnlyLabel => Names.Format(Strings.LevelOnlyWhileSelected, Hub ?? "");
+
     public bool HasNote => Note is not null;
 
     public bool CanOpen => Link is not null;

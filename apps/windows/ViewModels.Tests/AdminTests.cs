@@ -1,3 +1,4 @@
+using System.Net;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Admin;
 
@@ -308,14 +309,16 @@ public sealed class AdminTests
         Assert.IsNotNull(AddPeerForm.CheckName("-desk"));
         Assert.IsNotNull(AddPeerForm.CheckName(new string('a', 64)));
 
-        Assert.IsNull(AddPeerForm.CheckSubnets(["192.168.50.0/24", "10.1.0.0/16"]));
-        Assert.IsNotNull(AddPeerForm.CheckSubnets(["192.168.50.1/24"]), "host bits set");
-        Assert.IsNotNull(AddPeerForm.CheckSubnets(["192.168.050.0/24"]), "a leading zero");
-        Assert.IsNotNull(AddPeerForm.CheckSubnets(["10.66.0.0/16"]), "holds the overlay");
-        Assert.IsNotNull(AddPeerForm.CheckSubnets(["10.0.0.0/8"]), "holds the overlay");
-        Assert.IsNotNull(AddPeerForm.CheckSubnets(["192.168.50.0/24", "192.168.50.0/24"]));
+        var overlay = IPNetwork.Parse("10.66.0.0/24");
+        string? Check(params string[] subnets) => AddPeerForm.CheckSubnets(subnets, overlay);
+        Assert.IsNull(Check("192.168.50.0/24", "10.1.0.0/16"));
+        Assert.IsNotNull(Check("192.168.50.1/24"), "host bits set");
+        Assert.IsNotNull(Check("192.168.050.0/24"), "a leading zero");
+        Assert.IsNotNull(Check("10.66.0.0/16"), "holds the overlay");
+        Assert.IsNotNull(Check("10.0.0.0/8"), "holds the overlay");
+        Assert.IsNotNull(Check("192.168.50.0/24", "192.168.50.0/24"));
 
-        var phone = new AddPeerForm("10.66.0.") { Subnets = "not a subnet", KindIndex = 1 };
+        var phone = new AddPeerForm(overlay) { Subnets = "not a subnet", KindIndex = 1 };
         phone.Name = "phone-06";
         phone.Host.Input = "40";
         Assert.IsTrue(phone.CanAdd, "a phone's subnets are ignored");

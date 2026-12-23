@@ -13,7 +13,8 @@ public readonly record struct ParsedRule(RoutingRule? Rule, string? Error);
 /// Reads rules the way the agent does (shared's <c>RoutingRule::parse</c>), so a form can say
 /// what is wrong before anything is sent, and orders them the way the router decides
 /// (overlay-core's <c>most_specific_first</c>): domains before addresses, a longer domain before
-/// its parents, an exact domain before a suffix of the same name, a longer prefix first.
+/// its parents, an exact domain before a suffix of the same name, a longer prefix first, and
+/// ports last, fewer ports first.
 /// </summary>
 public static class RuleText
 {
@@ -27,8 +28,8 @@ public static class RuleText
     private const int AddressBits = 32;
 
     /// <summary>
-    /// Parses a domain, an IPv4 address or an IPv4 range. <paramref name="match"/> applies to
-    /// domains only. A /32 range is the address itself, as the agent stores it.
+    /// Parses a domain, an IPv4 address, an IPv4 range or ports. <paramref name="match"/> applies
+    /// to domains only. A /32 range is the address itself, as the agent stores it.
     /// </summary>
     public static ParsedRule Parse(string text, DomainMatch match)
     {
@@ -40,6 +41,12 @@ public static class RuleText
         if (input.StartsWith(AppPrefix, StringComparison.Ordinal))
         {
             return ParseApp(input[AppPrefix.Length..]);
+        }
+        if (LooksLikePorts(input))
+        {
+            return TryPorts(input, out var ports)
+                ? new ParsedRule(new RoutingRule { Port = ports.ToString() }, null)
+                : Invalid(Names.Format(Strings.RulePortsInvalid, input));
         }
         if (input.Contains('/'))
         {
@@ -54,11 +61,21 @@ public static class RuleText
         return ParseDomain(input, match);
     }
 
-    /// <summary>Whether the text is an address or range rather than a domain.</summary>
+    /// <summary>Whether the text is an address, a range or ports rather than a domain.</summary>
     public static bool LooksLikeAddress(string text)
     {
         var input = text.Trim();
-        return input.Length > 0 && input.All(c => char.IsAsciiDigit(c) || c is '.' or '/');
+        return input.Contains('/')
+            || (input.Length > 0 && input.All(c => char.IsAsciiDigit(c) || c is '.'));
+    }
+
+    /// <summary>
+    /// Whether the text is written as ports, so that the form says what port rules cover.
+    /// </summary>
+    public static bool LooksLikePorts(string text)
+    {
+        var protocol = text.Trim().Split('/', 2);
+        return protocol.Length == 2 && ProtocolNamed(protocol[0]) is not null;
     }
 
     /// <summary>The rule's value as the lists show it: a name, an address or a range.</summary>
@@ -140,6 +157,12 @@ public static class RuleText
             var parent = broader.DomainSuffix;
             return name == parent || name.EndsWith("." + parent, StringComparison.Ordinal);
         }
+        if (TryPorts(rule.Port, out var ports) && TryPorts(broader.Port, out var wider))
+        {
+            return ports.Protocol == wider.Protocol
+                && wider.First <= ports.First
+                && ports.Last <= wider.Last;
+        }
         return TryNetwork(rule, out var address, out _)
             && TryNetwork(broader, out var network, out var prefix)
             && (address & Mask(prefix)) == network;
@@ -153,10 +176,45 @@ public static class RuleText
             RoutingRule.RuleOneofCase.Cidr =>
                 TryNetwork(rule, out _, out var prefix) ? prefix : 0,
             RoutingRule.RuleOneofCase.App => 0,
-            // Ports decide after every address.
-            RoutingRule.RuleOneofCase.Port => -1,
+            // Ports decide after every address, fewer of them first.
+            RoutingRule.RuleOneofCase.Port =>
+                TryPorts(rule.Port, out var ports) ? ports.First - ports.Last - 1 : int.MinValue,
             _ => AddressBits,
         };
+
+    /// <summary>The ports a rule names, both ends included.</summary>
+    private readonly record struct PortRange(string Protocol, int First, int Last)
+    {
+        public override string ToString() =>
+            First == Last
+                ? string.Create(CultureInfo.InvariantCulture, $"{Protocol}/{First}")
+                : string.Create(CultureInfo.InvariantCulture, $"{Protocol}/{First}-{Last}");
+    }
+
+    private static string? ProtocolNamed(string name) =>
+        name.ToLowerInvariant() is "tcp" or "udp" ? name.ToLowerInvariant() : null;
+
+    /// <summary>Reads "tcp/443" or "udp/50000-65535", as shared's <c>PortRule</c> does.</summary>
+    private static bool TryPorts(string text, out PortRange ports)
+    {
+        ports = default;
+        var parts = text.Split('/', 2);
+        if (parts.Length != 2 || ProtocolNamed(parts[0]) is not { } protocol)
+        {
+            return false;
+        }
+        var ends = parts[1].Split('-', 2);
+        if (!TryPort(ends[0], out var first) || !TryPort(ends[^1], out var last) || last < first)
+        {
+            return false;
+        }
+        ports = new PortRange(protocol, first, last);
+        return true;
+    }
+
+    private static bool TryPort(string text, out ushort port) =>
+        ushort.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out port)
+        && port > 0;
 
     private static int Labels(string name) => name.Split('.').Length;
 

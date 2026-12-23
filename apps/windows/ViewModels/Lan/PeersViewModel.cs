@@ -2,7 +2,10 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace GrouPN.ViewModels.Lan;
 
-/// <summary>The Peers view: search, "5 peers · 4 online", and one row per peer.</summary>
+/// <summary>
+/// The Peers view: search, "5 peers · 4 online" (or "5 peers on home · 4 online" where there are
+/// several hubs), and one row per peer.
+/// </summary>
 public sealed partial class PeersViewModel : ObservableObject
 {
     private readonly LanViewModel _lan;
@@ -44,7 +47,7 @@ public sealed partial class PeersViewModel : ObservableObject
         var online = peers.Count(status => LanText.IsOnline(status.Presence));
         CountLine = Names.Format(
             Strings.PeersCount,
-            LanText.Count(peers.Count, Strings.PeersOne, Strings.PeersMany),
+            _lan.OnHub(LanText.Count(peers.Count, Strings.PeersOne, Strings.PeersMany)),
             Names.Format(Strings.OnlineCount, online));
         var query = Query.Trim();
         Rows = snapshot is null

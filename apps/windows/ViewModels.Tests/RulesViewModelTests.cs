@@ -223,7 +223,7 @@ public sealed class RulesViewModelTests
     [DataRow("https://example.com/", "https://example.com/" + RangeHelp)]
     [DataRow("-bad.example", "-bad.example" + DomainHelp)]
     [DataRow("example.123", "example.123 isn't a valid domain: its last part is all digits.")]
-    [DataRow("   ", "Enter a domain, an address or a range.")]
+    [DataRow("   ", "Enter a domain, an address, a range or ports.")]
     public void The_form_refuses_what_the_agent_refuses(string value, string error)
     {
         var editor = NewRules().CreateEditor(null);

@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using System.Windows.Input;
+using CommunityToolkit.Mvvm.Input;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels;
+using GrouPN.ViewModels.Hubs;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Status;
 using H.NotifyIcon;
@@ -23,6 +25,7 @@ internal sealed class TrayIcon : IDisposable
         @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
     private readonly StatusViewModel _status;
+    private readonly HubsViewModel _hubs;
     private readonly LanViewModel _lan;
     private readonly TaskbarIcon _icon;
     private readonly MenuFlyout _menu = new();
@@ -30,6 +33,10 @@ internal sealed class TrayIcon : IDisposable
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
     private readonly MenuFlyoutItem _stateLine = new() { IsEnabled = false };
     private readonly MenuFlyoutItem _heroItem;
+    private readonly MenuFlyoutSubItem _hubMenu = new() { Text = Strings.HubsTitle };
+    private readonly ICommand _selectHub;
+    private readonly ICommand _switchHub;
+    private readonly ICommand _manageHubs;
     private readonly MenuFlyoutSubItem _profileMenu;
     private readonly MenuFlyoutSubItem _exitMenu;
     private readonly List<(RadioMenuFlyoutItem Item, Profile Profile)> _profiles = [];
@@ -43,14 +50,20 @@ internal sealed class TrayIcon : IDisposable
 
     public TrayIcon(
         StatusViewModel status,
+        HubsViewModel hubs,
         LanViewModel lan,
         ICommand togglePopup,
         ICommand openMain,
         ICommand showAllPeers,
+        ICommand manageHubs,
         ICommand quit)
     {
         _status = status;
+        _hubs = hubs;
         _lan = lan;
+        _selectHub = HubCommand(hub => hubs.SelectAsync(hub.Id));
+        _switchHub = HubCommand(hub => hubs.SetConnectedAsync(hub.Id, connected: !hub.IsOn));
+        _manageHubs = manageHubs;
         _dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
 
         _heroItem = new MenuFlyoutItem { Command = status.HeroCommand };
@@ -112,7 +125,9 @@ internal sealed class TrayIcon : IDisposable
         _icon.ToolTipText = _status.Tooltip;
 
         status.PropertyChanged += OnStatusChanged;
+        hubs.PropertyChanged += OnHubsChanged;
         lan.TrayPeers.PropertyChanged += OnPeersChanged;
+        RenderHubs();
         RenderPeers();
         // Fires on a theme change, such as the taskbar turning dark; off the UI thread.
         _settings.ColorValuesChanged += (_, _) => _dispatcher.TryEnqueue(Render);
@@ -124,14 +139,90 @@ internal sealed class TrayIcon : IDisposable
     public void Dispose()
     {
         _status.PropertyChanged -= OnStatusChanged;
+        _hubs.PropertyChanged -= OnHubsChanged;
         _lan.TrayPeers.PropertyChanged -= OnPeersChanged;
         _icon.Dispose();
         _drawn?.Dispose();
     }
 
-    private void OnStatusChanged(object? sender, PropertyChangedEventArgs args) => Render();
+    private void OnStatusChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(StatusViewModel.TrayHubs))
+        {
+            RenderHubs();
+        }
+        Render();
+    }
+
+    private void OnHubsChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(HubsViewModel.CanAct))
+        {
+            RenderHubs();
+        }
+    }
+
+    // A click flips an item's mark on its own; the hubs say where it belongs.
+    private AsyncRelayCommand<TrayHub> HubCommand(Func<TrayHub, Task> change) =>
+        new(async hub =>
+        {
+            await change(hub!);
+            RenderHubs();
+        });
 
     private void OnPeersChanged(object? sender, PropertyChangedEventArgs args) => RenderPeers();
+
+    /// <summary>
+    /// The Hubs submenu, on a device with several (design/screens/ScreenTrayHubs.dc.html):
+    /// selecting and connecting are two groups, each under its own heading. Both use toggle
+    /// items, as the native menu draws no mark for a radio item.
+    /// </summary>
+    private void RenderHubs()
+    {
+        var hubs = _status.TrayHubs;
+        var listed = _menu.Items.Contains(_hubMenu);
+        if (hubs.Count == 0)
+        {
+            if (listed)
+            {
+                _menu.Items.Remove(_hubMenu);
+            }
+            return;
+        }
+        if (!listed)
+        {
+            _menu.Items.Insert(_menu.Items.IndexOf(_heroItem) + 1, _hubMenu);
+        }
+        var items = _hubMenu.Items;
+        items.Clear();
+        items.Add(new MenuFlyoutItem { Text = Strings.MenuSelectedHub, IsEnabled = false });
+        foreach (var hub in hubs)
+        {
+            items.Add(new ToggleMenuFlyoutItem
+            {
+                Text = hub.Name,
+                IsChecked = hub.IsSelected,
+                IsEnabled = _hubs.CanAct,
+                Command = _selectHub,
+                CommandParameter = hub,
+            });
+        }
+        items.Add(new MenuFlyoutSeparator());
+        items.Add(new MenuFlyoutItem { Text = Strings.MenuConnectedHubs, IsEnabled = false });
+        foreach (var hub in hubs)
+        {
+            items.Add(new ToggleMenuFlyoutItem
+            {
+                Text = hub.Name,
+                IsChecked = hub.IsOn,
+                IsEnabled = _hubs.CanAct,
+                Command = _switchHub,
+                CommandParameter = hub,
+            });
+        }
+        items.Add(new MenuFlyoutSeparator());
+        items.Add(new MenuFlyoutItem { Text = Strings.MenuManageHubs, Command = _manageHubs });
+    }
 
     /// <summary>
     /// The first ten peers under Copy peer address, and "All 14 peers…" after it when there are
@@ -169,7 +260,7 @@ internal sealed class TrayIcon : IDisposable
     {
         _icon.ToolTipText = _status.Tooltip;
         _stateLine.Text = _status.TrayLine;
-        _heroItem.Text = _status.ActionLabel;
+        _heroItem.Text = _status.TrayActionLabel;
         _heroItem.IsEnabled = _status.HasProfile && _status.IsReachable;
         _profileMenu.IsEnabled = _status.CanSwitch;
         _exitMenu.IsEnabled = _status.CanSwitch;

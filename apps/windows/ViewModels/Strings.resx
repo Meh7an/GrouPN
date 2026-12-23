@@ -26,6 +26,7 @@
   <data name="More" xml:space="preserve"><value>More</value></data>
   <data name="MoreImportBundle" xml:space="preserve"><value>Import bundle…</value></data>
   <data name="MoreDiagnostics" xml:space="preserve"><value>Diagnostics</value></data>
+  <data name="MoreHubs" xml:space="preserve"><value>Hubs</value></data>
   <data name="MoreAdmin" xml:space="preserve"><value>Admin</value></data>
   <data name="MoreSettings" xml:space="preserve"><value>Settings</value></data>
   <data name="Back" xml:space="preserve"><value>Back</value></data>
@@ -515,7 +516,7 @@
   <data name="RuleMoveTo" xml:space="preserve"><value>Move to {0}</value><comment>{0}: "Never via VPN"</comment></data>
   <data name="RuleRemove" xml:space="preserve"><value>Remove {0}</value></data>
   <data name="EditRuleTitle" xml:space="preserve"><value>Edit {0}</value></data>
-  <data name="RuleValueLabel" xml:space="preserve"><value>Domain, address or range</value></data>
+  <data name="RuleValueLabel" xml:space="preserve"><value>Domain, address, range or ports</value></data>
   <data name="RuleValuePlaceholder" xml:space="preserve"><value>example.com</value></data>
   <data name="RuleMatchLabel" xml:space="preserve"><value>Match</value></data>
   <data name="RuleMatchSubdomains" xml:space="preserve"><value>This domain and its subdomains</value></data>
@@ -523,8 +524,10 @@
   <data name="RuleListLabel" xml:space="preserve"><value>Add to</value></data>
   <data name="RuleAddToAlways" xml:space="preserve"><value>Always via VPN, even while {0} is off</value><comment>product</comment></data>
   <data name="RuleAddToNever" xml:space="preserve"><value>Never via VPN, even while connected</value></data>
-  <data name="RulesHint" xml:space="preserve"><value>IPs and ranges: 203.0.113.7 or 203.0.113.0/24. Domains match their subdomains unless you pick this domain only.</value></data>
-  <data name="RuleValueEmpty" xml:space="preserve"><value>Enter a domain, an address or a range.</value></data>
+  <data name="RulesHint" xml:space="preserve"><value>Such as example.com, 203.0.113.0/24, tcp/443 or udp/50000-65535. Domains match their subdomains unless you pick this domain only.</value></data>
+  <data name="RulePortsNote" xml:space="preserve"><value>Port rules cover public addresses only. Your LANs are not affected.</value></data>
+  <data name="RuleValueEmpty" xml:space="preserve"><value>Enter a domain, an address, a range or ports.</value></data>
+  <data name="RulePortsInvalid" xml:space="preserve"><value>{0} isn't valid. Use tcp or udp and a port or a range of ports, such as tcp/443 or udp/50000-65535.</value></data>
   <data name="RuleAddressInvalid" xml:space="preserve"><value>{0} isn't a valid address. Use four numbers from 0 to 255, such as 203.0.113.7.</value></data>
   <data name="RuleRangeInvalid" xml:space="preserve"><value>{0} isn't a valid range. Use an address and a prefix length, such as 203.0.113.0/24.</value></data>
   <data name="RuleHostBits" xml:space="preserve"><value>{0} doesn't start its range. Use {1}.</value><comment>{1}: the range it means, such as 203.0.113.0/24</comment></data>
@@ -556,6 +559,7 @@
   <data name="SkipDomain" xml:space="preserve"><value>not a valid domain</value></data>
   <data name="SkipHeader" xml:space="preserve"><value>not [always] or [never]</value></data>
   <data name="SkipOutsideList" xml:space="preserve"><value>not under [always] or [never]</value></data>
+  <data name="SkipPorts" xml:space="preserve"><value>not valid ports</value></data>
   <data name="SkipInvalid" xml:space="preserve"><value>not a valid rule</value></data>
   <data name="ErrorRulesFileUnreadable" xml:space="preserve"><value>This file can't be read. Choose another copy of the rules file.</value></data>
   <data name="ErrorRulesFileEmpty" xml:space="preserve"><value>This file is empty.</value></data>
@@ -777,4 +781,114 @@
   <data name="SavedListOff" xml:space="preserve"><value>Off. Only services set to always, even while {0} is off, are reachable now.</value><comment>product</comment></data>
   <data name="SavedListInternet" xml:space="preserve"><value>Internet profile. Only services set to also in the Internet profile, or always, are reachable now.</value></data>
   <data name="SavedListAsOf" xml:space="preserve"><value>{0} List as of {1}.</value><comment>{0}: SavedListOff or SavedListInternet; {1}: a time or day</comment></data>
+
+  <!-- Hubs (design/screens/ScreenHubs.dc.html); a hub's name shows as typed, without quotes -->
+  <data name="HubsTitle" xml:space="preserve"><value>Hubs</value></data>
+  <data name="HubsListName" xml:space="preserve"><value>Hubs, one selected</value></data>
+  <data name="HubsIntro" xml:space="preserve"><value>The selected hub sets your profile, exit route, peers and services. Other connected hubs carry their own LAN and the rules that use them.</value></data>
+  <data name="ManageHubs" xml:space="preserve"><value>Manage hubs</value></data>
+  <data name="ChangeHub" xml:space="preserve"><value>Change hub</value></data>
+  <data name="AddHub" xml:space="preserve"><value>Add hub…</value></data>
+  <data name="AddHubTitle" xml:space="preserve"><value>Add hub</value></data>
+  <data name="HubsConnected" xml:space="preserve"><value>{0} of {1} connected</value></data>
+  <data name="HubsUnreachable" xml:space="preserve"><value>{0} can't be reached</value><comment>{0}: how many hubs</comment></data>
+  <data name="HubUnreachable" xml:space="preserve"><value>{0} can't be reached</value><comment>{0}: a hub's name, or several as NamesPair joins them</comment></data>
+  <data name="NamesPair" xml:space="preserve"><value>{0} and {1}</value><comment>{0}: one name, or several joined by NamesSeparator; {1}: the last name</comment></data>
+  <data name="NamesSeparator" xml:space="preserve"><value>, </value></data>
+  <data name="HubOff" xml:space="preserve"><value>Off</value></data>
+  <data name="HubConnecting" xml:space="preserve"><value>Connecting…</value></data>
+  <data name="HubConnected" xml:space="preserve"><value>Connected</value></data>
+  <data name="HubReconnecting" xml:space="preserve"><value>Reconnecting…</value></data>
+  <data name="HubCantBeReached" xml:space="preserve"><value>Can't be reached</value></data>
+  <data name="HubSelected" xml:space="preserve"><value>selected</value></data>
+  <data name="HubLanOnly" xml:space="preserve"><value>LAN only</value></data>
+  <data name="HubUsedByOne" xml:space="preserve"><value>1 rule still uses it</value></data>
+  <data name="HubUsedByMany" xml:space="preserve"><value>{0} rules still use it</value></data>
+  <data name="HubKeepsTryingOne" xml:space="preserve"><value>{0} keeps trying. 1 rule that uses {1} is skipped until it answers.</value><comment>{0}: product; {1}: the hub</comment></data>
+  <data name="HubKeepsTryingMany" xml:space="preserve"><value>{0} keeps trying. {2} rules that use {1} are skipped until it answers.</value><comment>{0}: product; {1}: the hub; {2}: how many rules</comment></data>
+  <data name="HubOverlap" xml:space="preserve"><value>{0} and {1} both use {2}. Disconnect {1} first, then connect {0}.</value><comment>{0}, {1}: hubs; {2}: their network, as 10.66.0.0/24</comment></data>
+  <data name="HubLimit" xml:space="preserve"><value>This device holds {0} hubs at most. Remove one to add another.</value></data>
+  <data name="ErrorHubGone" xml:space="preserve"><value>That hub is no longer on this device.</value></data>
+  <data name="ConnectHub" xml:space="preserve"><value>Connect {0}</value></data>
+  <data name="DisconnectHub" xml:space="preserve"><value>Disconnect {0}</value></data>
+  <data name="CancelHub" xml:space="preserve"><value>Cancel {0}</value></data>
+  <data name="HubMore" xml:space="preserve"><value>More for {0}</value></data>
+  <data name="SelectHub" xml:space="preserve"><value>Select {0}</value></data>
+  <data name="CopyAddressOn" xml:space="preserve"><value>Copy my address on {0}</value></data>
+  <data name="RenameHubItem" xml:space="preserve"><value>Rename {0}…</value></data>
+  <data name="RemoveHubItem" xml:space="preserve"><value>Remove {0}…</value></data>
+  <data name="RemoveHubSelected" xml:space="preserve"><value>Remove {0} (select another hub first)</value></data>
+  <data name="RenameHub" xml:space="preserve"><value>Rename hub</value></data>
+  <data name="RenameHubTitle" xml:space="preserve"><value>Rename {0}</value></data>
+  <data name="RenameHubNote" xml:space="preserve"><value>Only this device uses the name. Rules that use {0} keep working.</value></data>
+  <data name="HubNameLabel" xml:space="preserve"><value>Name</value></data>
+  <data name="HubNameHint" xml:space="preserve"><value>Use letters, digits and hyphens. If another hub has the name, {0} adds a number.</value><comment>product</comment></data>
+  <data name="HubNameEmpty" xml:space="preserve"><value>Enter a name.</value></data>
+  <data name="HubNameSpaces" xml:space="preserve"><value>A name can't contain spaces.</value></data>
+  <data name="HubNameLetters" xml:space="preserve"><value>Use only letters, digits and hyphens.</value></data>
+  <data name="HubNameHyphen" xml:space="preserve"><value>A name can't start or end with a hyphen.</value></data>
+  <data name="HubNameTooLong" xml:space="preserve"><value>Use at most {0} characters.</value></data>
+  <data name="HubNameTry" xml:space="preserve"><value>{0} Try {1}.</value><comment>{0}: what is wrong with a name; {1}: one that would do</comment></data>
+  <data name="RemoveHubTitle" xml:space="preserve"><value>Remove {0} from this device?</value></data>
+  <data name="RemoveHubBody" xml:space="preserve"><value>This device disconnects from {0} and deletes its keys. To come back, you need a bundle for {0}.</value></data>
+  <data name="RemoveHubRulesOne" xml:space="preserve"><value>1 rule uses {0}. It stays in the list but does nothing until you add {0} again.</value></data>
+  <data name="RemoveHubRulesMany" xml:space="preserve"><value>{1} rules use {0}. They stay in the list but do nothing until you add {0} again.</value><comment>{0}: the hub; {1}: how many rules</comment></data>
+  <data name="RemoveHub" xml:space="preserve"><value>Remove {0}</value></data>
+  <data name="HubNowOff" xml:space="preserve"><value>{0} is off</value></data>
+  <data name="HubNowConnecting" xml:space="preserve"><value>{0} is connecting</value></data>
+  <data name="HubNowConnected" xml:space="preserve"><value>{0} is connected</value></data>
+  <data name="HubNowReconnecting" xml:space="preserve"><value>{0} is reconnecting</value></data>
+
+  <!-- Status and the tray with several hubs -->
+  <data name="TitleConnectedTo" xml:space="preserve"><value>Connected to {0}</value></data>
+  <data name="HubStaysConnected" xml:space="preserve"><value>{0} stays connected</value></data>
+  <data name="HubsStayConnected" xml:space="preserve"><value>{0} stay connected</value><comment>{0}: several hubs, as NamesPair joins them</comment></data>
+  <data name="ConnectHubWith" xml:space="preserve"><value>Connect {0} with</value></data>
+  <data name="MyAddressOn" xml:space="preserve"><value>My address on {0}</value></data>
+  <data name="RouteOnHub" xml:space="preserve"><value>{0}, {1}</value><comment>{0}: a hub; {1}: how the route goes, as "through REALITY"</comment></data>
+  <data name="TrayHubConnected" xml:space="preserve"><value>{0} connected in {1}</value><comment>{0}: the hub; {1}: its profile</comment></data>
+  <data name="TrayHubConnecting" xml:space="preserve"><value>{0} connecting in {1}</value></data>
+  <data name="TrayHubReconnecting" xml:space="preserve"><value>{0} reconnecting in {1}</value></data>
+  <data name="TooltipHub" xml:space="preserve"><value>{0}: {1}.</value><comment>{0}: product; {1}: as TrayHubConnected</comment></data>
+  <data name="TooltipHubSince" xml:space="preserve"><value>{0}: {1} since {2}.</value><comment>{0}: product; {1}: as TrayHubConnected; {2}: time</comment></data>
+  <data name="TooltipHubsConnected" xml:space="preserve"><value>{0} of {1} hubs connected.</value></data>
+  <data name="Sentence" xml:space="preserve"><value>{0}.</value></data>
+  <data name="PopupHubs" xml:space="preserve"><value>{0} of {1} hubs connected</value></data>
+  <data name="MenuSelectedHub" xml:space="preserve"><value>Selected hub</value></data>
+  <data name="MenuConnectedHubs" xml:space="preserve"><value>Connected</value></data>
+  <data name="MenuManageHubs" xml:space="preserve"><value>Manage hubs…</value></data>
+
+  <!-- Rules, peers, services and admin with several hubs -->
+  <data name="RuleThroughLabel" xml:space="preserve"><value>Through</value></data>
+  <data name="RuleSelectedHub" xml:space="preserve"><value>selected hub</value></data>
+  <data name="RuleThroughHub" xml:space="preserve"><value>through {0}</value></data>
+  <data name="RuleHubOff" xml:space="preserve"><value>{0} is off, still used for this rule</value></data>
+  <data name="RuleHubSkipped" xml:space="preserve"><value>Skipped: {0} can't be reached</value></data>
+  <data name="RuleHubRemoved" xml:space="preserve"><value>Inactive: its hub was removed</value></data>
+  <data name="RulesLineConnectedTo" xml:space="preserve"><value>Connected to {0} in {1}. Always rules use {0} unless they name another hub.</value><comment>{0}: the hub; {1}: its profile</comment></data>
+  <data name="ThroughSelected" xml:space="preserve"><value>Selected hub ({0} now)</value></data>
+  <data name="ThroughOff" xml:space="preserve"><value>{0} (off)</value></data>
+  <data name="ThroughRemoved" xml:space="preserve"><value>A removed hub</value></data>
+  <data name="ThroughNote" xml:space="preserve"><value>If {0} can't be reached, {1} skips this rule.</value><comment>{0}: the hub; {1}: product</comment></data>
+  <data name="ThroughNoteOff" xml:space="preserve"><value>{0} is off. {1} still uses it for this rule, without joining its LAN.</value><comment>{0}: the hub; {1}: product</comment></data>
+  <data name="ThroughNoteRemoved" xml:space="preserve"><value>This rule does nothing until you add its hub again or pick another one here.</value></data>
+  <data name="OnHub" xml:space="preserve"><value>{0} on {1}</value><comment>{0}: "5 peers", "3 services" or "Online"; {1}: the hub</comment></data>
+  <data name="LevelOnlyWhileSelected" xml:space="preserve"><value>Only while {0} is selected</value></data>
+  <data name="AccessOnlyWhileSelected" xml:space="preserve"><value>{0} · only while {1} is selected</value><comment>{0}: an access line; {1}: the hub</comment></data>
+  <data name="AdminTitleFor" xml:space="preserve"><value>Admin for {0}</value></data>
+  <data name="AdminOtherHubNote" xml:space="preserve"><value>To manage another hub, select it first. That moves your profile, peers and services to it too.</value></data>
+  <data name="AdminLockedHub" xml:space="preserve"><value>Admin locked when you selected another hub. Unlock it again to go on.</value></data>
+
+  <!-- Add and replace a hub -->
+  <data name="HubNameOnDevice" xml:space="preserve"><value>Name on this device</value></data>
+  <data name="HubNameOnDeviceHint" xml:space="preserve"><value>Use letters, digits and hyphens. You can rename it later.</value></data>
+  <data name="AddHubNote" xml:space="preserve"><value>{0} stays your selected hub. {1} carries only its own LAN until you select it or a rule uses it.</value><comment>{0}: the selected hub; {1}: the added one, or AddHubThis</comment></data>
+  <data name="AddHubThis" xml:space="preserve"><value>The new hub</value></data>
+  <data name="AddHubKeys" xml:space="preserve"><value>The bundle holds this device's private keys. Delete the file after you add the hub.</value></data>
+  <data name="AddAndConnect" xml:space="preserve"><value>Add and connect</value></data>
+  <data name="AddOnly" xml:space="preserve"><value>Add only</value></data>
+  <data name="ReplaceHub" xml:space="preserve"><value>Replace {0}</value></data>
+  <data name="ReplaceHubNote" xml:space="preserve"><value>This device already has {0}. The new bundle replaces its keys and address. The name {0} and the rules that use it stay.</value></data>
+  <data name="AddressNow" xml:space="preserve"><value>Address now</value></data>
+  <data name="ReviewNewAddress" xml:space="preserve"><value>New address</value></data>
 </root>

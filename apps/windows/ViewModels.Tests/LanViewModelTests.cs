@@ -227,12 +227,36 @@ public sealed class LanViewModelTests
         Assert.AreEqual(2, _gateway.PeerReads);
     }
 
+    private static PeerDetailViewModel Open(LanViewModel model, string name) =>
+        model.OpenDetail(model.Peers.Rows.Single(row => row.Name == name));
+
+    [TestMethod]
+    public void Two_peers_with_one_name_are_two_rows_and_open_their_own_pages()
+    {
+        var peers = SampleLan.Peers();
+        peers.Peers.Add(SampleLan.Peer(
+            "nas-04",
+            DeviceKind.Node,
+            40,
+            SampleLan.Offline(null)));
+        _gateway.PeersReply = () => Task.FromResult(new ListPeersResponse { Peers = peers });
+
+        var model = Model(Statuses.Connected());
+
+        var twins = model.Peers.Rows.Where(row => row.Name == "nas-04").ToList();
+        Assert.AreEqual(2, twins.Count);
+        foreach (var twin in twins)
+        {
+            Assert.AreEqual(twin.Address, model.OpenDetail(twin).Address);
+        }
+    }
+
     [TestMethod]
     public void A_peers_page_shows_presence_address_subnets_and_services()
     {
         var model = Model(Statuses.Connected());
 
-        var nas = model.OpenDetail("nas-04");
+        var nas = Open(model, "nas-04");
 
         Assert.AreEqual("Node · Online · seen 48 s ago", nas.Subtitle);
         Assert.AreEqual("10.66.0.24", nas.Address);
@@ -245,7 +269,7 @@ public sealed class LanViewModelTests
         Assert.IsTrue(nas.IsServicesVisible);
         Assert.IsFalse(nas.IsPhone);
 
-        var laptop = model.OpenDetail("laptop-02");
+        var laptop = Open(model, "laptop-02");
         Assert.AreEqual("Node · Online · seen 1 min ago", laptop.Subtitle);
         Assert.IsFalse(laptop.HasSubnets);
         Assert.IsTrue(laptop.IsNoServicesVisible);
@@ -257,7 +281,7 @@ public sealed class LanViewModelTests
     {
         var model = Model(Statuses.Connected());
 
-        var phone = model.OpenDetail("phone-03");
+        var phone = Open(model, "phone-03");
 
         Assert.AreEqual("Phone · Last seen 2 h ago", phone.Subtitle);
         Assert.IsTrue(phone.IsPhone);
@@ -270,7 +294,7 @@ public sealed class LanViewModelTests
     {
         var model = Model(Statuses.Connected(), active: false);
         model.RefreshCommand.Execute(null);
-        var phone = model.OpenDetail("phone-03");
+        var phone = Open(model, "phone-03");
         var peers = SampleLan.Peers();
         peers.Peers[1].Presence = SampleLan.Online(SampleLan.At(9, 29, 50));
         _gateway.PeersReply = () => Task.FromResult(new ListPeersResponse { Peers = peers });

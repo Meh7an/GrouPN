@@ -45,6 +45,7 @@ public sealed partial class TrayPopupWindow : Window
     private const int DarkEdge = 0x003B352E;
 
     private readonly Action _openMain;
+    private readonly Action _openHubs;
     private readonly IntPtr _hwnd;
     private readonly UISettings _settings = new();
     // Windows.UI.ViewManagement.AccessibilitySettings can't be activated unpackaged; this is
@@ -61,10 +62,11 @@ public sealed partial class TrayPopupWindow : Window
     private int _generation;
     private Slide? _slide;
 
-    public TrayPopupWindow(StatusViewModel status, Action openMain)
+    public TrayPopupWindow(StatusViewModel status, Action openMain, Action openHubs)
     {
         ViewModel = status;
         _openMain = openMain;
+        _openHubs = openHubs;
         InitializeComponent();
         _hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
         Title = ProductInfo.Name;
@@ -369,6 +371,12 @@ public sealed partial class TrayPopupWindow : Window
     {
         Dismiss();
         _openMain();
+    }
+
+    private void OnManageHubsClick(object sender, RoutedEventArgs args)
+    {
+        Dismiss();
+        _openHubs();
     }
 
     private void OnProfilePicked(object sender, SelectionChangedEventArgs args)

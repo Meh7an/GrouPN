@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<!-- An overlay address field: "10.66.0." and a host number with the free ones suggested. -->
+<!-- An overlay address field: the hub's prefix, and a host number with the free ones suggested. -->
 <UserControl
     x:Class="GrouPN.Views.HostFieldView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"

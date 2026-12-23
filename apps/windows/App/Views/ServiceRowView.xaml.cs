@@ -38,20 +38,35 @@ public sealed partial class ServiceRowView : UserControl
     /// <summary>Puts focus on the row's More button.</summary>
     public void FocusMore() => MoreButton.Focus(FocusState.Programmatic);
 
-    /// <summary>
-    /// Sets the level, then puts focus back on the same service's More button: reading the list
-    /// again rebuilds the rows, which took focus away with this one.
-    /// </summary>
     private async void OnLevel(object sender, RoutedEventArgs args)
     {
-        if (Row is not { } row
-            || sender is not FrameworkElement { Tag: string tag }
-            || !int.TryParse(tag, out var index)
-            || Ancestors.Find<ILanHost>(this) is not { Lan: { } lan } host)
+        if (sender is FrameworkElement { Tag: string tag } && int.TryParse(tag, out var index))
+        {
+            await ChangeAsync((lan, row) => lan.SetLevelAsync(row, index));
+        }
+    }
+
+    private async void OnHubOnly(object sender, RoutedEventArgs args)
+    {
+        if (sender is ToggleMenuFlyoutItem { IsChecked: var hubOnly })
+        {
+            await ChangeAsync((lan, row) => lan.SetHubOnlyAsync(row, hubOnly));
+        }
+    }
+
+    /// <summary>
+    /// Makes a change from the level menu, then puts focus back on the same service's More
+    /// button: reading the list again rebuilds the rows, which took focus away with this one.
+    /// </summary>
+    private async Task ChangeAsync(Func<LanViewModel, ServiceRow, Task> change)
+    {
+        if (Row is not { } row || Ancestors.Find<ILanHost>(this) is not { Lan: { } lan } host)
         {
             return;
         }
-        await lan.SetLevelAsync(row, index);
+        await change(lan, row);
+        // The menu marked the pick on its own; a refused one goes back to what the row says.
+        Bindings.Update();
         if (host is DependencyObject page)
         {
             // Low priority runs after the layout pass that builds the new rows.

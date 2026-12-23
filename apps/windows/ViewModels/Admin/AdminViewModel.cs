@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Agent;
+using GrouPN.ViewModels.Hubs;
 using GrouPN.ViewModels.Lan;
 using Phase = GrouPN.Agent.V1.ConnectionState.StateOneofCase;
 
@@ -53,6 +54,7 @@ public sealed partial class AdminViewModel : ObservableObject
 {
     private bool _reachable;
     private bool _isOpen;
+    private string? _hub;
 
     public AdminViewModel(
         IAgentGateway gateway,
@@ -97,9 +99,21 @@ public sealed partial class AdminViewModel : ObservableObject
         AdminSection.AuditLog => Strings.AdminAuditTitle,
         AdminSection.Services or AdminSection.PeerServices => Services.Title,
         AdminSection.Settings => Strings.AdminSettingsTitle,
-        AdminSection.Hub => Strings.AdminTitle,
+        AdminSection.Hub => HubName is { } hub
+            ? Names.Format(Strings.AdminTitleFor, hub)
+            : Strings.AdminTitle,
         _ => Strings.AdminUnlockTitle,
     };
+
+    /// <summary>
+    /// The selected hub's name, which the page shows beside a way to change it; null with one
+    /// hub.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title), nameof(HasHubName))]
+    public partial string? HubName { get; private set; }
+
+    public bool HasHubName => HubName is not null;
 
     /// <summary>
     /// Back leads from a peer's services to the list, from an admin area to the hub, and from
@@ -162,9 +176,32 @@ public sealed partial class AdminViewModel : ObservableObject
         var connection = status.Connection ?? new ConnectionState();
         var profile = LanViewModel.ActiveProfile(connection) ?? status.Selection?.Profile;
         var internet = profile == Profile.Internet;
+        FollowHub(status);
         SetReachable(
             connection.StateCase == Phase.Connected && !internet,
             internet ? Strings.AdminNeedsLan : Strings.AdminNeedsConnection);
+    }
+
+    /// <summary>
+    /// Another selected hub has its own admins, peers and settings: admin locks at once and
+    /// forgets what it read from the one before.
+    /// </summary>
+    private void FollowHub(AgentStatus status)
+    {
+        var selected = status.Profiles.FirstOrDefault(hub => hub.Selected);
+        HubName = HubText.SelectedOfSeveral(status.Profiles)?.Name;
+        Peers.SetOverlay(selected?.Overlay, status.HasAddress ? status.Address : null);
+        var before = _hub;
+        _hub = selected?.Id;
+        if (before is null || _hub == before)
+        {
+            return;
+        }
+        Peers.Reset();
+        Services.Reset();
+        Audit.Reset();
+        Settings.Reset();
+        Session.ChangeHub();
     }
 
     /// <summary>The agent stopped answering.</summary>

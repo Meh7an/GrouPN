@@ -2,7 +2,9 @@
 <!--
   Add an app rule (design canvas "GrouPN desktop routing screens", App rules): a search over the
   Start menu's apps and the running ones, each with its icon, name and path, Browse for an app…,
-  and the list to add it to. Nothing chosen, or an app in a list already, is said at Add.
+  the list to add it to, and the hub it goes through where there are several. Nothing chosen, or
+  an app in a list already, is said at Add. It scrolls on its own, as a ContentDialog does not,
+  so large Text sizes cut nothing off.
 -->
 <ContentDialog
     x:Class="GrouPN.Views.AppPickerDialog"
@@ -22,131 +24,137 @@
     PrimaryButtonText="{x:Bind Picker.SaveLabel, Mode=OneWay}"
     Style="{StaticResource DefaultContentDialogStyle}">
 
-    <StackPanel Spacing="12">
-        <InfoBar
-            IsClosable="False"
-            IsOpen="{x:Bind Picker.HasSaveError, Mode=OneWay}"
-            Message="{x:Bind Picker.SaveError, Mode=OneWay}"
-            Severity="Error" />
+    <ScrollViewer Margin="-12,0">
+        <StackPanel Margin="12,0,12,4" Spacing="12">
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind Picker.HasSaveError, Mode=OneWay}"
+                Message="{x:Bind Picker.SaveError, Mode=OneWay}"
+                Severity="Error" />
 
-        <StackPanel Spacing="4">
-            <AutoSuggestBox
-                x:Name="Search"
-                Header="{x:Bind vm:Strings.AppSearchLabel}"
-                PlaceholderText="{x:Bind vm:Strings.AppSearchExample}"
-                QueryIcon="Find"
-                Text="{x:Bind Picker.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-            <TextBlock
-                local:Live.Setting="Assertive"
-                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
-                Style="{StaticResource CaptionTextBlockStyle}"
-                Text="{x:Bind Picker.ChoiceError, Mode=OneWay}"
-                TextWrapping="WrapWholeWords"
-                Visibility="{x:Bind Picker.HasChoiceError, Mode=OneWay}" />
+            <StackPanel Spacing="4">
+                <AutoSuggestBox
+                    x:Name="Search"
+                    Header="{x:Bind vm:Strings.AppSearchLabel}"
+                    PlaceholderText="{x:Bind vm:Strings.AppSearchExample}"
+                    QueryIcon="Find"
+                    Text="{x:Bind Picker.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock
+                    local:Live.Setting="Assertive"
+                    Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind Picker.ChoiceError, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Picker.HasChoiceError, Mode=OneWay}" />
+            </StackPanel>
+
+            <Grid Height="232">
+                <StackPanel
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    Visibility="{x:Bind Picker.IsLoading, Mode=OneWay}">
+                    <ProgressRing
+                        Width="20"
+                        Height="20"
+                        IsActive="{x:Bind Picker.IsLoading, Mode=OneWay}" />
+                    <TextBlock
+                        local:Live.Setting="Polite"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind vm:Strings.AppsLoading}"
+                        Visibility="{x:Bind Picker.IsLoading, Mode=OneWay}" />
+                </StackPanel>
+                <StackPanel
+                    Padding="24,0"
+                    VerticalAlignment="Center"
+                    Spacing="4"
+                    Visibility="{x:Bind Picker.HasNoMatch, Mode=OneWay}">
+                    <TextBlock
+                        HorizontalAlignment="Center"
+                        local:Live.Setting="Polite"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Text="{x:Bind Picker.NoMatch, Mode=OneWay}"
+                        TextAlignment="Center"
+                        TextWrapping="WrapWholeWords" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind vm:Strings.AppNoMatchHint}"
+                        TextAlignment="Center"
+                        TextWrapping="WrapWholeWords" />
+                </StackPanel>
+                <StackPanel
+                    Padding="24,0"
+                    VerticalAlignment="Center"
+                    Spacing="4"
+                    Visibility="{x:Bind Picker.HasNoApps, Mode=OneWay}">
+                    <TextBlock
+                        HorizontalAlignment="Center"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Text="{x:Bind Picker.NoApps, Mode=OneWay}"
+                        TextAlignment="Center"
+                        TextWrapping="WrapWholeWords" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind Picker.NoAppsHint, Mode=OneWay}"
+                        TextAlignment="Center"
+                        TextWrapping="WrapWholeWords" />
+                </StackPanel>
+                <ListView
+                    x:Name="AppList"
+                    AutomationProperties.Name="{x:Bind vm:Strings.AppsOnDevice}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource GrouPNCardRadius}"
+                    ItemsSource="{x:Bind Picker.Choices, Mode=OneWay}"
+                    SelectedItem="{x:Bind Picker.Chosen, Mode=OneWay}"
+                    SelectionChanged="OnChosen"
+                    SelectionMode="Single">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="rules:AppChoice">
+                            <Grid
+                                Padding="0,6"
+                                AutomationProperties.Name="{x:Bind AccessibleName}"
+                                ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Image
+                                    Width="24"
+                                    Height="24"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AccessibilityView="Raw"
+                                    Source="{x:Bind local:AppIcons.For(Path)}" />
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock
+                                        Style="{StaticResource BodyTextBlockStyle}"
+                                        Text="{x:Bind Name}" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind Line}"
+                                        TextTrimming="CharacterEllipsis"
+                                        ToolTipService.ToolTip="{x:Bind Path}" />
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+
+            <Button Command="{x:Bind Picker.BrowseCommand}" Content="{x:Bind vm:Strings.AppBrowse}" />
+
+            <RadioButtons
+                Header="{x:Bind vm:Strings.RuleListLabel}"
+                ItemsSource="{x:Bind Picker.ListNames}"
+                SelectedIndex="{x:Bind Picker.ListIndex, Mode=TwoWay}" />
+
+            <local:ThroughField
+                Through="{x:Bind Picker.Through}"
+                Visibility="{x:Bind Picker.IsThroughShown, Mode=OneWay}" />
         </StackPanel>
-
-        <Grid Height="232">
-            <StackPanel
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Orientation="Horizontal"
-                Spacing="8"
-                Visibility="{x:Bind Picker.IsLoading, Mode=OneWay}">
-                <ProgressRing
-                    Width="20"
-                    Height="20"
-                    IsActive="{x:Bind Picker.IsLoading, Mode=OneWay}" />
-                <TextBlock
-                    local:Live.Setting="Polite"
-                    Style="{StaticResource BodyTextBlockStyle}"
-                    Text="{x:Bind vm:Strings.AppsLoading}"
-                    Visibility="{x:Bind Picker.IsLoading, Mode=OneWay}" />
-            </StackPanel>
-            <StackPanel
-                Padding="24,0"
-                VerticalAlignment="Center"
-                Spacing="4"
-                Visibility="{x:Bind Picker.HasNoMatch, Mode=OneWay}">
-                <TextBlock
-                    HorizontalAlignment="Center"
-                    local:Live.Setting="Polite"
-                    Style="{StaticResource BodyStrongTextBlockStyle}"
-                    Text="{x:Bind Picker.NoMatch, Mode=OneWay}"
-                    TextAlignment="Center"
-                    TextWrapping="WrapWholeWords" />
-                <TextBlock
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    Text="{x:Bind vm:Strings.AppNoMatchHint}"
-                    TextAlignment="Center"
-                    TextWrapping="WrapWholeWords" />
-            </StackPanel>
-            <StackPanel
-                Padding="24,0"
-                VerticalAlignment="Center"
-                Spacing="4"
-                Visibility="{x:Bind Picker.HasNoApps, Mode=OneWay}">
-                <TextBlock
-                    HorizontalAlignment="Center"
-                    Style="{StaticResource BodyStrongTextBlockStyle}"
-                    Text="{x:Bind Picker.NoApps, Mode=OneWay}"
-                    TextAlignment="Center"
-                    TextWrapping="WrapWholeWords" />
-                <TextBlock
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    Text="{x:Bind Picker.NoAppsHint, Mode=OneWay}"
-                    TextAlignment="Center"
-                    TextWrapping="WrapWholeWords" />
-            </StackPanel>
-            <ListView
-                x:Name="AppList"
-                AutomationProperties.Name="{x:Bind vm:Strings.AppsOnDevice}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="{StaticResource GrouPNCardRadius}"
-                ItemsSource="{x:Bind Picker.Choices, Mode=OneWay}"
-                SelectedItem="{x:Bind Picker.Chosen, Mode=OneWay}"
-                SelectionChanged="OnChosen"
-                SelectionMode="Single">
-                <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="rules:AppChoice">
-                        <Grid
-                            Padding="0,6"
-                            AutomationProperties.Name="{x:Bind AccessibleName}"
-                            ColumnSpacing="10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Image
-                                Width="24"
-                                Height="24"
-                                VerticalAlignment="Center"
-                                AutomationProperties.AccessibilityView="Raw"
-                                Source="{x:Bind local:AppIcons.For(Path)}" />
-                            <StackPanel Grid.Column="1">
-                                <TextBlock
-                                    Style="{StaticResource BodyTextBlockStyle}"
-                                    Text="{x:Bind Name}" />
-                                <TextBlock
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    Text="{x:Bind Line}"
-                                    TextTrimming="CharacterEllipsis"
-                                    ToolTipService.ToolTip="{x:Bind Path}" />
-                            </StackPanel>
-                        </Grid>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
-        </Grid>
-
-        <Button Command="{x:Bind Picker.BrowseCommand}" Content="{x:Bind vm:Strings.AppBrowse}" />
-
-        <RadioButtons
-            Header="{x:Bind vm:Strings.RuleListLabel}"
-            ItemsSource="{x:Bind Picker.ListNames}"
-            SelectedIndex="{x:Bind Picker.ListIndex, Mode=TwoWay}" />
-    </StackPanel>
+    </ScrollViewer>
 </ContentDialog>

@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
-  One rule (design/screens/ScreenRules.dc.html): its tag (Always with a solid teal line, Never
-  with a dashed grey one, each with its word), the value, "And subdomains · overrides
-  example.com", and a menu with Edit, Move and Remove, also on right-click. An app rule shows the
-  app's icon and name over "App · its path", and has no Edit.
+  One rule (design/screens/ScreenRules.dc.html, ScreenRulesHubs.dc.html): its tag (Always with a
+  solid teal line, Never with a dashed grey one, a dotted grey one while its hub is gone, each
+  with its word), the value, "And subdomains · overrides example.com", a line about a hub that is
+  off, gone or can't be reached, and a menu with Edit, Move and Remove, also on right-click. An
+  app rule shows the app's icon and name over "App · its path", and has no Edit.
 -->
 <UserControl
     x:Class="GrouPN.Views.RuleRowView"
@@ -42,7 +43,7 @@
                 BorderBrush="{ThemeResource GrouPNTunnelForegroundBrush}"
                 BorderThickness="1"
                 CornerRadius="10"
-                Visibility="{x:Bind Row.IsAlways, Mode=OneWay}">
+                Visibility="{x:Bind local:RuleRowView.IsSolid(Row.IsAlways, Row.IsInactive), Mode=OneWay}">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <Line
                         VerticalAlignment="Center"
@@ -73,6 +74,27 @@
                         X2="14" />
                     <TextBlock
                         VerticalAlignment="Center"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind Row.Tag, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+            <Border
+                MinHeight="20"
+                Padding="8,0"
+                BorderBrush="{ThemeResource GrouPNRouteDirectBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Visibility="{x:Bind Row.IsInactive, Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Line
+                        VerticalAlignment="Center"
+                        Stroke="{ThemeResource GrouPNRouteDirectBrush}"
+                        StrokeDashArray="1,1"
+                        StrokeThickness="2"
+                        X2="14" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         Style="{StaticResource CaptionTextBlockStyle}"
                         Text="{x:Bind Row.Tag, Mode=OneWay}" />
                 </StackPanel>
@@ -115,12 +137,48 @@
                     Visibility="{x:Bind Row.IsApp, Mode=OneWay}" />
                 <TextBlock
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    MaxLines="2"
+                    MaxLines="{x:Bind local:RuleRowView.DetailLines(Row.Hub), Mode=OneWay}"
                     Style="{StaticResource CaptionTextBlockStyle}"
                     Text="{x:Bind Row.Detail, Mode=OneWay}"
                     TextTrimming="CharacterEllipsis"
                     TextWrapping="Wrap"
                     ToolTipService.ToolTip="{x:Bind Row.Detail, Mode=OneWay}" />
+                <Grid ColumnSpacing="4" Visibility="{x:Bind Row.HasProblemWarning, Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon
+                        Margin="0,2,0,0"
+                        VerticalAlignment="Top"
+                        FontSize="12"
+                        Foreground="{ThemeResource GrouPNStatusBypassedForegroundBrush}"
+                        Glyph="&#xE7BA;" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Foreground="{ThemeResource GrouPNStatusBypassedForegroundBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind Row.Problem, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords" />
+                </Grid>
+                <Grid ColumnSpacing="4" Visibility="{x:Bind Row.HasProblemNote, Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon
+                        Margin="0,2,0,0"
+                        VerticalAlignment="Top"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Glyph="&#xE946;" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind Row.Problem, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords" />
+                </Grid>
             </StackPanel>
         </Grid>
 

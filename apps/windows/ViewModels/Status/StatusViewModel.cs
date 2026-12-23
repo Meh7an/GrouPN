@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Google.Protobuf.WellKnownTypes;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Agent;
+using GrouPN.ViewModels.Hubs;
 using GrouPN.ViewModels.Network;
 using State = GrouPN.Agent.V1.ConnectionState.StateOneofCase;
 
@@ -22,6 +23,9 @@ public sealed partial class StatusViewModel : ObservableObject
     public static readonly TimeSpan StaleStreamTime = TimeSpan.FromSeconds(15);
 
     private static readonly TimeSpan CopiedNoticeTime = TimeSpan.FromSeconds(2);
+
+    /// <summary>How short the tooltip cuts hub names before it gives up on fitting.</summary>
+    private const int MinTooltipNameLength = 6;
 
     private readonly IAgentGateway _gateway;
     private readonly IClipboard _clipboard;
@@ -181,7 +185,45 @@ public sealed partial class StatusViewModel : ObservableObject
 
     public bool HasNetworkEnforcement => NetworkEnforcement is not null;
 
-    /// <summary>Whether any of the address, exit route and rules rows shows.</summary>
+    /// <summary>The label over the profile picker while off: "Connect home with".</summary>
+    [ObservableProperty]
+    public partial string ConnectWithLabel { get; private set; } = "";
+
+    /// <summary>The address row's label: "My address on home".</summary>
+    [ObservableProperty]
+    public partial string AddressLabel { get; private set; } = "";
+
+    /// <summary>The Hubs row, and the popup's hubs line: hidden with one hub.</summary>
+    [ObservableProperty]
+    public partial bool IsHubsRowVisible { get; private set; }
+
+    /// <summary>"2 of 3 connected".</summary>
+    [ObservableProperty]
+    public partial string HubsSummary { get; private set; } = "";
+
+    /// <summary>The hubs besides the selected one that can't be reached.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasHubsProblem))]
+    public partial string? HubsProblem { get; private set; }
+
+    public bool HasHubsProblem => HubsProblem is not null;
+
+    /// <summary>The tray popup's line: "2 of 3 hubs connected".</summary>
+    [ObservableProperty]
+    public partial string PopupHubsLine { get; private set; } = "";
+
+    /// <summary>The tray's Hubs submenu, by slot; empty with one hub, which has none.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<TrayHub> TrayHubs { get; private set; } = [];
+
+    /// <summary>
+    /// The tray's and the popup's connect item, naming the hub it acts on where there are
+    /// several: "Disconnect home".
+    /// </summary>
+    [ObservableProperty]
+    public partial string TrayActionLabel { get; private set; } = "";
+
+    /// <summary>Whether any row under the hero shows.</summary>
     [ObservableProperty]
     public partial bool IsInfoCardVisible { get; private set; }
 
@@ -261,6 +303,17 @@ public sealed partial class StatusViewModel : ObservableObject
         _reconnecting = false;
         Refresh();
     }
+
+    /// <summary>
+    /// Says why a change to the hubs made away from their page was refused; null clears it.
+    /// </summary>
+    public void ShowRefusal(string? reason) => ActionError = reason;
+
+    /// <summary>The profile in use, or the one the next connect uses.</summary>
+    internal Profile? ProfileInUse =>
+        ProfileIndex >= 0 && ProfileIndex < Names.Profiles.Count
+            ? Names.Profiles[ProfileIndex]
+            : null;
 
     private bool CanHero() => IsReachable;
 
@@ -392,6 +445,7 @@ public sealed partial class StatusViewModel : ObservableObject
         var selection = ActiveSelection(connection) ?? status.Selection;
         var profile = selection?.Profile;
         var kept = status.ServicesKept;
+        var hubs = new StatusHubs(status.Profiles);
         var hero = Hero(connection.StateCase, rules, kept);
         // While the app asks the agent again, the tray keeps showing the last status.
         var away = !_reachable && !_reconnecting;
@@ -414,27 +468,46 @@ public sealed partial class StatusViewModel : ObservableObject
             HeroAction.Cancel => Strings.ActionCancel,
             _ => Strings.ActionDisconnect,
         };
-        Title = HeroTitle(hero, rules, kept);
+        TrayActionLabel = hubs.Selected is { } acted
+            ? Names.Format(
+                HeroAction switch
+                {
+                    HeroAction.Connect => Strings.ConnectHub,
+                    HeroAction.Cancel => Strings.CancelHub,
+                    _ => Strings.DisconnectHub,
+                },
+                acted)
+            : ActionLabel;
+        var off = hero is HeroState.Off or HeroState.OffRules;
+        var othersUp = hubs.Others(HubState.Connected);
+        Title = HubTitle(hero, hubs.Selected) ?? HeroTitle(hero, rules, kept);
         Subtitle = StaleSince(connection, status.Health) is { } since
             ? Names.Format(Strings.SubtitleNoReply, When(since))
-            : HeroSubtitle(hero, connection, profile, rules, kept);
+            : off && othersUp.Count > 0
+                ? StatusHubs.StayConnected(othersUp)
+                : HeroSubtitle(hero, connection, profile, rules, kept);
 
         Exit = selection?.Exit ?? Exit.Reality;
         ExitName = Names.For(Exit);
         Exits = [.. status.Exits];
-        Routes = RouteLines(hero, status.Routes ?? new Routes(), rules, kept);
+        Routes = RouteLines(hero, status.Routes ?? new Routes(), rules, kept, hubs);
         RoutesName = Names.Format(
             Strings.RoutesName,
             string.Join(Strings.RoutesSeparator, Routes.Select(line => line.Label)));
 
-        var off = hero is HeroState.Off or HeroState.OffRules;
         ProfileIndex = Names.IndexOf(profile);
         ProfilePickerName = off ? Strings.ProfilePickerOff : Strings.ProfilePicker;
         IsConnectWithVisible = off;
+        ConnectWithLabel = hubs.Selected is { } connects
+            ? Names.Format(Strings.ConnectHubWith, connects)
+            : Strings.ConnectWith;
         IsProfileHintVisible = hero is HeroState.Connecting or HeroState.Reconnecting;
         CanSwitch = _reachable && HasProfile && !_switching && !IsProfileHintVisible;
 
         Address = status.HasAddress ? status.Address : null;
+        AddressLabel = hubs.Selected is { } addressed
+            ? Names.Format(Strings.MyAddressOn, addressed)
+            : Strings.MyAddress;
         IsAddressRowVisible = Address is not null && hero != HeroState.Down;
         AddressNote = off ? Strings.AddressNoteOff : null;
         var internet = profile == Profile.Internet;
@@ -463,18 +536,29 @@ public sealed partial class StatusViewModel : ObservableObject
         IsNetworkDown = network?.IsDown == true;
         NetworkWarning = network?.Warning;
         NetworkEnforcement = network?.Enforcement;
+        IsHubsRowVisible = hubs.AreSeveral;
+        HubsSummary = Names.Format(Strings.HubsConnected, hubs.Connected, hubs.Count);
+        HubsProblem = hubs.Others(HubState.Unreachable) is { Count: > 0 } lost
+            ? StatusHubs.CantBeReached(lost)
+            : null;
+        PopupHubsLine = Names.Format(Strings.PopupHubs, hubs.Connected, hubs.Count);
+        TrayHubs = hubs.Tray();
         IsInfoCardVisible = IsAddressRowVisible || IsExitRowVisible || IsRulesRowVisible
-            || IsNetworkRowVisible;
+            || IsNetworkRowVisible || IsHubsRowVisible;
         IsDownBannerVisible = hero == HeroState.Down;
         IsCrashLoopBannerVisible = !away && HasProfile && crashLoop;
 
-        TrayMark = away || !HasProfile ? TrayMark.Off : Mark(hero);
+        // Another hub's LAN still uses the VPN, as always rules would.
+        TrayMark = away || !HasProfile ? TrayMark.Off
+            : hero == HeroState.Off && othersUp.Count > 0 ? TrayMark.OffRules
+            : Mark(hero);
         TrayLine = Names.Format(
             Strings.TrayLine,
             ProductInfo.Name,
-            TrayState(hero, profile, away));
+            TrayState(hero, profile, away, hubs.Selected));
         Tooltip = TooltipText(hero, connection, profile, rules, away, crashLoop);
-        QuitLabel = ProductInfo.Fill(!away && !off ? Strings.QuitVpnStaysOn : Strings.Quit);
+        QuitLabel = ProductInfo.Fill(
+            !away && (!off || hubs.IsAnyOn) ? Strings.QuitVpnStaysOn : Strings.Quit);
         CopyAddressMenuLabel = Address is null
             ? Strings.MenuCopyAddressNone
             : Names.Format(Strings.MenuCopyAddress, Address);
@@ -513,6 +597,15 @@ public sealed partial class StatusViewModel : ObservableObject
             HeroState.Down => TrayMark.Down,
             HeroState.OffRules => TrayMark.OffRules,
             _ => TrayMark.Off,
+        };
+
+    /// <summary>The title that names the selected hub; null where it says nothing of it.</summary>
+    private static string? HubTitle(HeroState hero, string? hub) =>
+        hub is null ? null : hero switch
+        {
+            HeroState.Connected => Names.Format(Strings.TitleConnectedTo, hub),
+            HeroState.Off or HeroState.OffRules => Names.Format(Strings.HubNowOff, hub),
+            _ => null,
         };
 
     private static string HeroTitle(HeroState hero, RuleCounts rules, uint kept) =>
@@ -607,11 +700,16 @@ public sealed partial class StatusViewModel : ObservableObject
         HeroState hero,
         Routes routes,
         RuleCounts rules,
-        uint kept)
+        uint kept,
+        StatusHubs hubs)
     {
         if (hero == HeroState.Connecting)
         {
-            return [new RouteLine(RoutePattern.Waiting, Strings.RouteStarting)];
+            return
+            [
+                new RouteLine(RoutePattern.Waiting, Strings.RouteStarting),
+                .. HubLanLines(hubs, null),
+            ];
         }
         RouteState? internet = routes.HasInternet ? routes.Internet : null;
         RouteState? always = routes.HasAlways && rules.Always > 0 ? routes.Always : null;
@@ -623,7 +721,11 @@ public sealed partial class StatusViewModel : ObservableObject
         var showNever = never is not null && internet == RouteState.Through;
 
         var lines = new List<RouteLine>();
-        if (routes.HasLan)
+        if (hubs.AreSeveral)
+        {
+            lines.AddRange(HubLanLines(hubs, routes.HasLan ? routes.Lan : null));
+        }
+        else if (routes.HasLan)
         {
             lines.Add(Line(Strings.SubjectLan, routes.Lan, lan: true));
         }
@@ -641,11 +743,13 @@ public sealed partial class StatusViewModel : ObservableObject
         if (internet is { } internetRoute)
         {
             var subject = hero is HeroState.Off or HeroState.OffRules
-                ? showAlways || kept > 0
+                ? showAlways || kept > 0 || hubs.Others(HubState.Connected).Count > 0
                     ? Strings.SubjectEverythingElse
                     : Strings.SubjectEverything
                 : Strings.SubjectInternet;
-            lines.Add(Line(subject, internetRoute, lan: false));
+            lines.Add(internetRoute == RouteState.Through
+                ? Line(subject, internetRoute, lan: false, hubs.Selected)
+                : Line(subject, internetRoute, lan: false));
         }
         if (showNever && never is { } neverRoute)
         {
@@ -655,7 +759,44 @@ public sealed partial class StatusViewModel : ObservableObject
         return lines;
     }
 
-    private RouteLine Line(string subject, RouteState route, bool lan)
+    /// <summary>
+    /// The LAN lines with several hubs: one for the LANs that get through,
+    /// <paramref name="selected"/> being the selected hub's route, then one for each that waits
+    /// or can't be reached.
+    /// </summary>
+    private List<RouteLine> HubLanLines(StatusHubs hubs, RouteState? selected)
+    {
+        var through = hubs.Others(HubState.Connected).ToList();
+        var lines = new List<RouteLine>();
+        if (selected == RouteState.Through)
+        {
+            through.Insert(0, hubs.Selected ?? "");
+        }
+        else if (selected is { } route)
+        {
+            lines.Add(Line(Strings.SubjectLan, route, lan: true, hubs.Selected));
+        }
+        lines.AddRange(hubs.Others(HubState.Connecting)
+            .Concat(hubs.Others(HubState.Reconnecting))
+            .Select(hub => Line(Strings.SubjectLan, RouteState.Waiting, lan: true, hub)));
+        lines.AddRange(hubs.Others(HubState.Unreachable)
+            .Select(hub => new RouteLine(
+                RoutePattern.Unreachable,
+                Names.Format(
+                    Strings.RouteLine,
+                    Strings.SubjectLan,
+                    StatusHubs.CantBeReached([hub])))));
+        if (through.Count > 0)
+        {
+            lines.Insert(0, new RouteLine(
+                RoutePattern.Through,
+                Names.Format(Strings.RouteLine, Strings.SubjectLan, Names.Join(through))));
+        }
+        return lines;
+    }
+
+    /// <summary>A route's line; <paramref name="hub"/> is named before how the route goes.</summary>
+    private RouteLine Line(string subject, RouteState route, bool lan, string? hub = null)
     {
         var through = lan
             ? Strings.RouteThroughVpn
@@ -668,7 +809,8 @@ public sealed partial class StatusViewModel : ObservableObject
             RouteState.Bypassed => (RoutePattern.Bypassed, Strings.RouteBypassed),
             _ => (RoutePattern.Direct, Strings.RouteDirect),
         };
-        return new RouteLine(pattern, Names.Format(Strings.RouteLine, subject, phrase));
+        var how = hub is null ? phrase : Names.Format(Strings.RouteOnHub, hub, phrase);
+        return new RouteLine(pattern, Names.Format(Strings.RouteLine, subject, how));
     }
 
     private string ExitPhrase() => Exit == Exit.Cdn ? Strings.RouteThroughCdn : Strings.ExitReality;
@@ -685,7 +827,7 @@ public sealed partial class StatusViewModel : ObservableObject
         };
     }
 
-    private string TrayState(HeroState hero, Profile? profile, bool away)
+    private string TrayState(HeroState hero, Profile? profile, bool away, string? hub)
     {
         if (away)
         {
@@ -696,6 +838,10 @@ public sealed partial class StatusViewModel : ObservableObject
             return Strings.TrayNotSetUp;
         }
         var name = profile is { } known ? Names.For(known) : "";
+        if (hub is not null && hero != HeroState.Down)
+        {
+            return HubLine(hero, hub, name);
+        }
         return hero switch
         {
             HeroState.Connected => Names.Format(Strings.TrayConnected, name),
@@ -704,6 +850,83 @@ public sealed partial class StatusViewModel : ObservableObject
             HeroState.Down => Strings.TrayDown,
             _ => Strings.TrayOff,
         };
+    }
+
+    /// <summary>"home connected in Full", "home is off".</summary>
+    private static string HubLine(HeroState hero, string hub, string profile) =>
+        hero switch
+        {
+            HeroState.Connected => Names.Format(Strings.TrayHubConnected, hub, profile),
+            HeroState.Connecting => Names.Format(Strings.TrayHubConnecting, hub, profile),
+            HeroState.Reconnecting => Names.Format(Strings.TrayHubReconnecting, hub, profile),
+            _ => Names.Format(Strings.HubNowOff, hub),
+        };
+
+    /// <summary>
+    /// The tooltip with several hubs: the selected one, then the others in one sentence, which
+    /// leaves no room for the rules. Null with one hub, or where the hubs change nothing: the
+    /// VPN is down, or every hub is off.
+    /// </summary>
+    private string? HubsTooltip(
+        StatusHubs hubs,
+        HeroState hero,
+        ConnectionState connection,
+        string profile)
+    {
+        var connected = hubs.Others(HubState.Connected);
+        var unreachable = hubs.Others(HubState.Unreachable);
+        var off = hero is HeroState.Off or HeroState.OffRules;
+        if (hubs.Selected is not { } hub
+            || hero == HeroState.Down
+            || (off && connected.Count == 0 && unreachable.Count == 0))
+        {
+            return null;
+        }
+        var line = HubLine(hero, hub, profile);
+        var state = hero == HeroState.Connected && unreachable.Count == 0
+            ? Names.Format(
+                Strings.TooltipHubSince,
+                ProductInfo.Name,
+                line,
+                When(connection.Connected.Since))
+            : Names.Format(Strings.TooltipHub, ProductInfo.Name, line);
+        var others = unreachable.Count > 0
+            ? Names.Format(Strings.Sentence, StatusHubs.CantBeReached(unreachable))
+            : off
+                ? Names.Format(Strings.Sentence, StatusHubs.StayConnected(connected))
+                : Names.Format(Strings.TooltipHubsConnected, hubs.Connected, hubs.Count);
+        return $"{state} {others}";
+    }
+
+    /// <summary>
+    /// <see cref="HubsTooltip"/> with the crash-loop sentence, the hubs' names cut as far as the
+    /// text needs to fit.
+    /// </summary>
+    private string? FittedHubsTooltip(
+        HeroState hero,
+        ConnectionState connection,
+        string profile,
+        bool crashLoop)
+    {
+        string? text = null;
+        for (var length = HubText.MaxNameLength; length >= MinTooltipNameLength; length--)
+        {
+            text = HubsTooltip(
+                new StatusHubs(_status?.Profiles ?? [], length),
+                hero,
+                connection,
+                profile);
+            if (text is null)
+            {
+                return null;
+            }
+            text = crashLoop ? $"{text} {ProductText.CrashLoop}" : text;
+            if (text.Length <= MaxTooltipLength)
+            {
+                return text;
+            }
+        }
+        return text;
     }
 
     private string TooltipText(
@@ -724,6 +947,10 @@ public sealed partial class StatusViewModel : ObservableObject
             return Clip(Names.Format(Strings.TooltipNotSetUp, product));
         }
         var name = profile is { } known ? Names.For(known) : "";
+        if (FittedHubsTooltip(hero, connection, name, crashLoop) is { } hubsText)
+        {
+            return Clip(hubsText);
+        }
         var (state, rulesText) = hero switch
         {
             HeroState.Connected => (

@@ -4,6 +4,7 @@ using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Agent;
 using GrouPN.ViewModels.Diagnostics;
+using GrouPN.ViewModels.Hubs;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Local;
 using GrouPN.ViewModels.Network;
@@ -47,6 +48,8 @@ public enum ShellPage
     Settings,
     /// <summary>More, then Network adapters, or Adapters on Status's Network row, with Back.</summary>
     Adapters,
+    /// <summary>More, then Hubs, or a Manage hubs or Change hub link, with Back.</summary>
+    Hubs,
 }
 
 /// <summary>
@@ -72,10 +75,13 @@ public sealed partial class ShellViewModel : ObservableObject
     private readonly Delay _delay;
     private CancellationTokenSource? _retry;
     private CancellationTokenSource? _grace;
+    // The Hubs page opened the import page, so Back leads there.
+    private bool _addsFromHubs;
 
     public ShellViewModel(
         IAgentGateway gateway,
         StatusViewModel status,
+        HubsViewModel hubs,
         FirstRunViewModel firstRun,
         LanViewModel lan,
         RulesViewModel rules,
@@ -87,6 +93,7 @@ public sealed partial class ShellViewModel : ObservableObject
         _gateway = gateway;
         _delay = delay;
         Status = status;
+        Hubs = hubs;
         FirstRun = firstRun;
         Lan = lan;
         Rules = rules;
@@ -95,11 +102,40 @@ public sealed partial class ShellViewModel : ObservableObject
         Settings = settings;
         Local = new LocalServicesViewModel(gateway);
         Adapters = new AdaptersViewModel(gateway);
-        FirstRun.Imported += (_, _) =>
+        FirstRun.Now = () => new HubsNow(Hubs.All, Hubs.Max, Status.ProfileInUse);
+        FirstRun.Imported += (_, done) => OnImported(done);
+        FirstRun.Canceled += (_, _) => Back();
+        FirstRun.PropertyChanged += (_, changed) =>
         {
-            if (Page == ShellPage.Import)
+            if (changed.PropertyName == nameof(FirstRunViewModel.Title))
             {
-                Page = ShellPage.Main;
+                OnPropertyChanged(nameof(Heading));
+            }
+        };
+        Rules.HubUsesChanged += (_, uses) => Hubs.SetRuleUses(uses);
+        Hubs.PropertyChanged += (_, changed) =>
+        {
+            if (changed.PropertyName == nameof(HubsViewModel.CanAdd))
+            {
+                ShowAddHubCommand.NotifyCanExecuteChanged();
+            }
+        };
+        Hubs.Announced += (_, sentence) =>
+        {
+            if (AnnouncesState)
+            {
+                Announced?.Invoke(this, sentence);
+            }
+        };
+        Hubs.Finished += (_, refusal) =>
+        {
+            if (Page != ShellPage.Hubs)
+            {
+                Status.ShowRefusal(refusal);
+            }
+            else if (refusal is not null)
+            {
+                Announced?.Invoke(this, refusal);
             }
         };
         Status.PropertyChanged += (_, changed) =>
@@ -117,7 +153,14 @@ public sealed partial class ShellViewModel : ObservableObject
     /// </summary>
     public event EventHandler<string>? Announced;
 
+    /// <summary>
+    /// Another hub was selected: a dialog still open is about the one before, so it closes.
+    /// </summary>
+    public event EventHandler? HubSwitched;
+
     public StatusViewModel Status { get; }
+
+    public HubsViewModel Hubs { get; }
 
     public FirstRunViewModel FirstRun { get; }
 
@@ -141,6 +184,7 @@ public sealed partial class ShellViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(ShowImportCommand), nameof(ShowLocalServicesCommand))]
     [NotifyCanExecuteChangedFor(nameof(ShowAdminCommand), nameof(ShowDiagnosticsCommand))]
     [NotifyCanExecuteChangedFor(nameof(ShowSettingsCommand), nameof(ShowAdaptersCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ShowHubsCommand), nameof(ShowAddHubCommand))]
     public partial ShellPage Page { get; private set; }
 
     /// <summary>The view the switcher shows while <see cref="Page"/> is the main page.</summary>
@@ -162,7 +206,7 @@ public sealed partial class ShellViewModel : ObservableObject
     public bool IsBackVisible =>
         Page is ShellPage.Import or ShellPage.PeerDetail or ShellPage.LocalServices
             or ShellPage.Admin or ShellPage.Diagnostics or ShellPage.Settings
-            or ShellPage.Adapters;
+            or ShellPage.Adapters or ShellPage.Hubs;
 
     /// <summary>
     /// What to announce when the page changes from <paramref name="from"/> to
@@ -209,6 +253,11 @@ public sealed partial class ShellViewModel : ObservableObject
         if (newValue == ShellPage.Diagnostics)
         {
             Diagnostics.Open();
+        }
+        if (newValue == ShellPage.Hubs)
+        {
+            // The rows say how many rules use each hub.
+            Rules.LoadCommand.Execute(null);
         }
         if (newValue == ShellPage.Settings)
         {
@@ -268,18 +317,23 @@ public sealed partial class ShellViewModel : ObservableObject
     }
 
     /// <summary>Opens a peer's page from the Peers view.</summary>
-    public void OpenPeer(string name)
+    public void OpenPeer(PeerRow row)
     {
         if (Page == ShellPage.Main)
         {
-            Lan.OpenDetail(name);
+            Lan.OpenDetail(row);
             Page = ShellPage.PeerDetail;
         }
     }
 
-    /// <summary>The bundle page's heading: first run or Import bundle.</summary>
+    /// <summary>
+    /// The bundle page's heading: first run, what the reviewed bundle does, or what opened the
+    /// page.
+    /// </summary>
     public string Heading =>
-        Page == ShellPage.Import ? Strings.ImportBundleTitle : ProductText.FirstRunTitle;
+        Page != ShellPage.Import ? ProductText.FirstRunTitle
+            : FirstRun.Title
+                ?? (_addsFromHubs ? Strings.AddHubTitle : Strings.ImportBundleTitle);
 
     /// <summary>
     /// Follows the agent's status until <paramref name="cancellationToken"/> is cancelled.
@@ -344,6 +398,7 @@ public sealed partial class ShellViewModel : ObservableObject
         using var grace = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _grace = grace;
         Status.SetServiceReconnecting();
+        Hubs.SetServiceReconnecting();
         var over = EndGraceAsync(grace);
         var waited = TimeSpan.Zero;
         foreach (var at in GraceRetries)
@@ -399,6 +454,7 @@ public sealed partial class ShellViewModel : ObservableObject
         EndGrace();
         Page = ShellPage.Unreachable;
         Status.SetUnreachable();
+        Hubs.SetUnreachable();
         Lan.SetUnreachable();
         Admin.SetUnreachable();
     }
@@ -409,11 +465,46 @@ public sealed partial class ShellViewModel : ObservableObject
     private bool CanShowImport() => Page == ShellPage.Main;
 
     [RelayCommand(CanExecute = nameof(CanShowImport))]
-    private void ShowImport()
+    private void ShowImport() => OpenImport(fromHubs: false);
+
+    private bool CanShowAddHub() => Page == ShellPage.Hubs && Hubs.CanAdd;
+
+    /// <summary>Opens Add hub from the Hubs page: the import page, with Back to Hubs.</summary>
+    [RelayCommand(CanExecute = nameof(CanShowAddHub))]
+    private void ShowAddHub() => OpenImport(fromHubs: true);
+
+    private void OpenImport(bool fromHubs)
     {
         FirstRun.Reset();
+        _addsFromHubs = fromHubs;
         Page = ShellPage.Import;
     }
+
+    /// <summary>
+    /// An added hub shows on the Hubs page, whichever page the import started from, and connects
+    /// there when that was asked; any other import goes back.
+    /// </summary>
+    private void OnImported(ImportDone done)
+    {
+        if (Page == ShellPage.Import)
+        {
+            Page = done.AddedHub is not null || _addsFromHubs ? ShellPage.Hubs : ShellPage.Main;
+        }
+        if (done is { AddedHub: { } added, Connect: true })
+        {
+            _ = Hubs.ConnectAddedAsync(added);
+        }
+    }
+
+    private bool CanShowHubs() =>
+        Hubs.All.Count > 0 && Status.HasProfile && (Page == ShellPage.Main || IsBackVisible);
+
+    /// <summary>
+    /// Opens the Hubs page from More, a Manage hubs or Change hub link, or the tray, which may
+    /// find any page on screen.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanShowHubs))]
+    private void ShowHubs() => Page = ShellPage.Hubs;
 
     private bool CanShowLocalServices() => Page == ShellPage.Main;
 
@@ -446,7 +537,8 @@ public sealed partial class ShellViewModel : ObservableObject
     private void ShowAdapters() => Page = ShellPage.Adapters;
 
     /// <summary>
-    /// Back: an admin area goes to the admin hub first, any other page to the views.
+    /// Back: an admin area goes to the admin hub first, Add hub to the Hubs page, any other page
+    /// to the views.
     /// </summary>
     [RelayCommand]
     private void Back()
@@ -457,13 +549,19 @@ public sealed partial class ShellViewModel : ObservableObject
         }
         if (IsBackVisible)
         {
-            Page = ShellPage.Main;
+            Page = Page == ShellPage.Import && _addsFromHubs ? ShellPage.Hubs : ShellPage.Main;
         }
     }
 
     private void OnStatus(AgentStatus status)
     {
         EndGrace();
+        var selected = Hubs.Selected?.Id;
+        Hubs.Apply(status);
+        if (selected is not null && Hubs.Selected?.Id != selected)
+        {
+            HubSwitched?.Invoke(this, EventArgs.Empty);
+        }
         Status.Apply(status);
         Lan.Apply(status);
         Rules.Apply(status);
@@ -482,6 +580,7 @@ public sealed partial class ShellViewModel : ObservableObject
         {
             Page = ShellPage.Main;
         }
+        ShowHubsCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>The LAN lists are read only while a page that shows them is on screen.</summary>

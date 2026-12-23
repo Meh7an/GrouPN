@@ -1,3 +1,4 @@
+using System.Net;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GrouPN.Agent.V1;
@@ -52,7 +53,8 @@ public sealed record AdminPeerRow(
 /// </summary>
 public sealed partial class AdminPeersViewModel : ObservableObject
 {
-    private const string OverlayPrefix = "10.66.0.";
+    /// <summary>The network of a hub that says none, as before hubs had one each.</summary>
+    private static readonly IPNetwork DefaultOverlay = IPNetwork.Parse("10.66.0.0/24");
 
     private readonly IAgentGateway _gateway;
     private readonly AdminSession _session;
@@ -104,13 +106,41 @@ public sealed partial class AdminPeersViewModel : ObservableObject
     public string AddedNotice =>
         Added is null ? "" : Names.Format(Strings.AdminAddedSaveBundle, Added);
 
+    /// <summary>The selected hub's network, which the address fields and checks go by.</summary>
+    internal IPNetwork Overlay { get; private set; } = DefaultOverlay;
+
+    /// <summary>
+    /// Takes the selected hub's network, such as "10.67.0.0/24", or this device's
+    /// <paramref name="address"/> on it from an agent that lists no hubs.
+    /// </summary>
+    internal void SetOverlay(string? overlay, string? address) =>
+        Overlay = IPNetwork.TryParse(overlay, out var network) ? network
+            : address is not null
+                && address.LastIndexOf('.') is var dot and > 0
+                && IPNetwork.TryParse($"{address[..dot]}.0/24", out var own) ? own
+            : DefaultOverlay;
+
+    /// <summary>Another hub was selected: forgets the peers of the one before.</summary>
+    internal void Reset()
+    {
+        Rows = [];
+        Added = null;
+        Notice = null;
+        Error = null;
+    }
+
     /// <summary>Reads the peers from the server.</summary>
     [RelayCommand]
     public async Task LoadAsync()
     {
+        var hub = _session.HubTurn;
         try
         {
             var response = await _gateway.ListPeersAsync(CancellationToken.None);
+            if (hub != _session.HubTurn)
+            {
+                return;
+            }
             if (response.Error is { } error)
             {
                 Error = Names.For(error);
@@ -128,14 +158,15 @@ public sealed partial class AdminPeersViewModel : ObservableObject
         }
     }
 
-    public AddPeerForm NewAddForm() => new(OverlayPrefix);
+    public AddPeerForm NewAddForm() => new(Overlay);
 
     public HostField NewMoveField(AdminPeerRow row)
     {
-        var number = row.Address.StartsWith(OverlayPrefix, StringComparison.Ordinal)
-            ? row.Address[OverlayPrefix.Length..]
+        var prefix = HostNumbers.Prefix(Overlay);
+        var number = row.Address.StartsWith(prefix, StringComparison.Ordinal)
+            ? row.Address[prefix.Length..]
             : row.Address;
-        return new(OverlayPrefix, HostNumbers.TryParse(number, out var host) ? host : null);
+        return new(prefix, HostNumbers.TryParse(number, out var host) ? host : null);
     }
 
     /// <summary>Fills a host field's suggestions from the server's free numbers.</summary>
@@ -206,7 +237,7 @@ public sealed partial class AdminPeersViewModel : ObservableObject
             field.Error = result.Error;
             return false;
         }
-        Notice = Names.Format(Strings.AdminMoved, row.Name, OverlayPrefix + host);
+        Notice = Names.Format(Strings.AdminMoved, row.Name, field.Prefix + host);
         return true;
     }
 

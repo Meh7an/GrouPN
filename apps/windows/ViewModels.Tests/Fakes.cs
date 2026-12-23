@@ -49,6 +49,15 @@ internal sealed class FakeGateway : IAgentGateway
 
     public (Profile Profile, bool Connect)? LastImport { get; private set; }
 
+    /// <summary>The hub's name each import sent; null where it sent none.</summary>
+    public List<string?> ImportNames { get; } = [];
+
+    /// <summary>Each hub change by id: "connect o", "select h", "rename o to shop".</summary>
+    public List<string> HubChanges { get; } = [];
+
+    /// <summary>Answers a hub change; a task the test holds keeps the change in flight.</summary>
+    public Func<Task<Error?>> HubReply { get; set; } = () => Task.FromResult<Error?>(null);
+
     /// <summary>Answers ListPeers; a task the test holds keeps the read in flight.</summary>
     public Func<Task<ListPeersResponse>> PeersReply { get; set; } =
         () => Task.FromResult(new ListPeersResponse { Peers = SampleLan.Peers() });
@@ -89,6 +98,9 @@ internal sealed class FakeGateway : IAgentGateway
     /// <summary>Each SetServiceLevel as (peer, port, level); a null level clears it.</summary>
     public List<(string Peer, uint Port, AccessLevel? Level)> LevelsSet { get; } = [];
 
+    /// <summary>The hub each SetServiceLevel was for; null for every hub.</summary>
+    public List<string?> LevelHubs { get; } = [];
+
     /// <summary>Answers SetServiceLevel instead of making the change.</summary>
     public Error? LevelRefusal { get; set; }
 
@@ -113,6 +125,11 @@ internal sealed class FakeGateway : IAgentGateway
 
     /// <summary>Each rule change as "add always example.com", "remove 198.51.100.7".</summary>
     public List<string> RuleChanges { get; } = [];
+
+    /// <summary>
+    /// The hub each add and update sent: an id, "" for the selected hub, null to say nothing.
+    /// </summary>
+    public List<string?> RuleHubs { get; } = [];
 
     /// <summary>Answers ImportRules; the flag is the dry run.</summary>
     public Func<byte[], bool, ImportRulesResponse> ImportRulesReply { get; set; } =
@@ -286,9 +303,11 @@ internal sealed class FakeGateway : IAgentGateway
         Transport transport,
         uint port,
         AccessLevel? level,
+        string? profile,
         CancellationToken cancellationToken)
     {
         LevelsSet.Add((peer, port, level));
+        LevelHubs.Add(profile);
         return Task.FromResult(LevelRefusal is { } refusal
             ? new SetServiceLevelResponse { Error = refusal }
             : new SetServiceLevelResponse { Done = new Done() });
@@ -333,14 +352,16 @@ internal sealed class FakeGateway : IAgentGateway
         RuleList list,
         string value,
         DomainMatch match,
+        string? profile,
         CancellationToken cancellationToken)
     {
         RuleChanges.Add($"add {Word(list)} {value}");
+        RuleHubs.Add(profile);
         if (RuleRefusal is { } refusal)
         {
             return Task.FromResult(new AddRuleResponse { Error = refusal });
         }
-        var rule = SampleRules.Parse(value, match);
+        var rule = SampleRules.Via(SampleRules.Parse(value, match), profile);
         Of(list).Add(rule);
         return Task.FromResult(new AddRuleResponse { Rule = rule });
     }
@@ -350,22 +371,25 @@ internal sealed class FakeGateway : IAgentGateway
         RuleList list,
         string value,
         DomainMatch match,
+        string? profile,
         CancellationToken cancellationToken)
     {
         RuleChanges.Add($"update {RuleText.Value(rule)} to {Word(list)} {value}");
+        RuleHubs.Add(profile);
         if (RuleRefusal is { } refusal)
         {
             return Task.FromResult(new UpdateRuleResponse { Error = refusal });
         }
-        var updated = SampleRules.Parse(value, match);
-        var from = Rules.Always.Contains(rule) ? RuleList.Always : RuleList.Never;
+        var (from, kept) = Kept(rule);
+        var via = list == RuleList.Never ? "" : profile ?? (kept.HasProfile ? kept.Profile : "");
+        var updated = SampleRules.Via(SampleRules.Parse(value, match), via);
         if (from == list)
         {
-            Of(list)[Of(list).IndexOf(rule)] = updated;
+            Of(list)[Of(list).IndexOf(kept)] = updated;
         }
         else
         {
-            Of(from).Remove(rule);
+            Of(from).Remove(kept);
             Of(list).Add(updated);
         }
         return Task.FromResult(new UpdateRuleResponse { Rule = updated });
@@ -380,8 +404,8 @@ internal sealed class FakeGateway : IAgentGateway
         {
             return Task.FromResult(new RemoveRuleResponse { Error = refusal });
         }
-        var from = Rules.Always.Remove(rule) ? RuleList.Always : RuleList.Never;
-        Rules.Never.Remove(rule);
+        var (from, kept) = Kept(rule);
+        Of(from).Remove(kept);
         return Task.FromResult(new RemoveRuleResponse { RemovedFrom = from });
     }
 
@@ -400,6 +424,16 @@ internal sealed class FakeGateway : IAgentGateway
     private Google.Protobuf.Collections.RepeatedField<RoutingRule> Of(RuleList list) =>
         list == RuleList.Never ? Rules.Never : Rules.Always;
 
+    /// <summary>The kept rule that covers what <paramref name="rule"/> does, whatever its hub.</summary>
+    private (RuleList List, RoutingRule Rule) Kept(RoutingRule rule)
+    {
+        bool Matches(RoutingRule kept) =>
+            SampleRules.Via(kept.Clone(), "").Equals(SampleRules.Via(rule.Clone(), ""));
+        return Rules.Always.FirstOrDefault(Matches) is { } always
+            ? (RuleList.Always, always)
+            : (RuleList.Never, Rules.Never.First(Matches));
+    }
+
     private static string Word(RuleList list) => list == RuleList.Never ? "never" : "always";
 
     public Task<PreviewBundleResponse> PreviewBundleAsync(
@@ -414,10 +448,54 @@ internal sealed class FakeGateway : IAgentGateway
         ReadOnlyMemory<byte> bundle,
         Profile startProfile,
         bool connect,
+        string? name,
         CancellationToken cancellationToken)
     {
         LastImport = (startProfile, connect);
+        ImportNames.Add(name);
         return Task.FromResult(ImportReply());
+    }
+
+    public async Task<ConnectProfileResponse> ConnectProfileAsync(
+        string profile,
+        CancellationToken cancellationToken) =>
+        await ChangeHub($"connect {profile}") is { } error
+            ? new ConnectProfileResponse { Error = error }
+            : new ConnectProfileResponse { Done = new Done() };
+
+    public async Task<DisconnectProfileResponse> DisconnectProfileAsync(
+        string profile,
+        CancellationToken cancellationToken) =>
+        await ChangeHub($"disconnect {profile}") is { } error
+            ? new DisconnectProfileResponse { Error = error }
+            : new DisconnectProfileResponse { Done = new Done() };
+
+    public async Task<SelectProfileResponse> SelectProfileAsync(
+        string profile,
+        CancellationToken cancellationToken) =>
+        await ChangeHub($"select {profile}") is { } error
+            ? new SelectProfileResponse { Error = error }
+            : new SelectProfileResponse { Done = new Done() };
+
+    public async Task<RenameProfileResponse> RenameProfileAsync(
+        string profile,
+        string name,
+        CancellationToken cancellationToken) =>
+        await ChangeHub($"rename {profile} to {name}") is { } error
+            ? new RenameProfileResponse { Error = error }
+            : new RenameProfileResponse { Name = name };
+
+    public async Task<RemoveProfileResponse> RemoveProfileAsync(
+        string profile,
+        CancellationToken cancellationToken) =>
+        await ChangeHub($"remove {profile}") is { } error
+            ? new RemoveProfileResponse { Error = error }
+            : new RemoveProfileResponse { Done = new Done() };
+
+    private Task<Error?> ChangeHub(string change)
+    {
+        HubChanges.Add(change);
+        return HubReply();
     }
 
     public Task<CreateAdminChallengeResponse> CreateAdminChallengeAsync(
@@ -1062,6 +1140,15 @@ internal static class Bundles
             Exits = { Exit.Reality },
         };
 
+    /// <summary>A bundle for the hub with that id, as contract revision 25 reads one.</summary>
+    public static BundleSummary For(string id, string name, string network)
+    {
+        var summary = Node();
+        summary.Peer.Host.Address = $"{network}.30";
+        summary.Hub = new BundleHub { Id = id, Name = name, Overlay = $"{network}.0/24" };
+        return summary;
+    }
+
     public static Error AgentError(AgentError error) => new() { Agent = error };
 }
 
@@ -1172,6 +1259,120 @@ internal static class SampleRules
     public static RoutingRule Parse(string value, DomainMatch match = DomainMatch.WithSubdomains) =>
         RuleText.Parse(value, match).Rule
             ?? throw new ArgumentException($"not a rule: {value}", nameof(value));
+
+    /// <summary>The rule through the hub with that id; "" or null for the selected hub.</summary>
+    public static RoutingRule Via(RoutingRule rule, string? hub)
+    {
+        if (string.IsNullOrEmpty(hub))
+        {
+            rule.ClearProfile();
+        }
+        else
+        {
+            rule.Profile = hub;
+        }
+        return rule;
+    }
+}
+
+/// <summary>
+/// The design's three hubs: home, selected and connected; office, connected; and lab, off and on
+/// home's network.
+/// </summary>
+internal static class SampleHubs
+{
+    public const string Home = "id-home";
+    public const string Office = "id-office";
+    public const string Lab = "id-lab";
+
+    public static ConnectionState Up() => Statuses.Connected().Connection;
+
+    public static ConnectionState IsOff() => new() { Off = new ConnectionState.Types.Off() };
+
+    public static ConnectionState Starting() => Statuses.Connecting().Connection;
+
+    public static ConnectionState Lost() => Statuses.Down().Connection;
+
+    /// <summary>A hub as the agent lists it, its exit answering exactly while it is up.</summary>
+    public static ProfileStatus Hub(
+        string id,
+        string name,
+        uint slot,
+        string network,
+        ConnectionState connection)
+    {
+        var hub = new ProfileStatus
+        {
+            Id = id,
+            Name = name,
+            Overlay = $"{network}.0/24",
+            Address = $"{network}.21",
+            Slot = slot,
+            Selected = slot == 0,
+            Connection = connection,
+        };
+        if (connection.StateCase == ConnectionState.StateOneofCase.Connected)
+        {
+            hub.ExitUp = true;
+        }
+        else if (connection.StateCase == ConnectionState.StateOneofCase.Down)
+        {
+            hub.ExitUp = false;
+        }
+        return hub;
+    }
+
+    /// <summary><paramref name="status"/> on a device with the three hubs.</summary>
+    public static AgentStatus On(
+        AgentStatus status,
+        ConnectionState? office = null,
+        ConnectionState? lab = null)
+    {
+        status.Profiles.Add(Hub(Home, "home", 0, "10.66.0", status.Connection.Clone()));
+        status.Profiles.Add(Hub(Office, "office", 1, "10.67.0", office ?? Up()));
+        var third = Hub(Lab, "lab", 2, "10.68.0", lab ?? IsOff());
+        third.Overlay = "10.66.0.0/24";
+        status.Profiles.Add(third);
+        status.MaxProfiles = 8;
+        return status;
+    }
+
+    /// <summary>The three hubs with home connected in Full.</summary>
+    public static AgentStatus Three(ConnectionState? office = null, ConnectionState? lab = null) =>
+        On(Statuses.Connected(), office, lab);
+
+    /// <summary>The same device after it selected another hub, listed first as the agent does.</summary>
+    public static AgentStatus Selecting(AgentStatus status, string id)
+    {
+        foreach (var hub in status.Profiles)
+        {
+            hub.Selected = hub.Id == id;
+        }
+        var ordered = status.Profiles.OrderByDescending(hub => hub.Selected).ToList();
+        status.Profiles.Clear();
+        status.Profiles.Add(ordered);
+        status.Address = ordered[0].Address;
+        status.Connection = ordered[0].Connection.Clone();
+        return status;
+    }
+
+    /// <summary>The device's only hub, which nothing on screen names.</summary>
+    public static AgentStatus One()
+    {
+        var status = Statuses.Connected();
+        status.Profiles.Add(Hub(Home, "home", 0, "10.66.0", status.Connection.Clone()));
+        status.MaxProfiles = 8;
+        return status;
+    }
+
+    public static ProfileStatus Of(AgentStatus status, string id) =>
+        status.Profiles.Single(hub => hub.Id == id);
+
+    public static Error Conflict(string detail) =>
+        Bundles.AgentError(new AgentError
+        {
+            ProfileConflict = new AgentError.Types.ProfileConflict { Detail = detail },
+        });
 }
 
 /// <summary>This device's address and services as the agent answers for them.</summary>

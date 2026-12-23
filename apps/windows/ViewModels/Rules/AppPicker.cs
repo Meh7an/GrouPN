@@ -33,8 +33,10 @@ public sealed partial class AppPicker : ObservableObject
     internal AppPicker(
         IAppCatalog catalog,
         IReadOnlyList<(RoutingRule Rule, RuleList List)> existing,
-        RuleList startList)
+        RuleList startList,
+        Through? through)
     {
+        Through = through;
         _catalog = catalog;
         _existing = existing;
         ListIndex = startList == RuleList.Never ? NeverIndex : AlwaysIndex;
@@ -54,7 +56,17 @@ public sealed partial class AppPicker : ObservableObject
     public partial AppChoice? Chosen { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsThroughShown))]
     public partial int ListIndex { get; set; }
+
+    /// <summary>The Through field; null with one hub.</summary>
+    public Through? Through { get; }
+
+    /// <summary>A never rule goes direct, so it has no hub to pick.</summary>
+    public bool IsThroughShown => Through is not null && List == RuleList.Always;
+
+    /// <summary>The picked hub's id; null for the selected one.</summary>
+    internal string? ThroughValue => IsThroughShown ? Through?.Value : null;
 
     /// <summary>The list is being read: "Finding apps…".</summary>
     [ObservableProperty]

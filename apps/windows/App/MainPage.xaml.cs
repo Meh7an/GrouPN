@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.UI.ViewManagement;
 
@@ -77,8 +78,30 @@ public sealed partial class MainPage : Page
                 Live.Announce(this, text, "GrouPNState", important: true);
             }
         };
+        Shell.HubSwitched += (_, _) => CloseHubDialogs();
         _page = Shell.Page;
         base.OnNavigatedTo(args);
+    }
+
+    /// <summary>
+    /// Closes the open dialog once another hub is selected: its exits, addresses and peers are
+    /// the hub's before. A rule form and a hub's rename belong to no selected hub and stay.
+    /// </summary>
+    private void CloseHubDialogs()
+    {
+        if (XamlRoot is null)
+        {
+            return;
+        }
+        foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot))
+        {
+            if (popup.Child is ContentDialog dialog
+                && dialog is not (RuleDialog or AppPickerDialog or RuleImportDialog
+                    or RenameHubDialog))
+            {
+                dialog.Hide();
+            }
+        }
     }
 
     /// <summary>

@@ -67,8 +67,13 @@ public sealed partial class AdminSession : ObservableObject
     /// </summary>
     public async Task<AdminResult> UnlockAsync(SshKey key)
     {
+        var hub = HubTurn;
         var unlock = new AdminAction { Unlock = new AdminAction.Types.Unlock() };
         var result = await SignAndRunAsync(key, unlock);
+        if (hub != HubTurn)
+        {
+            return AdminResult.Failed(Strings.AdminLockedHub);
+        }
         if (result.Succeeded)
         {
             Key = key;
@@ -77,6 +82,25 @@ public sealed partial class AdminSession : ObservableObject
             _leftAt = null;
         }
         return result;
+    }
+
+    /// <summary>
+    /// Counts the selected hubs: an answer asked for in an earlier turn is of a hub that is no
+    /// longer the selected one, and is dropped.
+    /// </summary>
+    internal int HubTurn { get; private set; }
+
+    /// <summary>
+    /// Another hub was selected. It has its own admins, so admin locks at once, and an unlock on
+    /// its way does not unlock it.
+    /// </summary>
+    internal void ChangeHub()
+    {
+        HubTurn++;
+        if (IsUnlocked)
+        {
+            Lock(Strings.AdminLockedHub);
+        }
     }
 
     /// <summary>The VPN left LAN or Full; admin stays unlocked for now.</summary>
@@ -123,7 +147,12 @@ public sealed partial class AdminSession : ObservableObject
         {
             return AdminResult.Failed(LockReason ?? Strings.AdminLocked);
         }
+        var hub = HubTurn;
         var result = await SignAndRunAsync(key, action);
+        if (hub != HubTurn)
+        {
+            return AdminResult.Failed(Strings.AdminLockedHub);
+        }
         if (result.Refusal?.CodeCase == ApiError.CodeOneofCase.KeyNotAdmin)
         {
             Lock(result.Error);
@@ -159,9 +188,14 @@ public sealed partial class AdminSession : ObservableObject
         {
             return (null, LockReason ?? Strings.AdminLocked);
         }
+        var hub = HubTurn;
         try
         {
             var (value, error) = await read();
+            if (hub != HubTurn)
+            {
+                return (null, Strings.AdminLockedHub);
+            }
             if (error is not null)
             {
                 if (error.Server?.CodeCase == ApiError.CodeOneofCase.AdminOnly)

@@ -5,7 +5,8 @@ namespace GrouPN.ViewModels.Rules;
 
 /// <summary>
 /// The Add rule and Edit rule dialogs (design/screens/ScreenRules.dc.html): the value, how a
-/// domain matches, and the list. The value is checked as the agent checks it, and a rule that
+/// domain matches, the list, and the hub an always rule goes through where there are several. The
+/// value is checked as the agent checks it, and a rule that
 /// either list holds already is refused with where it is. The value says what is wrong only
 /// once it was typed in.
 /// </summary>
@@ -28,10 +29,12 @@ public sealed partial class RuleEditor : ObservableObject
     internal RuleEditor(
         RuleRow? editing,
         RuleList startList,
-        IReadOnlyList<(RoutingRule Rule, RuleList List)> others)
+        IReadOnlyList<(RoutingRule Rule, RuleList List)> others,
+        Through? through)
     {
         _editing = editing;
         _others = others;
+        Through = through;
         if (editing is { } row)
         {
             Value = row.Value;
@@ -67,11 +70,28 @@ public sealed partial class RuleEditor : ObservableObject
     public partial int MatchIndex { get; set; } = SubdomainsIndex;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsThroughShown))]
     public partial int ListIndex { get; set; } = AlwaysIndex;
 
-    /// <summary>The Match choice shows only for a domain; addresses ignore it.</summary>
+    /// <summary>The Through field; null with one hub.</summary>
+    public Through? Through { get; }
+
+    /// <summary>A never rule goes direct, so it has no hub to pick.</summary>
+    public bool IsThroughShown => Through is not null && List == RuleList.Always;
+
+    /// <summary>
+    /// What the save sends for the hub: its id, an empty text for the selected one, or null to
+    /// leave it as it is.
+    /// </summary>
+    internal string? ThroughValue => IsThroughShown ? Through?.Value : null;
+
+    /// <summary>The Match choice shows only for a domain; addresses and ports ignore it.</summary>
     [ObservableProperty]
     public partial bool IsMatchShown { get; private set; } = true;
+
+    /// <summary>The note on what port rules cover shows.</summary>
+    [ObservableProperty]
+    public partial bool IsPortsNoteShown { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasValueError))]
@@ -117,6 +137,7 @@ public sealed partial class RuleEditor : ObservableObject
     private void Check()
     {
         IsMatchShown = !RuleText.LooksLikeAddress(Value);
+        IsPortsNoteShown = RuleText.LooksLikePorts(Value);
         var parsed = RuleText.Parse(Value, Match);
         var error = parsed.Rule is { } rule ? Conflict(rule) : parsed.Error;
         ValueError = _typed ? error : null;

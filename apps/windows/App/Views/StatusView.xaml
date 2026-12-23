@@ -45,7 +45,8 @@
             <StackPanel Spacing="8">
                 <TextBlock
                     Style="{StaticResource BodyStrongTextBlockStyle}"
-                    Text="{x:Bind vm:Strings.ConnectWith}"
+                    Text="{x:Bind ViewModel.ConnectWithLabel, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
                     Visibility="{x:Bind ViewModel.IsConnectWithVisible, Mode=OneWay}" />
                 <controls:Segmented
                     HorizontalAlignment="Stretch"
@@ -77,6 +78,57 @@
                 <StackPanel>
                     <Grid
                         Style="{StaticResource GrouPNRowStyle}"
+                        Visibility="{x:Bind ViewModel.IsHubsRowVisible, Mode=OneWay}">
+                        <!-- From large Text sizes the link moves to the second row (code). -->
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Style="{StaticResource GrouPNRowLabelStyle}"
+                            Text="{x:Bind vm:Strings.HubsTitle}" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                Text="{x:Bind ViewModel.HubsSummary, Mode=OneWay}"
+                                TextWrapping="WrapWholeWords" />
+                            <Grid
+                                ColumnSpacing="4"
+                                Visibility="{x:Bind ViewModel.HasHubsProblem, Mode=OneWay}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    Margin="0,2,0,0"
+                                    VerticalAlignment="Top"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                                    Glyph="&#xE7BA;" />
+                                <!-- Not a live region: the shell announces each hub's change. -->
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind ViewModel.HubsProblem, Mode=OneWay}"
+                                    TextWrapping="WrapWholeWords" />
+                            </Grid>
+                        </StackPanel>
+                        <HyperlinkButton
+                            x:Name="HubsLink"
+                            Grid.Column="2"
+                            VerticalAlignment="Center"
+                            Command="{x:Bind ShowHubs, Mode=OneWay}"
+                            Content="{x:Bind vm:Strings.ManageHubs}" />
+                    </Grid>
+
+                    <Grid
+                        Style="{StaticResource GrouPNRowStyle}"
                         Visibility="{x:Bind ViewModel.IsAddressRowVisible, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -84,10 +136,21 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
+                        <!-- A label with a hub's name sits over the address, which it could push out. -->
                         <TextBlock
                             Style="{StaticResource GrouPNRowLabelStyle}"
-                            Text="{x:Bind vm:Strings.MyAddress}" />
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            Text="{x:Bind ViewModel.AddressLabel, Mode=OneWay}"
+                            Visibility="{x:Bind local:LanFormat.Unless(ViewModel.IsHubsRowVisible), Mode=OneWay}" />
+                        <StackPanel
+                            Grid.Column="{x:Bind local:StatusView.AddressColumn(ViewModel.IsHubsRowVisible), Mode=OneWay}"
+                            Grid.ColumnSpan="{x:Bind local:StatusView.AddressSpan(ViewModel.IsHubsRowVisible), Mode=OneWay}"
+                            VerticalAlignment="Center">
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.AddressLabel, Mode=OneWay}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind ViewModel.IsHubsRowVisible, Mode=OneWay}" />
                             <TextBlock
                                 Style="{StaticResource GrouPNAddressTextStyle}"
                                 Text="{x:Bind ViewModel.Address, Mode=OneWay}" />

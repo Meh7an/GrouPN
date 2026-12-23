@@ -58,6 +58,7 @@ public static class Names
             ValidationError.ProblemOneofCase.Domain => Strings.SkipDomain,
             ValidationError.ProblemOneofCase.RuleListHeader => Strings.SkipHeader,
             ValidationError.ProblemOneofCase.RuleOutsideList => Strings.SkipOutsideList,
+            ValidationError.ProblemOneofCase.Ports => Strings.SkipPorts,
             ValidationError.ProblemOneofCase.AppId => Strings.SkipApp,
             ValidationError.ProblemOneofCase.AdapterId => Strings.SkipAdapter,
             ValidationError.ProblemOneofCase.AdapterLine => Strings.SkipAdapterLine,
@@ -115,8 +116,21 @@ public static class Names
             AgentError.KindOneofCase.RuleNotFound => Strings.ErrorRuleNotFound,
             AgentError.KindOneofCase.ServiceNotFound =>
                 Format(Strings.ErrorServiceNotFound, error.ServiceNotFound.Peer),
+            AgentError.KindOneofCase.ProfileNotFound => Strings.ErrorHubGone,
+            // The Hubs page names both hubs of a conflict itself, from the status.
+            AgentError.KindOneofCase.ProfileConflict
+                when error.ProfileConflict.Detail.Length > 0 => error.ProfileConflict.Detail,
             _ => ProductInfo.Fill(Strings.ErrorRefused),
         };
+
+    /// <summary>"home and office", "home, office and lab".</summary>
+    internal static string Join(IReadOnlyList<string> names) =>
+        names.Count < 2
+            ? string.Concat(names)
+            : Format(
+                Strings.NamesPair,
+                string.Join(Strings.NamesSeparator, names.Take(names.Count - 1)),
+                names[^1]);
 
     /// <summary>A rule as an error names it: an application by its file name.</summary>
     private static string Shown(RoutingRule rule) =>

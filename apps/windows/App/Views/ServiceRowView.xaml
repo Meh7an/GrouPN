@@ -3,7 +3,8 @@
   One announced service (design/screens/ScreenServices.dc.html and ScreenPeers.dc.html): its
   name, "TCP 445 · Reachable", the last check's note, its access level, and one action. The
   context menu offers Copy and Open in browser for a web one; More sets this device's access
-  level (design canvas "GrouPN desktop routing screens", Service access levels).
+  level (design canvas "GrouPN desktop routing screens", Service access levels), and with several
+  hubs whether it counts only while this one is selected (ScreenServicesAdmin.dc.html).
 -->
 <UserControl
     x:Class="GrouPN.Views.ServiceRowView"
@@ -105,6 +106,13 @@
                         IsChecked="{x:Bind local:AdapterRowView.Is(Row.LevelIndex, 3), Mode=OneWay}"
                         Tag="3"
                         Text="{x:Bind local:ServiceRowView.FullChoice}" />
+                    <MenuFlyoutSeparator Visibility="{x:Bind Row.HasHubChoice, Mode=OneWay}" />
+                    <ToggleMenuFlyoutItem
+                        Click="OnHubOnly"
+                        IsChecked="{x:Bind Row.IsForHub, Mode=OneWay}"
+                        IsEnabled="{x:Bind Row.CanSetHubOnly, Mode=OneWay}"
+                        Text="{x:Bind Row.HubOnlyLabel, Mode=OneWay}"
+                        Visibility="{x:Bind Row.HasHubChoice, Mode=OneWay}" />
                 </MenuFlyout>
             </Button.Flyout>
         </Button>

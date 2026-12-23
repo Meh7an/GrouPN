@@ -122,19 +122,39 @@ public sealed partial class AdminServicesViewModel : ObservableObject
 
     public bool HasNotice => Notice is not null;
 
+    /// <summary>Another hub was selected: forgets the services of the one before.</summary>
+    internal void Reset()
+    {
+        _services = [];
+        Rows = [];
+        OpenPeer = null;
+        Notice = null;
+        Error = null;
+        Render();
+    }
+
     /// <summary>Reads the peers and every announced service.</summary>
     [RelayCommand]
     public async Task LoadAsync()
     {
+        var hub = _session.HubTurn;
         try
         {
             var peers = await _gateway.ListPeersAsync(CancellationToken.None);
+            if (hub != _session.HubTurn)
+            {
+                return;
+            }
             if (peers.Error is { } peersError)
             {
                 Error = Names.For(peersError);
                 return;
             }
             var services = await _gateway.ListServicesAsync(CancellationToken.None);
+            if (hub != _session.HubTurn)
+            {
+                return;
+            }
             if (services.Error is { } servicesError)
             {
                 Error = Names.For(servicesError);

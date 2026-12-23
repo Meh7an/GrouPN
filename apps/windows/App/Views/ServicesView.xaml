@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
-  The Services view (design/screens/ScreenServices.dc.html): All or Reachable, then the peers'
-  services grouped under "nas-04 · 10.66.0.24", then the link to this device's own services.
+  The Services view (design/screens/ScreenServices.dc.html): All or Reachable, "3 services on
+  home" with Change hub where there are several, then the peers' services grouped under
+  "nas-04 · 10.66.0.24", then the link to this device's own services.
 -->
 <UserControl
     x:Class="GrouPN.Views.ServicesView"
@@ -55,6 +56,22 @@
             </Grid>
 
             <StackPanel Grid.Row="1" Spacing="8">
+                <Grid ColumnSpacing="8" Visibility="{x:Bind Shell.Lan.HasHubName, Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind Shell.Lan.Services.CountLine, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords" />
+                    <HyperlinkButton
+                        Grid.Column="1"
+                        Command="{x:Bind Shell.ShowHubsCommand, Mode=OneWay}"
+                        Content="{x:Bind vm:Strings.ChangeHub}" />
+                </Grid>
                 <InfoBar
                     IsClosable="False"
                     IsOpen="{x:Bind Shell.Lan.Services.IsSavedList, Mode=OneWay}"

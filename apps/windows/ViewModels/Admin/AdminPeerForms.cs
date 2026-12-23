@@ -86,11 +86,13 @@ public sealed partial class HostField : ObservableObject
 public sealed partial class AddPeerForm : ObservableObject
 {
     private const int MaxNameLength = 63;
-    private static readonly IPNetwork Overlay = IPNetwork.Parse("10.66.0.0/24");
+    private readonly IPNetwork _overlay;
 
-    public AddPeerForm(string prefix)
+    /// <param name="overlay">The network of the hub the peer joins.</param>
+    public AddPeerForm(IPNetwork overlay)
     {
-        Host = new HostField(prefix);
+        _overlay = overlay;
+        Host = new HostField(HostNumbers.Prefix(overlay));
         Host.PropertyChanged += (_, _) => OnPropertyChanged(nameof(CanAdd));
     }
 
@@ -155,10 +157,10 @@ public sealed partial class AddPeerForm : ObservableObject
     public void ShowNameError(string? error) => NameError = error;
 
     partial void OnSubnetsChanged(string value) =>
-        SubnetsError = IsNode ? CheckSubnets(SplitSubnets(value)) : null;
+        SubnetsError = IsNode ? CheckSubnets(SplitSubnets(value), _overlay) : null;
 
     partial void OnKindIndexChanged(int value) =>
-        SubnetsError = IsNode ? CheckSubnets(SplitSubnets(Subnets)) : null;
+        SubnetsError = IsNode ? CheckSubnets(SplitSubnets(Subnets), _overlay) : null;
 
     /// <summary>The peer to add; null while a field is not valid.</summary>
     public Peer? ToPeer()
@@ -195,9 +197,10 @@ public sealed partial class AddPeerForm : ObservableObject
     }
 
     /// <summary>
-    /// Each subnet is a network address with its prefix, outside the overlay, listed once.
+    /// Each subnet is a network address with its prefix, outside <paramref name="overlay"/>,
+    /// listed once.
     /// </summary>
-    public static string? CheckSubnets(IReadOnlyList<string> subnets)
+    public static string? CheckSubnets(IReadOnlyList<string> subnets, IPNetwork overlay)
     {
         var seen = new List<IPNetwork>();
         foreach (var text in subnets)
@@ -206,7 +209,7 @@ public sealed partial class AddPeerForm : ObservableObject
             {
                 return Names.Format(Strings.AdminSubnetInvalid, text);
             }
-            if (Overlaps(network, Overlay))
+            if (Overlaps(network, overlay))
             {
                 return Names.Format(Strings.AdminSubnetInOverlay, text);
             }

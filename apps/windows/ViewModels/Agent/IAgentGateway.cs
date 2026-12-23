@@ -59,13 +59,15 @@ public interface IAgentGateway
 
     /// <summary>
     /// Sets this device's own access level for a peer's service; a null level clears it, so the
-    /// level the peer announces applies again.
+    /// level the peer announces applies again. <paramref name="profile"/> is the hub the level
+    /// counts for, by id; null sets the one for every hub. Each is set and cleared on its own.
     /// </summary>
     Task<SetServiceLevelResponse> SetServiceLevelAsync(
         string peer,
         Transport transport,
         uint port,
         AccessLevel? level,
+        string? profile,
         CancellationToken cancellationToken);
 
     /// <summary>Sets one adapter's rule: preferred with a priority, or never.</summary>
@@ -83,23 +85,28 @@ public interface IAgentGateway
     Task<ListRulesResponse> ListRulesAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Adds an address, a range or a domain to the end of a list; the agent checks the value.
+    /// Adds an address, a range, a domain or ports to the end of a list; the agent checks the
+    /// value. <paramref name="profile"/> is the hub an always rule goes through, by id; null is
+    /// the selected one.
     /// </summary>
     Task<AddRuleResponse> AddRuleAsync(
         RuleList list,
         string value,
         DomainMatch match,
+        string? profile,
         CancellationToken cancellationToken);
 
     /// <summary>
     /// Replaces <paramref name="rule"/> in one step: in place in the same list, or at the end of
-    /// the other one.
+    /// the other one. A null <paramref name="profile"/> keeps the rule's hub; an empty one
+    /// makes it the selected hub.
     /// </summary>
     Task<UpdateRuleResponse> UpdateRuleAsync(
         RoutingRule rule,
         RuleList list,
         string value,
         DomainMatch match,
+        string? profile,
         CancellationToken cancellationToken);
 
     /// <summary>Removes a rule from whichever list holds it.</summary>
@@ -124,11 +131,48 @@ public interface IAgentGateway
         ReadOnlyMemory<byte> bundle,
         CancellationToken cancellationToken);
 
-    /// <summary>Imports a bundle file as this device's profile.</summary>
+    /// <summary>
+    /// Imports a bundle file: as the device's first hub, as another one, or in place of the keys
+    /// and address of the hub it is for. <paramref name="name"/> names the hub; null lets the
+    /// agent keep or make a name.
+    /// </summary>
     Task<ImportBundleResponse> ImportBundleAsync(
         ReadOnlyMemory<byte> bundle,
         Profile startProfile,
         bool connect,
+        string? name,
+        CancellationToken cancellationToken);
+
+    /// <summary>Connects one hub beside the others, by id.</summary>
+    Task<ConnectProfileResponse> ConnectProfileAsync(
+        string profile,
+        CancellationToken cancellationToken);
+
+    /// <summary>Disconnects one hub, or cancels its connect in progress.</summary>
+    Task<DisconnectProfileResponse> DisconnectProfileAsync(
+        string profile,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Makes one hub the selected one: its profile, exit route, peers and services are the ones
+    /// the device uses. No hub's tunnel restarts for it.
+    /// </summary>
+    Task<SelectProfileResponse> SelectProfileAsync(
+        string profile,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Renames a hub on this device; the agent answers the name it kept, with a number where
+    /// another hub has it already.
+    /// </summary>
+    Task<RenameProfileResponse> RenameProfileAsync(
+        string profile,
+        string name,
+        CancellationToken cancellationToken);
+
+    /// <summary>Disconnects a hub that is not selected and deletes its keys.</summary>
+    Task<RemoveProfileResponse> RemoveProfileAsync(
+        string profile,
         CancellationToken cancellationToken);
 
     /// <summary>Asks the server for a single-use challenge bound to one admin action.</summary>

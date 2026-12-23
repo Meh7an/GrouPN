@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
   Add rule and Edit (design/screens/ScreenRules.dc.html): the value with its inline error, how a
-  domain matches, which list, and the hint about addresses and ranges.
+  domain matches, which list, the hub an always rule goes through where there are several
+  (design/screens/ScreenRulesHubs.dc.html), and the hint about addresses and ranges. It scrolls
+  on its own, as a ContentDialog does not, so large Text sizes cut nothing off.
 -->
 <ContentDialog
     x:Class="GrouPN.Views.RuleDialog"
@@ -19,45 +21,58 @@
     PrimaryButtonText="{x:Bind Editor.SaveLabel}"
     Style="{StaticResource DefaultContentDialogStyle}">
 
-    <StackPanel Spacing="12">
-        <InfoBar
-            IsClosable="False"
-            IsOpen="{x:Bind Editor.HasSaveError, Mode=OneWay}"
-            Message="{x:Bind Editor.SaveError, Mode=OneWay}"
-            Severity="Error" />
+    <ScrollViewer Margin="-12,0">
+        <StackPanel Margin="12,0,12,4" Spacing="12">
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind Editor.HasSaveError, Mode=OneWay}"
+                Message="{x:Bind Editor.SaveError, Mode=OneWay}"
+                Severity="Error" />
 
-        <StackPanel Spacing="4">
-            <TextBox
-                FontFamily="{StaticResource GrouPNAddressFontFamily}"
-                Header="{x:Bind vm:Strings.RuleValueLabel}"
-                IsSpellCheckEnabled="False"
-                MaxLength="300"
-                PlaceholderText="{x:Bind vm:Strings.RuleValuePlaceholder}"
-                Text="{x:Bind Editor.Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            <StackPanel Spacing="4">
+                <TextBox
+                    FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                    Header="{x:Bind vm:Strings.RuleValueLabel}"
+                    IsSpellCheckEnabled="False"
+                    MaxLength="300"
+                    PlaceholderText="{x:Bind vm:Strings.RuleValuePlaceholder}"
+                    Text="{x:Bind Editor.Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock
+                    local:Live.Setting="Assertive"
+                    Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind Editor.ValueError, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Editor.HasValueError, Mode=OneWay}" />
+                <TextBlock
+                    local:Live.Setting="Polite"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.RulePortsNote}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Editor.IsPortsNoteShown, Mode=OneWay}" />
+            </StackPanel>
+
+            <RadioButtons
+                Header="{x:Bind vm:Strings.RuleMatchLabel}"
+                ItemsSource="{x:Bind Editor.MatchNames}"
+                SelectedIndex="{x:Bind Editor.MatchIndex, Mode=TwoWay}"
+                Visibility="{x:Bind Editor.IsMatchShown, Mode=OneWay}" />
+
+            <RadioButtons
+                Header="{x:Bind vm:Strings.RuleListLabel}"
+                ItemsSource="{x:Bind Editor.ListNames}"
+                SelectedIndex="{x:Bind Editor.ListIndex, Mode=TwoWay}" />
+
+            <local:ThroughField
+                Through="{x:Bind Editor.Through}"
+                Visibility="{x:Bind Editor.IsThroughShown, Mode=OneWay}" />
+
             <TextBlock
-                local:Live.Setting="Assertive"
-                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 Style="{StaticResource CaptionTextBlockStyle}"
-                Text="{x:Bind Editor.ValueError, Mode=OneWay}"
-                TextWrapping="WrapWholeWords"
-                Visibility="{x:Bind Editor.HasValueError, Mode=OneWay}" />
+                Text="{x:Bind vm:Strings.RulesHint}"
+                TextWrapping="WrapWholeWords" />
         </StackPanel>
-
-        <RadioButtons
-            Header="{x:Bind vm:Strings.RuleMatchLabel}"
-            ItemsSource="{x:Bind Editor.MatchNames}"
-            SelectedIndex="{x:Bind Editor.MatchIndex, Mode=TwoWay}"
-            Visibility="{x:Bind Editor.IsMatchShown, Mode=OneWay}" />
-
-        <RadioButtons
-            Header="{x:Bind vm:Strings.RuleListLabel}"
-            ItemsSource="{x:Bind Editor.ListNames}"
-            SelectedIndex="{x:Bind Editor.ListIndex, Mode=TwoWay}" />
-
-        <TextBlock
-            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-            Style="{StaticResource CaptionTextBlockStyle}"
-            Text="{x:Bind vm:Strings.RulesHint}"
-            TextWrapping="WrapWholeWords" />
-    </StackPanel>
+    </ScrollViewer>
 </ContentDialog>

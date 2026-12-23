@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Admin;
 using GrouPN.ViewModels.Diagnostics;
+using GrouPN.ViewModels.Hubs;
 using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Rules;
 using GrouPN.ViewModels.Settings;
@@ -52,6 +54,7 @@ public sealed class ShellViewModelTests
         var shell = new ShellViewModel(
             _gateway,
             status,
+            new HubsViewModel(_gateway, new FakeClipboard()),
             firstRun,
             lan,
             rules,
@@ -372,7 +375,7 @@ public sealed class ShellViewModelTests
         shell.ShowView(ShellView.Peers);
         await Wait.Until(() => shell.Lan.State == LanState.Ready);
 
-        shell.OpenPeer("nas-04");
+        shell.OpenPeer(shell.Lan.Peers.Rows.Single(row => row.Name == "nas-04"));
         Assert.AreEqual(ShellPage.PeerDetail, shell.Page);
         Assert.AreEqual("nas-04", shell.Lan.Detail?.Name);
         Assert.IsTrue(shell.IsBackVisible);
@@ -489,6 +492,132 @@ public sealed class ShellViewModelTests
         Assert.AreEqual(
             string.Join(" | ", ProductText.UnreachableTitle, "Connected"),
             string.Join(" | ", said));
+    }
+
+    private async Task<ShellViewModel> StartOn(AgentStatus status)
+    {
+        var (shell, _) = Start();
+        _gateway.Push(status);
+        await Wait.Until(() => shell.Page == ShellPage.Main);
+        return shell;
+    }
+
+    private static readonly PickedFile Bundle = new("shop.groupn", [1, 2, 3]);
+
+    [TestMethod]
+    public async Task Hubs_opens_from_any_page_with_back_and_knows_the_rules_that_use_each()
+    {
+        _gateway.Rules.Always.Add(
+            SampleRules.Via(SampleRules.Parse("lab.example"), SampleHubs.Lab));
+        var shell = await StartOn(SampleHubs.Three());
+        Assert.IsFalse(shell.ShowAddHubCommand.CanExecute(null));
+        shell.ShowAdminCommand.Execute(null);
+
+        shell.ShowHubsCommand.Execute(null);
+
+        Assert.AreEqual(ShellPage.Hubs, shell.Page);
+        Assert.IsTrue(shell.IsBackVisible);
+        Assert.IsTrue(shell.ShowAddHubCommand.CanExecute(null));
+        await Wait.Until(() => shell.Hubs.Rows[2].StateLine == "Off \u00b7 1 rule still uses it");
+        shell.BackCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+    }
+
+    [TestMethod]
+    public async Task Hubs_is_closed_before_the_first_hub()
+    {
+        var (shell, _) = Start();
+        _gateway.Push(Statuses.FirstRun());
+        await Wait.Until(() => shell.Page == ShellPage.FirstRun);
+
+        Assert.IsFalse(shell.ShowHubsCommand.CanExecute(null));
+    }
+
+    [TestMethod]
+    public async Task Add_hub_goes_back_to_hubs_and_its_heading_follows_the_bundle()
+    {
+        var shell = await StartOn(SampleHubs.Three());
+        shell.ShowHubsCommand.Execute(null);
+        shell.ShowAddHubCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Import, shell.Page);
+        Assert.AreEqual("Add hub", shell.Heading);
+        var headings = 0;
+        shell.PropertyChanged += (_, args) =>
+            headings += args.PropertyName == nameof(ShellViewModel.Heading) ? 1 : 0;
+        _gateway.PreviewReply = _ => new PreviewBundleResponse
+        {
+            Summary = Bundles.For(SampleHubs.Office, "office", "10.67.0"),
+        };
+
+        await shell.FirstRun.LoadAsync(Bundle);
+
+        Assert.AreEqual("Replace office", shell.Heading);
+        Assert.IsTrue(headings > 0);
+        shell.FirstRun.CancelCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Hubs, shell.Page);
+
+        shell.BackCommand.Execute(null);
+        shell.ShowImportCommand.Execute(null);
+        Assert.AreEqual("Import bundle", shell.Heading);
+        shell.BackCommand.Execute(null);
+        Assert.AreEqual(ShellPage.Main, shell.Page);
+    }
+
+    [TestMethod]
+    public async Task An_added_hub_shows_on_hubs_and_connects_when_asked()
+    {
+        var shell = await StartOn(SampleHubs.Three());
+        shell.ShowImportCommand.Execute(null);
+        _gateway.PreviewReply = _ => new PreviewBundleResponse
+        {
+            Summary = Bundles.For("id-shop", "shop", "10.70.0"),
+        };
+        await shell.FirstRun.LoadAsync(Bundle);
+
+        await shell.FirstRun.ImportAndConnectCommand.ExecuteAsync(null);
+
+        Assert.AreEqual(ShellPage.Hubs, shell.Page);
+        CollectionAssert.AreEqual(new[] { "connect id-shop" }, _gateway.HubChanges);
+    }
+
+    [TestMethod]
+    public async Task A_refused_hub_change_shows_on_the_page_the_user_is_on()
+    {
+        var shell = await StartOn(SampleHubs.Three());
+        var gone = Bundles.AgentError(new AgentError
+        {
+            ProfileNotFound = new AgentError.Types.ProfileNotFound(),
+        });
+        _gateway.HubReply = () => Task.FromResult<Error?>(gone);
+
+        await shell.Hubs.SelectAsync(SampleHubs.Office);
+        Assert.AreEqual(Strings.ErrorHubGone, shell.Status.ActionError);
+
+        _gateway.HubReply = () => Task.FromResult<Error?>(null);
+        await shell.Hubs.SelectAsync(SampleHubs.Office);
+        Assert.IsFalse(shell.Status.HasActionError);
+
+        shell.ShowHubsCommand.Execute(null);
+        _gateway.HubReply = () => Task.FromResult<Error?>(gone);
+        await shell.Hubs.SelectAsync(SampleHubs.Office);
+        Assert.IsFalse(shell.Status.HasActionError);
+        Assert.AreEqual(Strings.ErrorHubGone, shell.Hubs.Rows[1].Note);
+    }
+
+    [TestMethod]
+    public async Task Another_selected_hub_closes_dialogs_about_the_one_before()
+    {
+        var shell = await StartOn(SampleHubs.Three());
+        var switched = 0;
+        shell.HubSwitched += (_, _) => switched++;
+
+        _gateway.Push(SampleHubs.Three(office: SampleHubs.Lost()));
+        await Wait.Until(() => shell.Status.HasHubsProblem);
+        Assert.AreEqual(0, switched);
+
+        _gateway.Push(SampleHubs.Selecting(SampleHubs.Three(), SampleHubs.Office));
+        await Wait.Until(() => shell.Status.Title == "Connected to office");
+        Assert.AreEqual(1, switched);
     }
 
     [TestMethod]

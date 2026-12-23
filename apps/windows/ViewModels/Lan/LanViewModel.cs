@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Agent;
+using GrouPN.ViewModels.Hubs;
 using Phase = GrouPN.Agent.V1.ConnectionState.StateOneofCase;
 
 namespace GrouPN.ViewModels.Lan;
@@ -38,7 +39,8 @@ public sealed partial class LanViewModel : ObservableObject
     private int _notices;
     private CancellationTokenSource? _loop;
     private bool _savedMode;
-    private bool _readingSaved;
+    private int _fetchingSaved = -1;
+    private string? _hub;
     private PeerList _knownPeers = new();
 
     public LanViewModel(
@@ -162,47 +164,137 @@ public sealed partial class LanViewModel : ObservableObject
         _ownAddress = status.HasAddress ? status.Address : null;
         _phase = connection.StateCase;
         _internet = profile == Profile.Internet;
+        var isAnotherHub = FollowHub(status);
         SetConnected(_phase == Phase.Connected && !_internet);
         SetSavedMode(_phase == Phase.Off || (_phase == Phase.Connected && _internet));
+        if (isAnotherHub && _loop is not null)
+        {
+            _ = FetchAsync();
+        }
+        if (isAnotherHub && _savedMode && _active)
+        {
+            _ = FetchSavedAsync();
+        }
         Render();
     }
 
     /// <summary>
-    /// Sets this device's own access level for a row's service from its menu; the default
-    /// choice clears it. The list is read again after, so the row shows what the agent keeps.
+    /// The selected hub's name, which the pages show beside a way to change it; null with one
+    /// hub.
     /// </summary>
-    public async Task SetLevelAsync(ServiceRow row, int index)
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasHubName))]
+    public partial string? HubName { get; private set; }
+
+    public bool HasHubName => HubName is not null;
+
+    partial void OnHubNameChanged(string? value) => SnapshotChanged?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>"5 peers on home" where there are several hubs, else the count alone.</summary>
+    internal string OnHub(string count) =>
+        HubName is { } hub ? Names.Format(Strings.OnHub, count, hub) : count;
+
+    /// <summary>
+    /// Takes the selected hub. When it is another one, every list of the hub before goes, and
+    /// late answers for it are ignored; returns true then.
+    /// </summary>
+    private bool FollowHub(AgentStatus status)
     {
-        if (row.LevelIndex == index || IsChangingLevel)
+        var before = _hub;
+        _hub = status.Profiles.FirstOrDefault(hub => hub.Selected)?.Id;
+        var isAnother = before is not null && _hub != before;
+        if (isAnother)
+        {
+            _generation++;
+            _knownPeers = new PeerList();
+            Error = null;
+            SavedSnapshot = null;
+            SavedNote = "";
+            SetSnapshot(null);
+        }
+        HubName = HubText.SelectedOfSeveral(status.Profiles)?.Name;
+        return isAnother;
+    }
+
+    /// <summary>
+    /// Sets this device's own access level for a row's service from its menu, for the hub alone
+    /// where the row's level is; the default choice clears it.
+    /// </summary>
+    public Task SetLevelAsync(ServiceRow row, int index)
+    {
+        if (row.LevelIndex == index)
+        {
+            return Task.CompletedTask;
+        }
+        var level = LevelText.LevelAt(index);
+        // Clearing only the hub's level would bring back one set for every hub.
+        return !row.IsForHub ? ChangeLevelsAsync(row, (level, null))
+            : level is null ? ChangeLevelsAsync(row, (null, _hub), (null, null))
+            : ChangeLevelsAsync(row, (level, _hub));
+    }
+
+    /// <summary>
+    /// Makes this device's own level for a row's service count only while the selected hub is
+    /// selected, or for every hub again: the new one is set before the old one is cleared, so
+    /// the service keeps its level throughout. A row that follows its peer's choice has none.
+    /// </summary>
+    public Task SetHubOnlyAsync(ServiceRow row, bool hubOnly)
+    {
+        if (row.IsForHub == hubOnly || LevelText.LevelAt(row.LevelIndex) is not { } level)
+        {
+            return Task.CompletedTask;
+        }
+        return hubOnly
+            ? ChangeLevelsAsync(row, (level, _hub), (null, null))
+            : ChangeLevelsAsync(row, (level, null), (null, _hub));
+    }
+
+    /// <summary>
+    /// Sends level changes in order, up to one the agent refuses. Once any went through, the list
+    /// is read again, so the row shows what the agent keeps.
+    /// </summary>
+    private async Task ChangeLevelsAsync(
+        ServiceRow row,
+        params (AccessLevel? Level, string? Hub)[] changes)
+    {
+        if (IsChangingLevel)
         {
             return;
         }
         IsChangingLevel = true;
         LevelError = null;
+        var isChanged = false;
         try
         {
-            var response = await _gateway.SetServiceLevelAsync(
-                row.Peer,
-                row.Transport,
-                row.Port,
-                LevelText.LevelAt(index),
-                CancellationToken.None);
-            if (response.Error is { } error)
+            foreach (var (level, hub) in changes)
             {
-                LevelError = Names.For(error);
-                return;
+                var response = await _gateway.SetServiceLevelAsync(
+                    row.Peer,
+                    row.Transport,
+                    row.Port,
+                    level,
+                    hub,
+                    CancellationToken.None);
+                if (response.Error is { } error)
+                {
+                    LevelError = Names.For(error);
+                    break;
+                }
+                isChanged = true;
             }
         }
         catch (AgentException)
         {
             LevelError = ProductInfo.Fill(Strings.ErrorUnavailable);
-            return;
         }
         finally
         {
             IsChangingLevel = false;
         }
-        await (_connected ? FetchAsync() : FetchSavedAsync());
+        if (isChanged)
+        {
+            await (_connected ? FetchAsync() : FetchSavedAsync());
+        }
     }
 
     /// <summary>The agent stopped answering: the shell shows its own page; stop reading.</summary>
@@ -245,11 +337,11 @@ public sealed partial class LanViewModel : ObservableObject
         UpdateLoop();
     }
 
-    /// <summary>Opens the page of the peer named <paramref name="name"/>.</summary>
-    public PeerDetailViewModel OpenDetail(string name)
+    /// <summary>Opens the page of a row's peer, which its address tells from any other.</summary>
+    public PeerDetailViewModel OpenDetail(PeerRow row)
     {
         Detail?.Close();
-        Detail = new PeerDetailViewModel(this, name);
+        Detail = new PeerDetailViewModel(this, row.Name, row.Address);
         return Detail;
     }
 
@@ -465,20 +557,21 @@ public sealed partial class LanViewModel : ObservableObject
 
     /// <summary>
     /// Reads the services list the agent saved, which it answers without the server while off
-    /// or in the Internet profile; one read at a time.
+    /// or in the Internet profile; one read at a time per generation.
     /// </summary>
     private async Task FetchSavedAsync()
     {
-        if (!_savedMode || _readingSaved)
+        var generation = _generation;
+        if (!_savedMode || _fetchingSaved == generation)
         {
             return;
         }
-        _readingSaved = true;
+        _fetchingSaved = generation;
         IsRefreshing = true;
         try
         {
             var response = await _gateway.ListServicesAsync(CancellationToken.None);
-            if (!_savedMode || response.Error is not null)
+            if (!_savedMode || generation != _generation || response.Error is not null)
             {
                 return;
             }
@@ -497,8 +590,11 @@ public sealed partial class LanViewModel : ObservableObject
         }
         finally
         {
-            _readingSaved = false;
-            IsRefreshing = _fetching != -1;
+            if (_fetchingSaved == generation)
+            {
+                _fetchingSaved = -1;
+            }
+            IsRefreshing = _fetching != -1 || _fetchingSaved != -1;
         }
     }
 

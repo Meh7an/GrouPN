@@ -37,6 +37,8 @@ public static class ProductText
 
     public static string KeysNotice => ProductInfo.Fill(Strings.KeysNotice);
 
+    public static string HubNameHint => ProductInfo.Fill(Strings.HubNameHint);
+
     public static string BundleFileType => ProductInfo.Fill(Strings.BundleFileType);
 
     public static string ServiceReconnecting => ProductInfo.Fill(Strings.ServiceReconnecting);

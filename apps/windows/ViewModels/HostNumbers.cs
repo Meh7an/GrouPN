@@ -1,9 +1,11 @@
 using System.Globalization;
+using System.Net;
 
 namespace GrouPN.ViewModels;
 
 /// <summary>
-/// Host numbers on the overlay (10.66.0.2 to 10.66.0.254) as the address fields take them.
+/// Host numbers on a hub's network, such as 10.66.0.2 to 10.66.0.254, as the address fields take
+/// them.
 /// </summary>
 public static class HostNumbers
 {
@@ -12,6 +14,15 @@ public static class HostNumbers
 
     public const uint Min = 2;
     public const uint Max = 254;
+
+    /// <summary>
+    /// What an address on a hub's /24 network starts with: "10.66.0." for 10.66.0.0/24.
+    /// </summary>
+    public static string Prefix(IPNetwork overlay)
+    {
+        var address = overlay.BaseAddress.ToString();
+        return address[..(address.LastIndexOf('.') + 1)];
+    }
 
     /// <summary>Reads a typed number: digits, <see cref="Min"/> to <see cref="Max"/>.</summary>
     public static bool TryParse(string text, out uint host)

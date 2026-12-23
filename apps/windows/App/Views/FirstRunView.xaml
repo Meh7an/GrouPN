@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
   First run's single page (design/screens/ScreenFirstRun.dc.html), which also serves More, then
-  Import bundle.
+  Import bundle, and the Hubs page's Add hub: the review of a bundle for another hub, or for one
+  this device has (design/screens/ScreenAddHub.dc.html).
 -->
 <UserControl
     x:Class="GrouPN.Views.FirstRunView"
@@ -84,6 +85,34 @@
                     </Grid>
                 </Border>
 
+                <!-- A replaced hub's note comes first: it says what the bundle changes. -->
+                <InfoBar
+                    IsClosable="False"
+                    IsOpen="{x:Bind ViewModel.IsReplace, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.HubNote, Mode=OneWay}"
+                    Severity="Informational"
+                    Visibility="{x:Bind ViewModel.IsReplace, Mode=OneWay}" />
+
+                <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.IsAdd, Mode=OneWay}">
+                    <TextBox
+                        AutomationProperties.HelpText="{x:Bind vm:Strings.HubNameOnDeviceHint}"
+                        Header="{x:Bind vm:Strings.HubNameOnDevice}"
+                        IsSpellCheckEnabled="False"
+                        Text="{x:Bind ViewModel.HubName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock
+                        local:Live.Setting="Assertive"
+                        Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind ViewModel.NameError, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords"
+                        Visibility="{x:Bind ViewModel.HasNameError, Mode=OneWay}" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind vm:Strings.HubNameOnDeviceHint}"
+                        TextWrapping="WrapWholeWords" />
+                </StackPanel>
+
                 <Border Style="{StaticResource GrouPNCardStyle}">
                     <Grid ColumnSpacing="16" RowSpacing="4" Padding="0,8">
                         <Grid.ColumnDefinitions>
@@ -91,6 +120,7 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -106,34 +136,55 @@
                         <TextBlock
                             Grid.Row="1"
                             Style="{StaticResource GrouPNRowLabelStyle}"
-                            Text="{x:Bind vm:Strings.ReviewKind}" />
+                            Text="{x:Bind vm:Strings.ReviewKind}"
+                            Visibility="{x:Bind ViewModel.IsFirst, Mode=OneWay}" />
                         <TextBlock
                             Grid.Row="1"
                             Grid.Column="1"
                             Style="{StaticResource BodyTextBlockStyle}"
-                            Text="{x:Bind ViewModel.Kind, Mode=OneWay}" />
+                            Text="{x:Bind ViewModel.Kind, Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.IsFirst, Mode=OneWay}" />
                         <TextBlock
                             Grid.Row="2"
                             Style="{StaticResource GrouPNRowLabelStyle}"
-                            Text="{x:Bind vm:Strings.ReviewAddress}" />
+                            Text="{x:Bind vm:Strings.AddressNow}"
+                            Visibility="{x:Bind ViewModel.IsReplace, Mode=OneWay}" />
                         <TextBlock
                             Grid.Row="2"
                             Grid.Column="1"
                             Style="{StaticResource GrouPNAddressTextStyle}"
-                            Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
+                            Text="{x:Bind ViewModel.AddressNow, Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.IsReplace, Mode=OneWay}" />
                         <TextBlock
                             Grid.Row="3"
                             Style="{StaticResource GrouPNRowLabelStyle}"
-                            Text="{x:Bind vm:Strings.ReviewProfiles}" />
+                            Text="{x:Bind ViewModel.AddressLabel, Mode=OneWay}" />
                         <TextBlock
                             Grid.Row="3"
                             Grid.Column="1"
+                            Style="{StaticResource GrouPNAddressTextStyle}"
+                            Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
+                        <TextBlock
+                            Grid.Row="4"
+                            Style="{StaticResource GrouPNRowLabelStyle}"
+                            Text="{x:Bind vm:Strings.ReviewProfiles}"
+                            Visibility="{x:Bind ViewModel.HasSecondImport, Mode=OneWay}" />
+                        <TextBlock
+                            Grid.Row="4"
+                            Grid.Column="1"
                             Style="{StaticResource BodyTextBlockStyle}"
-                            Text="{x:Bind vm:Strings.ProfilesAll}" />
+                            Text="{x:Bind vm:Strings.ProfilesAll}"
+                            Visibility="{x:Bind ViewModel.HasSecondImport, Mode=OneWay}" />
                     </Grid>
                 </Border>
 
-                <StackPanel Spacing="8">
+                <TextBlock
+                    Style="{StaticResource BodyTextBlockStyle}"
+                    Text="{x:Bind ViewModel.HubNote, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind ViewModel.IsAdd, Mode=OneWay}" />
+
+                <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.IsFirst, Mode=OneWay}">
                     <TextBlock
                         Style="{StaticResource BodyStrongTextBlockStyle}"
                         Text="{x:Bind vm:Strings.StartWith}" />
@@ -155,9 +206,17 @@
 
                 <InfoBar
                     IsClosable="False"
-                    IsOpen="True"
-                    Message="{x:Bind vm:ProductText.KeysNotice}"
-                    Severity="Informational" />
+                    IsOpen="{x:Bind ViewModel.HasSecondImport, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.KeysNote, Mode=OneWay}"
+                    Severity="Informational"
+                    Visibility="{x:Bind ViewModel.HasSecondImport, Mode=OneWay}" />
+
+                <InfoBar
+                    IsClosable="False"
+                    IsOpen="{x:Bind ViewModel.HasLimitNote, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.LimitNote, Mode=OneWay}"
+                    Severity="Warning"
+                    Visibility="{x:Bind ViewModel.HasLimitNote, Mode=OneWay}" />
 
                 <InfoBar
                     IsClosable="False"
@@ -168,11 +227,16 @@
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button
                         Command="{x:Bind ViewModel.ImportAndConnectCommand, Mode=OneWay}"
-                        Content="{x:Bind vm:Strings.ImportAndConnect}"
+                        Content="{x:Bind ViewModel.ImportLabel, Mode=OneWay}"
                         Style="{StaticResource AccentButtonStyle}" />
                     <Button
                         Command="{x:Bind ViewModel.ImportOnlyCommand, Mode=OneWay}"
-                        Content="{x:Bind vm:Strings.ImportOnly}" />
+                        Content="{x:Bind ViewModel.ImportOnlyLabel, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.HasSecondImport, Mode=OneWay}" />
+                    <Button
+                        Command="{x:Bind ViewModel.CancelCommand, Mode=OneWay}"
+                        Content="{x:Bind vm:Strings.Cancel}"
+                        Visibility="{x:Bind ViewModel.IsReplace, Mode=OneWay}" />
                 </StackPanel>
             </StackPanel>
 

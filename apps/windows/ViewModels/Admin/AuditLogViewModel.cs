@@ -150,6 +150,14 @@ public sealed partial class AuditLogViewModel(AdminSession session, TimeProvider
 
     public bool HasError => Error is not null;
 
+    /// <summary>Another hub was selected: forgets the log of the one before.</summary>
+    internal void Reset()
+    {
+        Rows = [];
+        IsLoaded = false;
+        Error = null;
+    }
+
     [RelayCommand]
     public async Task LoadAsync()
     {

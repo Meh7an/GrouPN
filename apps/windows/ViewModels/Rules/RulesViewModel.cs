@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels.Agent;
+using GrouPN.ViewModels.Hubs;
 
 namespace GrouPN.ViewModels.Rules;
 
@@ -28,6 +29,10 @@ public sealed partial class RulesViewModel : ObservableObject
     private readonly IFileSaver _saver;
     private readonly IAppCatalog _apps;
     private RuleLists _saved = new();
+    // The lists above hold each rule without its hub, so a rule compares equal however it goes;
+    // the hubs of the rules that name one are here.
+    private Dictionary<RoutingRule, string> _via = [];
+    private IReadOnlyList<ProfileStatus> _hubs = [];
     private AppRuleStatus _appStatus = new();
 
     public RulesViewModel(
@@ -163,17 +168,19 @@ public sealed partial class RulesViewModel : ObservableObject
         StateLine = connection.StateCase switch
         {
             _ when IsBypassed => Strings.RulesLineDown,
-            ConnectionState.StateOneofCase.Connected => Names.Format(
-                Strings.RulesLineConnected,
-                Names.For(connection.Connected.Selection?.Profile ?? Profile.Full)),
+            ConnectionState.StateOneofCase.Connected => ConnectedLine(
+                Names.For(connection.Connected.Selection?.Profile ?? Profile.Full),
+                HubText.SelectedOfSeveral(status.Profiles)),
             ConnectionState.StateOneofCase.Connecting
                 or ConnectionState.StateOneofCase.Reconnecting => Strings.RulesLineConnecting,
             _ => Strings.RulesLineOff,
         };
         var apps = status.AppRules ?? new AppRuleStatus();
-        if (!apps.Equals(_appStatus))
+        var hubs = HubText.InOrder(status.Profiles);
+        if (!apps.Equals(_appStatus) || !hubs.SequenceEqual(_hubs))
         {
             _appStatus = apps;
+            _hubs = hubs;
             Render();
         }
         if (IsLoaded && !IsBusy && status.Rules is { } counts && !Matches(counts))
@@ -182,12 +189,23 @@ public sealed partial class RulesViewModel : ObservableObject
         }
     }
 
+    private static string ConnectedLine(string profile, ProfileStatus? hub) =>
+        hub is null
+            ? Names.Format(Strings.RulesLineConnected, profile)
+            : Names.Format(Strings.RulesLineConnectedTo, hub.Name, profile);
+
+    /// <summary>
+    /// How many always rules name each hub, by the hub's id; raised once lists were read.
+    /// </summary>
+    public event EventHandler<IReadOnlyDictionary<string, int>>? HubUsesChanged;
+
     /// <summary>The Add an app rule dialog, adding to the list the filter shows.</summary>
     public AppPicker CreateAppPicker() =>
         new(
             _apps,
             RuleText.MostSpecificFirst(_saved),
-            Filter == RuleFilter.Never ? RuleList.Never : RuleList.Always);
+            Filter == RuleFilter.Never ? RuleList.Never : RuleList.Always,
+            Through.For(_hubs, null));
 
     /// <summary>
     /// Adds the picker's app to its list. Returns true once the agent kept it; otherwise the
@@ -205,6 +223,7 @@ public sealed partial class RulesViewModel : ObservableObject
             picker.List,
             value,
             DomainMatch.WithSubdomains,
+            picker.ThroughValue,
             CancellationToken.None)).Error);
         picker.IsSaving = false;
         picker.SaveError = refusal;
@@ -239,7 +258,8 @@ public sealed partial class RulesViewModel : ObservableObject
         var others = RuleText.MostSpecificFirst(_saved)
             .Where(entry => row is null || !entry.Rule.Equals(row.Rule))
             .ToList();
-        return new RuleEditor(row, startList, others);
+        var via = row is null ? null : _via.GetValueOrDefault(row.Rule);
+        return new RuleEditor(row, startList, others, Through.For(_hubs, via));
     }
 
     /// <summary>
@@ -261,11 +281,13 @@ public sealed partial class RulesViewModel : ObservableObject
                     editor.List,
                     value,
                     editor.Match,
+                    editor.ThroughValue,
                     CancellationToken.None)).Error
                 : (await _gateway.AddRuleAsync(
                     editor.List,
                     value,
                     editor.Match,
+                    editor.ThroughValue,
                     CancellationToken.None)).Error);
         editor.IsSaving = false;
         editor.SaveError = refusal;
@@ -284,6 +306,7 @@ public sealed partial class RulesViewModel : ObservableObject
                 RuleText.Other(row.List),
                 row.Value,
                 RuleText.Match(row.Rule),
+                null,
                 CancellationToken.None)).Error);
 
     /// <summary>Removes a rule at once; it asks nothing, as the design draws it.</summary>
@@ -451,7 +474,7 @@ public sealed partial class RulesViewModel : ObservableObject
                 Error = Names.For(error);
                 return;
             }
-            _saved = response.Rules ?? new RuleLists();
+            Take(response.Rules ?? new RuleLists());
             IsLoaded = true;
         }
         catch (AgentException)
@@ -459,6 +482,28 @@ public sealed partial class RulesViewModel : ObservableObject
             Error = ProductInfo.Fill(Strings.ErrorUnavailable);
         }
     }
+
+    /// <summary>Keeps the lists read, each rule apart from the hub it names.</summary>
+    private void Take(RuleLists lists)
+    {
+        _via = [];
+        foreach (var rule in lists.Always)
+        {
+            if (rule.HasProfile)
+            {
+                var hub = rule.Profile;
+                rule.ClearProfile();
+                _via[rule] = hub;
+            }
+        }
+        _saved = lists;
+        HubUsesChanged?.Invoke(
+            this,
+            _via.Values.GroupBy(hub => hub).ToDictionary(uses => uses.Key, uses => uses.Count()));
+    }
+
+    private RowHub HubOf(RoutingRule rule, RuleList list) =>
+        RowHub.Of(_hubs, list, _via.GetValueOrDefault(rule));
 
     private bool Matches(RuleCounts counts) =>
         counts.Always == _saved.Always.Count && counts.Never == _saved.Never.Count;
@@ -482,13 +527,15 @@ public sealed partial class RulesViewModel : ObservableObject
                         entry.List,
                         _apps.Describe(entry.Rule.App.Id),
                         _appStatus.NotEnforceable.Any(id =>
-                            RuleText.SameApp(id, entry.Rule.App.Id)))
+                            RuleText.SameApp(id, entry.Rule.App.Id)),
+                        HubOf(entry.Rule, entry.List))
                     : RuleRow.From(
                         entry.Rule,
                         entry.List,
                         ordered.FirstOrDefault(other =>
                             other.List != entry.List
-                            && RuleText.Overrides(entry.Rule, other.Rule)).Rule)),
+                            && RuleText.Overrides(entry.Rule, other.Rule)).Rule,
+                        HubOf(entry.Rule, entry.List))),
         ];
         var always = _saved.Always.Count;
         var never = _saved.Never.Count;

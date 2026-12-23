@@ -41,6 +41,10 @@ public sealed partial class ServicesViewModel : ObservableObject
     [ObservableProperty]
     public partial string ReachableLabel { get; private set; } = "";
 
+    /// <summary>"3 services on home", over the list where there are several hubs.</summary>
+    [ObservableProperty]
+    public partial string CountLine { get; private set; } = "";
+
     [ObservableProperty]
     public partial IReadOnlyList<ServiceGroup> Groups { get; private set; } = [];
 
@@ -69,10 +73,14 @@ public sealed partial class ServicesViewModel : ObservableObject
         var live = _lan.Snapshot;
         var saved = _lan.IsReady ? null : _lan.SavedSnapshot;
         var rows = live is not null && _lan.IsReady
-            ? live.Services.Select(entry => live.Row(entry, _lan.Text)).ToList()
+            ? live.Services.Select(entry => live.Row(entry, _lan.Text, _lan.HubName)).ToList()
             : saved is not null
-                ? saved.Services.Select(entry => saved.SavedRow(entry, _lan.IsSavedOff)).ToList()
+                ? saved.Services
+                    .Select(entry => saved.SavedRow(entry, _lan.IsSavedOff, _lan.HubName))
+                    .ToList()
                 : [];
+        CountLine = _lan.OnHub(
+            LanText.Count(rows.Count, Strings.ServicesOne, Strings.ServicesMany));
         var snapshot = _lan.IsReady ? live : saved;
         IsSavedList = !_lan.IsReady && saved is not null;
         var reachable = rows.Count(row => row.Reach == ReachabilityKind.Reachable);

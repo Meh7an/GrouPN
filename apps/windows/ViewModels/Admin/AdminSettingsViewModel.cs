@@ -101,6 +101,15 @@ public sealed partial class AdminSettingsViewModel : ObservableObject
 
     public bool HasRootStep => RootStep is not null;
 
+    /// <summary>Another hub was selected: forgets the settings of the one before.</summary>
+    internal void Reset()
+    {
+        Settings = null;
+        Notice = null;
+        Error = null;
+        RootStep = null;
+    }
+
     /// <summary>Reads the settings from the server.</summary>
     [RelayCommand]
     public async Task LoadAsync()

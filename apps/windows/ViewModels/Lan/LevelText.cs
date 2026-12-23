@@ -52,11 +52,17 @@ public static class LevelText
             _ => Strings.LevelPeerLan,
         };
 
-    /// <summary>"Access: follows the profile", with "· set by you" for an override.</summary>
-    public static string AccessLine(ServiceEntry entry)
+    /// <summary>
+    /// "Access: follows the profile", with "· set by you" for an override, or the hub it counts
+    /// for where there are several: <paramref name="hub"/> is the selected one then.
+    /// </summary>
+    public static string AccessLine(ServiceEntry entry, string? hub)
     {
         var line = Names.Format(Strings.AccessLine, Word(entry.EffectiveLevel));
-        return entry.HasLocalLevel ? Names.Format(Strings.AccessLineSetByYou, line) : line;
+        return !entry.HasLocalLevel ? line
+            : hub is not null && entry.LocalLevelForProfile
+                ? Names.Format(Strings.AccessOnlyWhileSelected, line, hub)
+                : Names.Format(Strings.AccessLineSetByYou, line);
     }
 
     /// <summary>The level mid-sentence: "follows the profile".</summary>

@@ -36,13 +36,20 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock
                     VerticalAlignment="Center"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Style="{StaticResource CaptionTextBlockStyle}"
-                    Text="{x:Bind Shell.Lan.Peers.CountLine, Mode=OneWay}" />
-                <local:RefreshButton Grid.Column="1" Shell="{x:Bind Shell, Mode=OneWay}" />
+                    Text="{x:Bind Shell.Lan.Peers.CountLine, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords" />
+                <HyperlinkButton
+                    Grid.Column="1"
+                    Command="{x:Bind Shell.ShowHubsCommand, Mode=OneWay}"
+                    Content="{x:Bind vm:Strings.ChangeHub}"
+                    Visibility="{x:Bind Shell.Lan.HasHubName, Mode=OneWay}" />
+                <local:RefreshButton Grid.Column="2" Shell="{x:Bind Shell, Mode=OneWay}" />
             </Grid>
 
             <InfoBar

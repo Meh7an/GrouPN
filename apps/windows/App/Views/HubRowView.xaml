@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  One hub (design/screens/HubList.dc.html): a radio button with its name and "Connected · LAN
+  only", Connect, Disconnect or Cancel, a menu, also on right-click, and the note under the name.
+-->
+<UserControl
+    x:Class="GrouPN.Views.HubRowView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:GrouPN.Views">
+
+    <Grid
+        x:Name="Root"
+        MinHeight="56"
+        Padding="0,6"
+        ColumnSpacing="4"
+        Style="{StaticResource GrouPNRowStyle}">
+        <!-- From large Text sizes the buttons move to the last row (code). -->
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <RadioButton
+            x:Name="Radio"
+            Padding="12,0,0,0"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Center"
+            AutomationProperties.HelpText="{x:Bind Row.Description, Mode=OneWay}"
+            AutomationProperties.Name="{x:Bind Row.Name, Mode=OneWay}"
+            Click="OnSelect"
+            GroupName="hub"
+            IsChecked="{x:Bind Row.IsSelected, Mode=OneWay}"
+            PreviewKeyDown="OnRadioKey">
+            <StackPanel>
+                <TextBlock
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind Row.Name, Mode=OneWay}"
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind Row.StateLine, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind local:LanFormat.Unless(Row.IsUnreachable), Mode=OneWay}" />
+                <Grid ColumnSpacing="4" Visibility="{x:Bind Row.IsUnreachable, Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon
+                        Margin="0,2,0,0"
+                        VerticalAlignment="Top"
+                        FontSize="12"
+                        Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                        Glyph="&#xE7BA;" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind Row.StateLine, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords" />
+                </Grid>
+            </StackPanel>
+        </RadioButton>
+
+        <!-- The radio button's description holds the note for a screen reader. -->
+        <Grid
+            Grid.Row="1"
+            Grid.ColumnSpan="2"
+            Margin="32,4,0,4"
+            AutomationProperties.AccessibilityView="Raw"
+            Visibility="{x:Bind Row.HasNote, Mode=OneWay}">
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Row.Note, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind local:LanFormat.Unless(Row.IsNoteError), Mode=OneWay}" />
+            <TextBlock
+                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Row.Note, Mode=OneWay}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Row.IsNoteError, Mode=OneWay}" />
+        </Grid>
+
+        <StackPanel
+            x:Name="Actions"
+            Grid.Column="1"
+            VerticalAlignment="Center"
+            Orientation="Horizontal"
+            Spacing="4">
+            <Button
+                x:Name="ActionButton"
+                AutomationProperties.Name="{x:Bind Row.ActionName, Mode=OneWay}"
+                Click="OnAction"
+                Content="{x:Bind Row.ActionLabel, Mode=OneWay}"
+                Visibility="{x:Bind Row.HasAction, Mode=OneWay}" />
+            <Button
+                x:Name="MoreButton"
+                Width="32"
+                Height="32"
+                Padding="0"
+                AutomationProperties.Name="{x:Bind Row.MoreName, Mode=OneWay}"
+                Background="Transparent"
+                BorderThickness="0"
+                ToolTipService.ToolTip="{x:Bind Row.MoreName, Mode=OneWay}">
+                <FontIcon FontSize="16" Glyph="&#xE712;" />
+                <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuFlyoutItem
+                            Click="OnSelect"
+                            Text="{x:Bind Row.SelectLabel, Mode=OneWay}"
+                            Visibility="{x:Bind Row.CanBeSelected, Mode=OneWay}" />
+                        <MenuFlyoutItem
+                            Click="OnCopy"
+                            Text="{x:Bind Row.CopyLabel, Mode=OneWay}" />
+                        <MenuFlyoutItem
+                            Click="OnRename"
+                            Text="{x:Bind Row.RenameLabel, Mode=OneWay}" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem
+                            Click="OnRemove"
+                            IsEnabled="{x:Bind Row.CanBeSelected, Mode=OneWay}"
+                            Text="{x:Bind Row.RemoveLabel, Mode=OneWay}" />
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+        </StackPanel>
+    </Grid>
+</UserControl>

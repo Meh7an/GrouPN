@@ -136,12 +136,17 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
         Transport transport,
         uint port,
         AccessLevel? level,
+        string? profile,
         CancellationToken cancellationToken)
     {
         var request = new SetServiceLevelRequest { Peer = peer, Transport = transport, Port = port };
         if (level is { } set)
         {
             request.Level = set;
+        }
+        if (profile is not null)
+        {
+            request.Profile = profile;
         }
         return Invoke(
             options => _client.SetServiceLevelAsync(request, options),
@@ -176,9 +181,14 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
         RuleList list,
         string value,
         DomainMatch match,
+        string? profile,
         CancellationToken cancellationToken)
     {
         var request = new AddRuleRequest { List = list, Value = value, DomainMatch = match };
+        if (profile is not null)
+        {
+            request.Profile = profile;
+        }
         return Invoke(options => _client.AddRuleAsync(request, options), cancellationToken);
     }
 
@@ -187,6 +197,7 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
         RuleList list,
         string value,
         DomainMatch match,
+        string? profile,
         CancellationToken cancellationToken)
     {
         var request = new UpdateRuleRequest
@@ -196,6 +207,10 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
             Value = value,
             DomainMatch = match,
         };
+        if (profile is not null)
+        {
+            request.Profile = profile;
+        }
         return Invoke(options => _client.UpdateRuleAsync(request, options), cancellationToken);
     }
 
@@ -237,6 +252,7 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
         ReadOnlyMemory<byte> bundle,
         Profile startProfile,
         bool connect,
+        string? name,
         CancellationToken cancellationToken)
     {
         var request = new ImportBundleRequest
@@ -245,7 +261,54 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
             StartProfile = startProfile,
             Connect = connect,
         };
+        if (name is not null)
+        {
+            request.Name = name;
+        }
         return Invoke(options => _client.ImportBundleAsync(request, options), cancellationToken);
+    }
+
+    public Task<ConnectProfileResponse> ConnectProfileAsync(
+        string profile,
+        CancellationToken cancellationToken)
+    {
+        var request = new ConnectProfileRequest { Profile = profile };
+        return Invoke(options => _client.ConnectProfileAsync(request, options), cancellationToken);
+    }
+
+    public Task<DisconnectProfileResponse> DisconnectProfileAsync(
+        string profile,
+        CancellationToken cancellationToken)
+    {
+        var request = new DisconnectProfileRequest { Profile = profile };
+        return Invoke(
+            options => _client.DisconnectProfileAsync(request, options),
+            cancellationToken);
+    }
+
+    public Task<SelectProfileResponse> SelectProfileAsync(
+        string profile,
+        CancellationToken cancellationToken)
+    {
+        var request = new SelectProfileRequest { Profile = profile };
+        return Invoke(options => _client.SelectProfileAsync(request, options), cancellationToken);
+    }
+
+    public Task<RenameProfileResponse> RenameProfileAsync(
+        string profile,
+        string name,
+        CancellationToken cancellationToken)
+    {
+        var request = new RenameProfileRequest { Profile = profile, Name = name };
+        return Invoke(options => _client.RenameProfileAsync(request, options), cancellationToken);
+    }
+
+    public Task<RemoveProfileResponse> RemoveProfileAsync(
+        string profile,
+        CancellationToken cancellationToken)
+    {
+        var request = new RemoveProfileRequest { Profile = profile };
+        return Invoke(options => _client.RemoveProfileAsync(request, options), cancellationToken);
     }
 
     public Task<CreateAdminChallengeResponse> CreateAdminChallengeAsync(
