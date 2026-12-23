@@ -770,12 +770,15 @@ mod tests {
             Ok(())
         });
 
-        let dialed = timeout(GIVE_UP, open_reality(&exit, Some(&bind))).await;
+        let dialed = timeout(CLOSE_WAIT, open_reality(&exit, Some(&bind))).await;
 
         assert!(!matches!(dialed, Ok(Ok(_))), "the garbage answer passed");
         let (address, local) = seen.lock().unwrap().expect("bind ran");
         assert_eq!(address, SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
-        let server_side = kept.recv().await.expect("the exit saw the dial");
+        let server_side = timeout(CLOSE_WAIT, kept.recv())
+            .await
+            .expect("the exit saw the dial in time")
+            .expect("the exit saw the dial");
         assert_eq!(server_side.peer_addr().unwrap(), local);
     }
 
