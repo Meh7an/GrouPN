@@ -13,7 +13,8 @@ use shared::CdnPort;
 
 use crate::{
     dialogs::{
-        boxed_list, cautious_frame, content, enter_closes, mark_error, primary, show_error, text,
+        boxed_list, cautious_frame, content, default_to_cancel, enter_closes, mark_error, primary,
+        show_error, text,
     },
     intent::{self, DialogKind, Intent, Sink},
 };
@@ -220,12 +221,12 @@ pub fn turn_off_dialog(sink: &Sink) -> adw::AlertDialog {
             strings::ADMIN_CDN_OFF_BODY,
             strings::ADMIN_SIGNS_NOTE
         ))
-        .default_response(CANCEL)
         .close_response(CANCEL)
         .build();
     dialog.add_response(CANCEL, strings::CANCEL);
     dialog.add_response(TURN_OFF, strings::ADMIN_CDN_OFF_BUTTON);
     dialog.set_response_appearance(TURN_OFF, adw::ResponseAppearance::Destructive);
+    default_to_cancel(&dialog, CANCEL);
     let answered = sink.clone();
     dialog.connect_response(None, move |_, response| {
         if response == TURN_OFF {

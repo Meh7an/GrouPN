@@ -384,23 +384,6 @@ impl RenameHubDialog {
     }
 }
 
-/// The button called `label` under `widget`.
-fn find_button(widget: &gtk::Widget, label: &str) -> Option<gtk::Button> {
-    if let Some(button) = widget.downcast_ref::<gtk::Button>()
-        && button.label().is_some_and(|text| text == label)
-    {
-        return Some(button.clone());
-    }
-    let mut child = widget.first_child();
-    while let Some(current) = child {
-        if let Some(found) = find_button(&current, label) {
-            return Some(found);
-        }
-        child = current.next_sibling();
-    }
-    None
-}
-
 /// The Remove question: Cancel is the default, so Return never removes by accident.
 pub fn remove_dialog(remove: &RemoveHub, sink: &Sink) -> adw::AlertDialog {
     const CANCEL: &str = "cancel";
@@ -413,20 +396,7 @@ pub fn remove_dialog(remove: &RemoveHub, sink: &Sink) -> adw::AlertDialog {
     dialog.add_response(CANCEL, strings::CANCEL);
     dialog.add_response(REMOVE, &strings::remove_hub(&remove.name));
     dialog.set_response_appearance(REMOVE, adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some(CANCEL));
-    // libadwaita focuses the last response whichever is the default, once the dialog is shown,
-    // and Return presses the focused button.
-    dialog.connect_map(|dialog| {
-        let shown = dialog.downgrade();
-        gtk::glib::idle_add_local_once(move || {
-            let cancel = shown
-                .upgrade()
-                .and_then(|dialog| find_button(dialog.upcast_ref(), strings::CANCEL));
-            if let Some(cancel) = cancel {
-                cancel.grab_focus();
-            }
-        });
-    });
+    dialogs::default_to_cancel(&dialog, CANCEL);
     let answered = sink.clone();
     let id = remove.id;
     dialog.connect_response(None, move |_, response| {

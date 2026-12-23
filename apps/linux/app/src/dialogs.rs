@@ -697,6 +697,41 @@ impl MoveDialog {
     }
 }
 
+/// Makes Cancel, the response `cancel`, what Return answers to a question. libadwaita focuses
+/// the last response whichever is the default, once the dialog is shown, and Return presses the
+/// focused button.
+pub(crate) fn default_to_cancel(dialog: &adw::AlertDialog, cancel: &str) {
+    dialog.set_default_response(Some(cancel));
+    dialog.connect_map(|dialog| {
+        let shown = dialog.downgrade();
+        gtk::glib::idle_add_local_once(move || {
+            let cancel = shown
+                .upgrade()
+                .and_then(|dialog| find_button(dialog.upcast_ref(), strings::CANCEL));
+            if let Some(cancel) = cancel {
+                cancel.grab_focus();
+            }
+        });
+    });
+}
+
+/// The button called `label` under `widget`.
+fn find_button(widget: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+    if let Some(button) = widget.downcast_ref::<gtk::Button>()
+        && button.label().is_some_and(|text| text == label)
+    {
+        return Some(button.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(found) = find_button(&current, label) {
+            return Some(found);
+        }
+        child = current.next_sibling();
+    }
+    None
+}
+
 /// The Revoke confirmation: Cancel is the default, so Return never revokes by accident.
 pub fn revoke_dialog(row: &AdminPeerRow, sink: &Sink) -> adw::AlertDialog {
     const CANCEL: &str = "cancel";
@@ -708,12 +743,12 @@ pub fn revoke_dialog(row: &AdminPeerRow, sink: &Sink) -> adw::AlertDialog {
             strings::admin_revoke_body(&row.name),
             strings::ADMIN_SIGNS_NOTE
         ))
-        .default_response(CANCEL)
         .close_response(CANCEL)
         .build();
     dialog.add_response(CANCEL, strings::CANCEL);
     dialog.add_response(REVOKE, &strings::admin_revoke_button(&row.name));
     dialog.set_response_appearance(REVOKE, adw::ResponseAppearance::Destructive);
+    default_to_cancel(&dialog, CANCEL);
     let answered = sink.clone();
     let name = row.name.clone();
     dialog.connect_response(None, move |_, response| {
