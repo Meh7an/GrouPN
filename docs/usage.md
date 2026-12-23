@@ -105,7 +105,10 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn profile lan\|internet\|full` | Changes the profile |
 | `groupn exit reality\|cdn` | Changes the exit route |
 | `groupn preview FILE` | Describes a bundle without importing it |
-| `groupn import FILE [--profile P] [--connect]` | Imports a bundle as this device's profile |
+| `groupn import FILE [--profile P] [--connect] [--name NAME]` | Imports a bundle: adds its hub under this name, or replaces the keys and address of one you have |
+| `groupn profiles [list [--json]]` | The hubs this device has joined, the selected one first |
+| `groupn profiles connect\|disconnect\|select\|remove HUB` | Connects, disconnects, selects or removes one hub, by its name |
+| `groupn profiles rename HUB NAME` | Renames a hub on this device |
 | `groupn peers [--json]` | Every peer with its presence (LAN or Full) |
 | `groupn services [--json]` | The services the peers announce, with levels; the saved list while off or in Internet |
 | `groupn services level PEER tcp/22 lan\|internet\|full\|default [--via HUB]` | Sets or clears your own level for a peer's service, for every hub or for one |

@@ -19,7 +19,7 @@ On a device that has joined several hubs, an *always* rule may name the hub it g
 
 ## What each OS does
 
-Some of this cannot be done fully without parts v0.2 does not have (a driver on Windows, a network
+Some of this cannot be done fully without parts GrouPN does not have (a driver on Windows, a network
 extension on macOS). Where a setting is best-effort, the app says so next to it, and so do
 `groupn status`, `groupn rules list` and `groupn adapters list`.
 
@@ -356,7 +356,7 @@ What to know:
 
 ### On macOS: name the application by its bundle ID or path
 
-macOS has no way to mark one program's traffic either, and v0.2 has no Network Extension, so the
+macOS has no way to mark one program's traffic either, and GrouPN has no Network Extension, so the
 agent looks each new connection up as on Windows: the router asks which process holds the socket
 the connection came from, by walking the descriptors of every process, names the process as an
 application, and decides by the rule that names it. Only root can read other users' processes,

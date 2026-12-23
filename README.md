@@ -15,7 +15,7 @@
 
 ---
 
-GrouPN joins your devices into one private LAN through a single hub server. Each computer runs
+GrouPN joins your devices into one private LAN through a hub server. Each computer runs
 a small background agent and a native app; Android phones run the GrouPN app, and iPhones join
 with the sing-box app. From the app you
 connect, choose how much traffic uses the VPN, see which peers are online and what services
@@ -27,12 +27,15 @@ they offer, and decide which sites should always or never go through the VPN.
   sends all internet traffic through the hub. Full does both.
 - **Two exit routes.** REALITY over TCP 443 by default, and a CDN fallback (VLESS over a
   WebSocket through Cloudflare) when the hub has one set up.
+- **Several hubs.** Join up to 8 hubs and stay connected to them at once. One is selected and
+  sets the profile; the others keep their own LANs reachable.
 - **Peers and services.** Every device with its presence, address and published subnets, and
   the services each one announces, with ports and a reachability check.
 - **My address and my services.** Move this device to another free address, and choose which
   of its services the other peers see.
 - **Routing rules.** Two lists, *always via VPN* and *never via VPN*, of domains, addresses,
-  ranges and applications. Always rules keep working while GrouPN is off.
+  ranges, ports and applications. An always rule can go through a hub you name, and keeps
+  working while GrouPN is off.
 - **Service levels.** A peer's service can stay reachable in the Internet profile, or even while
   GrouPN is off, while the rest of the network follows the profile.
 - **Network adapters.** Choose which adapter carries the VPN, prefer one over another, or never
@@ -106,7 +109,7 @@ recovery.
 
 ## Project status
 
-GrouPN is at version 0.2. Everything listed under Features is built and tested in the three
+GrouPN is at version 0.3. Everything listed under Features is built and tested in the three
 desktop apps. Not yet:
 
 - Exact application rules on Windows and macOS: they are best-effort there, and the apps say so.
@@ -115,8 +118,7 @@ desktop apps. Not yet:
   `SHA256SUMS`.
 - A GrouPN app for iPhones; they use the sing-box app. The Android app is not in an app store,
   and has no admin mode, adapter rules or automatic updates.
-- More than one hub at once, and a kill switch that blocks *always* traffic while the VPN is
-  down.
+- A kill switch that blocks *always* traffic while the VPN is down.
 
 ## Building from source
 

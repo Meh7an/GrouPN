@@ -1,8 +1,9 @@
 # Architecture
 
-GrouPN connects a small group of devices through one hub. The hub runs Linux with WireGuard,
+GrouPN connects a small group of devices through a hub. The hub runs Linux with WireGuard,
 GrouPN's own server (`groupn-hub`) and the GrouPN companion. Computers run the GrouPN agent and
-app. Android phones run the GrouPN app, with the same core; iPhones run the sing-box app.
+app. Android phones run the GrouPN app, with the same core; iPhones run the sing-box app. A device
+can join several hubs, each a network of its own ([below](#several-hubs)).
 
 ```
 Computer
@@ -55,6 +56,16 @@ addresses only.
 `groupn-hub` keeps the site it poses as healthy in mind: it tries every address the site's name
 resolves to, and while the site cannot be reached it answers known clients from a recent
 handshake it saw, so a site outage does not cut the network off.
+
+## Several hubs
+
+A device holds up to 8 hubs, each known by its WireGuard key. Each connected hub has a WireGuard
+link, a wgframe stream and an exit of its own, so one that fails leaves the others alone. On a
+computer each link is an interface, and its wgframe client listens on a loopback port from 51821
+to 51828; an Android phone has one interface, which all its hubs share. The selected hub sets the
+profile and the exit route; each other connected hub carries its own overlay network, its
+published subnets and the rules that name it. Two hubs on the same range cannot be connected at
+once. The hubs know nothing of each other, and need no change for this.
 
 ## Profiles
 
