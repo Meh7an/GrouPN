@@ -66,11 +66,11 @@ public struct AdminPeerRow: Sendable, Hashable, Identifiable {
 @MainActor
 @Observable
 public final class AdminPeersModel {
-    public static let overlayPrefix = "10.66.0."
-
     @ObservationIgnored private let gateway: any AgentGateway
     @ObservationIgnored private let session: AdminSession
     @ObservationIgnored private let saver: any FileSaver
+    /// What the selected hub's addresses start with: "10.66.0.". A hub's network is a /24.
+    @ObservationIgnored private var overlayPrefix = ""
 
     public private(set) var rows: [AdminPeerRow] = []
     public private(set) var isBusy = false
@@ -101,10 +101,27 @@ public final class AdminPeersModel {
         added.map(Strings.adminAddedSaveBundle) ?? ""
     }
 
+    /// Takes this device's address, which is in the selected hub's network.
+    func setAddress(_ address: String) {
+        overlayPrefix = address.lastIndex(of: ".").map { String(address[...$0]) } ?? ""
+    }
+
+    /// Forgets what was read from the hub before.
+    func forget() {
+        rows = []
+        error = nil
+        notice = nil
+        added = nil
+        code = nil
+    }
+
     /// Reads the peers from the server.
     public func load() async {
+        let visit = session.hubVisit
         do {
-            switch try await gateway.listPeers().result {
+            let answer = try await gateway.listPeers().result
+            guard visit == session.hubVisit else { return }
+            switch answer {
             case .peers(let list):
                 rows = list.peers
                     .map(\.peer)
@@ -122,7 +139,7 @@ public final class AdminPeersModel {
     }
 
     public func newAddForm() -> AddPeerForm {
-        AddPeerForm(prefix: Self.overlayPrefix)
+        AddPeerForm(prefix: overlayPrefix)
     }
 
     /// Fills the Add a Peer form's address with the lowest free number; a failed read shows
@@ -132,10 +149,10 @@ public final class AdminPeersModel {
     }
 
     public func newMoveField(_ row: AdminPeerRow) -> HostField {
-        let number = row.address.hasPrefix(Self.overlayPrefix)
-            ? String(row.address.dropFirst(Self.overlayPrefix.count))
+        let number = row.address.hasPrefix(overlayPrefix)
+            ? String(row.address.dropFirst(overlayPrefix.count))
             : row.address
-        return HostField(prefix: Self.overlayPrefix, current: HostNumbers.parse(number))
+        return HostField(prefix: overlayPrefix, current: HostNumbers.parse(number))
     }
 
     /// Fills a host field's suggestions from the server's free numbers; returns why it could
@@ -189,7 +206,7 @@ public final class AdminPeersModel {
             field.error = result.error
             return false
         }
-        notice = Strings.adminMoved(row.name, Self.overlayPrefix + String(host))
+        notice = Strings.adminMoved(row.name, overlayPrefix + String(host))
         return true
     }
 

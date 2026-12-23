@@ -257,6 +257,7 @@ mod tests {
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
             profiles: Vec::new(),
+            max_profiles: 0,
         }
     }
 

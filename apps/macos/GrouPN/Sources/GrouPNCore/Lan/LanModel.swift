@@ -51,8 +51,11 @@ public final class LanModel {
     @ObservationIgnored private var notices = 0
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var knownPeers = Groupn_Agent_V1_PeerList()
-    @ObservationIgnored private var readingSaved = false
+    /// The generation of the saved list's read in flight; nil without one.
+    @ObservationIgnored private var readingSaved: Int?
     @ObservationIgnored private var savedMode = false
+    /// The id of the selected hub, whose lists these are.
+    @ObservationIgnored private var hub: String?
 
     private var phase = Phase.none
     private var internet = false
@@ -83,6 +86,9 @@ public final class LanModel {
     public private(set) var isChangingLevel = false
     /// Why the last level change failed; nil after one that worked.
     public private(set) var levelError: String?
+    /// The selected hub's name, which the pages show beside a way to change it; nil with one
+    /// hub.
+    public private(set) var hubName: String?
 
     public init(
         gateway: any AgentGateway,
@@ -184,6 +190,32 @@ public final class LanModel {
         internet = selection?.profile == .internet
         setConnected(phase == .connected && !internet)
         setSavedMode(phase == .off || (phase == .connected && internet))
+        hubName = status.namedHub
+        let selected = status.selectedHub?.id
+        if selected != hub {
+            let isFirst = hub == nil
+            hub = selected
+            if !isFirst {
+                startOver()
+            }
+        }
+    }
+
+    /// Another hub was selected: its lists take the place of the ones before, read at once where
+    /// they show.
+    private func startOver() {
+        generation += 1
+        error = nil
+        snapshot = nil
+        knownPeers = Groupn_Agent_V1_PeerList()
+        savedSnapshot = nil
+        savedNote = ""
+        loop?.cancel()
+        loop = nil
+        updateLoop()
+        if savedMode && active {
+            Task { await fetchSaved() }
+        }
     }
 
     /// The agent stopped answering: the shell shows its own page; stop reading.
@@ -236,37 +268,80 @@ public final class LanModel {
         )
     }
 
-    /// Sets this device's own access level for a row's service from its menu; the default
-    /// choice clears it. The list is read again after, so the row shows what the agent keeps.
-    /// Returns what VoiceOver says once the agent took it: the service and its new level.
+    /// One step of a level change: the level, or nil to clear it, for the hub `profile` or, with
+    /// nil, for every hub.
+    private typealias LevelChange = (level: AccessLevel?, profile: String?)
+
+    /// Sets this device's own access level for a row's service from its menu, for the hub alone
+    /// where the row's level is; the default choice clears it. The list is read again after, so
+    /// the row shows what the agent keeps. Returns what VoiceOver says once the agent took it:
+    /// the service and its new level.
     @discardableResult
     public func setLevel(_ row: ServiceRow, _ choice: LevelChoice) async -> String? {
         guard row.levelChoice != choice, !isChangingLevel else { return nil }
+        let changes: [LevelChange] =
+            if row.isForHub, let hub {
+                // Clearing only the hub's level would bring back one set for every hub.
+                choice == .byDefault ? [(nil, hub), (nil, nil)] : [(choice.level, hub)]
+            } else {
+                [(choice.level, nil)]
+            }
+        guard await send(changes, row) else { return nil }
+        return Self.levelChanged(row, choice)
+    }
+
+    /// Makes this device's own level for a row's service count only while the selected hub is
+    /// selected, or for every hub again: the new one is set before the old one is cleared, so
+    /// the service keeps its level throughout. Does nothing for a row that follows its peer's
+    /// choice.
+    @discardableResult
+    public func setHubOnly(_ row: ServiceRow, _ hubOnly: Bool) async -> String? {
+        guard !isChangingLevel, row.isForHub != hubOnly, let level = row.levelChoice.level,
+            let hub, let hubName
+        else { return nil }
+        let changes: [LevelChange] =
+            hubOnly ? [(level, hub), (nil, nil)] : [(level, nil), (nil, hub)]
+        guard await send(changes, row) else { return nil }
+        let changed = Self.levelChanged(row, row.levelChoice)
+        return hubOnly ? Strings.accessOnlyWhileSelected(changed, hubName) : changed
+    }
+
+    private static func levelChanged(_ row: ServiceRow, _ choice: LevelChoice) -> String {
+        [row.name, row.label(choice)].joined(separator: Strings.nameSeparator)
+    }
+
+    /// Sends the changes in order, up to one that fails, and reads the list again either way:
+    /// the first of two may have gone through. Returns whether all did.
+    private func send(_ changes: [LevelChange], _ row: ServiceRow) async -> Bool {
         isChangingLevel = true
         levelError = nil
+        for change in changes {
+            levelError = await send(change, row)
+            if levelError != nil {
+                break
+            }
+        }
+        isChangingLevel = false
+        await refresh()
+        return levelError == nil
+    }
+
+    private func send(_ change: LevelChange, _ row: ServiceRow) async -> String? {
         do {
             let response = try await gateway.setServiceLevel(
                 peer: row.peer,
                 transport: row.transport,
                 port: row.portNumber,
-                level: choice.level
+                level: change.level,
+                profile: change.profile
             )
-            isChangingLevel = false
             if case .error(let refusal)? = response.result {
-                levelError = Names.describe(refusal)
-                return nil
+                return Names.describe(refusal)
             }
-        } catch {
-            isChangingLevel = false
-            levelError = Names.describe(error)
             return nil
+        } catch {
+            return Names.describe(error)
         }
-        if savedMode {
-            await fetchSaved()
-        } else {
-            await refresh()
-        }
-        return [row.name, row.label(choice)].joined(separator: Strings.nameSeparator)
     }
 
     /// Opens the page of the peer named `name`.
@@ -355,18 +430,21 @@ public final class LanModel {
     }
 
     /// Reads the services list the agent saved, which it answers without the server while off
-    /// or in the Internet profile; one read at a time.
+    /// or in the Internet profile; one read at a time per generation.
     private func fetchSaved() async {
-        guard savedMode, !readingSaved else { return }
-        readingSaved = true
+        let generation = self.generation
+        guard savedMode, readingSaved != generation else { return }
+        readingSaved = generation
         isRefreshing = true
         defer {
-            readingSaved = false
-            isRefreshing = fetching != nil
+            if readingSaved == generation {
+                readingSaved = nil
+            }
+            isRefreshing = fetching != nil || readingSaved != nil
         }
         guard
             let response = try? await gateway.listServices(),
-            savedMode,
+            savedMode, generation == self.generation,
             case .services(let services)? = response.result
         else { return }
         savedSnapshot = LanSnapshot(peers: knownPeers, services: services, ownAddress: ownAddress)
@@ -410,6 +488,11 @@ public final class LanModel {
         }
     }
 
+    /// "5 peers on home" where there are several hubs, else the count alone.
+    fileprivate func onHub(_ count: String) -> String {
+        hubName.map { Strings.onHub(count, $0) } ?? count
+    }
+
     private func showNotice(_ text: String) async {
         notice = text
         notices += 1
@@ -435,13 +518,12 @@ public final class PeersModel {
         lan?.snapshot
     }
 
+    /// "5 peers · 4 online", or "5 peers on home · 4 online" where there are several hubs.
     public var countLine: String {
         let peers = snapshot?.peers ?? []
         let online = peers.filter { LanText.isOnline($0.presence) }.count
-        return Strings.peersCount(
-            LanText.count(peers.count, Strings.peersOne, Strings.peersMany),
-            Strings.onlineCount(online)
-        )
+        let count = LanText.count(peers.count, Strings.peersOne, Strings.peersMany)
+        return Strings.peersCount(lan?.onHub(count) ?? count, Strings.onlineCount(online))
     }
 
     public var rows: [PeerRow] {
@@ -510,10 +592,20 @@ public final class ServicesModel {
     private var allRows: [ServiceRow] {
         guard let lan else { return [] }
         if lan.state == .ready, let snapshot = lan.snapshot {
-            return snapshot.services.map { snapshot.row($0, lan.text) }
+            return snapshot.services.map { snapshot.row($0, lan.text, hub: lan.hubName) }
         }
         guard let saved = lan.savedSnapshot else { return [] }
-        return saved.services.map { saved.savedRow($0, off: lan.isSavedOff) }
+        return saved.services.map {
+            saved.savedRow($0, off: lan.isSavedOff, hub: lan.hubName)
+        }
+    }
+
+    /// "3 services on home", over the list; nil with one hub.
+    public var countLine: String? {
+        guard let lan, lan.hubName != nil else { return nil }
+        return lan.onHub(
+            LanText.count(allRows.count, Strings.servicesOne, Strings.servicesMany)
+        )
     }
 
     /// "All · 5".
@@ -604,7 +696,7 @@ public final class PeerDetailModel {
 
     public var services: [ServiceRow] {
         guard let snapshot = lan.snapshot else { return [] }
-        return snapshot.servicesOf(name).map { snapshot.row($0, lan.text) }
+        return snapshot.servicesOf(name).map { snapshot.row($0, lan.text, hub: lan.hubName) }
     }
 
     /// A node's services section shows; a phone gets the phone note instead.

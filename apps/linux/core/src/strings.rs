@@ -579,6 +579,333 @@ pub fn services_full(count: usize) -> String {
     format!("A device can announce at most {count} services.")
 }
 
+// Several hubs. Hub names are written as typed, without quotes.
+pub const HUBS_TITLE: &str = "Hubs";
+pub const HUBS_LIST_NAME: &str = "Hubs, one selected";
+pub const HUBS_INTRO: &str = "The selected hub sets your profile, exit route, peers and services. \
+    Other connected hubs carry their own LAN and the rules that use them.";
+pub const MANAGE_HUBS: &str = "Manage Hubs";
+pub const CHANGE_HUB: &str = "Change Hub";
+pub const ADD_HUB: &str = "Add Hub…";
+pub const ADD_HUB_TITLE: &str = "Add Hub";
+pub const HUB_OFF: &str = "Off";
+pub const HUB_CONNECTING: &str = "Connecting…";
+pub const HUB_CONNECTED: &str = "Connected";
+pub const HUB_RECONNECTING: &str = "Reconnecting…";
+pub const HUB_UNREACHABLE: &str = "Can't be reached";
+pub const HUB_SELECTED: &str = "selected";
+pub const HUB_LAN_ONLY: &str = "LAN only";
+pub const HUB_USED_BY_ONE: &str = "1 rule still uses it";
+pub const RENAME_HUB: &str = "Rename Hub";
+pub const HUB_NAME_LABEL: &str = "Name";
+pub const HUB_NAME_HINT: &str = "Use letters, digits and hyphens. If another hub has the name, \
+    GrouPN adds a number.";
+pub const HUB_NAME_EMPTY: &str = "Enter a name.";
+pub const HUB_NAME_SPACES: &str = "A name can't contain spaces.";
+pub const HUB_NAME_LETTERS: &str = "Use only letters, digits and hyphens.";
+pub const HUB_NAME_HYPHEN: &str = "A name can't start or end with a hyphen.";
+pub const NAME_ON_DEVICE: &str = "Name on this device";
+pub const NAME_ON_DEVICE_HINT: &str = "Use letters, digits and hyphens. You can rename it later.";
+pub const ADD_AND_CONNECT: &str = "Add and Connect";
+pub const ADD_ONLY: &str = "Add Only";
+pub const ADDRESS_NOW: &str = "Address now";
+pub const REVIEW_NEW_ADDRESS: &str = "New address";
+pub const MENU_SELECTED_HUB: &str = "Selected Hub";
+pub const MENU_CONNECTED_HUBS: &str = "Connected";
+pub const MENU_MANAGE_HUBS: &str = "Manage Hubs…";
+pub const RULE_THROUGH: &str = "Through";
+pub const RULE_SELECTED_HUB: &str = "selected hub";
+pub const RULE_HUB_REMOVED: &str = "Inactive: its hub was removed";
+pub const RULE_REMOVED_HUB: &str = "A removed hub";
+pub const RULE_REMOVED_HUB_NOTE: &str = "This rule does nothing until you add its hub again or \
+    pick another one here.";
+pub const ADMIN_OTHER_HUB_NOTE: &str = "To manage another hub, select it first. That moves your \
+    profile, peers and services to it too.";
+pub const ADMIN_LOCKED_HUB: &str = "Admin locked when you selected another hub. Unlock it again \
+    to go on.";
+
+/// "2 of 3 connected", the Hubs row and the Hubs page's summary.
+pub fn hubs_connected(connected: usize, count: usize) -> String {
+    format!("{connected} of {count} connected")
+}
+
+/// "1 can't be reached", after the summary's count.
+pub fn hubs_unreachable(count: usize) -> String {
+    format!("{count} can't be reached")
+}
+
+/// "office can't be reached"; `names` may join several.
+pub fn hub_unreachable(names: &str) -> String {
+    format!("{names} can't be reached")
+}
+
+/// "home and office", "home, office and lab".
+pub fn join_names(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+pub fn hub_limit(count: u32) -> String {
+    format!("This device holds {count} hubs at most. Remove one to add another.")
+}
+
+pub fn hub_used_by_many(count: usize) -> String {
+    format!("{count} rules still use it")
+}
+
+/// Under a hub that can't be reached and that no rule uses.
+pub fn hub_keeps_trying() -> String {
+    format!("{PRODUCT_NAME} keeps trying.")
+}
+
+/// Under a hub that can't be reached and that rules use.
+pub fn hub_keeps_trying_rules(hub: &str, rules: usize) -> String {
+    if rules == 1 {
+        format!("{PRODUCT_NAME} keeps trying. 1 rule that uses {hub} is skipped until it answers.")
+    } else {
+        format!(
+            "{PRODUCT_NAME} keeps trying. {rules} rules that use {hub} are skipped until it \
+             answers."
+        )
+    }
+}
+
+pub fn hub_overlap(hub: &str, other: &str, overlay: &str) -> String {
+    format!("{hub} and {other} both use {overlay}. Disconnect {other} first, then connect {hub}.")
+}
+
+pub const ERROR_HUB_GONE: &str = "That hub is no longer on this device.";
+
+pub fn connect_hub(hub: &str) -> String {
+    format!("Connect {hub}")
+}
+
+pub fn disconnect_hub(hub: &str) -> String {
+    format!("Disconnect {hub}")
+}
+
+pub fn cancel_hub(hub: &str) -> String {
+    format!("Cancel {hub}")
+}
+
+pub fn hub_options(hub: &str) -> String {
+    format!("More for {hub}")
+}
+
+pub fn select_hub(hub: &str) -> String {
+    format!("Select {hub}")
+}
+
+pub fn copy_address_on(hub: &str) -> String {
+    format!("Copy My Address on {hub}")
+}
+
+pub fn rename_hub_item(hub: &str) -> String {
+    format!("Rename {hub}…")
+}
+
+pub fn remove_hub_item(hub: &str) -> String {
+    format!("Remove {hub}…")
+}
+
+/// The Remove item of the selected hub, off with the reason.
+pub fn remove_hub_selected(hub: &str) -> String {
+    format!("Remove {hub} (Select Another Hub First)")
+}
+
+pub fn rename_hub_title(hub: &str) -> String {
+    format!("Rename {hub}")
+}
+
+pub fn rename_hub_note(hub: &str) -> String {
+    format!("Only this device uses the name. Rules that use {hub} keep working.")
+}
+
+pub fn hub_name_try(problem: &str, suggestion: &str) -> String {
+    format!("{problem} Try {suggestion}.")
+}
+
+pub fn hub_name_too_long(count: usize) -> String {
+    format!("Use at most {count} characters.")
+}
+
+pub fn remove_hub_title(hub: &str) -> String {
+    format!("Remove {hub} from this device?")
+}
+
+pub fn remove_hub_body(hub: &str) -> String {
+    format!(
+        "This device disconnects from {hub} and deletes its keys. To come back, you need a \
+         bundle for {hub}."
+    )
+}
+
+pub fn remove_hub_rules(hub: &str, rules: usize) -> String {
+    if rules == 1 {
+        format!(
+            "1 rule uses {hub}. It stays in the list but does nothing until you add {hub} again."
+        )
+    } else {
+        format!(
+            "{rules} rules use {hub}. They stay in the list but do nothing until you add {hub} \
+             again."
+        )
+    }
+}
+
+pub fn remove_hub(hub: &str) -> String {
+    format!("Remove {hub}")
+}
+
+// What a screen reader hears as a hub's state changes
+pub fn hub_now_off(hub: &str) -> String {
+    format!("{hub} is off")
+}
+
+pub fn hub_now_connecting(hub: &str) -> String {
+    format!("{hub} is connecting")
+}
+
+pub fn hub_now_connected(hub: &str) -> String {
+    format!("{hub} is connected")
+}
+
+pub fn hub_now_reconnecting(hub: &str) -> String {
+    format!("{hub} is reconnecting")
+}
+
+// Status with several hubs
+pub fn title_connected_to(hub: &str) -> String {
+    format!("Connected to {hub}")
+}
+
+/// "office stays connected", "office and lab stay connected".
+pub fn hubs_stay_connected(names: &[&str]) -> String {
+    let verb = if names.len() == 1 { "stays" } else { "stay" };
+    format!("{} {verb} connected", join_names(names))
+}
+
+pub fn connect_hub_with(hub: &str) -> String {
+    format!("Connect {hub} With")
+}
+
+pub fn my_address_on(hub: &str) -> String {
+    format!("My Address on {hub}")
+}
+
+/// A route line's phrase that names the hub first: "home, through REALITY".
+pub fn route_on_hub(hub: &str, phrase: &str) -> String {
+    format!("{hub}, {phrase}")
+}
+
+pub fn tray_hub_connected(hub: &str, profile: &str) -> String {
+    format!("{hub} connected in {profile}")
+}
+
+pub fn tray_hub_connecting(hub: &str, profile: &str) -> String {
+    format!("{hub} connecting in {profile}")
+}
+
+pub fn tray_hub_reconnecting(hub: &str, profile: &str) -> String {
+    format!("{hub} reconnecting in {profile}")
+}
+
+/// The tooltip's sentence on the selected hub: "GrouPN: home connected in Full."
+pub fn summary_hub(state: &str) -> String {
+    format!("{PRODUCT_NAME}: {state}.")
+}
+
+pub fn summary_hub_since(state: &str, since: &str) -> String {
+    format!("{PRODUCT_NAME}: {state} since {since}.")
+}
+
+pub fn summary_hubs_connected(connected: usize, count: usize) -> String {
+    format!("{connected} of {count} hubs connected.")
+}
+
+/// A sentence that ends the tooltip.
+pub fn sentence(text: &str) -> String {
+    format!("{text}.")
+}
+
+// Rules with several hubs
+pub fn rules_line_connected_to(hub: &str, profile: &str) -> String {
+    format!("Connected to {hub} in {profile}. Always rules use {hub} unless they name another hub.")
+}
+
+pub fn rule_through(hub: &str) -> String {
+    format!("through {hub}")
+}
+
+pub fn rule_hub_off(hub: &str) -> String {
+    format!("{hub} is off, still used for this rule")
+}
+
+pub fn rule_hub_skipped(hub: &str) -> String {
+    format!("Skipped: {hub} can't be reached")
+}
+
+pub fn through_selected(hub: &str) -> String {
+    format!("Selected hub ({hub} now)")
+}
+
+pub fn through_off(hub: &str) -> String {
+    format!("{hub} (off)")
+}
+
+pub fn through_note(hub: &str) -> String {
+    format!("If {hub} can't be reached, {PRODUCT_NAME} skips this rule.")
+}
+
+pub fn through_note_off(hub: &str) -> String {
+    format!("{hub} is off. {PRODUCT_NAME} still uses it for this rule, without joining its LAN.")
+}
+
+// Peers, services and admin with several hubs
+pub fn on_hub(count: &str, hub: &str) -> String {
+    format!("{count} on {hub}")
+}
+
+pub fn level_only_while_selected(hub: &str) -> String {
+    format!("Only While {hub} Is Selected")
+}
+
+pub fn access_only_while_selected(line: &str, hub: &str) -> String {
+    format!("{line} · only while {hub} is selected")
+}
+
+pub fn admin_title_for(hub: &str) -> String {
+    format!("Admin for {hub}")
+}
+
+// Add and replace a hub
+pub fn add_hub_note(selected: &str, hub: &str) -> String {
+    format!(
+        "{selected} stays your selected hub. {hub} carries only its own LAN until you select it \
+         or a rule uses it."
+    )
+}
+
+/// Stands for the added hub while its name is not valid.
+pub const ADD_HUB_THIS: &str = "The new hub";
+
+pub const ADD_HUB_KEYS: &str = "The bundle holds this device's private keys. Delete the file \
+    after you add the hub.";
+
+pub fn replace_hub(hub: &str) -> String {
+    format!("Replace {hub}")
+}
+
+pub fn replace_hub_note(hub: &str) -> String {
+    format!(
+        "This device already has {hub}. The new bundle replaces its keys and address. The name \
+         {hub} and the rules that use it stay."
+    )
+}
+
 // The unreachable page
 pub const TRY_AGAIN: &str = "Try Again";
 pub const RETRY_NOTE: &str = "Trying again on its own every 5 seconds.";
@@ -661,7 +988,7 @@ pub const RULE_KIND_RANGE: &str = "Address range";
 pub const RULE_KIND_APP: &str = "Application";
 pub const RULE_KIND_PORTS: &str = "Ports";
 pub const RULE_EDIT: &str = "Edit…";
-pub const RULE_VALUE_LABEL: &str = "Domain, address or range";
+pub const RULE_VALUE_LABEL: &str = "Domain, address, range or ports";
 pub const RULE_MATCH_LABEL: &str = "Match";
 pub const RULE_MATCH_SUBDOMAINS_SHORT: &str = "And Subdomains";
 pub const RULE_MATCH_EXACT_SHORT: &str = "This Domain Only";
@@ -669,9 +996,11 @@ pub const RULE_MATCH_SUBDOMAINS: &str = "This domain and its subdomains";
 pub const RULE_MATCH_EXACT: &str = "This domain only";
 pub const RULE_LIST_LABEL: &str = "Add to";
 pub const RULE_ADD_TO_NEVER: &str = "Never via VPN, even while connected";
-pub const RULES_HINT: &str = "IPs and ranges: 203.0.113.7 or 203.0.113.0/24. Domains match \
-    their subdomains unless you pick this domain only.";
-pub const RULE_VALUE_EMPTY: &str = "Enter a domain, an address or a range.";
+pub const RULES_HINT: &str = "Such as example.com, 203.0.113.0/24, tcp/443 or udp/50000-65535. \
+    Domains match their subdomains unless you pick this domain only.";
+pub const RULE_PORTS_NOTE: &str = "Port rules cover public addresses only. Your LANs are not \
+    affected.";
+pub const RULE_VALUE_EMPTY: &str = "Enter a domain, an address, a range or ports.";
 pub const RULE_ZERO_PREFIX: &str = "A range of every address (/0) can't be a rule.";
 pub const ERROR_RULE_NOT_FOUND: &str = "That rule is no longer in either list.";
 pub const ERROR_SERVICE_NOT_FOUND: &str = "That service is no longer announced.";
@@ -685,6 +1014,7 @@ pub const SKIP_ZERO_PREFIX: &str = "a range of every address";
 pub const SKIP_DOMAIN: &str = "not a valid domain";
 pub const SKIP_HEADER: &str = "not [always] or [never]";
 pub const SKIP_OUTSIDE_LIST: &str = "not under [always] or [never]";
+pub const SKIP_PORTS: &str = "not valid ports";
 pub const SKIP_INVALID: &str = "not a valid rule";
 pub const ERROR_RULES_FILE_UNREADABLE: &str =
     "This file can't be read. Choose another copy of the rules file.";
@@ -754,6 +1084,13 @@ pub fn rule_range_invalid(input: &str) -> String {
 
 pub fn rule_host_bits(input: &str, range: &str) -> String {
     format!("{input} doesn't start its range. Use {range}.")
+}
+
+pub fn rule_ports_invalid(input: &str) -> String {
+    format!(
+        "{input} isn't valid. Use tcp or udp and a port or a range of ports, such as tcp/443 or \
+         udp/50000-65535."
+    )
 }
 
 pub fn rule_domain_not_ascii(input: &str) -> String {

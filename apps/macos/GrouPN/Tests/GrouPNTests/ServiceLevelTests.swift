@@ -118,7 +118,7 @@ struct ServiceLevelTests {
         #expect(!model.isChangingLevel)
     }
 
-    @Test func aRefusedLevelSaysWhyAndReadsNothing() async throws {
+    @Test func aRefusedLevelSaysWhyAndReadsTheListAgain() async throws {
         gateway.set {
             $0.levelReply = { .with { $0.error = Bundles.agentError(.serviceNotFound(.init())) } }
         }
@@ -129,7 +129,7 @@ struct ServiceLevelTests {
         #expect(await model.setLevel(ssh, .level(.full)) == nil)
 
         #expect(model.levelError == "That service is no longer announced.")
-        #expect(gateway.serviceReads == reads)
+        #expect(gateway.serviceReads == reads + 1)
     }
 
     @Test func theInternetProfileShowsTheSavedListWithWhatStaysReachable() async throws {

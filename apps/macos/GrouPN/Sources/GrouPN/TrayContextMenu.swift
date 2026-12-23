@@ -57,6 +57,9 @@ final class TrayContextMenu {
         menu.addItem(ActionItem(model.heroLabel, enabled: model.isHeroEnabled) {
             Task { await status.performHeroAction() }
         })
+        if !model.hubs.isEmpty {
+            menu.addItem(hubsMenu(model))
+        }
         menu.addItem(Self.radioMenu(Strings.menuProfile, model.profiles, model.canSwitch) {
             profile in Task { await status.selectProfile(profile) }
         })
@@ -88,6 +91,39 @@ final class TrayContextMenu {
         menu.addItem(.separator())
         menu.addItem(ActionItem(model.quitLabel) { NSApp.terminate(nil) })
         return menu
+    }
+
+    /// The Hubs submenu: the selected hub, a check for each hub that is on, and the way to the
+    /// Hubs page, which stays open while no hub can change.
+    private func hubsMenu(_ model: TrayMenu) -> NSMenuItem {
+        let hubs = shell.hubs
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        submenu.addItem(.sectionHeader(title: Strings.menuSelectedHub))
+        for hub in model.hubs {
+            let item = ActionItem(hub.name, enabled: model.canChangeHubs) {
+                Task { await hubs.change(.select(hub.id)) }
+            }
+            item.state = hub.isSelected ? .on : .off
+            submenu.addItem(item)
+        }
+        submenu.addItem(.separator())
+        submenu.addItem(.sectionHeader(title: Strings.menuConnectedHubs))
+        for hub in model.hubs {
+            let item = ActionItem(hub.name, enabled: model.canChangeHubs) {
+                Task { await hubs.change(hub.isOn ? .disconnect(hub.id) : .connect(hub.id)) }
+            }
+            item.state = hub.isOn ? .on : .off
+            submenu.addItem(item)
+        }
+        submenu.addItem(.separator())
+        submenu.addItem(ActionItem(Strings.menuManageHubs) { [shell] in
+            shell.showHubs()
+            WindowFronting.shared.show()
+        })
+        let item = NSMenuItem(title: Strings.hubsTitle, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        return item
     }
 
     /// A submenu of radio choices; a checkmark marks the one in use.

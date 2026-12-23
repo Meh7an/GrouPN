@@ -73,6 +73,14 @@ public final class AdminSettingsModel {
         isLoaded && !isLoading && !isBusy
     }
 
+    /// Forgets what was read from the hub before.
+    func forget() {
+        settings = nil
+        error = nil
+        notice = nil
+        rootStep = nil
+    }
+
     /// Reads the settings from the server.
     public func load() async {
         guard !isLoading else { return }

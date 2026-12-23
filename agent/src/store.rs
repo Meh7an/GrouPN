@@ -34,6 +34,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use contract::BundleHub;
 use serde::{Deserialize, Serialize};
 use shared::{
     AdapterRules, ClientProfile, Exit, HubProfile, LocalService, Peer, PeerName, Profile,
@@ -213,6 +214,20 @@ impl Saved {
             .filter_map(|number| format!("{name}-{number}").parse::<ProfileName>().ok())
             .find(|candidate| !taken.contains(candidate))
             .unwrap_or(name)
+    }
+
+    /// The hub of a bundle's `profile`, with the name an import that gives none would leave it.
+    pub fn bundle_hub(&self, profile: &ClientProfile) -> BundleHub {
+        let id = ProfileId::of(profile);
+        let known = self.hubs().into_iter().find(|hub| hub.id() == id);
+        BundleHub {
+            id,
+            replaces: known.is_some(),
+            name: known.map_or_else(
+                || self.unique_name(id, ProfileName::default_for(profile)),
+                |hub| hub.name,
+            ),
+        }
     }
 
     /// Takes a bundle's `profile`: the first profile becomes the selected one, a profile of a hub

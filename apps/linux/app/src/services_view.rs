@@ -33,6 +33,8 @@ pub struct ServicesView {
     stale: adw::Banner,
     pages: gtk::Stack,
     filter: adw::ToggleGroup,
+    count: gtk::Label,
+    count_line: gtk::Box,
     groups: gtk::Box,
     none_reachable: gtk::Label,
     saved_note: gtk::Label,
@@ -40,7 +42,7 @@ pub struct ServicesView {
     link: adw::ActionRow,
     sink: Sink,
     updating: Rc<Cell<bool>>,
-    shown: RefCell<(Vec<ServiceGroup>, bool)>,
+    shown: RefCell<(Vec<ServiceGroup>, bool, Option<String>)>,
 }
 
 impl ServicesView {
@@ -81,9 +83,15 @@ impl ServicesView {
             .wrap(true)
             .css_classes(["dim-label"])
             .build();
+        let count = gtk::Label::builder()
+            .xalign(0.0)
+            .css_classes(["dim-label", "caption"])
+            .build();
+        let (count_line, _) = lan_view::count_line(&count, sink);
         let content = column();
         content.append(&saved_note);
         content.append(&top);
+        content.append(&count_line);
         content.append(&groups);
         content.append(&none_reachable);
 
@@ -139,6 +147,8 @@ impl ServicesView {
             stale,
             pages,
             filter,
+            count,
+            count_line,
             groups,
             none_reachable,
             saved_note,
@@ -146,7 +156,7 @@ impl ServicesView {
             link,
             sink: sink.clone(),
             updating: Rc::new(Cell::new(false)),
-            shown: RefCell::new((Vec::new(), true)),
+            shown: RefCell::new((Vec::new(), true, None)),
         };
         view.wire_filter();
         view
@@ -199,10 +209,13 @@ impl ServicesView {
         }));
         self.updating.set(false);
         self.none_reachable.set_visible(lan.is_none_reachable());
+        let count = lan.services_count_line();
+        self.count_line.set_visible(count.is_some());
+        self.count.set_label(count.as_deref().unwrap_or_default());
 
         let groups = lan.service_groups();
         let levels = !lan.is_changing_level();
-        let shown = (groups, levels);
+        let shown = (groups, levels, lan.hub_name().map(str::to_owned));
         if *self.shown.borrow() == shown {
             return;
         }
@@ -215,7 +228,8 @@ impl ServicesView {
                 .title(&group.heading)
                 .build();
             for row in &group.rows {
-                widget.add(&lan_view::service_row(row, levels, &self.sink));
+                let hub = shown.2.as_deref();
+                widget.add(&lan_view::service_row(row, levels, hub, &self.sink));
             }
             self.groups.append(&widget);
         }

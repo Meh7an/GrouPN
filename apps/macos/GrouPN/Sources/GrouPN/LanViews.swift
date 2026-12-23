@@ -26,6 +26,9 @@ struct PeersView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
+                    if lan.hubName != nil {
+                        ChangeHubLink(action: shell.showHubs)
+                    }
                     RefreshButton(lan: lan)
                 }
                 StaleErrorBanner(lan: lan)
@@ -231,6 +234,15 @@ struct ServicesView: View {
                     Spacer()
                     RefreshButton(lan: lan)
                 }
+                if let count = services.countLine {
+                    HStack {
+                        Text(count)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        ChangeHubLink(action: shell.showHubs)
+                    }
+                }
                 StaleErrorBanner(lan: lan)
                 if services.isSavedList {
                     Banner(text: lan.savedNote, kind: .info)
@@ -287,7 +299,8 @@ private struct ServiceRows: View {
 
 /// One service: "TCP 445 · Reachable", a note for one the last check did not reach, its access
 /// level, its button (Copy, Open in Browser or Check Again) and its More menu, which sets this
-/// device's level. Right-click offers Copy and Open as well.
+/// device's level, for the selected hub only where there are several. Right-click offers Copy and
+/// Open as well.
 private struct ServiceRowView: View {
     let lan: LanModel
     let row: ServiceRow
@@ -330,6 +343,11 @@ private struct ServiceRowView: View {
                     }
                 }
                 .pickerStyle(.inline)
+                if let hub = lan.hubName {
+                    Divider()
+                    Toggle(Strings.levelOnlyWhileSelected(hub), isOn: hubOnly)
+                        .disabled(row.levelChoice == .byDefault)
+                }
             }
             .disabled(lan.isChangingLevel)
             .accessibilityValue(row.label(row.levelChoice))
@@ -355,11 +373,21 @@ private struct ServiceRowView: View {
         Binding {
             row.levelChoice
         } set: { choice in
-            Task {
-                if let level = await lan.setLevel(row, choice) {
-                    AccessibilityNotification.Announcement(level).post()
-                }
-            }
+            Task { say(await lan.setLevel(row, choice)) }
+        }
+    }
+
+    private var hubOnly: Binding<Bool> {
+        Binding {
+            row.isForHub
+        } set: { isHubOnly in
+            Task { say(await lan.setHubOnly(row, isHubOnly)) }
+        }
+    }
+
+    private func say(_ level: String?) {
+        if let level {
+            AccessibilityNotification.Announcement(level).post()
         }
     }
 }
@@ -477,7 +505,7 @@ private struct StaleErrorBanner: View {
 }
 
 /// "Copied 10.66.0.24:445" for a moment after an action, announced as it appears.
-private struct NoticeBanner: View {
+struct NoticeBanner: View {
     let lan: LanModel
 
     var body: some View {

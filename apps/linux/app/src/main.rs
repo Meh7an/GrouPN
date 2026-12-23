@@ -28,6 +28,8 @@ mod dialogs;
 #[cfg(target_os = "linux")]
 mod first_run_view;
 #[cfg(target_os = "linux")]
+mod hubs_view;
+#[cfg(target_os = "linux")]
 mod intent;
 #[cfg(target_os = "linux")]
 mod lan_view;

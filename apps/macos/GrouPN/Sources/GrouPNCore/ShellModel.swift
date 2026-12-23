@@ -10,8 +10,11 @@ public enum ShellPage: Sendable, Equatable {
     case firstRun
     /// The views the switcher picks (`ShellView`).
     case main
-    /// More, then Import Bundle: first run's page as a secondary page with Back.
+    /// More, then Import Bundle, or the Hubs page's Add Hub: first run's page as a secondary
+    /// page with Back.
     case importBundle
+    /// More, then Hubs, or a Manage Hubs or Change Hub button, with Back.
+    case hubs
     /// A peer picked on the Peers view, as a secondary page with Back.
     case peerDetail
     /// This device's services, opened from the Services view, with Back.
@@ -52,7 +55,10 @@ public final class ShellModel {
     @ObservationIgnored private let delay: Delay
     @ObservationIgnored private var retryWait: Task<Void, Never>?
     @ObservationIgnored private var statusesSeen = 0
+    /// The Hubs page opened the import page, so Back leads there.
+    private var addsFromHubs = false
 
+    public let hubs: HubsModel
     public let status: StatusModel
     public let firstRun: FirstRunModel
     public let lan: LanModel
@@ -95,9 +101,28 @@ public final class ShellModel {
         self.diagnostics = diagnostics
         local = LocalServicesModel(gateway: gateway)
         adapters = AdaptersModel(gateway: gateway, names: status.adapterNames)
-        firstRun.onImported = { [weak self] in
-            guard let self, page == .importBundle else { return }
-            page = .main
+        hubs = HubsModel(gateway: gateway)
+        firstRun.hubsNow = { [weak self] in
+            guard let self else { return HubsNow() }
+            return HubsNow(hubs: hubs.all, max: hubs.max, profile: self.status.profile)
+        }
+        firstRun.onImported = { [weak self] kind, connect in
+            self?.imported(kind, connect: connect)
+        }
+    }
+
+    /// Closes the import page. An added hub shows on the Hubs page, whichever page the import
+    /// started from.
+    private func imported(_ kind: ImportKind, connect: Bool) {
+        if page == .importBundle {
+            back()
+        }
+        guard case .add(let id) = kind else { return }
+        if page == .main {
+            page = .hubs
+        }
+        if connect {
+            Task { await hubs.connectAdded(id) }
         }
     }
 
@@ -107,7 +132,7 @@ public final class ShellModel {
     }
 
     public var isBackVisible: Bool {
-        [.importBundle, .peerDetail, .localServices, .admin, .diagnostics, .adapters]
+        [.importBundle, .hubs, .peerDetail, .localServices, .admin, .diagnostics, .adapters]
             .contains(page)
     }
 
@@ -117,9 +142,35 @@ public final class ShellModel {
         page == .main && view == .services
     }
 
-    /// The bundle page's heading: first run or Import Bundle.
+    /// The bundle page's heading: first run, what the reviewed bundle does, or what opened the
+    /// page.
     public var heading: String {
-        page == .importBundle ? Strings.importBundleTitle : Strings.firstRunTitle
+        guard page == .importBundle else { return Strings.firstRunTitle }
+        return firstRun.title
+            ?? (addsFromHubs ? Strings.addHubTitle : Strings.importBundleTitle)
+    }
+
+    /// Whether More's Hubs opens: from the views, on an agent that lists its hubs.
+    public var canShowHubs: Bool {
+        page == .main && !hubs.all.isEmpty
+    }
+
+    /// Opens the Hubs page from More, a Manage Hubs or Change Hub button, or the menu-bar menu,
+    /// which may find any page on screen. Before a hub is imported there is none.
+    public func showHubs() {
+        guard status.hasProfile, !hubs.all.isEmpty, page == .main || isBackVisible else { return }
+        page = .hubs
+    }
+
+    /// Opens Add Hub from the Hubs page: the import page, with Back to Hubs.
+    public func showAddHub() {
+        guard page == .hubs, hubs.canAdd, !isReconnectingToService else { return }
+        openImport(fromHubs: true)
+    }
+
+    /// Asks before the hub `id` is removed, saying how many rules use it.
+    public func openRemoveHub(_ id: String) {
+        hubs.openRemove(id, rules.lists)
     }
 
     public var canShowImport: Bool {
@@ -151,12 +202,14 @@ public final class ShellModel {
             }
             if !graceLeft.isEmpty {
                 isReconnectingToService = true
+                hubs.setLost()
                 let wait = graceLeft.removeFirst()
                 try? await delay(wait)
                 continue
             }
             isReconnectingToService = false
             page = .unreachable
+            hubs.setUnreachable()
             status.setUnreachable()
             lan.setUnreachable()
             admin.setUnreachable()
@@ -214,7 +267,12 @@ public final class ShellModel {
 
     /// The menu-bar item's right-click menu, read as it opens.
     public var trayMenu: TrayMenu {
-        TrayMenu(status: status, peers: lan.trayPeers, isReconnecting: isReconnectingToService)
+        TrayMenu(
+            status: status,
+            peers: lan.trayPeers,
+            canChangeHubs: hubs.canAct,
+            isReconnecting: isReconnectingToService
+        )
     }
 
     /// Status's Services link beside the kept services: the Services view.
@@ -235,7 +293,12 @@ public final class ShellModel {
 
     public func showImport() {
         guard canShowImport else { return }
+        openImport(fromHubs: false)
+    }
+
+    private func openImport(fromHubs: Bool) {
         firstRun.reset()
+        addsFromHubs = fromHubs
         page = .importBundle
     }
 
@@ -280,19 +343,21 @@ public final class ShellModel {
         }
     }
 
-    /// Back: an admin area goes to the hub; any other secondary page goes to the views.
+    /// Back: an admin area goes to the hub, and Add Hub to the Hubs page; any other secondary
+    /// page goes to the views.
     public func back() {
         guard isBackVisible else { return }
         if page == .admin && admin.back() {
             return
         }
-        page = .main
+        page = page == .importBundle && addsFromHubs ? .hubs : .main
     }
 
     private func onStatus(_ status: AgentStatus) {
         statusesSeen += 1
         isReconnectingToService = false
         self.status.apply(status)
+        hubs.apply(status)
         lan.apply(status)
         rules.apply(status)
         adapters.apply(status)
@@ -312,9 +377,15 @@ public final class ShellModel {
         if old == .admin && page != .admin {
             admin.close()
         }
+        if old == .hubs && page != .hubs {
+            hubs.closeDialogs()
+        }
         updateLanActive()
-        if page == .localServices {
-            Task { await local.load() }
+        switch page {
+        case .localServices: Task { await local.load() }
+        // The Hubs page counts the rules that use each hub.
+        case .hubs: Task { await rules.load() }
+        default: break
         }
     }
 

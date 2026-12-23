@@ -69,7 +69,8 @@ On a device with several hubs, a level is for every hub unless you name one:
 `groupn services level PEER tcp/22 full --via oracle` acts while `oracle` is the selected hub, and
 comes before a level set without `--via`. The two are kept apart, so `default --via oracle` clears
 only that one. A level for a hub that is not selected is taken as you type it, since its services
-are not known then.
+are not known then. In the macOS and Linux apps, a service's menu has **Only While oracle Is
+Selected**: ticking it moves the level to that hub, and unticking it moves it back to every hub.
 
 ## Domain and address rules
 
@@ -116,8 +117,11 @@ groupn rules update app:com.hnc.Discord --via-selected
 ```
 
 `groupn rules list` shows the hub after the rule (`via oracle`). Any always rule can name one:
-applications, domains, addresses and ports. A *never* rule goes direct, so it cannot. The apps do
-not show a rule's hub yet.
+applications, domains, addresses and ports. A *never* rule goes direct, so it cannot.
+
+**In the app (macOS and Linux):** with several hubs, the rule forms have a **Through** field: the
+selected hub, or one hub by name. Each row on Rules says which hub its rule uses, and why the rule
+is skipped or does nothing. The Windows app does not show a rule's hub yet.
 
 - **The hub is not connected.** The rule needs only the hub's exit, so the agent holds that open and
   leaves the hub's network off. The hub still shows as off, and its peers are not reachable.

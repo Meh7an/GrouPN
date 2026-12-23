@@ -348,20 +348,31 @@ struct AdminTests {
         #expect(AddPeerForm.checkName("-desk") != nil)
         #expect(AddPeerForm.checkName(String(repeating: "a", count: 64)) != nil)
 
-        #expect(AddPeerForm.checkSubnets(["192.168.50.0/24", "10.1.0.0/16"]) == nil)
-        #expect(AddPeerForm.checkSubnets(["192.168.50.1/24"]) != nil, "host bits set")
-        #expect(AddPeerForm.checkSubnets(["192.168.050.0/24"]) != nil, "a leading zero")
-        #expect(AddPeerForm.checkSubnets(["192.168.50.0/024"]) != nil, "a leading zero")
-        #expect(AddPeerForm.checkSubnets(["192.168.50.0/33"]) != nil, "too long a prefix")
-        #expect(AddPeerForm.checkSubnets(["10.66.0.0/16"]) != nil, "holds the overlay")
-        #expect(AddPeerForm.checkSubnets(["10.0.0.0/8"]) != nil, "holds the overlay")
-        #expect(AddPeerForm.checkSubnets(["192.168.50.0/24", "192.168.50.0/24"]) != nil)
+        #expect(subnetsError("192.168.50.0/24, 10.1.0.0/16") == nil)
+        #expect(subnetsError("192.168.50.1/24") != nil, "host bits set")
+        #expect(subnetsError("192.168.050.0/24") != nil, "a leading zero")
+        #expect(subnetsError("192.168.50.0/024") != nil, "a leading zero")
+        #expect(subnetsError("192.168.50.0/33") != nil, "too long a prefix")
+        #expect(subnetsError("10.66.0.0/16") != nil, "holds the overlay")
+        #expect(subnetsError("10.0.0.0/8") != nil, "holds the overlay")
+        #expect(subnetsError("192.168.50.0/24, 192.168.50.0/24") != nil)
         #expect(AddPeerForm.splitSubnets("a, b;c  d") == ["a", "b", "c", "d"])
     }
 
+    @Test func subnetsAreCheckedAgainstTheHubsOwnNetwork() {
+        #expect(subnetsError("10.67.0.0/24", prefix: "10.66.0.") == nil)
+        #expect(subnetsError("10.67.0.0/24", prefix: "10.67.0.") != nil)
+        #expect(subnetsError("10.66.0.0/24", prefix: "10.67.0.") == nil)
+    }
+
+    private func subnetsError(_ subnets: String, prefix: String = "10.66.0.") -> String? {
+        let form = AddPeerForm(prefix: prefix)
+        form.subnets = subnets
+        return form.subnetsError
+    }
+
     @Test func aPhonesSubnetsAreIgnored() {
-        let phone = AdminPeersModel.overlayPrefix
-        let form = AddPeerForm(prefix: phone)
+        let form = AddPeerForm(prefix: "10.66.0.")
         form.subnets = "not a subnet"
         #expect(form.subnetsError != nil)
         form.kind = .app

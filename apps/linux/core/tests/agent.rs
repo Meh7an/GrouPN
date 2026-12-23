@@ -20,6 +20,8 @@ use groupn_linux_core::{
         ssh::{SshAgentClient, SshKey},
     },
     agent::{GRACE, Gateway, StatusEvent, follow_status},
+    first_run::ImportRequest,
+    hubs::HubCall,
     rules::RuleChange,
     updates,
 };
@@ -128,7 +130,13 @@ async fn test_first_run_preview_import_and_connect_through_the_stream() {
     assert_eq!(summary.peer.name().as_str(), "laptop-07");
 
     gateway
-        .import_bundle(NODE.to_vec(), Profile::Lan, true)
+        .import_bundle(ImportRequest {
+            bundle: NODE.to_vec(),
+            start_profile: Profile::Lan,
+            connect: true,
+            name: None,
+            connect_after: None,
+        })
         .await
         .unwrap();
     let connected = status_where(&mut events, |status| {
@@ -192,6 +200,106 @@ async fn test_lan_lists_need_a_connected_lan() {
     assert_eq!(peers.peers.len(), 6);
     // The sample's six, plus this device's announced Game server, which the app leaves out.
     assert_eq!(services.len(), 7);
+}
+
+#[tokio::test]
+async fn test_hub_changes_reach_the_agent() {
+    let (gateway, _socket) = start(Scenario::Hubs, Duration::from_millis(50));
+    let mut events = follow(gateway.clone(), Default::default());
+    let first = status_where(&mut events, |_| true).await;
+    let id = |name: &str| {
+        first
+            .profiles
+            .iter()
+            .find(|hub| hub.name.as_str() == name)
+            .unwrap()
+            .id
+    };
+    let (office, lab) = (id("office"), id("lab"));
+
+    let overlap = gateway.change_hub(HubCall::Connect(lab)).await;
+    assert!(matches!(
+        overlap,
+        Err(CallFailure::Refused(Error::Agent(
+            AgentError::ProfileConflict { .. }
+        )))
+    ));
+    gateway
+        .change_hub(HubCall::Disconnect(office))
+        .await
+        .unwrap();
+    gateway.change_hub(HubCall::Select(office)).await.unwrap();
+    gateway
+        .change_hub(HubCall::Rename(lab, "bench".to_owned()))
+        .await
+        .unwrap();
+    let changed = status_where(&mut events, |status| {
+        status
+            .profiles
+            .iter()
+            .any(|hub| hub.name.as_str() == "bench")
+    })
+    .await;
+    let selected = changed.profiles.iter().find(|hub| hub.selected).unwrap();
+    assert_eq!(selected.id, office);
+
+    gateway.change_hub(HubCall::Remove(lab)).await.unwrap();
+    let removed = status_where(&mut events, |status| status.profiles.len() == 2).await;
+    assert!(removed.profiles.iter().all(|hub| hub.id != lab));
+    assert!(matches!(
+        gateway.change_hub(HubCall::Select(lab)).await,
+        Err(CallFailure::Refused(Error::Agent(
+            AgentError::ProfileNotFound { .. }
+        )))
+    ));
+}
+
+#[tokio::test]
+async fn test_a_rule_goes_through_the_hub_it_names() {
+    let (gateway, _socket) = start(Scenario::Hubs, Duration::from_millis(50));
+    let mut events = follow(gateway.clone(), Default::default());
+    let status = status_where(&mut events, |_| true).await;
+    let office = status
+        .profiles
+        .iter()
+        .find(|hub| hub.name.as_str() == "office")
+        .unwrap()
+        .id;
+
+    let rule = gateway
+        .add_rule(
+            RuleListKind::Always,
+            "tcp/8443",
+            DomainMatch::Exact,
+            Some(office.to_text()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gateway.list_rules().await.unwrap().via(&rule), Some(office));
+
+    let same = gateway
+        .update_rule(
+            rule,
+            RuleListKind::Always,
+            "udp/8443",
+            DomainMatch::Exact,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(gateway.list_rules().await.unwrap().via(&same), Some(office));
+
+    let cleared = gateway
+        .update_rule(
+            same,
+            RuleListKind::Always,
+            "udp/8443",
+            DomainMatch::Exact,
+            Some(String::new()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gateway.list_rules().await.unwrap().via(&cleared), None);
 }
 
 #[tokio::test]
@@ -538,12 +646,22 @@ async fn test_rules_are_added_moved_removed_imported_and_exported() {
     );
 
     let added = gateway
-        .add_rule(RuleListKind::Never, "cdn.example.net", DomainMatch::Exact)
+        .add_rule(
+            RuleListKind::Never,
+            "cdn.example.net",
+            DomainMatch::Exact,
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(added.to_string(), "cdn.example.net");
     let twice = gateway
-        .add_rule(RuleListKind::Always, "cdn.example.net", DomainMatch::Exact)
+        .add_rule(
+            RuleListKind::Always,
+            "cdn.example.net",
+            DomainMatch::Exact,
+            None,
+        )
         .await;
     assert!(matches!(twice, Err(CallFailure::Refused(Error::Rule(_)))));
 
@@ -553,6 +671,7 @@ async fn test_rules_are_added_moved_removed_imported_and_exported() {
             RuleListKind::Always,
             "203.0.113.9/32",
             DomainMatch::WithSubdomains,
+            None,
         )
         .await
         .unwrap();

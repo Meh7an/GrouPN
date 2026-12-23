@@ -13,7 +13,7 @@ use std::{
 use adw::prelude::*;
 use groupn_linux_core::{
     apps::AppCatalog,
-    rules::{AppRowText, RuleFilter, RuleRow, RulesModel},
+    rules::{AppRowText, RowProblem, RuleFilter, RuleRow, RulesModel},
     shell::Read,
     strings,
 };
@@ -348,8 +348,60 @@ pub fn app_icon(icon: Option<&str>) -> gtk::Image {
     image
 }
 
+/// Puts what the rule's hub does now under the row's subtitle, with an icon and, for a skipped
+/// rule, the warning color. An AdwActionRow has no place for a third line of its own, so it goes
+/// in the box that holds the subtitle, or into the subtitle should libadwaita ever build its
+/// rows another way.
+fn add_problem(widget: &adw::ActionRow, problem: &RowProblem) {
+    let Some(texts) = subtitle_box(widget.upcast_ref()) else {
+        let subtitle = widget.subtitle().unwrap_or_default();
+        widget.set_subtitle(format!("{subtitle}\n{}", problem.text).trim_start());
+        return;
+    };
+    let (icon, class) = if problem.is_warning {
+        ("dialog-warning-symbolic", "groupn-bypassed-text")
+    } else {
+        ("dialog-information-symbolic", "dim-label")
+    };
+    let line = gtk::Box::builder().spacing(4).css_classes([class]).build();
+    line.append(
+        &gtk::Image::builder()
+            .icon_name(icon)
+            .pixel_size(12)
+            .valign(gtk::Align::Start)
+            .margin_top(2)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build(),
+    );
+    line.append(
+        &gtk::Label::builder()
+            .label(&problem.text)
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["caption"])
+            .build(),
+    );
+    texts.append(&line);
+}
+
+/// The box around the subtitle label under `widget`.
+fn subtitle_box(widget: &gtk::Widget) -> Option<gtk::Box> {
+    if widget.is::<gtk::Label>() && widget.has_css_class("subtitle") {
+        return widget.parent().and_downcast();
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(found) = subtitle_box(&current) {
+            return Some(found);
+        }
+        child = current.next_sibling();
+    }
+    None
+}
+
 /// A rule's row: its tag, the value (monospace for an address), how it matches and what it
-/// overrides, and its menu; an app rule's row shows the app instead, and has no Edit.
+/// overrides, what its hub does now, and its menu; an app rule's row shows the app instead, and
+/// has no Edit.
 fn rule_row(drawn: &Drawn, sink: &Sink) -> adw::ActionRow {
     let row = &drawn.row;
     let (title, subtitle, name, options, remove) = match &drawn.app {
@@ -381,12 +433,21 @@ fn rule_row(drawn: &Drawn, sink: &Sink) -> adw::ActionRow {
         widget.add_css_class("groupn-address");
     }
     name_row(&widget, &name);
+    if let Some(problem) = &row.problem {
+        add_problem(&widget, problem);
+    }
     let tag = gtk::Label::builder()
         .label(row.tag)
         .valign(gtk::Align::Center)
         .css_classes([
             "groupn-rule-tag",
-            if row.is_always() { "always" } else { "never" },
+            if row.is_inactive {
+                "inactive"
+            } else if row.is_always() {
+                "always"
+            } else {
+                "never"
+            },
         ])
         .build();
     tag.update_property(&[gtk::accessible::Property::Label(row.tag_name)]);

@@ -715,16 +715,15 @@ where
             selected: true,
             connection: self.state.connection,
             refused: None,
+            exit_up: self.state.exit.answers(),
         });
         let others = self.state.others.iter().filter_map(|hub| {
             let id = hub.id();
             if Some(id) == self.selected_id() {
                 return None;
             }
-            let connection = self
-                .others
-                .get(&id)
-                .map_or(ConnectionState::Off, Other::connection);
+            let running = self.others.get(&id);
+            let connection = running.map_or(ConnectionState::Off, Other::connection);
             Some(ProfileStatus {
                 id,
                 name: hub.name.clone(),
@@ -734,6 +733,9 @@ where
                 selected: false,
                 connection,
                 refused: refused(id),
+                exit_up: running
+                    .filter(|other| other.last_dial.is_some())
+                    .map(|other| other.exit_up),
             })
         });
         selected.into_iter().chain(others).collect()

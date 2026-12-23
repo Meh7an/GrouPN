@@ -156,6 +156,13 @@ public final class StatusModel {
 
     public var title: String {
         let rules = status.rules
+        if let hub = status.namedHub {
+            switch heroState {
+            case .connected: return Strings.titleConnectedTo(hub)
+            case .off, .offRules: return Strings.hubNowOff(hub)
+            case .connecting, .reconnecting, .down: break
+            }
+        }
         switch heroState {
         case .offRules where rules.always == 0:
             return plural(kept, Strings.titleOffKeptOne, Strings.titleOffKeptMany)
@@ -173,6 +180,10 @@ public final class StatusModel {
         let name = profile.map(Names.name(of:)) ?? ""
         if isStreamStale {
             return Strings.subtitleNoReply(staleSince)
+        }
+        let others = otherHubs(.connected)
+        if isOff && !others.isEmpty {
+            return Strings.hubsStayConnected(others)
         }
         switch status.connection.state {
         case .connecting: return Strings.subtitleProfile(name)
@@ -243,6 +254,12 @@ public final class StatusModel {
 
     public var isConnectWithVisible: Bool {
         isOff
+    }
+
+    /// The label over the profile picker while off: "Connect with", naming the selected hub
+    /// where there are several.
+    public var connectWithLabel: String {
+        status.namedHub.map(Strings.connectHubWith) ?? Strings.connectWith
     }
 
     public var isProfileHintVisible: Bool {
@@ -320,6 +337,10 @@ public final class StatusModel {
         address != nil && heroState != .down
     }
 
+    public var addressLabel: String {
+        status.namedHub.map(Strings.myAddressOn) ?? Strings.myAddress
+    }
+
     public var addressNote: String? {
         isOff ? Strings.addressNoteOff : nil
     }
@@ -362,6 +383,30 @@ public final class StatusModel {
         }
     }
 
+    // MARK: Hubs
+
+    /// The Hubs row; nil with one hub.
+    public var hubsSummary: HubsSummary? {
+        let hubs = severalHubs
+        guard !hubs.isEmpty else { return nil }
+        let unreachable = otherHubs(.unreachable)
+        return HubsSummary(
+            count: Strings.hubsConnected(hubs.connectedCount, hubs.count),
+            problem: unreachable.isEmpty
+                ? nil : Strings.hubUnreachable(Strings.joinNames(unreachable))
+        )
+    }
+
+    /// Every hub by slot; empty with one, so that nothing names it.
+    var severalHubs: [HubStatus] {
+        status.profiles.count > 1 ? status.hubs : []
+    }
+
+    /// The names of the hubs besides the selected one that are in `state`.
+    private func otherHubs(_ state: HubState) -> [String] {
+        severalHubs.filter { !$0.selected && HubState($0) == state }.map(\.name)
+    }
+
     // MARK: Rules and banners
 
     public var rulesSummary: String {
@@ -397,9 +442,10 @@ public final class StatusModel {
         return AdapterText.summarize(status.adapters, status.adapterEnforcement, names: adapterNames)
     }
 
-    /// Whether any of the address, exit route, rules and network rows shows.
+    /// Whether any of the hubs, address, exit route, rules and network rows shows.
     public var isInfoCardVisible: Bool {
         isAddressRowVisible || isExitRowVisible || isRulesRowVisible || network != nil
+            || hubsSummary != nil
     }
 
     public var isDownBannerVisible: Bool {
@@ -411,7 +457,7 @@ public final class StatusModel {
     public var routes: [RouteLine] {
         let hero = heroState
         if hero == .connecting {
-            return [RouteLine(.waiting, Strings.routeStarting)]
+            return [RouteLine(.waiting, Strings.routeStarting)] + hubLanLines(nil)
         }
         let routes = status.routes
         let rules = status.rules
@@ -424,7 +470,9 @@ public final class StatusModel {
         let showNever = never != nil && internet == .through
 
         var lines: [RouteLine] = []
-        if routes.hasLan {
+        if status.namedHub != nil {
+            lines.append(contentsOf: hubLanLines(routes.hasLan ? routes.lan : nil))
+        } else if routes.hasLan {
             lines.append(line(Strings.subjectLan, routes.lan, lan: true))
         }
         // Kept services ride the tunnel by pin where the profile would not route them.
@@ -439,18 +487,42 @@ public final class StatusModel {
         if let internet {
             let subject =
                 if isOff {
-                    showAlways || kept > 0
+                    showAlways || kept > 0 || !otherHubs(.connected).isEmpty
                         ? Strings.subjectEverythingElse : Strings.subjectEverything
                 } else {
                     Strings.subjectInternet
                 }
-            lines.append(line(subject, internet, lan: false))
+            let hub = internet == .through ? status.namedHub : nil
+            lines.append(line(subject, internet, lan: false, hub: hub))
         }
         if showNever, let never {
             let subject = plural(rules.never, Strings.neverRulesOne, Strings.neverRulesMany)
             lines.append(line(subject, never, lan: false))
         }
         return lines
+    }
+
+    /// The LAN lines with several hubs: one for the LANs that get through, `selected` being the
+    /// selected hub's route, then one for each that waits or can't be reached.
+    private func hubLanLines(_ selected: Groupn_Agent_V1_RouteState?) -> [RouteLine] {
+        guard let hub = status.namedHub else { return [] }
+        var through = otherHubs(.connected)
+        var rest: [RouteLine] = []
+        if selected == .through {
+            through.insert(hub, at: 0)
+        } else if let selected {
+            rest.append(line(Strings.subjectLan, selected, lan: true, hub: hub))
+        }
+        for name in otherHubs(.connecting) + otherHubs(.reconnecting) {
+            rest.append(line(Strings.subjectLan, .waiting, lan: true, hub: name))
+        }
+        for name in otherHubs(.unreachable) {
+            let label = Strings.routeLine(Strings.subjectLan, Strings.hubUnreachable(name))
+            rest.append(RouteLine(.unreachable, label))
+        }
+        guard !through.isEmpty else { return rest }
+        let label = Strings.routeLine(Strings.subjectLan, Strings.joinNames(through))
+        return [RouteLine(.through, label)] + rest
     }
 
     /// The route figure's one accessible name, listing every route.
@@ -467,7 +539,8 @@ public final class StatusModel {
         case .connecting, .reconnecting: return .connecting
         case .down: return .down
         case .offRules: return .offRules
-        case .off: return .off
+        // Another hub's LAN still uses the VPN, as always rules would.
+        case .off: return otherHubs(.connected).isEmpty ? .off : .offRules
         }
     }
 
@@ -475,6 +548,9 @@ public final class StatusModel {
     public var summary: String {
         guard isReachable else { return Strings.summaryUnreachable }
         guard hasProfile else { return Strings.summaryNotSetUp }
+        if let hubs = hubSentences {
+            return sentences(hubs)
+        }
         let name = profile.map(Names.name(of:)) ?? ""
         let rules = status.rules
         let state: String
@@ -499,13 +575,65 @@ public final class StatusModel {
             state = Strings.summaryOff
             rulesText = alwaysOnly(rules, Strings.summaryOffRulesOne, Strings.summaryOffRulesMany)
         }
-        let sentences = [state, rulesText, isCrashLoopBannerVisible ? Strings.crashLoop : nil]
-        return sentences.compactMap { $0 }.joined(separator: " ")
+        return sentences([state, rulesText])
     }
 
-    /// Quit's label: the VPN keeps its state when the app quits, and says so while it is on.
+    private func sentences(_ texts: [String?]) -> String {
+        (texts + [isCrashLoopBannerVisible ? Strings.crashLoop : nil])
+            .compactMap { $0 }
+            .joined(separator: " ")
+    }
+
+    /// The summary with several hubs: the selected one, then the others in one sentence, which
+    /// leaves no room for the rules. Nil with one hub, or where the hubs change nothing: the VPN
+    /// is down, or every hub is off.
+    private var hubSentences: [String]? {
+        guard let hub = status.namedHub else { return nil }
+        let connected = otherHubs(.connected)
+        let unreachable = otherHubs(.unreachable)
+        let name = profile.map(Names.name(of:)) ?? ""
+        let state: String
+        switch heroState {
+        case .connected:
+            let line = Strings.trayHubConnected(hub, name)
+            if unreachable.isEmpty, case .connected(let up)? = status.connection.state, up.hasSince {
+                state = Strings.summaryHubSince(line, clock.describe(up.since.date))
+            } else {
+                state = Strings.summaryHub(line)
+            }
+        case .connecting: state = Strings.summaryHub(Strings.trayHubConnecting(hub, name))
+        case .reconnecting: state = Strings.summaryHub(Strings.trayHubReconnecting(hub, name))
+        case .off, .offRules:
+            guard !connected.isEmpty || !unreachable.isEmpty else { return nil }
+            state = Strings.summaryHub(Strings.hubNowOff(hub))
+        case .down: return nil
+        }
+        let others =
+            if !unreachable.isEmpty {
+                Strings.sentence(Strings.hubUnreachable(Strings.joinNames(unreachable)))
+            } else if isOff {
+                Strings.sentence(Strings.hubsStayConnected(connected))
+            } else {
+                Strings.summaryHubsConnected(severalHubs.connectedCount, severalHubs.count)
+            }
+        return [state, others]
+    }
+
+    /// The menu's connect item, naming the hub it acts on where there are several.
+    var trayActionLabel: String {
+        guard let hub = status.namedHub else { return actionLabel }
+        return switch heroAction {
+        case .connect: Strings.connectHub(hub)
+        case .disconnect: Strings.disconnectHub(hub)
+        case .cancel: Strings.cancelHub(hub)
+        }
+    }
+
+    /// Quit's label: the VPN keeps its state when the app quits, and says so while any hub uses
+    /// it.
     public var quitLabel: String {
-        isReachable && !isOff ? Strings.quitVpnStaysOn : Strings.quit
+        let isOn = !isOff || severalHubs.contains { HubState($0) != .off }
+        return isReachable && isOn ? Strings.quitVpnStaysOn : Strings.quit
     }
 
     // MARK: Helpers
@@ -514,9 +642,13 @@ public final class StatusModel {
         status.activeSelection
     }
 
-    private func line(_ subject: String, _ route: Groupn_Agent_V1_RouteState, lan: Bool)
-        -> RouteLine
-    {
+    /// One route's line; `hub` is named before what the route does.
+    private func line(
+        _ subject: String,
+        _ route: Groupn_Agent_V1_RouteState,
+        lan: Bool,
+        hub: String? = nil
+    ) -> RouteLine {
         let through =
             lan
             ? Strings.routeThroughVpn
@@ -529,7 +661,8 @@ public final class StatusModel {
             case .bypassed: (.bypassed, Strings.routeBypassed)
             default: (.direct, Strings.routeDirect)
             }
-        return RouteLine(pattern, Strings.routeLine(subject, phrase))
+        let named = hub.map { Strings.routeOnHub($0, phrase) } ?? phrase
+        return RouteLine(pattern, Strings.routeLine(subject, named))
     }
 
     /// A clock time for today, otherwise the day, in this device's time zone.
@@ -566,6 +699,14 @@ public final class StatusModel {
     private func plural(_ count: UInt32, _ one: String, _ many: (UInt32) -> String) -> String {
         count == 1 ? one : many(count)
     }
+}
+
+/// Status's Hubs row.
+public struct HubsSummary: Sendable, Equatable {
+    /// "2 of 3 connected".
+    public var count: String
+    /// The hubs besides the selected one that can't be reached.
+    public var problem: String?
 }
 
 /// Formats the times the status shows: a clock time for today, otherwise the month and day.

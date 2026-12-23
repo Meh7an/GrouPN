@@ -67,11 +67,13 @@ pub fn views(
     };
     entries
         .iter()
-        .map(|entry| ServiceView {
-            local_level: selected
-                .and_then(|profile| level(entry, Some(profile)))
-                .or_else(|| level(entry, None)),
-            entry: entry.clone(),
+        .map(|entry| {
+            let of_selected = selected.and_then(|profile| level(entry, Some(profile)));
+            ServiceView {
+                local_level: of_selected.or_else(|| level(entry, None)),
+                local_level_for_profile: of_selected.is_some(),
+                entry: entry.clone(),
+            }
         })
         .collect()
 }
@@ -223,6 +225,7 @@ mod tests {
         ServiceView {
             entry: entry("nas-04", Protocol::Tcp, 22, announced),
             local_level: local,
+            local_level_for_profile: false,
         }
     }
 
@@ -260,10 +263,12 @@ mod tests {
 
     #[test]
     fn test_pins_use_the_peers_address_protocol_and_port() {
-        let services = [ServiceView {
-            entry: entry("nas-04", Protocol::Udp, 5353, AccessLevel::Full),
-            local_level: None,
-        }];
+        let services = [ServiceView::from(entry(
+            "nas-04",
+            Protocol::Udp,
+            5353,
+            AccessLevel::Full,
+        ))];
 
         assert_eq!(
             pinned(Mode::Off, &services),
@@ -479,6 +484,9 @@ mod tests {
         assert_eq!(local(&both, Some(hub(1))), Some(AccessLevel::Full));
         assert_eq!(local(&both, Some(hub(2))), Some(AccessLevel::Internet));
         assert_eq!(local(&both, None), Some(AccessLevel::Internet));
+        let for_profile = |selected| views(&entries, &both, selected)[0].local_level_for_profile;
+        assert!(for_profile(Some(hub(1))));
+        assert!(!for_profile(Some(hub(2))), "the level for every profile");
         assert_eq!(local(&[on_hub], Some(hub(2))), None, "another hub's level");
     }
 

@@ -54,10 +54,15 @@ public enum LevelText {
         }
     }
 
-    /// "Access: follows the profile", with "· set by you" for an override.
-    public static func accessLine(_ entry: ServiceEntry) -> String {
+    /// "Access: follows the profile", with "· set by you" for an override, or with the hub it is
+    /// for alone; `hub` is the selected hub's name where there are several.
+    public static func accessLine(_ entry: ServiceEntry, hub: String?) -> String {
         let line = Strings.accessLine(word(entry.effectiveLevel))
-        return entry.hasLocalLevel ? Strings.accessLineSetByYou(line) : line
+        guard entry.hasLocalLevel else { return line }
+        if entry.localLevelForProfile, let hub {
+            return Strings.accessOnlyWhileSelected(line, hub)
+        }
+        return Strings.accessLineSetByYou(line)
     }
 
     /// The menu's first choice, in title case as macOS menu items are: "desk-01's Choice:

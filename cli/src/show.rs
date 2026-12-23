@@ -465,6 +465,7 @@ mod tests {
                 reachability: Reachability::NotChecked,
             },
             local_level,
+            local_level_for_profile: false,
         }
     }
 

@@ -107,6 +107,23 @@ pub fn refresh_button(sink: &Sink) -> gtk::Button {
     button
 }
 
+/// The count line over a list that belongs to the selected hub: `count` with Change Hub beside
+/// it, which opens the Hubs page.
+pub fn count_line(count: &gtk::Label, sink: &Sink) -> (gtk::Box, gtk::Button) {
+    let change = gtk::Button::builder()
+        .label(strings::CHANGE_HUB)
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    change.connect_clicked(intent::on(sink, Intent::ShowHubs));
+    count.set_hexpand(true);
+    count.set_wrap(true);
+    let line = gtk::Box::builder().spacing(8).build();
+    line.append(count);
+    line.append(&change);
+    (line, change)
+}
+
 /// A filled dot for online, a hollow one for offline; the row's text says it too.
 pub fn presence_dot(online: bool) -> gtk::Box {
     gtk::Box::builder()
@@ -125,6 +142,15 @@ pub struct MenuItem {
 /// One entry of a row's popover.
 pub enum MenuEntry {
     Item(MenuItem),
+    /// An item that can't be picked now, with the reason in its label.
+    Off(String),
+    /// A check item, which sends its intent when picked; off, it shows its state only.
+    Check {
+        label: String,
+        checked: bool,
+        enabled: bool,
+        intent: Intent,
+    },
     /// A dim caption over the choices after it: "Access on This Device".
     Heading(String),
     /// One of a group of radio choices; only the unchecked ones send their intent.
@@ -181,6 +207,29 @@ pub fn attach_menu_entries(
                     Some(&format!("{ROW_ACTIONS}.item-{index}")),
                 );
             }
+            MenuEntry::Off(label) => {
+                let action = gio::SimpleAction::new(&format!("item-{index}"), None);
+                action.set_enabled(false);
+                actions.add_action(&action);
+                section.append(Some(&label), Some(&format!("{ROW_ACTIONS}.item-{index}")));
+            }
+            MenuEntry::Check {
+                label,
+                checked: is_checked,
+                enabled,
+                intent: picked,
+            } => {
+                let action = gio::SimpleAction::new_stateful(
+                    &format!("item-{index}"),
+                    None,
+                    &is_checked.to_variant(),
+                );
+                action.set_enabled(enabled);
+                let sink = sink.clone();
+                action.connect_activate(move |_, _| intent::send(&sink, picked.clone()));
+                actions.add_action(&action);
+                section.append(Some(&label), Some(&format!("{ROW_ACTIONS}.item-{index}")));
+            }
             MenuEntry::Heading(text) => {
                 end_section(&menu, &section, heading.take());
                 section = gio::Menu::new();
@@ -233,7 +282,6 @@ pub fn attach_menu_entries(
         });
         actions.add_action(&action);
     }
-    row.insert_action_group(ROW_ACTIONS, Some(&actions));
     let button = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
         .tooltip_text(name)
@@ -241,6 +289,8 @@ pub fn attach_menu_entries(
         .menu_model(&menu)
         .css_classes(["flat"])
         .build();
+    // Not on the row, where a screen reader would offer the menu's items as the row's own actions.
+    button.insert_action_group(ROW_ACTIONS, Some(&actions));
     button.update_property(&[gtk::accessible::Property::Label(name)]);
     suffix.append(&button);
     open_on_row_gestures(row, &button);
@@ -329,8 +379,14 @@ pub fn service_menu_key(row: &ServiceRow) -> String {
 
 /// A service's row: name, "TCP 445 · Reachable", the access line, the note, its one action, and
 /// a menu with Copy, Open in Browser for a web service, and this device's access level.
-/// `levels` is whether the level choices take a change now.
-pub fn service_row(row: &ServiceRow, levels: bool, sink: &Sink) -> adw::ActionRow {
+/// `levels` is whether the level choices take a change now; `hub` names the selected hub where
+/// there are several, for a level of its own.
+pub fn service_row(
+    row: &ServiceRow,
+    levels: bool,
+    hub: Option<&str>,
+    sink: &Sink,
+) -> adw::ActionRow {
     let subtitle = [
         Some(row.detail.as_str()),
         Some(row.access_line.as_str()),
@@ -388,6 +444,15 @@ pub fn service_row(row: &ServiceRow, levels: bool, sink: &Sink) -> adw::ActionRo
             checked: row.level_choice == choice,
             enabled: levels,
             intent: Intent::SetServiceLevel(Box::new(row.clone()), choice),
+        });
+    }
+    if let Some(hub) = hub {
+        entries.push(MenuEntry::Separator);
+        entries.push(MenuEntry::Check {
+            label: strings::level_only_while_selected(hub),
+            checked: row.is_for_hub,
+            enabled: levels && row.level_choice != LevelChoice::Default,
+            intent: Intent::SetServiceHubOnly(Box::new(row.clone()), !row.is_for_hub),
         });
     }
     let menu = attach_menu_entries(

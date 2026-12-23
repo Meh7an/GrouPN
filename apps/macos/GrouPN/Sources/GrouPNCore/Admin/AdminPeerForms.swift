@@ -65,10 +65,10 @@ public final class HostField {
 public final class AddPeerForm {
     public nonisolated static let kinds: [DeviceKind] = [.node, .app]
 
-    private typealias Network = (address: UInt32, prefix: Int)
-
     private nonisolated static let maxNameLength = 63
-    private nonisolated static let overlay = (address: UInt32(10 << 24 | 66 << 16), prefix: 24)
+
+    /// The hub's own network, which no peer may route.
+    @ObservationIgnored private let overlay: Ipv4Network?
 
     public let host: HostField
 
@@ -92,8 +92,10 @@ public final class AddPeerForm {
     public internal(set) var error: String?
     public internal(set) var isBusy = false
 
+    /// `prefix` is what the hub's addresses start with: "10.66.0.".
     public init(prefix: String) {
         host = HostField(prefix: prefix)
+        overlay = Ipv4Network("\(prefix)0/24")
     }
 
     public var isNode: Bool {
@@ -133,16 +135,16 @@ public final class AddPeerForm {
     }
 
     /// Each subnet is a network address with its prefix, outside the overlay, listed once.
-    public nonisolated static func checkSubnets(_ subnets: [String]) -> String? {
-        var seen: [Network] = []
+    private static func checkSubnets(_ subnets: [String], overlay: Ipv4Network?) -> String? {
+        var seen: [Ipv4Network] = []
         for text in subnets {
-            guard let network = parseNetwork(text) else {
+            guard let network = Ipv4Network(text) else {
                 return Strings.adminSubnetInvalid(text)
             }
-            if overlaps(network, overlay) {
+            if overlay?.overlaps(network) == true {
                 return Strings.adminSubnetInOverlay(text)
             }
-            if seen.contains(where: { $0 == network }) {
+            if seen.contains(network) {
                 return Strings.adminSubnetTwice(text)
             }
             seen.append(network)
@@ -155,33 +157,7 @@ public final class AddPeerForm {
     }
 
     private func checkSubnets() {
-        subnetsError = isNode ? Self.checkSubnets(Self.splitSubnets(subnets)) : nil
-    }
-
-    /// A network address in plain form and a decimal prefix with no leading zero, with no host
-    /// bits set, as the server reads it.
-    private nonisolated static func parseNetwork(_ text: String) -> Network? {
-        guard let slash = text.firstIndex(of: "/"),
-            let address = RuleText.address(String(text[..<slash]))
-        else {
-            return nil
-        }
-        let prefixText = text[text.index(after: slash)...]
-        guard (1...2).contains(prefixText.count), prefixText.allSatisfy(\.isASCIIDigit),
-            prefixText.count == 1 || prefixText.first != "0",
-            let prefix = Int(prefixText), prefix <= RuleText.addressBits,
-            address & RuleText.mask(prefix) == address
-        else {
-            return nil
-        }
-        return (address, prefix)
-    }
-
-    private nonisolated static func overlaps(_ a: Network, _ b: Network) -> Bool {
-        contains(a, b.address) || contains(b, a.address)
-    }
-
-    private nonisolated static func contains(_ network: Network, _ address: UInt32) -> Bool {
-        address & RuleText.mask(network.prefix) == network.address
+        subnetsError = isNode
+            ? Self.checkSubnets(Self.splitSubnets(subnets), overlay: overlay) : nil
     }
 }

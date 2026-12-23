@@ -48,6 +48,7 @@ pub fn problem(error: &ValidationError) -> String {
         ValidationError::Domain { .. } => strings::SKIP_DOMAIN.to_owned(),
         ValidationError::RuleListHeader { .. } => strings::SKIP_HEADER.to_owned(),
         ValidationError::RuleOutsideList => strings::SKIP_OUTSIDE_LIST.to_owned(),
+        ValidationError::Ports { .. } => strings::SKIP_PORTS.to_owned(),
         _ => strings::SKIP_INVALID.to_owned(),
     }
 }
@@ -125,11 +126,9 @@ fn describe_agent(error: &AgentError) -> String {
         AgentError::PortInUse { port, by: None } => strings::error_port_in_use_unknown(*port),
         AgentError::RuleNotFound { .. } => strings::ERROR_RULE_NOT_FOUND.to_owned(),
         AgentError::ServiceNotFound { .. } => strings::ERROR_SERVICE_NOT_FOUND.to_owned(),
-        // The profile screens (v0.3 M2.3) give these their own wording; the agent's sentence is
-        // safe to show until then.
-        AgentError::ProfileNotFound { .. } | AgentError::ProfileConflict { .. } => {
-            error.to_string()
-        }
+        AgentError::ProfileNotFound { .. } => strings::ERROR_HUB_GONE.to_owned(),
+        // The Hubs page names both hubs of a conflict itself, from the status.
+        AgentError::ProfileConflict { .. } => error.to_string(),
     }
 }
 

@@ -6,13 +6,31 @@ import SwiftUI
 /// from a peer's services to the Services list, and from an area to the hub.
 struct AdminView: View {
     let admin: AdminModel
+    let changeHub: () -> Void
+
+    /// The pages that say which hub Admin is for, and how to manage another.
+    private var isHubNamed: Bool {
+        admin.hubName != nil && (admin.section == .unlock || admin.section == .hub)
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text(admin.title)
-                    .font(.title.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(admin.title)
+                        .font(.title.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    if isHubNamed {
+                        ChangeHubLink(action: changeHub)
+                    }
+                }
+                if isHubNamed {
+                    Text(Strings.adminOtherHubNote)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 switch admin.section {
                 case .unavailable: unavailable
                 case .unlock: AdminUnlockView(admin: admin)

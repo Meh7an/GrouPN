@@ -136,7 +136,7 @@ struct RulesView: View {
 
     private func rowView(_ row: RuleRow) -> some View {
         HStack(spacing: 10) {
-            RuleTag(isAlways: row.isAlways, word: row.tag)
+            RuleTag(isAlways: row.isAlways, isInactive: row.isInactive, word: row.tag)
             if row.isApp {
                 AppIcon(path: row.appPath)
             }
@@ -149,6 +149,22 @@ struct RulesView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
                     .truncationMode(.middle)
+                if let problem = row.problem {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Image(
+                            systemName: problem.isWarning
+                                ? "exclamationmark.triangle.fill" : "info.circle"
+                        )
+                        Text(problem.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(
+                        problem.isWarning
+                            ? AnyShapeStyle(Tokens.statusBypassedForeground)
+                            : AnyShapeStyle(.secondary)
+                    )
+                }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(row.accessibleName)
@@ -219,7 +235,7 @@ private struct StateLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if isBypassed {
-                RouteDash(color: Tokens.statusBypassedForeground, isDashed: true)
+                RouteDash(color: Tokens.statusBypassedForeground, dash: [4, 2])
             }
             Text(text)
                 .font(.callout)
@@ -246,18 +262,22 @@ private struct StateLine: View {
     }
 }
 
-/// The rule tag: a solid teal line and Always, or a dashed grey line and Never. The row's
-/// spoken name says the list, so the tag itself is not read.
+/// The rule tag: a solid teal line and Always, or a dashed grey line and Never. A rule that does
+/// nothing, since its hub was removed, has a dotted grey line. The row's spoken name says the
+/// list, so the tag itself is not read.
 private struct RuleTag: View {
     let isAlways: Bool
+    let isInactive: Bool
     let word: String
+
+    private var isThrough: Bool { isAlways && !isInactive }
 
     var body: some View {
         HStack(spacing: 6) {
-            RouteDash(color: color, isDashed: !isAlways)
+            RouteDash(color: color, dash: isInactive ? [2, 2] : isAlways ? [] : [4, 2])
             Text(word)
-                .font(.caption.weight(isAlways ? .semibold : .regular))
-                .foregroundStyle(isAlways ? Tokens.tunnelForeground : Color.primary)
+                .font(.caption.weight(isThrough ? .semibold : .regular))
+                .foregroundStyle(isThrough ? Tokens.tunnelForeground : Color.primary)
         }
         .padding(.horizontal, 8)
         .frame(height: 20)
@@ -267,27 +287,29 @@ private struct RuleTag: View {
     }
 
     private var color: Color {
-        isAlways ? Tokens.tunnelForeground : Tokens.routeDirect
+        isThrough ? Tokens.tunnelForeground : Tokens.routeDirect
     }
 }
 
-/// A short route line: solid for through, dashed for direct and bypassed.
+/// A short route line: solid for through, dashed for direct and bypassed, dotted for a rule that
+/// does nothing.
 private struct RouteDash: View {
     let color: Color
-    let isDashed: Bool
+    let dash: [CGFloat]
 
     var body: some View {
         Path { path in
             path.move(to: CGPoint(x: 0, y: 1))
             path.addLine(to: CGPoint(x: 14, y: 1))
         }
-        .stroke(color, style: StrokeStyle(lineWidth: 2, dash: isDashed ? [4, 2] : []))
+        .stroke(color, style: StrokeStyle(lineWidth: 2, dash: dash))
         .frame(width: 14, height: 2)
         .accessibilityHidden(true)
     }
 }
 
-/// The Add Rule and Edit sheets: the value with its error, Match for a domain, and the list.
+/// The Add Rule and Edit sheets: the value with its error, Match for a domain, the list, and the
+/// hub an always rule goes through.
 private struct RuleSheet: View {
     @Bindable var editor: RuleEditor
     let save: () async -> Bool
@@ -326,7 +348,10 @@ private struct RuleSheet: View {
                 }
                 .pickerStyle(.radioGroup)
             }
-            Text(Strings.rulesHint)
+            if let through = editor.through {
+                ThroughField(through: through) { editor.through?.chosen = $0 }
+            }
+            Text(editor.isPortsNoteShown ? Strings.rulePortsNote : Strings.rulesHint)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

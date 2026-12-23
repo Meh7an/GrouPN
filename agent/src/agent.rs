@@ -460,6 +460,13 @@ struct ExitTrack {
     down_since: Option<Instant>,
 }
 
+impl ExitTrack {
+    /// Whether the exit answers; `None` while none is held or it was not tried yet.
+    fn answers(&self) -> Option<bool> {
+        (self.target.is_some() && (self.up || self.last_failure.is_some())).then_some(self.up)
+    }
+}
+
 #[derive(Debug)]
 struct Frame {
     _task: Scoped,
@@ -714,6 +721,7 @@ where
             address: None,
             health: None,
             profiles: Vec::new(),
+            max_profiles: u32::from(settings.max_profiles),
         });
         let agent = Self {
             parts,
@@ -2259,6 +2267,7 @@ where
             address: state.profile.as_ref().map(ClientProfile::address),
             health: state.health.clone(),
             profiles: self.profile_statuses(),
+            max_profiles: u32::from(self.settings.max_profiles),
         };
         let previous = self.status.borrow().connection;
         if std::mem::discriminant(&previous) != std::mem::discriminant(&status.connection) {
@@ -3895,6 +3904,7 @@ mod tests {
                 reachability: shared::Reachability::NotChecked,
             },
             local_level: local,
+            local_level_for_profile: false,
         }
     }
 

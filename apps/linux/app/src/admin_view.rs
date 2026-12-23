@@ -54,6 +54,8 @@ pub struct AdminPage {
     unlocked_as: gtk::Label,
     peers_row: adw::ActionRow,
     hub_error: gtk::Label,
+    /// How to manage another hub; shown where there are several.
+    other_hub: gtk::Box,
     areas: gtk::Stack,
     bundles_intro: gtk::Label,
     peers_error: gtk::Label,
@@ -148,6 +150,21 @@ impl AdminPage {
         hub_page.append(&unlocked);
         hub_page.append(&hub_error);
         hub_page.append(&areas_group);
+        let change_hub = gtk::Button::builder()
+            .label(strings::CHANGE_HUB)
+            .halign(gtk::Align::Start)
+            .build();
+        change_hub.connect_clicked(intent::on(sink, Intent::ShowHubs));
+        let other_hub = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(8)
+            .build();
+        other_hub.append(&label(
+            strings::ADMIN_OTHER_HUB_NOTE,
+            &["dim-label", "caption"],
+        ));
+        other_hub.append(&change_hub);
+        hub_page.append(&other_hub);
 
         let sections = page_stack();
         sections.add_named(&unavailable, Some("unavailable"));
@@ -242,6 +259,7 @@ impl AdminPage {
             unlocked_as,
             peers_row,
             hub_error,
+            other_hub,
             areas,
             bundles_intro,
             peers_error,
@@ -273,12 +291,15 @@ impl AdminPage {
             _ => "hub",
         });
         self.page.set_title(
-            if section == Section::Unavailable || section == Section::Unlock {
-                strings::ADMIN_UNLOCK_TITLE
+            &if section == Section::Unavailable || section == Section::Unlock {
+                strings::ADMIN_UNLOCK_TITLE.to_owned()
             } else {
-                strings::ADMIN_TITLE
+                admin
+                    .hub_name()
+                    .map_or_else(|| strings::ADMIN_TITLE.to_owned(), strings::admin_title_for)
             },
         );
+        self.other_hub.set_visible(admin.hub_name().is_some());
         self.unavailable
             .set_description(Some(admin.unavailable_body()));
         self.render_unlock(admin);
@@ -588,7 +609,8 @@ pub(crate) fn reveal(banner: &adw::Banner, shown: bool) {
 }
 
 /// Names a plain row "My Address, 10.66.0.21" from its title and the text of `values`, again
-/// each time a value changes: a row that takes focus has no name of its own.
+/// each time a value changes: a row that takes focus has no name of its own. A title that
+/// changes too goes in `values`, with `title` empty.
 pub(crate) fn name_from_values(row: &gtk::ListBoxRow, title: &str, values: &[&gtk::Label]) {
     let title = title.to_owned();
     let labels: Vec<_> = values.iter().map(|value| value.downgrade()).collect();
@@ -597,14 +619,15 @@ pub(crate) fn name_from_values(row: &gtk::ListBoxRow, title: &str, values: &[&gt
         let Some(row) = named.upgrade() else {
             return;
         };
-        let mut parts = vec![title.clone()];
-        parts.extend(
-            labels
-                .iter()
-                .filter_map(|label| label.upgrade())
-                .map(|label| label.label().to_string())
-                .filter(|text| !text.is_empty()),
-        );
+        let parts: Vec<String> = std::iter::once(title.clone())
+            .chain(
+                labels
+                    .iter()
+                    .filter_map(|label| label.upgrade())
+                    .map(|label| label.label().to_string()),
+            )
+            .filter(|text| !text.is_empty())
+            .collect();
         row.update_property(&[gtk::accessible::Property::Label(&parts.join(", "))]);
     };
     name();

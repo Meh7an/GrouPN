@@ -22,7 +22,7 @@ pub use mapping::{
     service_list_to_proto, timestamp_to_proto,
 };
 pub use shared::{RuleImport, SkipReason, SkippedLine};
-pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
+pub use types::{BundleHub, BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
 
 /// The contract revision this crate serves, which `GetAgentInfo` reports.
 ///
@@ -74,7 +74,10 @@ pub use types::{BundleSummary, PlaceRefusal, ServiceLevelChange, ServiceView};
 /// Revision 24 adds profile rules (v0.3 M2.2): `RoutingRule.port` and `RoutingRule.profile`, a hub
 /// profile in `AddRuleRequest`, `UpdateRuleRequest` and `SetServiceLevelRequest`,
 /// `PlaceCallerRequest.profile`, `ValidationError.Ports`, and the rules file `groupn-rules/4`.
-pub const CONTRACT_REVISION: u32 = 24;
+/// Revision 25 adds what the apps' hub screens need (v0.3 M2.3): `BundleSummary.hub` with
+/// `BundleHub`, `ProfileStatus.exit_up`, `ServiceEntry.local_level_for_profile` and
+/// `AgentStatus.max_profiles`.
+pub const CONTRACT_REVISION: u32 = 25;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

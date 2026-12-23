@@ -52,7 +52,12 @@ pub struct StatusView {
     profiles: adw::ToggleGroup,
     hint: gtk::Label,
     info: gtk::ListBox,
+    hubs_row: gtk::ListBoxRow,
+    hubs_value: gtk::Label,
+    hubs_problem: gtk::Label,
+    hubs_problem_line: gtk::Box,
     address_row: gtk::ListBoxRow,
+    address_caption: gtk::Label,
     address_value: gtk::Label,
     address_note: gtk::Label,
     exit_row: gtk::ListBoxRow,
@@ -132,6 +137,7 @@ impl StatusView {
         let connect_with = gtk::Label::builder()
             .label(strings::CONNECT_WITH)
             .xalign(0.0)
+            .wrap(true)
             .css_classes(["heading"])
             .build();
         let profiles = adw::ToggleGroup::builder()
@@ -210,10 +216,49 @@ impl StatusView {
         let address_value = value_label(&["monospace", "numeric"]);
         address_value.set_selectable(true);
         let address_note = value_label(&["dim-label", "caption"]);
-        let address_row = info_row(
-            strings::MY_ADDRESS,
-            &[&address_value, &address_note],
+        let address_caption = value_label(&["dim-label", "caption"]);
+        address_caption.set_label(strings::MY_ADDRESS);
+        let address_row = captioned_row(
+            &address_caption,
+            &[address_value.upcast_ref(), address_note.upcast_ref()],
             &address_actions,
+        );
+        name_from_values(
+            &address_row,
+            "",
+            &[&address_caption, &address_value, &address_note],
+        );
+        let hubs_value = value_label(&[]);
+        let hubs_problem = value_label(&["caption"]);
+        let hubs_problem_line = gtk::Box::builder()
+            .spacing(4)
+            .css_classes(["groupn-error"])
+            .build();
+        hubs_problem_line.append(
+            &gtk::Image::builder()
+                .icon_name("dialog-warning-symbolic")
+                .pixel_size(12)
+                .accessible_role(gtk::AccessibleRole::Presentation)
+                .build(),
+        );
+        hubs_problem_line.append(&hubs_problem);
+        let hubs_button = gtk::Button::builder()
+            .label(strings::MANAGE_HUBS)
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        hubs_button.connect_clicked(intent::on(sink, Intent::ShowHubs));
+        let hubs_caption = value_label(&["dim-label", "caption"]);
+        hubs_caption.set_label(strings::HUBS_TITLE);
+        let hubs_row = captioned_row(
+            &hubs_caption,
+            &[hubs_value.upcast_ref(), hubs_problem_line.upcast_ref()],
+            &hubs_button,
+        );
+        name_from_values(
+            &hubs_row,
+            strings::HUBS_TITLE,
+            &[&hubs_value, &hubs_problem],
         );
         let exit_value = value_label(&[]);
         let exit_button = gtk::Button::builder()
@@ -268,6 +313,7 @@ impl StatusView {
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
             .build();
+        info.append(&hubs_row);
         info.append(&address_row);
         info.append(&exit_row);
         info.append(&network_row);
@@ -323,7 +369,12 @@ impl StatusView {
             profiles,
             hint,
             info,
+            hubs_row,
+            hubs_value,
+            hubs_problem,
+            hubs_problem_line,
             address_row,
+            address_caption,
             address_value,
             address_note,
             exit_row,
@@ -347,6 +398,7 @@ impl StatusView {
         let orientation = stacked_orientation(stacked);
         self.profiles.set_orientation(orientation);
         for row in [
+            &self.hubs_row,
             &self.address_row,
             &self.exit_row,
             &self.rules_row,
@@ -383,6 +435,7 @@ impl StatusView {
 
         self.connect_with
             .set_visible(status.is_connect_with_visible());
+        self.connect_with.set_label(&status.connect_with_label());
         // A picker the user moved keeps showing the pick until the agent answers it.
         let selection = Some((status.profile(), status.selection_shown()));
         if self.shown_selection.replace(selection) != selection {
@@ -405,6 +458,15 @@ impl StatusView {
         self.hint.set_visible(status.is_profile_hint_visible());
 
         self.info.set_visible(status.is_info_card_visible());
+        let hubs = status.hubs_summary();
+        self.hubs_row.set_visible(hubs.is_some());
+        if let Some(hubs) = hubs {
+            self.hubs_value.set_label(&hubs.count);
+            self.hubs_problem_line.set_visible(hubs.problem.is_some());
+            self.hubs_problem
+                .set_label(hubs.problem.as_deref().unwrap_or_default());
+        }
+        self.address_caption.set_label(&status.address_label());
         self.address_row
             .set_visible(status.is_address_row_visible());
         if let Some(address) = status.address() {
@@ -524,19 +586,28 @@ fn info_row(
     values: &[&gtk::Label],
     action: &impl IsA<gtk::Widget>,
 ) -> gtk::ListBoxRow {
+    let caption = value_label(&["dim-label", "caption"]);
+    caption.set_label(title);
+    let widgets: Vec<&gtk::Widget> = values.iter().map(|value| value.upcast_ref()).collect();
+    let row = captioned_row(&caption, &widgets, action);
+    name_from_values(&row, title, values);
+    row
+}
+
+/// [`info_row`] without its name, for a row whose caption changes or whose values are more than
+/// labels.
+fn captioned_row(
+    caption: &gtk::Label,
+    values: &[&gtk::Widget],
+    action: &impl IsA<gtk::Widget>,
+) -> gtk::ListBoxRow {
     let text = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(2)
         .hexpand(true)
         .valign(gtk::Align::Center)
         .build();
-    text.append(
-        &gtk::Label::builder()
-            .label(title)
-            .xalign(0.0)
-            .css_classes(["dim-label", "caption"])
-            .build(),
-    );
+    text.append(caption);
     for value in values {
         text.append(*value);
     }
@@ -551,12 +622,10 @@ fn info_row(
     line.append(&text);
     action.set_halign(gtk::Align::Start);
     line.append(action);
-    let row = gtk::ListBoxRow::builder()
+    gtk::ListBoxRow::builder()
         .child(&line)
         .activatable(false)
-        .build();
-    name_from_values(&row, title, values);
-    row
+        .build()
 }
 
 fn route_row(line: &RouteLine) -> gtk::Box {

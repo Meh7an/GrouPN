@@ -2,7 +2,7 @@
 
 use shared::{DomainMatch, RoutingRule, RuleListKind};
 
-use super::{RuleRow, text};
+use super::{RuleRow, Through, text};
 use crate::{names, strings};
 
 /// The Match choices, in order.
@@ -11,9 +11,9 @@ pub const MATCHES: [DomainMatch; 2] = [DomainMatch::WithSubdomains, DomainMatch:
 pub const LISTS: [RuleListKind; 2] = [RuleListKind::Always, RuleListKind::Never];
 
 /// The Add Rule and Edit dialogs (design/screens/ScreenRules.dc.html): the value, how a domain
-/// matches, and the list. The value is checked as the agent checks it, and a rule that either
-/// list holds already is refused with where it is. The value says what is wrong only once it
-/// was typed in.
+/// matches, the list, and the hub an always rule goes through where there are several. The value
+/// is checked as the agent checks it, and a rule that either list holds already is refused with
+/// where it is. The value says what is wrong only once it was typed in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleEditor {
     editing: Option<RoutingRule>,
@@ -21,6 +21,7 @@ pub struct RuleEditor {
     value: String,
     domain_match: DomainMatch,
     list: RuleListKind,
+    through: Option<Through>,
     typed: bool,
     pub(super) save_error: Option<String>,
     pub(super) saving: bool,
@@ -31,6 +32,7 @@ impl RuleEditor {
         editing: Option<&RuleRow>,
         start_list: RuleListKind,
         others: Vec<(RoutingRule, RuleListKind)>,
+        through: Option<Through>,
     ) -> Self {
         Self {
             editing: editing.map(|row| row.rule.clone()),
@@ -40,6 +42,7 @@ impl RuleEditor {
                 text::domain_match(&row.rule)
             }),
             list: editing.map_or(start_list, |row| row.list),
+            through,
             typed: editing.is_some(),
             save_error: None,
             saving: false,
@@ -119,9 +122,27 @@ impl RuleEditor {
         self.list = list;
     }
 
-    /// The Match choice shows only for a domain; addresses ignore it.
+    /// The Through field; `None` with one hub, and for a never rule, which goes direct.
+    pub fn through(&self) -> Option<&Through> {
+        self.through
+            .as_ref()
+            .filter(|_| self.list == RuleListKind::Always)
+    }
+
+    pub fn set_through(&mut self, index: usize) {
+        if let Some(through) = &mut self.through {
+            through.choose(index);
+        }
+    }
+
+    /// The Match choice shows only for a domain; addresses and ports ignore it.
     pub fn is_match_shown(&self) -> bool {
         !text::looks_like_address(&self.value)
+    }
+
+    /// Whether the note on what port rules cover shows.
+    pub fn is_ports_note_shown(&self) -> bool {
+        text::looks_like_ports(&self.value)
     }
 
     /// What is wrong with the value; shown once it was typed in.

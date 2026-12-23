@@ -17,7 +17,7 @@ use groupn_linux_core::{
     lan::levels,
     local::{LocalServiceEditor, PROTOCOLS},
     names,
-    rules::{LISTS, MATCHES, RuleEditor, RuleImportPreview},
+    rules::{LISTS, MATCHES, RuleEditor, RuleImportPreview, Through},
     status::ExitPicker,
     strings,
 };
@@ -986,11 +986,77 @@ impl ServiceDialog {
     }
 }
 
-/// The Add Rule and Edit dialogs: the value, how a domain matches (hidden for an address), and
-/// the list, with the chosen list's meaning under it.
+/// The Through field of the rule dialogs: the hub an *always* rule goes through, with what the
+/// pick means under it. It shows only where there is a hub to pick.
+pub(crate) struct ThroughField {
+    pub root: gtk::Box,
+    row: adw::ComboRow,
+    note: gtk::Label,
+    labels: RefCell<Vec<String>>,
+    updating: Rc<Cell<bool>>,
+}
+
+impl ThroughField {
+    pub fn new(sink: &Sink, picked: fn(usize) -> Intent) -> Self {
+        let row = adw::ComboRow::builder()
+            .title(strings::RULE_THROUGH)
+            .build();
+        let updating = Rc::new(Cell::new(false));
+        let guard = Rc::clone(&updating);
+        let sink = sink.clone();
+        row.connect_selected_notify(move |row| {
+            if !guard.get()
+                && let Ok(index) = usize::try_from(row.selected())
+            {
+                intent::send(&sink, picked(index));
+            }
+        });
+        let note = text("", &["dim-label", "caption"]);
+        let root = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .build();
+        root.append(&boxed_list(&[row.upcast_ref()]));
+        root.append(&note);
+        Self {
+            root,
+            row,
+            note,
+            labels: RefCell::new(Vec::new()),
+            updating,
+        }
+    }
+
+    pub fn render(&self, through: Option<&Through>, saving: bool) {
+        self.root.set_visible(through.is_some());
+        let Some(through) = through else {
+            return;
+        };
+        self.updating.set(true);
+        let labels = through.labels();
+        if *self.labels.borrow() != labels {
+            self.row.set_model(Some(&gtk::StringList::new(&labels)));
+            *self.labels.borrow_mut() = labels.into_iter().map(str::to_owned).collect();
+        }
+        if let Ok(chosen) = u32::try_from(through.chosen())
+            && self.row.selected() != chosen
+        {
+            self.row.set_selected(chosen);
+        }
+        self.updating.set(false);
+        self.note.set_visible(through.note().is_some());
+        self.note.set_label(through.note().unwrap_or_default());
+        self.row.set_sensitive(!saving);
+    }
+}
+
+/// The Add Rule and Edit dialogs: the value, how a domain matches (hidden for an address and for
+/// ports), the list, with the chosen list's meaning under it, and the hub it goes through.
 pub struct RuleDialog {
     pub dialog: adw::Dialog,
     value: adw::EntryRow,
+    ports_note: gtk::Label,
+    through: ThroughField,
     match_row: adw::ActionRow,
     domain_match: adw::ToggleGroup,
     list: adw::ToggleGroup,
@@ -1097,13 +1163,19 @@ impl RuleDialog {
         content.append(&fields);
         content.append(&value_error);
         content.append(&text(strings::RULES_HINT, &["dim-label", "caption"]));
+        let ports_note = text(strings::RULE_PORTS_NOTE, &["dim-label", "caption"]);
+        content.append(&ports_note);
         content.append(&list_row);
+        let through = ThroughField::new(sink, Intent::RuleThrough);
+        content.append(&through.root);
 
         let dialog = frame(&editor.title(), &save, &content, DialogKind::Rule, sink);
         dialog.set_focus(Some(&value));
         let view = Self {
             dialog,
             value,
+            ports_note,
+            through,
             match_row,
             domain_match,
             list,
@@ -1127,6 +1199,8 @@ impl RuleDialog {
             self.value.remove_css_class("error");
         }
         self.match_row.set_visible(editor.is_match_shown());
+        self.ports_note.set_visible(editor.is_ports_note_shown());
+        self.through.render(editor.through(), editor.is_saving());
         self.updating.set(true);
         self.domain_match
             .set_active_name(Some(match_key(editor.domain_match())));

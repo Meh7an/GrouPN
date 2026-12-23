@@ -14,8 +14,8 @@ const USAGE: &str = "\
 usage: fake-agent [--scenario NAME] [--connect-fails] [--endpoint NAME] [--admin-key FILE]
                   [--exit-after SECS]
 
-  --scenario NAME   first-run (default), ready, rules, connected, flaky, crash-loop or
-                    stale-stream
+  --scenario NAME   first-run (default), ready, rules, connected, flaky, crash-loop,
+                    stale-stream, kept or hubs
   --connect-fails   every connect ends down instead of connected
   --endpoint NAME   a pipe name on Windows (default groupn-fake-agent); a socket path, or a
                     name for <name>.sock in the temp folder, elsewhere

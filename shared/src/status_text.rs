@@ -383,6 +383,7 @@ mod tests {
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
             profiles: Vec::new(),
+            max_profiles: 0,
         };
 
         let text = self::status(&status, at(60));
@@ -419,6 +420,7 @@ mod tests {
             address: None,
             health: None,
             profiles: Vec::new(),
+            max_profiles: 0,
         };
 
         let text = self::status(&status, at(3));
@@ -443,6 +445,7 @@ mod tests {
             address: None,
             health: None,
             profiles: Vec::new(),
+            max_profiles: 0,
         }
     }
 

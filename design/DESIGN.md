@@ -407,7 +407,7 @@ Skipped (S18, D019): GrouPN shows no charts. Diagnostics shows plain numbers. If
 - High-contrast theme: yes (`tokens.hc.json`; system colors on Windows).
 - Reduced motion: no pulse and an instant state swap. Reduced transparency: solid surfaces from each OS.
 - Keyboard: every action is reachable without a pointer, with shortcuts listed in Patterns. The tray menu follows the OS's keyboard access.
-  - Hubs page: arrow keys move the selection inside the radio group; Tab reaches each row's button and menu. Moving through the list must not connect anything. After Remove, focus goes to the next row; after a dialog, back to the control that opened it.
+  - Hubs page: arrow keys only move the focus inside the radio group, and Space selects; Tab reaches each row's button and menu. Moving through the list must not select or connect anything. After Remove, focus goes to the next row; after a dialog, back to the control that opened it.
 - Several hubs, checked 2026-12-23: 63 more color pairs (Windows dark, macOS, Linux, Android) all pass. Text wrapping, keyboard paths and screen readers were not checked on the mockups; M2.3 and M2.4 check them in the apps.
 - Accepted exceptions: none.
 - Tests run at lock: listed in `design/_archive/transcript.md` under S20; per-platform screen-reader and keyboard passes belong to M6.2.

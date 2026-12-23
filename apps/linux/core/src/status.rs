@@ -4,13 +4,14 @@
 use std::{net::Ipv4Addr, time::Duration};
 
 use shared::{
-    AgentStatus, ConnectionState, Exit, HealthCheck, ProcessHealth, Profile, ReconnectCause,
-    RouteState, RuleCounts, Selection, StreamHealth, Timestamp,
+    AgentStatus, ConnectionState, Exit, HealthCheck, ProcessHealth, Profile, ProfileId,
+    ProfileStatus, ReconnectCause, RouteState, RuleCounts, Selection, StreamHealth, Timestamp,
 };
 
 use crate::{
     CallFailure,
     address::AddressChange,
+    hubs::{self, HubState},
     lan::TrayPeers,
     names,
     network::{self, AdapterNames, NetworkSummary},
@@ -79,7 +80,7 @@ pub struct TrayView {
     pub state_line: String,
     /// The tooltip (KDE shows it; GNOME's extension does not).
     pub tooltip: String,
-    pub hero_label: &'static str,
+    pub hero_label: String,
     pub hero_enabled: bool,
     /// The profile in use or to connect with; `None` before first run.
     pub profile: Option<Profile>,
@@ -92,7 +93,29 @@ pub struct TrayView {
     pub copy_enabled: bool,
     /// The Copy Peer Address submenu; the app fills it from the LAN lists.
     pub peers: TrayPeers,
+    /// The Hubs submenu's hubs, by slot; empty with one hub, which has no submenu.
+    pub hubs: Vec<TrayHub>,
+    /// Whether the Hubs submenu takes a pick now.
+    pub can_change_hubs: bool,
     pub quit_label: String,
+}
+
+/// A hub in the tray's Hubs submenu: a dot while selected, a check while it is not off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayHub {
+    pub id: ProfileId,
+    pub name: String,
+    pub is_selected: bool,
+    pub is_on: bool,
+}
+
+/// Status's Hubs row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubsSummary {
+    /// "2 of 3 connected".
+    pub count: String,
+    /// The hubs besides the selected one that can't be reached.
+    pub problem: Option<String>,
 }
 
 /// Words a time the status shows: a clock time for today, otherwise the day, in this device's
@@ -297,6 +320,13 @@ impl StatusModel {
 
     pub fn title(&self) -> String {
         let rules = self.rules();
+        if let Some(hub) = self.selected_name() {
+            match self.hero_state() {
+                HeroState::Connected => return strings::title_connected_to(hub),
+                HeroState::Off | HeroState::OffRules => return strings::hub_now_off(hub),
+                HeroState::Connecting | HeroState::Reconnecting | HeroState::Down => {}
+            }
+        }
         match self.hero_state() {
             HeroState::OffRules if rules.always == 0 => plural(
                 self.kept(),
@@ -320,6 +350,10 @@ impl StatusModel {
     pub fn subtitle(&self) -> String {
         if let Some(since) = self.stale_since() {
             return strings::no_reply_since(&self.time.describe(since));
+        }
+        let others = self.others(HubState::Connected);
+        if self.is_off() && !others.is_empty() {
+            return strings::hubs_stay_connected(&others);
         }
         let name = self.profile().map(names::profile).unwrap_or_default();
         match self.connection() {
@@ -390,6 +424,15 @@ impl StatusModel {
 
     pub fn is_connect_with_visible(&self) -> bool {
         self.is_off()
+    }
+
+    /// The label over the profile picker while off: "Connect With", naming the selected hub
+    /// where there are several.
+    pub fn connect_with_label(&self) -> String {
+        self.selected_name().map_or_else(
+            || strings::CONNECT_WITH.to_owned(),
+            strings::connect_hub_with,
+        )
     }
 
     pub fn is_profile_hint_visible(&self) -> bool {
@@ -505,12 +548,60 @@ impl StatusModel {
             .map(AddressChange::new)
     }
 
+    pub fn address_label(&self) -> String {
+        self.selected_name()
+            .map_or_else(|| strings::MY_ADDRESS.to_owned(), strings::my_address_on)
+    }
+
     pub fn is_address_row_visible(&self) -> bool {
         self.address().is_some() && self.hero_state() != HeroState::Down
     }
 
     pub fn address_note(&self) -> Option<&'static str> {
         self.is_off().then_some(strings::ADDRESS_NOTE_OFF)
+    }
+
+    // Hubs
+
+    /// The Hubs row; `None` with one hub.
+    pub fn hubs_summary(&self) -> Option<HubsSummary> {
+        let hubs = self.several_hubs();
+        if hubs.is_empty() {
+            return None;
+        }
+        let unreachable = self.others(HubState::Unreachable);
+        Some(HubsSummary {
+            count: strings::hubs_connected(hubs::connected_count(hubs), hubs.len()),
+            problem: (!unreachable.is_empty())
+                .then(|| strings::hub_unreachable(&strings::join_names(&unreachable))),
+        })
+    }
+
+    /// Every hub, the selected one first; empty with one, so that nothing names it.
+    fn several_hubs(&self) -> &[ProfileStatus] {
+        match &self.status {
+            Some(status) if status.profiles.len() > 1 => &status.profiles,
+            _ => &[],
+        }
+    }
+
+    /// The selected hub's name; `None` with one hub.
+    fn selected_name(&self) -> Option<&str> {
+        self.several_hubs()
+            .iter()
+            .find(|hub| hub.selected)
+            .map(|hub| hub.name.as_str())
+    }
+
+    /// The names of the hubs besides the selected one that are in `state`, by slot.
+    fn others(&self, state: HubState) -> Vec<&str> {
+        let mut others: Vec<&ProfileStatus> = self
+            .several_hubs()
+            .iter()
+            .filter(|hub| !hub.selected && HubState::of(hub) == state)
+            .collect();
+        others.sort_by_key(|hub| hub.slot);
+        others.into_iter().map(|hub| hub.name.as_str()).collect()
     }
 
     // Rules and banners
@@ -571,6 +662,7 @@ impl StatusModel {
             || self.is_exit_row_visible()
             || self.is_rules_row_visible()
             || self.is_network_row_visible()
+            || self.hubs_summary().is_some()
     }
 
     pub fn is_down_banner_visible(&self) -> bool {
@@ -644,10 +736,12 @@ impl StatusModel {
 
     pub fn routes(&self) -> Vec<RouteLine> {
         if self.hero_state() == HeroState::Connecting {
-            return vec![RouteLine {
+            let mut lines = vec![RouteLine {
                 pattern: RoutePattern::Waiting,
                 label: strings::ROUTE_STARTING.to_owned(),
             }];
+            lines.extend(self.hub_lan_lines(None));
+            return lines;
         }
         let Some(status) = &self.status else {
             return Vec::new();
@@ -665,9 +759,12 @@ impl StatusModel {
 
         let kept = self.kept();
         let mut lines = Vec::new();
-        if let Some(lan) = routes.lan {
+        if !self.several_hubs().is_empty() {
+            lines.extend(self.hub_lan_lines(routes.lan));
+        } else if let Some(lan) = routes.lan {
             lines.push(self.line(strings::SUBJECT_LAN, lan, true));
         }
+        let has_other_lan = !self.others(HubState::Connected).is_empty();
         // Kept services ride the tunnel by pin where the profile would not route them.
         if kept > 0 && (self.is_off() || self.hero_state() == HeroState::Connected) {
             let subject = plural(
@@ -686,12 +783,21 @@ impl StatusModel {
             lines.push(self.line(&subject, always, false));
         }
         if let Some(internet) = internet {
-            let subject = match (self.is_off(), show_always || kept > 0) {
+            let subject = match (self.is_off(), show_always || kept > 0 || has_other_lan) {
                 (true, true) => strings::SUBJECT_EVERYTHING_ELSE,
                 (true, false) => strings::SUBJECT_EVERYTHING,
                 (false, _) => strings::SUBJECT_INTERNET,
             };
-            lines.push(self.line(subject, internet, false));
+            lines.push(match self.selected_name() {
+                Some(hub) if internet == RouteState::Through => {
+                    let (pattern, phrase) = self.phrase(internet, false);
+                    RouteLine {
+                        pattern,
+                        label: strings::route_line(subject, &strings::route_on_hub(hub, &phrase)),
+                    }
+                }
+                _ => self.line(subject, internet, false),
+            });
         }
         if let Some(never) = never.filter(|_| show_never) {
             let subject = plural(
@@ -702,6 +808,45 @@ impl StatusModel {
             lines.push(self.line(&subject, never, false));
         }
         lines
+    }
+
+    /// The LAN lines with several hubs: one for the LANs that get through, `selected` being the
+    /// selected hub's, then one for each that waits or can't be reached.
+    fn hub_lan_lines(&self, selected: Option<RouteState>) -> Vec<RouteLine> {
+        let line = |pattern, phrase: &str| RouteLine {
+            pattern,
+            label: strings::route_line(strings::SUBJECT_LAN, phrase),
+        };
+        let hub = self.selected_name().unwrap_or_default();
+        let mut through = self.others(HubState::Connected);
+        let mut rest = Vec::new();
+        match selected {
+            Some(RouteState::Through) => through.insert(0, hub),
+            Some(route) => {
+                let (pattern, phrase) = self.phrase(route, true);
+                rest.push(line(pattern, &strings::route_on_hub(hub, &phrase)));
+            }
+            None => {}
+        }
+        for state in [HubState::Connecting, HubState::Reconnecting] {
+            for name in self.others(state) {
+                let phrase = strings::route_on_hub(name, strings::ROUTE_WAITING);
+                rest.push(line(RoutePattern::Waiting, &phrase));
+            }
+        }
+        for name in self.others(HubState::Unreachable) {
+            rest.push(line(
+                RoutePattern::Unreachable,
+                &strings::hub_unreachable(name),
+            ));
+        }
+        if !through.is_empty() {
+            rest.insert(
+                0,
+                line(RoutePattern::Through, &strings::join_names(&through)),
+            );
+        }
+        rest
     }
 
     /// The route figure's one accessible name, listing every route.
@@ -721,6 +866,8 @@ impl StatusModel {
             HeroState::Connecting | HeroState::Reconnecting => TrayMark::Connecting,
             HeroState::Down => TrayMark::Down,
             HeroState::OffRules => TrayMark::OffRules,
+            // Another hub's LAN still uses the VPN, as always rules would.
+            HeroState::Off if !self.others(HubState::Connected).is_empty() => TrayMark::OffRules,
             HeroState::Off => TrayMark::Off,
         }
     }
@@ -747,6 +894,9 @@ impl StatusModel {
         }
         if !self.has_profile() {
             return strings::summary_not_set_up();
+        }
+        if let Some(summary) = self.hub_summary() {
+            return summary;
         }
         let name = self.profile().map(names::profile).unwrap_or_default();
         let rules = self.rules();
@@ -787,9 +937,71 @@ impl StatusModel {
         }
     }
 
+    /// The tooltip with several hubs: the selected one, then the others in one sentence, which
+    /// leaves no room for the rules. `None` with one hub, or where the hubs change nothing: the
+    /// VPN is down, or every hub is off.
+    fn hub_summary(&self) -> Option<String> {
+        let hub = self.selected_name()?;
+        let connected = self.others(HubState::Connected);
+        let unreachable = self.others(HubState::Unreachable);
+        let profile = self.profile().map(names::profile).unwrap_or_default();
+        let state = match (self.hero_state(), self.connection()) {
+            (HeroState::Connected, ConnectionState::Connected { since, .. }) => {
+                let state = strings::tray_hub_connected(hub, profile);
+                if unreachable.is_empty() {
+                    strings::summary_hub_since(&state, &self.time.describe(since))
+                } else {
+                    strings::summary_hub(&state)
+                }
+            }
+            (HeroState::Connecting, _) => {
+                strings::summary_hub(&strings::tray_hub_connecting(hub, profile))
+            }
+            (HeroState::Reconnecting, _) => {
+                strings::summary_hub(&strings::tray_hub_reconnecting(hub, profile))
+            }
+            (HeroState::Off | HeroState::OffRules, _)
+                if !connected.is_empty() || !unreachable.is_empty() =>
+            {
+                strings::summary_hub(&strings::hub_now_off(hub))
+            }
+            _ => return None,
+        };
+        let others = if !unreachable.is_empty() {
+            strings::sentence(&strings::hub_unreachable(&strings::join_names(
+                &unreachable,
+            )))
+        } else if self.is_off() {
+            strings::sentence(&strings::hubs_stay_connected(&connected))
+        } else {
+            let hubs = self.several_hubs();
+            strings::summary_hubs_connected(hubs::connected_count(hubs), hubs.len())
+        };
+        Some(format!("{state} {others}"))
+    }
+
+    /// Whether any hub uses the VPN now.
+    fn is_any_hub_on(&self) -> bool {
+        !self.is_off()
+            || self
+                .several_hubs()
+                .iter()
+                .any(|hub| HubState::of(hub) != HubState::Off)
+    }
+
+    /// The tray's connect item, naming the hub it acts on where there are several.
+    fn tray_hero_label(&self) -> String {
+        match (self.selected_name(), self.hero_action()) {
+            (Some(hub), HeroAction::Connect) => strings::connect_hub(hub),
+            (Some(hub), HeroAction::Disconnect) => strings::disconnect_hub(hub),
+            (Some(hub), HeroAction::Cancel) => strings::cancel_hub(hub),
+            (None, _) => self.action_label().to_owned(),
+        }
+    }
+
     /// Quit's label: the VPN keeps its state when the app quits, and says so while it is on.
     pub fn quit_label(&self) -> String {
-        if self.link != Link::Away && !self.is_off() {
+        if self.link != Link::Away && self.is_any_hub_on() {
             strings::quit_vpn_stays_on()
         } else {
             strings::quit()
@@ -811,7 +1023,7 @@ impl StatusModel {
             mark: self.tray_mark(),
             state_line: self.tray_line(),
             tooltip: self.summary(),
-            hero_label: self.action_label(),
+            hero_label: self.tray_hero_label(),
             hero_enabled: self.can_act(),
             profile: self.profile().filter(|_| has_profile),
             exit: has_profile.then(|| self.exit()),
@@ -820,6 +1032,16 @@ impl StatusModel {
             copy_label: self.copy_menu_label(),
             copy_enabled: self.address().is_some(),
             peers: TrayPeers::default(),
+            hubs: hubs::in_order(self.several_hubs())
+                .into_iter()
+                .map(|hub| TrayHub {
+                    id: hub.id,
+                    is_selected: hub.selected,
+                    is_on: HubState::of(&hub) != HubState::Off,
+                    name: hub.name.to_string(),
+                })
+                .collect(),
+            can_change_hubs: self.is_reachable(),
             quit_label: self.quit_label(),
         }
     }
@@ -861,6 +1083,15 @@ impl StatusModel {
             return strings::TRAY_NOT_SET_UP.to_owned();
         }
         let name = self.profile().map(names::profile).unwrap_or_default();
+        if let Some(hub) = self.selected_name() {
+            return match self.hero_state() {
+                HeroState::Connected => strings::tray_hub_connected(hub, name),
+                HeroState::Connecting => strings::tray_hub_connecting(hub, name),
+                HeroState::Reconnecting => strings::tray_hub_reconnecting(hub, name),
+                HeroState::Down => strings::TRAY_DOWN.to_owned(),
+                HeroState::Off | HeroState::OffRules => strings::hub_now_off(hub),
+            };
+        }
         match self.hero_state() {
             HeroState::Connected => strings::tray_connected(name),
             HeroState::Connecting => strings::tray_connecting(name),
@@ -871,7 +1102,16 @@ impl StatusModel {
     }
 
     fn line(&self, subject: &str, route: RouteState, lan: bool) -> RouteLine {
-        let (pattern, phrase) = match route {
+        let (pattern, phrase) = self.phrase(route, lan);
+        RouteLine {
+            pattern,
+            label: strings::route_line(subject, &phrase),
+        }
+    }
+
+    /// How a route line of `route` is drawn and what it says after its subject.
+    fn phrase(&self, route: RouteState, lan: bool) -> (RoutePattern, String) {
+        match route {
             RouteState::Through if lan => {
                 (RoutePattern::Through, strings::ROUTE_THROUGH_VPN.into())
             }
@@ -888,10 +1128,6 @@ impl StatusModel {
             }
             RouteState::Bypassed => (RoutePattern::Bypassed, strings::ROUTE_BYPASSED.into()),
             RouteState::Direct => (RoutePattern::Direct, strings::ROUTE_DIRECT.into()),
-        };
-        RouteLine {
-            pattern,
-            label: strings::route_line(subject, &phrase),
         }
     }
 }
@@ -936,6 +1172,7 @@ pub(crate) mod tests {
     use shared::Routes;
 
     use super::*;
+    use crate::hubs::tests::{DOWN, three};
 
     /// Every time reads "09:14", so texts compare exactly.
     pub(crate) struct FixedTime;
@@ -972,6 +1209,7 @@ pub(crate) mod tests {
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: None,
             profiles: Vec::new(),
+            max_profiles: 8,
         }
     }
 
@@ -989,6 +1227,7 @@ pub(crate) mod tests {
             address: None,
             health: None,
             profiles: Vec::new(),
+            max_profiles: 8,
         }
     }
 
@@ -1800,6 +2039,105 @@ pub(crate) mod tests {
             "Always rules and 2 kept services still use the VPN"
         );
         assert_eq!(model.kept_summary(), "2 services kept while off");
+    }
+
+    fn labels(model: &StatusModel) -> Vec<String> {
+        model.routes().into_iter().map(|line| line.label).collect()
+    }
+
+    #[test]
+    fn test_several_hubs_are_named_on_status() {
+        let mut status = connected();
+        status.profiles = three();
+        let model = model(status);
+
+        assert_eq!(model.title(), "Connected to home");
+        assert_eq!(model.address_label(), "My Address on home");
+        assert_eq!(model.action_label(), "Disconnect");
+        assert_eq!(
+            labels(&model),
+            ["LAN · home and office", "Internet · home, through REALITY"]
+        );
+        let hubs = model.hubs_summary().unwrap();
+        assert_eq!(hubs.count, "2 of 3 connected");
+        assert_eq!(hubs.problem, None);
+        let tray = model.tray();
+        assert_eq!(tray.hero_label, "Disconnect home");
+        assert_eq!(
+            tray.hubs
+                .iter()
+                .map(|hub| (hub.name.as_str(), hub.is_selected, hub.is_on))
+                .collect::<Vec<_>>(),
+            [
+                ("home", true, true),
+                ("office", false, true),
+                ("lab", false, false)
+            ]
+        );
+        assert_eq!(
+            tray.tooltip,
+            "GrouPN: home connected in Full since 09:14. 2 of 3 hubs connected."
+        );
+    }
+
+    #[test]
+    fn test_another_hub_down_is_a_problem_beside_the_selected_one() {
+        let mut status = connected();
+        status.profiles = three();
+        status.profiles[1].connection = DOWN;
+        let model = model(status);
+
+        assert_eq!(model.title(), "Connected to home");
+        assert_eq!(
+            labels(&model),
+            [
+                "LAN · home",
+                "LAN · office can't be reached",
+                "Internet · home, through REALITY"
+            ]
+        );
+        assert_eq!(
+            model.hubs_summary().unwrap().problem.as_deref(),
+            Some("office can't be reached")
+        );
+        assert_eq!(
+            model.tray().tooltip,
+            "GrouPN: home connected in Full. office can't be reached."
+        );
+    }
+
+    #[test]
+    fn test_selected_hub_off_says_which_hubs_stay_connected() {
+        let mut status = off_with_rules(0);
+        status.routes.always = None;
+        status.profiles = three();
+        status.profiles[0].connection = ConnectionState::Off;
+        let model = model(status);
+
+        assert_eq!(model.title(), "home is off");
+        assert_eq!(model.subtitle(), "office stays connected");
+        assert_eq!(model.connect_with_label(), "Connect home With");
+        assert_eq!(labels(&model), ["LAN · office", "Everything else · direct"]);
+        let tray = model.tray();
+        assert_eq!(tray.mark, TrayMark::OffRules);
+        assert_eq!(tray.hero_label, "Connect home");
+        assert_eq!(tray.tooltip, "GrouPN: home is off. office stays connected.");
+    }
+
+    #[test]
+    fn test_one_hub_is_never_named() {
+        let mut status = connected();
+        status.profiles = vec![three().remove(0)];
+        let one = model(status);
+        let none = model(connected());
+
+        assert_eq!(one.title(), "Connected");
+        assert_eq!(one.hubs_summary(), None);
+        assert_eq!(one.address_label(), none.address_label());
+        assert_eq!(one.connect_with_label(), none.connect_with_label());
+        assert_eq!(labels(&one), labels(&none));
+        assert_eq!(one.tray(), none.tray());
+        assert!(one.tray().hubs.is_empty());
     }
 
     #[test]

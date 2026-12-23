@@ -32,7 +32,9 @@ use groupn_linux_core::{
         picker::{self, AppPicker},
     },
     diagnostics::{DiagnosticsModel, DiagnosticsReport},
-    lan::{self, LanModel, ServiceAction, ServiceFilter},
+    first_run::ImportKind,
+    hubs::HubCall,
+    lan::{self, LanModel, ServiceAction, ServiceFilter, ServiceLevelChange},
     local::LocalServiceEditor,
     network::AdapterChange,
     rules::{ChangeAnswer, ExportedFile, RuleChange, RuleEditor, SaveOutcome},
@@ -43,7 +45,9 @@ use groupn_linux_core::{
 };
 use gtk::{gio, glib};
 use ksni::TrayMethods;
-use shared::{AdminAction, LocalService, PRODUCT_NAME, RoutingRule, RuleLists, api::ServiceList};
+use shared::{
+    AdminAction, LocalService, PRODUCT_NAME, ProfileId, RoutingRule, RuleLists, api::ServiceList,
+};
 use tokio::{
     runtime::Handle,
     sync::{Notify, mpsc, watch},
@@ -57,6 +61,7 @@ use crate::{
         ServiceDialog,
     },
     first_run_view::FirstRunView,
+    hubs_view::{self, RenameHubDialog},
     intent::{DialogKind, Intent},
     network_names,
     preferences_view::PreferencesDialog,
@@ -106,6 +111,10 @@ pub enum TrayAction {
     Open(Option<String>),
     /// "All 14 Peers…": open the window on the Peers view.
     ShowPeers(Option<String>),
+    /// A hub selected, connected or disconnected in the Hubs submenu.
+    Hub(HubCall),
+    /// Manage Hubs…: open the window on the Hubs page.
+    ShowHubs(Option<String>),
     Quit,
 }
 
@@ -191,6 +200,8 @@ struct Dialogs {
     preferences: Option<PreferencesDialog>,
     app_picker: Option<AppPickerDialog>,
     bundle_code: Option<adw::Dialog>,
+    rename_hub: Option<RenameHubDialog>,
+    remove_hub: Option<(ProfileId, adw::AlertDialog)>,
 }
 
 /// The running app. No `Debug`: ksni's `Handle` has none.
@@ -345,6 +356,12 @@ impl App {
                 }
                 self.present(token.as_deref());
             }
+            Event::Tray(TrayAction::Hub(call)) => self.change_hub(call),
+            Event::Tray(TrayAction::ShowHubs(token)) => {
+                self.shell.borrow_mut().show_hubs();
+                self.render();
+                self.present(token.as_deref());
+            }
             Event::Tray(TrayAction::Quit) => self.quit(),
             Event::TrayOnline(online) => {
                 self.tray_host_reported.set(true);
@@ -376,6 +393,7 @@ impl App {
         self.set_enabled("admin", shell.can_show_admin());
         self.set_enabled("diagnostics", shell.can_show_diagnostics());
         self.set_enabled("adapters", shell.can_show_diagnostics());
+        self.set_enabled("hubs", shell.can_show_hubs());
         for action in ["import-rules", "export-rules"] {
             self.set_enabled(action, shell.rules.can_edit());
         }
@@ -398,6 +416,12 @@ impl App {
         if let Some((serial, text)) = adapter_changed
             && self.adapter_announced.replace(serial) != serial
         {
+            self.window
+                .window
+                .announce(&text, gtk::AccessibleAnnouncementPriority::Medium);
+        }
+        let hub_changes = self.shell.borrow_mut().hubs.take_announcements();
+        for text in hub_changes {
             self.window
                 .window
                 .announce(&text, gtk::AccessibleAnnouncementPriority::Medium);
@@ -572,6 +596,19 @@ impl App {
         if let (Some(dialog), Some(model)) = (&dialogs.preferences, &shell.preferences) {
             dialog.render(model, APP_VERSION);
         }
+        if let Some(dialog) = &dialogs.rename_hub {
+            match shell.hubs.rename() {
+                Some(rename) => dialog.render(rename),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
+        if let Some((_, dialog)) = &dialogs.remove_hub
+            && shell.hubs.removing().is_none()
+        {
+            dialog.close();
+        }
         if let Some(dialog) = &dialogs.app_picker {
             match shell.rules.picker() {
                 Some(picker) => dialog.render(picker),
@@ -664,6 +701,82 @@ impl App {
                 app.render();
             },
         );
+    }
+
+    // Hubs
+
+    fn show_hubs(self: &Rc<Self>) {
+        self.shell.borrow_mut().show_hubs();
+        self.render();
+    }
+
+    /// Starts a change to the hubs; one that can't start only redraws, so a moved radio button
+    /// goes back.
+    fn change_hub(self: &Rc<Self>, call: HubCall) {
+        let sent = self.shell.borrow_mut().hubs.begin(call);
+        self.send_hub(sent);
+    }
+
+    /// Sends a change the hubs model started; the status stream brings what it did. A failure
+    /// shows on the hub's row, and as a toast on any other page.
+    fn send_hub(self: &Rc<Self>, sent: Option<HubCall>) {
+        self.render();
+        let Some(call) = sent else {
+            return;
+        };
+        let id = call.hub();
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.change_hub(call).await },
+            move |app, answer| {
+                let refused = answer.is_err();
+                app.shell.borrow_mut().hubs.finish(answer);
+                let error = {
+                    let shell = app.shell.borrow();
+                    let is_elsewhere = shell.page() != Page::Hubs;
+                    shell
+                        .hubs
+                        .error_text(Some(id))
+                        .filter(|_| refused && is_elsewhere)
+                };
+                if let Some(error) = error {
+                    app.window.toasts.add_toast(adw::Toast::new(&error));
+                }
+                app.render();
+            },
+        );
+    }
+
+    fn show_rename_hub(self: &Rc<Self>, id: ProfileId) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            if !shell.hubs.can_act() {
+                return;
+            }
+            shell.hubs.open_rename(id);
+            let Some(rename) = shell.hubs.rename() else {
+                return;
+            };
+            RenameHubDialog::new(rename, &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().rename_hub = Some(dialog);
+    }
+
+    fn show_remove_hub(self: &Rc<Self>, id: ProfileId) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            if !shell.hubs.can_act() {
+                return;
+            }
+            shell.open_remove_hub(id);
+            let Some(remove) = shell.hubs.removing() else {
+                return;
+            };
+            hubs_view::remove_dialog(remove, &self.events)
+        };
+        dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().remove_hub = Some((id, dialog));
     }
 
     /// Reads a list the page on screen shows.
@@ -1039,6 +1152,27 @@ impl App {
         match intent {
             Intent::Connect => self.hero(),
             Intent::Switch(switch) => self.switch(switch),
+            Intent::ShowHubs => self.show_hubs(),
+            Intent::AddHub => {
+                self.shell.borrow_mut().show_add_hub();
+                self.render();
+            }
+            Intent::ChangeHub(call) => self.change_hub(call),
+            Intent::CopyHubAddress(address) => self.copy(&address, strings::ADDRESS_COPIED),
+            Intent::RenameHub(id) => self.show_rename_hub(id),
+            Intent::HubNameInput(name) => {
+                self.shell.borrow_mut().hubs.set_rename_input(&name);
+                self.render();
+            }
+            Intent::SaveHubName => {
+                let call = self.shell.borrow_mut().hubs.begin_rename();
+                self.send_hub(call);
+            }
+            Intent::AskRemoveHub(id) => self.show_remove_hub(id),
+            Intent::RemoveHub(id) => {
+                let call = self.shell.borrow_mut().hubs.begin_remove(id);
+                self.send_hub(call);
+            }
             Intent::ShowExitDialog => self.show_exit_dialog(),
             Intent::ChooseExit(exit) => {
                 if let Some(picker) = &mut self.shell.borrow_mut().exit_picker {
@@ -1113,7 +1247,18 @@ impl App {
             }
             Intent::ServicePort(port) => self.edit_service(|editor| editor.set_port(&port)),
             Intent::ServiceLevel(level) => self.edit_service(|editor| editor.set_level(level)),
-            Intent::SetServiceLevel(row, choice) => self.set_service_level(&row, choice),
+            Intent::SetServiceLevel(row, choice) => {
+                let changes = self.shell.borrow_mut().lan.begin_set_level(&row, choice);
+                self.set_service_levels(changes);
+            }
+            Intent::SetServiceHubOnly(row, hub_only) => {
+                let changes = self
+                    .shell
+                    .borrow_mut()
+                    .lan
+                    .begin_set_hub_only(&row, hub_only);
+                self.set_service_levels(changes);
+            }
             Intent::ShowServicesView => {
                 if self.shell.borrow().is_switcher_visible() {
                     self.window
@@ -1138,6 +1283,7 @@ impl App {
             Intent::AppQuery(query) => self.edit_picker(|picker| picker.set_query(&query)),
             Intent::ChooseApp(id) => self.edit_picker(|picker| picker.choose(&id)),
             Intent::AppList(list) => self.edit_picker(|picker| picker.set_list(list)),
+            Intent::AppThrough(index) => self.edit_picker(|picker| picker.set_through(index)),
             Intent::BrowseApp => self.browse_app(),
             Intent::AddApp => {
                 let change = self.shell.borrow_mut().rules.begin_add_app();
@@ -1169,6 +1315,7 @@ impl App {
             Intent::RuleValue(value) => self.edit_rule(|editor| editor.set_value(&value)),
             Intent::RuleMatch(choice) => self.edit_rule(|editor| editor.set_domain_match(choice)),
             Intent::RuleList(list) => self.edit_rule(|editor| editor.set_list(list)),
+            Intent::RuleThrough(index) => self.edit_rule(|editor| editor.set_through(index)),
             Intent::SaveRule => {
                 let change = self.shell.borrow_mut().rules.begin_save_editor();
                 self.change_rules(change);
@@ -1608,7 +1755,16 @@ impl App {
     fn dialog_closed(self: &Rc<Self>, kind: DialogKind) {
         let mut dialogs = self.dialogs.borrow_mut();
         let mut shell = self.shell.borrow_mut();
+        let mut hub = None;
         match kind {
+            DialogKind::RenameHub => {
+                hub = dialogs.rename_hub.take().map(|dialog| dialog.hub);
+                shell.hubs.close_dialogs();
+            }
+            DialogKind::RemoveHub => {
+                hub = dialogs.remove_hub.take().map(|(id, _)| id);
+                shell.hubs.close_dialogs();
+            }
             DialogKind::Exit => {
                 dialogs.exit = None;
                 shell.exit_picker = None;
@@ -1678,6 +1834,11 @@ impl App {
         drop(shell);
         drop(dialogs);
         self.render();
+        // The row may have been drawn again while its dialog was open, so the menu button that
+        // opened it takes focus by its hub.
+        if let Some(hub) = hub {
+            self.window.hubs.focus_menu(hub);
+        }
     }
 
     // Routing rules
@@ -1781,16 +1942,17 @@ impl App {
 
     // Service levels and adapters
 
-    fn set_service_level(self: &Rc<Self>, row: &lan::ServiceRow, choice: lan::LevelChoice) {
-        let change = self.shell.borrow_mut().lan.begin_set_level(row, choice);
+    /// Sends the changes a pick in a service's access menu makes, in order.
+    fn set_service_levels(self: &Rc<Self>, changes: Option<Vec<ServiceLevelChange>>) {
         self.render();
-        let Some(change) = change else {
+        let Some(changes) = changes else {
             return;
         };
+        let several = changes.len() > 1;
         let gateway = self.gateway.clone();
         self.call(
-            async move { gateway.set_service_level(change).await },
-            |app, answer| {
+            async move { gateway.set_service_levels(changes).await },
+            move |app, answer| {
                 let refused = answer.is_err();
                 app.shell.borrow_mut().lan.finish_set_level(answer);
                 if refused {
@@ -1810,7 +1972,8 @@ impl App {
                     }
                 }
                 app.render();
-                if !refused {
+                // The first of two changes may have gone through when the second was refused.
+                if !refused || several {
                     app.read(Read::Lan);
                 }
             },
@@ -2253,7 +2416,7 @@ impl App {
             app.call(
                 async move { gateway.preview_bundle(sent).await },
                 move |app, answer| {
-                    app.shell.borrow_mut().first_run.finish_load(bundle, answer);
+                    app.shell.borrow_mut().finish_load_bundle(bundle, answer);
                     app.render();
                 },
             );
@@ -2261,25 +2424,38 @@ impl App {
     }
 
     fn import(self: &Rc<Self>, connect: bool) {
-        let Some(request) = self.shell.borrow_mut().first_run.begin_import(connect) else {
+        let Some(request) = self.shell.borrow_mut().begin_import(connect) else {
             return;
         };
         self.render();
         let gateway = self.gateway.clone();
+        let connect_after = request.connect_after;
         self.call(
-            async move {
-                gateway
-                    .import_bundle(request.bundle, request.start_profile, request.connect)
-                    .await
-            },
-            |app, answer| {
-                let imported = app.shell.borrow_mut().first_run.finish_import(answer);
-                if imported {
-                    app.shell.borrow_mut().back();
-                }
+            async move { gateway.import_bundle(request).await },
+            move |app, answer| {
+                let imported = app.shell.borrow_mut().finish_import(answer);
                 app.render();
+                if imported && let Some(id) = connect_after {
+                    let call = app.shell.borrow_mut().hubs.begin_added(id);
+                    app.send_hub(call);
+                }
             },
         );
+    }
+
+    /// The import page's second button: Import Only, Add Only, or Cancel where the bundle
+    /// replaces a hub.
+    fn import_second(self: &Rc<Self>) {
+        let replaces = matches!(
+            self.shell.borrow().first_run.import_kind(),
+            ImportKind::Replace { .. }
+        );
+        if replaces {
+            self.shell.borrow_mut().back();
+            self.render();
+        } else {
+            self.import(false);
+        }
     }
 
     // The tray
@@ -2448,7 +2624,20 @@ impl App {
         view.import_and_connect
             .connect_clicked(self.bind(|app| app.import(true)));
         view.import_only
-            .connect_clicked(self.bind(|app| app.import(false)));
+            .connect_clicked(self.bind(Self::import_second));
+        view.hub_name
+            .connect_entry_activated(self.bind(|app| app.import(true)));
+        let app = Rc::downgrade(self);
+        view.hub_name.connect_changed(move |entry| {
+            let Some(app) = app.upgrade() else {
+                return;
+            };
+            if app.rendering.get() {
+                return;
+            }
+            app.shell.borrow_mut().first_run.set_name(&entry.text());
+            app.render();
+        });
         let app = Rc::downgrade(self);
         view.drop_target.connect_drop(move |_, value, _, _| {
             let (Some(app), Some(file)) = (app.upgrade(), FirstRunView::dropped_file(value)) else {
@@ -2498,6 +2687,7 @@ impl App {
             app.shell.borrow_mut().show_diagnostics();
             app.render();
         });
+        self.add_action("hubs", &[], Self::show_hubs);
         self.add_action("adapters", &[], |app| {
             app.shell.borrow_mut().show_adapters();
             app.render();
@@ -2576,11 +2766,12 @@ impl App {
     }
 }
 
-/// What a screen reader hears when it changes: the state title on the views, the reason a
+/// What a screen reader hears when it changes: the state title on the views and on Hubs, whose
+/// other hubs the hubs model speaks for, the reason a
 /// bundle was refused on the bundle pages, and the unreachable page's title.
 fn announcement(shell: &Shell) -> Option<String> {
     match shell.page() {
-        Page::Main => Some(shell.status.title()),
+        Page::Main | Page::Hubs => Some(shell.status.title()),
         Page::FirstRun | Page::ImportBundle => shell
             .first_run
             .file_error()
@@ -2598,8 +2789,12 @@ fn announcement(shell: &Shell) -> Option<String> {
 
 /// What a screen reader hears when a change ends: on the Rules view the notice or the error of
 /// a change, an import or an export, or an app menu entry that couldn't be written; on Admin
-/// why it locked or refused, or what a change did; on Diagnostics how the export ended.
+/// why it locked or refused, or what a change did; on Diagnostics how the export ended; on Hubs
+/// why a hub did not connect.
 fn message_announcement(shell: &Shell) -> Option<String> {
+    if shell.page() == Page::Hubs {
+        return shell.hubs.error_text(None);
+    }
     let rules = &shell.rules;
     let admin = &shell.admin;
     let wrapper_error = shell

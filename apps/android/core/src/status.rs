@@ -305,6 +305,7 @@ mod tests {
             address: Some(Ipv4Addr::new(10, 66, 0, 202)),
             health: None,
             profiles: Vec::new(),
+            max_profiles: 1,
         };
 
         let status = Status::from(&agent);

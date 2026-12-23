@@ -36,6 +36,9 @@ public final class AdminSession {
     @ObservationIgnored private let clock: StatusClock
     @ObservationIgnored private var unlockedAt = Date.distantPast
     @ObservationIgnored private var leftAt: Date?
+    /// Counts the hubs admin was on, so that what one of them answers late is not taken for the
+    /// next one's answer.
+    @ObservationIgnored private(set) var hubVisit = 0
     /// Called after the key changes, so the page follows an unlock or a lock.
     @ObservationIgnored var onKeyChanged: (() -> Void)?
 
@@ -89,6 +92,14 @@ public final class AdminSession {
             lock(reason: Strings.adminLockedDisconnected)
         }
         leftAt = nil
+    }
+
+    /// Another hub was selected, with admins of its own: locks at once.
+    func leaveHub() {
+        hubVisit += 1
+        if isUnlocked {
+            lock(reason: Strings.adminLockedHub)
+        }
     }
 
     /// Locks admin mode; `reason` tells the unlock page why.
@@ -153,11 +164,15 @@ public final class AdminSession {
         guard checkExpiry() else {
             return (nil, lockReason ?? Strings.adminLocked)
         }
+        let visit = hubVisit
         let answer: Answer<Value>
         do {
             answer = try await call()
         } catch {
             return (nil, Strings.errorUnavailable)
+        }
+        guard visit == hubVisit else {
+            return (nil, Strings.adminLockedHub)
         }
         switch answer {
         case (let value?, _):
@@ -173,7 +188,15 @@ public final class AdminSession {
         }
     }
 
+    /// Runs a signed action; one that ends after another hub was selected did not run for that
+    /// hub, so it counts as failed.
     private func signAndRun(_ key: SshKey, _ action: AdminAction) async -> AdminResult {
+        let visit = hubVisit
+        let result = await sign(key, action, visit)
+        return visit == hubVisit ? result : .failed(Strings.adminLockedHub)
+    }
+
+    private func sign(_ key: SshKey, _ action: AdminAction, _ visit: Int) async -> AdminResult {
         let challenge: Groupn_Agent_V1_AdminChallenge
         do {
             switch try await gateway.createAdminChallenge(action).result {
@@ -201,6 +224,10 @@ public final class AdminSession {
             )
         } catch {
             return .failed(Strings.adminNotSigned)
+        }
+        // The signature is for the hub that asked for it.
+        guard visit == hubVisit else {
+            return .failed(Strings.adminLockedHub)
         }
         do {
             switch try await gateway.runAdminAction(nonce: challenge.nonce, signature: signature)

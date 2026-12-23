@@ -73,13 +73,16 @@ pub fn word(level: AccessLevel) -> String {
     }
 }
 
-/// "Access: follows the profile", with "· set by you" for this device's own level.
-pub fn access_line(view: &ServiceView) -> String {
+/// "Access: follows the profile", with "· set by you" for this device's own level, or the hub it
+/// counts for where there are several: `hub` is the selected one then.
+pub fn access_line(view: &ServiceView, hub: Option<&str>) -> String {
     let line = strings::access_line(&word(view.effective_level()));
-    if view.local_level.is_some() {
-        strings::access_line_set_by_you(&line)
-    } else {
-        line
+    match (view.local_level, hub) {
+        (None, _) => line,
+        (Some(_), Some(hub)) if view.local_level_for_profile => {
+            strings::access_only_while_selected(&line, hub)
+        }
+        (Some(_), _) => strings::access_line_set_by_you(&line),
     }
 }
 
@@ -123,18 +126,32 @@ mod tests {
                 reachability: Reachability::NotChecked,
             },
             local_level: local,
+            local_level_for_profile: false,
         }
     }
 
     #[test]
     fn test_access_line_names_the_effective_level_and_an_override() {
         assert_eq!(
-            access_line(&view(AccessLevel::Lan, None)),
+            access_line(&view(AccessLevel::Lan, None), None),
             "Access: follows the profile"
         );
         assert_eq!(
-            access_line(&view(AccessLevel::Lan, Some(AccessLevel::Full))),
+            access_line(&view(AccessLevel::Lan, Some(AccessLevel::Full)), None),
             "Access: always, even while GrouPN is off · set by you"
+        );
+    }
+
+    #[test]
+    fn test_access_line_names_the_hub_a_level_is_for() {
+        let mut service = view(AccessLevel::Lan, Some(AccessLevel::Internet));
+        assert!(access_line(&service, Some("home")).ends_with(" · set by you"));
+
+        service.local_level_for_profile = true;
+        assert!(access_line(&service, Some("home")).ends_with(" · only while home is selected"));
+        assert!(
+            access_line(&service, None).ends_with(" · set by you"),
+            "with one hub there is no other to tell it from"
         );
     }
 

@@ -26,6 +26,8 @@ public final class RulesModel {
     @ObservationIgnored private let apps: any AppCatalog
 
     private var saved = RuleLists()
+    /// By slot, as every list of hubs.
+    private var hubs: [HubStatus] = []
     private var appEnforcement = AppEnforcement.unspecified
     private var notEnforceable: Set<String> = []
 
@@ -62,13 +64,28 @@ public final class RulesModel {
                 other.list != entry.list && RuleText.overrides(entry.rule, other.rule)
             }
             return RuleRow(
-                entry.rule,
-                list: entry.list,
+                entry,
                 overrides: overridden?.rule,
+                hub: rowHub(entry),
                 apps: apps,
                 notEnforceable: notEnforceable
             )
         }
+    }
+
+    /// What a rule's row says of its hub: with one hub nothing, unless the rule names another
+    /// that was removed.
+    private func rowHub(_ entry: ListedRule) -> RowHub {
+        guard !hubs.isEmpty, entry.list != .never else { return .unsaid }
+        let hasSeveral = hubs.count > 1
+        guard let via = entry.via else { return hasSeveral ? .selected : .unsaid }
+        let hub = RuleHub(hubs, via)
+        return hasSeveral || hub == .removed ? .named(hub) : .unsaid
+    }
+
+    /// Both lists as last read, for the Hubs page's counts of the rules that use a hub.
+    public var lists: RuleLists {
+        saved
     }
 
     /// The filter's labels: "All · 5", "Always · 3", "Never · 2", "Apps · 1".
@@ -112,7 +129,8 @@ public final class RulesModel {
         return AppPickerModel(
             catalog: apps,
             list: filter == .never ? .never : .always,
-            existing: existing
+            existing: existing,
+            through: Through(hubs, via: nil)
         )
     }
 
@@ -122,10 +140,12 @@ public final class RulesModel {
         guard let app = picker.chosen, picker.canAdd else { return false }
         let gateway = gateway
         let list = picker.list
+        let through = picker.through?.value
         picker.isSaving = true
         picker.saveError = nil
         let refusal = await change { () throws(AgentCallError) in
-            try await gateway.addRule(list, "app:" + app.id, .withSubdomains).result?.refusal
+            try await gateway.addRule(list, "app:" + app.id, .withSubdomains, through: through)
+                .result?.refusal
         }
         picker.isSaving = false
         picker.saveError = refusal
@@ -180,17 +200,22 @@ public final class RulesModel {
         isBypassed = (status.routes.hasAlways && status.routes.always == .bypassed) || down
         appEnforcement = status.appRules.enforcement
         notEnforceable = Set(status.appRules.notEnforceable)
+        hubs = status.hubs
         stateLine =
             switch connection {
             case _ where isBypassed: Strings.rulesLineDown
             case .connected(let connected):
-                Strings.rulesLineConnected(Names.name(of: connected.selection.profile))
+                Self.connectedLine(status.namedHub, Names.name(of: connected.selection.profile))
             case .connecting, .reconnecting: Strings.rulesLineConnecting
             default: Strings.rulesLineOff
             }
         if isLoaded, !isBusy, status.hasRules, !matches(status.rules) {
             Task { await load() }
         }
+    }
+
+    private static func connectedLine(_ hub: String?, _ profile: String) -> String {
+        hub.map { Strings.rulesLineConnectedTo($0, profile) } ?? Strings.rulesLineConnected(profile)
     }
 
     /// Reads the lists again; nothing happens while a change is in flight.
@@ -208,7 +233,8 @@ public final class RulesModel {
         return RuleEditor(
             editing: row,
             startList: filter == .never ? .never : .always,
-            others: others
+            others: others,
+            through: Through(hubs, via: row?.via)
         )
     }
 
@@ -219,14 +245,16 @@ public final class RulesModel {
         let gateway = gateway
         let list = editor.list
         let match = editor.match
+        let through = editor.through?.value
         let editing = editor.editing?.rule
         editor.isSaving = true
         editor.saveError = nil
         let refusal = await change { () throws(AgentCallError) in
             if let editing {
-                try await gateway.updateRule(editing, list, value, match).result?.refusal
+                try await gateway.updateRule(editing, list, value, match, through: through)
+                    .result?.refusal
             } else {
-                try await gateway.addRule(list, value, match).result?.refusal
+                try await gateway.addRule(list, value, match, through: through).result?.refusal
             }
         }
         editor.isSaving = false
@@ -242,7 +270,8 @@ public final class RulesModel {
                 row.rule,
                 RuleText.other(row.list),
                 row.value,
-                RuleText.match(of: row.rule)
+                RuleText.match(of: row.rule),
+                through: nil
             ).result?.refusal
         }
     }

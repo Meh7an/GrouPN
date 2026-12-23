@@ -3,9 +3,12 @@ import GrouPNCore
 import SwiftUI
 
 /// The Status view (design/screens/ScreenStatus.dc.html): banners, the hero, the profile, and
-/// the address, exit route and rules rows.
+/// the hubs, address, exit route and rules rows.
 struct StatusView: View {
     let status: StatusModel
+    /// The selected hub's id, which the exit route and address sheets are about.
+    let selectedHub: String?
+    let openHubs: () -> Void
     let editRules: () -> Void
     let openDiagnostics: () -> Void
     let openServices: () -> Void
@@ -16,6 +19,10 @@ struct StatusView: View {
 
     var body: some View {
         content
+            .onChange(of: selectedHub) {
+                exitPicker = nil
+                addressChange = nil
+            }
             .sheet(item: $exitPicker) { picker in
                 ExitPickerSheet(picker: picker) { exit in
                     Task { await status.selectExit(exit) }
@@ -50,7 +57,7 @@ struct StatusView: View {
 
                 VStack(spacing: 8) {
                     if status.isConnectWithVisible {
-                        Text(Strings.connectWith)
+                        Text(status.connectWithLabel)
                             .font(.headline)
                     }
                     ProfilePicker(status: status)
@@ -66,6 +73,7 @@ struct StatusView: View {
                 if status.isInfoCardVisible {
                     InfoCard(
                         status: status,
+                        openHubs: openHubs,
                         changeExit: { exitPicker = status.makeExitPicker() },
                         changeAddress: { addressChange = status.makeAddressChange() },
                         editRules: editRules,
@@ -110,9 +118,10 @@ struct ProfilePicker: View {
     }
 }
 
-/// The address, exit route, network, rules and kept-services rows, in one card.
+/// The hubs, address, exit route, network, rules and kept-services rows, in one card.
 private struct InfoCard: View {
     let status: StatusModel
+    let openHubs: () -> Void
     let changeExit: () -> Void
     let changeAddress: () -> Void
     let editRules: () -> Void
@@ -121,8 +130,27 @@ private struct InfoCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let hubs = status.hubsSummary {
+                Row(title: Strings.hubsTitle) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(hubs.count)
+                        if let problem = hubs.problem {
+                            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(Tokens.statusDownForeground)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } action: {
+                    Button(Strings.manageHubs, action: openHubs)
+                        .capsuleButton()
+                }
+            }
             if status.isAddressRowVisible, let address = status.address {
-                Row(title: Strings.myAddress) {
+                if status.hubsSummary != nil {
+                    divider
+                }
+                Row(title: status.addressLabel) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(address)
                             .font(.body.monospaced())

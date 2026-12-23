@@ -472,6 +472,7 @@ impl From<AgentStatus> for v1::AgentStatus {
             adapters: encode_all(status.adapters),
             adapter_enforcement: v1::AdapterEnforcement::from(status.adapter_enforcement).into(),
             profiles: encode_all(status.profiles),
+            max_profiles: status.max_profiles,
         }
     }
 }
@@ -487,6 +488,7 @@ impl From<ProfileStatus> for v1::ProfileStatus {
             selected: status.selected,
             connection: Some(status.connection.into()),
             refused: status.refused,
+            exit_up: status.exit_up,
         }
     }
 }
@@ -510,6 +512,7 @@ impl TryFrom<v1::ProfileStatus> for ProfileStatus {
             selected: status.selected,
             connection: convert(status.connection, "ProfileStatus.connection")?,
             refused: status.refused,
+            exit_up: status.exit_up,
         })
     }
 }
@@ -534,6 +537,7 @@ impl TryFrom<v1::AgentStatus> for AgentStatus {
                 .transpose()?,
             health: convert_optional(status.health)?,
             profiles: convert_all(status.profiles)?,
+            max_profiles: status.max_profiles,
         })
     }
 }

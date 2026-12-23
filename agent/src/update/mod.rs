@@ -708,6 +708,7 @@ mod tests {
             address: None,
             health: None,
             profiles: Vec::new(),
+            max_profiles: 0,
         }
     }
 

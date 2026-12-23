@@ -1,3 +1,4 @@
+import AgentContract
 import Foundation
 import GrouPNCore
 import Testing
@@ -245,6 +246,148 @@ struct ShellModelTests {
         await shell.firstRun.importOnly()
 
         #expect(shell.page == .main)
+    }
+
+    /// The shell on `status`, on the Hubs page.
+    func startOnHubs(_ status: AgentStatus) async -> (ShellModel, Task<Void, Never>) {
+        let (shell, running) = start()
+        gateway.push(status)
+        await waitUntil { shell.page == .main }
+        shell.showHubs()
+        return (shell, running)
+    }
+
+    func review(_ shell: ShellModel, _ bundle: Groupn_Agent_V1_BundleSummary) async {
+        gateway.set {
+            $0.previewReply = { () throws(AgentCallError) in .with { $0.summary = bundle } }
+        }
+        await shell.firstRun.load(FirstRunModelTests.nodeFile)
+    }
+
+    @Test func hubsOpenFromAnyPageAndAddHubLeadsBackThere() async {
+        let (shell, running) = await startOnHubs(SampleHubs.status(SampleHubs.three()))
+        defer { running.cancel() }
+        #expect(shell.page == .hubs)
+        #expect(shell.isBackVisible)
+        #expect(!shell.isSwitcherVisible)
+
+        shell.showAddHub()
+        #expect(shell.page == .importBundle)
+        #expect(shell.heading == "Add Hub")
+        shell.back()
+        #expect(shell.page == .hubs)
+        shell.back()
+        #expect(shell.page == .main)
+
+        shell.showDiagnostics()
+        shell.showHubs()
+        #expect(shell.page == .hubs)
+    }
+
+    @Test func leavingTheHubsPageClosesItsDialogs() async {
+        let (shell, running) = await startOnHubs(SampleHubs.status(SampleHubs.three()))
+        defer { running.cancel() }
+        shell.hubs.openRename("hub-1")
+        shell.openRemoveHub("hub-1")
+
+        shell.back()
+
+        #expect(shell.hubs.renaming == nil)
+        #expect(shell.hubs.removing == nil)
+    }
+
+    @Test func anotherHubIsAddedUnderItsNameThenConnected() async {
+        let two = Array(SampleHubs.three().prefix(2))
+        let (shell, running) = await startOnHubs(SampleHubs.status(two))
+        defer { running.cancel() }
+        shell.showAddHub()
+        await review(shell, Bundles.ofHub(2, "hub-68"))
+
+        let page = shell.firstRun
+        #expect(shell.heading == "Add Hub")
+        #expect(page.importKind == .add("hub-2"))
+        #expect(page.name == "hub-68")
+        #expect(page.hubNote?.hasPrefix("home stays your selected hub. hub-68 carries") == true)
+        page.name = "my lab"
+        #expect(page.nameError == "A name can't contain spaces. Try my-lab.")
+        #expect(page.hubNote?.contains("The new hub carries") == true)
+        #expect(!page.canImport)
+
+        page.name = " lab "
+        await page.importAndConnect()
+
+        #expect(gateway.lastImport?.name == "lab")
+        #expect(gateway.lastImport?.connect == false, "the connect is a call of its own")
+        #expect(shell.page == .hubs)
+        await waitUntil { gateway.hubCalls == ["connect hub-2"] }
+    }
+
+    @Test func addOnlyFromMoreLeavesTheHubOffAndShowsIt() async {
+        let one = Array(SampleHubs.three().prefix(1))
+        let (shell, running) = start()
+        defer { running.cancel() }
+        gateway.push(SampleHubs.status(one))
+        await waitUntil { shell.page == .main }
+        shell.showImport()
+        await review(shell, Bundles.ofHub(1, "office"))
+
+        await shell.firstRun.importOnly()
+
+        #expect(shell.page == .hubs)
+        #expect(gateway.hubCalls.isEmpty)
+    }
+
+    @Test func replacingAHubNamesItAndLeavesItAsItWas() async {
+        let (shell, running) = await startOnHubs(SampleHubs.status(SampleHubs.three()))
+        defer { running.cancel() }
+        shell.showAddHub()
+        await review(shell, Bundles.ofHub(1, "hub-67"))
+
+        #expect(shell.heading == "Replace office")
+        #expect(
+            shell.firstRun.importKind
+                == .replace(id: "hub-1", name: "office", addressNow: "10.67.0.21")
+        )
+        #expect(shell.firstRun.hubNote?.hasPrefix("This device already has office.") == true)
+
+        await shell.firstRun.importAndConnect()
+
+        #expect(gateway.lastImport?.connect == false)
+        #expect(gateway.lastImport?.name == nil)
+        #expect(gateway.hubCalls.isEmpty)
+        #expect(shell.page == .hubs)
+    }
+
+    @Test func replacingTheSelectedHubKeepsItsProfileAndConnection() async {
+        let lan = Statuses.selecting(Statuses.connected(), .lan, .reality)
+        let (shell, running) = await startOnHubs(SampleHubs.status(SampleHubs.three(), on: lan))
+        defer { running.cancel() }
+        shell.showAddHub()
+        await review(shell, Bundles.ofHub(0, "hub-66"))
+
+        await shell.firstRun.importAndConnect()
+
+        #expect(gateway.lastImport?.profile == .lan)
+        #expect(gateway.lastImport?.connect == true)
+    }
+
+    @Test func aFullDeviceReplacesButDoesNotAdd() async {
+        let (shell, running) = start()
+        defer { running.cancel() }
+        gateway.push(SampleHubs.status(SampleHubs.three(), max: 3))
+        await waitUntil { shell.page == .main }
+        shell.showImport()
+
+        await review(shell, Bundles.ofHub(3, "hub-69"))
+        #expect(
+            shell.firstRun.limitNote
+                == "This device holds 3 hubs at most. Remove one to add another."
+        )
+        #expect(!shell.firstRun.canImport)
+
+        await review(shell, Bundles.ofHub(1, "hub-67"))
+        #expect(shell.firstRun.limitNote == nil)
+        #expect(shell.firstRun.canImport)
     }
 
     @Test func theLanIsReadOnlyWhilePeersOrServicesShows() async {

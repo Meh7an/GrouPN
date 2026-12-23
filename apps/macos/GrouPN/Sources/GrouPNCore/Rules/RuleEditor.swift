@@ -37,17 +37,29 @@ public final class RuleEditor {
         didSet { check() }
     }
 
-    /// The Match choice shows only for a domain; addresses ignore it.
+    /// The Through field: the hub an always rule goes through. Nil for a never rule, which goes
+    /// direct, and where there is nothing to pick.
+    public var through: Through? {
+        get { list == .never ? nil : hub }
+        set { hub = newValue ?? hub }
+    }
+
+    private var hub: Through?
+
+    /// The Match choice shows only for a domain; addresses and ports ignore it.
     public private(set) var isMatchShown = true
+    /// The value is written as ports: the sheet says what port rules cover.
+    public private(set) var isPortsNoteShown = false
     public private(set) var valueError: String?
     /// Why the agent refused the last save; nil before one.
     public internal(set) var saveError: String?
     public internal(set) var isSaving = false
     public private(set) var isValid = false
 
-    init(editing: RuleRow?, startList: RuleList, others: [ListedRule]) {
+    init(editing: RuleRow?, startList: RuleList, others: [ListedRule], through: Through?) {
         self.editing = editing
         self.others = others
+        hub = through
         if let editing {
             value = editing.value
             match = RuleText.match(of: editing.rule)
@@ -91,6 +103,7 @@ public final class RuleEditor {
 
     private func check() {
         isMatchShown = !RuleText.looksLikeAddress(value)
+        isPortsNoteShown = RuleText.looksLikePorts(value)
         let parsed = RuleText.parse(value, match)
         let error =
             if let rule = parsed.rule {

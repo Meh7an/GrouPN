@@ -2208,6 +2208,12 @@ public nonisolated struct Groupn_Agent_V1_AgentStatus: @unchecked Sendable {
     set {_uniqueStorage()._profiles = newValue}
   }
 
+  /// How many hub profiles the device can hold (revision 25); 0 from an agent that does not say.
+  public var maxProfiles: UInt32 {
+    get {_storage._maxProfiles}
+    set {_uniqueStorage()._maxProfiles = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2261,12 +2267,26 @@ public nonisolated struct Groupn_Agent_V1_ProfileStatus: Sendable {
   /// Clears the value of `refused`. Subsequent reads from it will return its default value.
   public mutating func clearRefused() {self._refused = nil}
 
+  /// Whether its hub's exit answers, which is all a rule that names the hub needs (revision 25).
+  /// An off profile that a rule names keeps its exit, so this is set while `connection` is off.
+  /// Unset while the exit is not kept, or was not tried yet, and from an agent before
+  /// revision 25.
+  public var exitUp: Bool {
+    get {_exitUp ?? false}
+    set {_exitUp = newValue}
+  }
+  /// Returns true if `exitUp` has been explicitly set.
+  public var hasExitUp: Bool {self._exitUp != nil}
+  /// Clears the value of `exitUp`. Subsequent reads from it will return its default value.
+  public mutating func clearExitUp() {self._exitUp = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _connection: Groupn_Agent_V1_ConnectionState? = nil
   fileprivate var _refused: String? = nil
+  fileprivate var _exitUp: Bool? = nil
 }
 
 /// A host in the overlay network (10.66.0.0/24).
@@ -2672,6 +2692,10 @@ public nonisolated struct Groupn_Agent_V1_ServiceEntry: Sendable {
   /// The level that applies on this device: local_level if set, else announced_level
   /// (revision 11).
   public var effectiveLevel: Groupn_Agent_V1_AccessLevel = .unspecified
+
+  /// Whether local_level is for the selected hub profile alone, and not for every profile
+  /// (revision 25). False without a local_level.
+  public var localLevelForProfile: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -3118,11 +3142,46 @@ public nonisolated struct Groupn_Agent_V1_BundleSummary: Sendable {
   /// The exit routes it can use.
   public var exits: [Groupn_Agent_V1_Exit] = []
 
+  /// The hub it is from (revision 25); unset from an agent before that.
+  public var hub: Groupn_Agent_V1_BundleHub {
+    get {_hub ?? Groupn_Agent_V1_BundleHub()}
+    set {_hub = newValue}
+  }
+  /// Returns true if `hub` has been explicitly set.
+  public var hasHub: Bool {self._hub != nil}
+  /// Clears the value of `hub`. Subsequent reads from it will return its default value.
+  public mutating func clearHub() {self._hub = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _peer: Groupn_Agent_V1_Peer? = nil
+  fileprivate var _hub: Groupn_Agent_V1_BundleHub? = nil
+}
+
+/// The hub of a bundle, and what an import does with it (revision 25).
+public nonisolated struct Groupn_Agent_V1_BundleHub: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The hub's id, as in ProfileStatus.id.
+  public var id: String = String()
+
+  /// Its overlay network, such as "10.67.0.0/24".
+  public var overlay: String = String()
+
+  /// The name the hub profile gets when the import gives none: the name it has already, or a new
+  /// hub's default, such as "hub-67".
+  public var name: String = String()
+
+  /// Whether this device already has the hub, so an import replaces its keys and address.
+  public var replaces: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 /// The CDN fallback's settings.
@@ -8629,7 +8688,7 @@ nonisolated extension Groupn_Agent_V1_HealthCheck: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AgentStatus"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}connection\0\u{1}selection\0\u{1}exits\0\u{1}routes\0\u{1}rules\0\u{1}address\0\u{1}health\0\u{3}services_kept\0\u{3}app_rules\0\u{1}adapters\0\u{3}adapter_enforcement\0\u{1}profiles\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}connection\0\u{1}selection\0\u{1}exits\0\u{1}routes\0\u{1}rules\0\u{1}address\0\u{1}health\0\u{3}services_kept\0\u{3}app_rules\0\u{1}adapters\0\u{3}adapter_enforcement\0\u{1}profiles\0\u{3}max_profiles\0")
 
   fileprivate class _StorageClass {
     var _connection: Groupn_Agent_V1_ConnectionState? = nil
@@ -8644,6 +8703,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
     var _adapters: [Groupn_Agent_V1_AdapterStatus] = []
     var _adapterEnforcement: Groupn_Agent_V1_AdapterEnforcement = .unspecified
     var _profiles: [Groupn_Agent_V1_ProfileStatus] = []
+    var _maxProfiles: UInt32 = 0
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -8666,6 +8726,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
       _adapters = source._adapters
       _adapterEnforcement = source._adapterEnforcement
       _profiles = source._profiles
+      _maxProfiles = source._maxProfiles
     }
   }
 
@@ -8696,6 +8757,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
         case 10: try { try decoder.decodeRepeatedMessageField(value: &_storage._adapters) }()
         case 11: try { try decoder.decodeSingularEnumField(value: &_storage._adapterEnforcement) }()
         case 12: try { try decoder.decodeRepeatedMessageField(value: &_storage._profiles) }()
+        case 13: try { try decoder.decodeSingularUInt32Field(value: &_storage._maxProfiles) }()
         default: break
         }
       }
@@ -8744,6 +8806,9 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
       if !_storage._profiles.isEmpty {
         try visitor.visitRepeatedMessageField(value: _storage._profiles, fieldNumber: 12)
       }
+      if _storage._maxProfiles != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._maxProfiles, fieldNumber: 13)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -8765,6 +8830,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
         if _storage._adapters != rhs_storage._adapters {return false}
         if _storage._adapterEnforcement != rhs_storage._adapterEnforcement {return false}
         if _storage._profiles != rhs_storage._profiles {return false}
+        if _storage._maxProfiles != rhs_storage._maxProfiles {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -8776,7 +8842,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Groupn_Agent_V1_ProfileStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ProfileStatus"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}overlay\0\u{1}address\0\u{1}slot\0\u{1}selected\0\u{1}connection\0\u{1}refused\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}overlay\0\u{1}address\0\u{1}slot\0\u{1}selected\0\u{1}connection\0\u{1}refused\0\u{3}exit_up\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -8792,6 +8858,7 @@ nonisolated extension Groupn_Agent_V1_ProfileStatus: SwiftProtobuf.Message, Swif
       case 6: try { try decoder.decodeSingularBoolField(value: &self.selected) }()
       case 7: try { try decoder.decodeSingularMessageField(value: &self._connection) }()
       case 8: try { try decoder.decodeSingularStringField(value: &self._refused) }()
+      case 9: try { try decoder.decodeSingularBoolField(value: &self._exitUp) }()
       default: break
       }
     }
@@ -8826,6 +8893,9 @@ nonisolated extension Groupn_Agent_V1_ProfileStatus: SwiftProtobuf.Message, Swif
     try { if let v = self._refused {
       try visitor.visitSingularStringField(value: v, fieldNumber: 8)
     } }()
+    try { if let v = self._exitUp {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 9)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -8838,6 +8908,7 @@ nonisolated extension Groupn_Agent_V1_ProfileStatus: SwiftProtobuf.Message, Swif
     if lhs.selected != rhs.selected {return false}
     if lhs._connection != rhs._connection {return false}
     if lhs._refused != rhs._refused {return false}
+    if lhs._exitUp != rhs._exitUp {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -9464,7 +9535,7 @@ nonisolated extension Groupn_Agent_V1_Reachability.Unreachable: SwiftProtobuf.Me
 
 nonisolated extension Groupn_Agent_V1_ServiceEntry: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ServiceEntry"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}peer\0\u{1}service\0\u{1}reachability\0\u{3}announced_level\0\u{3}local_level\0\u{3}effective_level\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}peer\0\u{1}service\0\u{1}reachability\0\u{3}announced_level\0\u{3}local_level\0\u{3}effective_level\0\u{3}local_level_for_profile\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -9478,6 +9549,7 @@ nonisolated extension Groupn_Agent_V1_ServiceEntry: SwiftProtobuf.Message, Swift
       case 4: try { try decoder.decodeSingularEnumField(value: &self.announcedLevel) }()
       case 5: try { try decoder.decodeSingularEnumField(value: &self._localLevel) }()
       case 6: try { try decoder.decodeSingularEnumField(value: &self.effectiveLevel) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.localLevelForProfile) }()
       default: break
       }
     }
@@ -9506,6 +9578,9 @@ nonisolated extension Groupn_Agent_V1_ServiceEntry: SwiftProtobuf.Message, Swift
     if self.effectiveLevel != .unspecified {
       try visitor.visitSingularEnumField(value: self.effectiveLevel, fieldNumber: 6)
     }
+    if self.localLevelForProfile != false {
+      try visitor.visitSingularBoolField(value: self.localLevelForProfile, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -9516,6 +9591,7 @@ nonisolated extension Groupn_Agent_V1_ServiceEntry: SwiftProtobuf.Message, Swift
     if lhs.announcedLevel != rhs.announcedLevel {return false}
     if lhs._localLevel != rhs._localLevel {return false}
     if lhs.effectiveLevel != rhs.effectiveLevel {return false}
+    if lhs.localLevelForProfile != rhs.localLevelForProfile {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -10119,7 +10195,7 @@ nonisolated extension Groupn_Agent_V1_AdapterStatus: SwiftProtobuf.Message, Swif
 
 nonisolated extension Groupn_Agent_V1_BundleSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".BundleSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}peer\0\u{1}exits\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}peer\0\u{1}exits\0\u{1}hub\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -10129,6 +10205,7 @@ nonisolated extension Groupn_Agent_V1_BundleSummary: SwiftProtobuf.Message, Swif
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularMessageField(value: &self._peer) }()
       case 2: try { try decoder.decodeRepeatedEnumField(value: &self.exits) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._hub) }()
       default: break
       }
     }
@@ -10145,12 +10222,61 @@ nonisolated extension Groupn_Agent_V1_BundleSummary: SwiftProtobuf.Message, Swif
     if !self.exits.isEmpty {
       try visitor.visitPackedEnumField(value: self.exits, fieldNumber: 2)
     }
+    try { if let v = self._hub {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Groupn_Agent_V1_BundleSummary, rhs: Groupn_Agent_V1_BundleSummary) -> Bool {
     if lhs._peer != rhs._peer {return false}
     if lhs.exits != rhs.exits {return false}
+    if lhs._hub != rhs._hub {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_BundleHub: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".BundleHub"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}overlay\0\u{1}name\0\u{1}replaces\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.overlay) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.replaces) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.overlay.isEmpty {
+      try visitor.visitSingularStringField(value: self.overlay, fieldNumber: 2)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 3)
+    }
+    if self.replaces != false {
+      try visitor.visitSingularBoolField(value: self.replaces, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_BundleHub, rhs: Groupn_Agent_V1_BundleHub) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.overlay != rhs.overlay {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.replaces != rhs.replaces {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

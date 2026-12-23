@@ -10,10 +10,16 @@
 //!   "exits": ["reality"]
 //! }
 //! ```
+//!
+//! `"hub": { "number": 2, "overlay": "10.67.0.0/24" }` makes it another hub's: the number stands
+//! for the hub's key, so two bundles with one number are for the same hub. Without it a bundle is
+//! hub 1's, on 10.66.0.0/24.
 
-use contract::{AgentError, BundleSummary};
+use contract::{AgentError, BundleHub, BundleSummary};
 use serde::Deserialize;
-use shared::{DeviceKind, Exit, Overlay, Peer};
+use shared::{DeviceKind, Exit, HostNumber, Overlay, Peer};
+
+use crate::agent::hubs;
 
 /// The `format` value every fake bundle carries.
 pub const FORMAT: &str = "groupn-fake-bundle/1";
@@ -24,6 +30,54 @@ struct FakeBundle {
     format: String,
     peer: Peer,
     exits: Vec<Exit>,
+    #[serde(default)]
+    hub: FakeHub,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FakeHub {
+    number: u8,
+    overlay: Overlay,
+}
+
+impl Default for FakeHub {
+    fn default() -> Self {
+        Self {
+            number: 1,
+            overlay: Overlay::DEFAULT,
+        }
+    }
+}
+
+/// The hub a bundle names, with the name a device that holds no other hub gives it.
+fn hub(number: u8, overlay: Overlay) -> BundleHub {
+    BundleHub {
+        id: hubs::hub_id(number),
+        name: hubs::default_name(overlay),
+        replaces: false,
+    }
+}
+
+/// The laptop-07 node at `host` on the sample hub `number`, which is called `name`.
+pub(crate) fn node(number: u8, name: &str, overlay: &str, host: u8) -> BundleSummary {
+    // The samples are fixed in this crate and checked by its tests, so they always parse.
+    let overlay: Overlay = overlay.parse().expect("a sample overlay is a /24");
+    BundleSummary {
+        peer: Peer::new(
+            "laptop-07".parse().expect("laptop-07 is a DNS label"),
+            DeviceKind::Node,
+            HostNumber::new(host).expect("a sample host number is in 2-254"),
+            Vec::new(),
+        )
+        .expect("a sample peer is valid"),
+        exits: vec![Exit::Reality],
+        overlay,
+        hub: Some(BundleHub {
+            name: name.parse().expect("a sample hub name is a DNS label"),
+            ..hub(number, overlay)
+        }),
+    }
 }
 
 /// Reads a fake bundle file, as `PreviewBundle` and `ImportBundle` receive it.
@@ -41,7 +95,8 @@ pub fn read(bytes: &[u8]) -> Result<BundleSummary, AgentError> {
         DeviceKind::Node => Ok(BundleSummary {
             peer: bundle.peer,
             exits: bundle.exits,
-            overlay: Overlay::DEFAULT,
+            overlay: bundle.hub.overlay,
+            hub: Some(hub(bundle.hub.number, bundle.hub.overlay)),
         }),
         DeviceKind::App => Err(AgentError::BundleForPhone {
             name: bundle.peer.name().clone(),
@@ -56,6 +111,7 @@ mod tests {
     use super::*;
 
     const NODE: &[u8] = include_bytes!("../fixtures/laptop-07.groupn");
+    const OFFICE: &[u8] = include_bytes!("../fixtures/laptop-07-office.groupn");
     const PHONE: &[u8] = include_bytes!("../fixtures/phone-03.groupn");
     const NOT_A_BUNDLE: &[u8] = include_bytes!("../fixtures/not-a-bundle.groupn");
 
@@ -69,6 +125,20 @@ mod tests {
             Ipv4Addr::new(10, 66, 0, 21)
         );
         assert_eq!(summary.exits, vec![Exit::Reality]);
+        assert_eq!(summary.hub.unwrap().name.as_str(), "hub-66");
+    }
+
+    #[test]
+    fn test_read_a_bundle_that_names_its_hub_gives_that_hubs_overlay_and_name() {
+        let summary = read(OFFICE).unwrap();
+        let hub = summary.hub.clone().unwrap();
+        assert_eq!(
+            summary.peer.address(summary.overlay),
+            Ipv4Addr::new(10, 67, 0, 12)
+        );
+        assert_eq!(hub.id, hubs::hub_id(2));
+        assert_eq!(hub.name.as_str(), "hub-67");
+        assert_ne!(hub.id, read(NODE).unwrap().hub.unwrap().id);
     }
 
     #[test]

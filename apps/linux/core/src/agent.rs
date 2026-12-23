@@ -34,6 +34,8 @@ use crate::{
         AdminAnswer, AdminDone, AdminFailure, AdminRequest,
         ssh::{self, SshAgentClient},
     },
+    first_run::ImportRequest,
+    hubs::HubCall,
     lan::SavedServices,
     network::AdapterChange,
     rules::{ChangeAnswer, RuleChange},
@@ -175,21 +177,17 @@ impl Gateway {
         }))
     }
 
-    /// Imports a bundle, and connects with `start_profile` when `connect` is set.
+    /// Imports a bundle, and connects with its start profile when `connect` is set. The hub to
+    /// connect after is a [`HubCall::Connect`] of its own.
     ///
     /// # Errors
     /// The agent's refusal, or why it did not answer.
-    pub async fn import_bundle(
-        &self,
-        bundle: Vec<u8>,
-        start_profile: Profile,
-        connect: bool,
-    ) -> Result<BundleSummary, CallFailure> {
+    pub async fn import_bundle(&self, import: ImportRequest) -> Result<BundleSummary, CallFailure> {
         let request = v1::ImportBundleRequest {
-            bundle,
-            start_profile: profile_value(start_profile),
-            connect,
-            name: None,
+            bundle: import.bundle,
+            start_profile: profile_value(import.start_profile),
+            connect: import.connect,
+            name: import.name,
         };
         let response = self
             .unary(|mut agent| async move { agent.import_bundle(request).await })
@@ -198,6 +196,67 @@ impl Gateway {
             v1::import_bundle_response::Result::Summary(summary) => Ok(summary),
             v1::import_bundle_response::Result::Error(error) => Err(error),
         }))
+    }
+
+    /// Changes one hub: selects, connects, disconnects, renames or removes it.
+    ///
+    /// # Errors
+    /// The agent's refusal (its network is in use, a name that is not one, no such hub), or why
+    /// it did not answer.
+    pub async fn change_hub(&self, call: HubCall) -> Result<(), CallFailure> {
+        let profile = call.hub().to_text();
+        match call {
+            HubCall::Select(_) => {
+                let request = v1::SelectProfileRequest { profile };
+                let response = self
+                    .unary(|mut agent| async move { agent.select_profile(request).await })
+                    .await?;
+                answer(response.result.map(|result| match result {
+                    v1::select_profile_response::Result::Done(_) => Ok(()),
+                    v1::select_profile_response::Result::Error(error) => Err(error),
+                }))
+            }
+            HubCall::Connect(_) => {
+                let request = v1::ConnectProfileRequest { profile };
+                let response = self
+                    .unary(|mut agent| async move { agent.connect_profile(request).await })
+                    .await?;
+                answer(response.result.map(|result| match result {
+                    v1::connect_profile_response::Result::Done(_) => Ok(()),
+                    v1::connect_profile_response::Result::Error(error) => Err(error),
+                }))
+            }
+            HubCall::Disconnect(_) => {
+                let request = v1::DisconnectProfileRequest { profile };
+                let response = self
+                    .unary(|mut agent| async move { agent.disconnect_profile(request).await })
+                    .await?;
+                answer(response.result.map(|result| match result {
+                    v1::disconnect_profile_response::Result::Done(_) => Ok(()),
+                    v1::disconnect_profile_response::Result::Error(error) => Err(error),
+                }))
+            }
+            HubCall::Rename(_, name) => {
+                let request = v1::RenameProfileRequest { profile, name };
+                let response = self
+                    .unary(|mut agent| async move { agent.rename_profile(request).await })
+                    .await?;
+                answer(response.result.map(|result| match result {
+                    v1::rename_profile_response::Result::Name(_) => Ok(()),
+                    v1::rename_profile_response::Result::Error(error) => Err(error),
+                }))
+            }
+            HubCall::Remove(_) => {
+                let request = v1::RemoveProfileRequest { profile };
+                let response = self
+                    .unary(|mut agent| async move { agent.remove_profile(request).await })
+                    .await?;
+                answer(response.result.map(|result| match result {
+                    v1::remove_profile_response::Result::Done(_) => Ok(()),
+                    v1::remove_profile_response::Result::Error(error) => Err(error),
+                }))
+            }
+        }
     }
 
     /// Picks the profile. While up or down the tunnel restarts with it; while off it is the one
@@ -284,6 +343,20 @@ impl Gateway {
             v1::set_service_level_response::Result::Done(_) => Ok(()),
             v1::set_service_level_response::Result::Error(error) => Err(error),
         }))
+    }
+
+    /// Sends a service's level changes in order, stopping at the first refusal.
+    ///
+    /// # Errors
+    /// The first refusal, or why the agent did not answer; the changes before it stay.
+    pub async fn set_service_levels(
+        &self,
+        changes: Vec<ServiceLevelChange>,
+    ) -> Result<(), CallFailure> {
+        for change in changes {
+            self.set_service_level(change).await?;
+        }
+        Ok(())
     }
 
     /// Sends an adapter change's rules in order, stopping at the first refusal.
@@ -433,8 +506,8 @@ impl Gateway {
         }))
     }
 
-    /// Parses `value` as the agent does and adds it to the end of `list`; returns the rule as
-    /// stored.
+    /// Parses `value` as the agent does and adds it to the end of `list`, going through the hub
+    /// `through` names, else the selected one; returns the rule as stored.
     ///
     /// # Errors
     /// The value is not a rule, a list holds it already, or why the agent did not answer.
@@ -443,12 +516,13 @@ impl Gateway {
         list: RuleListKind,
         value: &str,
         domain_match: DomainMatch,
+        through: Option<String>,
     ) -> Result<RoutingRule, CallFailure> {
         let request = v1::AddRuleRequest {
             list: v1::RuleList::from(list).into(),
             value: value.to_owned(),
             domain_match: v1::DomainMatch::from(domain_match).into(),
-            profile: None,
+            profile: through,
         };
         let response = self
             .unary(|mut agent| async move { agent.add_rule(request).await })
@@ -460,7 +534,8 @@ impl Gateway {
     }
 
     /// Replaces `rule` with `value` in `list`: in its place when it stays in its list, at the
-    /// end of the other list otherwise. Returns the rule as stored.
+    /// end of the other list otherwise. `through` names its hub, empty for the selected one;
+    /// `None` leaves it. Returns the rule as stored.
     ///
     /// # Errors
     /// No list holds `rule`, the value is not a rule or is in a list already, or why the agent
@@ -471,13 +546,14 @@ impl Gateway {
         list: RuleListKind,
         value: &str,
         domain_match: DomainMatch,
+        through: Option<String>,
     ) -> Result<RoutingRule, CallFailure> {
         let request = v1::UpdateRuleRequest {
             rule: Some(rule.into()),
             list: v1::RuleList::from(list).into(),
             value: value.to_owned(),
             domain_match: v1::DomainMatch::from(domain_match).into(),
-            profile: None,
+            profile: through,
         };
         let response = self
             .unary(|mut agent| async move { agent.update_rule(request).await })
@@ -532,8 +608,9 @@ impl Gateway {
                 list,
                 value,
                 domain_match,
+                through,
             } => self
-                .add_rule(list, &value, domain_match)
+                .add_rule(list, &value, domain_match, through)
                 .await
                 .map(|_| None),
             RuleChange::Update {
@@ -541,8 +618,9 @@ impl Gateway {
                 list,
                 value,
                 domain_match,
+                through,
             } => self
-                .update_rule(rule, list, &value, domain_match)
+                .update_rule(rule, list, &value, domain_match, through)
                 .await
                 .map(|_| None),
             RuleChange::Remove(rule) => self.remove_rule(rule).await.map(|()| None),

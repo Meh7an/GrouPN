@@ -55,6 +55,8 @@ public struct ServiceRow: Sendable, Equatable, Identifiable {
     public var accessLine: String
     /// The level menu's checked choice.
     public var levelChoice: LevelChoice
+    /// This device's own level is for the selected hub alone.
+    public var isForHub: Bool
     /// The menu's first choice: the peer's level, named.
     public var defaultChoice: String
     /// From the saved list: reachable now by its level.
@@ -162,8 +164,9 @@ public struct LanSnapshot: Sendable {
         )
     }
 
-    /// A service's row, with the one action its state calls for.
-    public func row(_ entry: ServiceEntry, _ text: LanText) -> ServiceRow {
+    /// A service's row, with the one action its state calls for; `hub` names the selected hub
+    /// where there are several.
+    public func row(_ entry: ServiceEntry, _ text: LanText, hub: String? = nil) -> ServiceRow {
         let service = entry.service
         let address = find(entry.peer).map(Self.addressOf) ?? ""
         let endpoint = LanText.endpoint(address, service.port)
@@ -186,7 +189,7 @@ public struct LanSnapshot: Sendable {
         let port = LanText.port(service.transport, service.port)
         let state = LanText.reachName(reach)
         let note = text.reachNote(entry.reachability)
-        let access = LevelText.accessLine(entry)
+        let access = LevelText.accessLine(entry, hub: hub)
         return ServiceRow(
             peer: entry.peer,
             name: service.name,
@@ -205,6 +208,7 @@ public struct LanSnapshot: Sendable {
             portNumber: service.port,
             accessLine: access,
             levelChoice: LevelText.choiceOf(entry),
+            isForHub: entry.hasLocalLevel && entry.localLevelForProfile,
             defaultChoice: LevelText.defaultChoice(entry)
         )
     }
@@ -212,7 +216,7 @@ public struct LanSnapshot: Sendable {
     /// A service's row from the list saved at the last sync, while off or in the Internet
     /// profile: whether its level keeps it reachable now, and Copy only then, and only with
     /// its peer's address known.
-    public func savedRow(_ entry: ServiceEntry, off: Bool) -> ServiceRow {
+    public func savedRow(_ entry: ServiceEntry, off: Bool, hub: String? = nil) -> ServiceRow {
         let service = entry.service
         let address = find(entry.peer).map(Self.addressOf) ?? ""
         let endpoint = LanText.endpoint(address, service.port)
@@ -221,7 +225,7 @@ public struct LanSnapshot: Sendable {
         let state =
             kept
             ? Strings.serviceKept : off ? Strings.serviceNotWhileOff : Strings.serviceNotInProfile
-        let access = LevelText.accessLine(entry)
+        let access = LevelText.accessLine(entry, hub: hub)
         return ServiceRow(
             peer: entry.peer,
             name: service.name,
@@ -240,6 +244,7 @@ public struct LanSnapshot: Sendable {
             portNumber: service.port,
             accessLine: access,
             levelChoice: LevelText.choiceOf(entry),
+            isForHub: entry.hasLocalLevel && entry.localLevelForProfile,
             defaultChoice: LevelText.defaultChoice(entry),
             isKept: kept
         )

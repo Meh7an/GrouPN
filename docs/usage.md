@@ -28,6 +28,25 @@ fallback** when the hub has one set up. Changing either while connected applies 
 Service levels, routing rules for domains, addresses and applications, and the choice of network
 adapter refine what the profile does: see [routing.md](routing.md).
 
+## Several hubs
+
+A device can join more than one hub. On macOS and Linux, **More**, **Hubs** lists them; the
+Windows app does not have this page yet, so use `groupn profiles` there.
+
+- **Add Hub…** takes a bundle from another hub's admin. The review says whether it adds a hub or
+  replaces the keys and address of one you have.
+- **The selected hub** sets the profile, the exit route, and the peers and services you see. Pick
+  another one on the page or in the tray.
+- **Other connected hubs** carry their own LAN and the rules that name them
+  ([routing.md](routing.md#rules-for-one-hub)). Connect and disconnect each on its own.
+- Two hubs on the same network range cannot be connected at once; the page says which to
+  disconnect first.
+- **Rename** changes the name on this device only. **Remove** deletes the hub's keys here; its
+  rules stay and do nothing until you add the hub again. Select another hub before you remove the
+  selected one.
+
+With one hub, everything looks and works as it does without this page.
+
 ## Peers and services
 
 **Peers** lists every device on the network, phones included, with whether it is online now,

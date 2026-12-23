@@ -469,6 +469,8 @@ message AgentStatus {
   // and from an agent before revision 23; `connection`, `selection` and `address` above stay the
   // selected profile's.
   repeated ProfileStatus profiles = 12;
+  // How many hub profiles the device can hold (revision 25); 0 from an agent that does not say.
+  uint32 max_profiles = 13;
 }
 
 // One hub profile (revision 23).
@@ -491,6 +493,11 @@ message ProfileStatus {
   // Why the agent did not connect it although asked, such as an overlay that overlaps another
   // connected profile's; unset otherwise.
   optional string refused = 8;
+  // Whether its hub's exit answers, which is all a rule that names the hub needs (revision 25).
+  // An off profile that a rule names keeps its exit, so this is set while `connection` is off.
+  // Unset while the exit is not kept, or was not tried yet, and from an agent before
+  // revision 25.
+  optional bool exit_up = 9;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -636,6 +643,9 @@ message ServiceEntry {
   // The level that applies on this device: local_level if set, else announced_level
   // (revision 11).
   AccessLevel effective_level = 6;
+  // Whether local_level is for the selected hub profile alone, and not for every profile
+  // (revision 25). False without a local_level.
+  bool local_level_for_profile = 7;
 }
 
 message ServiceList {
@@ -874,6 +884,21 @@ message BundleSummary {
   Peer peer = 1;
   // The exit routes it can use.
   repeated Exit exits = 2;
+  // The hub it is from (revision 25); unset from an agent before that.
+  BundleHub hub = 3;
+}
+
+// The hub of a bundle, and what an import does with it (revision 25).
+message BundleHub {
+  // The hub's id, as in ProfileStatus.id.
+  string id = 1;
+  // Its overlay network, such as "10.67.0.0/24".
+  string overlay = 2;
+  // The name the hub profile gets when the import gives none: the name it has already, or a new
+  // hub's default, such as "hub-67".
+  string name = 3;
+  // Whether this device already has the hub, so an import replaces its keys and address.
+  bool replaces = 4;
 }
 
 // ----------------------------------------------------------------------------------------------

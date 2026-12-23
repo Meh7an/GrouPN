@@ -303,6 +303,7 @@ mod tests {
             adapters: Vec::new(),
             adapter_enforcement: shared::AdapterEnforcement::NotYet,
             address: Some(Ipv4Addr::new(10, 66, 0, 202)),
+            max_profiles: 8,
             health: None,
             profiles: Vec::new(),
         };

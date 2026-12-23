@@ -21,12 +21,36 @@ struct TrayMenuTests {
         return model
     }
 
-    @Test func connectedHoldsTheWindowsTrayItems() {
-        let menu = TrayMenu(
-            status: status(Statuses.connected()),
+    func menu(_ status: AgentStatus?, isReconnecting: Bool = false) -> TrayMenu {
+        TrayMenu(
+            status: self.status(status),
             peers: TrayPeers(),
-            isReconnecting: false
+            canChangeHubs: true,
+            isReconnecting: isReconnecting
         )
+    }
+
+    @Test func severalHubsAreNamedAndGetASubmenu() {
+        let menu = menu(SampleHubs.status(SampleHubs.three()))
+
+        #expect(menu.stateLine == "GrouPN · home connected in Full")
+        #expect(menu.heroLabel == "Disconnect home")
+        #expect(menu.hubs.map(\.name) == ["home", "office", "lab"])
+        #expect(menu.hubs.map(\.isSelected) == [true, false, false])
+        #expect(menu.hubs.map(\.isOn) == [true, true, false])
+        #expect(menu.canChangeHubs)
+        #expect(!self.menu(Statuses.connected(), isReconnecting: true).canChangeHubs)
+    }
+
+    @Test func oneHubLeavesTheMenuAsItWas() {
+        let one = SampleHubs.status(Array(SampleHubs.three().prefix(1)))
+
+        #expect(menu(one) == menu(Statuses.connected()))
+        #expect(menu(one).hubs.isEmpty)
+    }
+
+    @Test func connectedHoldsTheWindowsTrayItems() {
+        let menu = menu(Statuses.connected())
 
         #expect(menu.stateLine == "GrouPN · Connected in Full")
         #expect(menu.heroLabel == "Disconnect")
@@ -43,7 +67,7 @@ struct TrayMenuTests {
     }
 
     @Test func offOffersConnectAndQuitsPlainly() {
-        let menu = TrayMenu(status: status(Statuses.off()), peers: TrayPeers(), isReconnecting: false)
+        let menu = menu(Statuses.off())
 
         #expect(menu.stateLine == "GrouPN · Off")
         #expect(menu.heroLabel == "Connect")
@@ -51,7 +75,7 @@ struct TrayMenuTests {
     }
 
     @Test func anUnreachableServiceTurnsTheActionsOff() {
-        let menu = TrayMenu(status: status(nil), peers: TrayPeers(), isReconnecting: false)
+        let menu = menu(nil)
 
         #expect(menu.stateLine == "GrouPN · Can't reach the service")
         #expect(!menu.isHeroEnabled)
@@ -62,11 +86,7 @@ struct TrayMenuTests {
     }
 
     @Test func reconnectingToTheServiceHoldsTheActionsBack() {
-        let menu = TrayMenu(
-            status: status(Statuses.connected()),
-            peers: TrayPeers(),
-            isReconnecting: true
-        )
+        let menu = menu(Statuses.connected(), isReconnecting: true)
 
         #expect(!menu.isHeroEnabled)
         #expect(!menu.canSwitch)

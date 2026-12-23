@@ -4,6 +4,7 @@
 
 use groupn_linux_core::{
     admin::Section,
+    hubs::HubCall,
     lan::{LevelChoice, ServiceRow},
     network::AdapterChoice,
     rules::RuleFilter,
@@ -11,7 +12,7 @@ use groupn_linux_core::{
     status::Switch,
 };
 use shared::{
-    AccessLevel, AdapterId, AppId, DeviceKind, DomainMatch, Exit, Protocol, RoutingRule,
+    AccessLevel, AdapterId, AppId, DeviceKind, DomainMatch, Exit, ProfileId, Protocol, RoutingRule,
     RuleListKind,
 };
 use tokio::sync::mpsc::UnboundedSender;
@@ -39,6 +40,8 @@ pub enum DialogKind {
     Preferences,
     AppPicker,
     BundleCode,
+    RenameHub,
+    RemoveHub,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +50,22 @@ pub enum Intent {
     Connect,
     /// A profile or exit route picked in the window or the tray.
     Switch(Switch),
+    /// Manage Hubs and Change Hub: the Hubs page.
+    ShowHubs,
+    /// The Hubs page's Add Hub.
+    AddHub,
+    /// A hub picked, connected or disconnected on the Hubs page or in the tray.
+    ChangeHub(HubCall),
+    /// Copies this device's address on a hub.
+    CopyHubAddress(String),
+    /// Opens the rename dialog for a hub.
+    RenameHub(ProfileId),
+    HubNameInput(String),
+    SaveHubName,
+    /// Asks to confirm removing a hub.
+    AskRemoveHub(ProfileId),
+    /// The confirmation's Remove, for this hub.
+    RemoveHub(ProfileId),
     ShowExitDialog,
     ChooseExit(Exit),
     UseExit,
@@ -76,6 +95,8 @@ pub enum Intent {
     SaveService,
     /// A peer service row's access level menu.
     SetServiceLevel(Box<ServiceRow>, LevelChoice),
+    /// The menu's "Only While home Is Selected".
+    SetServiceHubOnly(Box<ServiceRow>, bool),
     /// Status's kept services row: shows the Services view.
     ShowServicesView,
     /// Status's Network row and the primary menu: the Network Adapters page.
@@ -89,6 +110,8 @@ pub enum Intent {
     ChooseApp(AppId),
     BrowseApp,
     AppList(RuleListKind),
+    /// The app rule's hub, by its place in the Through list.
+    AppThrough(usize),
     AddApp,
     /// Copies the command that starts a program in its rule's group.
     CopyCommand(String),
@@ -100,6 +123,8 @@ pub enum Intent {
     RuleValue(String),
     RuleMatch(DomainMatch),
     RuleList(RuleListKind),
+    /// The rule's hub, by its place in the Through list.
+    RuleThrough(usize),
     SaveRule,
     MoveRule(RoutingRule),
     RemoveRule(RoutingRule),

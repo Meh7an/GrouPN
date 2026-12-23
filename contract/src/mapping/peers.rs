@@ -6,11 +6,11 @@ use shared::{
 };
 
 use super::{
-    EnumField, convert, convert_all, decode_enums, encode_enums, number, optional_timestamp, parse,
-    parse_all, required, required_timestamp, timestamp,
+    EnumField, convert, convert_all, convert_optional, decode_enums, encode_enums, number,
+    optional_timestamp, parse, parse_all, required, required_timestamp, timestamp,
 };
 use crate::{
-    BundleSummary, MappingError,
+    BundleHub, BundleSummary, MappingError,
     v1::{self, presence},
 };
 
@@ -240,6 +240,12 @@ impl From<BundleSummary> for v1::BundleSummary {
         Self {
             peer: Some(InOverlay::new(summary.peer, summary.overlay).into()),
             exits: encode_enums(summary.exits),
+            hub: summary.hub.map(|hub| v1::BundleHub {
+                id: hub.id.to_text(),
+                overlay: summary.overlay.to_string(),
+                name: hub.name.to_string(),
+                replaces: hub.replaces,
+            }),
         }
     }
 }
@@ -260,6 +266,20 @@ impl TryFrom<v1::BundleSummary> for BundleSummary {
             peer: convert(summary.peer, "BundleSummary.peer")?,
             exits: decode_enums(summary.exits, "BundleSummary.exits")?,
             overlay,
+            hub: convert_optional(summary.hub)?,
+        })
+    }
+}
+
+impl TryFrom<v1::BundleHub> for BundleHub {
+    type Error = MappingError;
+
+    /// The overlay is read from the peer's address, as [`BundleSummary`] says.
+    fn try_from(hub: v1::BundleHub) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: parse(&hub.id, "BundleHub.id")?,
+            name: parse(&hub.name, "BundleHub.name")?,
+            replaces: hub.replaces,
         })
     }
 }

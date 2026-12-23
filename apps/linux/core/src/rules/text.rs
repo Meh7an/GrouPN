@@ -22,14 +22,22 @@ pub fn parse(text: &str, domain_match: DomainMatch) -> Result<RoutingRule, Strin
     RoutingRule::parse(input, domain_match).map_err(|error| refusal(input, &error))
 }
 
-/// Whether the value is an address or a range rather than a domain: the form then hides its
-/// Match choice.
+/// Whether the value is an address, a range or ports rather than a domain: the form then hides
+/// its Match choice. No domain has a slash.
 pub fn looks_like_address(text: &str) -> bool {
     let input = text.trim();
     !input.is_empty()
-        && input
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'.' || byte == b'/')
+        && (input.contains('/')
+            || input
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.'))
+}
+
+/// Whether the value is written as ports, so that the form says what port rules cover.
+pub fn looks_like_ports(text: &str) -> bool {
+    text.trim().split_once('/').is_some_and(|(protocol, _)| {
+        protocol.eq_ignore_ascii_case("tcp") || protocol.eq_ignore_ascii_case("udp")
+    })
 }
 
 /// How the rule matches, as a row's line says it: "And subdomains".
@@ -82,6 +90,10 @@ pub fn overrides(rule: &RoutingRule, broader: &RoutingRule) -> bool {
         }
         (RoutingRule::Ip(address), RoutingRule::Cidr(outer)) => outer.contains(*address),
         (RoutingRule::Cidr(inner), RoutingRule::Cidr(outer)) => outer.contains(inner.network()),
+        (RoutingRule::Port(inner), RoutingRule::Port(outer)) => {
+            outer.holds(inner.protocol(), inner.first().get())
+                && outer.holds(inner.protocol(), inner.last().get())
+        }
         _ => false,
     }
 }
@@ -100,6 +112,7 @@ fn refusal(input: &str, error: &ValidationError) -> String {
         ValidationError::Address { .. } if input.contains('/') => {
             strings::rule_range_invalid(input)
         }
+        ValidationError::Ports { .. } => strings::rule_ports_invalid(input),
         ValidationError::Domain { problem, .. } => match problem {
             DomainProblem::NotAscii => strings::rule_domain_not_ascii(input),
             DomainProblem::TooLong => strings::rule_domain_too_long(input, MAX_DOMAIN_CHARS),

@@ -97,6 +97,9 @@ const STYLESHEET: &str = "
 .groupn-rule-tag.never {
   border: 2px dashed var(--groupn-route-direct);
 }
+.groupn-rule-tag.inactive {
+  border: 2px dotted var(--groupn-route-direct);
+}
 .groupn-address label.title {
   font-family: monospace;
 }

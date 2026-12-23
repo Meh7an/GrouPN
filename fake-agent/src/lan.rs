@@ -140,6 +140,36 @@ impl Lan {
         lan
     }
 
+    /// Nobody at all, until a device is placed on it.
+    pub const fn alone() -> Self {
+        Self {
+            peers: Vec::new(),
+            services: Vec::new(),
+        }
+    }
+
+    /// The LAN of a hub that is not the first sample's: `device`, and one node with one service.
+    pub fn office(device: &Peer) -> Self {
+        let mut lan = Self {
+            peers: vec![fake_peer(
+                "build-01",
+                DeviceKind::Node,
+                15,
+                &[],
+                Seen::Online { seconds_ago: 20 },
+            )],
+            services: vec![entry(
+                "build-01",
+                "Build pages",
+                Protocol::Tcp,
+                8080,
+                Reachability::NotChecked,
+            )],
+        };
+        lan.place(device, &[]);
+        lan
+    }
+
     /// Every peer with its presence as of `now`.
     pub fn peers(&self, now: Timestamp) -> PeerList {
         let peers = self

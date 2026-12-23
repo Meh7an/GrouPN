@@ -32,14 +32,27 @@ public struct TrayChoice<Value: Sendable & Equatable>: Sendable, Equatable {
     public var isEnabled: Bool
 }
 
+/// A hub in the menu's Hubs submenu: a dot while selected, a check while it is not off.
+public struct TrayHub: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var isSelected: Bool
+    public var isOn: Bool
+}
+
 /// The menu-bar item's right-click menu, with the Windows tray menu's items: the state line,
-/// the hero's action, the Profile and Exit Route submenus, Copy My Address, Copy Peer Address,
-/// Open GrouPN and Quit. Every item also lives in the main window.
+/// the hero's action, the Hubs submenu where there are several, the Profile and Exit Route
+/// submenus, Copy My Address, Copy Peer Address, Open GrouPN and Quit. Every item also lives in
+/// the main window.
 public struct TrayMenu: Sendable, Equatable {
     /// The menu's first line, disabled: "GrouPN · Connected in Full".
     public var stateLine: String
     public var heroLabel: String
     public var isHeroEnabled: Bool
+    /// The Hubs submenu's hubs, by slot; empty with one hub, which has no submenu.
+    public var hubs: [TrayHub]
+    /// Whether the Hubs submenu takes a pick now.
+    public var canChangeHubs: Bool
     public var profiles: [TrayChoice<Profile>]
     public var exits: [TrayChoice<Exit>]
     /// Whether the Profile and Exit Route submenus take a pick now.
@@ -50,11 +63,25 @@ public struct TrayMenu: Sendable, Equatable {
     public var quitLabel: String
 
     @MainActor
-    public init(status: StatusModel, peers: TrayPeers, isReconnecting: Bool) {
+    public init(
+        status: StatusModel,
+        peers: TrayPeers,
+        canChangeHubs: Bool,
+        isReconnecting: Bool
+    ) {
         let hasProfile = status.hasProfile
         stateLine = Strings.trayLine(Self.state(of: status))
-        heroLabel = status.actionLabel
+        heroLabel = status.trayActionLabel
         isHeroEnabled = hasProfile && status.isReachable && !isReconnecting
+        hubs = status.severalHubs.map { hub in
+            TrayHub(
+                id: hub.id,
+                name: hub.name,
+                isSelected: hub.selected,
+                isOn: HubState(hub) != .off
+            )
+        }
+        self.canChangeHubs = canChangeHubs && !isReconnecting
         profiles = Names.profiles.map { profile in
             TrayChoice(
                 value: profile,
@@ -84,6 +111,15 @@ public struct TrayMenu: Sendable, Equatable {
         guard status.isReachable else { return Strings.trayUnreachable }
         guard status.hasProfile else { return Strings.trayNotSetUp }
         let name = status.profile.map(Names.name(of:)) ?? ""
+        if let hub = status.status.namedHub {
+            return switch status.heroState {
+            case .connected: Strings.trayHubConnected(hub, name)
+            case .connecting: Strings.trayHubConnecting(hub, name)
+            case .reconnecting: Strings.trayHubReconnecting(hub, name)
+            case .down: Strings.trayDown
+            case .off, .offRules: Strings.hubNowOff(hub)
+            }
+        }
         switch status.heroState {
         case .connected: return Strings.trayConnected(name)
         case .connecting: return Strings.trayConnecting(name)

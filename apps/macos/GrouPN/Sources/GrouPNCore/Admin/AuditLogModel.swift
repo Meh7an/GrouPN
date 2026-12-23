@@ -165,6 +165,13 @@ public final class AuditLogModel {
         isLoaded && rows.isEmpty && error == nil
     }
 
+    /// Forgets what was read from the hub before.
+    func forget() {
+        rows = []
+        isLoaded = false
+        error = nil
+    }
+
     public func load() async {
         isLoading = true
         defer { isLoading = false }

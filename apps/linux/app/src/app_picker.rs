@@ -1,6 +1,7 @@
 //! The Add an App Rule dialog (the M3.4 canvas, "Add an app rule"): a search over the menu's
 //! apps and the ones running now, each with its icon, name and where it is; Browse for a
-//! program or a `.desktop` file; the list to add it to; and Add, named for the app.
+//! program or a `.desktop` file; the list to add it to, and the hub it goes through where there
+//! are several; and Add, named for the app.
 
 use std::{
     cell::{Cell, RefCell},
@@ -16,7 +17,7 @@ use shared::RuleListKind;
 
 use crate::{
     admin_view::name_row,
-    dialogs::{announce, content, frame, primary, show_error, text},
+    dialogs::{ThroughField, announce, content, frame, primary, show_error, text},
     intent::{self, DialogKind, Intent, Sink},
     rules_view::app_icon,
 };
@@ -33,6 +34,7 @@ pub struct AppPickerDialog {
     error: gtk::Label,
     always: gtk::CheckButton,
     never: gtk::CheckButton,
+    through: ThroughField,
     add: gtk::Button,
     updating: Rc<Cell<bool>>,
     shown: RefCell<Option<Vec<AppChoice>>>,
@@ -150,11 +152,21 @@ impl AppPickerDialog {
         body.append(&stack);
         body.append(&browse);
         body.append(&lists);
+        let through = ThroughField::new(sink, Intent::AppThrough);
+        body.append(&through.root);
+        // The hub field makes the dialog taller than a small window.
+        let scrolled = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .child(&body)
+            .build();
+        let frame_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        frame_content.append(&scrolled);
 
         let dialog = frame(
             strings::APP_PICKER_TITLE,
             &add,
-            &body,
+            &frame_content,
             DialogKind::AppPicker,
             sink,
         );
@@ -168,6 +180,7 @@ impl AppPickerDialog {
             error,
             always,
             never,
+            through,
             add,
             updating,
             shown: RefCell::new(None),
@@ -241,6 +254,7 @@ impl AppPickerDialog {
         }
         off.set_sensitive(!picker.is_saving());
         on.set_sensitive(!picker.is_saving());
+        self.through.render(picker.through(), picker.is_saving());
         self.add.set_label(&picker.add_label());
         self.add.set_sensitive(!picker.is_saving());
         self.updating.set(false);

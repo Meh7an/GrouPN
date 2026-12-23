@@ -4,7 +4,8 @@
 //! - [`status::StatusModel`]: the Status view, the tray and its menu, read from one agent status,
 //!   with the profile and exit route pickers.
 //! - [`shell::Shell`]: which page and view the window shows, holding every page's model.
-//! - [`first_run::FirstRun`]: the single first-run page, also used by More, Import Bundle.
+//! - [`first_run::FirstRun`]: the single first-run page, also used to add or replace a hub.
+//! - [`hubs::HubsModel`]: the Hubs page, its dialogs, and the hubs the other views name.
 //! - [`lan::LanModel`]: the Peers and Services views and a peer's page.
 //! - [`local::LocalServices`]: this device's services and the service dialog.
 //! - [`address::AddressChange`]: the Change My Address dialog.
@@ -35,6 +36,7 @@ pub mod apps;
 pub mod call;
 pub mod diagnostics;
 pub mod first_run;
+pub mod hubs;
 pub mod lan;
 pub mod local;
 pub mod names;

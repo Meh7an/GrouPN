@@ -11,8 +11,12 @@ pub mod text;
 
 use std::{net::Ipv4Addr, time::Duration};
 
-use contract::{ServiceLevelChange, ServiceView};
-use shared::{AgentStatus, ConnectionState, DeviceKind, Profile, Timestamp, api::PeerList};
+pub use contract::ServiceLevelChange;
+use contract::ServiceView;
+use shared::{
+    AccessLevel, AgentStatus, ConnectionState, DeviceKind, Profile, ProfileId, Timestamp,
+    api::PeerList,
+};
 
 pub use self::{
     levels::LevelChoice,
@@ -100,6 +104,10 @@ enum Phase {
 pub struct LanModel {
     time: Box<dyn TimeText>,
     own: Option<Ipv4Addr>,
+    /// The selected hub, whose lists these are.
+    hub: Option<ProfileId>,
+    /// Its name, which the pages show where there are several hubs.
+    hub_name: Option<String>,
     phase: Phase,
     internet: bool,
     connected: bool,
@@ -148,6 +156,8 @@ impl LanModel {
         Self {
             time,
             own: None,
+            hub: None,
+            hub_name: None,
             phase: Phase::None,
             internet: false,
             connected: false,
@@ -282,6 +292,34 @@ impl LanModel {
         if self.saved_mode() != saved_before {
             self.drop_saved();
         }
+        let selected = status.profiles.iter().find(|hub| hub.selected);
+        self.hub_name = selected
+            .filter(|_| status.profiles.len() > 1)
+            .map(|hub| hub.name.to_string());
+        let hub = selected.map(|hub| hub.id);
+        if hub != self.hub {
+            if self.hub.is_some() {
+                self.start_over();
+            }
+            self.hub = hub;
+        }
+    }
+
+    /// Another hub was selected: its lists take the place of the ones before, read at once where
+    /// they show.
+    fn start_over(&mut self) {
+        self.generation += 1;
+        self.error = None;
+        self.snapshot = None;
+        self.known_peers = None;
+        self.drop_saved();
+        self.read_now = self.wants_reads();
+    }
+
+    /// The selected hub's name, which the pages show beside a way to change it; `None` with one
+    /// hub.
+    pub fn hub_name(&self) -> Option<&str> {
+        self.hub_name.as_deref()
     }
 
     /// The agent stopped answering: the window shows its own page; stop reading.
@@ -394,43 +432,91 @@ impl LanModel {
         self.level_changed.as_deref()
     }
 
-    /// Sets this device's own level for a row's service from its menu; the default choice
-    /// clears it. Returns the change to send, or `None` when it is the row's choice already or
-    /// another change is on its way.
+    /// Sets this device's own level for a row's service from its menu, for the hub alone where
+    /// the row's level is; the default choice clears it. Returns the changes to send, in order,
+    /// or `None` when it is the row's choice already or another change is on its way.
     pub fn begin_set_level(
         &mut self,
         row: &ServiceRow,
         choice: LevelChoice,
-    ) -> Option<ServiceLevelChange> {
+    ) -> Option<Vec<ServiceLevelChange>> {
         if self.level_busy || row.level_choice == choice {
             return None;
         }
-        let change = ServiceLevelChange {
-            peer: row.peer.parse().ok()?,
-            protocol: row.protocol,
-            port: row.port_number.try_into().ok()?,
-            level: choice.level(),
-            profile: None,
+        let changes = match (row.is_for_hub, choice) {
+            // Clearing only the hub's level would bring back one set for every hub.
+            (true, LevelChoice::Default) => {
+                vec![self.level_for_hub(row, None)?, level_for_all(row, None)?]
+            }
+            (true, LevelChoice::Level(level)) => vec![self.level_for_hub(row, Some(level))?],
+            (false, _) => vec![level_for_all(row, choice.level())?],
         };
+        self.start_level(strings::level_changed(&row.name, &row.level_word(choice)));
+        Some(changes)
+    }
+
+    /// Makes this device's own level for a row's service count only while the selected hub is
+    /// selected, or for every hub again: the new one is set before the old one is cleared, so
+    /// the service keeps its level throughout. `None` for a row that follows its peer's choice.
+    pub fn begin_set_hub_only(
+        &mut self,
+        row: &ServiceRow,
+        hub_only: bool,
+    ) -> Option<Vec<ServiceLevelChange>> {
+        if self.level_busy || row.is_for_hub == hub_only {
+            return None;
+        }
+        let level = row.level_choice.level()?;
+        let changes = if hub_only {
+            vec![
+                self.level_for_hub(row, Some(level))?,
+                level_for_all(row, None)?,
+            ]
+        } else {
+            vec![
+                level_for_all(row, Some(level))?,
+                self.level_for_hub(row, None)?,
+            ]
+        };
+        let changed = strings::level_changed(&row.name, &row.level_word(row.level_choice));
+        self.start_level(match self.hub_name().filter(|_| hub_only) {
+            Some(hub) => strings::access_only_while_selected(&changed, hub),
+            None => changed,
+        });
+        Some(changes)
+    }
+
+    fn level_for_hub(
+        &self,
+        row: &ServiceRow,
+        level: Option<AccessLevel>,
+    ) -> Option<ServiceLevelChange> {
+        Some(ServiceLevelChange {
+            profile: Some(self.hub?.to_text()),
+            ..level_for_all(row, level)?
+        })
+    }
+
+    fn start_level(&mut self, pending: String) {
         self.level_busy = true;
         self.level_error = None;
         self.level_changed = None;
-        self.level_pending = Some(strings::level_changed(&row.name, &row.level_word(choice)));
-        Some(change)
+        self.level_pending = Some(pending);
     }
 
-    /// Takes the answer to a level change. Once it went through, the list is read again: the
-    /// saved one in its states, so the row shows what the agent keeps.
+    /// Takes the answer to a level change. The list is read again: the saved one in its states,
+    /// so the row shows what the agent keeps, also when only the first of two changes went
+    /// through.
     pub fn finish_set_level(&mut self, answer: Result<(), CallFailure>) {
         self.level_busy = false;
         let pending = self.level_pending.take();
+        if self.saved_mode().is_some() {
+            self.saved_stale = true;
+        }
         match answer {
             Ok(()) => {
                 self.level_error = None;
                 self.level_changed = pending;
-                if self.saved_mode().is_some() {
-                    self.saved_stale = true;
-                }
             }
             Err(failure) => self.level_error = Some(names::describe(&failure)),
         }
@@ -549,7 +635,7 @@ impl LanModel {
             .collect()
     }
 
-    /// "5 peers · 4 online".
+    /// "5 peers · 4 online", or "5 peers on home · 4 online" where there are several hubs.
     pub fn peers_count_line(&self) -> String {
         let peers = self
             .snapshot
@@ -559,10 +645,26 @@ impl LanModel {
             .iter()
             .filter(|status| text::is_online(status.presence))
             .count();
-        strings::peers_count(
-            &text::count(peers.len(), strings::PEERS_ONE, strings::peers_many),
-            &strings::online_count(online),
-        )
+        let count = text::count(peers.len(), strings::PEERS_ONE, strings::peers_many);
+        strings::peers_count(&self.on_hub(count), &strings::online_count(online))
+    }
+
+    /// "3 services on home", over the Services view's lists; `None` with one hub.
+    pub fn services_count_line(&self) -> Option<String> {
+        self.hub_name()?;
+        let count = self.service_rows().len();
+        Some(self.on_hub(text::count(
+            count,
+            strings::SERVICES_ONE,
+            strings::services_many,
+        )))
+    }
+
+    fn on_hub(&self, count: String) -> String {
+        match self.hub_name() {
+            Some(hub) => strings::on_hub(&count, hub),
+            None => count,
+        }
     }
 
     /// The LAN holds no other peer yet.
@@ -606,7 +708,7 @@ impl LanModel {
             return snapshot
                 .services
                 .iter()
-                .map(|view| snapshot.service_row(view, self.text()))
+                .map(|view| snapshot.service_row(view, self.text(), self.hub_name()))
                 .collect();
         }
         let (Some(saved), Some(off)) = (self.shown(), self.saved_mode()) else {
@@ -615,7 +717,7 @@ impl LanModel {
         saved
             .services
             .iter()
-            .map(|view| saved.saved_row(view, off))
+            .map(|view| saved.saved_row(view, off, self.hub_name()))
             .collect()
     }
 
@@ -706,7 +808,7 @@ impl LanModel {
         let subnets: Vec<String> = peer.subnets().iter().map(ToString::to_string).collect();
         let services: Vec<ServiceRow> = snapshot
             .services_of(name)
-            .map(|view| snapshot.service_row(view, text))
+            .map(|view| snapshot.service_row(view, text, self.hub_name()))
             .collect();
         Some(PeerDetail {
             name: name.to_owned(),
@@ -756,6 +858,18 @@ pub struct PeerDetail {
     /// connected), the page shows the LAN's own message instead.
     pub is_gone: bool,
     pub gone_text: String,
+}
+
+/// The change that sets, or with `None` clears, this device's level of a row's service for every
+/// hub.
+fn level_for_all(row: &ServiceRow, level: Option<AccessLevel>) -> Option<ServiceLevelChange> {
+    Some(ServiceLevelChange {
+        peer: row.peer.parse().ok()?,
+        protocol: row.protocol,
+        port: row.port_number.try_into().ok()?,
+        level,
+        profile: None,
+    })
 }
 
 fn matches(row: &PeerRow, query: &str) -> bool {
@@ -1537,12 +1651,14 @@ mod tests {
             None,
             "the row's own choice changes nothing"
         );
-        let change = model
+        let changes = model
             .begin_set_level(&desktop, LevelChoice::Default)
             .unwrap();
-        assert_eq!(change.peer.as_str(), "desk-01");
-        assert_eq!(change.port.get(), 3389);
-        assert_eq!(change.level, None);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].peer.as_str(), "desk-01");
+        assert_eq!(changes[0].port.get(), 3389);
+        assert_eq!(changes[0].level, None);
+        assert_eq!(changes[0].profile, None);
         assert!(model.is_changing_level());
         assert_eq!(model.begin_set_level(&desktop, LevelChoice::Default), None);
         assert_eq!(model.level_changed(), None);
@@ -1563,6 +1679,95 @@ mod tests {
         assert!(!model.wants_saved_read());
         model.finish_saved_read(read, Ok(saved(None)));
         assert!(model.is_saved_list());
+    }
+
+    fn with_hubs(selected: usize) -> AgentStatus {
+        let mut status = connected();
+        status.profiles = crate::hubs::tests::three();
+        for (index, hub) in status.profiles.iter_mut().enumerate() {
+            hub.selected = index == selected;
+        }
+        status
+    }
+
+    #[test]
+    fn test_lists_name_the_selected_hub_and_start_over_with_another() {
+        let mut model = model(&with_hubs(0));
+        model.set_active(true);
+        let first = model.begin_refresh().unwrap();
+        model.finish_refresh(first, Ok(live(sample())));
+        assert_eq!(model.peers_count_line(), "5 peers on home · 4 online");
+        assert_eq!(model.hub_name(), Some("home"));
+        assert!(model.services_count_line().unwrap().ends_with(" on home"));
+        let late = model.begin_refresh().unwrap();
+
+        model.apply(&with_hubs(1));
+
+        assert_eq!(model.state(), LanState::Loading);
+        assert!(model.take_read_now());
+        model.finish_refresh(late, Ok(live(sample())));
+        assert_eq!(
+            model.state(),
+            LanState::Loading,
+            "home's late answer is not office's list"
+        );
+    }
+
+    #[test]
+    fn test_one_hub_is_not_named_in_the_counts() {
+        let model = read(Ok(sample()));
+
+        assert_eq!(model.hub_name(), None);
+        assert_eq!(model.services_count_line(), None);
+    }
+
+    #[test]
+    fn test_a_level_moves_between_one_hub_and_every_hub() {
+        let mut model = model(&with_hubs(0));
+        let token = model.begin_refresh().unwrap();
+        model.finish_refresh(token, Ok(live(sample())));
+        let home = Some(crate::hubs::tests::id(0).to_text());
+        let full = Some(shared::AccessLevel::Full);
+        let mut ssh = row(&model, 22);
+        assert_eq!(
+            model.begin_set_hub_only(&ssh, true),
+            None,
+            "the peer's own choice is for every hub"
+        );
+        let sent = |changes: Vec<ServiceLevelChange>| {
+            changes
+                .into_iter()
+                .map(|change| (change.level, change.profile))
+                .collect::<Vec<_>>()
+        };
+
+        ssh.level_choice = LevelChoice::Level(shared::AccessLevel::Full);
+        let changes = model.begin_set_hub_only(&ssh, true).unwrap();
+        assert_eq!(sent(changes), [(full, home.clone()), (None, None)]);
+        model.finish_set_level(Ok(()));
+        assert!(
+            model
+                .level_changed()
+                .unwrap()
+                .ends_with(" · only while home is selected")
+        );
+
+        ssh.is_for_hub = true;
+        let changes = model.begin_set_hub_only(&ssh, false).unwrap();
+        assert_eq!(sent(changes), [(full, None), (None, home.clone())]);
+        model.finish_set_level(Ok(()));
+
+        let lan = LevelChoice::Level(shared::AccessLevel::Lan);
+        let changes = model.begin_set_level(&ssh, lan).unwrap();
+        assert_eq!(
+            sent(changes),
+            [(Some(shared::AccessLevel::Lan), home.clone())],
+            "another level keeps its scope"
+        );
+        model.finish_set_level(Ok(()));
+
+        let changes = model.begin_set_level(&ssh, LevelChoice::Default).unwrap();
+        assert_eq!(sent(changes), [(None, home), (None, None)]);
     }
 
     #[test]

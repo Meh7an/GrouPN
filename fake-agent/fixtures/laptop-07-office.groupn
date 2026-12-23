@@ -1,0 +1,6 @@
+{
+  "format": "groupn-fake-bundle/1",
+  "peer": { "name": "laptop-07", "kind": "node", "host": 12, "subnets": [] },
+  "exits": ["reality"],
+  "hub": { "number": 2, "overlay": "10.67.0.0/24" }
+}

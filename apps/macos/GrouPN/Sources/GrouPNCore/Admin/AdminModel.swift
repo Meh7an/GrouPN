@@ -56,6 +56,8 @@ public struct AdminKeyRow: Sendable, Hashable, Identifiable {
 public final class AdminModel {
     @ObservationIgnored private var reachable = false
     @ObservationIgnored private var isOpen = false
+    /// The id of the selected hub, which every action goes to.
+    @ObservationIgnored private var hub: String?
 
     public let session: AdminSession
     public let peers: AdminPeersModel
@@ -72,6 +74,9 @@ public final class AdminModel {
     public private(set) var noKeysText = Strings.adminNoKeys
     public private(set) var unlockError: String?
     public private(set) var isUnlocking = false
+    /// The selected hub's name, which the page shows beside a way to change it; nil with one
+    /// hub.
+    public private(set) var hubName: String?
 
     public init(
         gateway: any AgentGateway,
@@ -98,7 +103,7 @@ public final class AdminModel {
         case .auditLog: Strings.adminAuditTitle
         case .services, .peerServices: services.title
         case .settings: Strings.adminSettingsTitle
-        case .hub: Strings.adminTitle
+        case .hub: hubName.map(Strings.adminTitleFor) ?? Strings.adminTitle
         case .unavailable, .unlock: Strings.adminUnlockTitle
         }
     }
@@ -134,6 +139,8 @@ public final class AdminModel {
 
     /// Takes a status from the agent's stream.
     public func apply(_ status: AgentStatus) {
+        peers.setAddress(status.hasAddress ? status.address : "")
+        followHub(status)
         let selection = status.activeSelection ?? (status.hasSelection ? status.selection : nil)
         let internet = selection?.profile == .internet
         let connected: Bool
@@ -146,6 +153,24 @@ public final class AdminModel {
             connected && !internet,
             internet ? Strings.adminNeedsLan : Strings.adminNeedsConnection
         )
+    }
+
+    /// Another selected hub has its own admins, peers and settings: admin locks at once and
+    /// forgets what it read from the one before.
+    private func followHub(_ status: AgentStatus) {
+        hubName = status.namedHub
+        let selected = status.selectedHub?.id
+        guard selected != hub else { return }
+        let isFirst = hub == nil
+        hub = selected
+        if isFirst {
+            return
+        }
+        peers.forget()
+        audit.forget()
+        services.forget()
+        settings.forget()
+        session.leaveHub()
     }
 
     /// The agent stopped answering.

@@ -14,7 +14,12 @@ final class FakeGateway: AgentGateway {
         var connects = 0
         var disconnects = 0
         var previews = 0
-        var lastImport: (profile: Profile, connect: Bool)?
+        var lastImport: (profile: Profile, connect: Bool, name: String?)?
+        /// Each change to the hubs as "select hub-1", "rename hub-1 berlin".
+        var hubCalls: [String] = []
+        /// Answers a change to the hubs with its refusal, or nil once done; a reply that waits
+        /// keeps the change in flight.
+        var hubReply: Reply<ResponseError?> = { nil }
         var connectReply: @Sendable () throws(AgentCallError) -> Groupn_Agent_V1_ConnectResponse = {
             .with { $0.done = Groupn_Agent_V1_Done() }
         }
@@ -72,7 +77,8 @@ final class FakeGateway: AgentGateway {
         var ruleReads = 0
         /// While set, ListRules fails as with no agent on the socket.
         var rulesUnavailable = false
-        /// Each rule change as "add always example.com", "remove 198.51.100.7".
+        /// Each rule change as "add always example.com", "remove 198.51.100.7", with "via hub-1"
+        /// when it sends a hub.
         var ruleChanges: [String] = []
         /// Answers ImportRules for the content and the dry-run flag.
         var importRulesReply: @Sendable ([UInt8], Bool) -> Groupn_Agent_V1_ImportRulesResponse = {
@@ -90,6 +96,8 @@ final class FakeGateway: AgentGateway {
         var runReply: @Sendable (AdminAction) -> Groupn_Agent_V1_RunAdminActionResponse = {
             action in .with { $0.outcome = Admins.outcome(action) }
         }
+        /// Runs before RunAdminAction answers.
+        var beforeRun: @Sendable () async -> Void = {}
         var auditReply: @Sendable () -> Groupn_Agent_V1_GetAuditLogResponse = {
             .with { $0.log = AuditLog() }
         }
@@ -125,7 +133,8 @@ final class FakeGateway: AgentGateway {
         /// What Check Now finds, and how many reads after it still answer the old state.
         var checkFinds: (lag: Int, updates: Updates)?
         var pendingCheck: (lag: Int, updates: Updates)?
-        /// Each SetServiceLevel as "desk-01 tcp/3389 full", or "... default" when cleared.
+        /// Each SetServiceLevel as "desk-01 tcp/3389 full", or "... default" when cleared, with
+        /// "for hub-0" when it is for one hub.
         var levelChanges: [String] = []
         /// Answers SetServiceLevel; by default it is done.
         var levelReply: Reply<Groupn_Agent_V1_SetServiceLevelResponse> = {
@@ -154,9 +163,11 @@ final class FakeGateway: AgentGateway {
     var disconnects: Int { state.withLock { $0.disconnects } }
     var previews: Int { state.withLock { $0.previews } }
 
-    var lastImport: (profile: Profile, connect: Bool)? {
+    var lastImport: (profile: Profile, connect: Bool, name: String?)? {
         state.withLock { $0.lastImport }
     }
+
+    var hubCalls: [String] { state.withLock { $0.hubCalls } }
 
     func push(_ status: AgentStatus) {
         state.withLock { _ = $0.stream.continuation.yield(status) }
@@ -302,34 +313,46 @@ final class FakeGateway: AgentGateway {
         return .with { $0.rules = rules }
     }
 
-    func addRule(_ list: RuleList, _ value: String, _ match: DomainMatch)
+    func addRule(_ list: RuleList, _ value: String, _ match: DomainMatch, through: String?)
         async throws(AgentCallError) -> Groupn_Agent_V1_AddRuleResponse
     {
         state.withLock {
-            $0.ruleChanges.append("add \(Self.word(list)) \(value)")
+            $0.ruleChanges.append("add \(Self.word(list)) \(value)\(Self.via(through))")
             if let refusal = $0.ruleRefusal {
                 return .with { $0.error = refusal }
             }
-            let rule = value.hasPrefix("app:")
+            var rule = value.hasPrefix("app:")
                 ? SampleRules.app(String(value.dropFirst(4)))
                 : SampleRules.parse(value, match)
+            if let through, !through.isEmpty {
+                rule.profile = through
+            }
             Self.append(rule, to: list, in: &$0.rules)
             return .with { $0.rule = rule }
         }
     }
 
-    func updateRule(_ rule: RoutingRule, _ list: RuleList, _ value: String, _ match: DomainMatch)
-        async throws(AgentCallError) -> Groupn_Agent_V1_UpdateRuleResponse
-    {
+    func updateRule(
+        _ rule: RoutingRule,
+        _ list: RuleList,
+        _ value: String,
+        _ match: DomainMatch,
+        through: String?
+    ) async throws(AgentCallError) -> Groupn_Agent_V1_UpdateRuleResponse {
         state.withLock {
             $0.ruleChanges.append(
                 "update \(RuleText.value(of: rule)) to \(Self.word(list)) \(value)"
+                    + Self.via(through)
             )
             if let refusal = $0.ruleRefusal {
                 return .with { $0.error = refusal }
             }
-            let updated = SampleRules.parse(value, match)
-            if let index = $0.rules.always.firstIndex(of: rule) {
+            var updated = SampleRules.parse(value, match)
+            if let index = $0.rules.always.firstIndex(where: { Self.target($0) == rule }) {
+                let hub = through ?? $0.rules.always[index].profile
+                if list == .always, !hub.isEmpty {
+                    updated.profile = hub
+                }
                 if list == .always {
                     $0.rules.always[index] = updated
                 } else {
@@ -356,8 +379,9 @@ final class FakeGateway: AgentGateway {
             if let refusal = $0.ruleRefusal {
                 return .with { $0.error = refusal }
             }
-            let from: RuleList = $0.rules.always.contains(rule) ? .always : .never
-            $0.rules.always.removeAll { $0 == rule }
+            let isAlways = $0.rules.always.contains { Self.target($0) == rule }
+            let from: RuleList = isAlways ? .always : .never
+            $0.rules.always.removeAll { Self.target($0) == rule }
             $0.rules.never.removeAll { $0 == rule }
             return .with { $0.removedFrom = from }
         }
@@ -380,6 +404,17 @@ final class FakeGateway: AgentGateway {
         list == .never ? "never" : "always"
     }
 
+    private static func via(_ through: String?) -> String {
+        through.map { " via \($0.isEmpty ? "selected" : $0)" } ?? ""
+    }
+
+    /// The rule without its hub, as a request names it.
+    private static func target(_ rule: RoutingRule) -> RoutingRule {
+        var target = rule
+        target.clearProfile()
+        return target
+    }
+
     private static func append(_ rule: RoutingRule, to list: RuleList, in lists: inout RuleLists) {
         if list == .never {
             lists.never.append(rule)
@@ -398,13 +433,56 @@ final class FakeGateway: AgentGateway {
         return try reply()
     }
 
-    func importBundle(_ bundle: [UInt8], startProfile: Profile, connect: Bool)
+    func importBundle(_ bundle: [UInt8], startProfile: Profile, connect: Bool, name: String?)
         async throws(AgentCallError) -> Groupn_Agent_V1_ImportBundleResponse
     {
         state.withLock {
-            $0.lastImport = (startProfile, connect)
+            $0.lastImport = (startProfile, connect, name)
             return $0.importReply
         }()
+    }
+
+    private func changeHub(_ call: String) async throws(AgentCallError) -> ResponseError? {
+        let reply = state.withLock {
+            $0.hubCalls.append(call)
+            return $0.hubReply
+        }
+        return try await reply()
+    }
+
+    func connectProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ConnectProfileResponse
+    {
+        let refusal = try await changeHub("connect \(id)")
+        return .with { $0.result = refusal.map { .error($0) } ?? .done(Groupn_Agent_V1_Done()) }
+    }
+
+    func disconnectProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_DisconnectProfileResponse
+    {
+        let refusal = try await changeHub("disconnect \(id)")
+        return .with { $0.result = refusal.map { .error($0) } ?? .done(Groupn_Agent_V1_Done()) }
+    }
+
+    func selectProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SelectProfileResponse
+    {
+        let refusal = try await changeHub("select \(id)")
+        return .with { $0.result = refusal.map { .error($0) } ?? .done(Groupn_Agent_V1_Done()) }
+    }
+
+    func renameProfile(_ id: String, name: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RenameProfileResponse
+    {
+        let refusal = try await changeHub("rename \(id) \(name)")
+        return .with { $0.result = refusal.map { .error($0) } ?? .name(name) }
+    }
+
+    func removeProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RemoveProfileResponse
+    {
+        let refusal = try await changeHub("remove \(id)")
+        return .with { $0.result = refusal.map { .error($0) } ?? .done(Groupn_Agent_V1_Done()) }
     }
 
     func createAdminChallenge(_ action: AdminAction) async throws(AgentCallError)
@@ -423,7 +501,8 @@ final class FakeGateway: AgentGateway {
     func runAdminAction(nonce: String, signature: String) async throws(AgentCallError)
         -> Groupn_Agent_V1_RunAdminActionResponse
     {
-        state.withLock {
+        await state.withLock { $0.beforeRun }()
+        return state.withLock {
             $0.runs.append((nonce, signature))
             guard let action = $0.openChallenges.removeValue(forKey: nonce) else {
                 return .with {
@@ -516,13 +595,18 @@ final class FakeGateway: AgentGateway {
     var levelChanges: [String] { state.withLock { $0.levelChanges } }
     var adapterChanges: [String] { state.withLock { $0.adapterChanges } }
 
-    func setServiceLevel(peer: String, transport: Transport, port: UInt32, level: AccessLevel?)
-        async throws(AgentCallError) -> Groupn_Agent_V1_SetServiceLevelResponse
-    {
+    func setServiceLevel(
+        peer: String,
+        transport: Transport,
+        port: UInt32,
+        level: AccessLevel?,
+        profile: String?
+    ) async throws(AgentCallError) -> Groupn_Agent_V1_SetServiceLevelResponse {
         let reply = state.withLock {
             let word = level.map { "\($0)" } ?? "default"
             let protocolName = transport == .udp ? "udp" : "tcp"
-            $0.levelChanges.append("\(peer) \(protocolName)/\(port) \(word)")
+            let hub = profile.map { " for \($0)" } ?? ""
+            $0.levelChanges.append("\(peer) \(protocolName)/\(port) \(word)\(hub)")
             return $0.levelReply
         }
         return try await reply()
@@ -842,7 +926,89 @@ enum Statuses {
     }
 }
 
+/// Three hubs: home selected and up, office up, lab off on home's network.
+enum SampleHubs {
+    static func three() -> [HubStatus] {
+        var lab = hub(2, "lab", off)
+        lab.overlay = "10.66.0.0/24"
+        return [hub(0, "home", up), hub(1, "office", up), lab]
+    }
+
+    static let off = Groupn_Agent_V1_ConnectionState.with {
+        $0.off = Groupn_Agent_V1_ConnectionState.Off()
+    }
+    static let up = Statuses.connected().connection
+    static let down = Statuses.down().connection
+    static let connecting = Statuses.connecting().connection
+
+    /// The hub in `slot`: slot 0 has the id "hub-0" and is on 10.66.0.0/24.
+    static func hub(
+        _ slot: UInt32,
+        _ name: String,
+        _ connection: Groupn_Agent_V1_ConnectionState
+    ) -> HubStatus {
+        .with {
+            $0.id = "hub-\(slot)"
+            $0.name = name
+            $0.overlay = "10.\(66 + slot).0.0/24"
+            $0.address = "10.\(66 + slot).0.21"
+            $0.slot = slot
+            $0.selected = slot == 0
+            $0.connection = connection
+            switch connection.state {
+            case .connected: $0.exitUp = true
+            case .down: $0.exitUp = false
+            default: break
+            }
+        }
+    }
+
+    /// `status` on a device with `hubs`, as many as it can hold being `max`.
+    static func status(
+        _ hubs: [HubStatus],
+        on status: AgentStatus = Statuses.connected(),
+        max: UInt32 = 8
+    ) -> AgentStatus {
+        var status = status
+        status.profiles = hubs
+        status.maxProfiles = max
+        return status
+    }
+
+    /// The three hubs with the one in `slot` selected, and its address as this device's.
+    static func selecting(_ slot: Int) -> AgentStatus {
+        var hubs = three()
+        for index in hubs.indices {
+            hubs[index].selected = index == slot
+        }
+        var status = status(hubs)
+        status.address = hubs[slot].address
+        return status
+    }
+
+    /// Always rules, each through the hub in its slot.
+    static func rules(_ rules: [(value: String, slot: Int?)]) -> RuleLists {
+        .with {
+            $0.always = rules.map { entry in
+                var rule = SampleRules.parse(entry.value)
+                if let slot = entry.slot {
+                    rule.profile = "hub-\(slot)"
+                }
+                return rule
+            }
+        }
+    }
+}
+
 enum Bundles {
+    /// A node's bundle of the hub in `slot`, by its default name.
+    static func ofHub(_ slot: Int, _ name: String) -> Groupn_Agent_V1_BundleSummary {
+        var summary = node()
+        summary.hub.id = "hub-\(slot)"
+        summary.hub.name = name
+        return summary
+    }
+
     static func node() -> Groupn_Agent_V1_BundleSummary {
         .with {
             $0.peer.name = "laptop-07"

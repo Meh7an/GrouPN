@@ -674,6 +674,54 @@ async fn test_changing_a_rule_keeps_its_profile_unless_the_request_names_one() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn test_the_status_says_whether_an_exit_kept_for_a_rule_answers() {
+    let lab = Lab::two_hubs().await;
+    lab.service.disconnect_profile("oracle").await.unwrap();
+    let let_go = lab
+        .until(|status| status.profiles[1].connection == ConnectionState::Off)
+        .await;
+    assert_eq!(let_go.profiles[0].exit_up, Some(true));
+    assert_eq!(let_go.profiles[1].exit_up, None, "nothing keeps its exit");
+    assert_eq!(let_go.max_profiles, 8);
+
+    lab.always_via("example.org", "oracle").await;
+    let kept = lab
+        .until(|status| status.profiles[1].exit_up == Some(true))
+        .await;
+    assert_eq!(kept.profiles[1].connection, ConnectionState::Off);
+
+    let exits = lab.transport.fresh_ones();
+    exits.last().unwrap().fail_with(Some(ExitFailure::Timeout));
+    lab.router.set_physical(path_over("en1", [192, 168, 2, 1]));
+    lab.handle
+        .signals()
+        .send(Signal::NetworkChanged)
+        .await
+        .unwrap();
+    let down = lab
+        .until(|status| status.profiles[1].exit_up == Some(false))
+        .await;
+    assert_eq!(down.profiles[1].connection, ConnectionState::Off);
+}
+
+#[tokio::test]
+async fn test_a_bundle_says_its_hub_and_whether_it_replaces_one() {
+    let lab = Lab::two_hubs().await;
+
+    let known = lab.saved().bundle_hub(&oracle());
+    let new = lab.saved().bundle_hub(&old_hub());
+
+    assert_eq!(
+        (known.id, known.name.as_str(), known.replaces),
+        (id(&oracle()), "oracle", true)
+    );
+    assert_eq!(
+        (new.id, new.name.as_str(), new.replaces),
+        (id(&old_hub()), "hub-66", false)
+    );
+}
+
 #[tokio::test]
 async fn test_a_service_level_for_another_profile_is_kept_beside_the_one_for_all() {
     use v1::set_service_level_response::Result as Answer;

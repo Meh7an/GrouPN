@@ -67,6 +67,8 @@ pub struct ServiceRow {
     pub default_choice: String,
     /// The level the peer announces, which the first choice gives.
     pub default_level: AccessLevel,
+    /// This device's own level is for the selected hub alone.
+    pub is_for_hub: bool,
     /// From the saved list: reachable now by its level.
     pub is_kept: bool,
 }
@@ -190,8 +192,14 @@ impl LanSnapshot {
         }
     }
 
-    /// A service's row, with the one action its state calls for.
-    pub fn service_row(&self, view: &ServiceView, text: LanText<'_>) -> ServiceRow {
+    /// A service's row, with the one action its state calls for. `hub` names the selected hub
+    /// where there are several.
+    pub fn service_row(
+        &self,
+        view: &ServiceView,
+        text: LanText<'_>,
+        hub: Option<&str>,
+    ) -> ServiceRow {
         let entry = &view.entry;
         let service = &entry.service;
         let name = service.name.as_str();
@@ -218,7 +226,7 @@ impl LanSnapshot {
         let port = text::port(service.protocol, service.port.get());
         let state = reach.name();
         let note = text.reach_note(entry.reachability);
-        let access = levels::access_line(view);
+        let access = levels::access_line(view, hub);
         let mut spoken = vec![name, port.as_str(), state];
         spoken.extend(note.as_deref());
         spoken.push(&access);
@@ -240,6 +248,7 @@ impl LanSnapshot {
             level_choice: levels::choice_of(view),
             default_choice: levels::default_choice(view),
             default_level: view.announced_level(),
+            is_for_hub: view.local_level_for_profile,
             access_line: access,
             is_kept: false,
         }
@@ -248,7 +257,7 @@ impl LanSnapshot {
     /// A service's row from the list saved at the last sync, while off or in the Internet
     /// profile: whether its level keeps it reachable now, and Copy only then, and only with its
     /// peer's address known.
-    pub fn saved_row(&self, view: &ServiceView, off: bool) -> ServiceRow {
+    pub fn saved_row(&self, view: &ServiceView, off: bool, hub: Option<&str>) -> ServiceRow {
         let entry = &view.entry;
         let service = &entry.service;
         let name = service.name.as_str();
@@ -266,7 +275,7 @@ impl LanSnapshot {
         } else {
             &not_now
         };
-        let access = levels::access_line(view);
+        let access = levels::access_line(view, hub);
         let action = if kept && !address.is_empty() {
             ServiceAction::Copy
         } else {
@@ -295,6 +304,7 @@ impl LanSnapshot {
             level_choice: levels::choice_of(view),
             default_choice: levels::default_choice(view),
             default_level: view.announced_level(),
+            is_for_hub: view.local_level_for_profile,
             access_line: access,
             is_kept: kept,
         }

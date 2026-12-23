@@ -19,23 +19,40 @@ public struct ParsedRule: Sendable, Equatable {
 
 /// A rule with the list it is in.
 public struct ListedRule: Sendable, Equatable {
+    /// The rule without its hub: the target alone says which rule it is, and a request that
+    /// names a rule leaves the hub out.
     public var rule: RoutingRule
     public var list: RuleList
+    /// The id of the hub an always rule goes through; nil for the selected one.
+    public var via: String?
+
+    init(_ rule: RoutingRule, _ list: RuleList) {
+        self.rule = rule
+        self.rule.clearProfile()
+        self.list = list
+        via = rule.hasProfile ? rule.profile : nil
+    }
 }
 
 /// Reads rules the way the agent does (shared's `RoutingRule::parse`), so a form can say what is
 /// wrong before anything is sent, and orders them the way the router decides (overlay-core's
 /// `most_specific_first`): domains before addresses, a longer domain before its parents, an
-/// exact domain before a suffix of the same name, a longer prefix first.
+/// exact domain before a suffix of the same name, a longer prefix first, ports last.
 public enum RuleText {
     static let addressBits = 32
 
-    /// Parses a domain, an IPv4 address or an IPv4 range. `match` applies to domains only. A
-    /// /32 range is the address itself, as the agent stores it.
+    /// Parses a domain, an IPv4 address, an IPv4 range or ports. `match` applies to domains
+    /// only. A /32 range is the address itself, as the agent stores it.
     public static func parse(_ text: String, _ match: DomainMatch) -> ParsedRule {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if input.isEmpty {
             return .invalid(Strings.ruleValueEmpty)
+        }
+        if looksLikePorts(input) {
+            guard let ports = Ports(input) else {
+                return .invalid(Strings.rulePortsInvalid(input))
+            }
+            return .valid(.with { $0.port = ports.text })
         }
         if input.contains("/") {
             return parseRange(input)
@@ -49,13 +66,21 @@ public enum RuleText {
         return parseDomain(input, match)
     }
 
-    /// Whether the text is an address or range rather than a domain.
+    /// Whether the text is an address, a range or ports rather than a domain. No domain has a
+    /// slash.
     public static func looksLikeAddress(_ text: String) -> Bool {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !input.isEmpty && input.allSatisfy { $0.isASCIIDigit || $0 == "." || $0 == "/" }
+        return input.contains("/")
+            || (!input.isEmpty && input.allSatisfy { $0.isASCIIDigit || $0 == "." })
     }
 
-    /// The rule's value as the lists show it: a name, an address or a range.
+    /// Whether the text is written as ports, so that the form says what port rules cover.
+    public static func looksLikePorts(_ text: String) -> Bool {
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return Ports.protocols.contains { input.hasPrefix($0 + "/") }
+    }
+
+    /// The rule's value as the lists show it: a name, an address, a range or ports.
     public static func value(of rule: RoutingRule) -> String {
         switch rule.rule {
         case .domain(let value), .domainSuffix(let value), .ip(let value), .cidr(let value),
@@ -115,8 +140,8 @@ public enum RuleText {
     /// as the router walks them.
     public static func mostSpecificFirst(_ lists: RuleLists) -> [ListedRule] {
         let listed =
-            lists.always.map { ListedRule(rule: $0, list: .always) }
-            + lists.never.map { ListedRule(rule: $0, list: .never) }
+            lists.always.map { ListedRule($0, .always) }
+            + lists.never.map { ListedRule($0, .never) }
         // Swift's sort is stable, so equal ranks keep the order above.
         return listed.sorted { first, second in
             // Applications decide before every domain and address rule.
@@ -144,6 +169,15 @@ public enum RuleText {
             let name = value(of: rule)
             return name == parent || name.hasSuffix("." + parent)
         }
+        if case .port(let inner)? = rule.rule {
+            guard case .port(let outer)? = broader.rule, let inner = Ports(inner),
+                let outer = Ports(outer)
+            else {
+                return false
+            }
+            return inner.proto == outer.proto && outer.first <= inner.first
+                && inner.last <= outer.last
+        }
         guard let inner = network(of: rule), let outer = network(of: broader) else {
             return false
         }
@@ -156,9 +190,46 @@ public enum RuleText {
         case .domainSuffix(let name): labels(name) * 2
         case .cidr: network(of: rule)?.prefix ?? 0
         case .app: 0
-        // Ports decide after every address.
-        case .port: -1
+        // Ports decide after every address, the narrower range first.
+        case .port(let text): Ports(text).map { Int($0.first) - Int($0.last) - 1 } ?? -1
         case .ip, nil: addressBits
+        }
+    }
+
+    /// A port rule's value: "tcp/443" or "udp/50000-65535".
+    private struct Ports {
+        static let protocols = ["tcp", "udp"]
+
+        let proto: String
+        let first: UInt16
+        let last: UInt16
+
+        init?(_ text: String) {
+            let parts = text.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, Self.protocols.contains(parts[0].lowercased()) else {
+                return nil
+            }
+            let ends = parts[1]
+                .split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+                .map(Self.port)
+            guard let first = ends[0], let last = ends[ends.count - 1], first <= last else {
+                return nil
+            }
+            proto = parts[0].lowercased()
+            self.first = first
+            self.last = last
+        }
+
+        /// As the agent stores it: one port stands alone.
+        var text: String {
+            first == last ? "\(proto)/\(first)" : "\(proto)/\(first)-\(last)"
+        }
+
+        private static func port(_ text: Substring) -> UInt16? {
+            guard !text.isEmpty, text.allSatisfy(\.isASCIIDigit), let port = UInt16(text) else {
+                return nil
+            }
+            return port == 0 ? nil : port
         }
     }
 

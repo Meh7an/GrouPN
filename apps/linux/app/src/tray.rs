@@ -9,16 +9,18 @@
 use std::collections::HashMap;
 
 use groupn_linux_core::{
+    hubs::HubCall,
     lan::TrayPeers,
     names,
     status::{Switch, TrayMark, TrayView},
+    strings,
 };
 use gtk::cairo;
 use ksni::{
     Icon, MenuItem, OfflineReason, ToolTip,
-    menu::{RadioGroup, RadioItem, StandardItem, SubMenu},
+    menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu},
 };
-use shared::PRODUCT_NAME;
+use shared::{PRODUCT_NAME, ProfileId};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::{self, Event, TrayAction};
@@ -60,6 +62,77 @@ impl Tray {
             ksni::current_xdg_activation_token()
         })
     }
+}
+
+/// The Hubs submenu: a radio group that selects, a check per hub that connects, so a dot and a
+/// check each keep one meaning, and Manage Hubs.
+fn hub_items(view: &TrayView) -> Vec<MenuItem<Tray>> {
+    let heading = |label: &str| -> MenuItem<Tray> {
+        StandardItem {
+            label: label.to_owned(),
+            enabled: false,
+            ..Default::default()
+        }
+        .into()
+    };
+    let ids: Vec<ProfileId> = view.hubs.iter().map(|hub| hub.id).collect();
+    let mut items = vec![
+        heading(strings::MENU_SELECTED_HUB),
+        RadioGroup {
+            selected: view
+                .hubs
+                .iter()
+                .position(|hub| hub.is_selected)
+                .unwrap_or_default(),
+            select: Box::new(move |tray: &mut Tray, index| {
+                if let Some(&id) = ids.get(index) {
+                    tray.send(TrayAction::Hub(HubCall::Select(id)));
+                }
+            }),
+            options: view
+                .hubs
+                .iter()
+                .map(|hub| RadioItem {
+                    label: hub.name.clone(),
+                    enabled: view.can_change_hubs,
+                    ..Default::default()
+                })
+                .collect(),
+        }
+        .into(),
+        MenuItem::Separator,
+        heading(strings::MENU_CONNECTED_HUBS),
+    ];
+    items.extend(view.hubs.iter().map(|hub| {
+        let call = if hub.is_on {
+            HubCall::Disconnect(hub.id)
+        } else {
+            HubCall::Connect(hub.id)
+        };
+        CheckmarkItem {
+            label: hub.name.clone(),
+            enabled: view.can_change_hubs,
+            checked: hub.is_on,
+            activate: Box::new(move |tray: &mut Tray| {
+                tray.send(TrayAction::Hub(call.clone()));
+            }),
+            ..Default::default()
+        }
+        .into()
+    }));
+    items.push(MenuItem::Separator);
+    items.push(
+        StandardItem {
+            label: strings::MENU_MANAGE_HUBS.to_owned(),
+            activate: Box::new(|tray: &mut Tray| {
+                let token = tray.activation_token();
+                tray.send(TrayAction::ShowHubs(token));
+            }),
+            ..Default::default()
+        }
+        .into(),
+    );
+    items
 }
 
 /// One item per listed peer; each copies its address.
@@ -165,7 +238,7 @@ impl ksni::Tray for Tray {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: view.hero_label.to_owned(),
+                label: view.hero_label.clone(),
                 enabled: view.hero_enabled,
                 icon_name: "network-vpn-symbolic".to_owned(),
                 activate: Box::new(|tray: &mut Self| tray.send(TrayAction::Hero)),
@@ -207,6 +280,13 @@ impl ksni::Tray for Tray {
                     }
                     .into(),
                 ],
+                ..Default::default()
+            }
+            .into(),
+            SubMenu {
+                label: strings::HUBS_TITLE.to_owned(),
+                visible: !view.hubs.is_empty(),
+                submenu: hub_items(view),
                 ..Default::default()
             }
             .into(),

@@ -143,7 +143,7 @@ struct AppIcon: View {
 }
 
 /// The Add an App Rule sheet: search, the apps on this Mac with their icons and where they are,
-/// Browse…, and the list to add to.
+/// Browse…, the list to add to, and the hub an always rule goes through.
 struct AppPickerSheet: View {
     @Bindable var picker: AppPickerModel
     let save: () async -> Bool
@@ -184,6 +184,9 @@ struct AppPickerSheet: View {
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
                 .accessibilityLabel(Strings.ruleListLabel)
+            }
+            if let through = picker.through {
+                ThroughField(through: through) { picker.through?.chosen = $0 }
             }
             SheetButtons {
                 Button(Strings.cancel, role: .cancel) { dismiss() }

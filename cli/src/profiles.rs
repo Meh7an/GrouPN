@@ -203,6 +203,7 @@ mod tests {
             selected,
             connection,
             refused: None,
+            exit_up: None,
         }
     }
 

@@ -3,7 +3,7 @@
 use std::{fmt::Debug, net::Ipv4Addr, num::NonZeroU16};
 
 use contract::{
-    AgentError, BundleSummary, Error, InOverlay, MappingError, PlaceRefusal, RuleImport,
+    AgentError, BundleHub, BundleSummary, Error, InOverlay, MappingError, PlaceRefusal, RuleImport,
     ServiceLevelChange, ServiceView, SkipReason, SkippedLine, admin_outcome_to_proto, v1,
 };
 use prost::Message;
@@ -195,9 +195,11 @@ fn test_agent_status_round_trips_in_every_connection_state() {
                 profile_status("dehost", "10.66.0.0/24", 0, connection),
                 ProfileStatus {
                     refused: Some("old's overlay overlaps dehost's".to_owned()),
+                    exit_up: Some(false),
                     ..profile_status("old", "10.66.0.0/24", 2, ConnectionState::Off)
                 },
             ],
+            max_profiles: 8,
         });
     }
 }
@@ -220,6 +222,7 @@ fn profile_status(
         selected: slot == 0,
         connection,
         refused: None,
+        exit_up: None,
     }
 }
 
@@ -256,6 +259,7 @@ fn test_agent_status_without_a_profile_round_trips() {
         address: None,
         health: None,
         profiles: Vec::new(),
+        max_profiles: 0,
     });
 }
 
@@ -279,6 +283,7 @@ fn test_every_adapter_enforcement_round_trips_in_the_status() {
             address: None,
             health: None,
             profiles: Vec::new(),
+            max_profiles: 1,
         };
         round_trip::<_, v1::AgentStatus>(status);
     }
@@ -795,6 +800,7 @@ fn view(announced: AccessLevel, local_level: Option<AccessLevel>) -> ServiceView
             reachability: Reachability::NotChecked,
         },
         local_level,
+        local_level_for_profile: false,
     }
 }
 
@@ -804,6 +810,10 @@ fn test_service_views_round_trip_with_and_without_an_override() {
         view(AccessLevel::Lan, None),
         view(AccessLevel::Internet, Some(AccessLevel::Full)),
         view(AccessLevel::Full, Some(AccessLevel::Lan)),
+        ServiceView {
+            local_level_for_profile: true,
+            ..view(AccessLevel::Lan, Some(AccessLevel::Full))
+        },
     ];
     let list = v1::ServiceList::from(views.clone());
     let decoded = v1::ServiceList::decode(list.encode_to_vec().as_slice()).unwrap();
@@ -1036,11 +1046,17 @@ fn test_bundle_summary_round_trips() {
         peer: node(),
         exits: vec![Exit::Reality],
         overlay: Overlay::DEFAULT,
+        hub: None,
     });
     round_trip::<_, v1::BundleSummary>(BundleSummary {
         peer: node(),
         exits: vec![Exit::Reality],
         overlay: "10.67.0.0/24".parse().unwrap(),
+        hub: Some(BundleHub {
+            id: ProfileId::from_hub_key(WgPublicKey::from_bytes([7; 32])),
+            name: "office".parse().unwrap(),
+            replaces: true,
+        }),
     });
 }
 

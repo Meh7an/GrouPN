@@ -198,7 +198,7 @@ struct RulesModelTests {
 
         editor.value = "x"
         editor.value = ""
-        #expect(editor.valueError == "Enter a domain, an address or a range.")
+        #expect(editor.valueError == "Enter a domain, an address, a range or ports.")
     }
 
     nonisolated static let addressHelp =
@@ -220,7 +220,7 @@ struct RulesModelTests {
             ("https://example.com/", "https://example.com/" + rangeHelp),
             ("-bad.example", "-bad.example" + domainHelp),
             ("example.123", "example.123 isn't a valid domain: its last part is all digits."),
-            ("   ", "Enter a domain, an address or a range."),
+            ("   ", "Enter a domain, an address, a range or ports."),
         ]
     )
     func theFormRefusesWhatTheAgentRefuses(value: String, error: String) {

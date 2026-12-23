@@ -123,7 +123,7 @@ cargo run -p fake-agent -- --scenario ready
 ```
 
 - `--scenario`: `first-run` (the default), `ready`, `rules`, `connected`, `flaky`,
-  `crash-loop` or `stale-stream`.
+  `crash-loop`, `stale-stream`, `kept` or `hubs` (three hubs, for the Hubs page).
 - `--connect-fails`: every connect ends down.
 - `--admin-key FILE.pub`: the key its admin mode accepts.
 - `--endpoint NAME`: another pipe name or socket path.

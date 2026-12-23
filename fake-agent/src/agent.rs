@@ -6,7 +6,10 @@
 //! GetServerSettings reads (M5.4b). ListPeers and
 //! ListServices answer from that LAN (the `lan` module, M5.2), which also holds the free
 //! addresses, this device's address changes and its announced services (M5.3). The rule calls
-//! keep real lists, with the rules file of the real agent (M5.5).
+//! keep real lists, with the rules file of the real agent (M5.5). The profile calls hold several
+//! hubs (the `hubs` module, v0.3 M2.3): everything above is the selected one's.
+
+pub(crate) mod hubs;
 
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -14,19 +17,21 @@ use std::{
 };
 
 use contract::{
-    AgentError, BundleSummary, CONTRACT_REVISION, InOverlay, ServiceLevelChange, ServiceView, v1,
+    AgentError, BundleHub, BundleSummary, CONTRACT_REVISION, InOverlay, ServiceLevelChange,
+    ServiceView, v1,
 };
 use shared::{
     AccessLevel, AdapterEnforcement, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules,
     AdapterSkip, AdapterStatus, AddressLease, AdminAction, AgentStatus, AppEnforcement,
     AppPlatform, AppRuleStatus, ConnectionState, DomainMatch, Exit, HostNumber, LocalService,
-    Overlay, Peer, PeerName, Profile, ProfileNames, RULES_FILE_NAME, RouteState, Routes,
-    RoutingRule, RuleCounts, RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec,
-    Timestamp,
+    Overlay, Peer, PeerName, Profile, ProfileId, ProfileName, RULES_FILE_NAME, RouteState, Routes,
+    RoutingRule, RuleCounts, RuleListKind, RuleLists, Selection, ServiceEntry,
+    ServiceLevelOverride, ServiceSpec, Timestamp,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
         SignedAdminAction, check_services,
     },
+    tunnel::Slot,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -48,17 +53,18 @@ use crate::{
 /// How many status messages wait for a slow watcher before the agent waits for it.
 const STATUS_BUFFER: usize = 16;
 
-/// The overlay of the fake world's hub, a 0.2.x hub's.
-const OVERLAY: Overlay = Overlay::DEFAULT;
-
-/// Builds a unary response from a result: `$ok` is the success case of the response's oneof.
+/// Builds a unary response from a result: `$ok` is the success case of the response's oneof. A
+/// call whose refusal can name an address gives the `$overlay` it is in.
 macro_rules! reply {
     ($response:ident, $oneof:ident, $ok:ident, $result:expr) => {
+        reply!($response, $oneof, $ok, $result, Overlay::DEFAULT)
+    };
+    ($response:ident, $oneof:ident, $ok:ident, $result:expr, $overlay:expr) => {
         v1::$response {
             result: Some(match $result {
                 Ok(value) => v1::$oneof::Result::$ok(value),
                 Err(error) => v1::$oneof::Result::Error(
-                    InOverlay::new(contract::Error::from(error), OVERLAY).into(),
+                    InOverlay::new(contract::Error::from(error), $overlay).into(),
                 ),
             }),
         }
@@ -138,6 +144,10 @@ struct Script {
 
 #[derive(Debug)]
 struct World {
+    /// The selected hub's name and link; `None` before a profile is imported, as `device` is.
+    hub: Option<hubs::Identity>,
+    /// The hubs beside it.
+    others: Vec<hubs::Other>,
     device: Option<BundleSummary>,
     selection: Option<Selection>,
     rules: RuleLists,
@@ -239,9 +249,10 @@ impl World {
             address: self
                 .device
                 .as_ref()
-                .map(|device| device.peer.address(OVERLAY)),
+                .map(|device| device.peer.address(device.overlay)),
             health: health::check(self.health, self.connection, Timestamp::now()),
-            profiles: Vec::new(),
+            profiles: self.profiles(),
+            max_profiles: u32::from(Slot::COUNT),
         }
     }
 
@@ -358,14 +369,30 @@ impl World {
             .into_iter()
             .filter(|entry| entry.peer != *device.peer.name())
             .filter(|entry| {
-                let own = self
-                    .level_overrides
-                    .iter()
-                    .find(|set| set.peer == entry.peer && same_service(set, &entry.service));
-                own.map_or(entry.service.level, |set| set.level) >= wanted
+                let own = self.own_level(entry);
+                own.map_or(entry.service.level, |(level, _)| level) >= wanted
             })
             .count();
         u32::try_from(kept).unwrap_or(u32::MAX)
+    }
+
+    /// This device's own level for a service, and whether it is for the selected hub alone: that
+    /// one comes before a level for every hub.
+    fn own_level(&self, entry: &ServiceEntry) -> Option<(AccessLevel, bool)> {
+        let level = |profile: Option<ProfileId>| {
+            self.level_overrides
+                .iter()
+                .find(|set| {
+                    set.profile == profile
+                        && set.peer == entry.peer
+                        && same_service(set, &entry.service)
+                })
+                .map(|set| set.level)
+        };
+        self.selected_id()
+            .and_then(|id| level(Some(id)))
+            .map(|level| (level, true))
+            .or_else(|| level(None).map(|level| (level, false)))
     }
 
     fn is_changing(&self) -> bool {
@@ -427,7 +454,13 @@ impl FakeAgent {
             Vec::new()
         };
         let services_synced_at = device.is_some().then(Timestamp::now);
+        let hub = device
+            .as_ref()
+            .and_then(|device| device.hub.clone())
+            .map(|hub| hubs::Identity::new(&hub, Slot::FIRST));
         let mut world = World {
+            hub,
+            others: Vec::new(),
             device,
             selection,
             rules: scenario.rules(),
@@ -459,6 +492,9 @@ impl FakeAgent {
                 admin: Mutex::new(Admin::default()),
             }),
         };
+        if scenario.holds_several_hubs() {
+            agent.start_with_sample_hubs();
+        }
         if scenario.is_flaky() {
             let script = Script {
                 steps: Vec::new(),
@@ -527,6 +563,8 @@ impl FakeAgent {
     pub fn reset(&self) {
         let mut world = self.world();
         world.stop_script();
+        world.hub = None;
+        world.others.clear();
         world.device = None;
         world.selection = None;
         world.connection = ConnectionState::Off;
@@ -718,8 +756,10 @@ impl FakeAgent {
     /// Enters connecting now and plays the rest of the connect.
     fn start_connecting(&self, world: &mut World) {
         let options = self.inner.options;
+        world.yield_overlay();
         self.set(world, Phase::Connecting);
-        let script = if options.connect_fails {
+        let answers = world.hub.as_ref().is_none_or(|hub| hub.answers);
+        let script = if options.connect_fails || !answers {
             Script {
                 steps: vec![(options.timings.connect, Phase::Down)],
                 repeat: Vec::new(),
@@ -796,34 +836,55 @@ impl FakeAgent {
     }
 
     fn preview(&self, bundle: &[u8]) -> Result<v1::BundleSummary, AgentError> {
-        let _world = self.begin()?;
-        crate::bundle::read(bundle).map(Into::into)
+        let world = self.begin()?;
+        let mut summary = crate::bundle::read(bundle)?;
+        summary.hub = summary.hub.map(|hub| world.bundle_hub(&hub));
+        Ok(summary.into())
     }
 
-    fn import(
-        &self,
-        bundle: &[u8],
-        start_profile: Profile,
-        connect: bool,
-    ) -> Result<v1::BundleSummary, AgentError> {
+    fn import(&self, bundle: &[u8], start: hubs::Start) -> Result<v1::BundleSummary, AgentError> {
         let mut world = self.begin()?;
-        if world.is_changing() {
-            return Err(AgentError::Busy);
+        let mut summary = crate::bundle::read(bundle)?;
+        let hub = summary
+            .hub
+            .as_ref()
+            .map(|hub| world.bundle_hub(hub))
+            .ok_or(AgentError::BundleNotRecognized)?;
+        if world.selected_id().is_some_and(|id| id != hub.id) {
+            self.import_other(&mut world, summary.clone(), &hub, start)?;
+        } else {
+            if world.is_changing() {
+                return Err(AgentError::Busy);
+            }
+            self.import_selected(&mut world, summary.clone(), &hub, start);
         }
-        let summary = crate::bundle::read(bundle)?;
+        let name = world.bundle_hub(&hub).name;
+        summary.hub = Some(BundleHub { name, ..hub });
+        Ok(summary.into())
+    }
+
+    /// Takes the first bundle, or one from the selected hub, which starts off as the real agent
+    /// leaves it unless the import connects.
+    fn import_selected(
+        &self,
+        world: &mut World,
+        device: BundleSummary,
+        hub: &BundleHub,
+        start: hubs::Start,
+    ) {
         world.stop_script();
-        world.device = Some(summary.clone());
+        world.name_selected(hub, start.name);
+        world.device = Some(device);
         world.place_device();
         world.selection = Some(Selection {
-            profile: start_profile,
+            profile: start.profile,
             exit: Exit::Reality,
         });
-        if connect {
-            self.start_connecting(&mut world);
+        if start.connect {
+            self.start_connecting(world);
         } else {
-            self.set(&mut world, Phase::Off);
+            self.set(world, Phase::Off);
         }
-        Ok(summary.into())
     }
 
     fn peers(&self) -> Result<PeerList, AgentError> {
@@ -841,7 +902,8 @@ impl FakeAgent {
         if live {
             world.services_synced_at = Some(Timestamp::now());
         }
-        let (entries, as_of) = if world.device.is_none() {
+        let never_synced = world.services_synced_at.is_none();
+        let (entries, as_of) = if world.device.is_none() || never_synced {
             (Vec::new(), None)
         } else {
             let as_of = if live { None } else { world.services_synced_at };
@@ -850,12 +912,12 @@ impl FakeAgent {
         let views = entries
             .into_iter()
             .map(|entry| {
-                let local_level = world
-                    .level_overrides
-                    .iter()
-                    .find(|set| set.peer == entry.peer && same_service(set, &entry.service))
-                    .map(|set| set.level);
-                ServiceView { entry, local_level }
+                let own = world.own_level(&entry);
+                ServiceView {
+                    entry,
+                    local_level: own.map(|(level, _)| level),
+                    local_level_for_profile: own.is_some_and(|(_, for_profile)| for_profile),
+                }
             })
             .collect();
         Ok((views, as_of))
@@ -865,6 +927,7 @@ impl FakeAgent {
     /// does for a service the hub lists.
     fn override_level(&self, change: ServiceLevelChange) -> Result<(), AgentError> {
         let mut world = self.begin()?;
+        let profile = world.named_hub(change.profile.as_deref())?;
         let announced = world.lan.services().services.iter().any(|entry| {
             entry.peer == change.peer
                 && entry.service.protocol == change.protocol
@@ -878,7 +941,10 @@ impl FakeAgent {
             });
         }
         world.level_overrides.retain(|set| {
-            set.peer != change.peer || set.protocol != change.protocol || set.port != change.port
+            set.profile != profile
+                || set.peer != change.peer
+                || set.protocol != change.protocol
+                || set.port != change.port
         });
         if let Some(level) = change.level {
             world.level_overrides.push(ServiceLevelOverride {
@@ -886,7 +952,7 @@ impl FakeAgent {
                 protocol: change.protocol,
                 port: change.port,
                 level,
-                profile: None,
+                profile,
             });
         }
         self.publish(&world);
@@ -998,7 +1064,7 @@ impl FakeAgent {
         let mut world = self.begin()?;
         let mut rules = world.rules.clone();
         let mut adapter_rules = world.adapter_rules.clone();
-        let mut import = rules.import(content);
+        let mut import = rules.import_with(content, &world.names());
         let adapters = adapter_rules.import(content);
         import.skipped.extend(adapters.skipped);
         import.skipped.sort_by_key(|skipped| skipped.line);
@@ -1011,11 +1077,12 @@ impl FakeAgent {
     }
 
     /// Answers a placement as the real agent does where it enforces by placing: it needs a
-    /// profile and an application rule in the list that names no hub profile, and an agent that
-    /// enforces nothing yet places nothing.
+    /// profile and an application rule in the list that goes through the hub `via`, and an agent
+    /// that enforces nothing yet places nothing.
     fn place(
         &self,
         list: RuleListKind,
+        via: Option<ProfileId>,
     ) -> Result<Result<(), contract::PlaceRefusal>, contract::Error> {
         let mut world = self.begin()?;
         if !world.app_enforcement.is_enforced() {
@@ -1027,7 +1094,7 @@ impl FakeAgent {
         let has_rule = world
             .rules
             .entries()
-            .any(|entry| entry.list == list && entry.rule.is_app() && entry.via.is_none());
+            .any(|entry| entry.list == list && entry.rule.is_app() && entry.via == via);
         if !has_rule {
             return Ok(Err(contract::PlaceRefusal::NoRule));
         }
@@ -1057,30 +1124,15 @@ fn refuse_profile(profile: Option<&str>) -> Result<(), Status> {
     }
 }
 
-/// Refuses a named hub profile as the real agent refuses one the device does not have: the fake
-/// device holds none until the apps' profile screens script them (v0.3 M2.3).
-fn check_profile(profile: Option<&str>) -> Result<(), contract::Error> {
-    match profile {
-        Some(name) if !name.is_empty() => Err(AgentError::ProfileNotFound {
-            profile: name.to_owned(),
-        }
-        .into()),
-        _ => Ok(()),
-    }
-}
-
-/// As [`check_profile`], for a rule on `list`: a *never* rule goes direct and can name none.
-fn check_rule_profile(
-    profile: Option<&str>,
-    list: RuleListKind,
-) -> Result<Result<(), contract::Error>, Status> {
-    let checked = check_profile(profile);
-    if checked.is_err() && list == RuleListKind::Never {
+/// Refuses a hub for a rule on the *never* list, which goes direct and can name none.
+fn check_rule_profile(profile: Option<&str>, list: RuleListKind) -> Result<(), Status> {
+    let is_named = profile.is_some_and(|name| !name.is_empty());
+    if is_named && list == RuleListKind::Never {
         return Err(Status::invalid_argument(
             "a never rule goes direct: only an always rule can name a profile",
         ));
     }
-    Ok(checked)
+    Ok(())
 }
 
 /// Where each kind of traffic goes in a state: the fake's stand-in for M2.2's policy.
@@ -1233,7 +1285,7 @@ impl v1::agent_server::Agent for FakeAgent {
     ) -> Result<Response<v1::ListPeersResponse>, Status> {
         let result = self.peers();
         self.log("ListPeers", &result);
-        let result = result.map(|list| v1::PeerList::from(InOverlay::new(list, OVERLAY)));
+        let result = result.map(|list| v1::PeerList::from(InOverlay::new(list, self.overlay())));
         Ok(Response::new(reply!(
             ListPeersResponse,
             list_peers_response,
@@ -1263,7 +1315,8 @@ impl v1::agent_server::Agent for FakeAgent {
     ) -> Result<Response<v1::ListFreeAddressesResponse>, Status> {
         let result = self.free_addresses();
         self.log("ListFreeAddresses", &result);
-        let result = result.map(|free| v1::FreeAddresses::from(InOverlay::new(free, OVERLAY)));
+        let result =
+            result.map(|free| v1::FreeAddresses::from(InOverlay::new(free, self.overlay())));
         Ok(Response::new(reply!(
             ListFreeAddressesResponse,
             list_free_addresses_response,
@@ -1279,12 +1332,14 @@ impl v1::agent_server::Agent for FakeAgent {
         let request = AddressChangeRequest::try_from(request.into_inner())?;
         let result = self.move_to(request.host).await;
         self.log("RequestAddress", &result);
-        let result = result.map(|lease| v1::AddressLease::from(InOverlay::new(lease, OVERLAY)));
+        let overlay = self.overlay();
+        let result = result.map(|lease| v1::AddressLease::from(InOverlay::new(lease, overlay)));
         Ok(Response::new(reply!(
             RequestAddressResponse,
             request_address_response,
             Lease,
-            result
+            result,
+            overlay
         )))
     }
 
@@ -1347,12 +1402,13 @@ impl v1::agent_server::Agent for FakeAgent {
         let request = request.into_inner();
         let list = RuleListKind::try_from(request.list())?;
         let domain_match = DomainMatch::try_from(request.domain_match()).unwrap_or_default();
-        let profile = check_rule_profile(request.profile.as_deref(), list)?;
-        let result = profile.and_then(|()| {
+        check_rule_profile(request.profile.as_deref(), list)?;
+        let result = self.named_hub(request.profile.as_deref()).and_then(|via| {
             self.change_rules(|rules| {
                 let rule = RoutingRule::parse(&request.value, domain_match)?;
                 rules.add(list, rule.clone())?;
-                Ok(v1::RoutingRule::from(rule))
+                rules.set_via(&rule, via);
+                Ok(contract::rule_to_proto(rule, via))
             })
         });
         self.log("AddRule", &result);
@@ -1371,17 +1427,21 @@ impl v1::agent_server::Agent for FakeAgent {
         let request = request.into_inner();
         let list = RuleListKind::try_from(request.list())?;
         let domain_match = DomainMatch::try_from(request.domain_match()).unwrap_or_default();
-        let profile = check_rule_profile(request.profile.as_deref(), list)?;
+        check_rule_profile(request.profile.as_deref(), list)?;
         let old = RoutingRule::try_from(request.rule.ok_or(contract::MappingError::Missing {
             field: "UpdateRuleRequest.rule",
         })?)?;
-        let result = profile.and_then(|()| {
+        let result = self.named_hub(request.profile.as_deref()).and_then(|via| {
             self.change_rules(|rules| {
                 let new = RoutingRule::parse(&request.value, domain_match)?;
                 rules
                     .replace(&old, list, new.clone())
                     .ok_or_else(|| AgentError::RuleNotFound { rule: old.clone() })??;
-                Ok(v1::RoutingRule::from(new))
+                if request.profile.is_some() {
+                    rules.set_via(&new, via);
+                }
+                let via = rules.via(&new);
+                Ok(contract::rule_to_proto(new, via))
             })
         });
         self.log("UpdateRule", &result);
@@ -1440,7 +1500,7 @@ impl v1::agent_server::Agent for FakeAgent {
             name: RULES_FILE_NAME.to_owned(),
             content: world
                 .rules
-                .to_rules_file_with(&world.adapter_rules, &ProfileNames::default())
+                .to_rules_file_with(&world.adapter_rules, &world.names())
                 .into_bytes(),
         });
         self.log("ExportRules", &result);
@@ -1471,8 +1531,21 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::ImportBundleRequest>,
     ) -> Result<Response<v1::ImportBundleResponse>, Status> {
         let request = request.into_inner();
-        let start_profile = Profile::try_from(request.start_profile())?;
-        let result = self.import(&request.bundle, start_profile, request.connect);
+        let profile = Profile::try_from(request.start_profile())?;
+        let name = request
+            .name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .map(str::parse::<ProfileName>)
+            .transpose();
+        let result = name.map_err(contract::Error::from).and_then(|name| {
+            let start = hubs::Start {
+                profile,
+                connect: request.connect,
+                name,
+            };
+            Ok(self.import(&request.bundle, start)?)
+        });
         self.log("ImportBundle", &result);
         Ok(Response::new(reply!(
             ImportBundleResponse,
@@ -1492,14 +1565,16 @@ impl v1::agent_server::Agent for FakeAgent {
             .lan
             .check_admin(&request.action)
             .and_then(|()| self.admin().check(&request.action));
+        let overlay = self.overlay();
         let result = checked
-            .map(|()| InOverlay::new(self.admin().challenge(request.action), OVERLAY).into());
+            .map(|()| InOverlay::new(self.admin().challenge(request.action), overlay).into());
         self.log("CreateAdminChallenge", &result);
         Ok(Response::new(reply!(
             CreateAdminChallengeResponse,
             create_admin_challenge_response,
             Challenge,
-            result
+            result,
+            overlay
         )))
     }
 
@@ -1522,7 +1597,8 @@ impl v1::agent_server::Agent for FakeAgent {
             RunAdminActionResponse,
             run_admin_action_response,
             Outcome,
-            result
+            result,
+            self.overlay()
         )))
     }
 
@@ -1530,7 +1606,8 @@ impl v1::agent_server::Agent for FakeAgent {
         &self,
         _request: Request<v1::GetAuditLogRequest>,
     ) -> Result<Response<v1::GetAuditLogResponse>, Status> {
-        let result: Result<_, ApiError> = Ok(InOverlay::new(self.admin().log(), OVERLAY).into());
+        let result: Result<_, ApiError> =
+            Ok(InOverlay::new(self.admin().log(), self.overlay()).into());
         self.log("GetAuditLog", &result);
         Ok(Response::new(reply!(
             GetAuditLogResponse,
@@ -1640,9 +1717,7 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::SetServiceLevelRequest>,
     ) -> Result<Response<v1::SetServiceLevelResponse>, Status> {
         let change = ServiceLevelChange::try_from(request.into_inner())?;
-        let result = check_profile(change.profile.as_deref())
-            .and_then(|()| Ok(self.override_level(change)?))
-            .map(|()| v1::Done {});
+        let result = self.override_level(change).map(|()| v1::Done {});
         self.log("SetServiceLevel", &result);
         Ok(Response::new(reply!(
             SetServiceLevelResponse,
@@ -1660,15 +1735,17 @@ impl v1::agent_server::Agent for FakeAgent {
 
         let request = request.get_ref();
         let list = RuleListKind::try_from(request.list())?;
-        let placed =
-            check_rule_profile(request.profile.as_deref(), list)?.and_then(|()| self.place(list));
+        check_rule_profile(request.profile.as_deref(), list)?;
+        let placed = self
+            .named_hub(request.profile.as_deref())
+            .and_then(|via| self.place(list, via));
         self.log("PlaceCaller", &placed);
         let answer = match placed {
             Ok(Ok(())) => Answer::Placed(v1::Done {}),
             Ok(Err(reason)) => Answer::Refused(v1::PlaceCallerRefused {
                 reason: v1::PlaceRefusal::from(reason).into(),
             }),
-            Err(error) => Answer::Error(InOverlay::new(error, OVERLAY).into()),
+            Err(error) => Answer::Error(InOverlay::new(error, self.overlay()).into()),
         };
         Ok(Response::new(v1::PlaceCallerResponse {
             result: Some(answer),
@@ -1745,58 +1822,98 @@ impl v1::agent_server::Agent for FakeAgent {
         )))
     }
 
-    /// The fake device holds no hub profiles yet; the apps' profile screens (v0.3 M2.3) script
-    /// them.
     async fn list_profiles(
         &self,
         _request: Request<v1::ListProfilesRequest>,
     ) -> Result<Response<v1::ListProfilesResponse>, Status> {
-        Ok(Response::new(v1::ListProfilesResponse {
-            result: Some(v1::list_profiles_response::Result::Profiles(
-                v1::ProfileList::default(),
-            )),
-        }))
+        let result = self.begin().map(|world| v1::ProfileList {
+            profiles: world.profiles().into_iter().map(Into::into).collect(),
+        });
+        self.log("ListProfiles", &result);
+        Ok(Response::new(reply!(
+            ListProfilesResponse,
+            list_profiles_response,
+            Profiles,
+            result
+        )))
     }
 
     async fn connect_profile(
         &self,
-        _request: Request<v1::ConnectProfileRequest>,
+        request: Request<v1::ConnectProfileRequest>,
     ) -> Result<Response<v1::ConnectProfileResponse>, Status> {
-        Err(no_profiles())
+        let result = self.connect_hub(&request.into_inner().profile);
+        self.log("ConnectProfile", &result);
+        let result = result.map(|()| v1::Done {});
+        Ok(Response::new(reply!(
+            ConnectProfileResponse,
+            connect_profile_response,
+            Done,
+            result
+        )))
     }
 
     async fn disconnect_profile(
         &self,
-        _request: Request<v1::DisconnectProfileRequest>,
+        request: Request<v1::DisconnectProfileRequest>,
     ) -> Result<Response<v1::DisconnectProfileResponse>, Status> {
-        Err(no_profiles())
+        let result = self.disconnect_hub(&request.into_inner().profile);
+        self.log("DisconnectProfile", &result);
+        let result = result.map(|()| v1::Done {});
+        Ok(Response::new(reply!(
+            DisconnectProfileResponse,
+            disconnect_profile_response,
+            Done,
+            result
+        )))
     }
 
     async fn select_profile(
         &self,
-        _request: Request<v1::SelectProfileRequest>,
+        request: Request<v1::SelectProfileRequest>,
     ) -> Result<Response<v1::SelectProfileResponse>, Status> {
-        Err(no_profiles())
+        let result = self.select_hub(&request.into_inner().profile);
+        self.log("SelectProfile", &result);
+        let result = result.map(|()| v1::Done {});
+        Ok(Response::new(reply!(
+            SelectProfileResponse,
+            select_profile_response,
+            Done,
+            result
+        )))
     }
 
     async fn rename_profile(
         &self,
-        _request: Request<v1::RenameProfileRequest>,
+        request: Request<v1::RenameProfileRequest>,
     ) -> Result<Response<v1::RenameProfileResponse>, Status> {
-        Err(no_profiles())
+        let request = request.into_inner();
+        let result = self
+            .rename_hub(&request.profile, &request.name)
+            .map(|name| name.to_string());
+        self.log("RenameProfile", &result);
+        Ok(Response::new(reply!(
+            RenameProfileResponse,
+            rename_profile_response,
+            Name,
+            result
+        )))
     }
 
     async fn remove_profile(
         &self,
-        _request: Request<v1::RemoveProfileRequest>,
+        request: Request<v1::RemoveProfileRequest>,
     ) -> Result<Response<v1::RemoveProfileResponse>, Status> {
-        Err(no_profiles())
+        let result = self.remove_hub(&request.into_inner().profile);
+        self.log("RemoveProfile", &result);
+        let result = result.map(|()| v1::Done {});
+        Ok(Response::new(reply!(
+            RemoveProfileResponse,
+            remove_profile_response,
+            Done,
+            result
+        )))
     }
-}
-
-/// What the profile calls answer until the fake device scripts hub profiles (v0.3 M2.3).
-fn no_profiles() -> Status {
-    Status::unimplemented("the fake agent holds no hub profiles yet")
 }
 
 fn same_service(set: &ServiceLevelOverride, service: &ServiceSpec) -> bool {

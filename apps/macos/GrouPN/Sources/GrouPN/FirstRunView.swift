@@ -4,10 +4,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// First run's single page (design/screens/ScreenFirstRun.dc.html): choose or drop the bundle,
-/// review it, then Import and Connect. It also serves More, then Import Bundle.
+/// review it, then Import and Connect. It also serves More, then Import Bundle, and Add Hub,
+/// where the review adds another hub or replaces one (design/screens/ScreenAddHub.dc.html).
 struct FirstRunView: View {
     let model: FirstRunModel
     let heading: String
+    /// Leaves the page, from the review of a bundle that replaces a hub.
+    let cancel: () -> Void
 
     @State private var isChoosing = false
     @State private var isTargeted = false
@@ -21,8 +24,10 @@ struct FirstRunView: View {
                 Text(heading)
                     .font(.title.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text(Strings.firstRunIntro)
-                    .fixedSize(horizontal: false, vertical: true)
+                if model.importKind == .first {
+                    Text(Strings.firstRunIntro)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 switch model.step {
                 case .choose:
@@ -90,44 +95,119 @@ struct FirstRunView: View {
 
     @ViewBuilder private var review: some View {
         fileRow
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-            reviewRow(Strings.reviewDevice, model.device)
-            reviewRow(Strings.reviewKind, model.kind)
-            reviewRow(Strings.reviewAddress, model.address, monospaced: true)
-            reviewRow(Strings.reviewProfiles, Strings.profilesAll)
+        switch model.importKind {
+        case .first:
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                reviewRow(Strings.reviewDevice, model.device)
+                reviewRow(Strings.reviewKind, model.kind)
+                reviewRow(Strings.reviewAddress, model.address, monospaced: true)
+                reviewRow(Strings.reviewProfiles, Strings.profilesAll)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(Strings.startWith)
+                    .font(.headline)
+                GlassSegmentedPicker(
+                    name: Strings.startWith,
+                    values: Names.profiles,
+                    label: Names.name(of:),
+                    selection: startProfile
+                )
+            }
+            keysNotice(Strings.keysNotice)
+        case .add:
+            addHub
+        case .replace(_, _, let addressNow):
+            hubNote
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                reviewRow(Strings.reviewDevice, model.device)
+                reviewRow(Strings.addressNow, addressNow, monospaced: true)
+                reviewRow(Strings.reviewNewAddress, model.address, monospaced: true)
+            }
+            keysNotice(Strings.keysNotice)
         }
-        VStack(alignment: .leading, spacing: 8) {
-            Text(Strings.startWith)
-                .font(.headline)
-            GlassSegmentedPicker(
-                name: Strings.startWith,
-                values: Names.profiles,
-                label: Names.name(of:),
-                selection: startProfile
-            )
-        }
-        Label(Strings.keysNotice, systemImage: "lock")
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
         if let error = model.importError {
             Banner(text: error, kind: .error) { EmptyView() }
         }
+        buttons
+    }
+
+    /// Another hub beside the ones here: the name it gets, the bundle's facts, and what adding it
+    /// leaves as it is, or why there is no room for it.
+    @ViewBuilder private var addHub: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Field(label: Strings.nameOnDevice, error: model.nameError) {
+                TextField(Strings.nameOnDevice, text: hubName)
+                    .autocorrectionDisabled()
+                    .disabled(model.isWorking)
+            }
+            Text(Strings.nameOnDeviceHint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+            reviewRow(Strings.reviewDevice, model.device)
+            reviewRow(Strings.reviewAddress, model.address, monospaced: true)
+            reviewRow(Strings.reviewProfiles, Strings.profilesAll)
+        }
+        if let limit = model.limitNote {
+            Banner(text: limit, kind: .warning)
+        } else {
+            hubNote
+        }
+        keysNotice(Strings.addHubKeys)
+    }
+
+    @ViewBuilder private var hubNote: some View {
+        if let note = model.hubNote {
+            Banner(text: note, kind: .info)
+        }
+    }
+
+    private func keysNotice(_ text: String) -> some View {
+        Label(text, systemImage: "lock")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var buttons: some View {
         HStack {
-            Button(Strings.importOnly) {
-                Task { await model.importOnly() }
+            switch model.importKind {
+            case .first:
+                Button(Strings.importOnly) {
+                    Task { await model.importOnly() }
+                }
+                .disabled(!model.canImport)
+            case .add:
+                Button(Strings.addOnly) {
+                    Task { await model.importOnly() }
+                }
+                .disabled(!model.canImport)
+            case .replace:
+                Button(Strings.cancel, action: cancel)
+                    .disabled(model.isWorking)
             }
             Spacer()
             if model.isWorking {
                 ProgressView().controlSize(.small)
             }
-            Button(Strings.importAndConnect) {
+            Button(importLabel) {
                 Task { await model.importAndConnect() }
             }
             .prominentButton(tint: Tokens.tunnelFill)
             .keyboardShortcut(.defaultAction)
+            .disabled(!model.canImport)
         }
-        .disabled(!model.canImport)
+    }
+
+    /// The main button; for a hub that is here already it is the page's title, "Replace office".
+    private var importLabel: String {
+        switch model.importKind {
+        case .first: Strings.importAndConnect
+        case .add: Strings.addAndConnect
+        case .replace: heading
+        }
     }
 
     @ViewBuilder private var fileError: some View {
@@ -162,6 +242,10 @@ struct FirstRunView: View {
 
     private var startProfile: Binding<Profile> {
         Binding(get: { model.startProfile }, set: { model.startProfile = $0 })
+    }
+
+    private var hubName: Binding<String> {
+        Binding(get: { model.name }, set: { model.name = $0 })
     }
 
     private func load(_ url: URL) {

@@ -15,7 +15,7 @@ use super::{
     detail,
     running::Process,
 };
-use crate::strings;
+use crate::{rules::Through, strings};
 
 /// One app the dialog lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +155,7 @@ pub struct AppPicker {
     query: String,
     chosen: Option<AppChoice>,
     list: RuleListKind,
+    through: Option<Through>,
     tried: bool,
     browse_error: Option<String>,
     save_error: Option<String>,
@@ -164,13 +165,15 @@ pub struct AppPicker {
 }
 
 impl AppPicker {
-    /// A dialog adding to `list`, finding the apps until [`Self::set_choices`].
-    pub fn new(list: RuleListKind) -> Self {
+    /// A dialog adding to `list`, finding the apps until [`Self::set_choices`]. `through` is the
+    /// field for the hub, on a device with several.
+    pub fn new(list: RuleListKind, through: Option<Through>) -> Self {
         Self {
             choices: None,
             query: String::new(),
             chosen: None,
             list,
+            through,
             tried: false,
             browse_error: None,
             save_error: None,
@@ -269,6 +272,19 @@ impl AppPicker {
 
     pub fn set_list(&mut self, list: RuleListKind) {
         self.list = list;
+    }
+
+    /// The Through field; `None` with one hub, and for a never rule, which goes direct.
+    pub fn through(&self) -> Option<&Through> {
+        self.through
+            .as_ref()
+            .filter(|_| self.list == RuleListKind::Always)
+    }
+
+    pub fn set_through(&mut self, index: usize) {
+        if let Some(through) = &mut self.through {
+            through.choose(index);
+        }
     }
 
     /// "Add Firefox", or "Add Rule" before a choice.
@@ -411,7 +427,7 @@ mod tests {
 
     #[test]
     fn test_search_filters_by_name_or_path_and_says_when_nothing_matches() {
-        let mut picker = AppPicker::new(RuleListKind::Always);
+        let mut picker = AppPicker::new(RuleListKind::Always, None);
         assert!(picker.is_loading());
         picker.set_choices(sample());
 
@@ -426,7 +442,7 @@ mod tests {
 
     #[test]
     fn test_no_match_with_no_apps_to_search_says_none_were_found() {
-        let mut picker = AppPicker::new(RuleListKind::Always);
+        let mut picker = AppPicker::new(RuleListKind::Always, None);
         picker.set_choices(Vec::new());
 
         assert!(picker.is_no_match());
@@ -435,7 +451,7 @@ mod tests {
 
     #[test]
     fn test_none_chosen_marks_the_search_but_browse_and_save_errors_do_not() {
-        let mut picker = AppPicker::new(RuleListKind::Always);
+        let mut picker = AppPicker::new(RuleListKind::Always, None);
         picker.set_choices(sample());
         assert_eq!(picker.begin(), None);
         assert!(picker.is_none_chosen());
@@ -453,7 +469,7 @@ mod tests {
 
     #[test]
     fn test_adding_needs_a_choice_and_names_it() {
-        let mut picker = AppPicker::new(RuleListKind::Never);
+        let mut picker = AppPicker::new(RuleListKind::Never, None);
         picker.set_choices(sample());
 
         assert_eq!(picker.add_label(), "Add Rule");
@@ -471,7 +487,7 @@ mod tests {
 
     #[test]
     fn test_browse_takes_a_program_or_says_why_not() {
-        let mut picker = AppPicker::new(RuleListKind::Always);
+        let mut picker = AppPicker::new(RuleListKind::Always, None);
         let places = Places {
             user_dir: PathBuf::from("/nowhere"),
             dirs: Vec::new(),
@@ -493,7 +509,7 @@ mod tests {
 
     #[test]
     fn test_each_browse_pick_is_said_with_a_new_count() {
-        let mut picker = AppPicker::new(RuleListKind::Always);
+        let mut picker = AppPicker::new(RuleListKind::Always, None);
         let tool = AppChoice::program(Path::new("/opt/tool/tool"), false).unwrap();
 
         picker.take_browsed(Ok(tool.clone()));

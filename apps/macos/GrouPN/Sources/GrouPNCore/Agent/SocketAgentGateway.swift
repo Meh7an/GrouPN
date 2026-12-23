@@ -128,13 +128,19 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
-    public func addRule(_ list: RuleList, _ value: String, _ match: DomainMatch)
-        async throws(AgentCallError) -> Groupn_Agent_V1_AddRuleResponse
-    {
+    public func addRule(
+        _ list: RuleList,
+        _ value: String,
+        _ match: DomainMatch,
+        through: String?
+    ) async throws(AgentCallError) -> Groupn_Agent_V1_AddRuleResponse {
         var request = Groupn_Agent_V1_AddRuleRequest()
         request.list = list
         request.value = value
         request.domainMatch = match
+        if let through {
+            request.profile = through
+        }
         return try await unary { [request] agent, options in
             try await agent.addRule(request, options: options)
         }
@@ -144,13 +150,17 @@ public struct SocketAgentGateway: AgentGateway {
         _ rule: RoutingRule,
         _ list: RuleList,
         _ value: String,
-        _ match: DomainMatch
+        _ match: DomainMatch,
+        through: String?
     ) async throws(AgentCallError) -> Groupn_Agent_V1_UpdateRuleResponse {
         var request = Groupn_Agent_V1_UpdateRuleRequest()
         request.rule = rule
         request.list = list
         request.value = value
         request.domainMatch = match
+        if let through {
+            request.profile = through
+        }
         return try await unary { [request] agent, options in
             try await agent.updateRule(request, options: options)
         }
@@ -193,15 +203,72 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
-    public func importBundle(_ bundle: [UInt8], startProfile: Profile, connect: Bool)
-        async throws(AgentCallError) -> Groupn_Agent_V1_ImportBundleResponse
-    {
+    public func importBundle(
+        _ bundle: [UInt8],
+        startProfile: Profile,
+        connect: Bool,
+        name: String?
+    ) async throws(AgentCallError) -> Groupn_Agent_V1_ImportBundleResponse {
         var request = Groupn_Agent_V1_ImportBundleRequest()
         request.bundle = Data(bundle)
         request.startProfile = startProfile
         request.connect = connect
+        if let name {
+            request.name = name
+        }
         return try await unary { [request] agent, options in
             try await agent.importBundle(request, options: options)
+        }
+    }
+
+    public func connectProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ConnectProfileResponse
+    {
+        var request = Groupn_Agent_V1_ConnectProfileRequest()
+        request.profile = id
+        return try await unary { [request] agent, options in
+            try await agent.connectProfile(request, options: options)
+        }
+    }
+
+    public func disconnectProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_DisconnectProfileResponse
+    {
+        var request = Groupn_Agent_V1_DisconnectProfileRequest()
+        request.profile = id
+        return try await unary { [request] agent, options in
+            try await agent.disconnectProfile(request, options: options)
+        }
+    }
+
+    public func selectProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SelectProfileResponse
+    {
+        var request = Groupn_Agent_V1_SelectProfileRequest()
+        request.profile = id
+        return try await unary { [request] agent, options in
+            try await agent.selectProfile(request, options: options)
+        }
+    }
+
+    public func renameProfile(_ id: String, name: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RenameProfileResponse
+    {
+        var request = Groupn_Agent_V1_RenameProfileRequest()
+        request.profile = id
+        request.name = name
+        return try await unary { [request] agent, options in
+            try await agent.renameProfile(request, options: options)
+        }
+    }
+
+    public func removeProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RemoveProfileResponse
+    {
+        var request = Groupn_Agent_V1_RemoveProfileRequest()
+        request.profile = id
+        return try await unary { [request] agent, options in
+            try await agent.removeProfile(request, options: options)
         }
     }
 
@@ -296,7 +363,8 @@ public struct SocketAgentGateway: AgentGateway {
         peer: String,
         transport: Transport,
         port: UInt32,
-        level: AccessLevel?
+        level: AccessLevel?,
+        profile: String?
     ) async throws(AgentCallError) -> Groupn_Agent_V1_SetServiceLevelResponse {
         var request = Groupn_Agent_V1_SetServiceLevelRequest()
         request.peer = peer
@@ -304,6 +372,9 @@ public struct SocketAgentGateway: AgentGateway {
         request.port = port
         if let level {
             request.level = level
+        }
+        if let profile {
+            request.profile = profile
         }
         return try await unary { [request] agent, options in
             try await agent.setServiceLevel(request, options: options)

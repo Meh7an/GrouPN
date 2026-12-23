@@ -2,7 +2,9 @@
 
 use std::num::NonZeroU16;
 
-use shared::{AccessLevel, Exit, Overlay, Peer, PeerName, Protocol, ServiceEntry};
+use shared::{
+    AccessLevel, Exit, Overlay, Peer, PeerName, ProfileId, ProfileName, Protocol, ServiceEntry,
+};
 
 /// What a bundle file holds, for the review step before import.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +15,19 @@ pub struct BundleSummary {
     pub exits: Vec<Exit>,
     /// The overlay of the bundle's hub. The message carries it as the peer's address.
     pub overlay: Overlay,
+    /// The hub, and what an import does with it; `None` from an agent before revision 25.
+    pub hub: Option<BundleHub>,
+}
+
+/// The hub a bundle is from, as this device would take it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleHub {
+    pub id: ProfileId,
+    /// The name the hub profile gets when the import gives none: the name it has already, or a
+    /// new hub's default.
+    pub name: ProfileName,
+    /// Whether this device already has the hub, so an import replaces its keys and address.
+    pub replaces: bool,
 }
 
 /// An announced service as this device lists it: the announced entry and this device's own
@@ -23,6 +38,8 @@ pub struct ServiceView {
     pub entry: ServiceEntry,
     /// This device's own level for the service; `None` when it has no override.
     pub local_level: Option<AccessLevel>,
+    /// Whether `local_level` is for the selected hub profile alone, and not for every profile.
+    pub local_level_for_profile: bool,
 }
 
 impl ServiceView {

@@ -5,7 +5,7 @@ use std::{fmt, str::FromStr};
 use contract::AgentError;
 use shared::{
     AdapterEnforcement, AdapterKind, AdapterRule, AdapterSkip, AdapterStatus, AgentStatus,
-    AppEnforcement, ConnectionState, RuleCounts, Selection,
+    AppEnforcement, ConnectionState, ProfileStatus, RuleCounts, Selection, tunnel::Slot,
 };
 
 use crate::{
@@ -21,6 +21,8 @@ commands:
   reset              forget the profile, as before first run
   rules <always> <never>                         replace the lists with that many rules
   cdn on | cdn off   offer the CDN exit route, or take it away
+  hubs <count>       hold that many hubs, 1 to 8: the selected one and samples beside it
+  hub <name> up | down                           whether a hub answers, on or off
   peer <name> online | offline                   change a peer's presence
   service <peer> <port> reachable | unreachable | checking | unchecked
                                                  change what the last probe found
@@ -50,6 +52,13 @@ pub enum Command {
     Rules(RuleCounts),
     /// Offers the CDN exit route (`true`), or takes it away.
     Cdn(bool),
+    /// Holds this many hubs.
+    Hubs(u8),
+    /// Makes a hub's exit answer (`true`), or not.
+    Hub {
+        name: String,
+        answers: bool,
+    },
     /// Brings a peer online (`true`) or takes it offline.
     Presence {
         peer: String,
@@ -98,6 +107,17 @@ impl FromStr for Command {
             }),
             ["cdn", "on"] => Self::Cdn(true),
             ["cdn", "off"] => Self::Cdn(false),
+            ["hubs", count] => Self::Hubs(
+                count
+                    .parse()
+                    .ok()
+                    .filter(|count| (1..=Slot::COUNT).contains(count))
+                    .ok_or_else(|| ParseError::new(format!("{count:?} is not 1 to 8 hubs")))?,
+            ),
+            ["hub", name, state @ ("up" | "down")] => Self::Hub {
+                name: (*name).to_owned(),
+                answers: *state == "up",
+            },
             ["peer", peer, state @ ("online" | "offline")] => Self::Presence {
                 peer: (*peer).to_owned(),
                 online: *state == "online",
@@ -316,6 +336,8 @@ pub fn apply(agent: &FakeAgent, command: Command) -> Result<String, Refusal> {
         Command::Reset => agent.reset(),
         Command::Rules(rules) => agent.set_rules(rules),
         Command::Cdn(offered) => agent.set_cdn(offered)?,
+        Command::Hubs(count) => agent.set_hubs(count)?,
+        Command::Hub { name, answers } => agent.set_hub_answers(&name, answers)?,
         Command::Presence { peer, online } => {
             agent.set_online(&peer, online)?;
             return Ok(format!(
@@ -374,10 +396,30 @@ pub fn describe(status: &AgentStatus) -> String {
     let address = status
         .address
         .map_or_else(|| "no profile".to_owned(), |address| address.to_string());
-    format!(
+    let mut line = format!(
         "{state}, {address}, rules {} always and {} never",
         status.rules.always, status.rules.never
-    )
+    );
+    if status.profiles.len() > 1 {
+        let hubs: Vec<String> = status.profiles.iter().map(hub).collect();
+        line.push_str(&format!(", hubs {}", hubs.join(" and ")));
+    }
+    line
+}
+
+/// One hub in a few words, such as "office connected".
+fn hub(profile: &ProfileStatus) -> String {
+    let state = match profile.connection {
+        ConnectionState::Off if profile.exit_up == Some(false) => "off, exit down",
+        ConnectionState::Off if profile.exit_up == Some(true) => "off, exit kept",
+        ConnectionState::Off => "off",
+        ConnectionState::Connecting { .. } => "connecting",
+        ConnectionState::Connected { .. } => "connected",
+        ConnectionState::Reconnecting { .. } => "reconnecting",
+        ConnectionState::Down { .. } => "down",
+    };
+    let selected = if profile.selected { " (selected)" } else { "" };
+    format!("{}{selected} {state}", profile.name)
 }
 
 fn with(selection: Selection) -> String {
@@ -401,6 +443,15 @@ mod tests {
             }))
         );
         assert_eq!("cdn on".parse(), Ok(Command::Cdn(true)));
+        assert_eq!("hubs 8".parse(), Ok(Command::Hubs(8)));
+        assert!("hubs 9".parse::<Command>().is_err());
+        assert_eq!(
+            "hub office down".parse(),
+            Ok(Command::Hub {
+                name: "office".to_owned(),
+                answers: false
+            })
+        );
         assert_eq!(
             "peer phone-03 online".parse(),
             Ok(Command::Presence {

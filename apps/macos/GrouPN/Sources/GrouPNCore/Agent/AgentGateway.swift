@@ -78,13 +78,21 @@ public protocol AgentGateway: Sendable {
     /// Reads both routing rule lists.
     func listRules() async throws(AgentCallError) -> Groupn_Agent_V1_ListRulesResponse
 
-    /// Adds a rule at the end of a list; `match` applies to domains only.
-    func addRule(_ list: RuleList, _ value: String, _ match: DomainMatch)
+    /// Adds a rule at the end of a list; `match` applies to domains only. `through` is the id of
+    /// the hub it goes through, or `nil` for the selected one (revision 24).
+    func addRule(_ list: RuleList, _ value: String, _ match: DomainMatch, through: String?)
         async throws(AgentCallError) -> Groupn_Agent_V1_AddRuleResponse
 
     /// Replaces a rule: in place when it stays in its list, at the end of the other otherwise.
-    func updateRule(_ rule: RoutingRule, _ list: RuleList, _ value: String, _ match: DomainMatch)
-        async throws(AgentCallError) -> Groupn_Agent_V1_UpdateRuleResponse
+    /// `through` is the id of the hub it goes through now, empty for the selected one; `nil`
+    /// leaves the rule's hub as it is (revision 24).
+    func updateRule(
+        _ rule: RoutingRule,
+        _ list: RuleList,
+        _ value: String,
+        _ match: DomainMatch,
+        through: String?
+    ) async throws(AgentCallError) -> Groupn_Agent_V1_UpdateRuleResponse
 
     func removeRule(_ rule: RoutingRule) async throws(AgentCallError)
         -> Groupn_Agent_V1_RemoveRuleResponse
@@ -100,9 +108,31 @@ public protocol AgentGateway: Sendable {
     func previewBundle(_ bundle: [UInt8]) async throws(AgentCallError)
         -> Groupn_Agent_V1_PreviewBundleResponse
 
-    /// Imports a bundle file as this device's profile.
-    func importBundle(_ bundle: [UInt8], startProfile: Profile, connect: Bool)
+    /// Imports a bundle file: the first hub, another one, or new keys for one already here.
+    /// `name` names a hub it adds; with `nil` the agent keeps or makes a name (revision 23).
+    func importBundle(_ bundle: [UInt8], startProfile: Profile, connect: Bool, name: String?)
         async throws(AgentCallError) -> Groupn_Agent_V1_ImportBundleResponse
+
+    /// Connects the hub `id`; one that is not selected carries only its own LAN (revision 23).
+    func connectProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ConnectProfileResponse
+
+    /// Disconnects the hub `id`, or stops its connect in progress (revision 23).
+    func disconnectProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_DisconnectProfileResponse
+
+    /// Makes the hub `id` the selected one, in the state it is in (revision 23).
+    func selectProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SelectProfileResponse
+
+    /// Renames the hub `id` on this device; the agent adds a number to a taken name
+    /// (revision 23).
+    func renameProfile(_ id: String, name: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RenameProfileResponse
+
+    /// Removes the hub `id` and its keys from this device (revision 23).
+    func removeProfile(_ id: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_RemoveProfileResponse
 
     /// Asks the server for a challenge bound to `action`: its text is what the admin key signs.
     /// The server refuses here, before any signature, what it can tell is wrong.
@@ -144,9 +174,15 @@ public protocol AgentGateway: Sendable {
     func checkForUpdates() async throws(AgentCallError) -> Groupn_Agent_V1_CheckForUpdatesResponse
 
     /// Sets this device's own level for a peer's service, or with `nil` clears it so the
-    /// announced level applies again (revision 11).
-    func setServiceLevel(peer: String, transport: Transport, port: UInt32, level: AccessLevel?)
-        async throws(AgentCallError) -> Groupn_Agent_V1_SetServiceLevelResponse
+    /// announced level applies again (revision 11). `profile` is the id of the one hub it is for;
+    /// `nil` is every hub (revision 24).
+    func setServiceLevel(
+        peer: String,
+        transport: Transport,
+        port: UInt32,
+        level: AccessLevel?,
+        profile: String?
+    ) async throws(AgentCallError) -> Groupn_Agent_V1_SetServiceLevelResponse
 
     /// Every stored adapter rule (revision 19).
     func listAdapterRules() async throws(AgentCallError)

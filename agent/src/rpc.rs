@@ -10,7 +10,7 @@
 use std::{fmt, io, num::NonZeroU16, sync::Arc, time::Duration};
 
 use contract::{
-    AgentError, BundleSummary, CONTRACT_REVISION, InOverlay, MappingError, PlaceRefusal,
+    AgentError, BundleHub, BundleSummary, CONTRACT_REVISION, InOverlay, MappingError, PlaceRefusal,
     ServiceLevelChange, ServiceView, admin_outcome_to_proto, rule_to_proto, v1,
 };
 use ipc::PeerInfo;
@@ -892,12 +892,19 @@ impl AgentService {
         connect: bool,
         name: Option<ProfileName>,
     ) -> Result<v1::BundleSummary, Fault> {
-        let (profile, summary) = read_bundle(bundle)?;
+        let profile = read_bundle(bundle)?;
         let selection = Selection {
             profile: start,
             exit: Exit::Reality,
         };
-        let imported = self.import_profile(profile, selection, name).await?;
+        let replaces = self.saved().await.bundle_hub(&profile).replaces;
+        let imported = self
+            .import_profile(profile.clone(), selection, name)
+            .await?;
+        let hub = BundleHub {
+            replaces,
+            ..self.saved().await.bundle_hub(&profile)
+        };
         if connect {
             match imported {
                 Imported::First | Imported::Selected => {
@@ -908,7 +915,14 @@ impl AgentService {
                 }
             }
         }
-        Ok(summary.into())
+        Ok(bundle_summary(&profile, hub).into())
+    }
+
+    /// What `bundle` holds and what importing it would do, without importing it.
+    async fn preview(&self, bundle: &[u8]) -> Result<v1::BundleSummary, Fault> {
+        let profile = read_bundle(bundle)?;
+        let hub = self.saved().await.bundle_hub(&profile);
+        Ok(bundle_summary(&profile, hub).into())
     }
 
     /// Takes a bundle's `profile` (v0.3 M2.1): the first becomes the selected profile, one from
@@ -1304,7 +1318,17 @@ fn selected_hub(saved: &Saved) -> Option<SelectedHub> {
     })
 }
 
-fn read_bundle(bytes: &[u8]) -> Result<(ClientProfile, BundleSummary), Fault> {
+fn bundle_summary(profile: &ClientProfile, hub: BundleHub) -> BundleSummary {
+    BundleSummary {
+        peer: profile.peer.clone(),
+        exits: profile.exits(),
+        overlay: profile.overlay,
+        hub: Some(hub),
+    }
+}
+
+/// Reads a bundle for this kind of device.
+fn read_bundle(bytes: &[u8]) -> Result<ClientProfile, Fault> {
     let profile = BundleFile::read(bytes).map_err(|_| AgentError::BundleNotRecognized)?;
     if profile.peer.kind() == DeviceKind::App {
         return Err(AgentError::BundleForPhone {
@@ -1312,12 +1336,7 @@ fn read_bundle(bytes: &[u8]) -> Result<(ClientProfile, BundleSummary), Fault> {
         }
         .into());
     }
-    let summary = BundleSummary {
-        peer: profile.peer.clone(),
-        exits: profile.exits(),
-        overlay: profile.overlay,
-    };
-    Ok((profile, summary))
+    Ok(profile)
 }
 
 /// Refuses an adapter rule for a named profile: every profile's sockets use the same adapters.
@@ -1648,7 +1667,7 @@ impl v1::agent_server::Agent for AgentService {
         &self,
         request: Request<v1::PreviewBundleRequest>,
     ) -> Result<Response<v1::PreviewBundleResponse>, Status> {
-        let result = read_bundle(&request.into_inner().bundle).map(|(_, summary)| summary.into());
+        let result = self.preview(&request.into_inner().bundle).await;
         reply!(
             self,
             PreviewBundleResponse,

@@ -119,6 +119,7 @@ impl From<ServiceEntry> for ServiceView {
         Self {
             entry,
             local_level: None,
+            local_level_for_profile: false,
         }
     }
 }
@@ -135,6 +136,7 @@ impl From<ServiceView> for v1::ServiceEntry {
             announced_level,
             local_level: view.local_level.map(EnumField::encode),
             effective_level,
+            local_level_for_profile: view.local_level_for_profile,
         }
     }
 }
@@ -170,6 +172,7 @@ impl TryFrom<v1::ServiceEntry> for ServiceView {
             .map(|level| AccessLevel::decode(level, "ServiceEntry.local_level"))
             .transpose()?;
         Ok(Self {
+            local_level_for_profile: entry.local_level_for_profile && local_level.is_some(),
             entry: entry.try_into()?,
             local_level,
         })

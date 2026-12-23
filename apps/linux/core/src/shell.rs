@@ -1,18 +1,22 @@
 //! The window's root: which page it shows, from the agent's status stream and the user's moves.
 
-use shared::AgentStatus;
+use contract::BundleSummary;
+use shared::{AgentStatus, ProfileId};
 
 use crate::{
+    CallFailure,
     address::AddressChange,
     admin::{AdminModel, AdminRead},
     apps::AppCatalog,
     diagnostics::DiagnosticsModel,
-    first_run::FirstRun,
+    first_run::{FirstRun, HubsNow, ImportKind, ImportRequest},
+    hubs::HubsModel,
     lan::LanModel,
     local::LocalServices,
     network::{AdapterNames, AdaptersModel},
     rules::RulesModel,
     status::{ExitPicker, Link, StatusModel, TrayView},
+    strings,
     updates::UpdatesModel,
 };
 
@@ -27,8 +31,11 @@ pub enum Page {
     FirstRun,
     /// The views the switcher picks.
     Main,
-    /// The primary menu's Import Bundle: first run's page as a secondary page with Back.
+    /// The primary menu's Import Bundle, or the Hubs page's Add Hub: first run's page as a
+    /// secondary page with Back.
     ImportBundle,
+    /// The primary menu's Hubs, or a Manage Hubs or Change Hub button, with Back.
+    Hubs,
     /// A peer's page, opened from the Peers view, with Back.
     PeerDetail,
     /// This device's services, opened from the Services view, with Back.
@@ -87,6 +94,7 @@ pub enum Read {
 pub struct Shell {
     pub status: StatusModel,
     pub first_run: FirstRun,
+    pub hubs: HubsModel,
     pub lan: LanModel,
     pub local: LocalServices,
     pub rules: RulesModel,
@@ -105,6 +113,8 @@ pub struct Shell {
     pub preferences: Option<UpdatesModel>,
     page: Page,
     view: View,
+    /// The Hubs page opened the import page, so Back leads there.
+    adds_from_hubs: bool,
 }
 
 impl Shell {
@@ -117,6 +127,7 @@ impl Shell {
         Self {
             status,
             first_run: FirstRun::default(),
+            hubs: HubsModel::default(),
             lan,
             local: LocalServices::default(),
             rules: RulesModel::default(),
@@ -130,6 +141,7 @@ impl Shell {
             preferences: None,
             page: Page::Starting,
             view: View::Status,
+            adds_from_hubs: false,
         }
     }
 
@@ -137,10 +149,12 @@ impl Shell {
         self.page
     }
 
-    /// Everything the tray shows: the status's items and the LAN's peers.
+    /// Everything the tray shows: the status's items, the LAN's peers, and whether the hubs take
+    /// a change now.
     pub fn tray(&self) -> TrayView {
         TrayView {
             peers: self.lan.tray_peers(),
+            can_change_hubs: self.hubs.can_act(),
             ..self.status.tray()
         }
     }
@@ -159,6 +173,7 @@ impl Shell {
         matches!(
             self.page,
             Page::ImportBundle
+                | Page::Hubs
                 | Page::PeerDetail
                 | Page::LocalServices
                 | Page::Admin
@@ -191,10 +206,22 @@ impl Shell {
         self.page == Page::Main
     }
 
+    /// Whether the primary menu's Hubs opens: from the views, on an agent that lists its hubs.
+    pub fn can_show_hubs(&self) -> bool {
+        self.page == Page::Main && !self.hubs.all().is_empty()
+    }
+
     /// Takes a status from the agent's stream. Returns [`Read::Rules`] when its rule counts
     /// differ from the lists the Rules view shows.
     pub fn on_status(&mut self, status: AgentStatus) -> Option<Read> {
         let has_profile = status.selection.is_some();
+        let selected_before = self.hubs.selected().map(|hub| hub.id);
+        self.hubs.apply(&status.profiles, status.max_profiles);
+        if self.hubs.selected().map(|hub| hub.id) != selected_before {
+            // Both dialogs are about the hub before.
+            self.exit_picker = None;
+            self.address_change = None;
+        }
         self.lan.apply(&status);
         self.admin.apply(&status);
         self.diagnostics.apply(&status);
@@ -205,6 +232,7 @@ impl Shell {
             if self.page != Page::FirstRun {
                 self.first_run.reset();
                 self.admin.close();
+                self.hubs.close_dialogs();
                 self.page = Page::FirstRun;
             }
         } else if !self.is_back_visible() {
@@ -218,11 +246,13 @@ impl Shell {
     /// while the app asks again, and the agent takes no action until a status comes back.
     pub fn on_stream_lost(&mut self) {
         self.status.set_lost();
+        self.hubs.set_lost();
     }
 
     /// No status for the whole grace; the agent is asked again later.
     pub fn on_unreachable(&mut self) {
         self.status.set_unreachable();
+        self.hubs.set_unreachable();
         self.lan.set_unreachable();
         self.exit_picker = None;
         self.address_change = None;
@@ -251,9 +281,100 @@ impl Shell {
     /// Opens Import Bundle from the views.
     pub fn show_import(&mut self) {
         if self.can_show_import() {
-            self.first_run.reset();
-            self.page = Page::ImportBundle;
+            self.open_import(false);
         }
+    }
+
+    /// Opens Add Hub from the Hubs page: the same page, with Back to Hubs.
+    pub fn show_add_hub(&mut self) {
+        if self.page == Page::Hubs && self.hubs.can_add() {
+            self.open_import(true);
+        }
+    }
+
+    fn open_import(&mut self, from_hubs: bool) {
+        self.first_run.reset();
+        self.adds_from_hubs = from_hubs;
+        self.page = Page::ImportBundle;
+    }
+
+    /// Whether the import page lies over the Hubs page, which Back then shows.
+    pub fn is_import_over_hubs(&self) -> bool {
+        self.page == Page::ImportBundle && self.adds_from_hubs
+    }
+
+    /// The import page's title: what the reviewed bundle does, or what opened the page.
+    pub fn import_title(&self) -> String {
+        self.first_run.title().unwrap_or_else(|| {
+            if self.adds_from_hubs {
+                strings::ADD_HUB_TITLE.to_owned()
+            } else {
+                strings::IMPORT_BUNDLE_TITLE.to_owned()
+            }
+        })
+    }
+
+    fn hubs_now(&self) -> HubsNow<'_> {
+        HubsNow {
+            hubs: self.hubs.all(),
+            max: self.hubs.max(),
+            profile: self.status.profile(),
+        }
+    }
+
+    /// Takes the agent's preview of a picked bundle.
+    pub fn finish_load_bundle(
+        &mut self,
+        bundle: Vec<u8>,
+        answer: Result<BundleSummary, CallFailure>,
+    ) {
+        let mut page = std::mem::take(&mut self.first_run);
+        page.finish_load(bundle, answer, self.hubs_now());
+        self.first_run = page;
+    }
+
+    /// Starts an import of the reviewed bundle, following the hubs as they are now.
+    pub fn begin_import(&mut self, connect: bool) -> Option<ImportRequest> {
+        let mut page = std::mem::take(&mut self.first_run);
+        let request = page.begin_import(connect, self.hubs_now());
+        self.first_run = page;
+        request
+    }
+
+    /// Takes the import's answer. An added hub shows on the Hubs page, whichever page the
+    /// import started from; the page closes otherwise. Returns whether the bundle is imported.
+    pub fn finish_import(&mut self, answer: Result<BundleSummary, CallFailure>) -> bool {
+        let is_added = matches!(self.first_run.import_kind(), ImportKind::Add(_));
+        if !self.first_run.finish_import(answer) {
+            return false;
+        }
+        if self.page == Page::ImportBundle {
+            self.back();
+            if is_added {
+                self.page = Page::Hubs;
+            }
+        }
+        true
+    }
+
+    /// Opens the Hubs page from the primary menu, a Manage Hubs or Change Hub button, or the
+    /// tray, which may find any page on screen. Before a hub is imported there is none.
+    pub fn show_hubs(&mut self) {
+        if !self.status.has_profile() || self.hubs.all().is_empty() {
+            return;
+        }
+        if self.page != Page::Main && !self.is_back_visible() {
+            return;
+        }
+        self.local.close_editor();
+        self.admin.close();
+        self.page = Page::Hubs;
+        self.update_lan_active();
+    }
+
+    /// Asks before the hub `id` is removed.
+    pub fn open_remove_hub(&mut self, id: ProfileId) {
+        self.hubs.open_remove(id, self.rules.lists());
     }
 
     /// Opens Admin from the primary menu: the hub while unlocked, else the unlock page. The
@@ -317,6 +438,7 @@ impl Shell {
             | Page::Unreachable
             | Page::FirstRun
             | Page::ImportBundle
+            | Page::Hubs
             | Page::Diagnostics
             | Page::Adapters => None,
         }
@@ -331,7 +453,12 @@ impl Shell {
         if self.is_back_visible() {
             self.local.close_editor();
             self.admin.close();
-            self.page = Page::Main;
+            self.hubs.close_dialogs();
+            self.page = if self.page == Page::ImportBundle && self.adds_from_hubs {
+                Page::Hubs
+            } else {
+                Page::Main
+            };
             self.update_lan_active();
         }
     }
@@ -661,6 +788,59 @@ mod tests {
             assert_eq!(View::from_key(view.key()), Some(view));
         }
         assert_eq!(View::from_key("admin"), None);
+    }
+
+    fn with_hubs() -> AgentStatus {
+        let mut status = connected();
+        status.profiles = crate::hubs::tests::three();
+        status
+    }
+
+    #[test]
+    fn test_hubs_open_from_the_views_and_add_hub_leads_back_there() {
+        let mut shell = shell();
+        shell.on_status(connected());
+        assert!(!shell.can_show_hubs(), "an agent that lists no hubs");
+        shell.show_hubs();
+        assert_eq!(shell.page(), Page::Main);
+
+        shell.on_status(with_hubs());
+        assert!(shell.can_show_hubs());
+        shell.show_hubs();
+        assert_eq!(shell.page(), Page::Hubs);
+        assert!(shell.is_back_visible());
+
+        shell.show_add_hub();
+        assert_eq!(shell.page(), Page::ImportBundle);
+        assert_eq!(shell.import_title(), "Add Hub");
+        shell.on_status(with_hubs());
+        assert_eq!(shell.page(), Page::ImportBundle);
+        shell.back();
+        assert_eq!(shell.page(), Page::Hubs);
+        shell.back();
+        assert_eq!(shell.page(), Page::Main);
+
+        shell.show_import();
+        assert_eq!(shell.import_title(), "Import Bundle");
+        shell.back();
+        assert_eq!(shell.page(), Page::Main);
+    }
+
+    #[test]
+    fn test_hubs_open_from_a_page_and_close_it() {
+        let mut shell = shell();
+        shell.on_status(with_hubs());
+        shell.show_admin();
+
+        shell.show_hubs();
+
+        assert_eq!(shell.page(), Page::Hubs);
+        shell.back();
+        assert_eq!(shell.page(), Page::Main);
+        shell.on_unreachable();
+        shell.show_hubs();
+        assert_eq!(shell.page(), Page::Unreachable);
+        assert!(!shell.tray().can_change_hubs);
     }
 
     #[test]

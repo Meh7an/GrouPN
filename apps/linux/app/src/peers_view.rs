@@ -27,6 +27,7 @@ pub struct PeersView {
     stale: adw::Banner,
     pages: gtk::Stack,
     count: gtk::Label,
+    change_hub: gtk::Button,
     list: gtk::ListBox,
     no_match: gtk::Label,
     sink: Sink,
@@ -68,7 +69,8 @@ impl PeersView {
 
         let content = column();
         content.append(&top);
-        content.append(&count);
+        let (count_line, change_hub) = lan_view::count_line(&count, sink);
+        content.append(&count_line);
         content.append(&list);
         content.append(&no_match);
         let empty = adw::StatusPage::builder()
@@ -94,6 +96,7 @@ impl PeersView {
             stale,
             pages,
             count,
+            change_hub,
             list,
             no_match,
             sink: sink.clone(),
@@ -113,6 +116,7 @@ impl PeersView {
         };
         self.pages.set_visible_child_name(page);
         self.count.set_label(&lan.peers_count_line());
+        self.change_hub.set_visible(lan.hub_name().is_some());
         let appears = lan.is_no_match() && !self.no_match.is_visible();
         self.no_match.set_visible(lan.is_no_match());
         self.no_match.set_label(&lan.no_match_text());
@@ -148,7 +152,7 @@ pub struct PeerPage {
     services: adw::PreferencesGroup,
     phone_note: gtk::Label,
     sink: Sink,
-    shown: RefCell<Option<(PeerDetail, bool)>>,
+    shown: RefCell<Option<(PeerDetail, bool, Option<String>)>>,
     address_text: Rc<RefCell<String>>,
     subnet_rows: RefCell<Vec<gtk::Widget>>,
     service_rows: RefCell<Vec<gtk::Widget>>,
@@ -264,17 +268,17 @@ impl PeerPage {
         };
         self.pages.set_visible_child_name(page);
         let levels = !lan.is_changing_level();
-        let shown = detail.map(|detail| (detail, levels));
+        let shown = detail.map(|detail| (detail, levels, lan.hub_name().map(str::to_owned)));
         if *self.shown.borrow() == shown {
             return;
         }
-        if let Some((detail, levels)) = &shown {
-            self.show(detail, *levels);
+        if let Some((detail, levels, hub)) = &shown {
+            self.show(detail, *levels, hub.as_deref());
         }
         *self.shown.borrow_mut() = shown;
     }
 
-    fn show(&self, detail: &PeerDetail, levels: bool) {
+    fn show(&self, detail: &PeerDetail, levels: bool, hub: Option<&str>) {
         self.page.set_title(&detail.name);
         self.gone.set_title(&detail.name);
         self.gone.set_description(Some(&detail.gone_text));
@@ -307,7 +311,7 @@ impl PeerPage {
         }
         self.services.set_visible(detail.is_services_visible);
         for service in &detail.services {
-            let row = lan_view::service_row(service, levels, &self.sink);
+            let row = lan_view::service_row(service, levels, hub, &self.sink);
             self.services.add(&row);
             self.service_rows.borrow_mut().push(row.upcast());
         }

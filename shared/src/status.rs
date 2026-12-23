@@ -81,6 +81,11 @@ pub struct ProfileStatus {
     /// overlaps another connected profile's.
     #[serde(default)]
     pub refused: Option<String>,
+    /// Whether its hub's exit answers, which is all a rule that names the hub needs: an off
+    /// profile that a rule names keeps its exit. `None` while the exit is not kept or was not
+    /// tried yet, and from agents before contract revision 25.
+    #[serde(default)]
+    pub exit_up: Option<bool>,
 }
 
 /// Why the agent is reconnecting.
@@ -360,6 +365,9 @@ pub struct AgentStatus {
     /// imported, and from agents before contract revision 23.
     #[serde(default)]
     pub profiles: Vec<ProfileStatus>,
+    /// How many hub profiles the device can hold; 0 from agents before contract revision 25.
+    #[serde(default)]
+    pub max_profiles: u32,
 }
 
 #[cfg(test)]
@@ -459,6 +467,7 @@ mod tests {
             adapter_enforcement: AdapterEnforcement::Exact,
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             profiles: Vec::new(),
+            max_profiles: 0,
             health: Some(HealthCheck {
                 checked_at: Timestamp::from_unix_seconds(1_764_320_160),
                 tunnel: Some(TunnelHealth {

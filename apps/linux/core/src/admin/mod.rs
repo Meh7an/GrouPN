@@ -21,7 +21,7 @@ use contract::{
     v1::{ExportedFile, QrCode},
 };
 use shared::{
-    AdminAction, AgentStatus, ConnectionState, Overlay, PeerName, Profile, Timestamp,
+    AdminAction, AgentStatus, ConnectionState, Overlay, PeerName, Profile, ProfileId, Timestamp,
     api::{AdminSettings, ApiError, AuditLog, FreeAddresses, PeerList, ServiceList},
 };
 
@@ -258,6 +258,12 @@ pub struct AdminModel {
     pub settings: ServerSettings,
     /// The hub's overlay, the /24 of this device's address in the last status.
     overlay: Overlay,
+    /// The selected hub, which every action goes to.
+    hub: Option<ProfileId>,
+    /// Its name, where there are several hubs.
+    hub_name: Option<String>,
+    /// The unlock on its way was asked of a hub that is no longer the selected one.
+    unlock_is_stale: bool,
 }
 
 impl std::fmt::Debug for AdminModel {
@@ -304,6 +310,9 @@ impl AdminModel {
             services: AdminServices::default(),
             settings: ServerSettings::default(),
             overlay: Overlay::DEFAULT,
+            hub: None,
+            hub_name: None,
+            unlock_is_stale: false,
         }
     }
 
@@ -317,13 +326,21 @@ impl AdminModel {
     pub fn title(&self) -> String {
         match self.section {
             Section::Unavailable | Section::Unlock => strings::ADMIN_UNLOCK_TITLE.to_owned(),
-            Section::Hub => strings::ADMIN_TITLE.to_owned(),
+            Section::Hub => self
+                .hub_name()
+                .map_or_else(|| strings::ADMIN_TITLE.to_owned(), strings::admin_title_for),
             Section::Peers => strings::ADMIN_PEERS_TITLE.to_owned(),
             Section::Bundles => strings::ADMIN_BUNDLES_TITLE.to_owned(),
             Section::Services | Section::PeerServices => self.services.title(),
             Section::Settings => strings::ADMIN_SETTINGS_TITLE.to_owned(),
             Section::AuditLog => strings::ADMIN_AUDIT_TITLE.to_owned(),
         }
+    }
+
+    /// The selected hub's name, which the page shows beside a way to change it; `None` with one
+    /// hub.
+    pub fn hub_name(&self) -> Option<&str> {
+        self.hub_name.as_deref()
     }
 
     pub fn unavailable_body(&self) -> &'static str {
@@ -461,6 +478,7 @@ impl AdminModel {
 
     /// Takes a status from the agent's stream.
     pub fn apply(&mut self, status: &AgentStatus) {
+        self.follow_hub(status);
         if let Some(address) = status.address {
             self.overlay = Overlay::containing(address);
         }
@@ -476,6 +494,39 @@ impl AdminModel {
             strings::ADMIN_NEEDS_CONNECTION
         };
         self.set_reachable(connected && !internet, body);
+    }
+
+    /// Another selected hub has its own admins, peers and settings: admin locks at once and
+    /// forgets what it read from the one before.
+    fn follow_hub(&mut self, status: &AgentStatus) {
+        let selected = status.profiles.iter().find(|hub| hub.selected);
+        self.hub_name = selected
+            .filter(|_| status.profiles.len() > 1)
+            .map(|hub| hub.name.to_string());
+        let hub = selected.map(|hub| hub.id);
+        if hub == self.hub {
+            return;
+        }
+        let is_first = self.hub.is_none();
+        self.hub = hub;
+        if is_first {
+            return;
+        }
+        self.unlock_is_stale = self.unlocking;
+        self.close_dialogs();
+        self.peers.clear();
+        self.peers_error = None;
+        self.notice = None;
+        self.added = None;
+        self.code = None;
+        self.audit.clear();
+        self.audit_loaded = false;
+        self.audit_error = None;
+        self.services = AdminServices::default();
+        self.settings = ServerSettings::default();
+        if self.key.is_some() {
+            self.lock_with(Some(strings::ADMIN_LOCKED_HUB.to_owned()));
+        }
     }
 
     /// The agent stopped answering.
@@ -618,6 +669,9 @@ impl AdminModel {
     /// as KeyNotAdmin.
     pub fn finish_unlock(&mut self, key: SshKey, answer: &AdminAnswer) {
         self.unlocking = false;
+        if std::mem::take(&mut self.unlock_is_stale) {
+            return;
+        }
         match answer {
             Ok(_) => {
                 self.unlocked_at = self.clock.now();
@@ -1510,6 +1564,50 @@ mod tests {
         assert!(fixture.admin.is_unlocked());
         assert_eq!(fixture.admin.section(), Section::Hub);
         assert_eq!(fixture.admin.unlock_error(), None);
+    }
+
+    fn with_hubs(selected: usize) -> AgentStatus {
+        let mut status = connected_in(Profile::Full);
+        status.profiles = crate::hubs::tests::three();
+        for (index, hub) in status.profiles.iter_mut().enumerate() {
+            hub.selected = index == selected;
+        }
+        status.address = Some(status.profiles[selected].address);
+        status
+    }
+
+    #[test]
+    fn test_selecting_another_hub_locks_admin_at_once() {
+        let mut fixture = Fixture::unlocked();
+        fixture.admin.apply(&with_hubs(0));
+        assert!(fixture.admin.is_unlocked(), "the hub was always this one");
+        assert_eq!(fixture.admin.title(), "Admin for home");
+        assert_eq!(fixture.admin.hub_name(), Some("home"));
+
+        fixture.admin.apply(&with_hubs(1));
+
+        assert!(!fixture.admin.is_unlocked());
+        assert!(fixture.admin.peers().is_empty());
+        assert_eq!(fixture.admin.section(), Section::Unlock);
+        assert_eq!(
+            fixture.admin.unlock_error(),
+            Some("Admin locked when you selected another hub. Unlock it again to go on.")
+        );
+    }
+
+    #[test]
+    fn test_an_unlock_of_the_hub_before_does_not_unlock_the_next() {
+        let mut fixture = Fixture::opened();
+        fixture.admin.apply(&with_hubs(0));
+        let request = fixture.admin.begin_unlock().unwrap();
+        fixture.admin.apply(&with_hubs(1));
+
+        fixture
+            .admin
+            .finish_unlock(request.key, &Ok(AdminDone::Done));
+
+        assert!(!fixture.admin.is_unlocked());
+        assert!(fixture.admin.begin_unlock().is_some());
     }
 
     #[test]

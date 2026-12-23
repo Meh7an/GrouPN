@@ -121,11 +121,24 @@ public final class AdminServicesModel {
         Strings.servicesFull(LocalServicesModel.maxServices)
     }
 
+    /// Forgets what was read from the hub before.
+    func forget() {
+        services = []
+        rows = []
+        openPeer = nil
+        error = nil
+        notice = nil
+        render()
+    }
+
     /// Reads the peers and every announced service.
     public func load() async {
+        let visit = session.hubVisit
         do {
             let peers: [Groupn_Agent_V1_Peer]
-            switch try await gateway.listPeers().result {
+            let listed = try await gateway.listPeers().result
+            guard visit == session.hubVisit else { return }
+            switch listed {
             case .peers(let list):
                 peers = list.peers.map(\.peer)
             case .error(let refusal):
@@ -135,7 +148,9 @@ public final class AdminServicesModel {
                 error = Strings.errorRefused
                 return
             }
-            switch try await gateway.listServices().result {
+            let announced = try await gateway.listServices().result
+            guard visit == session.hubVisit else { return }
+            switch announced {
             case .services(let list):
                 services = list.services
             case .error(let refusal):

@@ -12,7 +12,7 @@ struct FirstRunModelTests {
     @Test func aNodeBundleIsReviewedThenImportedAndConnected() async {
         let model = FirstRunModel(gateway: gateway)
         var imported = 0
-        model.onImported = { imported += 1 }
+        model.onImported = { _, _ in imported += 1 }
         #expect(!model.canImport)
 
         await model.load(Self.nodeFile)

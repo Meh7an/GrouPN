@@ -54,6 +54,7 @@ public enum Names {
         case .hostBitsSet(let range): Strings.skipHostBits(range.network)
         case .zeroPrefix: Strings.skipZeroPrefix
         case .domain: Strings.skipDomain
+        case .ports: Strings.skipPorts
         case .ruleListHeader: Strings.skipHeader
         case .ruleOutsideList: Strings.skipOutsideList
         case .appID: Strings.skipApp
@@ -99,7 +100,8 @@ public enum Names {
                 : Strings.errorPortInUse(port.port, port.by)
         case .ruleNotFound: return Strings.errorRuleNotFound
         case .serviceNotFound: return Strings.errorServiceNotFound
-        case .profileNotFound(let missing): return Strings.errorProfileNotFound(missing.profile)
+        case .profileNotFound: return Strings.errorHubGone
+        // The Hubs page names both hubs of a conflict itself, from the status.
         case .profileConflict(let conflict): return conflict.detail
         case nil: return Strings.errorRefused
         }

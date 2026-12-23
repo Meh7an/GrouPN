@@ -70,10 +70,24 @@ public final class AppPickerModel: Identifiable {
     /// Why the agent refused the last add; nil before one.
     public internal(set) var saveError: String?
 
-    init(catalog: any AppCatalog, list: RuleList, existing: [String: RuleList]) {
+    private var hub: Through?
+
+    init(
+        catalog: any AppCatalog,
+        list: RuleList,
+        existing: [String: RuleList],
+        through: Through?
+    ) {
         self.catalog = catalog
         self.list = list
         self.existing = existing
+        hub = through
+    }
+
+    /// The Through field, as in `RuleEditor`.
+    public var through: Through? {
+        get { list == .never ? nil : hub }
+        set { hub = newValue ?? hub }
     }
 
     /// Reads the apps; the sheet shows "Finding apps…" until then.

@@ -3,7 +3,8 @@ import GrouPNCore
 import SwiftUI
 
 /// The menu-bar popover (design/screens/ScreenTray.dc.html): the Status content at popup size,
-/// then Copy My Address, Open GrouPN and Quit. Every item here also lives in the main window.
+/// the hubs' menu where there are several, then Copy My Address, Open GrouPN and Quit. Every item
+/// here also lives in the main window.
 struct PopoverView: View {
     let shell: ShellModel
     @Binding var isPresented: Bool
@@ -30,7 +31,7 @@ struct PopoverView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            case .main, .importBundle, .peerDetail, .localServices, .admin, .diagnostics,
+            case .main, .importBundle, .hubs, .peerDetail, .localServices, .admin, .diagnostics,
                 .adapters:
                 if shell.isReconnectingToService {
                     Text(Strings.reconnectingToService)
@@ -44,6 +45,13 @@ struct PopoverView: View {
                 .disabled(shell.isReconnectingToService)
                 if let error = status.actionError {
                     InlineError(text: error)
+                }
+                if let summary = status.hubsSummary {
+                    HubsButton(shell: shell, summary: summary) {
+                        isPresented = false
+                        shell.showHubs()
+                        WindowFronting.shared.show()
+                    }
                 }
             }
 
@@ -65,6 +73,44 @@ struct PopoverView: View {
         }
         .padding(12)
         .frame(width: Layout.popoverWidth)
+    }
+}
+
+/// "Hubs · 2 of 3 connected", which opens the hubs' menu; under it, what is wrong with a hub.
+private struct HubsButton: View {
+    let shell: ShellModel
+    let summary: HubsSummary
+    let manage: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Menu {
+                HubsMenuContent(shell: shell, manage: manage)
+            } label: {
+                HStack(spacing: 8) {
+                    Text(Strings.hubsTitle)
+                        .fontWeight(.semibold)
+                    Spacer(minLength: 8)
+                    Text(summary.count)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary))
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .accessibilityLabel(Strings.hubsTitle)
+            .accessibilityValue(summary.count)
+            if let problem = shell.hubs.errorText ?? summary.problem {
+                InlineError(text: problem)
+            }
+        }
     }
 }
 

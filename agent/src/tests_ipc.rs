@@ -356,6 +356,11 @@ async fn test_bundles_previewed_phone_and_garbage_refused() {
     };
     assert_eq!(summary.peer.unwrap().name, "desk-01");
     assert_eq!(summary.exits.len(), 2);
+    let hub = summary.hub.unwrap();
+    assert_eq!(
+        (hub.overlay.as_str(), hub.name.as_str(), hub.replaces),
+        ("10.66.0.0/24", "hub-66", false)
+    );
 
     for (bundle, expected) in [
         (

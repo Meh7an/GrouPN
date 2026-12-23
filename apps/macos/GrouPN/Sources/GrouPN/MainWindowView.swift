@@ -49,6 +49,13 @@ struct MainWindowView: View {
         .frame(minHeight: Layout.windowMinHeight, maxHeight: .infinity, alignment: .top)
         .toolbar { toolbar }
         .navigationTitle(ProductInfo.name)
+        .onChange(of: shell.hubs.announcement) { _, news in
+            guard let news else { return }
+            // Low, so it waits for the state title the hero may announce at the same moment.
+            var message = AttributedString(news.text)
+            message.accessibilitySpeechAnnouncementPriority = .low
+            AccessibilityNotification.Announcement(message).post()
+        }
     }
 
     @ViewBuilder private var page: some View {
@@ -63,12 +70,14 @@ struct MainWindowView: View {
         case .unreachable:
             UnreachableView(shell: shell)
         case .firstRun, .importBundle:
-            FirstRunView(model: shell.firstRun, heading: shell.heading)
+            FirstRunView(model: shell.firstRun, heading: shell.heading, cancel: shell.back)
         case .main:
             switch shell.view {
             case .status:
                 StatusView(
                     status: shell.status,
+                    selectedHub: shell.hubs.selected?.id,
+                    openHubs: shell.showHubs,
                     editRules: shell.showRules,
                     openDiagnostics: shell.showDiagnostics,
                     openServices: shell.showServices,
@@ -78,6 +87,8 @@ struct MainWindowView: View {
             case .services: ServicesView(shell: shell)
             case .rules: RulesView(rules: shell.rules)
             }
+        case .hubs:
+            HubsView(shell: shell)
         case .peerDetail:
             if let detail = shell.lan.detail {
                 PeerDetailView(shell: shell, detail: detail)
@@ -85,7 +96,7 @@ struct MainWindowView: View {
         case .localServices:
             LocalServicesView(local: shell.local)
         case .admin:
-            AdminView(admin: shell.admin)
+            AdminView(admin: shell.admin, changeHub: shell.showHubs)
         case .diagnostics:
             DiagnosticsView(diagnostics: shell.diagnostics)
         case .adapters:
@@ -105,9 +116,24 @@ struct MainWindowView: View {
                 .keyboardShortcut(.cancelAction)
             }
         }
+        if shell.page == .hubs {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    shell.showAddHub()
+                } label: {
+                    Label(Strings.addHub, systemImage: "plus")
+                }
+                .help(Strings.addHub)
+                .disabled(!shell.hubs.canAdd)
+            }
+        }
         if shell.isSwitcherVisible {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    Button(Strings.hubsTitle) {
+                        shell.showHubs()
+                    }
+                    .disabled(!shell.canShowHubs)
                     Button(Strings.moreImportBundle) {
                         shell.showImport()
                     }

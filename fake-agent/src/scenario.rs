@@ -34,11 +34,15 @@ pub enum Scenario {
     /// laptop-07 off with the sample rules and the services it keeps while off: "Off, 1 service
     /// kept". Its status counts the kept services; the other scenarios leave the count at zero.
     Kept,
+    /// The design's three hubs, with the sample rules: home selected and connected in Full,
+    /// office connected with a rule through it, and lab off with a rule through it. lab has
+    /// home's overlay, so it cannot connect beside it.
+    Hubs,
 }
 
 impl Scenario {
     /// Every scenario, in the order `--help` lists them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::FirstRun,
         Self::Ready,
         Self::Rules,
@@ -47,6 +51,7 @@ impl Scenario {
         Self::CrashLoop,
         Self::StaleStream,
         Self::Kept,
+        Self::Hubs,
     ];
 
     /// The name `--scenario` takes.
@@ -60,7 +65,13 @@ impl Scenario {
             Self::CrashLoop => "crash-loop",
             Self::StaleStream => "stale-stream",
             Self::Kept => "kept",
+            Self::Hubs => "hubs",
         }
+    }
+
+    /// Whether the device starts with the design's sample hubs beside its first.
+    pub const fn holds_several_hubs(self) -> bool {
+        matches!(self, Self::Hubs)
     }
 
     /// Whether the status counts the services kept by pin.
@@ -87,7 +98,10 @@ impl Scenario {
 
     /// Whether the tunnel is up at the start.
     pub const fn starts_connected(self) -> bool {
-        matches!(self, Self::Connected | Self::Flaky | Self::CrashLoop)
+        matches!(
+            self,
+            Self::Connected | Self::Flaky | Self::CrashLoop | Self::Hubs
+        )
     }
 
     /// The health reported at the start.

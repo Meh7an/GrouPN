@@ -142,6 +142,202 @@ public enum Strings {
         "\(count) always rules go direct until it is back."
     }
 
+    // Several hubs. Hub names are written as typed, without quotes.
+    public static let hubsTitle = "Hubs"
+    public static let hubsListName = "Hubs, one selected"
+    public static let hubsIntro = """
+        The selected hub sets your profile, exit route, peers and services. Other connected hubs \
+        carry their own LAN and the rules that use them.
+        """
+    public static let manageHubs = "Manage Hubs"
+    public static let changeHub = "Change Hub"
+    public static let addHub = "Add Hub…"
+    static let addHubTitle = "Add Hub"
+    static let hubOff = "Off"
+    static let hubConnecting = "Connecting…"
+    static let hubConnected = "Connected"
+    static let hubReconnecting = "Reconnecting…"
+    static let hubUnreachable = "Can't be reached"
+    static let hubSelected = "selected"
+    static let hubLanOnly = "LAN only"
+    static let hubUsedByOne = "1 rule still uses it"
+    static func hubUsedByMany(_ count: Int) -> String { "\(count) rules still use it" }
+    /// "2 of 3 connected", the Hubs row and the Hubs page's summary.
+    static func hubsConnected(_ connected: Int, _ count: Int) -> String {
+        "\(connected) of \(count) connected"
+    }
+    /// "1 can't be reached", after the summary's count.
+    static func hubsUnreachable(_ count: Int) -> String { "\(count) can't be reached" }
+    /// "office can't be reached"; `names` may join several.
+    static func hubUnreachable(_ names: String) -> String { "\(names) can't be reached" }
+    /// "home and office", "home, office and lab".
+    static func joinNames(_ names: [String]) -> String {
+        guard let last = names.last, names.count > 1 else { return names.first ?? "" }
+        return "\(names.dropLast().joined(separator: ", ")) and \(last)"
+    }
+    static func hubLimit(_ count: UInt32) -> String {
+        "This device holds \(count) hubs at most. Remove one to add another."
+    }
+    /// Under a hub that can't be reached and that rules use.
+    static func hubKeepsTryingRules(_ hub: String, _ rules: Int) -> String {
+        rules == 1
+            ? "\(keepsTrying) 1 rule that uses \(hub) is skipped until it answers."
+            : "\(keepsTrying) \(rules) rules that use \(hub) are skipped until it answers."
+    }
+    static func hubOverlap(_ hub: String, _ other: String, _ overlay: String) -> String {
+        "\(hub) and \(other) both use \(overlay). Disconnect \(other) first, then connect \(hub)."
+    }
+    static let errorHubGone = "That hub is no longer on this device."
+    static func connectHub(_ hub: String) -> String { "Connect \(hub)" }
+    static func disconnectHub(_ hub: String) -> String { "Disconnect \(hub)" }
+    static func cancelHub(_ hub: String) -> String { "Cancel \(hub)" }
+    static func hubOptions(_ hub: String) -> String { "More for \(hub)" }
+    public static func selectHub(_ hub: String) -> String { "Select \(hub)" }
+    public static func copyAddressOn(_ hub: String) -> String { "Copy My Address on \(hub)" }
+    public static func renameHubItem(_ hub: String) -> String { "Rename \(hub)…" }
+    public static func removeHubItem(_ hub: String) -> String { "Remove \(hub)…" }
+    /// The Remove item of the selected hub, off with the reason.
+    public static func removeHubSelected(_ hub: String) -> String {
+        "Remove \(hub) (Select Another Hub First)"
+    }
+    public static let renameHub = "Rename Hub"
+    static func renameHubTitle(_ hub: String) -> String { "Rename \(hub)" }
+    static func renameHubNote(_ hub: String) -> String {
+        "Only this device uses the name. Rules that use \(hub) keep working."
+    }
+    public static let hubNameLabel = "Name"
+    public static let hubNameHint = """
+        Use letters, digits and hyphens. If another hub has the name, \(product) adds a number.
+        """
+    static let hubNameEmpty = "Enter a name."
+    static let hubNameSpaces = "A name can't contain spaces."
+    static let hubNameLetters = "Use only letters, digits and hyphens."
+    static let hubNameHyphen = "A name can't start or end with a hyphen."
+    static func hubNameTooLong(_ count: Int) -> String { "Use at most \(count) characters." }
+    static func hubNameTry(_ problem: String, _ suggestion: String) -> String {
+        "\(problem) Try \(suggestion)."
+    }
+    static func removeHubTitle(_ hub: String) -> String { "Remove \(hub) from this device?" }
+    static func removeHubBody(_ hub: String) -> String {
+        """
+        This device disconnects from \(hub) and deletes its keys. To come back, you need a \
+        bundle for \(hub).
+        """
+    }
+    static func removeHubRules(_ hub: String, _ rules: Int) -> String {
+        rules == 1
+            ? "1 rule uses \(hub). It stays in the list but does nothing until you add \(hub) again."
+            : """
+            \(rules) rules use \(hub). They stay in the list but do nothing until you add \(hub) \
+            again.
+            """
+    }
+    static func removeHub(_ hub: String) -> String { "Remove \(hub)" }
+
+    // What VoiceOver says as a hub's state changes
+    static func hubNowOff(_ hub: String) -> String { "\(hub) is off" }
+    static func hubNowConnecting(_ hub: String) -> String { "\(hub) is connecting" }
+    static func hubNowConnected(_ hub: String) -> String { "\(hub) is connected" }
+    static func hubNowReconnecting(_ hub: String) -> String { "\(hub) is reconnecting" }
+
+    // Status and the menu bar with several hubs
+    static func titleConnectedTo(_ hub: String) -> String { "Connected to \(hub)" }
+    /// "office stays connected", "office and lab stay connected".
+    static func hubsStayConnected(_ names: [String]) -> String {
+        "\(joinNames(names)) \(names.count == 1 ? "stays" : "stay") connected"
+    }
+    static func connectHubWith(_ hub: String) -> String { "Connect \(hub) with" }
+    static func myAddressOn(_ hub: String) -> String { "My address on \(hub)" }
+    /// A route line's phrase that names the hub first: "home, through REALITY".
+    static func routeOnHub(_ hub: String, _ phrase: String) -> String { "\(hub), \(phrase)" }
+    static func trayHubConnected(_ hub: String, _ profile: String) -> String {
+        "\(hub) connected in \(profile)"
+    }
+    static func trayHubConnecting(_ hub: String, _ profile: String) -> String {
+        "\(hub) connecting in \(profile)"
+    }
+    static func trayHubReconnecting(_ hub: String, _ profile: String) -> String {
+        "\(hub) reconnecting in \(profile)"
+    }
+    /// The menu-bar item's sentence on the selected hub: "GrouPN: home connected in Full."
+    static func summaryHub(_ state: String) -> String { "\(product): \(state)." }
+    static func summaryHubSince(_ state: String, _ since: String) -> String {
+        "\(product): \(state) since \(since)."
+    }
+    static func summaryHubsConnected(_ connected: Int, _ count: Int) -> String {
+        "\(connected) of \(count) hubs connected."
+    }
+    /// A sentence that ends the menu-bar item's name.
+    static func sentence(_ text: String) -> String { "\(text)." }
+    public static let menuSelectedHub = "Selected Hub"
+    public static let menuConnectedHubs = "Connected"
+    public static let menuManageHubs = "Manage Hubs…"
+
+    // Rules with several hubs
+    public static let ruleThroughLabel = "Through"
+    static let ruleSelectedHub = "selected hub"
+    static let ruleHubRemoved = "Inactive: its hub was removed"
+    static let ruleRemovedHub = "A removed hub"
+    static let ruleRemovedHubNote =
+        "This rule does nothing until you add its hub again or pick another one here."
+    static func rulesLineConnectedTo(_ hub: String, _ profile: String) -> String {
+        "Connected to \(hub) in \(profile). Always rules use \(hub) unless they name another hub."
+    }
+    static func ruleThrough(_ hub: String) -> String { "through \(hub)" }
+    static func ruleHubOff(_ hub: String) -> String { "\(hub) is off, still used for this rule" }
+    static func ruleHubSkipped(_ hub: String) -> String { "Skipped: \(hub) can't be reached" }
+    static func throughSelected(_ hub: String) -> String { "Selected hub (\(hub) now)" }
+    static func throughOff(_ hub: String) -> String { "\(hub) (off)" }
+    static func throughNote(_ hub: String) -> String {
+        "If \(hub) can't be reached, \(product) skips this rule."
+    }
+    static func throughNoteOff(_ hub: String) -> String {
+        "\(hub) is off. \(product) still uses it for this rule, without joining its LAN."
+    }
+
+    // Peers, services and admin with several hubs
+    static func onHub(_ count: String, _ hub: String) -> String { "\(count) on \(hub)" }
+    public static func levelOnlyWhileSelected(_ hub: String) -> String {
+        "Only While \(hub) Is Selected"
+    }
+    static func accessOnlyWhileSelected(_ line: String, _ hub: String) -> String {
+        "\(line) · only while \(hub) is selected"
+    }
+    static func adminTitleFor(_ hub: String) -> String { "Admin for \(hub)" }
+    public static let adminOtherHubNote = """
+        To manage another hub, select it first. That moves your profile, peers and services to \
+        it too.
+        """
+    static let adminLockedHub =
+        "Admin locked when you selected another hub. Unlock it again to go on."
+
+    // Add and replace a hub
+    public static let nameOnDevice = "Name on this device"
+    public static let nameOnDeviceHint =
+        "Use letters, digits and hyphens. You can rename it later."
+    public static let addAndConnect = "Add and Connect"
+    public static let addOnly = "Add Only"
+    public static let addressNow = "Address now"
+    public static let reviewNewAddress = "New address"
+    public static let addHubKeys = """
+        The bundle holds this device's private keys. Delete the file after you add the hub.
+        """
+    /// Stands for the added hub while its name is not valid.
+    static let addHubThis = "The new hub"
+    static func addHubNote(_ selected: String, _ hub: String) -> String {
+        """
+        \(selected) stays your selected hub. \(hub) carries only its own LAN until you select it \
+        or a rule uses it.
+        """
+    }
+    static func replaceHub(_ hub: String) -> String { "Replace \(hub)" }
+    static func replaceHubNote(_ hub: String) -> String {
+        """
+        This device already has \(hub). The new bundle replaces its keys and address. The name \
+        \(hub) and the rules that use it stay.
+        """
+    }
+
     // Errors
     public static let errorUnavailable = "Can't reach the \(product) service."
     static let errorBusy = "\(product) is busy with another change. Try again in a moment."
@@ -383,7 +579,7 @@ public enum Strings {
     static func ruleMoveTo(_ list: String) -> String { "Move to \(list)" }
     static func ruleRemove(_ value: String) -> String { "Remove \(value)" }
     static func editRuleTitle(_ value: String) -> String { "Edit \(value)" }
-    public static let ruleValueLabel = "Domain, address or range"
+    public static let ruleValueLabel = "Domain, address, range or ports"
     public static let ruleValuePlaceholder = "example.com"
     public static let ruleMatchLabel = "Match"
     static let ruleMatchSubdomains = "This domain and its subdomains"
@@ -392,10 +588,18 @@ public enum Strings {
     static let ruleAddToAlways = "Always via VPN, even while \(product) is off"
     static let ruleAddToNever = "Never via VPN, even while connected"
     public static let rulesHint = """
-        IPs and ranges: 203.0.113.7 or 203.0.113.0/24. Domains match their subdomains unless \
-        you pick this domain only.
+        Such as example.com, 203.0.113.0/24, tcp/443 or udp/50000-65535. Domains match their \
+        subdomains unless you pick this domain only.
         """
-    static let ruleValueEmpty = "Enter a domain, an address or a range."
+    public static let rulePortsNote =
+        "Port rules cover public addresses only. Your LANs are not affected."
+    static let ruleValueEmpty = "Enter a domain, an address, a range or ports."
+    static func rulePortsInvalid(_ input: String) -> String {
+        """
+        \(input) isn't valid. Use tcp or udp and a port or a range of ports, such as tcp/443 or \
+        udp/50000-65535.
+        """
+    }
     static func ruleAddressInvalid(_ input: String) -> String {
         "\(input) isn't a valid address. Use four numbers from 0 to 255, such as 203.0.113.7."
     }
@@ -436,7 +640,6 @@ public enum Strings {
     static func errorRuleInvalid(_ reason: String) -> String { "This rule isn't valid: \(reason)." }
     static let errorRuleNotFound = "That rule is no longer in either list."
     static let errorServiceNotFound = "That service is no longer announced."
-    static func errorProfileNotFound(_ name: String) -> String { "No profile is called \(name)." }
     static func importRulesTitle(_ file: String) -> String { "Import rules from \(file)?" }
     static let importNothingNew = "There are no new rules in this file."
     static let importNewOne = "1 new rule"
@@ -460,6 +663,7 @@ public enum Strings {
     static func skipHostBits(_ network: String) -> String { "doesn't start its range (\(network))" }
     static let skipZeroPrefix = "a range of every address"
     static let skipDomain = "not a valid domain"
+    static let skipPorts = "not valid ports"
     static let skipHeader = "not [always] or [never]"
     static let skipOutsideList = "not under [always] or [never]"
     static let skipInvalid = "not a valid rule"

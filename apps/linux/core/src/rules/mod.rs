@@ -8,20 +8,28 @@ mod editor;
 mod import;
 mod row;
 pub mod text;
+mod through;
 
 /// A rules file the agent hands over to save: a suggested name and the content.
 pub use contract::v1::ExportedFile;
 use shared::{
-    AgentStatus, AppEnforcement, AppId, ConnectionState, DomainMatch, RouteState, RoutingRule,
-    RuleCounts, RuleImport, RuleListKind, RuleLists, most_specific_first,
+    AgentStatus, AppEnforcement, AppId, ConnectionState, DomainMatch, ProfileId, ProfileStatus,
+    RouteState, RoutingRule, RuleCounts, RuleImport, RuleListKind, RuleLists, most_specific_first,
 };
 
+use self::row::RowHub;
 pub use self::{
     editor::{LISTS, MATCHES, RuleEditor},
     import::{RuleImportPreview, reason},
-    row::{AppRowText, RuleRow},
+    row::{AppRowText, RowProblem, RuleRow},
+    through::Through,
 };
-use crate::{CallFailure, apps::picker::AppPicker, names, strings};
+use crate::{
+    CallFailure,
+    apps::picker::AppPicker,
+    hubs::{self, RuleHub, rule_hub},
+    names, strings,
+};
 
 /// The largest rules file the app reads, as the agent takes; real ones are a few kilobytes.
 pub const MAX_FILE_BYTES: usize = 1024 * 1024;
@@ -78,12 +86,16 @@ pub enum RuleChange {
         list: RuleListKind,
         value: String,
         domain_match: DomainMatch,
+        /// The id of the hub it goes through; `None` for the selected one.
+        through: Option<String>,
     },
     Update {
         rule: RoutingRule,
         list: RuleListKind,
         value: String,
         domain_match: DomainMatch,
+        /// The id of the hub it goes through now, empty for the selected one; `None` leaves it.
+        through: Option<String>,
     },
     Remove(RoutingRule),
     /// A rules file, imported for real.
@@ -124,6 +136,8 @@ pub struct RulesModel {
     picker: Option<AppPicker>,
     app_enforcement: AppEnforcement,
     not_enforceable: Vec<AppId>,
+    /// By slot, as every list of hubs.
+    hubs: Vec<ProfileStatus>,
 }
 
 impl RulesModel {
@@ -145,9 +159,22 @@ impl RulesModel {
                         other.list != entry.list && text::overrides(entry.rule, other.rule)
                     })
                     .map(|other| other.rule);
-                RuleRow::new(entry.rule, entry.list, overridden)
+                let hub = self.row_hub(entry.list, entry.via);
+                RuleRow::new(entry.rule, entry.list, overridden, &hub)
             })
             .collect()
+    }
+
+    /// What a rule's row says of its hub: with one hub nothing, unless the rule names another
+    /// that was removed.
+    fn row_hub(&self, list: RuleListKind, via: Option<ProfileId>) -> RowHub {
+        let has_several = self.hubs.len() > 1;
+        match via.map(|via| rule_hub(&self.hubs, via)) {
+            _ if self.hubs.is_empty() || list == RuleListKind::Never => RowHub::Unsaid,
+            None if has_several => RowHub::Selected,
+            Some(hub) if has_several || hub == RuleHub::Removed => RowHub::Named(hub),
+            _ => RowHub::Unsaid,
+        }
     }
 
     /// The filter's labels: "All · 5", "Always · 3", "Never · 2", "Apps · 1".
@@ -281,12 +308,18 @@ impl RulesModel {
         self.app_enforcement = status.app_rules.enforcement;
         self.not_enforceable
             .clone_from(&status.app_rules.not_enforceable);
+        self.hubs = hubs::in_order(&status.profiles);
+        let selected = self.hubs.iter().find(|hub| hub.selected);
         let down = matches!(status.connection, ConnectionState::Down { .. });
         self.bypassed = down || status.routes.always == Some(RouteState::Bypassed);
         self.state_line = match &status.connection {
             _ if self.bypassed => strings::RULES_LINE_DOWN.to_owned(),
             ConnectionState::Connected { selection, .. } => {
-                strings::rules_line_connected(names::profile(selection.profile))
+                let profile = names::profile(selection.profile);
+                match selected.filter(|_| self.hubs.len() > 1) {
+                    Some(hub) => strings::rules_line_connected_to(hub.name.as_str(), profile),
+                    None => strings::rules_line_connected(profile),
+                }
             }
             ConnectionState::Connecting { .. } | ConnectionState::Reconnecting { .. } => {
                 strings::RULES_LINE_CONNECTING.to_owned()
@@ -307,7 +340,10 @@ impl RulesModel {
 
     /// Opens the Add an App Rule dialog, adding to the list the filter shows.
     pub fn open_picker(&mut self) {
-        self.picker = Some(AppPicker::new(self.start_list()));
+        self.picker = Some(AppPicker::new(
+            self.start_list(),
+            Through::new(&self.hubs, None),
+        ));
     }
 
     pub fn close_picker(&mut self) {
@@ -325,11 +361,14 @@ impl RulesModel {
     /// Adds the dialog's app: returns the change to send, or `None` with nothing chosen (the
     /// dialog says so) or while another change is in flight.
     pub fn begin_add_app(&mut self) -> Option<RuleChange> {
-        let (list, value) = self.picker.as_mut()?.begin()?;
+        let picker = self.picker.as_mut()?;
+        let (list, value) = picker.begin()?;
+        let through = picker.through().and_then(Through::value);
         let change = self.begin_change(RuleChange::Add {
             list,
             value,
             domain_match: DomainMatch::WithSubdomains,
+            through,
         })?;
         if let Some(picker) = &mut self.picker {
             picker.start_saving();
@@ -356,7 +395,7 @@ impl RulesModel {
     pub fn open_editor(&mut self, rule: Option<&RoutingRule>) {
         let row = rule.and_then(|rule| {
             let list = self.saved.find(rule)?;
-            Some(RuleRow::new(rule, list, None))
+            Some(RuleRow::new(rule, list, None, &RowHub::Unsaid))
         });
         if rule.is_some() && row.is_none() {
             return;
@@ -366,7 +405,13 @@ impl RulesModel {
             .filter(|other| Some(other.rule) != rule)
             .map(|other| (other.rule.clone(), other.list))
             .collect();
-        self.editor = Some(RuleEditor::new(row.as_ref(), self.start_list(), others));
+        let via = rule.and_then(|rule| self.saved.via(rule));
+        self.editor = Some(RuleEditor::new(
+            row.as_ref(),
+            self.start_list(),
+            others,
+            Through::new(&self.hubs, via),
+        ));
     }
 
     /// The list a new rule goes to: the one the filter shows, else Always.
@@ -395,17 +440,20 @@ impl RulesModel {
         let editor = self.editor.as_ref().filter(|editor| !editor.saving)?;
         let value = editor.build()?;
         let (list, domain_match) = (editor.list(), editor.domain_match());
+        let through = editor.through().and_then(Through::value);
         let change = match editor.editing() {
             Some(rule) => RuleChange::Update {
                 rule: rule.clone(),
                 list,
                 value,
                 domain_match,
+                through,
             },
             None => RuleChange::Add {
                 list,
                 value,
                 domain_match,
+                through,
             },
         };
         let change = self.begin_change(change)?;
@@ -424,6 +472,7 @@ impl RulesModel {
             list: text::other(list),
             value: rule.to_string(),
             domain_match: text::domain_match(rule),
+            through: None,
         })
     }
 
@@ -609,7 +658,10 @@ mod tests {
     use shared::Routes;
 
     use super::*;
-    use crate::status::tests::{FULL, SINCE, status};
+    use crate::{
+        hubs::tests::{DOWN, UP, id, rules_via, three},
+        status::tests::{FULL, SINCE, status},
+    };
 
     fn parse(value: &str) -> RoutingRule {
         RoutingRule::parse(value, DomainMatch::WithSubdomains).unwrap()
@@ -646,14 +698,21 @@ mod tests {
 
     /// What the agent does with a change, on `lists`, with the lists read after it.
     fn agent(lists: &mut RuleLists, change: RuleChange) -> ChangeAnswer {
+        let set_through = |lists: &mut RuleLists, rule: &RoutingRule, through: Option<String>| {
+            if let Some(hub) = through {
+                lists.set_via(rule, hub.parse().ok());
+            }
+        };
         let result = match change {
             RuleChange::Add {
                 list,
                 value,
                 domain_match,
+                through,
             } => {
                 let rule = RoutingRule::parse(&value, domain_match).unwrap();
-                lists.add(list, rule).unwrap();
+                lists.add(list, rule.clone()).unwrap();
+                set_through(lists, &rule, through);
                 None
             }
             RuleChange::Update {
@@ -661,9 +720,11 @@ mod tests {
                 list,
                 value,
                 domain_match,
+                through,
             } => {
                 let new = RoutingRule::parse(&value, domain_match).unwrap();
-                lists.replace(&rule, list, new).unwrap().unwrap();
+                lists.replace(&rule, list, new.clone()).unwrap().unwrap();
+                set_through(lists, &new, through);
                 None
             }
             RuleChange::Remove(rule) => {
@@ -676,6 +737,103 @@ mod tests {
             change: Ok(result),
             lists: Some(Ok(lists.clone())),
         }
+    }
+
+    /// A model that read `lists` on a device with `hubs`, connected in Full.
+    fn with_hubs(lists: RuleLists, hubs: Vec<ProfileStatus>) -> RulesModel {
+        let mut model = loaded_with(lists);
+        let mut status = status(UP, Routes::default());
+        status.profiles = hubs;
+        model.apply(&status);
+        model
+    }
+
+    #[test]
+    fn test_rows_say_which_hub_a_rule_goes_through() {
+        let mut lists = rules_via(&[
+            ("example.org", None),
+            ("intranet.example.org", Some(1)),
+            ("203.0.113.0/24", Some(2)),
+            ("tcp/8443", Some(5)),
+        ]);
+        lists
+            .add(RuleListKind::Never, parse("ads.example"))
+            .unwrap();
+        let mut hubs = three();
+        hubs[1].connection = DOWN;
+        let model = with_hubs(lists, hubs);
+        let rows = model.rows();
+
+        assert_eq!(
+            row(&rows, "example.org").detail,
+            "And subdomains · selected hub"
+        );
+        assert_eq!(row(&rows, "example.org").problem, None);
+        let skipped = row(&rows, "intranet.example.org");
+        assert!(skipped.detail.ends_with(" · through office"));
+        let problem = skipped.problem.as_ref().unwrap();
+        assert_eq!(problem.text, "Skipped: office can't be reached");
+        assert!(problem.is_warning);
+        assert!(skipped.accessible_name.ends_with(&problem.text));
+        let off = row(&rows, "203.0.113.0/24").problem.as_ref().unwrap();
+        assert_eq!(off.text, "lab is off, still used for this rule");
+        assert!(!off.is_warning);
+        let gone = row(&rows, "tcp/8443");
+        assert_eq!(gone.detail, "Ports");
+        assert!(gone.is_inactive);
+        assert_eq!(
+            gone.problem.as_ref().unwrap().text,
+            "Inactive: its hub was removed"
+        );
+        assert_eq!(row(&rows, "ads.example").through, None);
+        assert_eq!(
+            model.state_line(),
+            "Connected to home in Full. Always rules use home unless they name another hub."
+        );
+    }
+
+    #[test]
+    fn test_one_hub_shows_no_hub_but_a_removed_one() {
+        let lists = rules_via(&[
+            ("example.org", None),
+            ("example.net", Some(0)),
+            ("example.com", Some(1)),
+        ]);
+        let model = with_hubs(lists, vec![three().remove(0)]);
+        let rows = model.rows();
+
+        assert_eq!(row(&rows, "example.org").detail, "And subdomains");
+        assert_eq!(row(&rows, "example.net").detail, "And subdomains");
+        assert!(row(&rows, "example.com").is_inactive);
+    }
+
+    #[test]
+    fn test_editor_sends_the_hub_only_when_it_changed() {
+        let mut model = with_hubs(rules_via(&[("example.org", Some(1))]), three());
+        let rule = parse("example.org");
+        model.open_editor(Some(&rule));
+        assert_eq!(model.editor().unwrap().through().unwrap().chosen(), 2);
+
+        model.editor_mut().unwrap().set_through(0);
+        let RuleChange::Update { through, .. } = model.begin_save_editor().unwrap() else {
+            panic!("not an update");
+        };
+        assert_eq!(through.as_deref(), Some(""));
+
+        let mut model = with_hubs(RuleLists::new(), three());
+        model.open_editor(None);
+        let editor = model.editor_mut().unwrap();
+        editor.set_value("tcp/443");
+        assert!(!editor.is_match_shown());
+        assert!(editor.is_ports_note_shown());
+        editor.set_through(2);
+        editor.set_list(RuleListKind::Never);
+        assert_eq!(editor.through(), None, "a never rule goes direct");
+        editor.set_list(RuleListKind::Always);
+        let RuleChange::Add { through, .. } = model.begin_save_editor().unwrap() else {
+            panic!("not an add");
+        };
+        assert_eq!(through, Some(id(1).to_text()));
     }
 
     fn refused(error: contract::Error) -> ChangeAnswer {
@@ -913,6 +1071,7 @@ mod tests {
                 list: RuleListKind::Never,
                 value: "Docs.Example.NET".to_owned(),
                 domain_match: DomainMatch::Exact,
+                through: None,
             }
         );
         assert!(model.editor().unwrap().is_saving());
@@ -964,7 +1123,11 @@ mod tests {
                 "bücher.example",
                 "bücher.example has letters outside ASCII. Use the name's xn-- form.".to_owned(),
             ),
-            ("   ", "Enter a domain, an address or a range.".to_owned()),
+            ("tcp/0", strings::rule_ports_invalid("tcp/0")),
+            (
+                "   ",
+                "Enter a domain, an address, a range or ports.".to_owned(),
+            ),
         ];
 
         for (value, error) in cases {
@@ -1067,6 +1230,7 @@ mod tests {
                 list: RuleListKind::Always,
                 value: "wiki.example.org".to_owned(),
                 domain_match: DomainMatch::Exact,
+                through: None,
             }
         );
         assert!(model.finish_change(agent(&mut agent_lists, change)));
@@ -1119,6 +1283,7 @@ mod tests {
                 list: RuleListKind::Always,
                 value: "198.51.100.7".to_owned(),
                 domain_match: DomainMatch::WithSubdomains,
+                through: None,
             }
         );
         assert_eq!(model.begin_remove(&parse("example.com")), None);

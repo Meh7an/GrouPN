@@ -1,8 +1,8 @@
 //! The main window: an AdwNavigationView whose root page holds the header bar with the view
 //! switcher and the primary menu, and the pages (starting, unreachable, first run, the views).
-//! Import Bundle, a peer's page, this device's services, Admin, Diagnostics and Network Adapters
-//! are pushed over it with Back;
-//! an admin area is pushed over Admin's hub, and a peer's services over admin's Services.
+//! Import Bundle, Hubs, a peer's page, this device's services, Admin, Diagnostics and Network
+//! Adapters are pushed over it with Back; Add Hub is Import Bundle's page pushed over Hubs, an
+//! admin area is pushed over Admin's hub, and a peer's services over admin's Services.
 
 use std::cell::{Cell, RefCell};
 
@@ -20,6 +20,7 @@ use crate::{
     admin_view::{AdminPage, banner, reveal},
     diagnostics_view::DiagnosticsPage,
     first_run_view::FirstRunView,
+    hubs_view::HubsPage,
     intent::Sink,
     peers_view::{PeerPage, PeersView},
     rules_view::RulesView,
@@ -38,6 +39,7 @@ const NARROW_MAX_WIDTH_SP: f64 = 550.0;
 /// info rows stack, so nothing needs a sideways scroll. It holds only where the narrow one does.
 const LARGE_TEXT_MAX_WIDTH_SP: f64 = 300.0;
 const IMPORT_TAG: &str = "import";
+const HUBS_TAG: &str = "hubs";
 const PEER_TAG: &str = "peer";
 const LOCAL_TAG: &str = "local-services";
 const ADMIN_TAG: &str = "admin";
@@ -63,6 +65,7 @@ pub struct Window {
     pub first_run: FirstRunView,
     pub import: FirstRunView,
     pub import_page: adw::NavigationPage,
+    pub hubs: HubsPage,
     pub peer: PeerPage,
     pub local: LocalServicesPage,
     pub admin: AdminPage,
@@ -96,6 +99,7 @@ impl Window {
         let rules = RulesView::new(sink);
         let first_run = FirstRunView::new();
         let import = FirstRunView::new();
+        let hubs = HubsPage::new(sink, HUBS_TAG);
         let peer = PeerPage::new(sink, PEER_TAG);
         let local = LocalServicesPage::new(sink, LOCAL_TAG);
         let admin = AdminPage::new(sink, ADMIN_TAG, ADMIN_AREA_TAG, ADMIN_DETAIL_TAG);
@@ -219,6 +223,7 @@ impl Window {
         // GtkStack is rooted again after a screen reader read it.
         for page in [
             &import_page,
+            &hubs.page,
             &peer.page,
             &local.page,
             &admin.page,
@@ -258,6 +263,7 @@ impl Window {
         let graces = [
             &root_page,
             &import_page,
+            &hubs.page,
             &peer.page,
             &local.page,
             &admin.page,
@@ -286,6 +292,7 @@ impl Window {
             first_run,
             import,
             import_page,
+            hubs,
             peer,
             local,
             admin,
@@ -341,6 +348,7 @@ impl Window {
             page,
             Page::Main
                 | Page::ImportBundle
+                | Page::Hubs
                 | Page::PeerDetail
                 | Page::LocalServices
                 | Page::Admin
@@ -353,6 +361,7 @@ impl Window {
             Page::FirstRun => "first-run",
             Page::Main
             | Page::ImportBundle
+            | Page::Hubs
             | Page::PeerDetail
             | Page::LocalServices
             | Page::Admin
@@ -384,11 +393,13 @@ impl Window {
         self.status.set_stacked(self.large.get());
         self.services.set_stacked(self.large.get());
         self.rules.set_stacked(self.large.get());
+        self.hubs.set_stacked(self.large.get());
         self.status.render(&shell.status, &shell.adapter_names);
         self.peers.render(&shell.lan);
         self.services.render(&shell.lan, &shell.local);
         self.rules.render(&shell.rules, &shell.apps);
         self.adapters.render(&shell.adapters, &shell.adapter_names);
+        self.hubs.render(&shell.hubs, shell.rules.lists());
         self.peer.render(&shell.lan);
         self.local.render(&shell.local);
         self.admin.render(&shell.admin);
@@ -396,6 +407,9 @@ impl Window {
             .render(&shell.diagnostics, shell.can_export_diagnostics());
         self.first_run.render(&shell.first_run);
         self.import.render(&shell.first_run);
+        if shell.page() == Page::ImportBundle {
+            self.import_page.set_title(&shell.import_title());
+        }
         self.render_grace(shell.is_reconnecting());
         // A page shows before its controls turn on, which leaves focus on whatever was on first
         // or nowhere, so focus starts again at its first control once its content is drawn. A
@@ -449,7 +463,13 @@ impl Window {
     fn follow_pages(&self, shell: &Shell) {
         let mut wanted = vec![self.root_page.clone()];
         match shell.page() {
-            Page::ImportBundle => wanted.push(self.import_page.clone()),
+            Page::ImportBundle => {
+                if shell.is_import_over_hubs() {
+                    wanted.push(self.hubs.page.clone());
+                }
+                wanted.push(self.import_page.clone());
+            }
+            Page::Hubs => wanted.push(self.hubs.page.clone()),
             Page::PeerDetail => wanted.push(self.peer.page.clone()),
             Page::LocalServices => wanted.push(self.local.page.clone()),
             Page::Admin => {
@@ -485,15 +505,16 @@ impl Window {
     }
 }
 
-/// The primary menu (DESIGN.md, Linux): Import Bundle…, Diagnostics, Admin, Preferences,
-/// Keyboard Shortcuts, About GrouPN, Quit. Keyboard Shortcuts exists with its action disabled
-/// until its milestone.
+/// The primary menu (DESIGN.md, Linux): Import Bundle…, Hubs, Network Adapters, Diagnostics,
+/// Admin, Preferences, Keyboard Shortcuts, About GrouPN, Quit. Keyboard Shortcuts exists with its
+/// action disabled until its milestone.
 fn primary_menu(quit_section: &gio::Menu) -> gio::Menu {
     let menu = gio::Menu::new();
     let import = gio::Menu::new();
     import.append(Some(strings::MENU_IMPORT_BUNDLE), Some("app.import-bundle"));
     menu.append_section(None, &import);
     let more = gio::Menu::new();
+    more.append(Some(strings::HUBS_TITLE), Some("app.hubs"));
     more.append(Some(strings::ADAPTERS_MENU), Some("app.adapters"));
     more.append(Some(strings::MENU_DIAGNOSTICS), Some("app.diagnostics"));
     more.append(Some(strings::MENU_ADMIN), Some("app.admin"));
