@@ -1,17 +1,26 @@
 package tech.mehran.groupn.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -141,6 +150,24 @@ class AccessibilityTest {
     fun hubsAtTheLargestFont() = check {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
             HubsScreen(TestHubs.page.copy(max = 3), emptyList(), null, SnackbarHostState(), TestHubs.actions(mutableListOf()))
+        }
+    }
+
+    @Test
+    fun theBarsLabelsStayWholeAtTheLargestFont() {
+        check {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                Box(Modifier.requiredWidth(320.dp)) {
+                    MainScreen(Tab.STATUS, select = {}, title = "GrouPN", snackbar = SnackbarHostState()) {}
+                }
+            }
+        }
+        Tab.entries.forEach { tab ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(tab.label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals("lines of ${tab.label}", 1, layouts.single().lineCount)
+            assertFalse("${tab.label} is cut", layouts.single().hasVisualOverflow)
         }
     }
 

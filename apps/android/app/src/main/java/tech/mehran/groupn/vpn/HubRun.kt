@@ -7,8 +7,21 @@ import uniffi.mobile_core.Status
 /** What a change of network, or of the networks chosen, asks of the VPN. */
 enum class NetworkStep { HOLD, RETURN, STAY }
 
+/** What the app starts the VPN service for once its process runs again without it. */
+enum class Restart { HUBS, NARROW, NONE }
+
 /** The VPN service's decisions about its hubs, apart from Android so that they can be tested. */
 object HubRun {
+    /**
+     * After an update or a killed process: the hubs the user left on, else the narrow VPN for what
+     * needs it while off.
+     */
+    fun restart(wanted: Boolean, othersOn: Boolean, narrow: Boolean): Restart = when {
+        wanted || othersOn -> Restart.HUBS
+        narrow -> Restart.NARROW
+        else -> Restart.NONE
+    }
+
     /**
      * "Use GrouPN on" covers every hub: they go off on a network not chosen and come back on a
      * chosen one. `waits` is whether the user left any on, and `held` whether they are off for it.

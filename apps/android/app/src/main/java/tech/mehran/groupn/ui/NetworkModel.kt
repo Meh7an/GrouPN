@@ -28,7 +28,6 @@ sealed interface Loaded<out T> {
 /** What a failed call says to the user. */
 fun failure(error: Exception): Loaded.Failed = when (error) {
     is CoreException.Offline -> Loaded.Failed(Strings.OFFLINE, offline = true)
-    is CoreException.Unsupported -> Loaded.Failed(Strings.OLD_KERNEL, offline = false)
     is CoreException.AddressTaken -> Loaded.Failed(Strings.addressTakenBy(error.by), offline = false)
     is CoreException.AdminOnly -> Loaded.Failed(Strings.ADMIN_ONLY_ADDRESS, offline = false)
     is CoreException.Invalid -> Loaded.Failed(error.reason, offline = false)

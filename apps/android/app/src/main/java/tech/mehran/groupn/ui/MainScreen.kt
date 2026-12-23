@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -58,6 +60,13 @@ fun TabRail(tab: Tab, select: (Tab) -> Unit) {
     }
 }
 
+/** A label of the bar, whose quarter of the width bounds it: smaller at the largest fonts, never broken. */
+@Composable
+private fun BarLabel(text: String) {
+    val size = LocalTextStyle.current.fontSize
+    Text(text, maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = size / 2, maxFontSize = size))
+}
+
 /** A floating button that adds; Material's own `text` slot would hide the label from a screen reader. */
 @Composable
 fun FloatingAddButton(label: String, add: () -> Unit) {
@@ -97,7 +106,7 @@ fun MainScreen(
                                     selected = entry == tab,
                                     onClick = { select(entry) },
                                     icon = { Icon(entry.icon, null) },
-                                    label = { Text(entry.label) },
+                                    label = { BarLabel(entry.label) },
                                 )
                             }
                         }

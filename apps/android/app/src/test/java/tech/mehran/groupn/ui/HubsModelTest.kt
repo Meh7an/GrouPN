@@ -78,6 +78,25 @@ class HubsModelTest {
     }
 
     @Test
+    fun aHubSaysItIsBeingSelectedUntilTheCallEnds() {
+        var call: (() -> Unit)? = null
+        val gateway = FakeHubs()
+        val model = HubsModel(gateway) { call = it }
+        model.apply(three(home = DOWN, office = ON))
+        fun row() = model.page.value.rows(emptyList())[1]
+
+        model.select("id-office")
+        assertTrue(row().isSelecting)
+        assertEquals("Connected · selecting…", row().stateLine)
+
+        gateway.refusal = CoreException.Failed("no answer")
+        call?.invoke()
+        assertFalse(row().isSelecting)
+        assertEquals("Connected · LAN only", row().stateLine)
+        assertEquals("no answer", row().note?.text)
+    }
+
+    @Test
     fun theSelectedHubOffCanBeConnected() {
         val row = page(three(home = Connection.Off)).rows(emptyList()).first()
 

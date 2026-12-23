@@ -221,6 +221,19 @@ class ScreensTest {
     }
 
     @Test
+    fun aHubBeingSelectedSaysSoInItsRow() {
+        compose.setContent {
+            GroupnTheme {
+                val page = TestHubs.page.copy(busy = true, selecting = "office")
+                HubsScreen(page, emptyList(), null, androidx.compose.material3.SnackbarHostState(), TestHubs.actions(mutableListOf()))
+            }
+        }
+
+        compose.onNodeWithText("Connected · selecting…").assertExists()
+        compose.onNodeWithText("home").assertIsSelected()
+    }
+
+    @Test
     fun aRulesHubIsPickedUnderThrough() {
         var form by mutableStateOf(RuleForm(value = "tcp/443"))
         compose.setContent {

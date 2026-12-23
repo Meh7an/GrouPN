@@ -104,7 +104,8 @@ libraries in the app and their licenses, and Settings shows the app's version.
 ## Updates
 
 GrouPN on Android does not update itself. When a release is out, download its APK on the phone
-and open it: the update keeps the imported bundle, the rules and the settings.
+and open it: the update keeps the imported bundles, the rules and the settings, and the hubs that
+were on connect again by themselves.
 
 Test builds from a computer are called **GrouPN dev** and install beside GrouPN; only one of them
 can be connected at a time.
@@ -127,13 +128,6 @@ The admin switches the phone in the companion; its name, address and keys stay:
 
 The sing-box profiles keep working until step 4, so `groupn admin peer app NAME sing-box` undoes
 the switch.
-
-## Phones with an older kernel
-
-On a kernel older than 5.7 (**Settings > About phone** on the phone shows the version), GrouPN
-connects and applies rules, but it cannot keep its own calls to a hub inside the VPN, so it makes
-none: Peers, the service list, a new address and announced services do not work, and the app says
-why.
 
 ## Not on the phone
 

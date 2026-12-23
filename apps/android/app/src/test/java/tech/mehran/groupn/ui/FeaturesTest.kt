@@ -186,14 +186,6 @@ class FeaturesTest {
     }
 
     @Test
-    fun anOldKernelIsSaidAsWhatItIs() {
-        val failed = failure(CoreException.Unsupported())
-
-        assertFalse(failed.offline)
-        assertEquals(tech.mehran.groupn.Strings.OLD_KERNEL, failed.message)
-    }
-
-    @Test
     fun aLocalServiceOnTheSamePortReplacesTheOneBefore() {
         val gateway = FakeNetwork()
         val model = NetworkModel(gateway, now)

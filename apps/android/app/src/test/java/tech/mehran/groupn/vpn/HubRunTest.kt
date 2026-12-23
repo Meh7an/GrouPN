@@ -41,6 +41,14 @@ class HubRunTest {
     }
 
     @Test
+    fun aProcessThatRunsAgainBringsBackWhatTheUserLeftOn() {
+        assertEquals(Restart.HUBS, HubRun.restart(wanted = true, othersOn = false, narrow = false))
+        assertEquals(Restart.HUBS, HubRun.restart(wanted = false, othersOn = true, narrow = true))
+        assertEquals(Restart.NARROW, HubRun.restart(wanted = false, othersOn = false, narrow = true))
+        assertEquals(Restart.NONE, HubRun.restart(wanted = false, othersOn = false, narrow = false))
+    }
+
+    @Test
     fun onlyAHubBesideTheSelectedOneCountsAsAnother() {
         val on = Connection.Connected(full, 1_800_000_000)
 

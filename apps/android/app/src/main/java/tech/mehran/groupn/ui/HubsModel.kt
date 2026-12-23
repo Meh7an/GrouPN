@@ -150,6 +150,7 @@ data class HubRow(
     /** This phone's address there. */
     val address: String,
     val isSelected: Boolean,
+    val isSelecting: Boolean,
     val state: HubState,
     val stateLine: String,
     val note: HubNote?,
@@ -180,6 +181,8 @@ data class HubsPage(
     val hubs: List<HubRecord> = emptyList(),
     val max: Int = 0,
     val busy: Boolean = false,
+    /** The hub on its way to being the selected one: seconds, when the one before can't be reached. */
+    val selecting: String? = null,
     val failure: HubFailure? = null,
     val rename: RenameHub? = null,
     /** The hub the Remove question is about. */
@@ -203,6 +206,7 @@ data class HubsPage(
             hub.name,
             hub.address,
             hub.selected,
+            selecting == hub.id,
             state,
             listOfNotNull(state.text, after(hub, state, used)).joinToString(" · "),
             note(hub, state, used),
@@ -212,6 +216,7 @@ data class HubsPage(
 
     private fun after(hub: HubRecord, state: HubState, used: Int): String? = when {
         hub.selected -> Strings.HUB_SELECTED
+        selecting == hub.id -> Strings.HUB_SELECTING
         state == HubState.CONNECTED -> Strings.HUB_LAN_ONLY
         state == HubState.OFF && used > 0 && hub.exitUp != false -> Strings.hubUsedBy(used)
         else -> null
@@ -270,7 +275,7 @@ class HubsModel(private val gateway: HubsGateway, private val background: Backgr
     }
 
     fun select(id: String) {
-        if (find(id)?.selected != true) change(id) { gateway.selectHub(id) }
+        if (find(id)?.selected != true) change(id, { it.copy(selecting = id) }) { gateway.selectHub(id) }
     }
 
     /** Turns a hub on, after Android's VPN consent. */
@@ -320,13 +325,18 @@ class HubsModel(private val gateway: HubsGateway, private val background: Backgr
     private fun find(id: String): HubRecord? = pageFlow.value.hubs.firstOrNull { it.id == id }
 
     /** Nothing moves ahead of the core: the next status brings what changed. */
-    private fun change(id: String, connects: Boolean = false, call: () -> Unit) {
-        if (!begin { it }) return
+    private fun change(
+        id: String,
+        mark: (HubsPage) -> HubsPage = { it },
+        connects: Boolean = false,
+        call: () -> Unit,
+    ) {
+        if (!begin(mark)) return
         background {
             val refusal = refusalOf(call)
             pageFlow.update { page ->
                 val overlap = connects && page.hubs.firstOrNull { it.id == id }?.let(page::inTheWayOf) != null
-                page.copy(busy = false, failure = refusal?.let { HubFailure(id, it, overlap) })
+                page.copy(busy = false, selecting = null, failure = refusal?.let { HubFailure(id, it, overlap) })
             }
         }
     }

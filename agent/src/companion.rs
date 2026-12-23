@@ -3,15 +3,19 @@
 //! The server knows the agent by its overlay source address, so no request names the caller.
 
 #[cfg(unix)]
-use std::{fmt, sync::Arc};
+use std::{fmt, io, sync::Arc};
 use std::{net::SocketAddr, time::Duration};
 
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
-    Method, Request, StatusCode,
-    body::Bytes,
+    Method, Request, Response, StatusCode,
+    body::{Bytes, Incoming},
     header::{CONTENT_TYPE, HeaderValue},
 };
+#[cfg(unix)]
+use hyper::{client::conn::http1, header::HOST};
+#[cfg(unix)]
+use hyper_util::rt::TokioIo;
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::TokioExecutor,
@@ -25,6 +29,8 @@ use shared::{
         SignedAdminAction, paths, server_socket,
     },
 };
+#[cfg(unix)]
+use tokio::net::TcpSocket;
 
 /// How long one call may take, connecting included.
 pub const SERVER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -46,15 +52,18 @@ pub enum CompanionError {
     Malformed(String),
 }
 
-/// Names the interface that is WireGuard's now, or `None` while there is none.
+#[cfg(unix)]
+type Keep = dyn Fn(&TcpSocket) -> io::Result<()> + Send + Sync;
+
+/// Keeps a call's socket inside the tunnel before it connects, or fails while it cannot.
 #[cfg(unix)]
 #[derive(Clone)]
-struct InterfaceSource(Arc<dyn Fn() -> Option<String> + Send + Sync>);
+struct Keeper(Arc<Keep>);
 
 #[cfg(unix)]
-impl fmt::Debug for InterfaceSource {
+impl fmt::Debug for Keeper {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("InterfaceSource").finish()
+        f.debug_tuple("Keeper").finish()
     }
 }
 
@@ -65,9 +74,9 @@ pub struct Companion {
     /// Set for a stub: [`Companion::on`] then keeps this address.
     fixed: bool,
     client: Client<HttpConnector, Full<Bytes>>,
-    /// Set by [`Companion::within`]: the one interface a call may leave through.
+    /// Set by [`Companion::within`]: what every call's socket goes through first.
     #[cfg(unix)]
-    interface: Option<InterfaceSource>,
+    keeper: Option<Keeper>,
 }
 
 impl Default for Companion {
@@ -91,39 +100,23 @@ impl Companion {
             fixed: true,
             client: client(connector()),
             #[cfg(unix)]
-            interface: None,
+            keeper: None,
         }
     }
 
-    /// The same client, whose every call leaves through the interface `source` names at that
-    /// moment, and fails while it names none or the OS refuses the bind. The companion is known
-    /// by its overlay address alone, so where the routes can be missing for a moment (Android
-    /// replaces its interface to change it) an unbound call could reach another host that has
-    /// the address, and take its answer for the hub's.
+    /// The same client, whose every call hands its socket to `keep` before it connects, and fails
+    /// when `keep` does. The companion is known by its overlay address alone, so where the routes
+    /// can be missing for a moment (Android replaces its interface to change it) a call left to
+    /// the routes could reach another host that has the address, and take its answer for the
+    /// hub's.
     #[cfg(unix)]
     #[must_use]
-    pub fn within(mut self, source: impl Fn() -> Option<String> + Send + Sync + 'static) -> Self {
-        self.interface = Some(InterfaceSource(Arc::new(source)));
+    pub fn within(
+        mut self,
+        keep: impl Fn(&TcpSocket) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.keeper = Some(Keeper(Arc::new(keep)));
         self
-    }
-
-    /// The client of one call, on the interface [`within`](Self::within) asks for.
-    #[cfg(unix)]
-    fn caller(&self) -> Result<Client<HttpConnector, Full<Bytes>>, CompanionError> {
-        let Some(InterfaceSource(source)) = &self.interface else {
-            return Ok(self.client.clone());
-        };
-        let name = source().ok_or_else(|| {
-            CompanionError::Unreachable("the tunnel's interface is not open".to_owned())
-        })?;
-        let mut connector = connector();
-        connector.set_interface(name);
-        Ok(client(connector))
-    }
-
-    #[cfg(not(unix))]
-    fn caller(&self) -> Result<Client<HttpConnector, Full<Bytes>>, CompanionError> {
-        Ok(self.client.clone())
     }
 
     /// The same client, at the companion of the hub on `overlay`; a stub stays where it is.
@@ -274,11 +267,13 @@ impl Companion {
         &self,
         request: Request<Full<Bytes>>,
     ) -> Result<(StatusCode, Bytes), CompanionError> {
-        let response = self
-            .caller()?
-            .request(request)
-            .await
-            .map_err(|error| CompanionError::Unreachable(error.to_string()))?;
+        #[cfg(unix)]
+        let response = match &self.keeper {
+            Some(keeper) => send_kept(self.address, keeper, request).await?,
+            None => self.send_routed(request).await?,
+        };
+        #[cfg(not(unix))]
+        let response = self.send_routed(request).await?;
         let status = response.status();
         let answer = Limited::new(response.into_body(), MAX_ANSWER_BYTES)
             .collect()
@@ -287,6 +282,52 @@ impl Companion {
             .to_bytes();
         Ok((status, answer))
     }
+
+    async fn send_routed(
+        &self,
+        request: Request<Full<Bytes>>,
+    ) -> Result<Response<Incoming>, CompanionError> {
+        self.client
+            .request(request)
+            .await
+            .map_err(|error| CompanionError::Unreachable(error.to_string()))
+    }
+}
+
+/// Sends `request` on a connection of its own, whose socket `keeper` took before it connected.
+#[cfg(unix)]
+async fn send_kept(
+    address: SocketAddr,
+    Keeper(keep): &Keeper,
+    mut request: Request<Full<Bytes>>,
+) -> Result<Response<Incoming>, CompanionError> {
+    let socket = match address {
+        SocketAddr::V4(_) => TcpSocket::new_v4(),
+        SocketAddr::V6(_) => TcpSocket::new_v6(),
+    }
+    .map_err(unreachable)?;
+    keep(&socket).map_err(unreachable)?;
+    let stream = socket.connect(address).await.map_err(unreachable)?;
+    let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
+        .await
+        .map_err(unreachable)?;
+    tokio::spawn(connection);
+
+    let host = HeaderValue::from_str(&address.to_string()).map_err(unreachable)?;
+    request.headers_mut().insert(HOST, host);
+    let path = request
+        .uri()
+        .path_and_query()
+        .map_or("/", |path| path.as_str())
+        .parse()
+        .map_err(unreachable)?;
+    *request.uri_mut() = path;
+    sender.send_request(request).await.map_err(unreachable)
+}
+
+#[cfg(unix)]
+fn unreachable(error: impl fmt::Display) -> CompanionError {
+    CompanionError::Unreachable(error.to_string())
 }
 
 fn connector() -> HttpConnector {
@@ -428,27 +469,33 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn test_a_call_within_an_interface_fails_rather_than_leave_another_way() {
-        let stub = stub::serve(vec![("502 Bad Gateway", "oops".to_owned())]).await;
-        let loopback = if cfg!(target_os = "macos") {
-            "lo0"
-        } else {
-            "lo"
-        };
-        let named = Arc::new(std::sync::Mutex::new(None::<String>));
-        let source = Arc::clone(&named);
-        let companion = Companion::new(stub.address).within(move || source.lock().unwrap().clone());
+    async fn test_a_call_that_cannot_be_kept_inside_fails_and_sends_nothing() {
+        use std::sync::atomic::{AtomicBool, Ordering};
 
-        for missing in [None, Some("groupn-none0".to_owned())] {
-            *named.lock().unwrap() = missing;
-            let refused = companion.audit_log(None).await;
-            assert!(matches!(refused, Err(CompanionError::Unreachable(_))));
-        }
+        let body = json!({"error": {"code": "admin_only"}}).to_string();
+        let stub = stub::serve(vec![("403 Forbidden", body)]).await;
+        let open = Arc::new(AtomicBool::new(false));
+        let kept = Arc::clone(&open);
+        let companion = Companion::new(stub.address).within(move |_| {
+            kept.load(Ordering::Relaxed)
+                .then_some(())
+                .ok_or_else(|| io::ErrorKind::NotConnected.into())
+        });
+
+        let refused = companion.audit_log(Some(5)).await;
+        assert!(matches!(refused, Err(CompanionError::Unreachable(_))));
         assert!(stub.seen.lock().unwrap().is_empty(), "nothing was sent");
 
-        *named.lock().unwrap() = Some(loopback.to_owned());
-        let answered = companion.audit_log(None).await;
-        assert!(matches!(answered, Err(CompanionError::Malformed(_))));
+        open.store(true, Ordering::Relaxed);
+        let answered = companion.audit_log(Some(5)).await;
+        assert!(matches!(
+            answered,
+            Err(CompanionError::Refused(ApiError::AdminOnly))
+        ));
+        assert_eq!(
+            stub.seen.lock().unwrap()[0].line,
+            "GET /v1/admin/audit?limit=5 HTTP/1.1"
+        );
     }
 
     #[tokio::test]

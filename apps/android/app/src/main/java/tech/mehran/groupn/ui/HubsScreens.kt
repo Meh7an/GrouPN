@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -212,7 +214,14 @@ private fun HubRowContent(row: HubRow, hasAddresses: Boolean, requester: FocusRe
                     .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RadioButton(row.isSelected, null)
+                Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                    // Its own semantics would hide the row's text behind a progress value.
+                    if (row.isSelecting) {
+                        CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
+                    } else {
+                        RadioButton(row.isSelected, null)
+                    }
+                }
                 Spacer(Modifier.width(14.dp))
                 Column {
                     Text(row.name, style = MaterialTheme.typography.titleMedium)

@@ -18,7 +18,7 @@ use agent::{
     resume::Left,
     store::{Imported, Store},
 };
-use router::Limits;
+use router::{Limits, socket2::SockRef};
 use shared::{
     AdapterEnforcement, AppEnforcement, AppPlatform, AppRule, Exit, HostNumber, Profile, ProfileId,
     RoutingRule, RuleImport, RuleListKind, RuleLists, api::AddressChangeRequest,
@@ -36,7 +36,7 @@ use crate::{
         ServiceRecord, parse_rule,
     },
     logging,
-    platform::{AndroidPlatform, Physical, Protector},
+    platform::{AndroidPlatform, Inside, Physical, Protector},
     transport::{AndroidProbe, ProtectedTransport},
     tun::{AppLists, Tun},
     wireguard::GotaTun,
@@ -72,6 +72,7 @@ impl Engine {
     pub async fn start(state_dir: PathBuf, host: Arc<dyn Host>) -> Result<Self, CoreError> {
         let protector = Arc::new(Protector::new(Arc::clone(&host)));
         let tun = Tun::new(host)?;
+        let inside = Arc::new(Inside::new(Arc::clone(&tun)));
         let physical = Arc::new(Physical::default());
         let (transport_events, transport_received) = mpsc::channel(EVENT_QUEUE);
         let client = Client::new(Some(transport_events));
@@ -79,6 +80,7 @@ impl Engine {
         let platform = AndroidPlatform::new(
             Arc::clone(&tun),
             Arc::clone(&protector),
+            Arc::clone(&inside),
             Arc::clone(&physical),
         );
         let router = router::Router::new(platform, VpnExit::new(client.clone()), router_events)
@@ -132,9 +134,10 @@ impl Engine {
             warn!(%error, "the saved state was refused");
         }
         handle.hold_profiles(true).await?;
-        let interface = Arc::clone(&tun);
         let service = AgentService::embedded(handle.clone(), store, saved)
-            .with_companion(Companion::default().within(move || interface.interface_name()))
+            .with_companion(
+                Companion::default().within(move |socket| inside.keep(&SockRef::from(socket))),
+            )
             .with_diagnostics(DiagnosticsSources {
                 log_ring: logging::ring().clone(),
                 child_logs: Vec::new(),

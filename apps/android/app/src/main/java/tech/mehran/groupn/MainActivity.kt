@@ -44,6 +44,8 @@ import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tech.mehran.groupn.core.CoreRuntime
@@ -105,6 +107,7 @@ import tech.mehran.groupn.vpn.AppSettings
 import tech.mehran.groupn.vpn.GroupnVpnService
 import tech.mehran.groupn.vpn.NetworkWatch
 import tech.mehran.groupn.vpn.Notifications
+import tech.mehran.groupn.vpn.VpnRestart
 import uniffi.mobile_core.Status
 
 class MainActivity : ComponentActivity() {
@@ -144,6 +147,10 @@ class ModelHolder(application: Application) : AndroidViewModel(application) {
     val catalog = PackageCatalog(application)
     val settings = AppSettings.of(application)
 
+    /** Here, as [AppModel.screen] is: both outlive a rotation. */
+    private val pickerFlow = MutableStateFlow<AppPickerModel?>(null)
+    val picker: StateFlow<AppPickerModel?> = pickerFlow
+
     init {
         CoreRuntime.start(application)
         NetworkWatch.start(application)
@@ -153,16 +160,15 @@ class ModelHolder(application: Application) : AndroidViewModel(application) {
         rules = RulesModel(CoreRuntime, background)
         viewModelScope.launch { CoreRuntime.status.collect { status -> status?.let(hubs::apply) } }
         model.open()
-        keepNarrowVpn(application)
+        VpnRestart.run(application)
     }
 
-    /** Always rules and kept services need the narrow VPN while off: the service runs it. */
-    private fun keepNarrowVpn(context: Context) {
-        val status = CoreRuntime.status.value ?: return
-        val narrow = status.alwaysRules > 0u || status.servicesKept > 0u
-        if (narrow && !CoreRuntime.vpnAttached && VpnService.prepare(context) == null) {
-            context.startForegroundService(GroupnVpnService.keepIntent(context))
-        }
+    /** Opens the app picker on the apps that have a rule now. */
+    fun openPicker() {
+        val chosen = rules.rules.value.filter { it.app }.map { it.value }
+        val own = getApplication<Application>().packageName
+        pickerFlow.value = AppPickerModel(catalog, background, chosen, own).also { it.load() }
+        model.open(Screen.AppPicker)
     }
 }
 
@@ -276,7 +282,7 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
     var locationAllowed by remember { mutableStateOf(locationGranted(context)) }
     var exitSheet by remember { mutableStateOf(false) }
     var addressChange by remember { mutableStateOf<AddressChange?>(null) }
-    var picker by remember { mutableStateOf<AppPickerModel?>(null) }
+    val picker by holder.picker.collectAsStateWithLifecycle()
     var sharing by remember { mutableStateOf(false) }
 
     val say: (String) -> Unit = { text -> scope.launch { snackbar.showSnackbar(text) } }
@@ -326,11 +332,6 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
     val openFile = { file.launch(arrayOf("*/*")) }
     val openVpnSettings = { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
     val ruleRecords by holder.rules.rules.collectAsStateWithLifecycle()
-    val openPicker = {
-        val chosen = ruleRecords.filter { it.app }.map { it.value }
-        picker = AppPickerModel(holder.catalog, holder.background, chosen, context.packageName).also { it.load() }
-        model.open(Screen.AppPicker)
-    }
 
     BackHandler { if (!model.back()) close() }
 
@@ -516,7 +517,7 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
                         addressChange = AddressChange(CoreRuntime, holder.background, address).also { it.load() }
                     }
                 },
-                openPicker = openPicker,
+                openPicker = holder::openPicker,
                 importRules = { rulesIn.launch(arrayOf("text/*", "application/octet-stream")) },
                 exportRules = { rulesOut.launch(RULES_FILE_NAME) },
             )
@@ -536,7 +537,7 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             status?.hubs.orEmpty(),
             edit = holder.rules::edit,
             save = holder.rules::saveForm,
-            chooseApps = openPicker,
+            chooseApps = holder::openPicker,
             close = holder.rules::closeForm,
         )
     }

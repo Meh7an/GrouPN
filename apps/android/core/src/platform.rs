@@ -1,6 +1,8 @@
 //! What the router needs from Android: the shared TUN, `VpnService.protect` for every socket it
 //! keeps outside the VPN, and the physical network as the app reads it.
 
+#[cfg(any(target_os = "android", target_os = "linux"))]
+use std::ffi::CString;
 use std::{
     fmt, io,
     net::{IpAddr, SocketAddr},
@@ -9,10 +11,12 @@ use std::{
 };
 
 use agent::parts::{OverlayInterface, OverlayPlatform};
+#[cfg(any(target_os = "android", target_os = "linux"))]
+use router::socket2::SockFilter;
 use router::{
     AppGroup, DnsCapture, FlowKey, FlowOwners, NetworkConfig, PathLink, PhysicalPath, Platform,
     TunConfig,
-    socket2::{Domain, Socket, Type},
+    socket2::{Domain, Socket},
 };
 use shared::{AppId, tunnel::Slot};
 use tokio::sync::watch;
@@ -23,8 +27,6 @@ use crate::{
 };
 
 const DNS_PORT: u16 = 53;
-/// An interface every phone has, to ask the kernel about binding.
-const LOOPBACK: &str = "lo";
 
 /// Keeps sockets out of the VPN through `VpnService.protect`.
 pub struct Protector(Arc<dyn Host>);
@@ -50,6 +52,43 @@ impl Protector {
         } else {
             Err(io::Error::other("VpnService refused to protect the socket"))
         }
+    }
+}
+
+/// Keeps a socket inside the VPN while Android replaces its interface: the VPN's routes are
+/// missing for a moment then, and what the socket sends would leave outside.
+pub struct Inside {
+    tun: Arc<Tun>,
+}
+
+impl Inside {
+    pub fn new(tun: Arc<Tun>) -> Self {
+        Self { tun }
+    }
+
+    /// Binds `socket` to the open interface, or guards it where the kernel is older than 5.7 and
+    /// lets no app do that.
+    ///
+    /// # Errors
+    /// Fails while no interface is open and when the socket can be neither bound nor guarded.
+    pub fn keep(&self, socket: &Socket) -> io::Result<()> {
+        let interface = self
+            .tun
+            .interface_name()
+            .ok_or(io::ErrorKind::NotConnected)?;
+        keep_on(socket, &interface, bind_device, guard)
+    }
+}
+
+fn keep_on(
+    socket: &Socket,
+    interface: &str,
+    bind_device: impl FnOnce(&Socket, &str) -> io::Result<()>,
+    guard: impl FnOnce(&Socket, &str) -> io::Result<()>,
+) -> io::Result<()> {
+    match bind_device(socket, interface) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => guard(socket, interface),
+        bound => bound,
     }
 }
 
@@ -143,6 +182,7 @@ impl FlowOwners for AllowedOwners {
 pub struct AndroidPlatform {
     tun: Arc<Tun>,
     protector: Arc<Protector>,
+    inside: Arc<Inside>,
     physical: Arc<Physical>,
     owners: AllowedOwners,
     /// The slot of the selected hub while its WireGuard is up.
@@ -158,10 +198,16 @@ impl fmt::Debug for AndroidPlatform {
 }
 
 impl AndroidPlatform {
-    pub fn new(tun: Arc<Tun>, protector: Arc<Protector>, physical: Arc<Physical>) -> Self {
+    pub fn new(
+        tun: Arc<Tun>,
+        protector: Arc<Protector>,
+        inside: Arc<Inside>,
+        physical: Arc<Physical>,
+    ) -> Self {
         Self {
             tun,
             protector,
+            inside,
             physical,
             owners: AllowedOwners::default(),
             overlay: RwLock::default(),
@@ -203,8 +249,7 @@ impl Platform for AndroidPlatform {
     }
 
     /// A socket left unprotected and given the overlay address enters the VPN, and the reader
-    /// sends its overlay packets to WireGuard. It is bound to the interface too, since the VPN's
-    /// routes are missing while Android replaces it, and the packets would leave outside.
+    /// sends its overlay packets to WireGuard. [`Inside`] keeps it there.
     fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
         if domain != Domain::IPV4 {
             return Err(io::ErrorKind::Unsupported.into());
@@ -215,11 +260,7 @@ impl Platform for AndroidPlatform {
             .unwrap_or_else(PoisonError::into_inner)
             .and_then(|slot| self.tun.overlay_address(slot))
             .ok_or(io::ErrorKind::Unsupported)?;
-        let interface = self
-            .tun
-            .interface_name()
-            .ok_or(io::ErrorKind::NotConnected)?;
-        bind_device(socket, &interface)?;
+        self.inside.keep(socket)?;
         socket.bind(&SocketAddr::from((address, 0)).into())
     }
 
@@ -256,14 +297,6 @@ impl OverlayPlatform for AndroidPlatform {
     }
 }
 
-/// Whether the kernel refuses to keep an app's socket on an interface, as every one before 5.7
-/// does. Hub calls and kept services then fail, connected or not.
-pub fn refuses_binding() -> bool {
-    Socket::new(Domain::IPV4, Type::DGRAM, None)
-        .and_then(|socket| bind_device(&socket, LOOPBACK))
-        .is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
-}
-
 #[cfg(any(target_os = "android", target_os = "linux"))]
 fn bind_device(socket: &Socket, interface: &str) -> io::Result<()> {
     socket.bind_device(Some(interface.as_bytes()))
@@ -274,9 +307,68 @@ fn bind_device(_socket: &Socket, _interface: &str) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+/// Makes `socket` hear only `interface`, and send only where no gateway is in between, as on the
+/// VPN's own routes. No stranger's answer is taken then, and a TCP connection opens through the
+/// VPN or not at all. What it sends can still leave while the VPN's routes are missing, where the
+/// network outside needs no gateway either, as mobile data often does not.
+///
+/// `Network.bindSocket` is no way to do this: Android sends what is bound to a VPN network
+/// through the network below while the VPN has no route for it.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn guard(socket: &Socket, interface: &str) -> io::Result<()> {
+    let name = CString::new(interface)?;
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    if index == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    socket.attach_filter(&only_from(index))?;
+
+    let on: libc::c_int = 1;
+    let set = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_DONTROUTE,
+            (&raw const on).cast(),
+            size_of_val(&on) as libc::socklen_t,
+        )
+    };
+    if set < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn guard(_socket: &Socket, _interface: &str) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// The classic BPF program that takes what arrived on interface `index` and drops the rest.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn only_from(index: u32) -> [SockFilter; 4] {
+    /// `BPF_LD | BPF_W | BPF_ABS`
+    const LOAD: u16 = 0x20;
+    /// `BPF_JMP | BPF_JEQ | BPF_K`
+    const JUMP_UNLESS_EQUAL: u16 = 0x15;
+    /// `BPF_RET | BPF_K`
+    const RETURN: u16 = 0x06;
+    /// `SKF_AD_OFF + SKF_AD_IFINDEX`: where the kernel shows the arriving interface.
+    const ARRIVED_ON: u32 = (-0x1000_i32 + 8).cast_unsigned();
+
+    [
+        SockFilter::new(LOAD, 0, 0, ARRIVED_ON),
+        SockFilter::new(JUMP_UNLESS_EQUAL, 0, 1, index),
+        SockFilter::new(RETURN, 0, 0, u32::MAX),
+        SockFilter::new(RETURN, 0, 0, 0),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
+
+    use router::socket2::Type;
 
     use super::*;
 
@@ -320,8 +412,57 @@ mod tests {
     }
 
     #[test]
-    fn test_a_kernel_that_binds_is_not_said_to_refuse() {
-        assert!(!refuses_binding());
+    fn test_a_socket_is_guarded_only_where_the_kernel_refuses_to_bind_it() {
+        let keep = |device: io::Result<()>, guard: io::Result<()>| {
+            let socket = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
+            let mut guarded = false;
+            let kept = keep_on(
+                &socket,
+                "tun1",
+                |_, _| device,
+                |_, _| {
+                    guarded = true;
+                    guard
+                },
+            );
+            (kept.is_ok(), guarded)
+        };
+        let refused = || Err(io::ErrorKind::PermissionDenied.into());
+
+        assert_eq!(keep(Ok(()), Ok(())), (true, false));
+        assert_eq!(
+            keep(Err(io::ErrorKind::NotFound.into()), Ok(())),
+            (false, false),
+            "an interface that is gone is an error, not a reason to guard"
+        );
+        assert_eq!(keep(refused(), Ok(())), (true, true));
+        assert_eq!(keep(refused(), refused()), (false, true));
+    }
+
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    #[test]
+    fn test_a_guarded_socket_takes_an_answer_only_from_its_interface() {
+        use std::{net::TcpListener, time::Duration};
+
+        let stranger = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = stranger.local_addr().unwrap().into();
+        let connect = |index: u32| {
+            let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+            socket.attach_filter(&only_from(index)).unwrap();
+            socket.connect_timeout(&address, Duration::from_millis(300))
+        };
+        let loopback = unsafe { libc::if_nametoindex(c"lo".as_ptr()) };
+
+        connect(loopback).unwrap();
+        let refused = connect(loopback + 1000).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::TimedOut);
+
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        guard(&socket, "lo").unwrap();
+        socket
+            .connect_timeout(&address, Duration::from_millis(300))
+            .unwrap();
+        assert!(guard(&socket, "groupn-none0").is_err());
     }
 
     #[test]

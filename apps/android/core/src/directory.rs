@@ -9,7 +9,7 @@ use shared::{
     Reachability, RoutingRule, RuleListKind, ServiceSpec, api::ApiError,
 };
 
-use crate::{CoreError, platform};
+use crate::CoreError;
 
 /// What kind of device a peer is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -311,16 +311,6 @@ fn invalid(error: impl std::fmt::Display) -> CoreError {
     }
 }
 
-/// Why the server gave no answer. Where the kernel refuses the binding, connecting would not
-/// help, so the app must not ask for it.
-fn unanswered(reason: String, refuses_binding: bool) -> CoreError {
-    if refuses_binding {
-        CoreError::Unsupported
-    } else {
-        CoreError::Offline { reason }
-    }
-}
-
 impl From<Fault> for CoreError {
     fn from(fault: Fault) -> Self {
         match fault.server_refusal() {
@@ -330,24 +320,11 @@ impl From<Fault> for CoreError {
             Some(ApiError::AdminOnly) => return Self::AdminOnly,
             _ => {}
         }
+        let reason = fault.to_string();
         if fault.is_offline() {
-            return unanswered(fault.to_string(), platform::refuses_binding());
+            Self::Offline { reason }
+        } else {
+            Self::Failed { reason }
         }
-        Self::Failed {
-            reason: fault.to_string(),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_no_answer_asks_to_connect_only_where_that_would_help() {
-        let answer = |refuses| unanswered("not connected".to_owned(), refuses);
-
-        assert!(matches!(answer(false), CoreError::Offline { .. }));
-        assert!(matches!(answer(true), CoreError::Unsupported));
     }
 }

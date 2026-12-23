@@ -183,6 +183,7 @@ object Strings {
     const val ADD_HUB = "Add hub"
     const val SELECTED_HUB = "Selected hub"
     const val HUB_SELECTED = "selected"
+    const val HUB_SELECTING = "selecting…"
     const val HUB_LAN_ONLY = "LAN only"
     const val HUB_UNREACHABLE = "Can't be reached"
     const val PROFILE = "Profile"
@@ -290,8 +291,6 @@ object Strings {
         "Android runs one VPN at a time, and ${name ?: "another VPN app"} is set as always-on. Turn it off in VPN settings, then connect GrouPN."
 
     // Peers and services
-    const val OLD_KERNEL =
-        "This phone's Android system is too old to ask your server through the VPN, so peers, services and address changes don't work here. Connections, profiles and rules still do."
     fun peersOn(count: Int, hub: String, online: Int) =
         (if (count == 1) "1 peer" else "$count peers") + " on $hub · $online online"
     fun peersOf(hub: String) = "Peers on $hub"
