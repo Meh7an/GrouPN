@@ -1,11 +1,16 @@
-//! The one VpnService TUN the router and WireGuard share. One reader thread sends the overlay's
-//! packets to GotaTun and the rest to the router's stack, so WireGuard keeps working in modes
-//! where the router needs no TUN. Android fixes an interface's addresses and routes at
-//! `establish()`, so a change of either asks the app for a new interface and swaps its descriptor
-//! in under the reader and both writers.
+//! The one VpnService TUN the router and every hub's WireGuard share. One reader thread sends each
+//! overlay's packets to its hub's GotaTun and the rest to the router's stack, so WireGuard keeps
+//! working in modes where the router needs no TUN. Android fixes an interface's addresses and
+//! routes at `establish()`, so a change of either asks the app for a new interface and swaps its
+//! descriptor in under the reader and the writers.
+//!
+//! The kernel gives a packet into the interface its first address as the source. With one hub
+//! that is the hub's overlay address, as the hub needs. From two hubs up it is the router's fixed
+//! address instead, which stays first until the interface closes, so a hub that comes or goes
+//! never takes the address another hub's connections use; [`Flows`] gives each packet its hub's.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     io,
     net::{IpAddr, Ipv4Addr},
     os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
@@ -14,7 +19,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use agent::parts::Signal;
@@ -23,10 +28,14 @@ use gotatun::{
     tun::{IpRecv, IpSend, MtuWatcher},
 };
 use router::{Device, Network, PacketIo, TunConfig, Wake};
+use shared::tunnel::Slot;
 use tokio::sync::mpsc;
 use tracing::warn;
 
-use crate::{Host, TunRequest};
+use crate::{
+    Host, TunRequest,
+    flows::{Flows, Verdict},
+};
 
 /// GotaTun reads into 4096-byte buffers, WireGuard's header and tag included, so a larger
 /// datagram is cut and dropped: the phone's interface stays at 4064 whatever the profile says.
@@ -36,17 +45,18 @@ const ROUTER_QUEUE: usize = 1024;
 /// Packets one wake of the reader takes before it looks at its wake pipe again.
 const READ_BATCH: usize = 64;
 const READ_BUFFER: usize = 65_535;
+/// Whose address is the interface's first from two hubs up.
+const ANCHOR: TunConfig = router::TUN;
 /// What takes the allowed applications' traffic into the router.
 const DEFAULT_ROUTE: Network = Network {
     address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
     prefix_len: 0,
 };
 
-/// What WireGuard wants of the interface.
+/// What one hub's WireGuard wants of the interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverlayWants {
-    /// The device's overlay address, the first on the interface: the kernel takes it as every
-    /// route's source, and the hub's WireGuard accepts no other.
+    /// This device's address on the hub's overlay, the only source its WireGuard accepts.
     pub address: Ipv4Addr,
     pub prefix_len: u8,
     /// The networks routed into the interface for WireGuard.
@@ -76,22 +86,25 @@ pub struct AppLists {
 
 #[derive(Debug, Default)]
 struct Wants {
-    overlay: Option<OverlayWants>,
+    /// The connected hubs', by link slot.
+    overlays: BTreeMap<Slot, OverlayWants>,
     router: Option<RouterWants>,
     apps: AppLists,
+    /// Whether the open interface has the router's address first.
+    anchored: bool,
 }
 
 impl Wants {
-    /// The interface both sides want together; `None` when neither wants one. While the router
-    /// runs, the allowed applications' traffic all enters it, so the router decides it by their
-    /// rule whatever the routes.
-    fn request(&self) -> Option<TunRequest> {
+    /// The interface every side wants together, with the router's address first when `anchored`;
+    /// `None` when none wants one. While the router runs, the allowed applications' traffic all
+    /// enters it, so the router decides it by their rule whatever the routes.
+    fn request(&self, anchored: bool) -> Option<TunRequest> {
         let always_apps = !self.apps.allowed.is_empty();
         let router = self
             .router
             .as_ref()
             .filter(|wants| always_apps || !wants.routes.is_empty());
-        if self.overlay.is_none() && router.is_none() {
+        if self.overlays.is_empty() && router.is_none() {
             return None;
         }
         let mut request = TunRequest {
@@ -107,16 +120,16 @@ impl Wants {
                 self.apps.disallowed.clone()
             },
         };
-        if let Some(overlay) = &self.overlay {
-            request
-                .addresses
-                .push(format!("{}/{}", overlay.address, overlay.prefix_len));
+        if anchored {
+            add_address(&mut request.addresses, ANCHOR.address, ANCHOR.prefix_len);
+        }
+        for overlay in self.overlays.values() {
+            add_address(&mut request.addresses, overlay.address, overlay.prefix_len);
             add_networks(&mut request.routes, &overlay.routes);
         }
         if let Some(router) = router {
-            request
-                .addresses
-                .push(format!("{}/{}", router.tun.address, router.tun.prefix_len));
+            let tun = &router.tun;
+            add_address(&mut request.addresses, tun.address, tun.prefix_len);
             add_networks(&mut request.routes, &router.routes);
             if always_apps {
                 add_networks(&mut request.routes, &[DEFAULT_ROUTE]);
@@ -128,6 +141,13 @@ impl Wants {
             request.mtu = request.mtu.min(router.tun.mtu);
         }
         Some(request)
+    }
+}
+
+fn add_address(texts: &mut Vec<String>, address: Ipv4Addr, prefix_len: u8) {
+    let text = format!("{address}/{prefix_len}");
+    if !texts.contains(&text) {
+        texts.push(text);
     }
 }
 
@@ -154,30 +174,41 @@ struct Shared {
     current: RwLock<Option<Arc<OwnedFd>>>,
     /// The request the current descriptor was established with.
     established: Mutex<Option<TunRequest>>,
-    split: RwLock<Split>,
+    /// Where each connected hub's packets go.
+    splits: RwLock<BTreeMap<Slot, Split>>,
+    /// Whether the interface's first address is no hub's, so the hubs' packets are swapped.
+    swaps: AtomicBool,
+    flows: Mutex<Flows>,
     router: RwLock<Option<Arc<Inbox>>>,
     signals: OnceLock<mpsc::Sender<Signal>>,
     wake: WakePipe,
     stop: AtomicBool,
 }
 
-/// Where the overlay's packets go.
-#[derive(Debug, Default)]
+/// Where one hub's packets go.
+#[derive(Debug)]
 struct Split {
+    /// This device's address on the hub's overlay.
+    address: Ipv4Addr,
     networks: Vec<(u32, u32)>,
-    wireguard: Option<mpsc::Sender<Vec<u8>>>,
+    wireguard: mpsc::Sender<Vec<u8>>,
 }
 
 impl Split {
-    fn holds(&self, packet: &[u8]) -> bool {
-        if packet.len() < 20 || packet[0] >> 4 != 4 {
-            return false;
-        }
-        let destination = u32::from_be_bytes([packet[16], packet[17], packet[18], packet[19]]);
+    fn holds(&self, destination: u32) -> bool {
         self.networks
             .iter()
             .any(|&(network, mask)| destination & mask == network)
     }
+}
+
+fn destination(packet: &[u8]) -> Option<u32> {
+    if packet.len() < 20 || packet[0] >> 4 != 4 {
+        return None;
+    }
+    Some(u32::from_be_bytes([
+        packet[16], packet[17], packet[18], packet[19],
+    ]))
 }
 
 fn masked(networks: &[Network]) -> Vec<(u32, u32)> {
@@ -204,7 +235,9 @@ impl Tun {
         let shared = Arc::new(Shared {
             current: RwLock::default(),
             established: Mutex::default(),
-            split: RwLock::default(),
+            splits: RwLock::default(),
+            swaps: AtomicBool::new(false),
+            flows: Mutex::default(),
             router: RwLock::default(),
             signals: OnceLock::new(),
             wake: WakePipe::new()?,
@@ -227,37 +260,59 @@ impl Tun {
         let _ = self.shared.signals.set(signals);
     }
 
-    /// Sets what WireGuard wants and where its packets go, or clears both, then makes the
-    /// interface match.
+    /// Sets what the WireGuard of the hub in `slot` wants and where its packets go, or clears
+    /// both, then makes the interface match.
     ///
     /// # Errors
     /// Returns why Android refused the interface.
     pub fn set_overlay(
         &self,
+        slot: Slot,
         overlay: Option<(OverlayWants, mpsc::Sender<Vec<u8>>)>,
     ) -> io::Result<()> {
         let mut wants = lock(&self.wants);
-        let (overlay, wireguard) = overlay.unzip();
-        *self
+        let mut splits = self
             .shared
-            .split
+            .splits
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = Split {
-            networks: overlay
-                .as_ref()
-                .map_or_else(Vec::new, |overlay| masked(&overlay.split)),
-            wireguard,
-        };
-        wants.overlay = overlay;
-        self.apply(&wants)
+            .unwrap_or_else(PoisonError::into_inner);
+        match overlay {
+            Some((overlay, wireguard)) => {
+                let split = Split {
+                    address: overlay.address,
+                    networks: masked(&overlay.split),
+                    wireguard,
+                };
+                splits.insert(slot, split);
+                wants.overlays.insert(slot, overlay);
+            }
+            None => {
+                splits.remove(&slot);
+                wants.overlays.remove(&slot);
+            }
+        }
+        drop(splits);
+        self.apply(&mut wants)
     }
 
-    /// The device's overlay address while WireGuard is up.
-    pub fn overlay_address(&self) -> Option<Ipv4Addr> {
+    /// The device's address on the overlay of the hub in `slot`, while its WireGuard is up.
+    pub fn overlay_address(&self, slot: Slot) -> Option<Ipv4Addr> {
         lock(&self.wants)
-            .overlay
-            .as_ref()
+            .overlays
+            .get(&slot)
             .map(|overlay| overlay.address)
+    }
+
+    /// Whether an interface is open.
+    pub fn is_open(&self) -> bool {
+        self.shared.is_open()
+    }
+
+    /// The open interface's name, which changes each time it is replaced.
+    pub fn interface_name(&self) -> Option<String> {
+        self.shared
+            .current()
+            .and_then(|fd| interface_name(fd.as_raw_fd()))
     }
 
     /// Gives the router its device. The interface changes only when the router's routes come.
@@ -297,7 +352,7 @@ impl Tun {
             router.excluded = excluded;
             router.dns = dns;
         }
-        self.apply(&wants)
+        self.apply(&mut wants)
     }
 
     /// Sets the applications the interface takes, then makes the interface match.
@@ -307,12 +362,16 @@ impl Tun {
     pub fn set_apps(&self, apps: AppLists) -> io::Result<()> {
         let mut wants = lock(&self.wants);
         wants.apps = apps;
-        self.apply(&wants)
+        self.apply(&mut wants)
     }
 
-    /// WireGuard's writer into whichever interface is open.
-    pub fn writer(&self) -> TunWriter {
-        TunWriter(Arc::clone(&self.shared))
+    /// The writer into whichever interface is open for the WireGuard of the hub that gave this
+    /// device `address`.
+    pub fn writer(&self, address: Ipv4Addr) -> TunWriter {
+        TunWriter {
+            shared: Arc::clone(&self.shared),
+            address,
+        }
     }
 
     fn detach_router(&self, inbox: &Arc<Inbox>) {
@@ -328,22 +387,26 @@ impl Tun {
         drop(router);
         let mut wants = lock(&self.wants);
         wants.router = None;
-        if let Err(error) = self.apply(&wants) {
+        if let Err(error) = self.apply(&mut wants) {
             warn!(%error, "the interface without the router's routes was refused");
         }
     }
 
     /// Opens, replaces or closes the app's interface so that it is what `wants` asks for.
-    fn apply(&self, wants: &Wants) -> io::Result<()> {
-        let request = wants.request();
+    fn apply(&self, wants: &mut Wants) -> io::Result<()> {
         let mut established = lock(&self.shared.established);
-        if *established == request && (request.is_none() || self.shared.is_open()) {
+        let is_open = self.shared.is_open();
+        let anchored = wants.overlays.len() > 1 || (wants.anchored && is_open);
+        let request = wants.request(anchored);
+        if *established == request && (request.is_none() || is_open) {
             return Ok(());
         }
         let fd = match &request {
             None => None,
             Some(request) => Some(Arc::new(self.establish(request.clone())?)),
         };
+        wants.anchored = anchored && fd.is_some();
+        self.shared.swap_flows(wants.anchored);
         self.shared.install(fd);
         *established = request;
         Ok(())
@@ -403,15 +466,39 @@ impl Shared {
         }
     }
 
+    /// Starts swapping the hubs' packets, or stops and forgets their flows.
+    fn swap_flows(&self, swaps: bool) {
+        self.swaps.store(swaps, Ordering::Release);
+        if !swaps {
+            lock(&self.flows).clear();
+        }
+    }
+
+    /// Passes `packet` through `swap` while the hubs' packets are swapped.
+    fn swapped(
+        &self,
+        packet: &mut [u8],
+        address: Ipv4Addr,
+        swap: impl FnOnce(&mut Flows, &mut [u8], Ipv4Addr, Instant) -> Verdict,
+    ) -> Verdict {
+        if !self.swaps.load(Ordering::Acquire) {
+            return Verdict::Pass;
+        }
+        swap(&mut lock(&self.flows), packet, address, Instant::now())
+    }
+
     fn dispatch(&self, packet: &[u8]) {
-        let split = self.split.read().unwrap_or_else(PoisonError::into_inner);
-        if split.holds(packet) {
-            if let Some(wireguard) = &split.wireguard {
-                let _ = wireguard.try_send(packet.to_vec());
+        let splits = self.splits.read().unwrap_or_else(PoisonError::into_inner);
+        let hub = destination(packet)
+            .and_then(|destination| splits.values().find(|split| split.holds(destination)));
+        if let Some(hub) = hub {
+            let mut packet = packet.to_vec();
+            if self.swapped(&mut packet, hub.address, Flows::outgoing) == Verdict::Pass {
+                let _ = hub.wireguard.try_send(packet);
             }
             return;
         }
-        drop(split);
+        drop(splits);
         let router = self.router.read().unwrap_or_else(PoisonError::into_inner);
         if let Some(inbox) = router.as_ref() {
             inbox.push(packet.to_vec());
@@ -478,6 +565,27 @@ fn read_batch(shared: &Shared, fd: &Arc<OwnedFd>, buf: &mut [u8]) {
             }
         }
     }
+}
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn interface_name(fd: RawFd) -> Option<String> {
+    use std::ffi::CStr;
+
+    // SAFETY: an all-zero ifreq is valid.
+    let mut request: libc::ifreq = unsafe { std::mem::zeroed() };
+    // SAFETY: TUNGETIFF writes one ifreq, which `request` is.
+    if unsafe { libc::ioctl(fd, libc::TUNGETIFF, &raw mut request) } < 0 {
+        warn!(error = %io::Error::last_os_error(), "the interface's name was not read");
+        return None;
+    }
+    // SAFETY: the kernel ends the name with a zero inside `ifr_name`.
+    let name = unsafe { CStr::from_ptr(request.ifr_name.as_ptr()) };
+    name.to_str().ok().map(str::to_owned)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn interface_name(_fd: RawFd) -> Option<String> {
+    None
 }
 
 enum Readable {
@@ -649,13 +757,25 @@ impl IpRecv for OverlayRx {
 }
 
 /// GotaTun's outbound side: its decrypted packets, into whichever interface is open.
-pub struct TunWriter(Arc<Shared>);
+pub struct TunWriter {
+    shared: Arc<Shared>,
+    /// This device's address on the hub's overlay.
+    address: Ipv4Addr,
+}
+
+impl TunWriter {
+    /// A packet with no interface open, or one the interface refuses, is dropped: WireGuard
+    /// keeps running across an interface that is replaced.
+    fn write(&self, packet: &mut [u8]) {
+        if self.shared.swapped(packet, self.address, Flows::incoming) == Verdict::Pass {
+            let _ = self.shared.write(packet);
+        }
+    }
+}
 
 impl IpSend for TunWriter {
     async fn send(&mut self, packet: Packet<Ip>) -> io::Result<()> {
-        // A packet with no interface open, or one the interface refuses, is dropped: WireGuard
-        // keeps running across an interface that is replaced.
-        let _ = self.0.write(&packet.into_bytes());
+        self.write(&mut packet.into_bytes());
         Ok(())
     }
 }
@@ -838,7 +958,7 @@ mod tests {
     #[test]
     fn test_request_puts_overlay_address_first_and_caps_mtu() {
         let wants = Wants {
-            overlay: Some(overlay()),
+            overlays: BTreeMap::from([(Slot::FIRST, overlay())]),
             router: Some(RouterWants {
                 tun: router::TUN,
                 routes: router_routes(),
@@ -846,9 +966,10 @@ mod tests {
                 dns: true,
             }),
             apps: AppLists::default(),
+            anchored: false,
         };
 
-        let request = wants.request().unwrap();
+        let request = wants.request(false).unwrap();
 
         assert_eq!(request.addresses, ["10.66.0.202/24", "198.19.0.1/30"]);
         assert_eq!(request.routes, ["10.66.0.0/24", "0.0.0.0/1", "128.0.0.0/1"]);
@@ -860,7 +981,7 @@ mod tests {
     #[test]
     fn test_request_without_router_routes_leaves_router_address_out() {
         let wants = Wants {
-            overlay: Some(overlay()),
+            overlays: BTreeMap::from([(Slot::FIRST, overlay())]),
             router: Some(RouterWants {
                 tun: router::TUN,
                 routes: Vec::new(),
@@ -868,9 +989,10 @@ mod tests {
                 dns: true,
             }),
             apps: AppLists::default(),
+            anchored: false,
         };
 
-        let request = wants.request().unwrap();
+        let request = wants.request(false).unwrap();
 
         assert_eq!(request.addresses, ["10.66.0.202/24"]);
         assert!(request.dns_servers.is_empty());
@@ -879,7 +1001,7 @@ mod tests {
     #[test]
     fn test_allowed_apps_take_the_router_with_a_default_route_and_win_over_disallowed() {
         let wants = Wants {
-            overlay: None,
+            overlays: BTreeMap::new(),
             router: Some(RouterWants {
                 tun: router::TUN,
                 routes: Vec::new(),
@@ -890,9 +1012,10 @@ mod tests {
                 allowed: vec!["com.example.mail".to_owned()],
                 disallowed: vec!["com.example.bank".to_owned()],
             },
+            anchored: false,
         };
 
-        let request = wants.request().unwrap();
+        let request = wants.request(false).unwrap();
 
         assert_eq!(request.addresses, ["198.19.0.1/30"]);
         assert_eq!(request.routes, ["0.0.0.0/0"]);
@@ -903,15 +1026,16 @@ mod tests {
     #[test]
     fn test_disallowed_apps_ride_any_interface_and_add_no_route() {
         let wants = Wants {
-            overlay: Some(overlay()),
+            overlays: BTreeMap::from([(Slot::FIRST, overlay())]),
             router: None,
             apps: AppLists {
                 allowed: Vec::new(),
                 disallowed: vec!["com.example.bank".to_owned()],
             },
+            anchored: false,
         };
 
-        let request = wants.request().unwrap();
+        let request = wants.request(false).unwrap();
 
         assert_eq!(request.routes, ["10.66.0.0/24"]);
         assert_eq!(request.disallowed_apps, ["com.example.bank"]);
@@ -922,7 +1046,8 @@ mod tests {
         let host = Arc::new(FakeHost::default());
         let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
         let (to_wireguard, _wireguard) = mpsc::channel(8);
-        tun.set_overlay(Some((overlay(), to_wireguard))).unwrap();
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_wireguard)))
+            .unwrap();
 
         tun.set_apps(AppLists {
             allowed: Vec::new(),
@@ -937,7 +1062,7 @@ mod tests {
 
     #[test]
     fn test_request_with_nothing_wanted_is_none() {
-        assert_eq!(Wants::default().request(), None);
+        assert_eq!(Wants::default().request(false), None);
     }
 
     #[test]
@@ -945,7 +1070,8 @@ mod tests {
         let host = Arc::new(FakeHost::default());
         let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
         let (to_wireguard, mut wireguard) = mpsc::channel(8);
-        tun.set_overlay(Some((overlay(), to_wireguard))).unwrap();
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_wireguard)))
+            .unwrap();
         let mut device = tun.attach_router(router::TUN);
         tun.set_router_network(router_routes(), Vec::new(), true)
             .unwrap();
@@ -984,7 +1110,8 @@ mod tests {
         let host = Arc::new(FakeHost::default());
         let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
         let (to_wireguard, _wireguard) = mpsc::channel(8);
-        tun.set_overlay(Some((overlay(), to_wireguard))).unwrap();
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_wireguard)))
+            .unwrap();
         let device = tun.attach_router(router::TUN);
 
         tun.set_router_network(router_routes(), Vec::new(), true)
@@ -1004,12 +1131,142 @@ mod tests {
         let host = Arc::new(FakeHost::default());
         let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
         let (to_wireguard, _wireguard) = mpsc::channel(8);
-        tun.set_overlay(Some((overlay(), to_wireguard))).unwrap();
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_wireguard)))
+            .unwrap();
 
-        tun.set_overlay(None).unwrap();
+        tun.set_overlay(Slot::FIRST, None).unwrap();
 
         assert!(!tun.shared.is_open());
-        assert_eq!(tun.overlay_address(), None);
+        assert_eq!(tun.overlay_address(Slot::FIRST), None);
+    }
+
+    /// The hub in the second slot, on 10.67.0.0/24.
+    fn second() -> (Slot, OverlayWants) {
+        let wants = OverlayWants {
+            address: Ipv4Addr::new(10, 67, 0, 16),
+            prefix_len: 24,
+            routes: vec![network("10.67.0.0/24")],
+            split: vec![network("10.67.0.0/24")],
+        };
+        (Slot::new(1).unwrap(), wants)
+    }
+
+    #[test]
+    fn test_the_first_address_is_no_hubs_from_two_hubs_until_the_interface_closes() {
+        let host = Arc::new(FakeHost::default());
+        let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
+        let (slot, wants) = second();
+        let (to_first, _first) = mpsc::channel(8);
+        let (to_second, _second) = mpsc::channel(8);
+
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_first.clone())))
+            .unwrap();
+        tun.set_overlay(slot, Some((wants, to_second))).unwrap();
+        tun.set_overlay(slot, None).unwrap();
+        let _router = tun.attach_router(router::TUN);
+        tun.set_router_network(router_routes(), Vec::new(), true)
+            .unwrap();
+        tun.set_router_network(Vec::new(), Vec::new(), false)
+            .unwrap();
+        tun.set_overlay(Slot::FIRST, None).unwrap();
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_first)))
+            .unwrap();
+
+        let addresses: Vec<Vec<String>> = host
+            .requests()
+            .into_iter()
+            .map(|request| request.addresses)
+            .collect();
+        let anchored = ["198.19.0.1/30", "10.66.0.202/24"];
+        assert_eq!(addresses.len(), 6);
+        assert_eq!(addresses[0], ["10.66.0.202/24"]);
+        assert_eq!(
+            addresses[1],
+            ["198.19.0.1/30", "10.66.0.202/24", "10.67.0.16/24"]
+        );
+        assert_eq!(addresses[2], anchored);
+        assert_eq!(addresses[3], anchored, "the router's address is there once");
+        assert_eq!(addresses[4], anchored);
+        assert_eq!(addresses[5], ["10.66.0.202/24"], "one hub again");
+        assert_eq!(host.requests()[1].routes, ["10.66.0.0/24", "10.67.0.0/24"]);
+    }
+
+    #[test]
+    fn test_a_lost_interface_comes_back_without_the_first_address_of_two_hubs() {
+        let host = Arc::new(FakeHost::default());
+        let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
+        let (signals, mut received) = mpsc::channel(4);
+        tun.report_loss_to(signals);
+        let (slot, wants) = second();
+        let (to_first, _first) = mpsc::channel(8);
+        let (to_second, _second) = mpsc::channel(8);
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_first.clone())))
+            .unwrap();
+        tun.set_overlay(slot, Some((wants, to_second))).unwrap();
+        tun.set_overlay(slot, None).unwrap();
+
+        lock(&host.opened).clear();
+        assert_eq!(received.blocking_recv(), Some(Signal::TunLost));
+        assert!(!tun.is_open());
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_first)))
+            .unwrap();
+
+        assert_eq!(host.requests()[0].addresses, ["10.66.0.202/24"]);
+    }
+
+    /// A UDP packet with no checksum, which the swap leaves so.
+    fn datagram(source: [u8; 4], destination: [u8; 4], ports: (u16, u16)) -> Vec<u8> {
+        let mut packet = packet_to(destination);
+        packet[9] = 17;
+        packet[12..16].copy_from_slice(&source);
+        packet.extend_from_slice(&ports.0.to_be_bytes());
+        packet.extend_from_slice(&ports.1.to_be_bytes());
+        packet.extend_from_slice(&[0, 8, 0, 0]);
+        packet
+    }
+
+    #[test]
+    fn test_with_two_hubs_each_gets_its_own_source_and_the_reply_the_first_address() {
+        let host = Arc::new(FakeHost::default());
+        let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
+        let (slot, wants) = second();
+        let (to_first, mut first) = mpsc::channel(8);
+        let (to_second, mut other) = mpsc::channel(8);
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_first)))
+            .unwrap();
+        tun.set_overlay(slot, Some((wants, to_second))).unwrap();
+        let mut far = host.far_end();
+        let anchor = [198, 19, 0, 1];
+        let mut buf = [0u8; 64];
+
+        for (hub, address, peer) in [
+            (&mut first, [10, 66, 0, 202], [10, 66, 0, 5]),
+            (&mut other, [10, 67, 0, 16], [10, 67, 0, 5]),
+        ] {
+            far.write_all(&datagram(anchor, peer, (40000, 53))).unwrap();
+            let sent = hub.blocking_recv().unwrap();
+            assert_eq!(sent[12..16], address);
+
+            tun.writer(address.into())
+                .write(&mut datagram(peer, address, (53, 40000)));
+            let len = far.read(&mut buf).unwrap();
+            assert_eq!(buf[16..20], anchor);
+            assert_eq!(len, 28);
+        }
+    }
+
+    #[test]
+    fn test_with_one_hub_no_packet_is_changed() {
+        let host = Arc::new(FakeHost::default());
+        let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
+        let (to_wireguard, mut wireguard) = mpsc::channel(8);
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_wireguard)))
+            .unwrap();
+        let packet = datagram([198, 19, 0, 1], [10, 66, 0, 5], (40000, 53));
+
+        host.far_end().write_all(&packet).unwrap();
+
+        assert_eq!(wireguard.blocking_recv().unwrap(), packet);
     }
 
     #[test]
@@ -1019,7 +1276,10 @@ mod tests {
         let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
         let (to_wireguard, _wireguard) = mpsc::channel(8);
 
-        assert!(tun.set_overlay(Some((overlay(), to_wireguard))).is_err());
+        assert!(
+            tun.set_overlay(Slot::FIRST, Some((overlay(), to_wireguard)))
+                .is_err()
+        );
     }
 
     #[test]

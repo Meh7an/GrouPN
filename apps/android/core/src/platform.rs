@@ -14,7 +14,7 @@ use router::{
     TunConfig,
     socket2::{Domain, Socket},
 };
-use shared::AppId;
+use shared::{AppId, tunnel::Slot};
 use tokio::sync::watch;
 
 use crate::{
@@ -143,6 +143,8 @@ pub struct AndroidPlatform {
     protector: Arc<Protector>,
     physical: Arc<Physical>,
     owners: AllowedOwners,
+    /// The slot of the selected hub while its WireGuard is up.
+    overlay: RwLock<Option<Slot>>,
 }
 
 impl fmt::Debug for AndroidPlatform {
@@ -160,6 +162,7 @@ impl AndroidPlatform {
             protector,
             physical,
             owners: AllowedOwners::default(),
+            overlay: RwLock::default(),
         }
     }
 }
@@ -198,15 +201,23 @@ impl Platform for AndroidPlatform {
     }
 
     /// A socket left unprotected and given the overlay address enters the VPN, and the reader
-    /// sends its overlay packets to WireGuard.
+    /// sends its overlay packets to WireGuard. It is bound to the interface too, since the VPN's
+    /// routes are missing while Android replaces it, and the packets would leave outside.
     fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
         if domain != Domain::IPV4 {
             return Err(io::ErrorKind::Unsupported.into());
         }
         let address = self
-            .tun
-            .overlay_address()
+            .overlay
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .and_then(|slot| self.tun.overlay_address(slot))
             .ok_or(io::ErrorKind::Unsupported)?;
+        let interface = self
+            .tun
+            .interface_name()
+            .ok_or(io::ErrorKind::NotConnected)?;
+        bind_device(socket, &interface)?;
         socket.bind(&SocketAddr::from((address, 0)).into())
     }
 
@@ -234,8 +245,23 @@ impl Platform for AndroidPlatform {
 }
 
 impl OverlayPlatform for AndroidPlatform {
-    /// The overlay is the shared TUN's, whose address [`Tun`] already knows.
-    fn set_overlay_interface(&self, _interface: Option<OverlayInterface>) {}
+    /// Takes the selected hub's slot, which its interface has for an index; [`Tun`] knows the
+    /// address of each.
+    fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
+        *self.overlay.write().unwrap_or_else(PoisonError::into_inner) = interface
+            .and_then(|interface| u8::try_from(interface.index).ok())
+            .and_then(|index| Slot::new(index).ok());
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn bind_device(socket: &Socket, interface: &str) -> io::Result<()> {
+    socket.bind_device(Some(interface.as_bytes()))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn bind_device(_socket: &Socket, _interface: &str) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(test)]

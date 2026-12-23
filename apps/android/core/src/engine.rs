@@ -10,12 +10,17 @@ use std::{
 
 use agent::{
     Agent, AgentHandle, AgentService, Parts, Resumed, Scoped, Settings, VpnExit,
-    apps::AppRuleSupport, diagnostics::DiagnosticsSources, parts::SystemClock, relay_events,
-    relay_network_changes, relay_router_events, resume::Left, store::Store,
+    apps::AppRuleSupport,
+    companion::Companion,
+    diagnostics::DiagnosticsSources,
+    parts::SystemClock,
+    relay_events, relay_network_changes, relay_router_events,
+    resume::Left,
+    store::{Imported, Store},
 };
 use router::Limits;
 use shared::{
-    AdapterEnforcement, AppEnforcement, AppPlatform, AppRule, Exit, HostNumber, Profile,
+    AdapterEnforcement, AppEnforcement, AppPlatform, AppRule, Exit, HostNumber, Profile, ProfileId,
     RoutingRule, RuleImport, RuleListKind, RuleLists, api::AddressChangeRequest,
 };
 use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
@@ -23,8 +28,9 @@ use tracing::warn;
 use transport::Client;
 
 use crate::{
-    CoreError, DiagnosticsReport, Host, PhysicalNetwork, RulesImport, SkippedRule, Status,
-    StatusListener,
+    CoreError, DiagnosticsReport, Host, HubsLeftOn, PhysicalNetwork, RulesImport, SkippedRule,
+    Status, StatusListener,
+    bundle::{HubImport, HubPreview},
     directory::{
         Level, LocalServiceRecord, PeerRecord, RuleList, RuleRecord, ServiceList, ServiceProtocol,
         ServiceRecord, parse_rule,
@@ -57,8 +63,9 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Builds the parts, starts the agent off, gives it the saved profile and rules, and starts
-    /// the sync, which waits until the overlay is up.
+    /// Builds the parts, starts the agent off, gives it the saved hubs and rules, and starts the
+    /// sync, which waits until the overlay is up. Every hub stays off, those the user left on
+    /// too, until the VpnService runs and calls [`Engine::release_hubs`].
     ///
     /// # Errors
     /// Returns why the TUN's reader could not start or the saved state could not be read.
@@ -84,8 +91,6 @@ impl Engine {
                 needs_capture: false,
             },
             adapter_enforcement: AdapterEnforcement::NotYet,
-            // One hub at a time until several reach Android (v0.3 M2.4).
-            max_profiles: 1,
             ..Settings::default()
         };
         let (agent, handle) = Agent::new(
@@ -126,12 +131,14 @@ impl Engine {
         if let Err(error) = handle.resume(resumed).await {
             warn!(%error, "the saved state was refused");
         }
-        let service = AgentService::embedded(handle.clone(), store, saved).with_diagnostics(
-            DiagnosticsSources {
+        handle.hold_profiles(true).await?;
+        let interface = Arc::clone(&tun);
+        let service = AgentService::embedded(handle.clone(), store, saved)
+            .with_companion(Companion::default().within(move || interface.interface_name()))
+            .with_diagnostics(DiagnosticsSources {
                 log_ring: logging::ring().clone(),
                 child_logs: Vec::new(),
-            },
-        );
+            });
         let sync = service.spawn_sync();
         Ok(Self {
             handle: RwLock::new(Some(handle)),
@@ -150,6 +157,111 @@ impl Engine {
     ) -> Result<(), CoreError> {
         let profile = crate::bundle::phone_profile(bundle)?;
         Ok(self.service()?.replace_profile(profile, selection).await?)
+    }
+
+    /// The hub of a GrouPN phone's bundle, without importing it.
+    pub async fn preview_hub(&self, bundle: &[u8]) -> Result<HubPreview, CoreError> {
+        let profile = crate::bundle::phone_profile(bundle)?;
+        let hub = self.service()?.bundle_hub(&profile).await;
+        Ok(HubPreview {
+            id: hub.id.to_text(),
+            name: hub.name.to_string(),
+            replaces: hub.replaces,
+        })
+    }
+
+    /// Adds the hub of a GrouPN phone's bundle beside the others, starting with `selection`, or
+    /// replaces the keys and address of one already here, which keeps its own selection and,
+    /// unless `name` is given, its name.
+    pub async fn import_hub(
+        &self,
+        bundle: &[u8],
+        selection: shared::Selection,
+        name: Option<&str>,
+    ) -> Result<HubImport, CoreError> {
+        let profile = crate::bundle::phone_profile(bundle)?;
+        let name = name.map(str::parse).transpose().map_err(invalid)?;
+        let service = self.service()?;
+        let id = ProfileId::of(&profile);
+        let known = service
+            .saved_hubs()
+            .await
+            .into_iter()
+            .find(|hub| hub.id() == id);
+        let mut selection = known.as_ref().map_or(selection, |hub| hub.selection);
+        if !profile.exits().contains(&selection.exit) {
+            selection.exit = Exit::Reality;
+        }
+        let imported = service
+            .import_profile(profile.clone(), selection, name)
+            .await?;
+        Ok(HubImport {
+            id: id.to_text(),
+            name: service.bundle_hub(&profile).await.name.to_string(),
+            selected: matches!(imported, Imported::First | Imported::Selected),
+            was_on: known.is_some_and(|hub| hub.connected),
+        })
+    }
+
+    /// Turns the hub `id` on, as [`Engine::connect`] does for the selected one. While the hubs
+    /// are held it only counts as left on.
+    pub async fn connect_hub(&self, id: &str) -> Result<(), CoreError> {
+        self.service()?.connect_profile(id).await?;
+        Ok(())
+    }
+
+    pub async fn disconnect_hub(&self, id: &str) -> Result<(), CoreError> {
+        self.service()?.disconnect_profile(id).await?;
+        Ok(())
+    }
+
+    /// Makes the hub `id` the selected one; each stays on or off as it is.
+    pub async fn select_hub(&self, id: &str) -> Result<(), CoreError> {
+        self.service()?.select_profile(id).await?;
+        Ok(())
+    }
+
+    pub async fn rename_hub(&self, id: &str, name: &str) -> Result<String, CoreError> {
+        let given = self.service()?.rename_profile(id, name).await?;
+        Ok(given.to_string())
+    }
+
+    pub async fn remove_hub(&self, id: &str) -> Result<(), CoreError> {
+        self.service()?.remove_profile(id).await?;
+        Ok(())
+    }
+
+    /// Turns the hubs off, the selected one too `with_selected`, and keeps which ones the user
+    /// left on. Always rules and kept services may keep a narrow VPN up.
+    pub async fn hold_hubs(&self, with_selected: bool) -> Result<(), CoreError> {
+        let handle = self.handle()?;
+        handle.hold_profiles(true).await?;
+        if with_selected {
+            handle.disconnect().await?;
+        }
+        Ok(())
+    }
+
+    /// Notes that the user left the selected hub on, before [`Engine::connect`] can run.
+    pub async fn leave_on(&self) -> Result<(), CoreError> {
+        self.service()?.leave_connected().await;
+        Ok(())
+    }
+
+    /// Brings back the hubs the user left on, but for the selected one, which
+    /// [`Engine::connect`] does.
+    pub async fn release_hubs(&self) -> Result<(), CoreError> {
+        Ok(self.handle()?.hold_profiles(false).await?)
+    }
+
+    /// Which hubs the user left on, whether or not they run now.
+    pub async fn hubs_left_on(&self) -> Result<HubsLeftOn, CoreError> {
+        let hubs = self.service()?.saved_hubs().await;
+        let mut on = hubs.iter().map(|hub| hub.connected);
+        Ok(HubsLeftOn {
+            selected: on.next().unwrap_or(false),
+            others: on.any(|connected| connected),
+        })
     }
 
     pub async fn connect(&self, selection: Option<shared::Selection>) -> Result<(), CoreError> {
@@ -177,20 +289,85 @@ impl Engine {
         Ok(self.service()?.rules_file().await)
     }
 
-    /// Adds a domain, address or range rule; applications go through [`Engine::set_apps`].
+    /// Adds a domain, address, range or ports rule, an *always* one through the hub `hub` names,
+    /// or the selected one for `None`; applications go through [`Engine::set_apps`].
     pub async fn add_rule(
         &self,
         list: RuleList,
         value: &str,
         subdomains: bool,
+        hub: Option<&str>,
     ) -> Result<(), CoreError> {
         let rule = parse_rule(value, subdomains, false)?;
+        let via = self.rule_hub(list, hub, None).await?;
         let result = self
             .service()?
-            .edit_rules(|rules| Ok(rules.add(list.into(), rule)?))
+            .edit_rules(|rules| {
+                rules.add(list.into(), rule.clone())?;
+                rules.set_via(&rule, via);
+                Ok(())
+            })
             .await;
         self.follow_apps().await;
         Ok(result?)
+    }
+
+    /// Makes the rule `record` names the one the other arguments say, as
+    /// [`Engine::add_rule`] takes them, in its place when it stays in its list.
+    pub async fn update_rule(
+        &self,
+        record: &RuleRecord,
+        list: RuleList,
+        value: &str,
+        subdomains: bool,
+        hub: Option<&str>,
+    ) -> Result<(), CoreError> {
+        let old = record.rule()?;
+        let new = parse_rule(value, subdomains, false)?;
+        let via = self.rule_hub(list, hub, record.hub.as_deref()).await?;
+        let replaced = self
+            .service()?
+            .edit_rules(|rules| {
+                let replaced = rules
+                    .replace(&old, list.into(), new.clone())
+                    .transpose()?
+                    .is_some();
+                rules.set_via(&new, via);
+                Ok(replaced)
+            })
+            .await;
+        self.follow_apps().await;
+        if replaced? {
+            Ok(())
+        } else {
+            Err(no_rule(&old))
+        }
+    }
+
+    /// The hub a rule on `list` is asked to go through. `kept` is the one it went through
+    /// before, which may be a hub this phone no longer has: the rule waits for it.
+    async fn rule_hub(
+        &self,
+        list: RuleList,
+        hub: Option<&str>,
+        kept: Option<&str>,
+    ) -> Result<Option<ProfileId>, CoreError> {
+        let Some(id) = hub else {
+            return Ok(None);
+        };
+        if list == RuleList::Never {
+            return Err(CoreError::Invalid {
+                reason: "a never rule goes direct, through no hub".to_owned(),
+            });
+        }
+        let hub: ProfileId = id.parse().map_err(invalid)?;
+        let hubs = self.service()?.saved_hubs().await;
+        if kept != Some(id) && !hubs.iter().any(|known| known.id() == hub) {
+            return Err(CoreError::Invalid {
+                reason: "this phone does not have that hub".to_owned(),
+            });
+        }
+        Ok(Some(hub))
     }
 
     /// Removes the rule `record` names from whichever list holds it.
@@ -203,9 +380,7 @@ impl Engine {
         self.follow_apps().await;
         match removed? {
             Some(_) => Ok(()),
-            None => Err(CoreError::Invalid {
-                reason: format!("no list holds {rule}"),
-            }),
+            None => Err(no_rule(&rule)),
         }
     }
 
@@ -232,23 +407,34 @@ impl Engine {
     }
 
     /// Adds a rules file's rules to the lists. Where the file leaves applications in both lists,
-    /// the *never* ones are skipped: VpnService takes one list.
+    /// the *never* ones are skipped: VpnService takes one list. An application under a hub's
+    /// section is kept without the hub, which VpnService cannot tell apart.
     pub async fn import_rules(&self, content: &[u8]) -> Result<RulesImport, CoreError> {
-        let result = self
-            .service()?
+        let service = self.service()?;
+        let names = service
+            .saved_hubs()
+            .await
+            .into_iter()
+            .map(|hub| (hub.id(), hub.name))
+            .collect();
+        let result = service
             .edit_rules(|rules| {
-                let import = rules.import(content);
+                let import = rules.import_with(content, &names);
+                let unhubbed = drop_app_hubs(rules);
                 let dropped = if has_apps(rules, RuleListKind::Always) {
                     remove_apps(rules, RuleListKind::Never)
                 } else {
                     Vec::new()
                 };
-                Ok((import, dropped))
+                Ok((import, dropped, unhubbed))
             })
             .await;
         self.follow_apps().await;
-        let (import, dropped) = result?;
-        Ok(rules_import(import, &dropped, content))
+        let (import, dropped, unhubbed) = result?;
+        Ok(RulesImport {
+            apps_without_hub: unhubbed,
+            ..rules_import(import, &dropped, content)
+        })
     }
 
     /// The other peers; this phone has its own place on the Status tab.
@@ -280,19 +466,21 @@ impl Engine {
         })
     }
 
+    /// Sets the level under every hub, or under the hub `hub` names alone.
     pub async fn set_service_level(
         &self,
         peer: &str,
         protocol: ServiceProtocol,
         port: u16,
         level: Option<Level>,
+        hub: Option<String>,
     ) -> Result<(), CoreError> {
         let peer = peer.parse().map_err(invalid)?;
         let port = std::num::NonZeroU16::new(port).ok_or_else(|| CoreError::Invalid {
             reason: "the port must be 1 to 65535".to_owned(),
         })?;
         self.service()?
-            .set_level_for(peer, protocol.into(), port, level.map(Into::into))
+            .set_level_under(peer, protocol.into(), port, level.map(Into::into), hub)
             .await?;
         Ok(())
     }
@@ -457,9 +645,36 @@ fn records(rules: &RuleLists) -> Vec<RuleRecord> {
             rules
                 .list(kind)
                 .iter()
-                .map(move |rule| RuleRecord::new(kind, rule))
+                .map(move |rule| RuleRecord::new(kind, rule, rules.via(rule)))
         })
         .collect()
+}
+
+fn no_rule(rule: &RoutingRule) -> CoreError {
+    CoreError::Invalid {
+        reason: format!("no list holds {rule}"),
+    }
+}
+
+/// Takes the hub off every application rule that names one, and returns their package names.
+fn drop_app_hubs(rules: &mut RuleLists) -> Vec<String> {
+    let named: Vec<RoutingRule> = rules
+        .list(RuleListKind::Always)
+        .iter()
+        .filter(|rule| rule.is_app() && rules.via(rule).is_some())
+        .cloned()
+        .collect();
+    for rule in &named {
+        rules.set_via(rule, None);
+    }
+    named.iter().filter_map(package).collect()
+}
+
+fn package(rule: &RoutingRule) -> Option<String> {
+    match rule {
+        RoutingRule::App(app) => Some(app.id().to_string()),
+        _ => None,
+    }
 }
 
 fn apps_of(rules: &RuleLists, kind: RuleListKind) -> Vec<&AppRule> {
@@ -486,12 +701,7 @@ fn remove_apps(rules: &mut RuleLists, kind: RuleListKind) -> Vec<String> {
     for app in &apps {
         rules.remove(app);
     }
-    apps.iter()
-        .filter_map(|rule| match rule {
-            RoutingRule::App(app) => Some(app.id().to_string()),
-            _ => None,
-        })
-        .collect()
+    apps.iter().filter_map(package).collect()
 }
 
 /// The packages VpnService takes or leaves for `rules`.
@@ -539,12 +749,16 @@ fn rules_import(import: RuleImport, dropped: &[String], content: &[u8]) -> Rules
         always: import.added.always,
         never: import.added.never.saturating_sub(never_dropped),
         skipped,
+        apps_without_hub: Vec::new(),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::{
+        net::Ipv4Addr,
+        os::{fd::IntoRawFd, unix::net::UnixStream},
+    };
 
     use shared::{
         ClientProfile, DeviceKind, HostNumber, Peer, PhoneApp, ServerEndpoint, bundle::BundleFile,
@@ -562,6 +776,22 @@ mod tests {
     }
 
     fn bundle_for(app: PhoneApp) -> Vec<u8> {
+        BundleFile::new(profile_for(app))
+            .to_json()
+            .unwrap()
+            .into_bytes()
+    }
+
+    /// The same phone's bundle from another hub, on 10.67.0.0/24.
+    fn second_bundle() -> Vec<u8> {
+        let mut profile = profile_for(PhoneApp::Groupn);
+        profile.server.wg_public_key = format!("{}VVU=", "VVVV".repeat(10)).parse().unwrap();
+        profile.lan_routes = vec!["10.67.0.0/24".parse().unwrap()];
+        profile.overlay = shared::Overlay::containing(Ipv4Addr::new(10, 67, 0, 0));
+        BundleFile::new(profile).to_json().unwrap().into_bytes()
+    }
+
+    fn profile_for(app: PhoneApp) -> ClientProfile {
         let host = |number| HostNumber::new(number).unwrap();
         let peer = Peer::new(
             "phone-03".parse().unwrap(),
@@ -571,17 +801,18 @@ mod tests {
         )
         .unwrap()
         .with_phone_app(app);
-        let profile = ClientProfile {
+        ClientProfile {
             peer,
             wg_private_key: format!("{}d3c=", "d3d3".repeat(10)).parse().unwrap(),
             vless_uuid: "22222222-2222-4222-8222-222222222222".parse().unwrap(),
             server: ServerEndpoint {
-                address: Ipv4Addr::new(198, 51, 100, 10),
+                // Refuses at once: a rule dials its hub's exit.
+                address: Ipv4Addr::LOCALHOST,
                 reality_sni: "www.example.com".parse().unwrap(),
                 reality_public_key: format!("{}IiI", "IiIi".repeat(10)).parse().unwrap(),
                 short_id: "0123456789abcdef".parse().unwrap(),
                 wg_public_key: format!("{}REQ=", "RERE".repeat(10)).parse().unwrap(),
-                reality_port: 443,
+                reality_port: 1,
             },
             cdn: None,
             lan_routes: vec!["10.66.0.0/24".parse().unwrap()],
@@ -589,8 +820,7 @@ mod tests {
             node_mtu: 60000,
             app_mtu: 9000,
             overlay: shared::Overlay::DEFAULT,
-        };
-        BundleFile::new(profile).to_json().unwrap().into_bytes()
+        }
     }
 
     /// An app that protects every socket and never establishes an interface: nothing here
@@ -604,6 +834,27 @@ mod tests {
 
         fn open_tun(&self, _request: TunRequest) -> i32 {
             -1
+        }
+
+        fn log(&self, _level: LogLevel, _target: String, _message: String) {}
+    }
+
+    /// As [`NoTun`], with an interface that carries nothing, which an *always* rule needs once a
+    /// hub is there.
+    #[derive(Default)]
+    struct IdleTun {
+        far_ends: Mutex<Vec<UnixStream>>,
+    }
+
+    impl Host for IdleTun {
+        fn protect(&self, _fd: i32) -> bool {
+            true
+        }
+
+        fn open_tun(&self, _request: TunRequest) -> i32 {
+            let (near, far) = UnixStream::pair().unwrap();
+            self.far_ends.lock().unwrap().push(far);
+            near.into_raw_fd()
         }
 
         fn log(&self, _level: LogLevel, _target: String, _message: String) {}
@@ -649,20 +900,171 @@ mod tests {
         again.shutdown().await;
     }
 
+    /// An engine with the hubs `home` (selected) and `work`, and their ids.
+    async fn with_two_hubs(state: &tempfile::TempDir) -> (Engine, String, String) {
+        let engine = Engine::start(state.path().to_owned(), Arc::new(IdleTun::default()))
+            .await
+            .unwrap();
+        let home = engine
+            .import_hub(&phone_bundle(), lan_over_reality(), Some("home"))
+            .await
+            .unwrap();
+        let work = engine
+            .import_hub(&second_bundle(), lan_over_reality(), Some("work"))
+            .await
+            .unwrap();
+        assert!(home.selected && !work.selected);
+        (engine, home.id, work.id)
+    }
+
+    fn names(engine: &Engine) -> Vec<String> {
+        let hubs = engine.status().hubs;
+        hubs.into_iter().map(|hub| hub.name).collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_hubs_are_previewed_added_renamed_selected_and_removed() {
+        let state = tempfile::tempdir().unwrap();
+        let (engine, home, work) = with_two_hubs(&state).await;
+        assert_eq!(names(&engine), ["home", "work"]);
+
+        let known = engine.preview_hub(&second_bundle()).await.unwrap();
+        assert_eq!((known.name.as_str(), known.replaces), ("work", true));
+        assert_eq!(known.id, work);
+        let replaced = engine
+            .import_hub(&second_bundle(), lan_over_reality(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            (replaced.name.as_str(), replaced.selected, replaced.was_on),
+            ("work", false, false)
+        );
+
+        engine.rename_hub(&work, "office").await.unwrap();
+        assert!(engine.rename_hub(&work, "not a name").await.is_err());
+        engine.select_hub(&work).await.unwrap();
+        let status = engine.status();
+        assert_eq!(names(&engine), ["office", "home"]);
+        assert_eq!(status.address.as_deref(), Some("10.67.0.13"));
+        assert_eq!(status.hubs[0].overlay, "10.67.0.0/24");
+        assert_eq!(status.max_hubs, 8);
+
+        assert!(engine.remove_hub(&work).await.is_err(), "the selected one");
+        engine.remove_hub(&home).await.unwrap();
+        assert_eq!(names(&engine), ["office"]);
+        engine.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_a_hub_left_on_waits_for_the_vpn_across_a_restart() {
+        let state = tempfile::tempdir().unwrap();
+        let (engine, _, work) = with_two_hubs(&state).await;
+        engine.connect_hub(&work).await.unwrap();
+        let held = engine.status().hubs[1].connection;
+        engine.shutdown().await;
+
+        let again = started(&state).await;
+        let left = again.hubs_left_on().await.unwrap();
+        let after = again.status().hubs[1].connection;
+        again.leave_on().await.unwrap();
+        again.hold_hubs(true).await.unwrap();
+        let both = again.hubs_left_on().await.unwrap();
+        again.disconnect().await.unwrap();
+        again.disconnect_hub(&work).await.unwrap();
+        let off = again.hubs_left_on().await.unwrap();
+        again.shutdown().await;
+
+        assert_eq!(held, crate::Connection::Off, "no VpnService runs yet");
+        assert_eq!(after, crate::Connection::Off);
+        assert_eq!((left.selected, left.others), (false, true));
+        assert_eq!((both.selected, both.others), (true, true), "held, not off");
+        assert_eq!((off.selected, off.others), (false, false));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_a_rule_goes_through_the_hub_it_names_and_keeps_one_that_is_gone() {
+        let state = tempfile::tempdir().unwrap();
+        let (engine, home, work) = with_two_hubs(&state).await;
+        let add = |list, value, hub| engine.add_rule(list, value, false, hub);
+
+        add(RuleList::Always, "tcp/8443", Some(work.as_str()))
+            .await
+            .unwrap();
+        let never = add(RuleList::Never, "example.org", Some(work.as_str())).await;
+        let unknown = format!("{}ZmY=", "ZmZm".repeat(10));
+        let stranger = add(RuleList::Always, "example.org", Some(unknown.as_str())).await;
+        assert!(matches!(never, Err(CoreError::Invalid { .. })));
+        assert!(matches!(stranger, Err(CoreError::Invalid { .. })));
+        let first = engine.rules().await.unwrap().remove(0);
+        assert_eq!((first.port, first.hub.as_deref()), (true, Some(&*work)));
+
+        engine.remove_hub(&work).await.unwrap();
+        let update = |rule, list, value, hub| engine.update_rule(rule, list, value, false, hub);
+        update(&first, RuleList::Always, "udp/8443", Some(work.as_str()))
+            .await
+            .unwrap();
+        let waiting = engine.rules().await.unwrap().remove(0);
+        assert_eq!(waiting.value, "udp/8443");
+        assert_eq!(waiting.hub.as_deref(), Some(&*work), "it waits for its hub");
+        update(&waiting, RuleList::Always, "udp/8443", Some(home.as_str()))
+            .await
+            .unwrap();
+        let moved = engine.rules().await.unwrap().remove(0);
+        assert_eq!(moved.hub.as_deref(), Some(&*home));
+        update(&moved, RuleList::Never, "udp/8443", None)
+            .await
+            .unwrap();
+        let direct = engine.rules().await.unwrap().remove(0);
+        assert_eq!((direct.list, direct.hub.clone()), (RuleList::Never, None));
+        assert!(
+            update(&moved, RuleList::Always, "udp/1", None)
+                .await
+                .is_ok(),
+            "the record names the rule, whichever list it was in"
+        );
+        engine.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_an_imported_app_loses_its_hub_and_the_import_says_so() {
+        let state = tempfile::tempdir().unwrap();
+        let (engine, _, work) = with_two_hubs(&state).await;
+
+        let import = engine
+            .import_rules(
+                b"[always profile=work]\nexample.com\napp:com.discord\n[always]\napp:org.mozilla.firefox\n",
+            )
+            .await
+            .unwrap();
+        let rules = engine.rules().await.unwrap();
+        engine.shutdown().await;
+
+        assert_eq!((import.always, import.skipped.len()), (3, 0));
+        assert_eq!(import.apps_without_hub, ["com.discord"]);
+        let hub = |value| {
+            let rule = rules.iter().find(|rule| rule.value == value).unwrap();
+            rule.hub.as_deref()
+        };
+        assert_eq!(hub("example.com"), Some(work.as_str()));
+        assert_eq!(hub("com.discord"), None);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_domain_rules_are_added_listed_and_removed() {
         let state = tempfile::tempdir().unwrap();
         let engine = started(&state).await;
 
         engine
-            .add_rule(RuleList::Always, "example.com", true)
+            .add_rule(RuleList::Always, "example.com", true, None)
             .await
             .unwrap();
         engine
-            .add_rule(RuleList::Never, "203.0.113.7", false)
+            .add_rule(RuleList::Never, "203.0.113.7", false, None)
             .await
             .unwrap();
-        let twice = engine.add_rule(RuleList::Never, "example.com", true).await;
+        let twice = engine
+            .add_rule(RuleList::Never, "example.com", true, None)
+            .await;
         let listed = engine.rules().await.unwrap();
         engine.remove_rule(&listed[0]).await.unwrap();
         let after = engine.rules().await.unwrap();

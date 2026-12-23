@@ -227,6 +227,10 @@ enum Command {
         others: Vec<HubProfile>,
         reply: Reply,
     },
+    HoldProfiles {
+        held: bool,
+        reply: Reply,
+    },
 }
 
 /// The process on the other end of a local connection, as the transport read it from the
@@ -417,6 +421,18 @@ impl AgentHandle {
         .await
     }
 
+    /// Keeps the other profiles off, whatever [`set_profiles`](Self::set_profiles) says of them,
+    /// until called with `false`, which brings back those marked connected. A switch while held
+    /// leaves the new selected profile off too. For a device whose VPN is not always there: an
+    /// Android phone before its VpnService runs (v0.3 M2.4). The exits that rules name are kept.
+    ///
+    /// # Errors
+    /// [`Error::Stopped`] when the agent has stopped.
+    pub async fn hold_profiles(&self, held: bool) -> Result<(), Error> {
+        self.call(|reply| Command::HoldProfiles { held, reply })
+            .await
+    }
+
     /// Returns the status stream.
     pub fn status(&self) -> watch::Receiver<AgentStatus> {
         self.status.clone()
@@ -499,6 +515,11 @@ struct State {
     hub: Option<SelectedHub>,
     /// The other hub profiles as last given, connected or not.
     others: Vec<HubProfile>,
+    /// Whether the other profiles are kept off for now, those marked connected included.
+    others_held: bool,
+    /// The mode the router keeps while the selected profile is switched, when internet traffic
+    /// was captured before and will be after: it waits for the new exit, as in a reconnect.
+    switching: Option<Mode>,
     /// The profiles the user asked to connect that were refused, and why.
     refused: Vec<(ProfileId, String)>,
     /// The other slots whose links the run before handed over, until a profile takes each over.
@@ -607,6 +628,8 @@ impl Default for State {
             profile: None,
             hub: None,
             others: Vec::new(),
+            others_held: false,
+            switching: None,
             refused: Vec::new(),
             adopt_slots: Vec::new(),
             exits_published: false,
@@ -907,6 +930,10 @@ where
                 (self.set_profiles(hub, others).await, reply)
             }
             Command::Switch { to, others, reply } => (self.switch(*to, others).await, reply),
+            Command::HoldProfiles { held, reply } => {
+                self.hold_profiles(held).await;
+                (Ok(()), reply)
+            }
         };
         self.health_pass().await;
         let _ = reply.send(result);
@@ -1983,7 +2010,8 @@ where
     }
 
     async fn apply_router(&mut self) -> Result<(), Error> {
-        self.apply_plan(self.current_mode()).await
+        let mode = self.state.switching.unwrap_or_else(|| self.current_mode());
+        self.apply_plan(mode).await
     }
 
     fn current_mode(&self) -> Mode {

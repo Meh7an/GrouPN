@@ -1,15 +1,17 @@
 //! The GrouPN agent inside Android's `VpnService`, for the Kotlin app through UniFFI (M4.1).
 //!
 //! The agent's own state machine runs here unchanged ([`agent::Agent`]); this crate supplies its
-//! Android parts: one VpnService TUN that the router and GotaTun share ([`tun`]), the router's
-//! platform with `protect` ([`platform`]), GotaTun as WireGuard ([`wireguard`]), and the
-//! transport kept outside the VPN ([`transport`]). The app implements [`Host`] and drives a
-//! [`Core`]; the status reaches it through a [`StatusListener`], the logs through [`Host::log`].
+//! Android parts: one VpnService TUN that the router and every hub's GotaTun share ([`tun`]), the
+//! address swap that lets several hubs share it ([`flows`]), the router's platform with `protect`
+//! ([`platform`]), GotaTun as WireGuard ([`wireguard`]), and the transport kept outside the VPN
+//! ([`transport`]). The app implements [`Host`] and drives a [`Core`]; the status reaches it
+//! through a [`StatusListener`], the logs through [`Host::log`].
 #![cfg(unix)]
 
 mod bundle;
 mod directory;
 mod engine;
+mod flows;
 mod logging;
 mod platform;
 mod status;
@@ -27,14 +29,14 @@ use tokio::{runtime::Runtime, task::JoinHandle};
 
 use crate::engine::Engine;
 pub use crate::{
-    bundle::{BundleKind, BundlePreview, preview_bundle},
+    bundle::{BundleKind, BundlePreview, HubImport, HubPreview, preview_bundle},
     directory::{
         Level, LocalServiceRecord, PeerKind, PeerRecord, RuleList, RuleRecord, ServiceList,
         ServiceProtocol, ServiceReach, ServiceRecord,
     },
     status::{
-        Connection, ExitRoute, Profile, ReconnectCause, RouteState, Routes, Selection, Status,
-        TunnelStatus,
+        Connection, ExitRoute, HubRecord, Profile, ReconnectCause, RouteState, Routes, Selection,
+        Status, TunnelStatus,
     },
 };
 
@@ -66,7 +68,7 @@ pub trait StatusListener: Send + Sync {
 }
 
 /// The interface the core asks the app to establish. Addresses, routes and excluded routes are
-/// `address/prefix`; the first address is the source of every route.
+/// `address/prefix`; the first address is the source of every route, so their order counts.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TunRequest {
     pub addresses: Vec<String>,
@@ -109,6 +111,18 @@ pub struct RulesImport {
     pub always: u32,
     pub never: u32,
     pub skipped: Vec<SkippedRule>,
+    /// The packages the file sent through a hub, taken as plain *always* apps: Android's app
+    /// list only decides which apps use the VPN.
+    #[uniffi(default = [])]
+    pub apps_without_hub: Vec<String>,
+}
+
+/// Which hubs the user left on, whether or not they run now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct HubsLeftOn {
+    pub selected: bool,
+    /// Any hub but the selected one.
+    pub others: bool,
 }
 
 /// A line of a rules file the import skipped.
@@ -189,8 +203,8 @@ impl fmt::Debug for Core {
 
 #[uniffi::export]
 impl Core {
-    /// Starts the agent, off, with the profile and rules saved in `state_dir` (the app's private
-    /// files). Nothing connects until [`Core::connect`].
+    /// Starts the agent, off, with the hubs and rules saved in `state_dir` (the app's private
+    /// files). Nothing connects until [`Core::connect`] and [`Core::release_hubs`].
     ///
     /// # Errors
     /// Returns why the runtime, the TUN's reader or the saved state could not be set up.
@@ -220,7 +234,114 @@ impl Core {
             .block_on(self.engine.import(&bundle, selection.into()))
     }
 
-    /// Connects with `selection`, or with the one saved.
+    /// The hub a device bundle is from: the name it has here or would get, and whether an import
+    /// replaces it.
+    ///
+    /// # Errors
+    /// [`CoreError::Invalid`] for bytes that are not a GrouPN phone's bundle.
+    pub fn preview_hub(&self, bundle: Vec<u8>) -> Result<HubPreview, CoreError> {
+        self.runtime.block_on(self.engine.preview_hub(&bundle))
+    }
+
+    /// Adds a device bundle's hub beside the others, or replaces the keys and address of one
+    /// already here, which keeps its profile and exit. `selection` is a new hub's; `name` is what
+    /// to call it, by default its present or its bundle's name.
+    ///
+    /// # Errors
+    /// [`CoreError::Invalid`] for bytes that are not a GrouPN phone's bundle or a name that is
+    /// not one DNS label; otherwise the agent's refusal, such as an overlay another hub has or
+    /// one hub too many.
+    pub fn import_hub(
+        &self,
+        bundle: Vec<u8>,
+        selection: Selection,
+        name: Option<String>,
+    ) -> Result<HubImport, CoreError> {
+        self.runtime.block_on(
+            self.engine
+                .import_hub(&bundle, selection.into(), name.as_deref()),
+        )
+    }
+
+    /// Turns on the hub `id`, one that is not the selected one. While the hubs are held it is only
+    /// noted, and comes on with [`Core::release_hubs`].
+    ///
+    /// # Errors
+    /// Returns the agent's refusal, such as an overlay the phone's own network uses.
+    pub fn connect_hub(&self, id: String) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.connect_hub(&id))
+    }
+
+    /// Turns off the hub `id`. The rules that go through it keep acting.
+    ///
+    /// # Errors
+    /// Returns the agent's refusal.
+    pub fn disconnect_hub(&self, id: String) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.disconnect_hub(&id))
+    }
+
+    /// Makes the hub `id` the selected one. Each hub stays on or off as it is.
+    ///
+    /// # Errors
+    /// Returns the agent's refusal.
+    pub fn select_hub(&self, id: String) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.select_hub(&id))
+    }
+
+    /// Names the hub `id` and returns the name it got, which a number follows when another hub
+    /// has it.
+    ///
+    /// # Errors
+    /// For a name that is not one DNS label.
+    pub fn rename_hub(&self, id: String, name: String) -> Result<String, CoreError> {
+        self.runtime.block_on(self.engine.rename_hub(&id, &name))
+    }
+
+    /// Forgets the hub `id`, one that is not the selected one. Its rules stay and wait for it.
+    ///
+    /// # Errors
+    /// For the selected hub, or the agent's refusal.
+    pub fn remove_hub(&self, id: String) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.remove_hub(&id))
+    }
+
+    /// Turns the hubs off for now, the selected one too `with_selected`, keeping which ones the
+    /// user left on: the network has GrouPN off, or the VpnService is gone. *Always* rules and
+    /// kept services may keep a narrow VPN up.
+    ///
+    /// # Errors
+    /// Returns the agent's refusal.
+    pub fn hold_hubs(&self, with_selected: bool) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.hold_hubs(with_selected))
+    }
+
+    /// Notes that the user left the selected hub on, when [`Core::connect`] has to wait for a
+    /// network GrouPN runs on.
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn leave_on(&self) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.leave_on())
+    }
+
+    /// Brings back the hubs the user left on, once the VpnService runs; the selected one comes
+    /// on with [`Core::connect`].
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn release_hubs(&self) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.release_hubs())
+    }
+
+    /// Which hubs the user left on.
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn hubs_left_on(&self) -> Result<HubsLeftOn, CoreError> {
+        self.runtime.block_on(self.engine.hubs_left_on())
+    }
+
+    /// Connects the selected hub with `selection`, or with the one saved.
     ///
     /// # Errors
     /// Returns the agent's refusal: no profile, an exit the profile lacks, a TUN Android
@@ -230,7 +351,7 @@ impl Core {
             .block_on(self.engine.connect(selection.map(Into::into)))
     }
 
-    /// Disconnects; *always* rules and kept services may keep a narrow VPN up.
+    /// Disconnects the selected hub; *always* rules and kept services may keep a narrow VPN up.
     ///
     /// # Errors
     /// Returns the agent's refusal.
@@ -254,19 +375,45 @@ impl Core {
         self.runtime.block_on(self.engine.rules())
     }
 
-    /// Adds a domain (with its subdomains or not), address or range to `list`.
+    /// Adds a domain (with its subdomains or not), address, range or ports (`tcp/443`) to `list`.
+    /// `hub` is the id of the hub an *always* rule goes through, by default the selected one.
     ///
     /// # Errors
-    /// [`CoreError::Invalid`] for a value that is no rule or a rule a list holds already;
-    /// otherwise the agent's refusal of the new plan.
+    /// [`CoreError::Invalid`] for a value that is no rule, a rule a list holds already, or a hub
+    /// this phone does not have; otherwise the agent's refusal of the new plan.
+    #[uniffi::method(default(hub = None))]
     pub fn add_rule(
         &self,
         list: RuleList,
         value: String,
         subdomains: bool,
+        hub: Option<String>,
     ) -> Result<(), CoreError> {
-        self.runtime
-            .block_on(self.engine.add_rule(list, &value, subdomains))
+        self.runtime.block_on(
+            self.engine
+                .add_rule(list, &value, subdomains, hub.as_deref()),
+        )
+    }
+
+    /// Makes the rule `rule` names what the rest says, as [`Core::add_rule`] takes it.
+    ///
+    /// # Errors
+    /// As [`Core::add_rule`], and when no list holds `rule`.
+    pub fn update_rule(
+        &self,
+        rule: RuleRecord,
+        list: RuleList,
+        value: String,
+        subdomains: bool,
+        hub: Option<String>,
+    ) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.update_rule(
+            &rule,
+            list,
+            &value,
+            subdomains,
+            hub.as_deref(),
+        ))
     }
 
     /// Removes the rule `rule` names.
@@ -320,19 +467,24 @@ impl Core {
         self.runtime.block_on(self.engine.services())
     }
 
-    /// Sets this phone's level for one peer's service; `None` follows the peer's own.
+    /// Sets this phone's level for one peer's service; `None` follows the peer's own. It is for
+    /// every hub, or for the hub whose id `hub` is alone.
     ///
     /// # Errors
     /// For a service the saved list does not hold, or the agent's refusal.
+    #[uniffi::method(default(hub = None))]
     pub fn set_service_level(
         &self,
         peer: String,
         protocol: ServiceProtocol,
         port: u16,
         level: Option<Level>,
+        hub: Option<String>,
     ) -> Result<(), CoreError> {
-        self.runtime
-            .block_on(self.engine.set_service_level(&peer, protocol, port, level))
+        self.runtime.block_on(
+            self.engine
+                .set_service_level(&peer, protocol, port, level, hub),
+        )
     }
 
     /// The services this phone offers.

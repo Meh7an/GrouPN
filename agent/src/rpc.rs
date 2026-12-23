@@ -18,9 +18,9 @@ use router::AppGroup;
 use shared::{
     AccessLevel, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules, AddressLease,
     AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
-    LocalService, Overlay, Peer, PeerName, PeerStatus, Profile, ProfileConflict, ProfileId,
-    ProfileName, ProfileStatus, Protocol, RULES_FILE_NAME, RoutingRule, RuleError, RuleImport,
-    RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
+    HubProfile, LocalService, Overlay, Peer, PeerName, PeerStatus, Profile, ProfileConflict,
+    ProfileId, ProfileName, ProfileStatus, Protocol, RULES_FILE_NAME, RoutingRule, RuleError,
+    RuleImport, RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
     ValidationError,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, Exits, FreeAddresses, PeerList,
@@ -571,12 +571,29 @@ impl AgentService {
         port: NonZeroU16,
         level: Option<AccessLevel>,
     ) -> Result<(), Fault> {
+        self.set_level_under(peer, protocol, port, level, None)
+            .await
+    }
+
+    /// As [`set_level_for`](Self::set_level_for), under the profile `profile` names alone, or
+    /// under every profile for `None`.
+    ///
+    /// # Errors
+    /// As [`set_level_for`](Self::set_level_for), and for a profile this device does not have.
+    pub async fn set_level_under(
+        &self,
+        peer: PeerName,
+        protocol: Protocol,
+        port: NonZeroU16,
+        level: Option<AccessLevel>,
+        profile: Option<String>,
+    ) -> Result<(), Fault> {
         self.change_level(ServiceLevelChange {
             peer,
             protocol,
             port,
             level,
-            profile: None,
+            profile,
         })
         .await
     }
@@ -987,6 +1004,26 @@ impl AgentService {
     /// Every hub profile as the status has it, the selected one first.
     pub fn profiles(&self) -> Vec<ProfileStatus> {
         self.status().borrow().profiles.clone()
+    }
+
+    /// Every hub profile as saved, the selected one first: `connected` is how the user left it,
+    /// whatever runs now.
+    pub async fn saved_hubs(&self) -> Vec<HubProfile> {
+        self.saved().await.hubs()
+    }
+
+    /// Saves that the user left the selected profile connected, without connecting it: for a
+    /// device whose VPN waits for something first, as an Android phone's does for a network it
+    /// may run on.
+    pub async fn leave_connected(&self) {
+        let mut saved = self.saved().await;
+        saved.connected = true;
+        self.save(&saved);
+    }
+
+    /// The hub `profile` is from, as an import that gives no name would take it.
+    pub async fn bundle_hub(&self, profile: &ClientProfile) -> BundleHub {
+        self.saved().await.bundle_hub(profile)
     }
 
     /// The id of the profile `key` names, its name or its id.

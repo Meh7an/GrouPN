@@ -12,6 +12,7 @@ use std::{
 };
 
 use contract::{AgentError, v1};
+use overlay_core::Mode;
 use shared::{
     AccessLevel, AgentStatus, ClientProfile, ConnectionState, DomainMatch, Exit, ExitFailure,
     HubProfile, Profile, ProfileId, RoutingRule, Selection, WgPublicKey, tunnel::Slot,
@@ -462,6 +463,94 @@ async fn test_switching_the_selected_profile_keeps_both_links_up() {
     assert_eq!(saved.profile, Some(oracle()));
     assert_eq!(saved.profiles[0].name.as_str(), "dehost");
     assert!(saved.profiles[0].connected);
+}
+
+#[tokio::test]
+async fn test_a_switch_between_two_full_profiles_captures_the_internet_throughout() {
+    let lab = Lab::two_hubs().await;
+    lab.service.select_profile("oracle").await.unwrap();
+    lab.service.connect_with(Some(FULL)).await.unwrap();
+    lab.until(both_connected).await;
+    let before = lab.router.plans().len();
+
+    lab.service.select_profile("dehost").await.unwrap();
+    lab.until(both_connected).await;
+
+    let plans = lab.router.plans().split_off(before);
+    assert!(!plans.is_empty());
+    assert!(
+        plans.iter().all(|plan| plan.mode == Mode::Full),
+        "{:?}",
+        plans.iter().map(|plan| plan.mode).collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn test_a_switch_that_fails_to_connect_lets_the_internet_go() {
+    let lab = Lab::two_hubs().await;
+    lab.service.select_profile("oracle").await.unwrap();
+    lab.service.connect_with(Some(FULL)).await.unwrap();
+    lab.until(both_connected).await;
+    lab.router.refuse_plans(Some("no"));
+
+    let _ = lab.service.select_profile("dehost").await;
+    lab.router.refuse_plans(None);
+    lab.handle.hold_profiles(true).await.unwrap();
+
+    assert_eq!(lab.status().connection, ConnectionState::Off);
+    assert_eq!(lab.router.last_plan().mode, Mode::Off);
+}
+
+#[tokio::test]
+async fn test_held_profiles_go_off_and_come_back_as_they_were_left() {
+    let lab = Lab::two_hubs().await;
+    let oracle_link = lab.tunnel.slot(second(1));
+
+    lab.handle.hold_profiles(true).await.unwrap();
+
+    let held = lab.status();
+    assert!(connected(&held.connection), "the selected one is not held");
+    assert_eq!(held.profiles[1].connection, ConnectionState::Off);
+    assert_eq!(oracle_link.downs(), 1);
+    lab.service.rename_profile("oracle", "cloud").await.unwrap();
+    assert_eq!(lab.status().profiles[1].connection, ConnectionState::Off);
+    let left_on = |lab: &Lab| lab.saved().hubs().iter().all(|hub| hub.connected);
+    assert!(left_on(&lab), "what the user chose is kept");
+
+    lab.handle.hold_profiles(false).await.unwrap();
+
+    lab.until(both_connected).await;
+    assert_eq!(oracle_link.ups(), 2);
+    assert!(left_on(&lab));
+}
+
+#[tokio::test]
+async fn test_a_switch_while_held_connects_neither_side() {
+    let lab = Lab::two_hubs().await;
+    lab.handle.hold_profiles(true).await.unwrap();
+    lab.handle.disconnect().await.unwrap();
+
+    lab.service.select_profile("oracle").await.unwrap();
+
+    let status = lab.status();
+    assert_eq!(status.address, Some(Ipv4Addr::new(10, 67, 0, 22)));
+    assert_eq!(status.connection, ConnectionState::Off);
+    assert_eq!(status.profiles[1].connection, ConnectionState::Off);
+    lab.service.connect_with(None).await.unwrap();
+    lab.handle.hold_profiles(false).await.unwrap();
+    lab.until(both_connected).await;
+}
+
+#[tokio::test]
+async fn test_a_rule_keeps_its_exit_while_the_profiles_are_held() {
+    let lab = Lab::two_hubs().await;
+    lab.always_via("example.org", "oracle").await;
+
+    lab.handle.hold_profiles(true).await.unwrap();
+
+    assert!(lab.has_exit(id(&oracle())));
+    assert!(lab.tunnel.slot(second(1)).link().is_none());
+    assert_eq!(lab.status().profiles[1].connection, ConnectionState::Off);
 }
 
 #[tokio::test]

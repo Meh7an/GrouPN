@@ -1,7 +1,7 @@
 //! The agent's status as Kotlin sees it: the parts of [`shared::AgentStatus`] the Android
 //! screens show, as UniFFI records. Times are Unix seconds.
 
-use shared::{AgentStatus, ConnectionState, Timestamp};
+use shared::{AgentStatus, ConnectionState, ProfileStatus, Timestamp, tunnel::Slot};
 
 /// The traffic a connection carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -90,7 +90,42 @@ pub struct TunnelStatus {
     pub sent_bytes: u64,
 }
 
-/// The agent's status.
+/// One of the hubs this phone has a bundle of.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HubRecord {
+    /// What the calls about a hub take; it stays when the name changes.
+    pub id: String,
+    pub name: String,
+    /// The hub's overlay, as `address/prefix`.
+    pub overlay: String,
+    /// This phone's address there.
+    pub address: String,
+    /// The one the rest of the status is about.
+    pub selected: bool,
+    pub connection: Connection,
+    /// Why it stays off although the user turned it on.
+    pub refused: Option<String>,
+    /// Whether its exit answers; `None` while nothing uses it. A hub that is off has one while a
+    /// rule goes through it.
+    pub exit_up: Option<bool>,
+}
+
+impl From<&ProfileStatus> for HubRecord {
+    fn from(status: &ProfileStatus) -> Self {
+        Self {
+            id: status.id.to_text(),
+            name: status.name.to_string(),
+            overlay: status.overlay.to_string(),
+            address: status.address.to_string(),
+            selected: status.selected,
+            connection: status.connection.into(),
+            refused: status.refused.clone(),
+            exit_up: status.exit_up,
+        }
+    }
+}
+
+/// The agent's status. All but `hubs` is about the selected hub.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Status {
     pub connection: Connection,
@@ -108,6 +143,12 @@ pub struct Status {
     pub tunnel: Option<TunnelStatus>,
     /// When the last health check ran.
     pub checked_at: Option<i64>,
+    /// Every hub, the selected one first.
+    #[uniffi(default = [])]
+    pub hubs: Vec<HubRecord>,
+    /// How many hubs a phone holds.
+    #[uniffi(default = 1)]
+    pub max_hubs: u32,
 }
 
 impl Status {
@@ -129,6 +170,8 @@ impl Status {
             address: None,
             tunnel: None,
             checked_at: None,
+            hubs: Vec::new(),
+            max_hubs: u32::from(Slot::COUNT),
         }
     }
 }
@@ -159,6 +202,8 @@ impl From<&AgentStatus> for Status {
                     sent_bytes: tunnel.sent_bytes,
                 }),
             checked_at: health.map(|health| health.checked_at.unix_seconds()),
+            hubs: status.profiles.iter().map(Into::into).collect(),
+            max_hubs: status.max_profiles,
         }
     }
 }
@@ -304,11 +349,29 @@ mod tests {
             adapter_enforcement: shared::AdapterEnforcement::NotYet,
             address: Some(Ipv4Addr::new(10, 66, 0, 202)),
             health: None,
-            profiles: Vec::new(),
-            max_profiles: 1,
+            profiles: vec![ProfileStatus {
+                id: format!("{}REQ=", "RERE".repeat(10)).parse().unwrap(),
+                name: "home".parse().unwrap(),
+                overlay: shared::Overlay::DEFAULT.network(),
+                address: Ipv4Addr::new(10, 66, 0, 202),
+                slot: Slot::FIRST,
+                selected: true,
+                connection: ConnectionState::Off,
+                refused: None,
+                exit_up: Some(true),
+            }],
+            max_profiles: 8,
         };
 
         let status = Status::from(&agent);
+
+        assert_eq!(status.max_hubs, 8);
+        let hub = &status.hubs[0];
+        assert_eq!(hub.id.parse(), Ok(agent.profiles[0].id));
+        assert_eq!(
+            (hub.name.as_str(), hub.overlay.as_str(), hub.selected),
+            ("home", "10.66.0.0/24", true)
+        );
 
         let selection = Selection {
             profile: Profile::Full,

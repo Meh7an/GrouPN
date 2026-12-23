@@ -23,7 +23,7 @@ use tokio::time::Instant;
 use tracing::{info, warn};
 
 use super::{
-    Agent, Frame, PROBE_SLOW_AFTER, PROBE_SLOW_EVERY, SelectedHub, available, exit_address,
+    Agent, Frame, PROBE_SLOW_AFTER, PROBE_SLOW_EVERY, SelectedHub, available, exit_address, mode,
 };
 use crate::{
     error::Error,
@@ -159,6 +159,14 @@ where
         Ok(())
     }
 
+    /// Keeps the other profiles off, or brings back those marked connected. The exits that rules
+    /// name run either way.
+    pub(super) async fn hold_profiles(&mut self, held: bool) {
+        self.state.others_held = held;
+        self.sync_others(None).await;
+        self.apply_router_logged().await;
+    }
+
     /// Brings the running profiles in line with the hub profiles and the rules: a connected one
     /// runs with its link, one only a rule names runs its exit alone, and any other is stopped.
     /// `kept` is the slot of a link that is up already, as the profile's that was the selected
@@ -171,8 +179,12 @@ where
             .others
             .iter()
             .filter(|hub| Some(hub.id()) != selected)
-            .filter(|hub| hub.connected || ruled.contains(&hub.id()))
             .cloned()
+            .map(|hub| HubProfile {
+                connected: hub.connected && !self.state.others_held,
+                ..hub
+            })
+            .filter(|hub| hub.connected || ruled.contains(&hub.id()))
             .collect();
         let stale: Vec<ProfileId> = self
             .others
@@ -269,6 +281,11 @@ where
         to: HubProfile,
         others: Vec<HubProfile>,
     ) -> Result<(), Error> {
+        let connects = to.connected && !self.state.others_held;
+        let selection = available(&to.profile, to.selection);
+        let next = mode(selection.profile);
+        self.state.switching =
+            (connects && self.current_mode().captures_all() && next.captures_all()).then_some(next);
         let incoming = self.stop_other(to.id(), true).await;
         let leaving_slot = self.selected_slot();
         let leaving = self.state.connection != ConnectionState::Off;
@@ -288,7 +305,6 @@ where
         self.state.edge = None;
         self.state.known = Default::default();
 
-        let selection = available(&to.profile, to.selection);
         self.state.transport_config = Some(TransportConfig::new(&to.profile));
         self.adapters.set_overlay(to.profile.overlay);
         self.state.hub = Some(SelectedHub {
@@ -308,11 +324,14 @@ where
 
         self.state.others = others;
         self.sync_others(link_kept.then_some(leaving_slot)).await;
-        if to.connected {
-            self.connect(Some(selection)).await
-        } else {
-            self.sync_off().await
+        if !connects {
+            return self.sync_off().await;
         }
+        let connected = self.connect(Some(selection)).await;
+        if self.state.switching.take().is_some() && connected.is_err() {
+            self.sync_off_logged().await;
+        }
+        connected
     }
 
     /// Runs `hub` as another profile with an exit of its own, dialed at once, and no link yet.

@@ -47,6 +47,16 @@ class GroupnVpnService : VpnService(), VpnHost {
     private var underlying: Network? = null
     private var shown: HeroKind? = null
 
+    /** Whether the hubs are off until a chosen network returns. Used on the worker alone. */
+    private var held = false
+
+    /**
+     * Whether the hubs beside the selected one come back as the user left them: once GrouPN was
+     * turned on since this service started, and not while it only keeps the narrow VPN. Used on
+     * the worker alone.
+     */
+    private var bringsOthers = false
+
     /** Until when a start keeps the service up while nothing runs yet (the change it was started for). */
     @Volatile
     private var graceUntil = 0L
@@ -57,7 +67,8 @@ class GroupnVpnService : VpnService(), VpnHost {
         if (settings.alerts.value) Notifications.alert(this, shown, kind)
         shown = kind
         GroupnTileService.refresh(this)
-        if (System.currentTimeMillis() > graceUntil && !settings.wanted && !narrow(status)) worker.execute(::finish)
+        val runs = settings.wanted || HubRun.narrow(status) || HubRun.othersRun(status)
+        if (System.currentTimeMillis() > graceUntil && !runs) worker.execute(::settle)
     }
 
     override fun onCreate() {
@@ -93,21 +104,35 @@ class GroupnVpnService : VpnService(), VpnHost {
                 pausedFlow.value = false
                 disconnect()
             }
-            else -> {
-                val selection = intent?.selection()
+            ACTION_CONNECT -> {
+                val selection = intent.selection()
                 worker.execute {
                     settings.wanted = true
                     connect(selection)
+                }
+            }
+            ACTION_CONNECT_OTHERS -> worker.execute(::bringBack)
+            else -> worker.execute {
+                if (HubRun.startsOthersOnly(settings.wanted, CoreRuntime.hubsLeftOn().others)) {
+                    bringBack()
+                } else {
+                    settings.wanted = true
+                    connect(null)
                 }
             }
         }
         return START_STICKY
     }
 
+    /** Android gave the VPN to another app or took the consent back: every hub goes off. */
     override fun onRevoke() {
         worker.execute {
             settings.wanted = false
             pausedFlow.value = false
+            held = false
+            bringsOthers = false
+            runCatching { CoreRuntime.holdHubs(withSelected = false) }
+                .onFailure { Log.w(TAG, "turning the other hubs off failed: ${it.message}") }
             disconnect()
         }
         super.onRevoke()
@@ -118,32 +143,77 @@ class GroupnVpnService : VpnService(), VpnHost {
         CoreRuntime.removeListener(listener)
         CoreRuntime.attach(null)
         networks.stop()
+        worker.execute(CoreRuntime::holdDetached)
         worker.shutdown()
         super.onDestroy()
     }
 
+    override fun hubsChanged() {
+        runCatching { worker.execute(::settle) }
+    }
+
     /**
-     * "Use GrouPN on": off on a network not chosen while the user wants it on (always rules keep
+     * "Use GrouPN on": off on a network not chosen while the user left a hub on (always rules keep
      * the narrow VPN), and back on when a chosen one returns. Runs on the worker.
      */
     private fun follow(now: NetworkNow, choice: NetworkChoice) {
         if (now is NetworkNow.Wifi && now.name != null) settings.saw(now.name, System.currentTimeMillis())
-        if (!settings.wanted || now == NetworkNow.None) return
-        val allowed = choice.allows(now)
-        val connection = CoreRuntime.status.value?.connection
-        when {
-            !allowed && !pausedFlow.value -> {
+        when (HubRun.step(now, choice, waits(), held)) {
+            NetworkStep.HOLD -> {
                 Log.i(TAG, "not a chosen network; turning off until one returns")
-                pausedFlow.value = true
-                if (connection !is Connection.Off) runCatching { CoreRuntime.disconnect() }
-                Notifications.update(this, CoreRuntime.status.value, paused = true)
+                hold()
             }
-            allowed && pausedFlow.value -> {
+            NetworkStep.RETURN -> {
                 Log.i(TAG, "a chosen network is back; connecting")
-                pausedFlow.value = false
-                connect(null)
+                bringBack()
             }
+            NetworkStep.STAY -> Unit
         }
+    }
+
+    /** Whether the user left on a hub that this service runs. */
+    private fun waits(): Boolean = settings.wanted || (bringsOthers && CoreRuntime.hubsLeftOn().others)
+
+    /** Turns every hub off until a chosen network returns. */
+    private fun hold() {
+        held = true
+        pausedFlow.value = settings.wanted
+        val selectedRuns = CoreRuntime.now()?.connection !is Connection.Off
+        runCatching { CoreRuntime.holdHubs(withSelected = selectedRuns) }
+            .onFailure { Log.w(TAG, "turning the hubs off failed: ${it.message}") }
+        Notifications.update(this, CoreRuntime.status.value, pausedFlow.value)
+    }
+
+    /** Turns the hubs off for the network now, if it is not a chosen one; whether it is not. */
+    private fun heldByNetwork(): Boolean {
+        val held = !settings.choice.value.allows(NetworkWatch.now.value)
+        if (held) {
+            Log.i(TAG, "not a chosen network; connecting when one returns")
+            hold()
+        } else {
+            this.held = false
+            pausedFlow.value = false
+        }
+        return held
+    }
+
+    /** Turns on every hub the user left on. */
+    private fun bringBack() {
+        bringsOthers = true
+        if (settings.wanted && CoreRuntime.now()?.connection is Connection.Off) {
+            connect(null)
+            return
+        }
+        if (heldByNetwork()) return
+        waitForNetwork()
+        releaseOthers()
+        settle()
+    }
+
+    private fun releaseOthers() {
+        bringsOthers = true
+        runCatching { CoreRuntime.releaseHubs() }
+            .onFailure { Log.w(TAG, "turning the other hubs on failed: ${it.message}") }
     }
 
     override fun establish(request: TunRequest): Int = try {
@@ -198,47 +268,61 @@ class GroupnVpnService : VpnService(), VpnHost {
         }
     }
 
-    /** Connects, after waiting for a network at boot, retrying as an always-on start needs. */
+    /** Connects the selected hub, then turns on the others the user left on, whether it did or not. */
     private fun connect(selection: Selection?) {
         if (CoreRuntime.status.value?.selection == null) {
             Log.i(TAG, "no bundle imported; nothing to connect")
             finish()
             return
         }
-        if (!settings.choice.value.allows(NetworkWatch.now.value)) {
-            Log.i(TAG, "not a chosen network; connecting when one returns")
-            pausedFlow.value = true
-            Notifications.update(this, CoreRuntime.status.value, paused = true)
-            return
-        }
+        bringsOthers = true
+        runCatching { CoreRuntime.leaveOn() }
+        if (heldByNetwork()) return
+        waitForNetwork()
+        val connected = connectSelected(selection)
+        releaseOthers()
+        if (!connected) finish()
+    }
+
+    /** At boot the service starts before the network is there. */
+    private fun waitForNetwork() {
         if (!networks.waitForResolvers(NETWORK_WAIT_MILLIS)) {
             Log.w(TAG, "no physical network after ${NETWORK_WAIT_MILLIS / 1000} s; trying anyway")
         }
+    }
+
+    /** Connects the selected hub, retrying as an always-on start needs; whether it did. */
+    private fun connectSelected(selection: Selection?): Boolean {
         repeat(CONNECT_ATTEMPTS) { attempt ->
             try {
                 CoreRuntime.connect(selection)
-                return
+                return true
             } catch (error: Exception) {
                 Log.w(TAG, "connect attempt ${attempt + 1} failed: ${error.message}")
                 Thread.sleep(RETRY_MILLIS)
             }
         }
-        finish()
+        return false
     }
 
+    /** Disconnects the selected hub; the others stay as they are. */
     private fun disconnect() {
         runCatching { CoreRuntime.disconnect() }
             .onFailure { Log.w(TAG, "disconnect failed: ${it.message}") }
-        if (!narrow(CoreRuntime.status.value)) finish()
+        settle()
     }
 
-    /** Off still keeps a narrow VPN for always rules and kept services. */
-    private fun narrow(status: Status?): Boolean =
-        status != null && (status.alwaysRules > 0u || status.servicesKept > 0u)
+    /** Stops waiting for a network once no hub is left on, and the service once nothing runs. */
+    private fun settle() {
+        if (held && !waits()) held = false
+        pausedFlow.value = held && settings.wanted
+        if (!HubRun.narrow(CoreRuntime.now())) finish()
+    }
 
-    /** Stops the service when nothing runs in the VPN and no chosen network is awaited. */
+    /** Stops the service when no hub runs in the VPN and no chosen network is awaited. */
     private fun finish() {
-        if (CoreRuntime.status.value?.connection !is Connection.Off || pausedFlow.value) return
+        val status = CoreRuntime.now()
+        if (status?.connection !is Connection.Off || HubRun.othersRun(status) || held) return
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -260,6 +344,9 @@ class GroupnVpnService : VpnService(), VpnHost {
         const val ACTION_CONNECT = "tech.mehran.groupn.CONNECT"
         const val ACTION_DISCONNECT = "tech.mehran.groupn.DISCONNECT"
 
+        /** Turns on the hubs the user left on, for one beside the selected hub just turned on. */
+        const val ACTION_CONNECT_OTHERS = "tech.mehran.groupn.CONNECT_OTHERS"
+
         /** Runs the service without connecting: the narrow VPN for always rules and kept services. */
         const val ACTION_KEEP = "tech.mehran.groupn.KEEP"
         private const val START_GRACE_MILLIS = 15_000L
@@ -276,7 +363,7 @@ class GroupnVpnService : VpnService(), VpnHost {
 
         private val pausedFlow = MutableStateFlow(false)
 
-        /** Off by itself on a network the user did not choose, until a chosen one returns. */
+        /** The selected hub is off by itself on a network not chosen, until a chosen one returns. */
         val paused: StateFlow<Boolean> = pausedFlow
 
         fun connectIntent(context: android.content.Context, selection: Selection?): Intent =
@@ -289,6 +376,9 @@ class GroupnVpnService : VpnService(), VpnHost {
 
         fun disconnectIntent(context: android.content.Context): Intent =
             Intent(context, GroupnVpnService::class.java).setAction(ACTION_DISCONNECT)
+
+        fun connectOthersIntent(context: android.content.Context): Intent =
+            Intent(context, GroupnVpnService::class.java).setAction(ACTION_CONNECT_OTHERS)
 
         fun keepIntent(context: android.content.Context): Intent =
             Intent(context, GroupnVpnService::class.java).setAction(ACTION_KEEP)

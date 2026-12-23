@@ -5,7 +5,7 @@ use std::num::NonZeroU16;
 
 use agent::{Fault, pins::ServiceView};
 use shared::{
-    AccessLevel, DeviceKind, DomainMatch, LocalService, Overlay, PeerStatus, Presence,
+    AccessLevel, DeviceKind, DomainMatch, LocalService, Overlay, PeerStatus, Presence, ProfileId,
     Reachability, RoutingRule, RuleListKind, ServiceSpec, api::ApiError,
 };
 
@@ -141,6 +141,9 @@ pub struct ServiceRecord {
     pub announced: Level,
     /// This phone's own level for it; `None` follows the announced one.
     pub local: Option<Level>,
+    /// Whether `local` is for the selected hub alone, and not for every hub.
+    #[uniffi(default = false)]
+    pub local_for_hub: bool,
 }
 
 impl From<&ServiceView> for ServiceRecord {
@@ -154,6 +157,7 @@ impl From<&ServiceView> for ServiceRecord {
             reach: view.entry.reachability.into(),
             announced: spec.level.into(),
             local: view.local_level.map(Into::into),
+            local_for_hub: view.local_level_for_profile,
         }
     }
 }
@@ -236,16 +240,24 @@ impl From<RuleList> for RuleListKind {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RuleRecord {
     pub list: RuleList,
-    /// The domain, address, range or package name, without the `app:` prefix.
+    /// The domain, address, range, ports (`tcp/443`) or package name, without the `app:` prefix.
     pub value: String,
     /// A domain rule that also matches its subdomains.
     pub subdomains: bool,
     /// An application rule, whose value is a package name.
     pub app: bool,
+    /// A rule for ports.
+    #[uniffi(default = false)]
+    pub port: bool,
+    /// The id of the hub an *always* rule goes through, which this phone may no longer have;
+    /// `None` for the selected one.
+    #[uniffi(default = None)]
+    pub hub: Option<String>,
 }
 
 impl RuleRecord {
-    pub fn new(list: RuleListKind, rule: &RoutingRule) -> Self {
+    /// The record of `rule` in `list`, which goes through `via`.
+    pub fn new(list: RuleListKind, rule: &RoutingRule, via: Option<ProfileId>) -> Self {
         let value = match rule {
             RoutingRule::App(app) => app.id().to_string(),
             other => other.to_string(),
@@ -255,6 +267,8 @@ impl RuleRecord {
             value,
             subdomains: matches!(rule, RoutingRule::DomainSuffix(_)),
             app: rule.is_app(),
+            port: rule.is_port(),
+            hub: via.map(|hub| hub.to_text()),
         }
     }
 

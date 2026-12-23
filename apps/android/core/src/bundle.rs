@@ -27,6 +27,28 @@ pub struct BundlePreview {
     pub exits: Vec<ExitRoute>,
 }
 
+/// The hub a bundle is from, as an import would take it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HubPreview {
+    pub id: String,
+    /// The name it has already, or the one it would get.
+    pub name: String,
+    /// Whether this phone has the hub already, so an import replaces its keys and address.
+    pub replaces: bool,
+}
+
+/// What an import did.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HubImport {
+    pub id: String,
+    pub name: String,
+    /// Whether it is the selected hub: the first one, or the selected one replaced.
+    pub selected: bool,
+    /// Whether it replaced a hub the user had left on. One that is the selected hub is off
+    /// after the import; any other goes on by itself.
+    pub was_on: bool,
+}
+
 /// Reads a bundle (a `.groupn` file's bytes or a scanned code's text) without importing it.
 ///
 /// # Errors

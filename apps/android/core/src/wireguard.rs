@@ -28,29 +28,39 @@ const INTERFACE_NAME: &str = "tun";
 
 type Wireguard = Device<(UdpSocketFactory, TunWriter, OverlayRx)>;
 
-/// WireGuard in this process, on the shared TUN.
+/// One hub's WireGuard in this process, on the shared TUN.
 pub struct GotaTun {
     tun: Arc<Tun>,
-    frame: SocketAddr,
+    slot: Slot,
+    /// The first slot's wgframe endpoint; the other slots' ports follow it.
+    base: SocketAddr,
     device: Mutex<Option<Wireguard>>,
 }
 
 impl std::fmt::Debug for GotaTun {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GotaTun")
-            .field("frame", &self.frame)
+            .field("slot", &self.slot)
+            .field("frame", &self.frame())
             .finish_non_exhaustive()
     }
 }
 
 impl GotaTun {
-    /// WireGuard whose peer is wgframe's endpoint `frame`.
-    pub fn new(tun: Arc<Tun>, frame: SocketAddr) -> Self {
+    /// The first slot's WireGuard, whose peer is wgframe's endpoint `base`.
+    pub fn new(tun: Arc<Tun>, base: SocketAddr) -> Self {
         Self {
             tun,
-            frame,
+            slot: Slot::FIRST,
+            base,
             device: Mutex::new(None),
         }
+    }
+
+    /// The wgframe endpoint of the slot, where the agent has it listen.
+    fn frame(&self) -> SocketAddr {
+        let port = self.base.port() + u16::from(self.slot.index());
+        SocketAddr::new(self.base.ip(), port)
     }
 
     async fn stop(&self, device: &mut Option<Wireguard>) {
@@ -61,10 +71,11 @@ impl GotaTun {
 }
 
 impl TunnelBackend for GotaTun {
-    /// The phone holds one hub until several reach Android (v0.3 M2.4); the agent asks for no
-    /// other slot, and one asked for would share this TUN.
-    fn at(&self, _slot: Slot) -> Self {
-        Self::new(Arc::clone(&self.tun), self.frame)
+    fn at(&self, slot: Slot) -> Self {
+        Self {
+            slot,
+            ..Self::new(Arc::clone(&self.tun), self.base)
+        }
     }
 
     async fn up(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<(), BackendError> {
@@ -84,15 +95,15 @@ impl TunnelBackend for GotaTun {
             split: networks.clone(),
         };
         self.tun
-            .set_overlay(Some((wants, to_wireguard)))
+            .set_overlay(self.slot, Some((wants, to_wireguard)))
             .map_err(|error| BackendError::new(error.to_string()))?;
-        match build(link, self.frame, &self.tun, OverlayRx(packets)).await {
+        match build(link, self.frame(), &self.tun, OverlayRx(packets)).await {
             Ok(running) => {
                 *device = Some(running);
                 Ok(())
             }
             Err(error) => {
-                let _ = self.tun.set_overlay(None);
+                let _ = self.tun.set_overlay(self.slot, None);
                 Err(error)
             }
         }
@@ -102,7 +113,7 @@ impl TunnelBackend for GotaTun {
         let mut device = self.device.lock().await;
         self.stop(&mut device).await;
         self.tun
-            .set_overlay(None)
+            .set_overlay(self.slot, None)
             .map_err(|error| BackendError::new(error.to_string()))
     }
 
@@ -115,9 +126,10 @@ impl TunnelBackend for GotaTun {
         self.down().await.map(|()| false)
     }
 
+    /// Up while the shared interface is open too: a lost one is opened again by the next `up`.
     async fn stats(&self) -> Result<WireGuardStats, BackendError> {
         let device = self.device.lock().await;
-        let Some(running) = device.as_ref() else {
+        let Some(running) = device.as_ref().filter(|_| self.tun.is_open()) else {
             return Ok(WireGuardStats::default());
         };
         let peer = running.peers().await.into_iter().next();
@@ -134,9 +146,11 @@ impl TunnelBackend for GotaTun {
         })
     }
 
+    /// The index is the slot: every hub is on the one interface, so what sets this link apart is
+    /// the address its slot has there.
     fn interface(&self, _link: &LinkSpec) -> Option<OverlayInterface> {
         Some(OverlayInterface {
-            index: 0,
+            index: u32::from(self.slot.index()),
             name: INTERFACE_NAME.to_owned(),
         })
     }
@@ -163,7 +177,7 @@ async fn build(
     peer.keepalive = hub.keepalive_secs;
     DeviceBuilder::new()
         .with_default_udp()
-        .with_ip_pair(tun.writer(), packets)
+        .with_ip_pair(tun.writer(link.address), packets)
         .with_private_key(StaticSecret::from(*link.private_key.expose_bytes()))
         .with_peer(peer)
         .build()

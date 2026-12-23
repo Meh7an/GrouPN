@@ -1,17 +1,22 @@
 package tech.mehran.groupn.core
 
 import android.content.Context
+import android.content.Intent
 import android.net.VpnService
 import android.util.Log
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import tech.mehran.groupn.vpn.AppSettings
 import tech.mehran.groupn.vpn.GroupnVpnService
 import uniffi.mobile_core.BundlePreview
 import uniffi.mobile_core.Core
 import uniffi.mobile_core.DiagnosticsReport
 import uniffi.mobile_core.Host
+import uniffi.mobile_core.HubImport
+import uniffi.mobile_core.HubPreview
+import uniffi.mobile_core.HubsLeftOn
 import uniffi.mobile_core.Level
 import uniffi.mobile_core.LocalServiceRecord
 import uniffi.mobile_core.LogLevel
@@ -33,6 +38,38 @@ interface VpnHost {
     fun protect(fd: Int): Boolean
 
     fun establish(request: TunRequest): Int
+
+    /** The user turned a hub off, or removed or selected one, so there may be nothing left to run. */
+    fun hubsChanged()
+}
+
+/**
+ * The hubs as the screens use them, by the ids in [Status.hubs]. As [NetworkGateway], every call
+ * blocks and fails with the core's `CoreException`s.
+ */
+interface HubsGateway {
+    /** The hub a GrouPN phone's bundle is from; throws when the bytes are not such a bundle. */
+    fun previewHub(bundle: ByteArray): HubPreview
+
+    /**
+     * Adds a bundle's hub, off, or replaces one already here. The selected hub, replaced while it
+     * runs, connects again.
+     */
+    fun importHub(bundle: ByteArray, selection: Selection, name: String?): HubImport
+
+    /** Turns a hub on, after Android's VPN consent. */
+    fun connectHub(id: String)
+
+    fun disconnectHub(id: String)
+
+    /** Makes a hub the selected one; each stays on or off as it is. */
+    fun selectHub(id: String)
+
+    /** Returns the name the hub got, which a number follows when another has it. */
+    fun renameHub(id: String, name: String): String
+
+    /** Forgets a hub that is not the selected one. */
+    fun removeHub(id: String)
 }
 
 /** The core as the screens use it; a fake stands in for it in unit tests. */
@@ -90,7 +127,7 @@ interface NetworkGateway {
  * The one core of the app's process, shared by the screens and the VpnService. Its calls block,
  * so callers run them off the main thread.
  */
-object CoreRuntime : CoreGateway, NetworkGateway {
+object CoreRuntime : CoreGateway, NetworkGateway, HubsGateway {
     private const val TAG = "GroupnCore"
     private const val STATE_FOLDER = "core"
 
@@ -111,6 +148,9 @@ object CoreRuntime : CoreGateway, NetworkGateway {
     /** How long an edit waits for the VPN service it started to attach. */
     private const val ATTACH_WAIT_MILLIS = 5_000L
     private const val ATTACH_POLL_MILLIS = 50L
+
+    /** Keeps a service that ends from turning off the hubs the next one has just turned on. */
+    private val holdLock = Any()
 
     private val host = object : Host {
         override fun protect(fd: Int): Boolean = vpn?.protect(fd) ?: false
@@ -170,9 +210,84 @@ object CoreRuntime : CoreGateway, NetworkGateway {
 
     override fun select(selection: Selection) = started().select(selection)
 
+    /** The status at this moment, which [status] may not have yet. */
+    fun now(): Status? = core?.status()
+
     fun connect(selection: Selection?) = started().connect(selection)
 
     fun disconnect() = started().disconnect()
+
+    /** Notes that the user left the selected hub on, before it can connect. */
+    fun leaveOn() = started().leaveOn()
+
+    /** Which hubs the user left on, whether or not they run now. */
+    fun hubsLeftOn(): HubsLeftOn = started().hubsLeftOn()
+
+    /** Turns the hubs off for now, and keeps which ones the user left on. */
+    fun holdHubs(withSelected: Boolean) = synchronized(holdLock) { started().holdHubs(withSelected) }
+
+    /** Turns on the hubs the user left on, but for the selected one, which [connect] does. */
+    fun releaseHubs() = synchronized(holdLock) { started().releaseHubs() }
+
+    /** Without the VPN service, no hub beside the selected one has an interface to run on. */
+    fun holdDetached() {
+        synchronized(holdLock) {
+            if (vpn == null) runCatching { started().holdHubs(false) }
+        }
+    }
+
+    override fun previewHub(bundle: ByteArray): HubPreview = started().previewHub(bundle)
+
+    override fun importHub(bundle: ByteArray, selection: Selection, name: String?): HubImport {
+        val imported = started().importHub(bundle, selection, name)
+        if (imported.selected) {
+            if (imported.wasOn && vpn != null) {
+                startService { GroupnVpnService.connectIntent(it, null) }
+            } else {
+                setWanted(false)
+            }
+        }
+        return imported
+    }
+
+    override fun connectHub(id: String) {
+        if (isSelected(id)) {
+            startService { GroupnVpnService.connectIntent(it, null) }
+            return
+        }
+        started().connectHub(id)
+        startService(GroupnVpnService::connectOthersIntent)
+    }
+
+    override fun disconnectHub(id: String) {
+        if (isSelected(id)) setWanted(false)
+        started().disconnectHub(id)
+        vpn?.hubsChanged()
+    }
+
+    override fun selectHub(id: String) {
+        started().selectHub(id)
+        setWanted(started().hubsLeftOn().selected)
+        vpn?.hubsChanged()
+    }
+
+    override fun renameHub(id: String, name: String): String = started().renameHub(id, name)
+
+    override fun removeHub(id: String) {
+        started().removeHub(id)
+        vpn?.hubsChanged()
+    }
+
+    private fun isSelected(id: String): Boolean = now()?.hubs.orEmpty().any { it.selected && it.id == id }
+
+    private fun setWanted(wanted: Boolean) {
+        appContext?.let { AppSettings.of(it).wanted = wanted }
+    }
+
+    private fun startService(intent: (Context) -> Intent) {
+        val context = checkNotNull(appContext) { "the core has not started" }
+        context.startForegroundService(intent(context))
+    }
 
     fun setNetwork(network: PhysicalNetwork?) {
         core?.setNetwork(network)

@@ -2,6 +2,8 @@
 //! overlay address and port 8066 (`10.66.0.1:8066` on every 0.2.x hub), through the overlay.
 //! The server knows the agent by its overlay source address, so no request names the caller.
 
+#[cfg(unix)]
+use std::{fmt, sync::Arc};
 use std::{net::SocketAddr, time::Duration};
 
 use http_body_util::{BodyExt, Full, Limited};
@@ -44,6 +46,18 @@ pub enum CompanionError {
     Malformed(String),
 }
 
+/// Names the interface that is WireGuard's now, or `None` while there is none.
+#[cfg(unix)]
+#[derive(Clone)]
+struct InterfaceSource(Arc<dyn Fn() -> Option<String> + Send + Sync>);
+
+#[cfg(unix)]
+impl fmt::Debug for InterfaceSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("InterfaceSource").finish()
+    }
+}
+
 /// A client to the companion at one address. Clones share their connections.
 #[derive(Debug, Clone)]
 pub struct Companion {
@@ -51,6 +65,9 @@ pub struct Companion {
     /// Set for a stub: [`Companion::on`] then keeps this address.
     fixed: bool,
     client: Client<HttpConnector, Full<Bytes>>,
+    /// Set by [`Companion::within`]: the one interface a call may leave through.
+    #[cfg(unix)]
+    interface: Option<InterfaceSource>,
 }
 
 impl Default for Companion {
@@ -69,15 +86,44 @@ impl Companion {
     /// its own connection: one kept open would stay bound to the old overlay address after an
     /// address change, and the hub drops what it sends.
     pub fn new(address: SocketAddr) -> Self {
-        let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(SERVER_TIMEOUT));
         Self {
             address,
             fixed: true,
-            client: Client::builder(TokioExecutor::new())
-                .pool_max_idle_per_host(0)
-                .build(connector),
+            client: client(connector()),
+            #[cfg(unix)]
+            interface: None,
         }
+    }
+
+    /// The same client, whose every call leaves through the interface `source` names at that
+    /// moment, and fails while it names none or the OS refuses the bind. The companion is known
+    /// by its overlay address alone, so where the routes can be missing for a moment (Android
+    /// replaces its interface to change it) an unbound call could reach another host that has
+    /// the address, and take its answer for the hub's.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn within(mut self, source: impl Fn() -> Option<String> + Send + Sync + 'static) -> Self {
+        self.interface = Some(InterfaceSource(Arc::new(source)));
+        self
+    }
+
+    /// The client of one call, on the interface [`within`](Self::within) asks for.
+    #[cfg(unix)]
+    fn caller(&self) -> Result<Client<HttpConnector, Full<Bytes>>, CompanionError> {
+        let Some(InterfaceSource(source)) = &self.interface else {
+            return Ok(self.client.clone());
+        };
+        let name = source().ok_or_else(|| {
+            CompanionError::Unreachable("the tunnel's interface is not open".to_owned())
+        })?;
+        let mut connector = connector();
+        connector.set_interface(name);
+        Ok(client(connector))
+    }
+
+    #[cfg(not(unix))]
+    fn caller(&self) -> Result<Client<HttpConnector, Full<Bytes>>, CompanionError> {
+        Ok(self.client.clone())
     }
 
     /// The same client, at the companion of the hub on `overlay`; a stub stays where it is.
@@ -229,7 +275,7 @@ impl Companion {
         request: Request<Full<Bytes>>,
     ) -> Result<(StatusCode, Bytes), CompanionError> {
         let response = self
-            .client
+            .caller()?
             .request(request)
             .await
             .map_err(|error| CompanionError::Unreachable(error.to_string()))?;
@@ -241,6 +287,18 @@ impl Companion {
             .to_bytes();
         Ok((status, answer))
     }
+}
+
+fn connector() -> HttpConnector {
+    let mut connector = HttpConnector::new();
+    connector.set_connect_timeout(Some(SERVER_TIMEOUT));
+    connector
+}
+
+fn client(connector: HttpConnector) -> Client<HttpConnector, Full<Bytes>> {
+    Client::builder(TokioExecutor::new())
+        .pool_max_idle_per_host(0)
+        .build(connector)
 }
 
 #[cfg(test)]
@@ -366,6 +424,31 @@ mod tests {
         let stub = stub::serve(vec![("502 Bad Gateway", "oops".to_owned())]).await;
         let result = Companion::new(stub.address).audit_log(None).await;
         assert!(matches!(result, Err(CompanionError::Malformed(_))));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_a_call_within_an_interface_fails_rather_than_leave_another_way() {
+        let stub = stub::serve(vec![("502 Bad Gateway", "oops".to_owned())]).await;
+        let loopback = if cfg!(target_os = "macos") {
+            "lo0"
+        } else {
+            "lo"
+        };
+        let named = Arc::new(std::sync::Mutex::new(None::<String>));
+        let source = Arc::clone(&named);
+        let companion = Companion::new(stub.address).within(move || source.lock().unwrap().clone());
+
+        for missing in [None, Some("groupn-none0".to_owned())] {
+            *named.lock().unwrap() = missing;
+            let refused = companion.audit_log(None).await;
+            assert!(matches!(refused, Err(CompanionError::Unreachable(_))));
+        }
+        assert!(stub.seen.lock().unwrap().is_empty(), "nothing was sent");
+
+        *named.lock().unwrap() = Some(loopback.to_owned());
+        let answered = companion.audit_log(None).await;
+        assert!(matches!(answered, Err(CompanionError::Malformed(_))));
     }
 
     #[tokio::test]
