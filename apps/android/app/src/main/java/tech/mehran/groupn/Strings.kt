@@ -174,6 +174,89 @@ object Strings {
     const val TILE_NOT_SET_UP = "Import a bundle first"
     fun tileConnected(profile: String) = "Connected · $profile"
 
+    // Several hubs. Hub names are written as typed, without quotes.
+    const val HUBS = "Hubs"
+    const val HUBS_INTRO =
+        "The selected hub sets your profile, exit route, peers and services. Other connected hubs carry their own LAN and the rules that use them."
+    const val MANAGE_HUBS = "Manage hubs"
+    const val CHANGE_HUB = "Change hub"
+    const val ADD_HUB = "Add hub"
+    const val SELECTED_HUB = "Selected hub"
+    const val HUB_SELECTED = "selected"
+    const val HUB_LAN_ONLY = "LAN only"
+    const val HUB_UNREACHABLE = "Can't be reached"
+    const val PROFILE = "Profile"
+    fun hubsConnected(connected: Int, count: Int) = "$connected of $count connected"
+    fun hubsUnreachable(count: Int) = "$count can't be reached"
+    fun hubUnreachable(names: String) = "$names can't be reached"
+    fun hubLimit(count: Int) = "This phone holds $count hubs at most. Remove one to add another."
+    fun hubUsedBy(rules: Int) = if (rules == 1) "1 rule still uses it" else "$rules rules still use it"
+    const val HUB_KEEPS_TRYING = "GrouPN keeps trying."
+    fun rulesSkipped(hub: String, rules: Int) =
+        if (rules == 1) "1 rule that uses $hub is skipped until it answers." else "$rules rules that use $hub are skipped until it answers."
+    fun hubOverlap(hub: String, other: String, overlay: String) =
+        "$hub and $other both use $overlay. Disconnect $other first, then connect $hub."
+    fun connectHub(hub: String) = "Connect $hub"
+    fun disconnectHub(hub: String) = "Disconnect $hub"
+    fun cancelHub(hub: String) = "Cancel $hub"
+    fun moreFor(hub: String) = "More for $hub"
+    fun selectHub(hub: String) = "Select $hub"
+    fun copyAddressOn(hub: String) = "Copy my address on $hub"
+    fun addressCopied(address: String) = "$address copied"
+    fun renameHubItem(hub: String) = "Rename $hub…"
+    fun removeHubItem(hub: String) = "Remove $hub…"
+    fun removeHubSelected(hub: String) = "Remove $hub (select another hub first)"
+    fun renameHubTitle(hub: String) = "Rename $hub"
+    fun renameHubBody(hub: String) = "Only this phone uses the name. Rules that use $hub keep working."
+    const val RENAME_HUB = "Rename hub"
+    const val HUB_NAME_HINT = "Use letters, digits and hyphens. If another hub has the name, GrouPN adds a number."
+    const val HUB_NAME_EMPTY = "Enter a name."
+    const val HUB_NAME_SPACES = "A name can't contain spaces."
+    const val HUB_NAME_LETTERS = "Use only letters, digits and hyphens."
+    const val HUB_NAME_HYPHEN = "A name can't start or end with a hyphen."
+    fun hubNameTooLong(count: Int) = "Use at most $count characters."
+    fun hubNameTry(problem: String, suggestion: String) = "$problem Try $suggestion."
+    fun removeHubTitle(hub: String) = "Remove $hub from this phone?"
+    fun removeHubBody(hub: String) =
+        "This phone disconnects from $hub and deletes its keys. To come back, you need a bundle for $hub."
+    fun removeHubRules(hub: String, rules: Int) =
+        if (rules == 1) {
+            "1 rule uses $hub. It stays in the list but does nothing until you add $hub again."
+        } else {
+            "$rules rules use $hub. They stay in the list but do nothing until you add $hub again."
+        }
+    fun hubIsOff(hub: String) = "$hub is off"
+    fun connectedTo(hub: String) = "Connected to $hub"
+    fun hubsStayConnected(hubs: List<String>) = "${joinNames(hubs)} ${if (hubs.size == 1) "stays" else "stay"} connected"
+    fun connectHubWith(hub: String) = "Connect $hub with"
+    fun myAddressOn(hub: String) = "My address on $hub"
+    fun tileHub(hub: String, profile: String) = "$hub · $profile"
+    fun tileHubOff(hub: String) = "$hub off"
+    fun tileHubsOn(hubs: List<String>) = "${joinNames(hubs)} on"
+    fun notificationConnectedTo(hub: String, profile: String) = "Connected to $hub · $profile"
+    fun lanOn(hubs: List<String>) = "LAN on ${joinNames(hubs)}"
+    fun internetThrough(exit: String) = "Internet through $exit"
+    fun hubBack(hub: String) = "$hub is back"
+    fun hubStaysConnected(hub: String) = "$hub stays connected."
+    fun rulesUseAgain(hub: String, rules: Int) = if (rules == 1) "1 rule uses $hub again." else "$rules rules use $hub again."
+    const val HUB_LAN_BACK = "Its LAN can be reached again."
+
+    // Add or replace a hub
+    const val BACK_TO_HUBS = "Back to Hubs"
+    const val ADD_HUB_BODY = "Scan the code your admin made for this phone on that hub, or open its bundle file."
+    const val NAME_ON_THIS_PHONE = "Name on this phone"
+    const val NAME_ON_THIS_PHONE_HINT = "Use letters, digits and hyphens. You can rename it later."
+    const val THE_NEW_HUB = "The new hub"
+    fun addHubNote(selected: String, hub: String) =
+        "$selected stays your selected hub. $hub carries only its own LAN until you select it or a rule uses it."
+    const val ADD_AND_CONNECT = "Add and connect"
+    const val ADD_ONLY = "Add only"
+    const val DELETE_THE_BUNDLE = "The bundle holds this phone's private keys. Delete the file after you add the hub."
+    fun replaceHub(hub: String) = "Replace $hub"
+    const val ADDRESS_NOW = "Address now"
+    fun replaceHubNote(hub: String) =
+        "This phone already has $hub. The new bundle replaces its keys and address. The name $hub and the rules that use it stay."
+
     // Networks
     const val WIFI = "Wi-Fi"
     const val MOBILE_DATA = "Mobile data"
@@ -207,7 +290,19 @@ object Strings {
         "Android runs one VPN at a time, and ${name ?: "another VPN app"} is set as always-on. Turn it off in VPN settings, then connect GrouPN."
 
     // Peers and services
-    const val PEER_SEARCH_HINT = "desk-01 or 10.66.0.22"
+    const val OLD_KERNEL =
+        "This phone's Android system is too old to ask your server through the VPN, so peers, services and address changes don't work here. Connections, profiles and rules still do."
+    fun peersOn(count: Int, hub: String, online: Int) =
+        (if (count == 1) "1 peer" else "$count peers") + " on $hub · $online online"
+    fun peersOf(hub: String) = "Peers on $hub"
+    fun servicesOf(hub: String) = "Services on $hub"
+    fun servicesOn(count: Int, hub: String) = (if (count == 1) "1 service" else "$count services") + " on $hub"
+    fun onlyWhileSelected(hub: String) = "Only while $hub is selected"
+    fun onlyWith(level: String, hub: String) = "$level, only with $hub"
+    const val LEVEL_FULL_SHORT = "Always"
+
+    /** An example on the selected hub's network, which `address`, this phone's own, is on. */
+    fun peerSearchHint(address: String?) = "desk-01 or ${(address ?: "10.66.0.21").substringBeforeLast('.')}.22"
     const val SEARCH_PEERS = "Search peers"
     const val PEERS_OFFLINE = "Connect in LAN or Full to see your peers."
     const val NO_PEERS = "No other peers yet."
@@ -262,11 +357,36 @@ object Strings {
     const val SHOW = "Show"
     const val NO_RULES_YET = "No rules yet"
     const val NO_RULES_BODY =
-        "Add a domain, address or app that should always use the VPN, even while GrouPN is off. Or add one that should never use it."
-    const val DOMAINS_AND_ADDRESSES = "Domains and addresses"
-    const val NO_DOMAIN_RULES = "No domain or address rules."
+        "Add a domain, address, port or app that should always use the VPN, even while GrouPN is off. Or add one that should never use it."
+    const val DOMAINS_AND_ADDRESSES = "Domains, addresses and ports"
+    const val NO_DOMAIN_RULES = "No domain, address or port rules."
     const val AND_SUBDOMAINS = "And subdomains"
     const val THIS_ONLY = "This name only"
+    const val RULE_ADDRESS = "Address"
+    const val RULE_RANGE = "Address range"
+    const val RULE_PORTS = "Ports"
+    const val RULE_SELECTED_HUB = "selected hub"
+    fun ruleThrough(hub: String) = "through $hub"
+    fun ruleHubOff(hub: String) = "$hub is off, still used for this rule"
+    fun ruleHubSkipped(hub: String) = "Skipped: $hub can't be reached"
+    const val RULE_HUB_REMOVED = "Inactive: its hub was removed"
+    fun rulesUse(hub: String) = "Always rules use $hub unless they name another hub."
+    fun actionsFor(rule: String) = "Actions for $rule"
+    const val EDIT_ITEM = "Edit…"
+    const val MOVE_TO_ALWAYS = "Move to Always via VPN"
+    const val MOVE_TO_NEVER = "Move to Never via VPN"
+    fun editRule(rule: String) = "Edit $rule"
+    const val SAVE_RULE = "Save rule"
+    const val RULE_VALUE = "Domain, address, range or ports"
+    const val RULE_VALUE_HINT = "Such as example.com, 203.0.113.0/24, tcp/443 or udp/50000-65535."
+    const val RULE_PORTS_NOTE = "Port rules cover public addresses only. Your LANs are not affected."
+    const val THROUGH = "Through"
+    fun throughSelected(hub: String) = "Selected hub ($hub now)"
+    fun throughOff(hub: String) = "$hub (off)"
+    const val REMOVED_HUB = "A removed hub"
+    const val REMOVED_HUB_NOTE = "This rule does nothing until you add its hub again or pick another one here."
+    fun throughNote(hub: String) = "If $hub can't be reached, GrouPN skips this rule."
+    fun throughNoteOff(hub: String) = "$hub is off. GrouPN still uses it for this rule, without joining its LAN."
     fun overrides(value: String) = "Overrides $value"
     const val WHICH_APPS = "Which apps use the VPN"
     const val ALL_APPS_EXCEPT = "All apps except these"
@@ -294,8 +414,14 @@ object Strings {
     const val SEARCH_APPS = "Search apps"
     fun chosenCount(count: Int) = "$count chosen · GrouPN itself always uses the VPN"
     const val SHOW_SYSTEM_APPS = "Show system apps"
-    fun imported(always: Int, never: Int, skipped: Int) =
-        "Imported $always always and $never never rules" + if (skipped > 0) "; skipped $skipped lines" else ""
+    fun imported(always: Int, never: Int, skipped: Int, appsWithoutHub: Int = 0) =
+        "Imported $always always and $never never rules" +
+            (if (skipped > 0) "; skipped $skipped lines" else "") +
+            when (appsWithoutHub) {
+                0 -> ""
+                1 -> ". 1 app rule was added without its hub."
+                else -> ". $appsWithoutHub app rules were added without their hubs."
+            }
     const val EXPORTED = "Rules exported"
     fun exportFailed(reason: String) = "Couldn't export the rules: $reason"
     fun importFailed2(reason: String) = "Couldn't read the rules file: $reason"

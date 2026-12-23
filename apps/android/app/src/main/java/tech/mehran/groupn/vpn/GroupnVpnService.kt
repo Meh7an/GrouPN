@@ -24,6 +24,7 @@ import tech.mehran.groupn.core.CoreRuntime
 import tech.mehran.groupn.core.VpnHost
 import tech.mehran.groupn.ui.AlwaysOn
 import tech.mehran.groupn.ui.HeroKind
+import tech.mehran.groupn.ui.Hubs
 import tech.mehran.groupn.ui.StatusText
 import uniffi.mobile_core.Connection
 import uniffi.mobile_core.ExitRoute
@@ -46,6 +47,8 @@ class GroupnVpnService : VpnService(), VpnHost {
     @Volatile
     private var underlying: Network? = null
     private var shown: HeroKind? = null
+    private var shownHub: String? = null
+    private val hubAlerts = HubAlerts()
 
     /** Whether the hubs are off until a chosen network returns. Used on the worker alone. */
     private var held = false
@@ -64,11 +67,35 @@ class GroupnVpnService : VpnService(), VpnHost {
     private val listener: (Status) -> Unit = { status ->
         val kind = StatusText.of(status, Notifications::clockTime).kind
         Notifications.update(this, status, pausedFlow.value)
-        if (settings.alerts.value) Notifications.alert(this, shown, kind)
+        // Selecting a hub that is down or up is no outage of the VPN, nor its end.
+        val hub = status.hubs.firstOrNull { it.selected }?.id
+        if (shownHub != null && shownHub != hub) {
+            Notifications.dismissAlert(this)
+        } else if (settings.alerts.value) {
+            Notifications.alert(this, shown, kind)
+        }
         shown = kind
+        shownHub = hub
+        hubAlerts.next(status.hubs).forEach { tell(it, status) }
         GroupnTileService.refresh(this)
         val runs = settings.wanted || HubRun.narrow(status) || HubRun.othersRun(status)
         if (System.currentTimeMillis() > graceUntil && !runs) worker.execute(::settle)
+    }
+
+    /** Alerts about a hub beside the selected one, under the same setting as the VPN's. */
+    private fun tell(alert: HubAlert, status: Status) {
+        if (alert.change == HubChange.GONE) {
+            Notifications.dismissHubAlert(this, alert.id)
+            return
+        }
+        if (!settings.alerts.value) return
+        val connected = status.hubs.firstOrNull { it.selected && it.connection is Connection.Connected }?.name
+        // The rules are the core's, which must not be asked from within its own status call.
+        scope.launch(Dispatchers.IO) {
+            val rules = runCatching { Hubs.rulesThrough(CoreRuntime.rules(), alert.id) }.getOrDefault(0)
+            val (title, body) = HubAlerts.text(alert, connected, rules)
+            Notifications.hubAlert(this@GroupnVpnService, alert.id, title, body)
+        }
     }
 
     override fun onCreate() {

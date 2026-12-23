@@ -2,6 +2,7 @@ package tech.mehran.groupn.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.mobile_core.Connection
@@ -78,5 +79,59 @@ class StatusTextTest {
         assertEquals("Off", text.title)
         assertEquals("No rules", text.rulesLine)
         assertEquals(listOf("Everything · direct"), text.routes.map { it.label })
+    }
+
+    @Test
+    fun oneHubIsNeverNamed() {
+        val text = StatusText.of(SomeHubs.status(SomeHubs.hub("home", 0, SomeHubs.ON, selected = true)), clock)
+
+        assertEquals("Connected", text.title)
+        assertEquals("Connect with", text.profileLabel)
+        assertEquals("My address", text.addressLabel)
+        assertNull(text.hubs)
+    }
+
+    @Test
+    fun severalHubsAreNamedInTheTitleTheRoutesAndTheRow() {
+        val status = SomeHubs.three(lab = SomeHubs.DOWN).copy(routes = Routes(RouteState.THROUGH, RouteState.THROUGH, null, null))
+
+        val text = StatusText.of(status, clock)
+
+        assertEquals("Connected to home", text.title)
+        assertEquals("Profile", text.profileLabel)
+        assertEquals("My address on home", text.addressLabel)
+        assertEquals(HubsSummary("2 of 3 connected", "lab can't be reached"), text.hubs)
+        assertEquals(
+            listOf("LAN · home and office", "LAN · lab can't be reached", "Internet · home, through REALITY"),
+            text.routes.map { it.label },
+        )
+        assertEquals(LineStyle.UNREACHABLE, text.routes[1].style)
+    }
+
+    @Test
+    fun theSelectedHubOffSaysWhichOnesStayConnected() {
+        val text = StatusText.of(SomeHubs.three(home = Connection.Off), clock)
+
+        assertEquals("home is off", text.title)
+        assertEquals("office stays connected", text.subtitle)
+        assertEquals("Connect home with", text.profileLabel)
+        assertEquals("Connect", text.button)
+        assertEquals(listOf("LAN · office", "Everything else · direct"), text.routes.map { it.label })
+
+        val both = StatusText.of(SomeHubs.three(home = Connection.Off, lab = SomeHubs.ON), clock)
+        assertEquals("office and lab stay connected", both.subtitle)
+        val none = StatusText.of(SomeHubs.three(home = Connection.Off, office = Connection.Off), clock)
+        assertEquals("Nothing goes through the VPN", none.subtitle)
+    }
+
+    @Test
+    fun aHubThatWaitsHasItsOwnLine() {
+        val status = SomeHubs.three(home = SomeHubs.DOWN, office = SomeHubs.STARTING, lab = SomeHubs.ON)
+            .copy(routes = Routes(RouteState.UNREACHABLE, null, null, null))
+
+        assertEquals(
+            listOf("LAN · lab", "LAN · home, unreachable until it is back", "LAN · office, waiting for the tunnel"),
+            StatusText.of(status, clock).routes.map { it.label },
+        )
     }
 }

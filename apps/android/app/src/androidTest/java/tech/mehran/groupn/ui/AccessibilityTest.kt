@@ -1,11 +1,15 @@
 package tech.mehran.groupn.ui
 
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertTrue
@@ -18,6 +22,7 @@ import uniffi.mobile_core.BundleKind
 import uniffi.mobile_core.BundlePreview
 import uniffi.mobile_core.Connection
 import uniffi.mobile_core.ExitRoute
+import uniffi.mobile_core.HubPreview
 import uniffi.mobile_core.Level
 import uniffi.mobile_core.PeerKind
 import uniffi.mobile_core.PeerRecord
@@ -84,7 +89,7 @@ class AccessibilityTest {
         )
         val text = StatusText.of(status) { "09:14" }
         check {
-            StatusTab(status, text, null, NetworkCard("Home Wi-Fi", "Tunnel and direct"), text.rulesLine, {}, {}, {}, {}, {}, {})
+            StatusTab(status, text, null, NetworkCard("Home Wi-Fi", "Tunnel and direct"), text.rulesLine, {}, {}, {}, {}, {}, {}, {})
         }
     }
 
@@ -94,7 +99,10 @@ class AccessibilityTest {
             Loaded.Ready(ServiceList(listOf(ServiceRecord("desk-01", "SSH", ServiceProtocol.TCP, 22u, ServiceReach.REACHABLE, Level.LAN, null)), null)),
             listOf(PeerRecord("desk-01", "10.66.0.22", PeerKind.COMPUTER, true, 1_800_000_000, emptyList())),
             emptyList(),
+            hub = "home",
+            changeHub = {},
             setLevel = { _, _ -> },
+            setHubOnly = { _, _ -> },
             addService = {},
             removeLocal = {},
             announce = { _, _ -> },
@@ -107,12 +115,13 @@ class AccessibilityTest {
         check {
             RulesTab(
                 listOf(RuleRecord(RuleList.ALWAYS, "example.com", true, false), RuleRecord(RuleList.NEVER, "bank.example", false, false)),
+                TestHubs.page.hubs,
                 RuleFilter.ALL,
                 AppMode.ALL_EXCEPT,
                 emptyMap(),
                 icons = { null },
                 show = {},
-                remove = {},
+                actions = RuleActions({}, {}, {}),
                 pickMode = {},
                 chooseApps = {},
                 add = {},
@@ -121,6 +130,59 @@ class AccessibilityTest {
         }
         compose.onNodeWithContentDescription("Always via VPN").assertExists()
         compose.onNodeWithContentDescription("Never via VPN").assertExists()
+    }
+
+    @Test
+    fun hubs() = check {
+        HubsScreen(TestHubs.page, emptyList(), null, SnackbarHostState(), TestHubs.actions(mutableListOf()))
+    }
+
+    @Test
+    fun hubsAtTheLargestFont() = check {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+            HubsScreen(TestHubs.page.copy(max = 3), emptyList(), null, SnackbarHostState(), TestHubs.actions(mutableListOf()))
+        }
+    }
+
+    @Test
+    fun severalHubsStatus() {
+        val status = Status(
+            connection = TestHubs.ON,
+            selection = TestHubs.FULL,
+            exits = listOf(ExitRoute.REALITY),
+            routes = Routes(RouteState.THROUGH, RouteState.THROUGH, null, null),
+            alwaysRules = 0u,
+            neverRules = 0u,
+            servicesKept = 0u,
+            address = "10.201.0.31",
+            tunnel = null,
+            checkedAt = null,
+            hubs = TestHubs.page.hubs,
+            maxHubs = 8u,
+        )
+        val text = StatusText.of(status) { "09:14" }
+        check {
+            StatusTab(status, text, null, NetworkCard("Home Wi-Fi", "Tunnel and direct"), text.rulesLine, {}, {}, {}, {}, {}, {}, {})
+        }
+    }
+
+    @Test
+    fun addHub() = review(replaces = false)
+
+    @Test
+    fun replaceHub() = review(replaces = true)
+
+    private fun review(replaces: Boolean) = check {
+        val preview = BundlePreview("phone-04", BundleKind.GROUPN_PHONE, "10.201.1.31", listOf(ExitRoute.REALITY))
+        HubReviewScreen(
+            HubReview(preview, ByteArray(0), HubPreview("office", "office", replaces), "office", if (replaces) "10.201.1.30" else null),
+            selected = "home",
+            limit = null,
+            backLabel = "Back to Hubs",
+            back = {},
+            typeName = {},
+            import = {},
+        )
     }
 
     @Test

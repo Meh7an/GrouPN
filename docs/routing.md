@@ -119,9 +119,9 @@ groupn rules update app:com.hnc.Discord --via-selected
 `groupn rules list` shows the hub after the rule (`via oracle`). Any always rule can name one:
 applications, domains, addresses and ports. A *never* rule goes direct, so it cannot.
 
-**In the app (macOS and Linux):** with several hubs, the rule forms have a **Through** field: the
-selected hub, or one hub by name. Each row on Rules says which hub its rule uses, and why the rule
-is skipped or does nothing. The Windows app does not show a rule's hub yet.
+**In the app:** with several hubs, the rule forms have a **Through** field: the selected hub, or one
+hub by name. Each row on Rules says which hub its rule uses, and why the rule is skipped or does
+nothing. On Android, application rules have no hub: Android gives a VPN one application list.
 
 - **The hub is not connected.** The rule needs only the hub's exit, so the agent holds that open and
   leaves the hub's network off. The hub still shows as off, and its peers are not reachable.

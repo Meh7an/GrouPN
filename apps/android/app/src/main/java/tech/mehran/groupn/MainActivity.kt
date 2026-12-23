@@ -16,12 +16,14 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.service.quicksettings.TileService
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -39,15 +41,12 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tech.mehran.groupn.core.CoreRuntime
-import tech.mehran.groupn.ui.AddRuleButton
-import tech.mehran.groupn.ui.AddRuleSheet
 import tech.mehran.groupn.ui.AddServiceScreen
 import tech.mehran.groupn.ui.AddressChange
 import tech.mehran.groupn.ui.AddressSheet
@@ -61,6 +60,12 @@ import tech.mehran.groupn.ui.Background
 import tech.mehran.groupn.ui.Detail
 import tech.mehran.groupn.ui.DiagnosticsScreen
 import tech.mehran.groupn.ui.ExitSheet
+import tech.mehran.groupn.ui.FloatingAddButton
+import tech.mehran.groupn.ui.HubReviewScreen
+import tech.mehran.groupn.ui.Hubs
+import tech.mehran.groupn.ui.HubsActions
+import tech.mehran.groupn.ui.HubsModel
+import tech.mehran.groupn.ui.HubsScreen
 import tech.mehran.groupn.ui.InstalledApp
 import tech.mehran.groupn.ui.LicensesScreen
 import tech.mehran.groupn.ui.Loaded
@@ -75,6 +80,8 @@ import tech.mehran.groupn.ui.PermissionSheet
 import tech.mehran.groupn.ui.Permissions
 import tech.mehran.groupn.ui.Request
 import tech.mehran.groupn.ui.ReviewScreen
+import tech.mehran.groupn.ui.RuleActions
+import tech.mehran.groupn.ui.RuleSheet
 import tech.mehran.groupn.ui.RulesMenu
 import tech.mehran.groupn.ui.RulesModel
 import tech.mehran.groupn.ui.RulesTab
@@ -101,17 +108,29 @@ import tech.mehran.groupn.vpn.Notifications
 import uniffi.mobile_core.Status
 
 class MainActivity : ComponentActivity() {
+    private val holder: ModelHolder by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) follow(intent)
         setContent {
             GroupnTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    val holder: ModelHolder = viewModel()
                     GroupnApp(holder, close = ::finish)
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        follow(intent)
+    }
+
+    /** A long press on the quick-settings tile opens Hubs. */
+    private fun follow(intent: Intent) {
+        if (intent.action == TileService.ACTION_QS_TILE_PREFERENCES) holder.model.openHubs()
     }
 }
 
@@ -119,6 +138,7 @@ class MainActivity : ComponentActivity() {
 class ModelHolder(application: Application) : AndroidViewModel(application) {
     val model: AppModel
     val background: Background = { block -> viewModelScope.launch(Dispatchers.IO) { block() } }
+    val hubs: HubsModel
     val network: NetworkModel
     val rules: RulesModel
     val catalog = PackageCatalog(application)
@@ -127,9 +147,11 @@ class ModelHolder(application: Application) : AndroidViewModel(application) {
     init {
         CoreRuntime.start(application)
         NetworkWatch.start(application)
-        model = AppModel(CoreRuntime, AndroidPermissions(application), background)
+        model = AppModel(CoreRuntime, CoreRuntime, AndroidPermissions(application), background)
+        hubs = HubsModel(CoreRuntime, background)
         network = NetworkModel(CoreRuntime, background)
         rules = RulesModel(CoreRuntime, background)
+        viewModelScope.launch { CoreRuntime.status.collect { status -> status?.let(hubs::apply) } }
         model.open()
         keepNarrowVpn(application)
     }
@@ -254,7 +276,6 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
     var locationAllowed by remember { mutableStateOf(locationGranted(context)) }
     var exitSheet by remember { mutableStateOf(false) }
     var addressChange by remember { mutableStateOf<AddressChange?>(null) }
-    var addRule by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf<AppPickerModel?>(null) }
     var sharing by remember { mutableStateOf(false) }
 
@@ -325,6 +346,10 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
                 context.startForegroundService(GroupnVpnService.connectIntent(context, now.selection))
                 model.requestDone()
             }
+            is Request.ConnectHub -> {
+                holder.hubs.connect(now.id)
+                model.requestDone()
+            }
             Request.StopVpn -> {
                 context.startForegroundService(GroupnVpnService.disconnectIntent(context))
                 model.requestDone()
@@ -333,7 +358,11 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
         }
     }
 
-    LaunchedEffect(screen, tab) {
+    val selectedHub = status?.hubs.orEmpty().firstOrNull { it.selected }?.id
+    LaunchedEffect(screen, tab, selectedHub) {
+        holder.network.showHub(selectedHub)
+        // The Hubs page says how many rules use each hub.
+        if (screen == Screen.Hubs) holder.rules.refresh()
         if (screen != Screen.Status) return@LaunchedEffect
         when (tab) {
             Tab.PEERS -> holder.network.refreshPeers()
@@ -349,7 +378,45 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             askCamera = { camera.launch(Manifest.permission.CAMERA) },
             openFile = openFile,
             scanned = model::read,
+            back = status?.selection?.let { { model.back() } },
         )
+        is Screen.AddHub -> {
+            val hubs by holder.hubs.page.collectAsStateWithLifecycle()
+            HubReviewScreen(
+                shown.review,
+                selected = hubs.hubs.firstOrNull { it.selected }?.name.orEmpty(),
+                limit = if (hubs.isFull) Strings.hubLimit(hubs.max) else null,
+                backLabel = model.importBackLabel,
+                back = { model.back() },
+                typeName = model::nameHub,
+                import = model::importHub,
+            )
+        }
+        Screen.Hubs -> {
+            val hubs by holder.hubs.page.collectAsStateWithLifecycle()
+            val actions = remember(holder) {
+                HubsActions(
+                    back = { model.back() },
+                    openTab = model::openTab,
+                    add = model::openImport,
+                    select = holder.hubs::select,
+                    connect = model::connectHub,
+                    disconnect = holder.hubs::disconnect,
+                    copyAddress = { address ->
+                        context.getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText(Strings.MY_ADDRESS, address))
+                        say(Strings.addressCopied(address))
+                    },
+                    openRename = holder.hubs::openRename,
+                    typeName = holder.hubs::typeName,
+                    saveName = holder.hubs::saveName,
+                    openRemove = holder.hubs::openRemove,
+                    confirmRemove = holder.hubs::confirmRemove,
+                    closeDialogs = holder.hubs::closeDialogs,
+                )
+            }
+            HubsScreen(hubs, ruleRecords, if (paused) "${Strings.PAUSED_TITLE}. ${Strings.PAUSED_BODY}" else null, snackbar, actions)
+        }
         is Screen.Review -> ReviewScreen(
             shown.preview,
             shown.profile,
@@ -358,7 +425,7 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             pick = model::pickProfile,
             import = model::importAndConnect,
         )
-        is Screen.WrongBundle -> WrongBundleScreen(shown.preview, scanAgain = model::openImport, openFile = openFile)
+        is Screen.WrongBundle -> WrongBundleScreen(shown.preview, scanAgain = model::scanAgain, openFile = openFile)
         Screen.VpnPermission -> VpnPermissionScreen(model::askVpnNow)
         Screen.VpnRefused -> VpnRefusedScreen(model::askVpnNow, openVpnSettings)
         Screen.Settings -> SettingsScreen(
@@ -409,8 +476,8 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
         is Screen.Peer -> {
             val peers by holder.network.peers.collectAsStateWithLifecycle()
             val services by holder.network.services.collectAsStateWithLifecycle()
-            val peer = (peers as? Loaded.Ready)?.value?.firstOrNull { it.name == shown.name }
-            LaunchedEffect(shown.name) { holder.network.refreshServices() }
+            val peer = (peers as? Loaded.Ready)?.value?.firstOrNull { it.address == shown.address }
+            LaunchedEffect(shown.address) { holder.network.refreshServices() }
             if (peer == null) {
                 LaunchedEffect(Unit) { model.back() }
             } else {
@@ -450,7 +517,6 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
                     }
                 },
                 openPicker = openPicker,
-                addRule = { addRule = true },
                 importRules = { rulesIn.launch(arrayOf("text/*", "application/octet-stream")) },
                 exportRules = { rulesOut.launch(RULES_FILE_NAME) },
             )
@@ -463,7 +529,17 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
         }
     }
     addressChange?.let { change -> AddressSheet(change, close = { addressChange = null }) }
-    if (addRule) AddRuleSheet(add = holder.rules::add, chooseApps = openPicker, close = { addRule = false })
+    val ruleForm by holder.rules.form.collectAsStateWithLifecycle()
+    ruleForm?.let { form ->
+        RuleSheet(
+            form,
+            status?.hubs.orEmpty(),
+            edit = holder.rules::edit,
+            save = holder.rules::saveForm,
+            chooseApps = openPicker,
+            close = holder.rules::closeForm,
+        )
+    }
     anotherVpn?.let { other ->
         AnotherVpnDialog(other.name, openVpnSettings = { model.dismissAnotherVpn(); openVpnSettings() }, cancel = model::dismissAnotherVpn)
     }
@@ -490,7 +566,6 @@ private fun Tabs(
     openExit: () -> Unit,
     openAddress: () -> Unit,
     openPicker: () -> Unit,
-    addRule: () -> Unit,
     importRules: () -> Unit,
     exportRules: () -> Unit,
 ) {
@@ -500,6 +575,8 @@ private fun Tabs(
     LaunchedEffect(networkMessage) { networkMessage?.let { say(it); holder.network.dismissMessage() } }
     LaunchedEffect(rulesMessage) { rulesMessage?.let { say(it); holder.rules.dismissMessage() } }
     val title = if (tab == Tab.STATUS) Strings.APP else tab.label
+    val hub = Hubs.selectedName(status)
+    val addRule: () -> Unit = { holder.rules.openForm() }
     MainScreen(
         tab,
         select = model::openTab,
@@ -507,14 +584,14 @@ private fun Tabs(
         snackbar = snackbar,
         actions = {
             when (tab) {
-                Tab.STATUS -> StatusMenu(model::openImport, { model.open(Screen.Diagnostics) }, model::openSettings)
+                Tab.STATUS -> StatusMenu(model::openHubs, model::openImport, { model.open(Screen.Diagnostics) }, model::openSettings)
                 Tab.RULES -> RulesMenu(importRules, exportRules)
                 else -> Unit
             }
         },
         floating = {
             val rules by holder.rules.rules.collectAsStateWithLifecycle()
-            if (tab == Tab.RULES && rules.isNotEmpty()) AddRuleButton(addRule)
+            if (tab == Tab.RULES && rules.isNotEmpty()) FloatingAddButton(Strings.ADD_RULE, addRule)
         },
     ) {
         when (tab) {
@@ -529,6 +606,7 @@ private fun Tabs(
                     if (paused) runsOnLine(choice) else text.rulesLine,
                     toggle = { if (text.stops || paused) model.disconnect() else model.connect() },
                     pick = model::select,
+                    openHubs = model::openHubs,
                     openExit = openExit,
                     openAddress = openAddress,
                     openNetwork = { model.open(Screen.Network) },
@@ -538,7 +616,16 @@ private fun Tabs(
             Tab.PEERS -> {
                 val peers by holder.network.peers.collectAsStateWithLifecycle()
                 val query by holder.network.query.collectAsStateWithLifecycle()
-                PeersTab(peers, query, holder.network::search, open = { model.open(Screen.Peer(it.name)) }, retry = holder.network::refreshPeers)
+                PeersTab(
+                    peers,
+                    hub,
+                    status.address,
+                    query,
+                    search = holder.network::search,
+                    changeHub = model::openHubs,
+                    open = { model.open(Screen.Peer(it.address)) },
+                    retry = holder.network::refreshPeers,
+                )
             }
             Tab.SERVICES -> {
                 val services by holder.network.services.collectAsStateWithLifecycle()
@@ -548,7 +635,10 @@ private fun Tabs(
                     services,
                     (peers as? Loaded.Ready)?.value.orEmpty(),
                     local,
+                    hub,
+                    changeHub = model::openHubs,
                     setLevel = holder.network::setLevel,
+                    setHubOnly = holder.network::setHubOnly,
                     addService = { model.open(Screen.AddService) },
                     removeLocal = holder.network::removeLocal,
                     announce = holder.network::setAnnounced,
@@ -563,12 +653,13 @@ private fun Tabs(
                 val labels = RulesModel.apps(rules).associate { rule -> rule.value to (holder.catalog.label(rule.value) ?: rule.value) }
                 RulesTab(
                     rules,
+                    status.hubs,
                     filter,
                     mode,
                     labels,
                     icons = holder.catalog::icon,
                     show = holder.rules::show,
-                    remove = holder.rules::remove,
+                    actions = RuleActions(holder.rules::openForm, holder.rules::move, holder.rules::remove),
                     pickMode = holder.rules::pickMode,
                     chooseApps = openPicker,
                     add = addRule,

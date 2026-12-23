@@ -95,16 +95,16 @@ fun Page(top: Int = 64, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun BigButton(text: String, onClick: () -> Unit, tonal: Boolean = false, icon: ImageVector? = null) {
+fun BigButton(text: String, onClick: () -> Unit, tonal: Boolean = false, icon: ImageVector? = null, enabled: Boolean = true) {
     val modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
     val label: @Composable () -> Unit = {
         icon?.let { Icon(it, null, Modifier.size(20.dp).padding(end = 0.dp)); Spacer(Modifier.width(8.dp)) }
         Text(text, style = MaterialTheme.typography.titleMedium)
     }
     if (tonal) {
-        FilledTonalButton(onClick, modifier, shape = CircleShape) { label() }
+        FilledTonalButton(onClick, modifier, enabled, shape = CircleShape) { label() }
     } else {
-        Button(onClick, modifier, shape = CircleShape) { label() }
+        Button(onClick, modifier, enabled, shape = CircleShape) { label() }
     }
 }
 
@@ -118,17 +118,27 @@ private fun Badge(icon: ImageVector, error: Boolean) {
     }
 }
 
+/** Scans a bundle: the first run's, or, with `back`, one more hub's. */
 @Composable
 fun ScanScreen(
     cameraAllowed: Boolean,
     askCamera: () -> Unit,
     openFile: () -> Unit,
     scanned: (ByteArray) -> Unit,
+    back: (() -> Unit)? = null,
 ) {
-    Page(top = 32) {
-        Logo()
-        Text(Strings.ADD_THIS_PHONE, Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
-        Text(Strings.ADD_THIS_PHONE_BODY, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Page(top = if (back == null) 32 else 16) {
+        if (back == null) Logo() else IconButton(back) { Icon(GroupnIcons.Back, Strings.BACK) }
+        Text(
+            if (back == null) Strings.ADD_THIS_PHONE else Strings.ADD_HUB,
+            Modifier.padding(top = if (back == null) 20.dp else 8.dp, bottom = 8.dp).semantics { heading() },
+            style = MaterialTheme.typography.headlineLarge,
+        )
+        Text(
+            if (back == null) Strings.ADD_THIS_PHONE_BODY else Strings.ADD_HUB_BODY,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Box(
             Modifier
                 .padding(top = 24.dp)
@@ -224,7 +234,7 @@ fun ReviewScreen(
 }
 
 @Composable
-private fun Fact(label: String, value: String, shape: RoundedCornerShape, mono: Boolean = false) {
+fun Fact(label: String, value: String, shape: RoundedCornerShape, mono: Boolean = false) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = shape, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
             Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

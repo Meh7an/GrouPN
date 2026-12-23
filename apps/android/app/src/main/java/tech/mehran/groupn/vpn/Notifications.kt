@@ -16,13 +16,20 @@ import tech.mehran.groupn.MainActivity
 import tech.mehran.groupn.R
 import tech.mehran.groupn.Strings
 import tech.mehran.groupn.ui.HeroKind
+import tech.mehran.groupn.ui.HubState
+import tech.mehran.groupn.ui.Hubs
 import tech.mehran.groupn.ui.StatusText
+import uniffi.mobile_core.RouteState
 import uniffi.mobile_core.Status
+
+/** The running notification's words; its button turns GrouPN off when `stops`, else on. */
+data class RunningLook(val title: String, val body: String, val button: String?, val stops: Boolean)
 
 /** The VPN's ongoing notification and the down and back alerts (the canvas's More board). */
 object Notifications {
     const val RUNNING_ID = 1
     private const val ALERT_ID = 2
+    private const val HUB_ALERT_ID = 3
     private const val CHANNEL_VPN = "vpn"
     private const val CHANNEL_ALERTS = "alerts"
 
@@ -44,28 +51,55 @@ object Notifications {
     }
 
     /**
-     * The service's notification: the hero's title and first route, and its one action; while
-     * paused on a network not chosen, that it waits for one.
+     * What the service's notification says: the hero's title and first route, and its one action;
+     * with several hubs, the selected one and then the others; while paused on a network not
+     * chosen, that it waits for one.
      */
+    fun look(status: Status?, paused: Boolean): RunningLook {
+        val text = status?.let { StatusText.of(it, ::clockTime) } ?: return RunningLook(Strings.STARTING, "", null, stops = false)
+        if (paused) return RunningLook(Strings.PAUSED_TITLE, Strings.PAUSED_BODY, Strings.TURN_OFF, stops = true)
+        val first = text.routes.firstOrNull()?.label.orEmpty()
+        val hub = Hubs.selectedName(status) ?: return RunningLook(text.title, first, text.button, text.stops)
+        return when (text.kind) {
+            HeroKind.CONNECTED -> {
+                val profile = status.selection?.let { StatusText.profileName(it.profile) }.orEmpty()
+                RunningLook(Strings.notificationConnectedTo(hub, profile), usedFor(status, hub) ?: first, Strings.disconnectHub(hub), stops = true)
+            }
+            HeroKind.OFF, HeroKind.OFF_RULES -> RunningLook(text.title, text.subtitle, Strings.connectHub(hub), stops = false)
+            HeroKind.CONNECTING -> RunningLook(text.title, first, Strings.cancelHub(hub), stops = true)
+            HeroKind.DOWN -> RunningLook(text.title, first, Strings.disconnectHub(hub), stops = true)
+        }
+    }
+
+    /** "LAN on home and office, internet through REALITY"; null when neither is so. */
+    private fun usedFor(status: Status, hub: String): String? {
+        val others = Hubs.others(status, HubState.CONNECTED)
+        val lans = if (status.routes.lan == RouteState.THROUGH) listOf(hub) + others else others
+        val exit = status.selection?.exit?.takeIf { status.routes.internet == RouteState.THROUGH }?.let(StatusText::exitName)
+        val internet = exit?.let(Strings::internetThrough)
+        return when {
+            lans.isEmpty() -> internet
+            internet == null -> Strings.lanOn(lans)
+            else -> "${Strings.lanOn(lans)}, ${internet.replaceFirstChar(Char::lowercase)}"
+        }
+    }
+
     fun running(context: Context, status: Status?, paused: Boolean = false): Notification {
-        val text = status?.let { StatusText.of(it, ::clockTime) }
-        val title = if (paused) Strings.PAUSED_TITLE else text?.title ?: Strings.STARTING
-        val body = if (paused) Strings.PAUSED_BODY else text?.routes?.firstOrNull()?.label.orEmpty()
+        val look = look(status, paused)
         val builder = Notification.Builder(context, CHANNEL_VPN)
             .setSmallIcon(R.drawable.ic_stat_groupn)
-            .setContentTitle(title)
-            .setContentText(body)
+            .setContentTitle(look.title)
+            .setContentText(look.body)
+            .setStyle(Notification.BigTextStyle().bigText(look.body))
             .setContentIntent(openApp(context))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
-        if (text != null) {
-            val stops = text.stops || paused
-            val action = if (stops) GroupnVpnService.ACTION_DISCONNECT else GroupnVpnService.ACTION_CONNECT
+        if (look.button != null) {
+            val action = if (look.stops) GroupnVpnService.ACTION_DISCONNECT else GroupnVpnService.ACTION_CONNECT
             val intent = Intent(context, GroupnVpnService::class.java).setAction(action)
             val pending = PendingIntent.getService(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-            val label = if (paused) Strings.TURN_OFF else text.button
-            builder.addAction(Notification.Action.Builder(null, label, pending).build())
+            builder.addAction(Notification.Action.Builder(null, look.button, pending).build())
         }
         return builder.build()
     }
@@ -84,15 +118,29 @@ object Notifications {
             now == HeroKind.CONNECTED && before == HeroKind.DOWN -> Strings.ALERT_BACK to Strings.ALERT_BACK_BODY
             else -> return
         }
-        val alert = Notification.Builder(context, CHANNEL_ALERTS)
+        context.getSystemService(NotificationManager::class.java).notify(ALERT_ID, alertOf(context, title, body))
+    }
+
+    fun dismissAlert(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ALERT_ID)
+
+    /** A hub beside the selected one went down or came back; one alert per hub, which "is back" replaces. */
+    fun hubAlert(context: Context, id: String, title: String, body: String) {
+        if (!allowed(context)) return
+        context.getSystemService(NotificationManager::class.java).notify(id, HUB_ALERT_ID, alertOf(context, title, body))
+    }
+
+    fun dismissHubAlert(context: Context, id: String) =
+        context.getSystemService(NotificationManager::class.java).cancel(id, HUB_ALERT_ID)
+
+    private fun alertOf(context: Context, title: String, body: String): Notification =
+        Notification.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_stat_groupn)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
             .setContentIntent(openApp(context))
             .setAutoCancel(true)
             .build()
-        context.getSystemService(NotificationManager::class.java).notify(ALERT_ID, alert)
-    }
 
     private fun allowed(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||

@@ -30,8 +30,8 @@ adapter refine what the profile does: see [routing.md](routing.md).
 
 ## Several hubs
 
-A device can join more than one hub. On macOS and Linux, **More**, **Hubs** lists them; the
-Windows app does not have this page yet, so use `groupn profiles` there.
+A device can join more than one hub. **More**, **Hubs** lists them, on Android too
+([android.md](android.md#several-hubs)).
 
 - **Add Hub…** takes a bundle from another hub's admin. The review says whether it adds a hub or
   replaces the keys and address of one you have.

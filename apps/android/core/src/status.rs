@@ -100,6 +100,8 @@ pub struct HubRecord {
     pub overlay: String,
     /// This phone's address there.
     pub address: String,
+    /// Its place, which stays whichever hub is selected; a list in this order keeps its rows.
+    pub slot: u8,
     /// The one the rest of the status is about.
     pub selected: bool,
     pub connection: Connection,
@@ -117,6 +119,7 @@ impl From<&ProfileStatus> for HubRecord {
             name: status.name.to_string(),
             overlay: status.overlay.to_string(),
             address: status.address.to_string(),
+            slot: status.slot.index(),
             selected: status.selected,
             connection: status.connection.into(),
             refused: status.refused.clone(),
@@ -354,7 +357,7 @@ mod tests {
                 name: "home".parse().unwrap(),
                 overlay: shared::Overlay::DEFAULT.network(),
                 address: Ipv4Addr::new(10, 66, 0, 202),
-                slot: Slot::FIRST,
+                slot: Slot::new(2).unwrap(),
                 selected: true,
                 connection: ConnectionState::Off,
                 refused: None,
@@ -369,8 +372,13 @@ mod tests {
         let hub = &status.hubs[0];
         assert_eq!(hub.id.parse(), Ok(agent.profiles[0].id));
         assert_eq!(
-            (hub.name.as_str(), hub.overlay.as_str(), hub.selected),
-            ("home", "10.66.0.0/24", true)
+            (
+                hub.name.as_str(),
+                hub.overlay.as_str(),
+                hub.slot,
+                hub.selected
+            ),
+            ("home", "10.66.0.0/24", 2, true)
         );
 
         let selection = Selection {

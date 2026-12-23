@@ -1,5 +1,9 @@
 package tech.mehran.groupn.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -102,6 +106,7 @@ class ScreensTest {
                     text.rulesLine,
                     toggle = { toggled = true },
                     pick = {},
+                    openHubs = {},
                     openExit = { exit = true },
                     openAddress = {},
                     openNetwork = {},
@@ -148,7 +153,10 @@ class ScreensTest {
                     Loaded.Ready(ServiceList(listOf(ssh), null)),
                     peers,
                     emptyList(),
+                    hub = null,
+                    changeHub = {},
                     setLevel = { _, chosen -> level = chosen },
+                    setHubOnly = { _, _ -> },
                     addService = {},
                     removeLocal = {},
                     announce = { _, _ -> },
@@ -171,12 +179,13 @@ class ScreensTest {
             GroupnTheme {
                 RulesTab(
                     emptyList(),
+                    emptyList(),
                     RuleFilter.ALL,
                     AppMode.ALL_EXCEPT,
                     emptyMap(),
                     icons = { null },
                     show = {},
-                    remove = {},
+                    actions = RuleActions({}, {}, {}),
                     pickMode = {},
                     chooseApps = {},
                     add = { added = true },
@@ -189,5 +198,45 @@ class ScreensTest {
         compose.onNodeWithText("Import a rules file").assertExists()
         compose.onNodeWithText("Add rule").performClick()
         assertTrue(added)
+    }
+
+    @Test
+    fun aHubsRadioAndItsButtonAreSeparateTargets() {
+        val calls = mutableListOf<String>()
+        compose.setContent {
+            GroupnTheme {
+                HubsScreen(TestHubs.page, emptyList(), null, androidx.compose.material3.SnackbarHostState(), TestHubs.actions(calls))
+            }
+        }
+
+        compose.onNodeWithText("home").assertIsSelected()
+        compose.onNodeWithContentDescription("Disconnect office").performClick()
+        compose.onNodeWithText("office").performClick()
+        assertEquals(listOf("disconnect office", "select office"), calls)
+
+        compose.onNodeWithContentDescription("More for home").performClick()
+        compose.onNodeWithText("Remove home (select another hub first)").assertIsNotEnabled()
+        compose.onNodeWithText("Rename home…").performClick()
+        assertEquals("rename home", calls.last())
+    }
+
+    @Test
+    fun aRulesHubIsPickedUnderThrough() {
+        var form by mutableStateOf(RuleForm(value = "tcp/443"))
+        compose.setContent {
+            GroupnTheme {
+                RuleSheet(form, TestHubs.page.hubs, edit = { form = it(form) }, save = {}, chooseApps = {}, close = {})
+            }
+        }
+
+        compose.onNodeWithText("Port rules cover public addresses only. Your LANs are not affected.").assertExists()
+        compose.onNodeWithText("Include subdomains").assertDoesNotExist()
+        compose.onNodeWithText("Selected hub (home now)").performClick()
+        compose.onNodeWithText("lab (off)").performClick()
+        assertEquals("lab", form.hub)
+        compose.onNodeWithText("lab is off. GrouPN still uses it for this rule, without joining its LAN.").assertExists()
+
+        compose.onNodeWithText("Never via VPN, even while connected").performClick()
+        compose.onNodeWithText("Through").assertDoesNotExist()
     }
 }

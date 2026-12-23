@@ -5,9 +5,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import tech.mehran.groupn.Strings
 import tech.mehran.groupn.core.CoreGateway
+import tech.mehran.groupn.core.HubsGateway
 import uniffi.mobile_core.BundleKind
 import uniffi.mobile_core.BundlePreview
 import uniffi.mobile_core.ExitRoute
+import uniffi.mobile_core.HubPreview
 import uniffi.mobile_core.Profile
 import uniffi.mobile_core.Selection
 
@@ -22,6 +24,12 @@ sealed interface Screen {
         override fun hashCode(): Int = preview.hashCode() * 31 + profile.hashCode()
     }
 
+    /** The bundle's hub before it is added beside the others, or replaced; see [HubReview]. */
+    data class AddHub(val review: HubReview) : Screen
+
+    /** The hubs of this phone. */
+    data object Hubs : Screen
+
     /** A bundle this app cannot import: not a bundle (`preview` null), or made for another device. */
     data class WrongBundle(val preview: BundlePreview?) : Screen
 
@@ -34,7 +42,8 @@ sealed interface Screen {
 
     data object Settings : Screen
 
-    data class Peer(val name: String) : Screen
+    /** A peer by its address, which no other peer of the hub has. */
+    data class Peer(val address: String) : Screen
 
     data object AddService : Screen
 
@@ -45,6 +54,27 @@ sealed interface Screen {
     data object Diagnostics : Screen
 
     data object Licenses : Screen
+}
+
+/** A bundle read on a phone that has a hub already, waiting for the user's word. */
+class HubReview(
+    val preview: BundlePreview,
+    val bundle: ByteArray,
+    val hub: HubPreview,
+    /** The hub's name on this phone, as typed. */
+    val name: String,
+    /** This phone's address at the hub the bundle replaces; null when it adds one. */
+    val addressNow: String?,
+    val importing: Boolean = false,
+    val error: String? = null,
+) {
+    val replaces: Boolean get() = hub.replaces
+
+    /** What is wrong with the name; a replaced hub keeps the one it has. */
+    val nameError: String? get() = if (replaces) null else Hubs.nameProblem(name)
+
+    fun with(name: String = this.name, importing: Boolean = false, error: String? = null) =
+        HubReview(preview, bundle, hub, name, addressNow, importing, error)
 }
 
 /** Another app holds Android's always-on VPN; `name` when GrouPN can tell which. */
@@ -62,6 +92,9 @@ sealed interface Request {
     data object Notifications : Request
 
     data class StartVpn(val selection: Selection?) : Request
+
+    /** Turn on the hub of this id, now that Android lets the VPN run. */
+    data class ConnectHub(val id: String) : Request
 
     data object StopVpn : Request
 }
@@ -84,6 +117,7 @@ interface Permissions {
 /** The first run, the permissions and the Status screen, as one state machine (M4.2). */
 class AppModel(
     private val core: CoreGateway,
+    private val hubs: HubsGateway,
     private val permissions: Permissions,
     private val background: Background = { it() },
 ) {
@@ -105,9 +139,13 @@ class AppModel(
     private val anotherVpnFlow = MutableStateFlow<AnotherVpn?>(null)
     val anotherVpn: StateFlow<AnotherVpn?> = anotherVpnFlow
 
-    /** The selection the connect in progress uses; null connects with the one saved. */
-    private var connecting: Selection? = null
+    /** What starts once the permissions are settled, and the screen it leaves in front. */
+    private var starting: Request = Request.StartVpn(null)
+    private var startsOn: Screen = Screen.Status
     private var firstRun = false
+
+    /** An import opens from Status's menu or from Hubs, and goes back there. */
+    private var importFrom: Screen = Screen.Status
 
     /** Opens Status when a bundle is imported, the first run otherwise. */
     fun open() {
@@ -116,8 +154,25 @@ class AppModel(
 
     fun openImport() {
         errorFlow.value = null
+        importFrom = if (screenFlow.value == Screen.Hubs) Screen.Hubs else Screen.Status
         screenFlow.value = Screen.Scan
     }
+
+    /** Scan again, for a bundle this app cannot import. */
+    fun scanAgain() {
+        screenFlow.value = Screen.Scan
+    }
+
+    /** The Hubs page, once there is a hub to show; an import on its way opens it by itself. */
+    fun openHubs() {
+        if (!hasBundle()) return
+        screenFlow.update { screen -> if (screen is Screen.AddHub && screen.review.importing) screen else Screen.Hubs }
+    }
+
+    /** What the way back from an import says it returns to. */
+    val importBackLabel: String get() = if (importFrom == Screen.Hubs) Strings.BACK_TO_HUBS else Strings.BACK
+
+    private fun hasBundle(): Boolean = core.status.value?.selection != null
 
     fun openSettings() {
         screenFlow.value = Screen.Settings
@@ -138,14 +193,16 @@ class AppModel(
 
     /** Back from a screen; false when the activity should close. */
     fun back(): Boolean {
-        val hasBundle = core.status.value?.selection != null
-        screenFlow.value = when (screenFlow.value) {
+        val hasBundle = hasBundle()
+        screenFlow.value = when (val shown = screenFlow.value) {
             is Screen.Review, is Screen.WrongBundle -> Screen.Scan
-            Screen.Settings, Screen.Diagnostics -> Screen.Status
+            is Screen.AddHub -> if (shown.review.importing) shown else importFrom
+            Screen.Hubs, Screen.Settings, Screen.Diagnostics -> Screen.Status
             Screen.Licenses -> Screen.Settings
             Screen.Network -> networkFrom
             is Screen.Peer, Screen.AddService, Screen.AppPicker -> Screen.Status
-            Screen.Scan, Screen.VpnPermission, Screen.VpnRefused -> if (hasBundle) Screen.Status else return false
+            Screen.Scan -> if (hasBundle) importFrom else return false
+            Screen.VpnPermission, Screen.VpnRefused -> if (hasBundle) startsOn else return false
             Screen.Status -> {
                 if (tabFlow.value == Tab.STATUS) return false
                 tabFlow.value = Tab.STATUS
@@ -164,10 +221,45 @@ class AppModel(
             screenFlow.value = Screen.WrongBundle(null)
             return
         }
-        screenFlow.value = if (preview.kind == BundleKind.GROUPN_PHONE) {
-            Screen.Review(preview, bundle, Profile.FULL)
-        } else {
-            Screen.WrongBundle(preview)
+        when {
+            preview.kind != BundleKind.GROUPN_PHONE -> screenFlow.value = Screen.WrongBundle(preview)
+            hasBundle() -> reviewHub(preview, bundle)
+            else -> screenFlow.value = Screen.Review(preview, bundle, Profile.FULL)
+        }
+    }
+
+    /** Shows what a bundle would add or replace; nothing is imported before the user's word. */
+    private fun reviewHub(preview: BundlePreview, bundle: ByteArray) = background {
+        val next = try {
+            val hub = hubs.previewHub(bundle)
+            val now = core.status.value?.hubs.orEmpty().firstOrNull { it.id == hub.id }
+            Screen.AddHub(HubReview(preview, bundle, hub, hub.name, now?.address))
+        } catch (error: Exception) {
+            Screen.WrongBundle(null)
+        }
+        // The camera may read the same code twice before the first review shows.
+        screenFlow.update { screen -> if (screen is Screen.AddHub) screen else next }
+    }
+
+    fun nameHub(name: String) = updateReview { it.with(name = name) }
+
+    private fun updateReview(change: (HubReview) -> HubReview) =
+        screenFlow.update { screen -> if (screen is Screen.AddHub) Screen.AddHub(change(screen.review)) else screen }
+
+    /** Add and connect, Add only, or Replace; a replaced hub that ran connects again by itself. */
+    fun importHub(connects: Boolean) {
+        val review = (screenFlow.value as? Screen.AddHub)?.review ?: return
+        if (review.importing || review.nameError != null) return
+        val selection = Selection(Profile.FULL, review.preview.exits.firstOrNull() ?: ExitRoute.REALITY)
+        updateReview { it.with(importing = true) }
+        background {
+            try {
+                val imported = hubs.importHub(review.bundle, selection, if (review.replaces) null else review.name.trim())
+                screenFlow.value = if (review.replaces) importFrom else Screen.Hubs
+                if (connects) connectHub(imported.id)
+            } catch (error: Exception) {
+                updateReview { it.with(error = Strings.importFailed(failure(error).message)) }
+            }
         }
     }
 
@@ -181,7 +273,7 @@ class AppModel(
         val exit = review.preview.exits.firstOrNull() ?: ExitRoute.REALITY
         val selection = Selection(review.profile, exit)
         try {
-            core.import(review.bundle, selection)
+            hubs.importHub(review.bundle, selection, null)
         } catch (error: Exception) {
             errorFlow.value = Strings.importFailed(error.message.orEmpty())
             return
@@ -191,8 +283,14 @@ class AppModel(
     }
 
     /** The hero's Connect, or the first run's after import. */
-    fun connect(selection: Selection? = null) {
-        connecting = selection
+    fun connect(selection: Selection? = null) = startAfterPermissions(Request.StartVpn(selection), Screen.Status)
+
+    /** Connect on a hub's row, or after it was added; Hubs stays in front. */
+    fun connectHub(id: String) = startAfterPermissions(Request.ConnectHub(id), Screen.Hubs)
+
+    private fun startAfterPermissions(request: Request, screen: Screen) {
+        starting = request
+        startsOn = screen
         if (permissions.needsLocalNetwork()) {
             sheetFlow.value = Sheet.LOCAL_NETWORK
             return
@@ -239,7 +337,7 @@ class AppModel(
         val another = permissions.anotherVpn()
         if (another != null) {
             anotherVpnFlow.value = another
-            screenFlow.value = Screen.Status
+            screenFlow.value = startsOn
         } else {
             screenFlow.value = Screen.VpnRefused
         }
@@ -250,8 +348,8 @@ class AppModel(
     }
 
     private fun start() {
-        requestFlow.value = Request.StartVpn(connecting)
-        screenFlow.value = Screen.Status
+        requestFlow.value = starting
+        screenFlow.value = startsOn
         if (permissions.shouldAskNotifications()) {
             sheetFlow.value = Sheet.NOTIFICATIONS
         }

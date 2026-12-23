@@ -4,9 +4,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -22,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import tech.mehran.groupn.Strings
 
@@ -35,6 +40,33 @@ enum class Tab(val label: String, val icon: ImageVector) {
 
 /** From this width the bar becomes a rail beside the content (the canvas's large screen). */
 private const val RAIL_FROM_DP = 600
+
+fun hasRail(width: Dp): Boolean = width >= RAIL_FROM_DP.dp
+
+/** The tabs beside the content on a large screen. */
+@Composable
+fun TabRail(tab: Tab, select: (Tab) -> Unit) {
+    NavigationRail(Modifier.padding(top = 8.dp)) {
+        Tab.entries.forEach { entry ->
+            NavigationRailItem(
+                selected = entry == tab,
+                onClick = { select(entry) },
+                icon = { Icon(entry.icon, null) },
+                label = { Text(entry.label) },
+            )
+        }
+    }
+}
+
+/** A floating button that adds; Material's own `text` slot would hide the label from a screen reader. */
+@Composable
+fun FloatingAddButton(label: String, add: () -> Unit) {
+    ExtendedFloatingActionButton(onClick = add, shape = RoundedCornerShape(20.dp)) {
+        Icon(GroupnIcons.Plus, null)
+        Spacer(Modifier.width(12.dp))
+        Text(label)
+    }
+}
 
 /**
  * The tabs' frame: the top bar with `title` and `actions`, then the tab's content, with the
@@ -52,20 +84,9 @@ fun MainScreen(
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val rail = maxWidth >= RAIL_FROM_DP.dp
+        val rail = hasRail(maxWidth)
         Row(Modifier.fillMaxSize()) {
-            if (rail) {
-                NavigationRail(Modifier.padding(top = 8.dp)) {
-                    Tab.entries.forEach { entry ->
-                        NavigationRailItem(
-                            selected = entry == tab,
-                            onClick = { select(entry) },
-                            icon = { Icon(entry.icon, null) },
-                            label = { Text(entry.label) },
-                        )
-                    }
-                }
-            }
+            if (rail) TabRail(tab, select)
             Scaffold(
                 topBar = { TopAppBar(title = { Text(title, Modifier.semantics { heading() }) }, actions = actions) },
                 bottomBar = {

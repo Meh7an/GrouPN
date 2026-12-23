@@ -12,7 +12,7 @@ use agent::parts::{OverlayInterface, OverlayPlatform};
 use router::{
     AppGroup, DnsCapture, FlowKey, FlowOwners, NetworkConfig, PathLink, PhysicalPath, Platform,
     TunConfig,
-    socket2::{Domain, Socket},
+    socket2::{Domain, Socket, Type},
 };
 use shared::{AppId, tunnel::Slot};
 use tokio::sync::watch;
@@ -23,6 +23,8 @@ use crate::{
 };
 
 const DNS_PORT: u16 = 53;
+/// An interface every phone has, to ask the kernel about binding.
+const LOOPBACK: &str = "lo";
 
 /// Keeps sockets out of the VPN through `VpnService.protect`.
 pub struct Protector(Arc<dyn Host>);
@@ -254,6 +256,14 @@ impl OverlayPlatform for AndroidPlatform {
     }
 }
 
+/// Whether the kernel refuses to keep an app's socket on an interface, as every one before 5.7
+/// does. Hub calls and kept services then fail, connected or not.
+pub fn refuses_binding() -> bool {
+    Socket::new(Domain::IPV4, Type::DGRAM, None)
+        .and_then(|socket| bind_device(&socket, LOOPBACK))
+        .is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
+}
+
 #[cfg(any(target_os = "android", target_os = "linux"))]
 fn bind_device(socket: &Socket, interface: &str) -> io::Result<()> {
     socket.bind_device(Some(interface.as_bytes()))
@@ -307,6 +317,11 @@ mod tests {
 
         assert!(physical.set(Some(&network)).is_err());
         assert!(physical.resolvers.read().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_a_kernel_that_binds_is_not_said_to_refuse() {
+        assert!(!refuses_binding());
     }
 
     #[test]

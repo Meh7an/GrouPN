@@ -17,7 +17,7 @@ class HubRunTest {
     private val home = NetworkNow.Wifi("Home Wi-Fi")
 
     private fun hub(name: String, selected: Boolean, connection: Connection, refused: String? = null) =
-        HubRecord(name, name, "10.66.0.0/24", "10.66.0.24", selected, connection, refused, null)
+        HubRecord(name, name, "10.66.0.0/24", "10.66.0.24", 0u, selected, connection, refused, null)
 
     private fun status(vararg hubs: HubRecord) = AppModelTest.status(full).copy(hubs = hubs.toList())
 

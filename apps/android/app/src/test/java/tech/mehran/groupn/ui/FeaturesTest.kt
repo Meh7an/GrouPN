@@ -27,7 +27,7 @@ import uniffi.mobile_core.ServiceRecord
 class FeaturesTest {
     private val now: Background = { it() }
 
-    private class FakeNetwork : NetworkGateway {
+    class FakeNetwork : NetworkGateway {
         var offline = false
         var peers = listOf(peer("nas-04", "10.66.0.24"), peer("desk-01", "10.66.0.22"))
         var services = ServiceList(
@@ -35,6 +35,9 @@ class FeaturesTest {
             null,
         )
         val levels = mutableListOf<Pair<String, Level?>>()
+
+        /** The hub each call of [levels] was for. */
+        val levelHubs = mutableListOf<String?>()
         var local = listOf<LocalServiceRecord>()
         var rules = listOf<RuleRecord>()
         var taken: String? = null
@@ -47,8 +50,9 @@ class FeaturesTest {
 
         override fun services(): ServiceList = services
 
-        override fun setServiceLevel(peer: String, protocol: ServiceProtocol, port: UShort, level: Level?) {
+        override fun setServiceLevel(peer: String, protocol: ServiceProtocol, port: UShort, level: Level?, hub: String?) {
             levels += "$peer/$port" to level
+            levelHubs += hub
         }
 
         override fun localServices() = local
@@ -68,9 +72,13 @@ class FeaturesTest {
 
         override fun rules() = rules
 
-        override fun addRule(list: RuleList, value: String, subdomains: Boolean) {
+        override fun addRule(list: RuleList, value: String, subdomains: Boolean, hub: String?) {
             if (rules.any { it.value == value }) throw CoreException.Invalid("$value is in a list already")
-            rules = rules + RuleRecord(list, value, subdomains, false)
+            rules = rules + RuleRecord(list, value, subdomains, false, false, hub)
+        }
+
+        override fun updateRule(rule: RuleRecord, list: RuleList, value: String, subdomains: Boolean, hub: String?) {
+            rules = rules.map { if (it == rule) RuleRecord(list, value, subdomains, false, false, hub) else it }
         }
 
         override fun removeRule(rule: RuleRecord) {
@@ -120,6 +128,69 @@ class FeaturesTest {
         model.setLevel(list.services[1], Level.FULL)
         model.setLevel(list.services[1], null)
         assertEquals(listOf("desk-01/3389" to Level.FULL, "desk-01/3389" to null), gateway.levels)
+        assertEquals(listOf(null, null), gateway.levelHubs)
+    }
+
+    @Test
+    fun aLevelForOneHubStaysThereUntilItIsMadeForEveryHub() {
+        val gateway = FakeNetwork()
+        val model = NetworkModel(gateway, now)
+        model.showHub("id-home")
+        val everywhere = service("desk-01", "SSH", 22u).copy(local = Level.FULL)
+        val homeOnly = everywhere.copy(localForHub = true)
+        fun calls(change: () -> Unit): List<Pair<Level?, String?>> {
+            gateway.levels.clear()
+            gateway.levelHubs.clear()
+            change()
+            return gateway.levels.map { it.second }.zip(gateway.levelHubs)
+        }
+
+        assertEquals(listOf(Level.FULL to "id-home", null to null), calls { model.setHubOnly(everywhere, true) })
+        assertEquals(listOf(Level.FULL to null, null to "id-home"), calls { model.setHubOnly(homeOnly, false) })
+        assertEquals(listOf(Level.LAN to "id-home"), calls { model.setLevel(homeOnly, Level.LAN) })
+        assertEquals(listOf(null to "id-home", null to null), calls { model.setLevel(homeOnly, null) })
+        assertTrue(calls { model.setHubOnly(homeOnly, true) }.isEmpty())
+
+        assertEquals("Access: always, only with home · set by you", accessLine(homeOnly, "home"))
+        assertEquals("Access: always, even while off · set by you", accessLine(everywhere, "home"))
+        assertEquals("Access: follows the profile", accessLine(service("desk-01", "SSH", 22u), null))
+    }
+
+    @Test
+    fun anotherSelectedHubsListsReplaceTheOnesBefore() {
+        val gateway = FakeNetwork()
+        var duringRead = {}
+        val slow = object : NetworkGateway by gateway {
+            override fun peers(): List<PeerRecord> = gateway.peers().also { duringRead() }
+        }
+        val model = NetworkModel(slow, now)
+        model.showHub("id-home")
+        model.refreshPeers()
+        assertTrue(model.peers.value is Loaded.Ready)
+
+        model.showHub("id-office")
+        assertEquals(Loaded.Loading, model.peers.value)
+
+        duringRead = { model.showHub("id-lab") }
+        model.refreshPeers()
+        assertEquals("office's peers are not shown as lab's", Loaded.Loading, model.peers.value)
+    }
+
+    @Test
+    fun peersOfOneNameAreToldApartByAddress() {
+        val twins = listOf(peer("desk-01", "10.66.0.22"), peer("desk-01", "10.66.0.23"), peer("nas-04", "10.66.0.24"))
+
+        assertNull(NetworkModel.addressOf(twins, "desk-01"))
+        assertEquals("10.66.0.24", NetworkModel.addressOf(twins, "nas-04"))
+        assertEquals("desk-01 or 10.201.0.22", tech.mehran.groupn.Strings.peerSearchHint("10.201.0.31"))
+    }
+
+    @Test
+    fun anOldKernelIsSaidAsWhatItIs() {
+        val failed = failure(CoreException.Unsupported())
+
+        assertFalse(failed.offline)
+        assertEquals(tech.mehran.groupn.Strings.OLD_KERNEL, failed.message)
     }
 
     @Test
@@ -166,7 +237,7 @@ class FeaturesTest {
     }
 
     @Test
-    fun rulesAreFilteredAndADomainNotesWhatItOverrides() {
+    fun rulesAreFilteredByTheirList() {
         val rules = listOf(
             RuleRecord(RuleList.ALWAYS, "example.com", true, false),
             RuleRecord(RuleList.NEVER, "media.example.com", true, false),
@@ -178,23 +249,6 @@ class FeaturesTest {
         assertEquals(1, RulesModel.count(rules, RuleFilter.ALWAYS))
         assertEquals(3, RulesModel.count(rules, RuleFilter.NEVER))
         assertEquals(1, RulesModel.count(rules, RuleFilter.APPS))
-        assertEquals("Overrides example.com", RulesModel.note(rules[1], rules))
-        assertEquals("And subdomains", RulesModel.note(rules[0], rules))
-        assertEquals("This name only", RulesModel.note(rules[2], rules))
-    }
-
-    @Test
-    fun addingARuleTwiceIsRefusedWithTheCoresReason() {
-        val gateway = FakeNetwork()
-        val model = RulesModel(gateway, now)
-        val answers = mutableListOf<String?>()
-
-        model.add(RuleList.ALWAYS, " example.com ", true) { answers += it }
-        model.add(RuleList.NEVER, "example.com", true) { answers += it }
-
-        assertNull(answers[0])
-        assertEquals("example.com is in a list already", answers[1])
-        assertEquals(1, model.rules.value.size)
     }
 
     @Test

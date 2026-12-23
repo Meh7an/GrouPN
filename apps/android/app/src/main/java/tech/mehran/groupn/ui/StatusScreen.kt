@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import tech.mehran.groupn.Strings
@@ -77,11 +78,12 @@ import uniffi.mobile_core.Status
 
 /** The Status tab's top bar menu (M4.0's 2a; no Admin on the phone, M4.3). */
 @Composable
-fun StatusMenu(openImport: () -> Unit, openDiagnostics: () -> Unit, openSettings: () -> Unit) {
+fun StatusMenu(openHubs: () -> Unit, openImport: () -> Unit, openDiagnostics: () -> Unit, openSettings: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         IconButton({ menu = true }) { Icon(GroupnIcons.More, Strings.MORE_OPTIONS) }
         DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem({ Text(Strings.HUBS) }, { menu = false; openHubs() })
             DropdownMenuItem({ Text(Strings.IMPORT_BUNDLE) }, { menu = false; openImport() })
             DropdownMenuItem({ Text(Strings.DIAGNOSTICS) }, { menu = false; openDiagnostics() })
             HorizontalDivider()
@@ -94,8 +96,8 @@ fun StatusMenu(openImport: () -> Unit, openDiagnostics: () -> Unit, openSettings
 data class NetworkCard(val name: String, val note: String)
 
 /**
- * The Status tab: the hero, the profile buttons, my address, the exit route and network cards,
- * and the rules line. `paused` is off on a network the user did not choose.
+ * The Status tab: the hero, the profile buttons, the hubs where there are several, my address,
+ * the exit route and network cards, and the rules line.
  */
 @Composable
 fun StatusTab(
@@ -106,6 +108,7 @@ fun StatusTab(
     rulesLine: String,
     toggle: () -> Unit,
     pick: (Profile) -> Unit,
+    openHubs: () -> Unit,
     openExit: () -> Unit,
     openAddress: () -> Unit,
     openNetwork: () -> Unit,
@@ -120,11 +123,15 @@ fun StatusTab(
         Hero(text, toggle)
         Spacer(Modifier.height(16.dp))
         val busy = text.kind == HeroKind.CONNECTING
-        Box(Modifier.semantics { contentDescription = Strings.CONNECT_WITH }) {
+        Box(Modifier.semantics { contentDescription = text.profileLabel }) {
             ProfileButtons(status.selection?.profile, enabled = !busy && status.selection != null, pick)
         }
         Spacer(Modifier.height(12.dp))
-        status.address?.let { AddressCard(it, openAddress) }
+        text.hubs?.let {
+            HubsCard(it, openHubs)
+            Spacer(Modifier.height(2.dp))
+        }
+        status.address?.let { AddressCard(text.addressLabel, it, isFirst = text.hubs == null, openAddress) }
         Spacer(Modifier.height(2.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             status.selection?.let { selection ->
@@ -151,6 +158,31 @@ fun StatusTab(
             TextButton(editRules, Modifier.heightIn(min = 48.dp)) { Text(Strings.EDIT_RULES, fontWeight = FontWeight.SemiBold) }
         }
         error?.let { Text(it, Modifier.padding(bottom = 16.dp), color = LocalTunnelColors.current.down) }
+    }
+}
+
+/** How many hubs are connected and which can't be reached, with the way to the Hubs page. */
+@Composable
+private fun HubsCard(hubs: HubsSummary, manage: () -> Unit) {
+    val down = LocalTunnelColors.current.down
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = groupShape(0, 2), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Column(Modifier.semantics(mergeDescendants = true) {}) {
+                    Text(Strings.HUBS, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(hubs.count, style = MaterialTheme.typography.titleMedium)
+                }
+                hubs.problem?.let { problem ->
+                    Row(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(GroupnIcons.Warning, null, Modifier.size(14.dp), tint = down)
+                        Spacer(Modifier.width(4.dp))
+                        Text(problem, style = MaterialTheme.typography.labelMedium, color = down)
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            FilledTonalButton(manage) { Text(Strings.MANAGE_HUBS) }
+        }
     }
 }
 
@@ -292,8 +324,9 @@ private fun Hero(text: StatusText, toggle: () -> Unit) {
                 text.title,
                 style = MaterialTheme.typography.displaySmall,
                 color = if (text.kind == HeroKind.DOWN) tunnel.down else scheme.onSurface,
+                textAlign = TextAlign.Center,
             )
-            Text(text.subtitle, color = scheme.onSurfaceVariant)
+            Text(text.subtitle, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
         }
         Spacer(Modifier.height(12.dp))
         Surface(
@@ -343,18 +376,19 @@ private fun RouteRow(line: RouteLine) {
     }
 }
 
-/** My address with Copy; tapping the card opens Change my address. */
+/** My address with Copy; tapping the card opens Change my address. `isFirst` tops the group. */
 @Composable
-private fun AddressCard(address: String, change: () -> Unit) {
+private fun AddressCard(label: String, address: String, isFirst: Boolean, change: () -> Unit) {
+    val top = if (isFirst) 24.dp else 8.dp
     Surface(
         onClick = change,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(24.dp, 24.dp, 8.dp, 8.dp),
+        shape = RoundedCornerShape(top, top, 8.dp, 8.dp),
         modifier = Modifier.fillMaxWidth().semantics { onClick(Strings.CHANGE_MY_ADDRESS) { change(); true } },
     ) {
         Row(Modifier.padding(start = 20.dp, end = 8.dp).heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(Strings.MY_ADDRESS, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(address, style = AddressStyle)
             }
             CopyButton(address, Strings.copyThis(address))

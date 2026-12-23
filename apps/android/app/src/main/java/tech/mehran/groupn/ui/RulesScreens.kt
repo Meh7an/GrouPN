@@ -1,6 +1,7 @@
 package tech.mehran.groupn.ui
 
 import android.graphics.drawable.Drawable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +26,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -32,7 +34,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,17 +61,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import tech.mehran.groupn.Strings
 import tech.mehran.groupn.ui.theme.LocalTunnelColors
+import uniffi.mobile_core.HubRecord
 import uniffi.mobile_core.RuleList
 import uniffi.mobile_core.RuleRecord
 
@@ -84,22 +94,20 @@ fun RulesMenu(importFile: () -> Unit, exportFile: () -> Unit) {
     }
 }
 
+/**
+ * The Always or Never tag: teal and solid for Always, grey and dashed for Never, grey and dotted
+ * for a rule that does nothing now.
+ */
 @Composable
-fun AddRuleButton(add: () -> Unit) {
-    ExtendedFloatingActionButton(
-        onClick = add,
-        icon = { Icon(GroupnIcons.Plus, null) },
-        text = { Text(Strings.ADD_RULE) },
-        shape = RoundedCornerShape(20.dp),
-    )
-}
-
-/** The Always or Never tag: teal and solid for Always, grey and dashed for Never. */
-@Composable
-private fun ListTag(list: RuleList) {
+private fun ListTag(list: RuleList, isInactive: Boolean = false) {
     val tunnel = LocalTunnelColors.current
     val always = list == RuleList.ALWAYS
-    val color = if (always) tunnel.tunnel else tunnel.direct
+    val color = if (always && !isInactive) tunnel.tunnel else tunnel.direct
+    val dashes = when {
+        isInactive -> floatArrayOf(2f, 2f)
+        always -> null
+        else -> floatArrayOf(4f, 3f)
+    }
     Row(
         Modifier
             .border(1.dp, color, RoundedCornerShape(12.dp))
@@ -107,25 +115,33 @@ private fun ListTag(list: RuleList) {
             .clearAndSetSemantics { contentDescription = if (always) Strings.ALWAYS_TAG else Strings.NEVER_TAG },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(14.dp).height(2.dp).background(color))
+        Canvas(Modifier.width(14.dp).height(2.dp)) {
+            val effect = dashes?.let { lengths -> PathEffect.dashPathEffect(FloatArray(lengths.size) { lengths[it] * density }) }
+            drawLine(color, Offset(0f, center.y), Offset(size.width, center.y), strokeWidth = size.height, pathEffect = effect)
+        }
         Spacer(Modifier.width(6.dp))
         Text(if (always) Strings.ALWAYS else Strings.NEVER, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.SemiBold)
     }
 }
 
+/** What a domain, address or port rule's menu does. */
+class RuleActions(val edit: (RuleRecord) -> Unit, val move: (RuleRecord) -> Unit, val remove: (RuleRecord) -> Unit)
+
 /**
- * The Rules tab: the chips, the domain and address rules, then the app mode and the apps in it;
- * with no rule at all, the canvas's "No rules yet".
+ * The Rules tab: the chips, the domain, address and port rules, then the app mode and the apps in
+ * it; with no rule at all, the canvas's "No rules yet". With several `hubs` it says which one
+ * carries each rule.
  */
 @Composable
 fun RulesTab(
     rules: List<RuleRecord>,
+    hubs: List<HubRecord>,
     filter: RuleFilter,
     mode: AppMode,
     labels: Map<String, String>,
     icons: (String) -> Drawable?,
     show: (RuleFilter) -> Unit,
-    remove: (RuleRecord) -> Unit,
+    actions: RuleActions,
     pickMode: (AppMode) -> Unit,
     chooseApps: () -> Unit,
     add: () -> Unit,
@@ -145,11 +161,16 @@ fun RulesTab(
             Button(add, Modifier.heightIn(min = 56.dp)) { Text(Strings.ADD_RULE) }
             TextButton(importFile) { Text(Strings.IMPORT_A_RULES_FILE) }
             Spacer(Modifier.height(24.dp))
-            AppModeBlock(mode, emptyList(), labels, icons, pickMode, chooseApps, remove)
+            AppModeBlock(mode, emptyList(), labels, icons, pickMode, chooseApps, actions.remove)
         }
         return
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        if (hubs.size > 1) {
+            hubs.firstOrNull { it.selected }?.let {
+                Text(Strings.rulesUse(it.name), Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Row(Modifier.horizontalScroll(rememberScrollState()).semantics { contentDescription = Strings.SHOW }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RuleFilter.entries.forEach { chip ->
                 FilterChip(
@@ -165,10 +186,12 @@ fun RulesTab(
             SectionTitle(Strings.DOMAINS_AND_ADDRESSES)
             if (domains.isEmpty()) Placeholder(Strings.NO_DOMAIN_RULES)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                domains.forEachIndexed { index, rule -> DomainRow(rule, rules, groupShape(index, domains.size), remove) }
+                domains.forEachIndexed { index, rule ->
+                    DomainRow(RulesModel.row(rule, rules, hubs), groupShape(index, domains.size), actions)
+                }
             }
         }
-        AppModeBlock(mode, RulesModel.apps(shown), labels, icons, pickMode, chooseApps, remove)
+        AppModeBlock(mode, RulesModel.apps(shown), labels, icons, pickMode, chooseApps, actions.remove)
         Spacer(Modifier.height(96.dp))
     }
 }
@@ -181,16 +204,47 @@ private fun chipName(filter: RuleFilter) = when (filter) {
 }
 
 @Composable
-private fun DomainRow(rule: RuleRecord, all: List<RuleRecord>, shape: RoundedCornerShape, remove: (RuleRecord) -> Unit) {
+private fun DomainRow(row: RuleRow, shape: RoundedCornerShape, actions: RuleActions) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = shape, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start = 16.dp, end = 4.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-            ListTag(rule.list)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(rule.value, style = MaterialTheme.typography.bodyLarge)
-                Text(RulesModel.note(rule, all), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.padding(start = 16.dp, end = 4.dp).heightIn(min = 76.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).padding(vertical = 6.dp).semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ListTag(row.rule.list, row.isInactive)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(row.rule.value, style = MaterialTheme.typography.bodyLarge)
+                    Text(row.detail, color = muted)
+                    row.problem?.let { problem ->
+                        val tone = if (problem.isWarning) LocalTunnelColors.current.bypassed else muted
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (problem.isWarning) GroupnIcons.Warning else GroupnIcons.Info, null, Modifier.size(14.dp), tint = tone)
+                            Spacer(Modifier.width(4.dp))
+                            Text(problem.text, style = MaterialTheme.typography.labelMedium, color = tone)
+                        }
+                    }
+                }
             }
-            IconButton({ remove(rule) }) { Icon(GroupnIcons.Delete, Strings.remove(rule.value)) }
+            RuleMenu(row, actions)
+        }
+    }
+}
+
+@Composable
+private fun RuleMenu(row: RuleRow, actions: RuleActions) {
+    var menu by remember { mutableStateOf(false) }
+    val pick = { act: (RuleRecord) -> Unit ->
+        menu = false
+        act(row.rule)
+    }
+    Box {
+        IconButton({ menu = true }) { Icon(GroupnIcons.More, Strings.actionsFor(row.rule.value)) }
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem({ Text(Strings.EDIT_ITEM) }, { pick(actions.edit) })
+            DropdownMenuItem({ Text(if (row.isAlways) Strings.MOVE_TO_NEVER else Strings.MOVE_TO_ALWAYS) }, { pick(actions.move) })
+            DropdownMenuItem({ Text(Strings.remove(row.rule.value)) }, { pick(actions.remove) })
         }
     }
 }
@@ -263,62 +317,120 @@ fun ModeSwitchDialog(mode: AppMode, count: Int, confirm: () -> Unit, cancel: () 
     )
 }
 
-/** Add a rule: a domain or address, or apps through the picker. */
+/** Add or edit a rule: a domain, address, range or ports; a new one may be apps, through the picker. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddRuleSheet(add: (RuleList, String, Boolean, (String?) -> Unit) -> Unit, chooseApps: () -> Unit, close: () -> Unit) {
-    var value by remember { mutableStateOf("") }
-    var subdomains by remember { mutableStateOf(true) }
-    var list by remember { mutableStateOf(RuleList.ALWAYS) }
-    var error by remember { mutableStateOf<String?>(null) }
-    ModalBottomSheet(onDismissRequest = close) {
+fun RuleSheet(
+    form: RuleForm,
+    hubs: List<HubRecord>,
+    edit: ((RuleForm) -> RuleForm) -> Unit,
+    save: () -> Unit,
+    chooseApps: () -> Unit,
+    close: () -> Unit,
+) {
+    val editing = form.editing
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(Strings.ADD_A_RULE, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            val kinds = listOf(Strings.DOMAIN_OR_ADDRESS, Strings.APP_RULE)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = Strings.RULE_FOR }) {
-                kinds.forEachIndexed { index, kind ->
-                    SegmentedButton(index == 0, { if (index == 1) { close(); chooseApps() } }, SegmentedButtonDefaults.itemShape(index, kinds.size), icon = {}) {
-                        Text(kind)
+            Text(
+                editing?.let { Strings.editRule(it.value) } ?: Strings.ADD_A_RULE,
+                Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (editing == null) {
+                val kinds = listOf(Strings.DOMAIN_OR_ADDRESS, Strings.APP_RULE)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = Strings.RULE_FOR }) {
+                    kinds.forEachIndexed { index, kind ->
+                        SegmentedButton(index == 0, { if (index == 1) { close(); chooseApps() } }, SegmentedButtonDefaults.itemShape(index, kinds.size), icon = {}) {
+                            Text(kind)
+                        }
                     }
                 }
             }
+            // The field keeps its own text: one that waits for the model loses the cursor's place.
+            var value by remember { mutableStateOf(form.value) }
             OutlinedTextField(
                 value,
-                { value = it; error = null },
-                label = { Text(Strings.DOMAIN_OR_ADDRESS) },
-                isError = error != null,
-                supportingText = error?.let { message -> { Text(message) } },
+                {
+                    value = it
+                    edit { form -> form.copy(value = it) }
+                },
+                label = { Text(Strings.RULE_VALUE) },
+                isError = form.error != null,
+                supportingText = {
+                    Text(form.error ?: if (form.kind == RuleKind.PORTS) Strings.RULE_PORTS_NOTE else Strings.RULE_VALUE_HINT)
+                },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Uri,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(subdomains, role = Role.Switch) { subdomains = it },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(Strings.INCLUDE_SUBDOMAINS, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                Switch(subdomains, null)
+            if (form.kind == RuleKind.DOMAIN) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(form.subdomains, role = Role.Switch) { edit { form -> form.copy(subdomains = it) } },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(Strings.INCLUDE_SUBDOMAINS, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Switch(form.subdomains, null)
+                }
             }
             Column(Modifier.selectableGroup()) {
                 Text(Strings.ADD_TO, fontWeight = FontWeight.SemiBold)
                 listOf(RuleList.ALWAYS to Strings.ALWAYS_VIA_VPN, RuleList.NEVER to Strings.NEVER_VIA_VPN).forEach { (choice, label) ->
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(choice == list, role = Role.RadioButton) { list = choice },
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(choice == form.list, role = Role.RadioButton) { edit { it.copy(list = choice) } },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(choice == list, null)
+                        RadioButton(choice == form.list, null)
                         Spacer(Modifier.width(16.dp))
                         Text(label)
                     }
                 }
             }
-            Button(
-                { add(list, value, subdomains) { refusal -> if (refusal == null) close() else error = refusal } },
-                Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                enabled = value.isNotBlank(),
-            ) { Text(Strings.ADD_RULE) }
+            val through = form.through(hubs)
+            if (through.isNotEmpty()) ThroughField(through, form.hub) { hub -> edit { it.copy(hub = hub) } }
+            Button(save, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = form.canSave) {
+                Text(if (editing == null) Strings.ADD_RULE else Strings.SAVE_RULE)
+            }
+        }
+    }
+}
+
+/** The hub an *always* rule goes through, with what that means while the hub is off or down. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ThroughField(options: List<ThroughOption>, hub: String?, pick: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val chosen = options.firstOrNull { it.hub == hub } ?: options.first()
+    ExposedDropdownMenuBox(open, { open = it }) {
+        OutlinedTextField(
+            chosen.label,
+            {},
+            readOnly = true,
+            label = { Text(Strings.THROUGH) },
+            trailingIcon = { Icon(GroupnIcons.Expand, null) },
+            supportingText = chosen.note?.let { note -> { Text(note) } },
+            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+        )
+        ExposedDropdownMenu(open, { open = false }) {
+            options.forEach { option ->
+                val isChosen = option == chosen
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    onClick = {
+                        open = false
+                        pick(option.hub)
+                    },
+                    leadingIcon = { if (isChosen) Icon(GroupnIcons.Check, null, Modifier.size(18.dp)) else Spacer(Modifier.size(18.dp)) },
+                    modifier = Modifier.semantics { selected = isChosen },
+                )
+            }
         }
     }
 }

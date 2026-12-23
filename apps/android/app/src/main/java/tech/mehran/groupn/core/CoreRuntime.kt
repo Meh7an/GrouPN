@@ -80,9 +80,6 @@ interface CoreGateway {
     /** Reads a bundle without importing it; throws when the bytes are not a bundle. */
     fun preview(bundle: ByteArray): BundlePreview
 
-    /** Imports a GrouPN phone's bundle and the selection the next connect uses. */
-    fun import(bundle: ByteArray, selection: Selection)
-
     /** Changes the profile or the exit, in place while connected. */
     fun select(selection: Selection)
 }
@@ -97,7 +94,11 @@ interface NetworkGateway {
 
     fun services(): ServiceList
 
-    fun setServiceLevel(peer: String, protocol: ServiceProtocol, port: UShort, level: Level?)
+    /**
+     * Sets or, with null, clears this phone's level for a peer's service: while the hub of id
+     * `hub` is selected, or for every hub with null.
+     */
+    fun setServiceLevel(peer: String, protocol: ServiceProtocol, port: UShort, level: Level?, hub: String? = null)
 
     fun localServices(): List<LocalServiceRecord>
 
@@ -110,7 +111,11 @@ interface NetworkGateway {
 
     fun rules(): List<RuleRecord>
 
-    fun addRule(list: RuleList, value: String, subdomains: Boolean)
+    /** Adds a rule; an *always* one goes through the hub of id `hub`, or the selected one for null. */
+    fun addRule(list: RuleList, value: String, subdomains: Boolean, hub: String? = null)
+
+    /** Makes `rule` the one the other arguments say, in its place when it stays in its list. */
+    fun updateRule(rule: RuleRecord, list: RuleList, value: String, subdomains: Boolean, hub: String?)
 
     fun removeRule(rule: RuleRecord)
 
@@ -204,9 +209,6 @@ object CoreRuntime : CoreGateway, NetworkGateway, HubsGateway {
     }
 
     override fun preview(bundle: ByteArray): BundlePreview = previewBundle(bundle)
-
-    override fun import(bundle: ByteArray, selection: Selection) =
-        started().importBundle(bundle, selection)
 
     override fun select(selection: Selection) = started().select(selection)
 
@@ -316,9 +318,9 @@ object CoreRuntime : CoreGateway, NetworkGateway, HubsGateway {
 
     override fun services(): ServiceList = started().services()
 
-    override fun setServiceLevel(peer: String, protocol: ServiceProtocol, port: UShort, level: Level?) {
+    override fun setServiceLevel(peer: String, protocol: ServiceProtocol, port: UShort, level: Level?, hub: String?) {
         ensureVpn()
-        started().setServiceLevel(peer, protocol, port, level)
+        started().setServiceLevel(peer, protocol, port, level, hub)
     }
 
     override fun localServices(): List<LocalServiceRecord> = started().localServices()
@@ -332,9 +334,14 @@ object CoreRuntime : CoreGateway, NetworkGateway, HubsGateway {
 
     override fun rules(): List<RuleRecord> = started().rules()
 
-    override fun addRule(list: RuleList, value: String, subdomains: Boolean) {
+    override fun addRule(list: RuleList, value: String, subdomains: Boolean, hub: String?) {
         ensureVpn()
-        started().addRule(list, value, subdomains)
+        started().addRule(list, value, subdomains, hub)
+    }
+
+    override fun updateRule(rule: RuleRecord, list: RuleList, value: String, subdomains: Boolean, hub: String?) {
+        ensureVpn()
+        started().updateRule(rule, list, value, subdomains, hub)
     }
 
     override fun removeRule(rule: RuleRecord) {

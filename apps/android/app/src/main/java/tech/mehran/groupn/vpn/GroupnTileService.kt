@@ -15,6 +15,8 @@ import tech.mehran.groupn.MainActivity
 import tech.mehran.groupn.Strings
 import tech.mehran.groupn.core.CoreRuntime
 import tech.mehran.groupn.ui.HeroKind
+import tech.mehran.groupn.ui.HubState
+import tech.mehran.groupn.ui.Hubs
 import tech.mehran.groupn.ui.StatusText
 import uniffi.mobile_core.Status
 
@@ -22,8 +24,8 @@ import uniffi.mobile_core.Status
 data class TileLook(val state: Int, val subtitle: String, val opensApp: Boolean)
 
 /**
- * The quick-settings tile: connect and disconnect from the shade; with no bundle, or before
- * Android's VPN consent, it opens the app instead.
+ * The quick-settings tile: connect and disconnect the selected hub from the shade; with no bundle,
+ * or before Android's VPN consent, it opens the app instead. A long press opens the Hubs page.
  */
 class GroupnTileService : TileService() {
     private val main = Handler(Looper.getMainLooper())
@@ -67,6 +69,8 @@ class GroupnTileService : TileService() {
         tile.label = Strings.APP
         tile.state = look.state
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = look.subtitle
+        // A small tile shows no subtitle; a screen reader says it all the same.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) tile.stateDescription = look.subtitle
         tile.updateTile()
     }
 
@@ -94,12 +98,23 @@ class GroupnTileService : TileService() {
                 ?: return TileLook(Tile.STATE_UNAVAILABLE, Strings.TILE_NOT_SET_UP, opensApp = true)
             val text = StatusText.of(status, Notifications::clockTime)
             if (paused) return TileLook(Tile.STATE_ACTIVE, Strings.PAUSED_TITLE, opensApp = false)
+            val hub = Hubs.selectedName(status)
             return when (text.kind) {
-                HeroKind.CONNECTED -> TileLook(Tile.STATE_ACTIVE, Strings.tileConnected(StatusText.profileName(selection.profile)), false)
+                HeroKind.CONNECTED -> {
+                    val profile = StatusText.profileName(selection.profile)
+                    TileLook(Tile.STATE_ACTIVE, if (hub == null) Strings.tileConnected(profile) else Strings.tileHub(hub, profile), false)
+                }
                 HeroKind.CONNECTING -> TileLook(Tile.STATE_ACTIVE, text.title, false)
                 HeroKind.DOWN -> TileLook(Tile.STATE_ACTIVE, text.title, false)
-                HeroKind.OFF, HeroKind.OFF_RULES -> TileLook(Tile.STATE_INACTIVE, text.title, opensApp = needsConsent)
+                HeroKind.OFF, HeroKind.OFF_RULES ->
+                    TileLook(Tile.STATE_INACTIVE, if (hub == null) text.title else offText(status, hub), opensApp = needsConsent)
             }
+        }
+
+        /** "home off · office on". */
+        private fun offText(status: Status, hub: String): String {
+            val on = Hubs.others(status, HubState.CONNECTED)
+            return listOfNotNull(Strings.tileHubOff(hub), if (on.isEmpty()) null else Strings.tileHubsOn(on)).joinToString(" · ")
         }
     }
 }

@@ -40,7 +40,7 @@ for notifications after it; both can be declined.
 The **Status** tab has the round button, the state, and where traffic goes. The profile switch
 picks LAN, Internet or Full, and **Exit route** picks the exit when the profile has more than one.
 While connected, a notification shows the state; the quick-settings tile turns GrouPN on and off
-from the shade (add it from the quick-settings editor).
+from the shade (add it from the quick-settings editor), and a long press on it opens **Hubs**.
 
 **Off** keeps a narrow VPN up when always rules or kept services need it, and the notification
 says how many rules are active ("Off · 3 rules active"). With none, Off turns the VPN off entirely.
@@ -60,17 +60,33 @@ services still work) and back on when a chosen network returns. Android shows Wi
 with location access: choose precise location, then **Allow all the time**, so GrouPN can check
 the name with the app closed. If it cannot read the name, GrouPN stays on.
 
+## Several hubs
+
+A phone can join up to 8 hubs and stay connected to several at once. **Hubs** in the Status menu
+lists them; [usage.md](usage.md#several-hubs) explains the selected hub and what the others carry.
+
+- **Add hub** scans or opens another hub's bundle. A review page says whether it adds a hub or
+  replaces the keys and address of one you have; nothing changes before you confirm there.
+- The round button, the profile, the quick-settings tile, **Peers** and **Services** act on the
+  selected hub. Each other hub has its own **Connect** and **Disconnect** on the Hubs page.
+- **Use GrouPN on**, always-on and Android's own switch for the VPN cover every hub.
+- GrouPN tells you when a hub you did not select can't be reached and when it is back, under
+  **Settings**, with the other alerts.
+
 ## Peers and services
 
 The **Peers** tab lists every device on the overlay, with search; a peer's page shows its address
 and its services. The **Services** tab lists every service with its access level, and **This
-phone** announces services the phone itself offers. **My address** on Status copies the phone's
-address, and **Change my address** moves it to a free one.
+phone** announces services the phone itself offers. With several hubs, a level can hold for every
+hub or only while the selected one is. **My address** on Status copies the phone's address, and
+**Change my address** moves it to a free one.
 
 ## Routing rules
 
-The **Rules** tab holds domain and address rules (**Always** via VPN, **Never** via VPN) and app
-rules. Android gives a VPN one app list, so app rules use one mode at a time:
+The **Rules** tab holds domain, address and port rules (**Always** via VPN, **Never** via VPN) and
+app rules. With several hubs, **Through** sends an always rule through one of them
+([routing.md](routing.md#rules-for-one-hub)); app rules have no hub on a phone. Android gives a VPN
+one app list, so app rules use one mode at a time:
 
 - **All apps except these**: the chosen apps go direct;
 - **Only these apps**: only the chosen apps use the VPN, and while GrouPN is off they keep using
@@ -111,6 +127,13 @@ The admin switches the phone in the companion; its name, address and keys stay:
 
 The sing-box profiles keep working until step 4, so `groupn admin peer app NAME sing-box` undoes
 the switch.
+
+## Phones with an older kernel
+
+On a kernel older than 5.7 (**Settings > About phone** on the phone shows the version), GrouPN
+connects and applies rules, but it cannot keep its own calls to a hub inside the VPN, so it makes
+none: Peers, the service list, a new address and announced services do not work, and the app says
+why.
 
 ## Not on the phone
 

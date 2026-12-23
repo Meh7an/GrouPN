@@ -1,5 +1,6 @@
 package tech.mehran.groupn.ui
 
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import tech.mehran.groupn.Strings
@@ -27,6 +28,7 @@ sealed interface Loaded<out T> {
 /** What a failed call says to the user. */
 fun failure(error: Exception): Loaded.Failed = when (error) {
     is CoreException.Offline -> Loaded.Failed(Strings.OFFLINE, offline = true)
+    is CoreException.Unsupported -> Loaded.Failed(Strings.OLD_KERNEL, offline = false)
     is CoreException.AddressTaken -> Loaded.Failed(Strings.addressTakenBy(error.by), offline = false)
     is CoreException.AdminOnly -> Loaded.Failed(Strings.ADMIN_ONLY_ADDRESS, offline = false)
     is CoreException.Invalid -> Loaded.Failed(error.reason, offline = false)
@@ -53,40 +55,90 @@ class NetworkModel(private val gateway: NetworkGateway, private val background: 
     /** A change that failed, shown until dismissed. */
     val message: StateFlow<String?> = messageFlow
 
+    /** The selected hub, whose peers and services the lists are; null until the first is known. */
+    @Volatile
+    private var hub: String? = null
+
+    /** Whether a change of level is on its way; one goes at a time, as each may take two calls. */
+    private val levelBusy = AtomicBoolean(false)
+
+    /** Another hub's lists go when the selected hub changes, before the new ones are read. */
+    fun showHub(id: String?) {
+        if (id == hub) return
+        val changed = hub != null
+        hub = id
+        if (!changed) return
+        peersFlow.value = Loaded.Loading
+        servicesFlow.value = Loaded.Loading
+    }
+
     fun refreshPeers() = background {
-        peersFlow.value = try {
-            Loaded.Ready(gateway.peers().sortedBy { it.name })
-        } catch (error: Exception) {
-            failure(error)
-        }
+        read(peersFlow) { gateway.peers().sortedWith(compareBy(PeerRecord::name, PeerRecord::address)) }
     }
 
     /** Reads the services and this phone's own; "Check again" too, since the server probes them. */
     fun refreshServices() = background {
-        servicesFlow.value = try {
-            Loaded.Ready(gateway.services())
+        read(servicesFlow, gateway::services)
+        localFlow.value = runCatching { gateway.localServices() }.getOrDefault(localFlow.value)
+    }
+
+    /** Shows what `call` reads, unless another hub was selected meanwhile. */
+    private fun <T> read(into: MutableStateFlow<Loaded<T>>, call: () -> T) {
+        val asked = hub
+        val answer: Loaded<T> = try {
+            Loaded.Ready(call())
         } catch (error: Exception) {
             failure(error)
         }
-        localFlow.value = runCatching { gateway.localServices() }.getOrDefault(localFlow.value)
+        if (asked == hub) into.value = answer
     }
 
     fun search(text: String) {
         queryFlow.value = text
     }
 
-    /** Sets or, with null, clears this phone's level for a peer's service, then reads the list again. */
-    fun setLevel(service: ServiceRecord, level: Level?) = background {
-        try {
-            gateway.setServiceLevel(service.peer, service.protocol, service.port, level)
-        } catch (error: Exception) {
-            messageFlow.value = failure(error).message
-            return@background
-        }
-        servicesFlow.value = try {
-            Loaded.Ready(gateway.services())
-        } catch (error: Exception) {
-            failure(error)
+    /**
+     * Sets or, with null, clears this phone's level for a peer's service, for the selected hub
+     * alone where the level is; then reads the list again.
+     */
+    fun setLevel(service: ServiceRecord, level: Level?) = changeLevel(
+        when {
+            !service.localForHub -> listOf(LevelChange(level, forHub = false))
+            // Clearing only the hub's level would bring back one set for every hub.
+            level == null -> listOf(LevelChange(null, forHub = true), LevelChange(null, forHub = false))
+            else -> listOf(LevelChange(level, forHub = true))
+        },
+        service,
+    )
+
+    /**
+     * Makes this phone's level for a service count only while the selected hub is selected, or for
+     * every hub again. The new one is set before the old one is cleared, so that the service keeps
+     * its level throughout.
+     */
+    fun setHubOnly(service: ServiceRecord, hubOnly: Boolean) {
+        val level = service.local ?: return
+        if (service.localForHub == hubOnly) return
+        changeLevel(listOf(LevelChange(level, forHub = hubOnly), LevelChange(null, forHub = !hubOnly)), service)
+    }
+
+    private class LevelChange(val level: Level?, val forHub: Boolean)
+
+    private fun changeLevel(changes: List<LevelChange>, service: ServiceRecord) {
+        val selected = hub
+        if (changes.any { it.forHub } && selected == null) return
+        if (!levelBusy.compareAndSet(false, true)) return
+        background {
+            try {
+                changes.forEach { change ->
+                    gateway.setServiceLevel(service.peer, service.protocol, service.port, change.level, if (change.forHub) selected else null)
+                }
+            } catch (error: Exception) {
+                messageFlow.value = failure(error).message
+            } finally {
+                levelBusy.set(false)
+            }
+            read(servicesFlow, gateway::services)
         }
     }
 
@@ -121,6 +173,12 @@ class NetworkModel(private val gateway: NetworkGateway, private val background: 
             if (text.isEmpty()) return peers
             return peers.filter { it.name.contains(text, ignoreCase = true) || it.address.contains(text) }
         }
+
+        /**
+         * The address of the peer a service names; null when no peer or more than one has the
+         * name, since services do not say which.
+         */
+        fun addressOf(peers: List<PeerRecord>, name: String): String? = peers.singleOrNull { it.name == name }?.address
 
         /** `peer`'s services, by name. */
         fun servicesOf(list: ServiceList, peer: String): List<ServiceRecord> =

@@ -8,30 +8,52 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tech.mehran.groupn.core.CoreGateway
+import tech.mehran.groupn.core.HubsGateway
 import uniffi.mobile_core.BundleKind
 import uniffi.mobile_core.BundlePreview
 import uniffi.mobile_core.Connection
+import uniffi.mobile_core.CoreException
 import uniffi.mobile_core.ExitRoute
+import uniffi.mobile_core.HubImport
+import uniffi.mobile_core.HubPreview
 import uniffi.mobile_core.Profile
 import uniffi.mobile_core.Routes
 import uniffi.mobile_core.Selection
 import uniffi.mobile_core.Status
 
 class AppModelTest {
-    private class FakeCore(var kind: BundleKind = BundleKind.GROUPN_PHONE) : CoreGateway {
+    private class FakeCore(var kind: BundleKind = BundleKind.GROUPN_PHONE) : CoreGateway, HubsGateway {
         val flow = MutableStateFlow<Status?>(status(null))
         override val status: StateFlow<Status?> = flow
         val imported = mutableListOf<Selection>()
+        val names = mutableListOf<String?>()
+        var found = HubPreview("id-office", "office", replaces = false)
+        var refusal: Exception? = null
 
         override fun preview(bundle: ByteArray): BundlePreview {
             if (bundle.decodeToString() == "junk") throw IllegalArgumentException("not a bundle")
             return BundlePreview("phone-04", kind, "10.66.0.24", listOf(ExitRoute.REALITY, ExitRoute.CDN))
         }
 
-        override fun import(bundle: ByteArray, selection: Selection) {
+        override fun previewHub(bundle: ByteArray) = found
+
+        override fun importHub(bundle: ByteArray, selection: Selection, name: String?): HubImport {
+            refusal?.let { throw it }
             imported += selection
-            flow.value = status(selection)
+            names += name
+            if (flow.value?.selection == null) flow.value = status(selection)
+            return HubImport(found.id, name ?: found.name, selected = false, wasOn = false)
         }
+
+        override fun connectHub(id: String) = error("the activity connects it")
+
+        override fun disconnectHub(id: String) = Unit
+
+        override fun selectHub(id: String) = Unit
+
+        override fun renameHub(id: String, name: String) = name
+
+        override fun removeHub(id: String) = Unit
 
         override fun select(selection: Selection) {
             flow.value = status(selection)
@@ -56,7 +78,7 @@ class AppModelTest {
     @Test
     fun firstRunScansThenReviewsAGroupnPhonesBundle() {
         val core = FakeCore()
-        val model = AppModel(core, FakePermissions())
+        val model = AppModel(core, core, FakePermissions())
         model.open()
         assertEquals(Screen.Scan, model.screen.value)
 
@@ -72,7 +94,7 @@ class AppModelTest {
     @Test
     fun aBundleForAnotherDeviceOrNoBundleShowsWhy() {
         val core = FakeCore(BundleKind.COMPUTER)
-        val model = AppModel(core, FakePermissions())
+        val model = AppModel(core, core, FakePermissions())
 
         model.read("bundle".toByteArray())
         assertEquals(BundleKind.COMPUTER, (model.screen.value as Screen.WrongBundle).preview?.kind)
@@ -87,7 +109,7 @@ class AppModelTest {
     fun importAsksLocalNetworkThenVpnThenStartsAndAsksNotifications() {
         val core = FakeCore()
         val permissions = FakePermissions(localNetwork = true)
-        val model = AppModel(core, permissions)
+        val model = AppModel(core, core, permissions)
         model.read("bundle".toByteArray())
 
         model.importAndConnect()
@@ -109,7 +131,8 @@ class AppModelTest {
 
     @Test
     fun aRefusedVpnShowsTheRefusalAndTryAgainAsksAgain() {
-        val model = AppModel(FakeCore(), FakePermissions())
+        val core = FakeCore()
+        val model = AppModel(core, core, FakePermissions())
         model.read("bundle".toByteArray())
         model.importAndConnect()
         model.askVpnNow()
@@ -126,7 +149,7 @@ class AppModelTest {
         val core = FakeCore()
         core.flow.value = status(Selection(Profile.LAN, ExitRoute.REALITY))
         val permissions = FakePermissions(notifications = false)
-        val model = AppModel(core, permissions)
+        val model = AppModel(core, core, permissions)
         model.open()
         assertEquals(Screen.Status, model.screen.value)
 
@@ -145,7 +168,7 @@ class AppModelTest {
     fun theProfileButtonsAndTheExitSheetSelectInPlace() {
         val core = FakeCore()
         core.flow.value = status(Selection(Profile.LAN, ExitRoute.CDN))
-        val model = AppModel(core, FakePermissions())
+        val model = AppModel(core, core, FakePermissions())
 
         model.select(Profile.INTERNET)
         model.selectExit(ExitRoute.REALITY)
@@ -157,7 +180,7 @@ class AppModelTest {
     fun aRefusalWhileAnotherVpnIsUpAsksToTurnItOff() {
         val core = FakeCore()
         core.flow.value = status(Selection(Profile.LAN, ExitRoute.REALITY))
-        val model = AppModel(core, FakePermissions(other = AnotherVpn("sing-box")))
+        val model = AppModel(core, core, FakePermissions(other = AnotherVpn("sing-box")))
         model.open()
         model.connect()
 
@@ -173,11 +196,11 @@ class AppModelTest {
     fun backLeavesDetailScreensThenTabsThenTheApp() {
         val core = FakeCore()
         core.flow.value = status(Selection(Profile.LAN, ExitRoute.REALITY))
-        val model = AppModel(core, FakePermissions())
+        val model = AppModel(core, core, FakePermissions())
         model.open()
 
         model.openTab(Tab.PEERS)
-        model.open(Screen.Peer("desk-01"))
+        model.open(Screen.Peer("10.66.0.22"))
         assertTrue(model.back())
         assertEquals(Screen.Status, model.screen.value)
         assertEquals(Tab.PEERS, model.tab.value)
@@ -190,6 +213,121 @@ class AppModelTest {
         assertEquals(Screen.Settings, model.screen.value)
         assertTrue(model.back())
         assertFalse(model.back())
+    }
+
+    /** A model on a phone that has home, with a bundle for another hub read from Hubs. */
+    private fun reviewing(core: FakeCore, permissions: FakePermissions = FakePermissions(vpnConsent = false, notifications = false)): AppModel {
+        core.flow.value = SomeHubs.three()
+        return AppModel(core, core, permissions).also {
+            it.open()
+            it.openHubs()
+            it.openImport()
+            it.read("bundle".toByteArray())
+        }
+    }
+
+    private fun AppModel.review() = (screen.value as Screen.AddHub).review
+
+    @Test
+    fun aSecondBundleIsReviewedAndOnlyAddedOnTheUsersWord() {
+        val core = FakeCore()
+        val model = reviewing(core)
+
+        assertEquals("office", model.review().name)
+        assertTrue(core.imported.isEmpty())
+        model.nameHub("my office")
+        assertEquals("A name can't contain spaces. Try my-office.", model.review().nameError)
+        model.importHub(connects = true)
+        assertTrue("a bad name stops the import", core.imported.isEmpty())
+
+        model.nameHub(" work ")
+        model.importHub(connects = false)
+        assertEquals(listOf<String?>("work"), core.names)
+        assertEquals(Screen.Hubs, model.screen.value)
+        assertNull(model.request.value)
+    }
+
+    @Test
+    fun addAndConnectAsksForTheVpnThenConnectsThatHub() {
+        val core = FakeCore()
+        val permissions = FakePermissions(vpnConsent = true, notifications = false)
+        val model = reviewing(core, permissions)
+
+        model.importHub(connects = true)
+        assertEquals(Request.Vpn, model.request.value)
+        model.vpnAnswered(true)
+
+        assertEquals(Request.ConnectHub("id-office"), model.request.value)
+        assertEquals(Screen.Hubs, model.screen.value)
+    }
+
+    @Test
+    fun aBundleForAHubHereAsksToReplaceItAndKeepsItsName() {
+        val core = FakeCore()
+        core.found = HubPreview("id-office", "office", replaces = true)
+        val model = reviewing(core)
+
+        assertTrue(model.review().replaces)
+        assertEquals("10.201.1.31", model.review().addressNow)
+        assertTrue(core.imported.isEmpty())
+        model.importHub(connects = false)
+
+        assertEquals(listOf<String?>(null), core.names)
+        assertEquals(Screen.Hubs, model.screen.value)
+    }
+
+    @Test
+    fun aRefusedImportStaysOnTheReviewWithTheReason() {
+        val core = FakeCore()
+        core.refusal = CoreException.Failed("no room")
+        val model = reviewing(core)
+
+        model.importHub(connects = true)
+
+        assertEquals("Couldn't import the bundle: no room", model.review().error)
+        assertFalse(model.review().importing)
+        assertNull(model.request.value)
+    }
+
+    @Test
+    fun backFromAnImportReturnsToWhereItStarted() {
+        val model = reviewing(FakeCore())
+        assertEquals("Back to Hubs", model.importBackLabel)
+        assertTrue(model.back())
+        assertEquals(Screen.Hubs, model.screen.value)
+        assertTrue(model.back())
+        assertEquals(Screen.Status, model.screen.value)
+
+        model.openImport()
+        assertTrue(model.back())
+        assertEquals(Screen.Status, model.screen.value)
+    }
+
+    @Test
+    fun theTilesLongPressOpensHubsOnlyOnceThereIsOne() {
+        val core = FakeCore()
+        val model = AppModel(core, core, FakePermissions())
+        model.open()
+        model.openHubs()
+        assertEquals(Screen.Scan, model.screen.value)
+
+        core.flow.value = SomeHubs.three()
+        model.openHubs()
+        assertEquals(Screen.Hubs, model.screen.value)
+    }
+
+    @Test
+    fun aHubsConnectWaitsForTheRefusedVpnAndReturnsToHubs() {
+        val core = FakeCore()
+        core.flow.value = SomeHubs.three()
+        val model = AppModel(core, core, FakePermissions())
+        model.openHubs()
+        model.connectHub("id-lab")
+
+        model.vpnAnswered(false)
+        assertEquals(Screen.VpnRefused, model.screen.value)
+        assertTrue(model.back())
+        assertEquals(Screen.Hubs, model.screen.value)
     }
 
     companion object {

@@ -35,6 +35,9 @@ object GroupnIcons {
     val Check = line("M20 6 9 17l-5-5", width = 2.5f)
     val Wifi = line("M12 20h.01", "M2 8.82a15 15 0 0 1 20 0", "M5 12.86a10 10 0 0 1 14 0", "M8.5 16.43a5 5 0 0 1 7 0")
     val ImportExport = line("m21 16-4 4-4-4", "M17 20V4", "m3 8 4-4 4 4", "M7 4v16")
+    val Warning = line("m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "M12 9v4", "M12 17h.01", width = 2.5f)
+    val Info = line("M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0z", "M12 16v-4", "M12 8h.01", width = 2.5f)
+    val Expand = line("m6 9 6 6 6-6", width = 2.25f)
     val Chevron = line("m9 18 6-6-6-6")
     val Delete = line("M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2")
 

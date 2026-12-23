@@ -16,7 +16,13 @@ enum class LineStyle { THROUGH, DIRECT, PENDING, UNREACHABLE, BYPASSED }
 
 data class RouteLine(val label: String, val style: LineStyle)
 
-/** What the Status screen and the notification say about a status. */
+/** The Status tab's Hubs row: "2 of 3 connected" and "office can't be reached". */
+data class HubsSummary(val count: String, val problem: String?)
+
+/**
+ * What the Status screen and the notification say about a status: the selected hub's, naming the
+ * hubs only on a phone with several.
+ */
 data class StatusText(
     val kind: HeroKind,
     val title: String,
@@ -24,102 +30,155 @@ data class StatusText(
     val button: String,
     val routes: List<RouteLine>,
     val rulesLine: String,
+    /** The profile buttons' accessible name. */
+    val profileLabel: String,
+    val addressLabel: String,
+    /** Null with one hub. */
+    val hubs: HubsSummary?,
 ) {
     /** Whether the hero's button disconnects (or cancels) rather than connects. */
     val stops: Boolean get() = kind == HeroKind.CONNECTED || kind == HeroKind.CONNECTING || kind == HeroKind.DOWN
 
     val routesLabel: String get() = Strings.routesNow(routes.map { it.label })
 
+    private class Hero(val kind: HeroKind, val title: String, val subtitle: String, val button: String, val routes: List<RouteLine>)
+
     companion object {
         /** `time` turns Unix seconds into the phone's clock time, such as 09:14. */
         fun of(status: Status, time: (Long) -> String): StatusText {
-            val always = status.alwaysRules.toInt()
-            val never = status.neverRules.toInt()
-            val kept = status.servicesKept.toInt()
-            val rulesLine = rulesLine(always, never)
-            return when (val connection = status.connection) {
-                is Connection.Connected -> StatusText(
+            val hub = Hubs.selectedName(status)
+            val hero = hero(status, hub, time)
+            val isOff = hero.kind == HeroKind.OFF || hero.kind == HeroKind.OFF_RULES
+            return StatusText(
+                hero.kind,
+                hero.title,
+                hero.subtitle,
+                hero.button,
+                hero.routes,
+                rulesLine(status.alwaysRules.toInt(), status.neverRules.toInt()),
+                profileLabel = when {
+                    hub == null -> Strings.CONNECT_WITH
+                    isOff -> Strings.connectHubWith(hub)
+                    else -> Strings.PROFILE
+                },
+                addressLabel = hub?.let(Strings::myAddressOn) ?: Strings.MY_ADDRESS,
+                hubs = hub?.let { summary(status) },
+            )
+        }
+
+        private fun hero(status: Status, hub: String?, time: (Long) -> String): Hero =
+            when (val connection = status.connection) {
+                is Connection.Connected -> Hero(
                     HeroKind.CONNECTED,
-                    Strings.CONNECTED,
+                    hub?.let(Strings::connectedTo) ?: Strings.CONNECTED,
                     Strings.profileSince(profileName(connection.selection.profile), time(connection.since)),
                     Strings.DISCONNECT,
-                    connectedLines(status, connection.selection),
-                    rulesLine,
+                    connectedLines(status, hub, connection.selection),
                 )
-                is Connection.Connecting -> StatusText(
+                is Connection.Connecting -> Hero(
                     HeroKind.CONNECTING,
                     Strings.CONNECTING,
                     Strings.profileOnly(profileName(connection.selection.profile)),
                     Strings.CANCEL,
-                    listOf(RouteLine(Strings.STARTING_TUNNEL, LineStyle.PENDING)),
-                    rulesLine,
+                    listOf(RouteLine(Strings.STARTING_TUNNEL, LineStyle.PENDING)) + hub?.let { lanLines(status, it, null) }.orEmpty(),
                 )
-                is Connection.Reconnecting -> StatusText(
+                is Connection.Reconnecting -> Hero(
                     HeroKind.CONNECTING,
                     Strings.RECONNECTING,
                     Strings.profileOnly(profileName(connection.selection.profile)),
                     Strings.CANCEL,
-                    connectedLines(status, connection.selection),
-                    rulesLine,
+                    connectedLines(status, hub, connection.selection),
                 )
-                is Connection.Down -> StatusText(
+                is Connection.Down -> Hero(
                     HeroKind.DOWN,
                     Strings.VPN_DOWN,
                     Strings.profileOnly(profileName(connection.selection.profile)),
                     Strings.DISCONNECT,
-                    connectedLines(status, connection.selection),
-                    rulesLine,
+                    connectedLines(status, hub, connection.selection),
                 )
-                Connection.Off -> offText(status, always, kept, rulesLine)
+                Connection.Off -> offHero(status, hub)
             }
-        }
 
-        private fun offText(status: Status, always: Int, kept: Int, rulesLine: String): StatusText {
-            if (always == 0 && kept == 0) {
-                return StatusText(
-                    HeroKind.OFF,
-                    Strings.OFF,
-                    Strings.NOTHING_THROUGH,
-                    Strings.CONNECT,
-                    listOf(RouteLine(Strings.EVERYTHING_DIRECT, LineStyle.DIRECT)),
-                    rulesLine,
-                )
-            }
+        private fun offHero(status: Status, hub: String?): Hero {
+            val always = status.alwaysRules.toInt()
+            val kept = status.servicesKept.toInt()
+            val hasRules = always > 0 || kept > 0
+            val connected = Hubs.others(status, HubState.CONNECTED)
             val exit = exitName(status.selection?.exit ?: ExitRoute.REALITY)
             val lines = buildList {
+                hub?.let { addAll(lanLines(status, it, null)) }
                 if (always > 0) add(RouteLine("${Strings.alwaysRules(always)} · through $exit", LineStyle.THROUGH))
                 if (kept > 0) add(RouteLine("${Strings.keptServices(kept)} · through the VPN", LineStyle.THROUGH))
-                add(RouteLine(Strings.EVERYTHING_ELSE_DIRECT, LineStyle.DIRECT))
+                val rest = if (hasRules || connected.isNotEmpty()) Strings.EVERYTHING_ELSE_DIRECT else Strings.EVERYTHING_DIRECT
+                add(RouteLine(rest, LineStyle.DIRECT))
             }
-            return StatusText(
-                HeroKind.OFF_RULES,
-                Strings.offWithRules(always + kept),
-                Strings.ALWAYS_STILL_USE,
+            return Hero(
+                if (hasRules) HeroKind.OFF_RULES else HeroKind.OFF,
+                when {
+                    hub != null -> Strings.hubIsOff(hub)
+                    hasRules -> Strings.offWithRules(always + kept)
+                    else -> Strings.OFF
+                },
+                when {
+                    connected.isNotEmpty() -> Strings.hubsStayConnected(connected)
+                    hasRules -> Strings.ALWAYS_STILL_USE
+                    else -> Strings.NOTHING_THROUGH
+                },
                 Strings.CONNECT,
                 lines,
-                rulesLine,
             )
         }
 
-        private fun connectedLines(status: Status, selection: Selection): List<RouteLine> {
+        private fun connectedLines(status: Status, hub: String?, selection: Selection): List<RouteLine> {
             val exit = exitName(selection.exit)
             val always = status.alwaysRules.toInt()
             val never = status.neverRules.toInt()
             val routes = status.routes
             return buildList {
-                routes.lan?.let { add(line("LAN", it, "through the VPN")) }
-                routes.internet?.let { add(line("Internet", it, "through $exit")) }
+                if (hub == null) {
+                    routes.lan?.let { add(line("LAN", it, "through the VPN")) }
+                    routes.internet?.let { add(line("Internet", it, "through $exit")) }
+                } else {
+                    addAll(lanLines(status, hub, routes.lan))
+                    routes.internet?.let { add(line("Internet", it, "$hub, through $exit")) }
+                }
                 if (always > 0) routes.always?.let { add(line(Strings.alwaysRules(always), it, "through $exit")) }
                 if (never > 0) routes.never?.let { add(line(Strings.neverRules(never), it, "through $exit")) }
             }
         }
 
-        private fun line(what: String, state: RouteState, through: String): RouteLine = when (state) {
-            RouteState.THROUGH -> RouteLine("$what · $through", LineStyle.THROUGH)
-            RouteState.DIRECT -> RouteLine("$what · direct", LineStyle.DIRECT)
-            RouteState.WAITING -> RouteLine("$what · waiting for the tunnel", LineStyle.PENDING)
-            RouteState.UNREACHABLE -> RouteLine("$what · unreachable until it is back", LineStyle.UNREACHABLE)
-            RouteState.BYPASSED -> RouteLine("$what · direct for now", LineStyle.BYPASSED)
+        /**
+         * The LAN lines with several hubs: one for the LANs that get through, `selected` being
+         * that of the selected `hub`, then one for each that waits or can't be reached.
+         */
+        private fun lanLines(status: Status, hub: String, selected: RouteState?): List<RouteLine> {
+            val connected = Hubs.others(status, HubState.CONNECTED)
+            val through = if (selected == RouteState.THROUGH) listOf(hub) + connected else connected
+            val waiting = Hubs.others(status, HubState.CONNECTING) + Hubs.others(status, HubState.RECONNECTING)
+            return buildList {
+                if (through.isNotEmpty()) add(RouteLine("LAN · ${Strings.joinNames(through)}", LineStyle.THROUGH))
+                if (selected != null && selected != RouteState.THROUGH) add(line("LAN · $hub", selected, "", ", "))
+                waiting.forEach { add(line("LAN · $it", RouteState.WAITING, "", ", ")) }
+                Hubs.others(status, HubState.UNREACHABLE).forEach {
+                    add(RouteLine("LAN · ${Strings.hubUnreachable(it)}", LineStyle.UNREACHABLE))
+                }
+            }
+        }
+
+        private fun summary(status: Status): HubsSummary {
+            val unreachable = Hubs.others(status, HubState.UNREACHABLE)
+            return HubsSummary(
+                Strings.hubsConnected(Hubs.connectedCount(status.hubs), status.hubs.size),
+                if (unreachable.isEmpty()) null else Strings.hubUnreachable(Strings.joinNames(unreachable)),
+            )
+        }
+
+        private fun line(what: String, state: RouteState, through: String, separator: String = " · "): RouteLine = when (state) {
+            RouteState.THROUGH -> RouteLine("$what$separator$through", LineStyle.THROUGH)
+            RouteState.DIRECT -> RouteLine("$what${separator}direct", LineStyle.DIRECT)
+            RouteState.WAITING -> RouteLine("$what${separator}waiting for the tunnel", LineStyle.PENDING)
+            RouteState.UNREACHABLE -> RouteLine("$what${separator}unreachable until it is back", LineStyle.UNREACHABLE)
+            RouteState.BYPASSED -> RouteLine("$what${separator}direct for now", LineStyle.BYPASSED)
         }
 
         private fun rulesLine(always: Int, never: Int): String = when {

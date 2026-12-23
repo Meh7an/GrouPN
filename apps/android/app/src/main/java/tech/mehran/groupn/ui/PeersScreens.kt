@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +29,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,11 +54,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -131,12 +137,38 @@ private fun PresenceDot(online: Boolean, size: Int = 12) {
     }
 }
 
-/** The Peers tab: search, then each peer with its address and state. */
+/** Whose lists these are, on a phone with several hubs, and the way to another hub's. */
 @Composable
-fun PeersTab(peers: Loaded<List<PeerRecord>>, query: String, search: (String) -> Unit, open: (PeerRecord) -> Unit, retry: () -> Unit) {
+private fun HubLine(text: String, changeHub: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(changeHub, Modifier.heightIn(min = 48.dp)) { Text(Strings.CHANGE_HUB) }
+    }
+}
+
+/**
+ * The Peers tab: search, then each peer with its address and state. `hub` is the selected hub's
+ * name where there are several, and `address` this phone's there.
+ */
+@Composable
+fun PeersTab(
+    peers: Loaded<List<PeerRecord>>,
+    hub: String?,
+    address: String?,
+    query: String,
+    search: (String) -> Unit,
+    changeHub: () -> Unit,
+    open: (PeerRecord) -> Unit,
+    retry: () -> Unit,
+) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        SearchField(query, Strings.PEER_SEARCH_HINT, Strings.SEARCH_PEERS, search)
-        Spacer(Modifier.height(12.dp))
+        SearchField(query, Strings.peerSearchHint(address), Strings.SEARCH_PEERS, search)
+        if (hub == null) {
+            Spacer(Modifier.height(12.dp))
+        } else {
+            val count = (peers as? Loaded.Ready)?.value?.let { all -> Strings.peersOn(all.size, hub, all.count { it.online }) }
+            HubLine(count ?: Strings.peersOf(hub), changeHub)
+        }
         when (peers) {
             Loaded.Loading -> Placeholder(Strings.LOADING)
             is Loaded.Failed -> Placeholder(if (peers.offline) Strings.PEERS_OFFLINE else peers.message, Strings.TRY_AGAIN, retry)
@@ -146,7 +178,7 @@ fun PeersTab(peers: Loaded<List<PeerRecord>>, query: String, search: (String) ->
                     Placeholder(if (peers.value.isEmpty()) Strings.NO_PEERS else Strings.NO_MATCH)
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        itemsIndexed(shown, key = { _, peer -> peer.name }) { index, peer ->
+                        itemsIndexed(shown, key = { _, peer -> peer.address }) { index, peer ->
                             PeerRow(peer, groupShape(index, shown.size)) { open(peer) }
                         }
                     }
@@ -241,10 +273,12 @@ private fun ReachLine(service: ServiceRecord) {
     val tunnel = LocalTunnelColors.current
     val port = "${protocolName(service.protocol)} ${service.port}"
     when (service.reach) {
-        ServiceReach.REACHABLE -> Row(verticalAlignment = Alignment.CenterVertically) {
+        ServiceReach.REACHABLE -> FlowRow {
             Text("$port · ", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Icon(GroupnIcons.Check, null, Modifier.size(14.dp), tint = tunnel.tunnel)
-            Text(" ${Strings.REACHABLE}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(GroupnIcons.Check, null, Modifier.size(14.dp), tint = tunnel.tunnel)
+                Text(" ${Strings.REACHABLE}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         ServiceReach.UNREACHABLE -> Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(GroupnIcons.Close, null, Modifier.size(14.dp), tint = tunnel.down)
@@ -260,19 +294,29 @@ fun protocolName(protocol: ServiceProtocol) = when (protocol) {
     ServiceProtocol.UDP -> "UDP"
 }
 
-/** The Services tab: each peer's services with this phone's access level, then this phone's own. */
+/**
+ * The Services tab: each peer's services with this phone's access level, then this phone's own.
+ * `hub` is the selected hub's name where there are several.
+ */
 @Composable
 fun ServicesTab(
     services: Loaded<ServiceList>,
     peers: List<PeerRecord>,
     local: List<LocalServiceRecord>,
+    hub: String?,
+    changeHub: () -> Unit,
     setLevel: (ServiceRecord, Level?) -> Unit,
+    setHubOnly: (ServiceRecord, Boolean) -> Unit,
     addService: () -> Unit,
     removeLocal: (LocalServiceRecord) -> Unit,
     announce: (LocalServiceRecord, Boolean) -> Unit,
     retry: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        hub?.let {
+            val count = (services as? Loaded.Ready)?.value?.services?.size
+            HubLine(if (count == null) Strings.servicesOf(it) else Strings.servicesOn(count, it), changeHub)
+        }
         when (services) {
             Loaded.Loading -> Placeholder(Strings.LOADING)
             is Loaded.Failed -> Placeholder(services.message, Strings.TRY_AGAIN, retry)
@@ -281,11 +325,11 @@ fun ServicesTab(
                 val groups = NetworkModel.byPeer(services.value)
                 if (groups.isEmpty()) Placeholder(Strings.NO_SERVICES)
                 groups.forEach { (peer, list) ->
-                    val address = peers.firstOrNull { it.name == peer }?.address
+                    val address = NetworkModel.addressOf(peers, peer)
                     SectionTitle(if (address != null) "$peer · $address" else peer)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         list.forEachIndexed { index, service ->
-                            ServiceRow(service, address, groupShape(index, list.size), setLevel)
+                            ServiceRow(service, address, hub, groupShape(index, list.size), setLevel, setHubOnly)
                         }
                     }
                 }
@@ -321,16 +365,26 @@ fun ServicesTab(
 }
 
 @Composable
-private fun ServiceRow(service: ServiceRecord, address: String?, shape: RoundedCornerShape, setLevel: (ServiceRecord, Level?) -> Unit) {
+private fun ServiceRow(
+    service: ServiceRecord,
+    address: String?,
+    hub: String?,
+    shape: RoundedCornerShape,
+    setLevel: (ServiceRecord, Level?) -> Unit,
+    setHubOnly: (ServiceRecord, Boolean) -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     Surface(color = if (menu) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow, shape = shape, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(start = 20.dp, end = 4.dp).heightIn(min = 92.dp), verticalAlignment = Alignment.CenterVertically) {
+        val isStacked = LocalDensity.current.fontScale >= STACK_FROM_FONT_SCALE
+        val copy = @Composable { address?.let { CopyButton("$it:${service.port}", Strings.copyThis("$it:${service.port}")) } }
+        Row(Modifier.padding(start = 20.dp, end = 4.dp).heightIn(min = 92.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(service.name, style = MaterialTheme.typography.titleMedium)
                 ReachLine(service)
-                Text(Strings.access(levelName(NetworkModel.effective(service), null), service.local != null), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(accessLine(service, hub), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (isStacked) copy()
             }
-            address?.let { CopyButton("$it:${service.port}", Strings.copyThis("$it:${service.port}")) }
+            if (!isStacked) copy()
             Box {
                 IconButton({ menu = true }) { Icon(GroupnIcons.More, Strings.accessFor(service.name)) }
                 DropdownMenu(menu, { menu = false }) {
@@ -339,10 +393,35 @@ private fun ServiceRow(service: ServiceRecord, address: String?, shape: RoundedC
                     listOf(Level.LAN, Level.INTERNET, Level.FULL).forEach { level ->
                         LevelItem(levelName(level, null), service.local == level) { menu = false; setLevel(service, level) }
                     }
+                    hub?.let {
+                        val isHubOnly = service.localForHub
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        DropdownMenuItem(
+                            text = { Text(Strings.onlyWhileSelected(it)) },
+                            onClick = { menu = false; setHubOnly(service, !isHubOnly) },
+                            leadingIcon = { if (isHubOnly) Icon(GroupnIcons.Check, null, Modifier.size(18.dp)) else Spacer(Modifier.size(18.dp)) },
+                            enabled = service.local != null,
+                            modifier = Modifier.semantics {
+                                role = Role.Checkbox
+                                toggleableState = ToggleableState(isHubOnly)
+                            },
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+/** "Access: always, only with home · set by you"; `hub` is null with one hub, where it goes unsaid. */
+fun accessLine(service: ServiceRecord, hub: String?): String {
+    val level = NetworkModel.effective(service)
+    val text = when {
+        hub == null || !service.localForHub -> levelName(level, null)
+        level == Level.FULL -> Strings.onlyWith(Strings.LEVEL_FULL_SHORT, hub)
+        else -> Strings.onlyWith(levelName(level, null), hub)
+    }
+    return Strings.access(text, service.local != null)
 }
 
 @Composable

@@ -2,8 +2,10 @@ package tech.mehran.groupn.ui
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import tech.mehran.groupn.Strings
 import tech.mehran.groupn.core.NetworkGateway
+import uniffi.mobile_core.HubRecord
 import uniffi.mobile_core.RuleList
 import uniffi.mobile_core.RuleRecord
 
@@ -19,7 +21,68 @@ enum class AppMode(val list: RuleList) {
     ONLY_THESE(RuleList.ALWAYS),
 }
 
-/** The Rules tab, the add sheet, the app mode and the rules file. */
+/** What a rule's value names, as the core reads it. */
+enum class RuleKind(val text: String) {
+    DOMAIN(Strings.AND_SUBDOMAINS),
+    ADDRESS(Strings.RULE_ADDRESS),
+    RANGE(Strings.RULE_RANGE),
+    PORTS(Strings.RULE_PORTS),
+    ;
+
+    companion object {
+        /** The kind `value` is written as; the core has the last word on whether it is valid. */
+        fun of(value: String): RuleKind {
+            val text = value.trim()
+            val start = text.substringBefore('/', "")
+            return when {
+                start.equals("tcp", ignoreCase = true) || start.equals("udp", ignoreCase = true) -> PORTS
+                '/' in text -> RANGE
+                text.isNotEmpty() && text.all { it in '0'..'9' || it == '.' } -> ADDRESS
+                else -> DOMAIN
+            }
+        }
+    }
+}
+
+/** The line under a rule whose hub does not simply carry it; a warning while the rule is skipped. */
+data class RuleProblem(val text: String, val isWarning: Boolean)
+
+/** A domain, address or port rule as its row shows it. */
+data class RuleRow(
+    val rule: RuleRecord,
+    /** "Overrides example.com", "Ports, through office". */
+    val detail: String,
+    val problem: RuleProblem?,
+    /** The rule's hub was removed, so the rule does nothing: its tag is drawn faint. */
+    val isInactive: Boolean,
+) {
+    val isAlways: Boolean get() = rule.list == RuleList.ALWAYS
+}
+
+/** One hub the Through field offers; the first, with no id, is whichever hub is selected. */
+data class ThroughOption(val hub: String?, val label: String, val note: String?)
+
+/** The rule sheet: a new rule, or `editing` as it will be. */
+data class RuleForm(
+    val editing: RuleRecord? = null,
+    val value: String = editing?.value.orEmpty(),
+    val subdomains: Boolean = editing == null || editing.subdomains || RuleKind.of(editing.value) != RuleKind.DOMAIN,
+    val list: RuleList = editing?.list ?: RuleList.ALWAYS,
+    /** The hub picked under Through; null for whichever is selected. */
+    val hub: String? = editing?.hub,
+    val saving: Boolean = false,
+    val error: String? = null,
+) {
+    val kind: RuleKind get() = RuleKind.of(value)
+
+    val canSave: Boolean get() = !saving && value.isNotBlank()
+
+    /** What Through offers; empty where there is nothing to pick. A *never* rule uses no hub. */
+    fun through(hubs: List<HubRecord>): List<ThroughOption> =
+        if (list == RuleList.NEVER) emptyList() else RulesModel.throughOptions(hubs, editing?.hub)
+}
+
+/** The Rules tab, the rule sheet, the app mode and the rules file. */
 class RulesModel(private val gateway: NetworkGateway, private val background: Background) {
     private val rulesFlow = MutableStateFlow<List<RuleRecord>>(emptyList())
     val rules: StateFlow<List<RuleRecord>> = rulesFlow
@@ -35,6 +98,11 @@ class RulesModel(private val gateway: NetworkGateway, private val background: Ba
     /** A mode switch waiting for the user to confirm that the chosen apps go. */
     val pendingMode: StateFlow<AppMode?> = pendingModeFlow
 
+    private val formFlow = MutableStateFlow<RuleForm?>(null)
+
+    /** The rule sheet while it is open. */
+    val form: StateFlow<RuleForm?> = formFlow
+
     private val messageFlow = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = messageFlow
 
@@ -44,16 +112,43 @@ class RulesModel(private val gateway: NetworkGateway, private val background: Ba
         filterFlow.value = filter
     }
 
-    /** Adds a domain, address or range; `done` gets the refusal, or null. */
-    fun add(list: RuleList, value: String, subdomains: Boolean, done: (String?) -> Unit) = background {
-        try {
-            gateway.addRule(list, value.trim(), subdomains)
-            load()
-            done(null)
-        } catch (error: Exception) {
-            done(failure(error).message)
+    /** Opens the sheet for a new rule, or to edit `rule`. */
+    fun openForm(rule: RuleRecord? = null) {
+        formFlow.value = RuleForm(rule)
+    }
+
+    /** Takes what the user changed in the sheet; the last refusal goes. */
+    fun edit(change: (RuleForm) -> RuleForm) = formFlow.update { it?.let(change)?.copy(error = null) }
+
+    fun closeForm() {
+        formFlow.value = null
+    }
+
+    /** Adds the rule or changes the one edited; one the core refuses stays open with the reason. */
+    fun saveForm() {
+        val form = formFlow.value?.takeIf { it.canSave } ?: return
+        formFlow.value = form.copy(saving = true, error = null)
+        val value = form.value.trim()
+        val subdomains = form.subdomains && form.kind == RuleKind.DOMAIN
+        val hub = form.hub.takeIf { form.list == RuleList.ALWAYS }
+        background {
+            try {
+                val editing = form.editing
+                if (editing == null) {
+                    gateway.addRule(form.list, value, subdomains, hub)
+                } else {
+                    gateway.updateRule(editing, form.list, value, subdomains, hub)
+                }
+                formFlow.value = null
+            } catch (error: Exception) {
+                formFlow.update { it?.copy(saving = false, error = failure(error).message) }
+            }
+            runCatching { load() }
         }
     }
+
+    /** Moves a rule to the other list; there it names no hub. */
+    fun move(rule: RuleRecord) = change { gateway.updateRule(rule, other(rule.list), rule.value, rule.subdomains, null) }
 
     fun remove(rule: RuleRecord) = change { gateway.removeRule(rule) }
 
@@ -85,7 +180,8 @@ class RulesModel(private val gateway: NetworkGateway, private val background: Ba
     /** Adds a rules file's rules and says what it took. */
     fun import(file: String) = change {
         val import = gateway.importRules(file)
-        messageFlow.value = Strings.imported(import.always.toInt(), import.never.toInt(), import.skipped.size)
+        messageFlow.value =
+            Strings.imported(import.always.toInt(), import.never.toInt(), import.skipped.size, import.appsWithoutHub.size)
     }
 
     /** The rules file to export; blocks. */
@@ -129,19 +225,95 @@ class RulesModel(private val gateway: NetworkGateway, private val background: Ba
         /** How many rules a chip counts. */
         fun count(rules: List<RuleRecord>, filter: RuleFilter): Int = shown(rules, filter).size
 
-        /**
-         * The second line of a domain rule: a broader rule of the other list that it overrides,
-         * as the canvas shows "Overrides example.com", else whether it takes subdomains.
-         */
-        fun note(rule: RuleRecord, rules: List<RuleRecord>): String {
-            if (rule.app) return rule.value
-            val overridden = rules.firstOrNull { other ->
-                !other.app && other.list != rule.list && other.subdomains && rule.value.endsWith("." + other.value)
+        fun other(list: RuleList): RuleList = if (list == RuleList.ALWAYS) RuleList.NEVER else RuleList.ALWAYS
+
+        /** The row of a domain, address or port rule among `rules`, on a phone with `hubs`. */
+        fun row(rule: RuleRecord, rules: List<RuleRecord>, hubs: List<HubRecord>): RuleRow {
+            val named = rule.hub?.takeIf { rule.list == RuleList.ALWAYS && hubs.isNotEmpty() }?.let { Hubs.ruleHub(hubs, it) }
+            val hub = named.takeIf { hubs.size > 1 || it == RuleHub.Removed }
+            val through = when (hub) {
+                is RuleHub.Through -> Strings.ruleThrough(hub.hub)
+                is RuleHub.OffButUsed -> Strings.ruleThrough(hub.hub)
+                is RuleHub.Skipped -> Strings.ruleThrough(hub.hub)
+                RuleHub.Removed -> null
+                null -> Strings.RULE_SELECTED_HUB.takeIf { hubs.size > 1 && rule.list == RuleList.ALWAYS }
             }
-            return when {
-                overridden != null -> Strings.overrides(overridden.value)
-                rule.subdomains -> Strings.AND_SUBDOMAINS
-                else -> Strings.THIS_ONLY
+            val problem = when (hub) {
+                is RuleHub.OffButUsed -> RuleProblem(Strings.ruleHubOff(hub.hub), isWarning = false)
+                is RuleHub.Skipped -> RuleProblem(Strings.ruleHubSkipped(hub.hub), isWarning = true)
+                RuleHub.Removed -> RuleProblem(Strings.RULE_HUB_REMOVED, isWarning = false)
+                is RuleHub.Through, null -> null
+            }
+            val overridden = rules.firstOrNull { it.list != rule.list && overrides(rule, it) }?.let { Strings.overrides(it.value) }
+            return RuleRow(rule, detail(rule, overridden, through), problem, isInactive = hub == RuleHub.Removed)
+        }
+
+        /** What the rule covers and its hub; a domain with subdomains says so only when alone. */
+        private fun detail(rule: RuleRecord, overridden: String?, through: String?): String {
+            val kind = RuleKind.of(rule.value)
+            val what = when {
+                kind != RuleKind.DOMAIN -> kind.text
+                overridden != null -> null
+                !rule.subdomains -> Strings.THIS_ONLY
+                through == null -> kind.text
+                else -> null
+            }
+            return listOfNotNull(what, overridden, through)
+                .mapIndexed { index, part -> if (index == 0) part.replaceFirstChar(Char::uppercase) else part.replaceFirstChar(Char::lowercase) }
+                .joinToString(", ")
+        }
+
+        /** Whether `rule` wins over `broader` where they overlap, being inside it and narrower. */
+        fun overrides(rule: RuleRecord, broader: RuleRecord): Boolean {
+            if (rule.app || broader.app) return false
+            val outer = RuleKind.of(broader.value)
+            return when (RuleKind.of(rule.value)) {
+                RuleKind.DOMAIN -> outer == RuleKind.DOMAIN && broader.subdomains &&
+                    (rule.value.endsWith("." + broader.value) || (rule.value == broader.value && !rule.subdomains))
+                RuleKind.ADDRESS -> outer == RuleKind.RANGE && Hubs.overlap(rule.value + "/32", broader.value)
+                RuleKind.RANGE -> outer == RuleKind.RANGE &&
+                    prefixLength(rule.value) > prefixLength(broader.value) && Hubs.overlap(rule.value, broader.value)
+                RuleKind.PORTS -> outer == RuleKind.PORTS && portsInside(rule.value, broader.value)
+            }
+        }
+
+        private fun prefixLength(range: String): Int = range.substringAfter('/').toIntOrNull() ?: 0
+
+        private fun portsInside(ports: String, outer: String): Boolean {
+            if (!ports.substringBefore('/').equals(outer.substringBefore('/'), ignoreCase = true)) return false
+            val (first, last) = portRange(ports) ?: return false
+            val (outerFirst, outerLast) = portRange(outer) ?: return false
+            return first >= outerFirst && last <= outerLast && last - first < outerLast - outerFirst
+        }
+
+        private fun portRange(ports: String): Pair<Int, Int>? {
+            val range = ports.substringAfter('/')
+            val first = range.substringBefore('-').toIntOrNull() ?: return null
+            val last = range.substringAfter('-').toIntOrNull() ?: return null
+            return first to last
+        }
+
+        /**
+         * The Through field for a rule that names the hub `via`; empty with one hub and a rule that
+         * names none. A hub that is gone stays an option, so that saving as is changes nothing.
+         */
+        fun throughOptions(hubs: List<HubRecord>, via: String?): List<ThroughOption> {
+            if (hubs.size < 2 && via == null) return emptyList()
+            return buildList {
+                add(ThroughOption(null, Strings.throughSelected(hubs.firstOrNull { it.selected }?.name.orEmpty()), null))
+                Hubs.inOrder(hubs).forEach { hub ->
+                    val isOff = Hubs.state(hub) == HubState.OFF
+                    add(
+                        ThroughOption(
+                            hub.id,
+                            if (isOff) Strings.throughOff(hub.name) else hub.name,
+                            if (isOff) Strings.throughNoteOff(hub.name) else Strings.throughNote(hub.name),
+                        ),
+                    )
+                }
+                if (via != null && hubs.none { it.id == via }) {
+                    add(ThroughOption(via, Strings.REMOVED_HUB, Strings.REMOVED_HUB_NOTE))
+                }
             }
         }
     }

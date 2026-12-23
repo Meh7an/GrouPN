@@ -151,6 +151,9 @@ pub enum CoreError {
     /// The call needs the server, which this phone cannot reach now: off, in the Internet
     /// profile, between connections, or no answer.
     Offline { reason: String },
+    /// This phone's kernel is older than 5.7, so it cannot keep a call to the server inside the
+    /// VPN, and none is made.
+    Unsupported,
     /// Another peer, `by`, has the address asked for.
     AddressTaken { by: String },
     /// Only an admin can make this change.
@@ -162,6 +165,9 @@ impl fmt::Display for CoreError {
         match self {
             Self::Invalid { reason } | Self::Failed { reason } | Self::Offline { reason } => {
                 f.write_str(reason)
+            }
+            Self::Unsupported => {
+                f.write_str("this phone's kernel cannot keep the call inside the VPN")
             }
             Self::AddressTaken { by } => write!(f, "{by} already uses that address"),
             Self::AdminOnly => f.write_str("only an admin can make this change"),
