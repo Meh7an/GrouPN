@@ -83,7 +83,7 @@
     </ResourceDictionary.ThemeDictionaries>
 
     <!-- font.family.mono: addresses and ports only -->
-    <FontFamily x:Key="GrouPNAddressFontFamily">Cascadia Mono, Consolas</FontFamily>
+    <FontFamily x:Key="GrouPNAddressFontFamily">Consolas</FontFamily>
 
     <!-- size.hero (window and popup), the route figure (stroke 3, segment 56, node 10) -->
     <x:Double x:Key="GrouPNHeroSize">112</x:Double>

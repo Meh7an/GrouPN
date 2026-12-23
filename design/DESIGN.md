@@ -243,7 +243,7 @@ Native components used (all states come from the toolkit): buttons (primary in t
   - The route line uses Line/Path with `StrokeDashArray`.
   - The profile picker needs a decision at M4.2: CommunityToolkit's Segmented (a new dependency) or a horizontal RadioButtons.
   - Banners are InfoBar; dialogs are ContentDialog; switches are ToggleSwitch; lists are ListView.
-- **Type:** hero `TitleTextBlockStyle`, section `SubtitleTextBlockStyle`, body `BodyTextBlockStyle` and `BodyStrongTextBlockStyle`, caption `CaptionTextBlockStyle`, address in Cascadia Mono.
+- **Type:** hero `TitleTextBlockStyle`, section `SubtitleTextBlockStyle`, body `BodyTextBlockStyle` and `BodyStrongTextBlockStyle`, caption `CaptionTextBlockStyle`, address in Consolas.
 - **Tokens:**
   - One `GrouPN.Tokens.xaml` ResourceDictionary with Light, Dark and HighContrast ThemeDictionaries, as brushes named from the token path (`GrouPNTunnelFillBrush`, `GrouPNRouteDirectBrush`, and so on).
   - In HighContrast, every brush maps to a `SystemColor*` resource: window text, highlight, button face, gray text.
