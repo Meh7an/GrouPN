@@ -314,6 +314,11 @@ fn bind_device(_socket: &Socket, _interface: &str) -> io::Result<()> {
 ///
 /// `Network.bindSocket` is no way to do this: Android sends what is bound to a VPN network
 /// through the network below while the VPN has no route for it.
+///
+/// # Errors
+/// Fails when the interface is gone, and for TCP on a kernel with the fix for CVE-2026-53236,
+/// which takes this filter from administrators only. Kernels that let an app bind to the
+/// interface never come here, so that leaves an older one that was given the fix.
 #[cfg(any(target_os = "android", target_os = "linux"))]
 fn guard(socket: &Socket, interface: &str) -> io::Result<()> {
     let name = CString::new(interface)?;
@@ -368,6 +373,8 @@ fn only_from(index: u32) -> [SockFilter; 4] {
 mod tests {
     use std::net::Ipv4Addr;
 
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    use router::socket2::SockRef;
     use router::socket2::Type;
 
     use super::*;
@@ -442,27 +449,37 @@ mod tests {
     #[cfg(any(target_os = "android", target_os = "linux"))]
     #[test]
     fn test_a_guarded_socket_takes_an_answer_only_from_its_interface() {
-        use std::{net::TcpListener, time::Duration};
+        use std::{net::UdpSocket, time::Duration};
 
-        let stranger = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let address = stranger.local_addr().unwrap().into();
-        let connect = |index: u32| {
-            let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-            socket.attach_filter(&only_from(index)).unwrap();
-            socket.connect_timeout(&address, Duration::from_millis(300))
+        // Over UDP, where every kernel takes the filter from an app.
+        let stranger = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let open = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let hears_stranger = |socket: &UdpSocket| {
+            socket
+                .set_read_timeout(Some(Duration::from_millis(300)))
+                .unwrap();
+            stranger
+                .send_to(b"answer", socket.local_addr().unwrap())
+                .unwrap();
+            socket.recv(&mut [0; 16]).map_err(|error| error.kind())
         };
         let loopback = unsafe { libc::if_nametoindex(c"lo".as_ptr()) };
 
-        connect(loopback).unwrap();
-        let refused = connect(loopback + 1000).unwrap_err();
-        assert_eq!(refused.kind(), io::ErrorKind::TimedOut);
-
-        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-        guard(&socket, "lo").unwrap();
-        socket
-            .connect_timeout(&address, Duration::from_millis(300))
+        let elsewhere = open();
+        SockRef::from(&elsewhere)
+            .attach_filter(&only_from(loopback + 1000))
             .unwrap();
-        assert!(guard(&socket, "groupn-none0").is_err());
+        assert_eq!(hears_stranger(&elsewhere), Err(io::ErrorKind::WouldBlock));
+
+        let guarded = open();
+        guard(&SockRef::from(&guarded), "lo").unwrap();
+        assert_eq!(hears_stranger(&guarded), Ok(6));
+        guarded
+            .send_to(b"request", stranger.local_addr().unwrap())
+            .unwrap();
+        assert_eq!(stranger.recv(&mut [0; 16]).unwrap(), 7);
+
+        assert!(guard(&SockRef::from(&guarded), "groupn-none0").is_err());
     }
 
     #[test]
