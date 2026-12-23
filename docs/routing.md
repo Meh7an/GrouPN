@@ -66,10 +66,10 @@ never synced shows no services. A service the peer withdraws, or a peer that is 
 level at the next sync.
 
 On a device with several hubs, a level is for every hub unless you name one:
-`groupn services level PEER tcp/22 full --via oracle` acts while `oracle` is the selected hub, and
-comes before a level set without `--via`. The two are kept apart, so `default --via oracle` clears
+`groupn services level PEER tcp/22 full --via work` acts while `work` is the selected hub, and
+comes before a level set without `--via`. The two are kept apart, so `default --via work` clears
 only that one. A level for a hub that is not selected is taken as you type it, since its services
-are not known then. In the macOS and Linux apps, a service's menu has **Only While oracle Is
+are not known then. In the macOS and Linux apps, a service's menu has **Only While work Is
 Selected**: ticking it moves the level to that hub, and unticking it moves it back to every hub.
 
 ## Domain and address rules
@@ -111,12 +111,12 @@ An *always* rule goes through whichever hub is selected. On a device that has jo
 name one instead, and then goes through that hub whichever is selected:
 
 ```text
-groupn rules add always app:com.hnc.Discord --via oracle
-groupn rules update app:com.hnc.Discord --via dehost
+groupn rules add always app:com.hnc.Discord --via work
+groupn rules update app:com.hnc.Discord --via home
 groupn rules update app:com.hnc.Discord --via-selected
 ```
 
-`groupn rules list` shows the hub after the rule (`via oracle`). Any always rule can name one:
+`groupn rules list` shows the hub after the rule (`via work`). Any always rule can name one:
 applications, domains, addresses and ports. A *never* rule goes direct, so it cannot.
 
 **In the app:** with several hubs, the rule forms have a **Through** field: the selected hub, or one
@@ -191,7 +191,7 @@ and `groupn run` does that:
 groupn run -- firefox                  # the rule for firefox picks the list
 groupn run --via-vpn -- firefox        # always, whatever the profile says
 groupn run --direct -- curl https://example.com
-groupn run --via oracle -- curl https://example.com   # always, through that hub
+groupn run --via work -- curl https://example.com     # always, through that hub
 ```
 
 Each hub that an application rule names has a group of its own beside the two. A program stays in
@@ -541,7 +541,7 @@ example.com
 =intranet.example.org
 203.0.113.0/24
 app:/usr/bin/firefox
-[always profile=oracle]
+[always profile=work]
 app:/usr/bin/discord
 udp/50000-65535
 [never]
@@ -572,7 +572,7 @@ differ from device to device, a file from another device names adapters this one
 those rules wait, shown as not present.
 
 `groupn-rules/4` adds port lines and the hub an *always* section goes through, as in
-`[always profile=oracle]`: a name `groupn profiles` lists, or the hub's ID. A header with no
+`[always profile=work]`: a name `groupn profiles` lists, or the hub's ID. A header with no
 profile, or an empty one, is for whichever hub is selected. An export writes the name, or the ID
 of a hub this device no longer has. An import takes any ID, and the rule waits for its hub; a
 section with a name this device does not know is skipped, and so are `[never]` and `[adapters]`
