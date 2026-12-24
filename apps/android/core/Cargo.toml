@@ -36,3 +36,5 @@ tempfile = "3.27.0"
 default = ["updater"]
 # Finding GrouPN's own releases. Google Play's build leaves it out with --no-default-features.
 updater = ["dep:update-core"]
+# The LAN direct path, for a lab: no app build turns it on (v0.3 M3.2).
+lan-direct = ["agent/lan-direct"]

@@ -349,7 +349,7 @@ impl AgentService {
     /// `tunnel` and tried anew whenever `paths` changes ([`direct`]). It closes the links and
     /// ends by itself once `candidates` ends; one that is dropped before may leave links up.
     #[must_use]
-    pub(crate) fn spawn_direct_links(
+    pub fn spawn_direct_links(
         &self,
         tunnel: impl TunnelBackend,
         paths: watch::Receiver<PhysicalPath>,

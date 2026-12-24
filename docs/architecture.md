@@ -210,10 +210,9 @@ peers.
 
 ### Devices on one LAN
 
-A direct path between two devices on the same LAN is built for Linux, macOS and Windows, but no
-release turns it on yet: agents announce nothing, and all traffic between devices goes through the
-hub.
-Only a build with the cargo feature `lan-direct` uses it.
+A direct path between two devices on the same LAN is built for Linux, macOS, Windows and Android, but
+no release turns it on yet: agents announce nothing, and all traffic between devices goes through
+the hub. Only a build with the cargo feature `lan-direct` uses it.
 
 Once it is on, an agent tells each connected hub's companion, every minute and whenever its
 network changes, the private IPv4 addresses of its wired and Wi-Fi adapters (four at most) and the
@@ -240,6 +239,13 @@ to the LAN peer and back. WireGuard takes a packet only from the peer that holds
 so when the two devices switch a moment apart, what one of them sends meanwhile is lost and TCP
 sends it again. While any peer of a hub is direct, that adapter's MTU is 1420 instead of 60000, also
 for the other traffic through the hub.
+
+On Android a second GotaTun runs beside the hub's on the VPN's one interface, on a socket that
+Android keeps out of the VPN. The app reads every packet itself, so it hands those for a direct
+peer's address to that link and the rest to the hub's. The interface keeps the hub path's MTU, so a
+packet over 1420 bytes for a direct peer is answered with ICMP "fragmentation needed", and the
+sender makes it smaller. A phone is direct only while it is in use: a minute after its screen goes
+off it tells the hubs that it has no LAN address and uses the hub path until the screen is on.
 
 - **Going direct.** The agent sends each peer a one-byte datagram every 2 seconds, through the
   direct link whichever way the traffic goes, and reads WireGuard's counters every second. Two

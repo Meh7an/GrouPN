@@ -6,7 +6,7 @@
 //! and the hub path returns by itself.
 //!
 //! WireGuard holds a peer to its own source address but not to a destination, and a Mac may
-//! forward (Internet Sharing), so [`admits`] drops whatever is not for this device's overlay
+//! forward (Internet Sharing), so [`lan_packet::admits`] drops whatever is not for this device's overlay
 //! address before it reaches the utun: the hub would not carry it either.
 
 use std::{
@@ -28,7 +28,7 @@ use gotatun::{
 };
 use router::Network;
 use shared::{
-    WgPublicKey,
+    WgPublicKey, lan_packet,
     tunnel::{LinkSpec, PeerSpec, Slot},
 };
 use tokio::{io::unix::AsyncFd, sync::mpsc, task::spawn_blocking};
@@ -41,13 +41,6 @@ use super::{
 };
 use crate::bsd_routes::Route;
 
-/// The discard port, where a probe goes. The other side drops it, once WireGuard has counted it.
-const DISCARD_PORT: u16 = 9;
-const IPV4_HEADER: usize = 20;
-const UDP_HEADER: usize = 8;
-/// A probe carries one byte.
-const PROBE_LEN: usize = IPV4_HEADER + UDP_HEADER + 1;
-const UDP: u8 = 17;
 /// Probes waiting for GotaTun; one that finds no room is made up for by the next.
 const PROBE_QUEUE: usize = 64;
 /// Packets taken from the utun at once.
@@ -222,7 +215,7 @@ impl DirectLink {
     pub fn probe(&self, address: Ipv4Addr) {
         if self
             .probes
-            .try_send(probe_packet(self.address, address))
+            .try_send(lan_packet::probe(self.address, address))
             .is_err()
         {
             tracing::debug!(utun = %self.utun.0, "a probe was not sent");
@@ -374,7 +367,7 @@ impl IpSend for Incoming {
     /// A packet the utun has no room for is dropped, as a link would.
     async fn send(&mut self, packet: Packet<Ip>) -> io::Result<()> {
         let packet = packet.into_bytes();
-        if admits(&packet, self.address)
+        if lan_packet::admits(&packet, self.address)
             && let Err(error) = self.utun.send(&packet)
         {
             tracing::debug!(%error, "a packet from a direct peer was dropped");
@@ -425,102 +418,14 @@ fn ip_packet(bytes: &[u8]) -> Option<Packet<Ip>> {
     Packet::<[u8]>::copy_from(bytes).try_into_ip().ok()
 }
 
-/// Whether a peer's `packet` may enter this device: an IPv4 packet to its overlay address `own`,
-/// and no probe, which has done its work when WireGuard counted it.
-fn admits(packet: &[u8], own: Ipv4Addr) -> bool {
-    let Some(header) = packet.first_chunk::<IPV4_HEADER>() else {
-        return false;
-    };
-    header[0] >> 4 == 4 && header[16..20] == own.octets() && !is_probe(packet)
-}
-
-fn is_probe(packet: &[u8]) -> bool {
-    packet.len() == PROBE_LEN
-        && packet[0] == 0x45
-        && packet[9] == UDP
-        && packet[22..24] == DISCARD_PORT.to_be_bytes()
-}
-
-/// An IPv4 packet with one byte of UDP from `source` to `destination`'s discard port. The UDP
-/// checksum is left at zero, which IPv4 allows.
-fn probe_packet(source: Ipv4Addr, destination: Ipv4Addr) -> Vec<u8> {
-    let mut packet = vec![0_u8; PROBE_LEN];
-    packet[0] = 0x45;
-    packet[2..4].copy_from_slice(&(PROBE_LEN as u16).to_be_bytes());
-    packet[8] = 64;
-    packet[9] = UDP;
-    packet[12..16].copy_from_slice(&source.octets());
-    packet[16..20].copy_from_slice(&destination.octets());
-    let checksum = header_checksum(&packet[..IPV4_HEADER]);
-    packet[10..12].copy_from_slice(&checksum.to_be_bytes());
-    packet[20..22].copy_from_slice(&DISCARD_PORT.to_be_bytes());
-    packet[22..24].copy_from_slice(&DISCARD_PORT.to_be_bytes());
-    packet[24..26].copy_from_slice(&((PROBE_LEN - IPV4_HEADER) as u16).to_be_bytes());
-    packet
-}
-
-fn header_checksum(header: &[u8]) -> u16 {
-    let mut sum: u32 = header
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u32::from(u16::from_be_bytes(*pair)))
-        .sum();
-    while sum > 0xffff {
-        sum = (sum & 0xffff) + (sum >> 16);
-    }
-    !(sum as u16)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const OWN: Ipv4Addr = Ipv4Addr::new(10, 66, 0, 22);
-    const PEER: Ipv4Addr = Ipv4Addr::new(10, 66, 0, 12);
-
-    /// An IPv4 TCP header from the peer to `destination`.
-    fn packet(destination: Ipv4Addr) -> Vec<u8> {
-        let mut packet = vec![0_u8; 40];
-        packet[0] = 0x45;
-        packet[9] = 6;
-        packet[12..16].copy_from_slice(&PEER.octets());
-        packet[16..20].copy_from_slice(&destination.octets());
-        packet
-    }
-
     #[test]
-    fn test_only_packets_to_this_devices_own_address_are_admitted() {
-        assert!(admits(&packet(OWN), OWN));
-        for other in [
-            Ipv4Addr::new(10, 66, 0, 1),
-            Ipv4Addr::new(192, 168, 1, 20),
-            Ipv4Addr::LOCALHOST,
-            Ipv4Addr::BROADCAST,
-        ] {
-            assert!(!admits(&packet(other), OWN), "{other}");
-        }
-    }
-
-    #[test]
-    fn test_ipv6_and_short_packets_are_not_admitted() {
-        let mut v6 = packet(OWN);
-        v6[0] = 0x60;
-        assert!(!admits(&v6, OWN));
-        assert!(!admits(&packet(OWN)[..19], OWN));
-        assert!(!admits(&[], OWN));
-    }
-
-    #[test]
-    fn test_a_probe_has_a_valid_header_and_ends_at_the_other_side() {
-        let probe = probe_packet(PEER, OWN);
-
-        assert_eq!(header_checksum(&probe[..IPV4_HEADER]), 0);
-        assert!(ip_packet(&probe).is_some());
-        assert!(!admits(&probe, OWN));
-        let mut wake_on_lan = probe.clone();
-        wake_on_lan.push(0);
-        assert!(admits(&wake_on_lan, OWN), "only the probe itself");
+    fn test_gotatun_takes_a_probe() {
+        let (own, peer) = (Ipv4Addr::new(10, 66, 0, 22), Ipv4Addr::new(10, 66, 0, 12));
+        assert!(ip_packet(&lan_packet::probe(own, peer)).is_some());
     }
 
     #[test]

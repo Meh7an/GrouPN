@@ -7,9 +7,7 @@ use std::{
     time::Duration,
 };
 
-use agent::parts::{
-    BackendError, NoDirectLink, OverlayInterface, RoutePolicy, TunnelBackend, WireGuardStats,
-};
+use agent::parts::{BackendError, OverlayInterface, RoutePolicy, TunnelBackend, WireGuardStats};
 use gotatun::{
     device::{Device, DeviceBuilder, Peer},
     udp::socket::UdpSocketFactory,
@@ -22,9 +20,14 @@ use shared::{
 };
 use tokio::sync::{Mutex, mpsc};
 
-use crate::tun::{OverlayRx, OverlayWants, Tun, TunWriter, WIREGUARD_MTU};
+use crate::{
+    direct::GotaTunDirect,
+    platform::Protector,
+    tun::{OverlayRx, OverlayWants, Tun, TunWriter, WIREGUARD_MTU},
+};
 
-const OVERLAY_QUEUE: usize = 1024;
+/// Packets waiting for a link's WireGuard; more are dropped, as a congested link would.
+pub const OVERLAY_QUEUE: usize = 1024;
 /// What the status names the overlay's interface: the VpnService TUN has no fixed name.
 const INTERFACE_NAME: &str = "tun";
 
@@ -36,6 +39,8 @@ pub struct GotaTun {
     slot: Slot,
     /// The first slot's wgframe endpoint; the other slots' ports follow it.
     base: SocketAddr,
+    /// Keeps the LAN direct link's socket out of the VPN.
+    protector: Arc<Protector>,
     device: Mutex<Option<Wireguard>>,
 }
 
@@ -50,11 +55,12 @@ impl std::fmt::Debug for GotaTun {
 
 impl GotaTun {
     /// The first slot's WireGuard, whose peer is wgframe's endpoint `base`.
-    pub fn new(tun: Arc<Tun>, base: SocketAddr) -> Self {
+    pub fn new(tun: Arc<Tun>, base: SocketAddr, protector: Arc<Protector>) -> Self {
         Self {
             tun,
             slot: Slot::FIRST,
             base,
+            protector,
             device: Mutex::new(None),
         }
     }
@@ -73,12 +79,21 @@ impl GotaTun {
 }
 
 impl TunnelBackend for GotaTun {
-    type Direct = NoDirectLink;
+    type Direct = GotaTunDirect;
+
+    async fn open_direct(&self, link: &LinkSpec) -> Result<GotaTunDirect, BackendError> {
+        let (tun, protector) = (Arc::clone(&self.tun), Arc::clone(&self.protector));
+        GotaTunDirect::open(tun, protector, self.slot, link).await
+    }
 
     fn at(&self, slot: Slot) -> Self {
         Self {
             slot,
-            ..Self::new(Arc::clone(&self.tun), self.base)
+            ..Self::new(
+                Arc::clone(&self.tun),
+                self.base,
+                Arc::clone(&self.protector),
+            )
         }
     }
 

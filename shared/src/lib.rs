@@ -33,6 +33,7 @@ mod error;
 pub mod hub;
 mod hub_profile;
 mod keys;
+pub mod lan_packet;
 pub mod method;
 mod net;
 mod peer;

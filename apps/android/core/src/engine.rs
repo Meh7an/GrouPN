@@ -24,7 +24,11 @@ use shared::{
     AdapterEnforcement, AppEnforcement, AppPlatform, AppRule, Exit, HostNumber, Profile, ProfileId,
     RoutingRule, RuleImport, RuleListKind, RuleLists, api::AddressChangeRequest,
 };
-use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
+use tokio::{
+    sync::{mpsc, watch},
+    task::JoinHandle,
+    time::timeout,
+};
 use tracing::warn;
 use transport::Client;
 
@@ -32,6 +36,7 @@ use crate::{
     CoreError, DiagnosticsReport, Host, HubsLeftOn, PhysicalNetwork, RulesImport, SkippedRule,
     Status, StatusListener,
     bundle::{HubImport, HubPreview},
+    direct::while_in_use,
     directory::{
         Level, LocalServiceRecord, PeerRecord, RuleList, RuleRecord, ServiceList, ServiceProtocol,
         ServiceRecord, parse_rule,
@@ -52,17 +57,57 @@ const PHONE_LIMITS: Limits = Limits {
 const EVENT_QUEUE: usize = 16;
 /// How long the agent may take to take the tunnel down at shutdown.
 const STOP_WAIT: Duration = Duration::from_secs(10);
+/// How long the LAN direct links may take to close before the rest is stopped without them.
+const DIRECT_STOP_WAIT: Duration = Duration::from_secs(3);
 
 /// The running agent, the service over it, and the sync that keeps it current.
 pub struct Engine {
     handle: RwLock<Option<AgentHandle>>,
     service: RwLock<Option<AgentService>>,
     sync: Mutex<Option<Scoped>>,
-    /// Tells the hubs where the phone is on its LAN, once [`direct::ENABLED`].
-    direct: Mutex<Option<Scoped>>,
+    /// The LAN direct path, once [`direct::ENABLED`].
+    direct: Mutex<Option<DirectPath>>,
+    screen: watch::Sender<bool>,
     running: Mutex<Option<JoinHandle<()>>>,
     physical: Arc<Physical>,
     tun: Arc<Tun>,
+}
+
+/// The tasks of the LAN direct path.
+struct DirectPath {
+    /// Tells the hubs where the phone is on its LAN while the phone is in use.
+    agreement: Scoped,
+    in_use: Scoped,
+    /// Keeps the links to the peers the hubs name; it closes them once the agreement ends.
+    links: Scoped,
+}
+
+impl DirectPath {
+    fn start(
+        service: &AgentService,
+        physical: &Physical,
+        screen: watch::Receiver<bool>,
+        tunnel: GotaTun,
+    ) -> Self {
+        let (sender, lans) = watch::channel(Vec::new());
+        let in_use = Scoped::spawn(while_in_use(physical.lans(), screen, sender));
+        let (agreement, candidates) = service.spawn_direct(lans);
+        let links = service.spawn_direct_links(tunnel, physical.paths(), candidates);
+        Self {
+            agreement,
+            in_use,
+            links,
+        }
+    }
+
+    /// Takes every peer back to its hub.
+    async fn stop(mut self) {
+        drop(self.agreement);
+        drop(self.in_use);
+        if timeout(DIRECT_STOP_WAIT, self.links.join()).await.is_err() {
+            warn!("the LAN direct links did not close within {DIRECT_STOP_WAIT:?}");
+        }
+    }
 }
 
 impl Engine {
@@ -98,11 +143,13 @@ impl Engine {
             adapter_enforcement: AdapterEnforcement::NotYet,
             ..Settings::default()
         };
+        let frame_listen = settings.frame_listen;
+        let tunnel = || GotaTun::new(Arc::clone(&tun), frame_listen, Arc::clone(&protector));
         let (agent, handle) = Agent::new(
             Parts {
-                transport: ProtectedTransport::new(client, protector),
+                transport: ProtectedTransport::new(client, Arc::clone(&protector)),
                 router,
-                tunnel: GotaTun::new(Arc::clone(&tun), settings.frame_listen),
+                tunnel: tunnel(),
                 probe: AndroidProbe,
                 clock: SystemClock,
             },
@@ -146,12 +193,15 @@ impl Engine {
                 child_logs: Vec::new(),
             });
         let sync = service.spawn_sync();
-        let direct = direct::ENABLED.then(|| service.spawn_direct(physical.lans()).0);
+        let screen = watch::Sender::new(true);
+        let direct = direct::ENABLED
+            .then(|| DirectPath::start(&service, &physical, screen.subscribe(), tunnel()));
         Ok(Self {
             handle: RwLock::new(Some(handle)),
             service: RwLock::new(Some(service)),
             sync: Mutex::new(Some(sync)),
             direct: Mutex::new(direct),
+            screen,
             running: Mutex::new(Some(running)),
             physical,
             tun,
@@ -544,6 +594,11 @@ impl Engine {
             .map_err(|reason| CoreError::Invalid { reason })
     }
 
+    /// Whether the phone's screen is on, which the LAN direct path follows.
+    pub fn set_screen_on(&self, on: bool) {
+        self.screen.send_replace(on);
+    }
+
     pub fn status(&self) -> Status {
         self.handle().map_or_else(
             |_| Status::stopped(),
@@ -576,7 +631,10 @@ impl Engine {
     /// stops.
     pub async fn shutdown(&self) {
         drop(lock(&self.sync).take());
-        drop(lock(&self.direct).take());
+        let direct = lock(&self.direct).take();
+        if let Some(direct) = direct {
+            direct.stop().await;
+        }
         let service = self
             .service
             .write()

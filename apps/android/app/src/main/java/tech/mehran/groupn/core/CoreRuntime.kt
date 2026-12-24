@@ -295,6 +295,10 @@ object CoreRuntime : CoreGateway, NetworkGateway, HubsGateway {
         core?.setNetwork(network)
     }
 
+    fun setScreenOn(on: Boolean) {
+        core?.setScreenOn(on)
+    }
+
     /** Whether the VPN service is attached, so the core can open the interface and protect sockets. */
     val vpnAttached: Boolean get() = vpn != null
 

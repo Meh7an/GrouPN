@@ -9,6 +9,7 @@
 #![cfg(unix)]
 
 mod bundle;
+mod direct;
 mod directory;
 mod engine;
 mod flows;
@@ -551,6 +552,12 @@ impl Core {
     /// [`CoreError::Invalid`] for a resolver or gateway that is not an address.
     pub fn set_network(&self, network: Option<PhysicalNetwork>) -> Result<(), CoreError> {
         self.engine.set_network(network.as_ref())
+    }
+
+    /// Tells the core whether the screen is on: a minute after it went off the phone's traffic to
+    /// the devices on its LAN goes through the hub, until the screen is on again.
+    pub fn set_screen_on(&self, on: bool) {
+        self.engine.set_screen_on(on);
     }
 
     /// The status now.

@@ -43,6 +43,7 @@ class GroupnVpnService : VpnService(), VpnHost {
     private val worker = Executors.newSingleThreadExecutor()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var networks: PhysicalNetworks
+    private lateinit var screen: ScreenWatch
     private lateinit var settings: AppSettings
 
     @Volatile
@@ -113,6 +114,8 @@ class GroupnVpnService : VpnService(), VpnHost {
                 .onFailure { Log.w(TAG, "the core refused the network: ${it.message}") }
         }
         networks.start()
+        screen = ScreenWatch(this, CoreRuntime::setScreenOn)
+        screen.start()
         AppUpdates.start(this)
         NetworkWatch.start(this)
         scope.launch {
@@ -172,6 +175,7 @@ class GroupnVpnService : VpnService(), VpnHost {
         CoreRuntime.removeListener(listener)
         CoreRuntime.attach(null)
         networks.stop()
+        screen.stop()
         worker.execute(CoreRuntime::holdDetached)
         worker.shutdown()
         super.onDestroy()

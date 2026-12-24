@@ -10,7 +10,7 @@
 //! never takes the address another hub's connections use; [`Flows`] gives each packet its hub's.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     io,
     net::{IpAddr, Ipv4Addr},
     os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
@@ -28,7 +28,10 @@ use gotatun::{
     tun::{IpRecv, IpSend, MtuWatcher},
 };
 use router::{Device, Network, PacketIo, TunConfig, Wake};
-use shared::tunnel::Slot;
+use shared::{
+    lan_packet,
+    tunnel::{LAN_DIRECT_MTU, Slot},
+};
 use tokio::sync::mpsc;
 use tracing::warn;
 
@@ -176,6 +179,9 @@ struct Shared {
     established: Mutex<Option<TunRequest>>,
     /// Where each connected hub's packets go.
     splits: RwLock<BTreeMap<Slot, Split>>,
+    /// The LAN peers whose packets go past their hub. They outlive a hub's WireGuard that is
+    /// made anew.
+    directs: RwLock<BTreeMap<Slot, DirectSplit>>,
     /// Whether the interface's first address is no hub's, so the hubs' packets are swapped.
     swaps: AtomicBool,
     flows: Mutex<Flows>,
@@ -200,6 +206,13 @@ impl Split {
             .iter()
             .any(|&(network, mask)| destination & mask == network)
     }
+}
+
+/// Which of a hub's overlay addresses go to its LAN direct link, whose WireGuard takes them.
+#[derive(Debug)]
+struct DirectSplit {
+    addresses: BTreeSet<Ipv4Addr>,
+    wireguard: mpsc::Sender<Vec<u8>>,
 }
 
 fn destination(packet: &[u8]) -> Option<u32> {
@@ -236,6 +249,7 @@ impl Tun {
             current: RwLock::default(),
             established: Mutex::default(),
             splits: RwLock::default(),
+            directs: RwLock::default(),
             swaps: AtomicBool::new(false),
             flows: Mutex::default(),
             router: RwLock::default(),
@@ -293,6 +307,33 @@ impl Tun {
         }
         drop(splits);
         self.apply(&mut wants)
+    }
+
+    /// Sends the packets for `addresses`, on the overlay of the hub in `slot`, to `wireguard`,
+    /// its LAN direct link's, or to the hub's again without any. The interface stays as it is.
+    pub fn set_direct(
+        &self,
+        slot: Slot,
+        addresses: BTreeSet<Ipv4Addr>,
+        wireguard: &mpsc::Sender<Vec<u8>>,
+    ) {
+        let mut directs = self
+            .shared
+            .directs
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if addresses.is_empty() {
+            directs.remove(&slot);
+        } else {
+            let wireguard = wireguard.clone();
+            directs.insert(
+                slot,
+                DirectSplit {
+                    addresses,
+                    wireguard,
+                },
+            );
+        }
     }
 
     /// The device's address on the overlay of the hub in `slot`, while its WireGuard is up.
@@ -487,14 +528,37 @@ impl Shared {
         swap(&mut lock(&self.flows), packet, address, Instant::now())
     }
 
+    /// The WireGuard of the LAN direct link that takes the packets for `destination`, on the
+    /// overlay of the hub in `slot`.
+    fn direct(&self, slot: Slot, destination: u32) -> Option<mpsc::Sender<Vec<u8>>> {
+        self.directs
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&slot)
+            .filter(|direct| direct.addresses.contains(&Ipv4Addr::from(destination)))
+            .map(|direct| direct.wireguard.clone())
+    }
+
     fn dispatch(&self, packet: &[u8]) {
         let splits = self.splits.read().unwrap_or_else(PoisonError::into_inner);
-        let hub = destination(packet)
-            .and_then(|destination| splits.values().find(|split| split.holds(destination)));
-        if let Some(hub) = hub {
+        let hub = destination(packet).and_then(|destination| {
+            splits
+                .iter()
+                .find(|(_, split)| split.holds(destination))
+                .map(|(slot, split)| (split, self.direct(*slot, destination)))
+        });
+        if let Some((hub, direct)) = hub {
+            // The interface's MTU is the hub path's, so what is too long for the LAN is answered
+            // as a router on the way would, and the sender makes it smaller.
+            if direct.is_some() && packet.len() > usize::from(LAN_DIRECT_MTU) {
+                if let Some(answer) = lan_packet::too_big(packet, LAN_DIRECT_MTU) {
+                    let _ = self.write(&answer);
+                }
+                return;
+            }
             let mut packet = packet.to_vec();
             if self.swapped(&mut packet, hub.address, Flows::outgoing) == Verdict::Pass {
-                let _ = hub.wireguard.try_send(packet);
+                let _ = direct.as_ref().unwrap_or(&hub.wireguard).try_send(packet);
             }
             return;
         }
@@ -776,6 +840,20 @@ impl TunWriter {
 impl IpSend for TunWriter {
     async fn send(&mut self, packet: Packet<Ip>) -> io::Result<()> {
         self.write(&mut packet.into_bytes());
+        Ok(())
+    }
+}
+
+/// The outbound side of a LAN direct link's GotaTun. WireGuard holds a peer to its own source
+/// address but not to a destination, so only what is for this phone's overlay address passes.
+pub struct DirectWriter(pub TunWriter);
+
+impl IpSend for DirectWriter {
+    async fn send(&mut self, packet: Packet<Ip>) -> io::Result<()> {
+        let mut packet = packet.into_bytes();
+        if lan_packet::admits(&packet, self.0.address) {
+            self.0.write(&mut packet);
+        }
         Ok(())
     }
 }
@@ -1253,6 +1331,94 @@ mod tests {
             assert_eq!(buf[16..20], anchor);
             assert_eq!(len, 28);
         }
+    }
+
+    #[test]
+    fn test_a_direct_peers_packets_pass_the_hub_with_the_same_swap() {
+        let host = Arc::new(FakeHost::default());
+        let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
+        let (slot, wants) = second();
+        let (to_first, mut first) = mpsc::channel(8);
+        let (to_second, _second) = mpsc::channel(8);
+        let (to_direct, mut direct) = mpsc::channel(8);
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_first.clone())))
+            .unwrap();
+        tun.set_overlay(slot, Some((wants, to_second))).unwrap();
+        let mut far = host.far_end();
+        let anchor = [198, 19, 0, 1];
+        let (peer, other) = ([10, 66, 0, 5], [10, 66, 0, 6]);
+
+        tun.set_direct(Slot::FIRST, BTreeSet::from([peer.into()]), &to_direct);
+        far.write_all(&datagram(anchor, peer, (40000, 53))).unwrap();
+        assert_eq!(
+            direct.blocking_recv().unwrap()[12..],
+            datagram([10, 66, 0, 202], peer, (40000, 53))[12..]
+        );
+        far.write_all(&datagram(anchor, other, (40000, 53)))
+            .unwrap();
+        assert_eq!(first.blocking_recv().unwrap()[16..20], other);
+
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_first)))
+            .unwrap();
+        far.write_all(&datagram(anchor, peer, (40000, 53))).unwrap();
+        assert!(direct.blocking_recv().is_some(), "the hub came up again");
+
+        tun.set_direct(Slot::FIRST, BTreeSet::new(), &to_direct);
+        far.write_all(&datagram(anchor, peer, (40000, 53))).unwrap();
+        assert_eq!(first.blocking_recv().unwrap()[16..20], peer);
+    }
+
+    #[test]
+    fn test_a_packet_too_long_for_the_lan_is_answered_and_not_sent() {
+        let host = Arc::new(FakeHost::default());
+        let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
+        let (to_hub, mut hub) = mpsc::channel(8);
+        let (to_direct, mut direct) = mpsc::channel(8);
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_hub)))
+            .unwrap();
+        let mut far = host.far_end();
+        let (own, peer) = ([10, 66, 0, 202], [10, 66, 0, 5]);
+        let mut long = datagram(own, peer, (40000, 53));
+        long.resize(1421, 0);
+
+        far.write_all(&long).unwrap();
+        assert_eq!(hub.blocking_recv().unwrap().len(), 1421, "the hub's fits");
+        tun.set_direct(Slot::FIRST, BTreeSet::from([peer.into()]), &to_direct);
+        far.write_all(&long).unwrap();
+
+        let mut buf = [0u8; 128];
+        let len = far.read(&mut buf).unwrap();
+        assert_eq!(
+            buf[..len],
+            lan_packet::too_big(&long, 1420).expect("an answer")
+        );
+        far.write_all(&long[..1420]).unwrap();
+        assert_eq!(direct.blocking_recv().unwrap().len(), 1420);
+    }
+
+    #[tokio::test]
+    async fn test_a_direct_peer_reaches_this_phones_address_only() {
+        let host = Arc::new(FakeHost::default());
+        let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
+        let (to_hub, _hub) = mpsc::channel(8);
+        tun.set_overlay(Slot::FIRST, Some((overlay(), to_hub)))
+            .unwrap();
+        let own = Ipv4Addr::new(10, 66, 0, 202);
+        let peer = [10, 66, 0, 5];
+        let mut writer = DirectWriter(tun.writer(own));
+
+        for destination in [[192, 168, 1, 20], [10, 66, 0, 1], own.octets()] {
+            let packet = datagram(peer, destination, (53, 40000));
+            let packet = Packet::<[u8]>::copy_from(packet.as_slice());
+            writer
+                .send(packet.try_into_ip().ok().unwrap())
+                .await
+                .unwrap();
+        }
+
+        let mut buf = [0u8; 128];
+        let len = host.far_end().read(&mut buf).unwrap();
+        assert_eq!(buf[..len], datagram(peer, own.octets(), (53, 40000)));
     }
 
     #[test]

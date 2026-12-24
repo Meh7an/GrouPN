@@ -181,7 +181,7 @@ pub trait DirectLink: Send + 'static {
     fn close(self) -> impl Future<Output = Result<(), BackendError>> + Send;
 }
 
-/// The direct link of a platform that has none yet: there is never one.
+/// The direct link of a platform that has none: there is never one.
 #[derive(Debug, Clone, Copy)]
 pub enum NoDirectLink {}
 
@@ -222,11 +222,12 @@ impl DirectLink for NoDirectLink {
 /// WireGuard on this OS: wireguard-go, WireGuard-NT or the kernel. One value drives the link of
 /// one slot; [`at`](Self::at) gives the others (v0.3 M2.1).
 pub trait TunnelBackend: Send + Sync + 'static {
-    /// The slot's LAN direct link, [`NoDirectLink`] where the OS has none yet.
+    /// The slot's LAN direct link, [`NoDirectLink`] where there is none.
     type Direct: DirectLink;
 
     /// Opens the slot's LAN direct link as `link` says, beside the hub's link and with all its
-    /// peers' traffic on the hub path. One an earlier run left is replaced.
+    /// peers' traffic on the hub path. One an earlier run left is replaced. `link` has a peer:
+    /// GotaTun listens only once it was built with one.
     ///
     /// # Errors
     /// Returns why it could not be opened, its limit on incoming traffic included; nothing of it

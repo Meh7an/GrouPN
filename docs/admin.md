@@ -125,6 +125,8 @@ On the devices themselves, once this is on:
   Windows both paths use the one `GrouPN` adapter, so a rule covers both.
 - A Windows device keeps its traffic on the hub while it publishes subnets, or while forwarding or
   "weak host receive" is on for the `GrouPN` adapter.
+- An Android phone goes direct on Wi-Fi or Ethernet, never on mobile data, and only until a minute
+  after its screen goes off, to save battery.
 
 ### Taking over a hub
 

@@ -142,6 +142,11 @@ impl Physical {
         Ok(())
     }
 
+    /// The path the phone's own traffic takes.
+    pub fn paths(&self) -> watch::Receiver<PhysicalPath> {
+        self.path.subscribe()
+    }
+
     /// The phone's addresses on its LAN; none on mobile data.
     pub fn lans(&self) -> watch::Receiver<Vec<LanAddress>> {
         self.lans.subscribe()
@@ -313,7 +318,7 @@ impl Platform for AndroidPlatform {
     }
 
     fn physical(&self) -> watch::Receiver<PhysicalPath> {
-        self.physical.path.subscribe()
+        self.physical.paths()
     }
 }
 
