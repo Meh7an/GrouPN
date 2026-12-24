@@ -103,6 +103,17 @@ public final class UpdatesModel {
         updates.map { Strings.updatesRelease($0.installedVersion) } ?? ""
     }
 
+    /// Under the installed version while the service that runs is older than this app, as after an
+    /// update that replaced the app and not the service; nil otherwise.
+    public var olderService: String? {
+        guard let service = updates?.installedVersion,
+            let running = Self.release(service),
+            let own = Self.release(appVersion),
+            running.lexicographicallyPrecedes(own)
+        else { return nil }
+        return Strings.updatesOlderService(service, appVersion)
+    }
+
     /// "12 min ago", or "Never" before a first check.
     public var lastChecked: String {
         guard let updates, updates.hasLastCheck else { return Strings.updatesNever }
@@ -247,6 +258,13 @@ public final class UpdatesModel {
         default:
             return check
         }
+    }
+
+    /// The numbers of a release's version; nil for any other build's, such as "dev".
+    private static func release(_ version: String) -> [Int]? {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        let numbers = parts.compactMap { Int($0) }
+        return numbers.count == 3 && parts.count == 3 ? numbers : nil
     }
 
     /// The release an outcome is about, as "0.2.1".

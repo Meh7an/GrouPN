@@ -30,8 +30,6 @@ pub mod linux;
 pub mod macos;
 #[cfg(any(target_os = "macos", test))]
 mod macos_adapters;
-#[cfg(any(target_os = "macos", test))]
-mod macos_output;
 #[cfg(any(windows, test))]
 mod nrpt;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]

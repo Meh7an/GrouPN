@@ -47,6 +47,7 @@ mod platform;
 mod router;
 mod sniff;
 mod stack;
+mod steps;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -63,6 +64,7 @@ pub use platform::{
 };
 pub use router::{Event, Limits, MAX_TCP_FLOWS, Router, TUN};
 pub use socket2;
+pub use steps::Steps;
 
 /// Locks a mutex whose data stays whole even when a holder panicked.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

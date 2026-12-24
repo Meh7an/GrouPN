@@ -1,9 +1,9 @@
 #!/bin/sh
 # Runs as root after the payload is in place: creates the agent's socket group, adds the logged-in
 # user to it, links the CLI into the PATH, then restarts the agent on the new files and starts the
-# app. The agent that stops leaves its tunnel up for the new one. A new agent that is not ready
-# within 10 seconds (or, after an automatic update of a connected device, has not reached the hub)
-# is replaced by the files the preinstall kept, and the install fails.
+# app. The agent that stops leaves its tunnel up for the new one. A new agent that exits, gets stuck
+# or is not ready in time (or, after an automatic update of a connected device, has not reached the
+# hub) is replaced by the files the preinstall kept, and the install fails.
 set -eu
 
 group=_groupn
@@ -13,8 +13,11 @@ login_plist=/Library/LaunchAgents/groupn.app.plist
 support="/Library/Application Support/GrouPN"
 rollback="$support/rollback"
 run=/var/run/groupn
-# Seconds the new agent has to mark itself ready.
-ready_wait=10
+# Seconds the new agent has: until it has a process, without finishing a step of its start, and in
+# all. The Linux postinstall and the agent's start_wait.rs (Windows) hold the same rule.
+start_wait=10
+stall_wait=20
+ready_limit=60
 
 # $3 is the target volume; the agent only runs from the boot volume.
 if [ "${3:-/}" != "/" ]; then
@@ -67,9 +70,9 @@ ask_handover() {
 
 # The mark the new agent must write: `connected` when the agent's automatic update asked that the
 # new agent reach the hub too (a device that was connected), else `ready`. The request counts
-# once, and only within two minutes of being made.
+# once, and only within ten minutes of being made, when the agent gives such an install up.
 awaited_mark() {
-    if [ -n "$(find "$run/need-connected" -mmin -2 2>/dev/null)" ]; then
+    if [ -n "$(find "$run/need-connected" -mmin -10 2>/dev/null)" ]; then
         echo connected
     else
         echo ready
@@ -77,16 +80,50 @@ awaited_mark() {
     rm -f "$run/need-connected"
 }
 
-# By the clock: each `sleep` call costs more than its own length.
+# The agent's process, 0 while it has none, or nothing when launchd does not say.
+agent_pid() {
+    if job=$(launchctl print "$label" 2>/dev/null); then
+        printf '%s\n' "$job" |
+            awk '$1 == "pid" { pid = $3; exit } END { print (pid == "" ? 0 : pid) }'
+    fi
+}
+
+# Waits for the mark $1 for as long as the agent runs and its `progress` file, written after each
+# step of its start, keeps changing. The agent $2 that ran before may still be stopping. By the
+# clock: each `sleep` call costs more than its own length.
 wait_ready() {
-    deadline=$(($(date +%s) + ready_wait))
-    while [ "$(date +%s)" -lt "$deadline" ]; do
-        if [ -e "$run/$1" ]; then
-            return 0
+    began=$(date +%s)
+    moved=$began
+    pid=""
+    steps=""
+    while [ ! -e "$run/$1" ]; do
+        now=$(date +%s)
+        current=$(agent_pid)
+        progress=$(cat "$run/progress" 2>/dev/null || true)
+        if [ -z "$pid" ] && [ "${current:-0}" != 0 ]; then
+            moved=$now
+            if [ "$current" != "$2" ]; then
+                pid=$current
+            fi
         fi
-        sleep 0.1
+        if [ -n "$pid" ] && [ -n "$current" ] && [ "$current" != "$pid" ]; then
+            echo "postinstall: the new agent exited" >&2
+            return 1
+        fi
+        if [ "$progress" != "$steps" ]; then
+            steps=$progress
+            moved=$now
+        fi
+        if [ -z "$pid" ] && [ "$current" = 0 ] && [ $((now - moved)) -ge "$start_wait" ]; then
+            echo "postinstall: the new agent did not start" >&2
+            return 1
+        fi
+        if [ $((now - moved)) -ge "$stall_wait" ] || [ $((now - began)) -ge "$ready_limit" ]; then
+            echo "postinstall: no '$1' mark from the new agent after $((now - began)) s" >&2
+            return 1
+        fi
+        sleep 0.5
     done
-    [ -e "$run/$1" ]
 }
 
 # bootout returns before the old process has exited, and a bootstrap then fails with 5
@@ -106,7 +143,7 @@ reload_agent() {
 # kickstart restarts the loaded job; a changed plist takes effect only when loaded again.
 restart_agent() {
     ask_handover
-    rm -f "$run/ready" "$run/connected"
+    rm -f "$run/ready" "$run/connected" "$run/progress"
     if launchctl print "$label" >/dev/null 2>&1 &&
         cmp -s "$1" "$daemon_plist"; then
         launchctl kickstart -k "$label"
@@ -128,16 +165,17 @@ roll_back() {
         cp -p "$rollback/groupn.agent.plist" "$daemon_plist"
     fi
     ask_handover
-    rm -f "$run/ready"
+    rm -f "$run/ready" "$run/connected" "$run/progress"
     reload_agent || echo "postinstall: starting the previous agent failed" >&2
 }
 
 rolled_back=false
 awaited=$(awaited_mark)
+stopping=$(agent_pid)
 # A failed restart must still reach the rollback below, not end the script.
 restart_agent "$rollback/groupn.agent.plist" ||
     echo "postinstall: restarting the agent failed" >&2
-if ! wait_ready "$awaited"; then
+if ! wait_ready "$awaited" "$stopping"; then
     if [ -x "$rollback/groupn-agent" ]; then
         roll_back
         rolled_back=true

@@ -10,7 +10,7 @@ use groupn_linux_core::{
 };
 
 use crate::{
-    admin_view::{label, name_from_values, name_titled, restore_focus},
+    admin_view::{label, name_from_values, name_row, name_titled, restore_focus},
     dialogs::show_error,
     intent::{self, DialogKind, Intent, Sink},
 };
@@ -59,11 +59,6 @@ impl PreferencesDialog {
             .title(strings::INSTALLED_TITLE)
             .build();
         installed.add_suffix(&installed_value);
-        name_from_values(
-            installed.upcast_ref(),
-            strings::INSTALLED_TITLE,
-            &[&installed_value],
-        );
 
         let icon = gtk::Image::new();
         let spinner = adw::Spinner::new();
@@ -147,8 +142,7 @@ impl PreferencesDialog {
         }
         self.auto.set_sensitive(model.can_set());
         self.installed.set_visible(!old);
-        self.installed_value
-            .set_label(&model.installed().unwrap_or_default());
+        self.render_installed(model, app_version);
         self.note.set_visible(!old);
         self.render_result(model, old);
         show_error(&self.error, model.error());
@@ -161,6 +155,19 @@ impl PreferencesDialog {
                 &[self.auto.clone().upcast(), self.check.clone().upcast()],
             );
         }
+    }
+
+    /// The installed row: the service's version, and under it that this app is newer, if it is.
+    fn render_installed(&self, model: &UpdatesModel, app_version: &str) {
+        let value = model.installed().unwrap_or_default();
+        let note = model.older_service(app_version).unwrap_or_default();
+        self.installed_value.set_label(&value);
+        self.installed.set_subtitle(&note);
+        let name: Vec<&str> = [strings::INSTALLED_TITLE, &value, &note]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect();
+        name_row(&self.installed, &name.join(", "));
     }
 
     /// The result row: when the agent last checked, the result in words, and an icon by its

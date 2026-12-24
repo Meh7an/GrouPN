@@ -13,13 +13,13 @@ use std::{
     net::{IpAddr, SocketAddr},
     num::NonZeroU32,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
     time::Duration,
 };
 
 use router::{
-    Device, DnsCapture, FlowOwners, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform, TUN,
-    TunConfig, Wake,
+    Device, DnsCapture, FlowOwners, NetworkConfig, PacketIo, PathLink, PhysicalPath, Platform,
+    Steps, TUN, TunConfig, Wake,
     socket2::{Domain, Socket},
 };
 use tokio::{
@@ -85,6 +85,8 @@ struct Shared {
     /// bound there: the physical path's may not answer from another adapter. Empty while none is
     /// chosen, before they are read, or when it has none.
     adapter_resolvers: Mutex<Vec<SocketAddr>>,
+    /// Where a start's steps are reported; unset reports none.
+    steps: OnceLock<Steps>,
 }
 
 /// What is set in macOS now.
@@ -159,10 +161,20 @@ impl TunPlatform {
             owners: owners::owners(),
             adapter: Mutex::new(None),
             adapter_resolvers: Mutex::default(),
+            steps: OnceLock::new(),
         });
         let notices = notices::listen()?;
         let watch = tokio::spawn(follow(Arc::downgrade(&shared), notices));
         Ok(Self { shared, watch })
+    }
+
+    /// Reports each route and DNS change to `steps`: every route is a run of `route(8)`, so on a
+    /// busy Mac they are most of a start.
+    #[must_use]
+    pub fn with_steps(self, steps: Steps) -> Self {
+        // Set once, before the platform is shared.
+        let _ = self.shared.steps.set(steps);
+        self
     }
 
     /// Sets the WireGuard utun that pinned services' sockets are bound to, or `None` when
@@ -273,6 +285,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    fn step(&self, step: &'static str) {
+        if let Some(steps) = self.steps.get() {
+            steps.done(step);
+        }
+    }
+
     async fn read_physical(&self, applied: &Applied) -> io::Result<Snapshot> {
         read_physical(&self.store, applied.tun.as_slice()).await
     }
@@ -362,6 +380,7 @@ impl Shared {
         let mut applied = self.network.lock().await;
         // Read again now: a notice may not have settled yet.
         self.store_physical(self.read_physical(&applied).await?);
+        self.step("network read");
         self.route(&mut applied, wanted).await?;
         applied.wanted = Some(wanted.clone());
         let names = match &wanted.dns {
@@ -373,6 +392,7 @@ impl Shared {
         if applied.names != names {
             self.store.capture(names.clone(), TUN.resolver).await?;
             applied.names = names;
+            self.step("DNS set");
         }
         Ok(())
     }
@@ -424,7 +444,10 @@ impl Shared {
                 continue;
             }
             match add_route(route.clone()).await {
-                Ok(()) => applied.routes.push(route),
+                Ok(()) => {
+                    applied.routes.push(route);
+                    self.step("route added");
+                }
                 // The system's own scoped default serves as well, and is not ours to remove.
                 Err(error) if route.is_scoped_default() && exists(&error) => {
                     tracing::debug!(%route, "a scoped default is there already");

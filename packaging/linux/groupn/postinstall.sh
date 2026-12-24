@@ -6,8 +6,12 @@ UNIT=groupn-agent.service
 GROUP=groupn
 RUN=/run/groupn
 ROLLBACK=/var/lib/groupn/rollback
-# Seconds the new agent has to mark itself ready before the old one is put back.
-READY_WAIT=10
+# Seconds the new agent has before the old one is put back: until it has a process, without
+# finishing a step of its start, and in all. The macOS postinstall and the agent's start_wait.rs
+# (Windows) hold the same rule.
+START_WAIT=10
+STALL_WAIT=20
+READY_LIMIT=60
 
 create_group() {
     if command -v systemd-sysusers >/dev/null 2>&1; then
@@ -41,9 +45,9 @@ ask_handover() {
 
 # The mark the new agent must write: `connected` when the agent's automatic update asked that the
 # new agent reach the hub too (a device that was connected), else `ready`. The request counts
-# once, and only within two minutes of being made.
+# once, and only within ten minutes of being made, when the agent gives such an install up.
 awaited_mark() {
-    if [ -n "$(find "$RUN/need-connected" -mmin -2 2>/dev/null)" ]; then
+    if [ -n "$(find "$RUN/need-connected" -mmin -10 2>/dev/null)" ]; then
         echo connected
     else
         echo ready
@@ -51,16 +55,45 @@ awaited_mark() {
     rm -f "$RUN/need-connected"
 }
 
-# By the clock: each `sleep` call costs more than its own length.
+# The agent's process, 0 while it has none, or nothing when systemd does not say.
+agent_pid() {
+    systemctl show -p MainPID --value "$UNIT" 2>/dev/null || true
+}
+
+# Waits for the mark $1 for as long as the agent runs and its `progress` file, written after each
+# step of its start, keeps changing. By the clock: each `sleep` call costs more than its own
+# length.
 wait_ready() {
-    deadline=$(($(date +%s) + READY_WAIT))
-    while [ "$(date +%s)" -lt "$deadline" ]; do
-        if [ -e "$RUN/$1" ]; then
-            return 0
+    began=$(date +%s)
+    moved=$began
+    pid=""
+    steps=""
+    while [ ! -e "$RUN/$1" ]; do
+        now=$(date +%s)
+        current=$(agent_pid)
+        progress=$(cat "$RUN/progress" 2>/dev/null || true)
+        if [ -n "$pid" ] && [ -n "$current" ] && [ "$current" != "$pid" ]; then
+            echo "GrouPN: the new agent exited" >&2
+            return 1
         fi
-        sleep 0.1
+        if [ -z "$pid" ] && [ "${current:-0}" != 0 ]; then
+            pid=$current
+            moved=$now
+        fi
+        if [ "$progress" != "$steps" ]; then
+            steps=$progress
+            moved=$now
+        fi
+        if [ -z "$pid" ] && [ "$current" = 0 ] && [ $((now - began)) -ge "$START_WAIT" ]; then
+            echo "GrouPN: the new agent did not start" >&2
+            return 1
+        fi
+        if [ $((now - moved)) -ge "$STALL_WAIT" ] || [ $((now - began)) -ge "$READY_LIMIT" ]; then
+            echo "GrouPN: no '$1' mark from the new agent after $((now - began)) s" >&2
+            return 1
+        fi
+        sleep 0.5
     done
-    [ -e "$RUN/$1" ]
 }
 
 # The kept binary goes back; an older agent never marks itself ready, so only its start is
@@ -70,7 +103,7 @@ roll_back() {
     cp -p "$ROLLBACK/groupn-agent" /usr/bin/groupn-agent.rollback
     mv -f /usr/bin/groupn-agent.rollback /usr/bin/groupn-agent
     ask_handover
-    rm -f "$RUN/ready"
+    rm -f "$RUN/ready" "$RUN/connected" "$RUN/progress"
     systemctl reset-failed "$UNIT" 2>/dev/null || true
     if systemctl restart "$UNIT"; then
         echo "GrouPN: the previous agent runs again; see: journalctl -u $UNIT" >&2
@@ -92,7 +125,7 @@ start_agent() {
     systemctl enable "$UNIT"
     ask_handover
     awaited=$(awaited_mark)
-    rm -f "$RUN/ready" "$RUN/connected"
+    rm -f "$RUN/ready" "$RUN/connected" "$RUN/progress"
     systemctl reset-failed "$UNIT" 2>/dev/null || true
     if systemctl restart "$UNIT" && wait_ready "$awaited"; then
         rm -f "$ROLLBACK/groupn-agent"

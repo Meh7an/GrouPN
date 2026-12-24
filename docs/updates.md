@@ -45,6 +45,11 @@ last check         12m 0s ago: GrouPN 0.2.2 is the newest release
 last install       none yet
 ```
 
+`installed` is the version of the service that runs. After an upgrade that was rolled back on macOS
+or Linux the app and `groupn` can be newer than it; `groupn update` then adds a line that says so
+(`app and tool       0.3.1, newer than the running service`), and the apps say it under
+**Installed**.
+
 On Linux the installer's own output goes to the journal (`journalctl -u groupn-update`).
 
 ## What an upgrade keeps
@@ -64,25 +69,42 @@ of tearing it down:
   stayed connected. The app is opened again for each user who had it open. A release that changes
   the keeper itself restarts it once, with about 15 seconds of silence; its release notes say so.
 
+What is kept is the VPN itself: sessions with your other devices. Connections to the internet that
+go out through the hub (the **Internet** and **Full** profiles, or a rule that sends an app or a
+site through the VPN) belong to the agent's own link to the hub, so the ones open at that moment
+end, and the programs open them again: a download stops or resumes, a call reconnects.
+
 In the labs, held SSH and TCP sessions over the VPN survived every good upgrade. The first upgrade
 from a 0.1 version has the old gap of about 10 seconds once, since the 0.1 agent does not hand
 over.
 
 ## When an upgrade fails
 
-The installer gives the new agent 10 seconds to come up. When the device was connected and the
-upgrade is automatic, the new agent must also reach the hub in that time. If it does not, the
-installer puts the previous agent back, which takes over the tunnel again, and the install fails;
-in the labs the device was back within 10 to 14 seconds. Open TCP sessions over the VPN were
-kept on Linux; on Windows a 14-second rollback can be long enough for Windows to reset them, and
-programs such as RDP then reconnect.
+The installer waits for the new agent to come up. When the device was connected and the upgrade is
+automatic, the new agent must also reach the hub. The wait follows the start, so a slow computer
+has time and a broken release does not keep the device waiting:
 
-The agent that runs next judges what happened:
+- An agent that exits is given up at once, and one that never starts after 10 seconds.
+- An agent that runs has up to 60 seconds, as long as it finishes a step of its start at least
+  every 20 seconds. One that is stuck, or whose hub does not answer, is given up about 20 to 35
+  seconds after its start.
 
-- If the previous agent reaches the hub, the new version was at fault and is given up on this
-  device: it is not tried again. A later release is installed as usual.
-- If the previous agent cannot reach the hub either, the hub or the network was at fault, and the
-  version is tried again at a later check, up to 3 times.
+Then the installer puts the previous agent back, which takes over the tunnel again, and the
+install fails. Open TCP sessions over the VPN were kept on Linux in the labs; on Windows a
+rollback can take long enough for Windows to reset them, and programs such as RDP then reconnect.
+
+A rolled-back version is tried again, since the cause may have been a busy computer or a hub that
+was down: the second try is 6 hours after the first, and the third 24 hours after the second, at
+the next check from then on. After the third failure the version is given up on this device, and
+only a later release is installed. **Check now** and `groupn update check` do not wait.
+
+These rules came with 0.3.1. How long the installer waits is up to the new release, so they hold
+for the update to 0.3.1 itself. What follows a rollback is up to the agent that comes back, so
+the retries start with the first update after 0.3.1: a 0.3.0 agent or older gives a rolled-back
+version up at once if it reaches the hub itself.
+
+The agent's log names each step of a start with the time it took (`start step`), which shows where
+a slow start spent it.
 
 An upgrade from 0.2.2 or older that is rolled back after the new agent saved its state leaves the
 previous agent a file it cannot read, as in [Installing by hand](#installing-by-hand): the bundle
@@ -95,8 +117,7 @@ fixed release over it puts it right.
 ## Installing by hand
 
 Installing a newer package by hand ([install.md](install.md)) hands the tunnel over the same way,
-and rolls back the same way if the new agent does not come up within 10 seconds (without the hub
-check).
+and rolls back the same way if the new agent does not come up (without the hub check).
 
 Installing an older version by hand over a newer one works, but the older agent may not read
 everything the newer one saved. Version 0.2.2 and older cannot read the newer saved state at all:

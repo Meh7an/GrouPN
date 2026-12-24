@@ -15,6 +15,10 @@
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <!-- Without it launchd throttles the CPU and I/O of the agent and what it runs, and on a busy
+         Mac a start took longer than an upgrade waits. All the traffic goes through this job. -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
     <!-- wireguard-go outlives a restart for an upgrade, which the agent hands it over across. -->
     <key>AbandonProcessGroup</key>
     <true/>

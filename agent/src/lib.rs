@@ -42,6 +42,7 @@ mod routes;
 mod routing;
 mod rpc;
 mod serve;
+pub mod start_wait;
 pub mod store;
 pub mod sync;
 #[cfg(test)]

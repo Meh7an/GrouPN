@@ -82,6 +82,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial string Installed { get; private set; } = "";
 
+    /// <summary>That the running service is older than this app; empty when it is not.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOlderService))]
+    public partial string OlderService { get; private set; } = "";
+
+    public bool HasOlderService => OlderService.Length > 0;
+
     /// <summary>"12 min ago", or "Never".</summary>
     [ObservableProperty]
     public partial string LastChecked { get; private set; } = "";
@@ -319,6 +326,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowsUpdates));
         OnPropertyChanged(nameof(CanToggle));
         Installed = UpdatesText.Installed(updates);
+        OlderService = UpdatesText.OlderService(updates.InstalledVersion, ProductInfo.Version);
         LastChecked = _text.LastChecked(updates);
         var line = _text.Result(updates);
         Result = line.Text;

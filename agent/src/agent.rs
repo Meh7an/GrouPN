@@ -19,7 +19,7 @@ use overlay_core::{
     Mode, RouterInput, RouterPlan, ServicePin, TransportConfig, TunnelState, Verdict, WhenDown,
     active_app_rules,
 };
-use router::{AppGroup, PhysicalPath};
+use router::{AppGroup, PhysicalPath, Steps};
 use shared::{
     AdapterEnforcement, AdapterId, AdapterRules, AgentStatus, AppId, AppRuleStatus, CdnEndpoint,
     ClientProfile, ConnectionState, DomainName, Exit, ExitFailure, ExitHealth, HealthCheck, Host,
@@ -688,6 +688,8 @@ pub struct Agent<T, R, W, S, C> {
     probe_sender: mpsc::Sender<ProbeReport>,
     check_reports: mpsc::Receiver<CheckReport>,
     check_sender: mpsc::Sender<CheckReport>,
+    /// Where a start's steps are reported.
+    steps: Steps,
 }
 
 enum Event {
@@ -763,6 +765,7 @@ where
             probe_sender,
             check_reports,
             check_sender,
+            steps: Steps::default(),
         };
         let handle = AgentHandle {
             commands: command_tx,
@@ -778,6 +781,14 @@ where
     #[must_use]
     pub fn with_adapter_source(mut self, source: impl AdapterSource) -> Self {
         self.adapters = Adapters::new(Box::new(source));
+        self
+    }
+
+    /// Reports each step of the start to `steps`. A dial that failed is not one, so an upgrade
+    /// does not wait on a hub that never answers.
+    #[must_use]
+    pub fn with_steps(mut self, steps: Steps) -> Self {
+        self.steps = steps;
         self
     }
 
@@ -1074,6 +1085,7 @@ where
         self.state.rules = saved.rules;
         self.set_adapter_rules(saved.adapter_rules).await;
         self.refresh_adapters().await;
+        self.steps.done("adapters read");
         self.state.known = saved.known;
         self.state.edge = saved.left.edge;
         self.state.adopt_tunnel = saved.left.tunnel;
@@ -1201,6 +1213,7 @@ where
         }
         if selection.profile.uses_overlay() {
             self.check_frame_port().await?;
+            self.steps.done("port checked");
         }
         self.state.selection = Some(selection);
         self.state.connection = ConnectionState::Connecting { selection };
@@ -1212,6 +1225,8 @@ where
             return Err(error);
         }
         self.settle(selection);
+        // Said before the health pass reads the system: an upgrade waits for it.
+        self.publish();
         Ok(())
     }
 
@@ -1840,6 +1855,9 @@ where
             up = outcome.is_ok(),
             "the exit answered"
         );
+        if outcome.is_ok() {
+            self.steps.done("exit connected");
+        }
         self.record_exit(outcome)
     }
 
@@ -1954,6 +1972,7 @@ where
             self.state.wireguard_up = true;
             self.state.wireguard_routes = routes;
             self.publish_interface().await;
+            self.steps.done("WireGuard up");
         }
         Ok(())
     }
@@ -2066,6 +2085,7 @@ where
             return Err(error.into());
         }
         self.router_applied();
+        self.steps.done("router set");
         if !plan.tun_routes.is_empty() {
             self.state.captured = Some((mode, hub_addresses));
         }

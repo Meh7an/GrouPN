@@ -275,6 +275,13 @@ pub fn plan(report: &SurveyReport, wanted: &Wanted) -> Result<SetupPlan, Refusal
     };
     let kept_front = record.and_then(|record| record.front.as_ref());
     notes.extend(host_notes(report, front.as_ref(), kept_front));
+    if installed.is_some() && (install.is_some() || forwarding || !firewall.is_empty()) {
+        let (_, interface) = kept_hub(report, record);
+        notes.push(format!(
+            "the setup restarts {interface}, so every device's connection to the hub drops for a \
+             moment"
+        ));
+    }
     let mut files = vec![server_tarball(arch, &wanted.release.version)];
     if let Some(install) = &install {
         for file in install.files() {
@@ -1025,6 +1032,7 @@ mod tests {
         assert!(matches!(plan.install, Some(Install::Deb { .. })));
         assert!(plan.forwarding);
         assert!(plan.notes[0].contains("interface (wg0) stay; REALITY stays on TCP 443"));
+        assert!(crate::setup::show::plan(&plan).contains("the setup restarts wg0"));
     }
 
     #[test]
@@ -1051,6 +1059,7 @@ mod tests {
         });
         let plan = plan(&report, &wanted()).unwrap();
         assert!(plan.changes_nothing(), "{plan:?}");
+        assert!(!plan.notes.iter().any(|note| note.contains("restarts")));
         let mut newer = wanted();
         newer.release = ReleaseIndex::parse("0.2.8", "");
         assert_eq!(

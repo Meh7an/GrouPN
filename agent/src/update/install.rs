@@ -129,7 +129,7 @@ fn linux(package: Package, files: &[PathBuf]) -> io::Result<Launched> {
     ]);
     match package {
         Package::Deb => command.args(["dpkg", "-i"]),
-        _ => command.args(["dnf", "install", "-y", "--disablerepo=*"]),
+        _ => command.args(["dnf", dnf_verb(files), "-y", "--disablerepo=*"]),
     };
     let output = command.args(files).output()?;
     if output.status.success() {
@@ -139,6 +139,31 @@ fn linux(package: Package, files: &[PathBuf]) -> io::Result<Launched> {
         "systemd-run failed: {}",
         String::from_utf8_lossy(&output.stderr).trim()
     )))
+}
+
+/// How dnf takes `files`. A rolled-back upgrade leaves its version in the rpm database, though the
+/// agent that runs is the old one, and `dnf install` then finds nothing to do: another try of
+/// that version is a reinstall.
+#[cfg(target_os = "linux")]
+fn dnf_verb(files: &[PathBuf]) -> &'static str {
+    use std::process::Command;
+
+    const NAME: &str = "%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}";
+    let listed = files.iter().all(|file| {
+        let named = Command::new("rpm")
+            .args(["-qp", "--nosignature", "--qf", NAME])
+            .arg(file)
+            .output();
+        named.is_ok_and(|named| {
+            named.status.success()
+                && Command::new("rpm")
+                    .arg("-q")
+                    .arg(String::from_utf8_lossy(&named.stdout).trim())
+                    .output()
+                    .is_ok_and(|installed| installed.status.success())
+        })
+    });
+    if listed { "reinstall" } else { "install" }
 }
 
 /// The daemon's plist sets `AbandonProcessGroup`, so launchd leaves the installer running when

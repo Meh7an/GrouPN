@@ -355,8 +355,9 @@
       Execute="rollback"
       Impersonate="no"
       Return="ignore" />
-    <!-- The new agent must mark itself ready within 10 s, or the install fails and rolls back
-         to the old version, as the package scripts do on Linux and macOS. -->
+    <!-- The new agent must mark itself ready, or the install fails and rolls back to the old
+         version, as the package scripts do on Linux and macOS. It has up to 60 s while its start
+         makes progress. -->
     <SetProperty
       Id="AwaitReady"
       Value="&quot;[INSTALLFOLDER]groupn-agent.exe&quot; await-ready"

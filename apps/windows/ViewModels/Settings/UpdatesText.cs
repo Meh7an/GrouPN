@@ -37,6 +37,17 @@ public sealed class UpdatesText(TimeProvider time, CultureInfo culture)
     public static string Installed(Updates updates) =>
         Names.Format(Strings.ProductVersion, ProductInfo.Name, updates.InstalledVersion);
 
+    /// <summary>
+    /// Under the installed version while the service that runs is older than this app, as after
+    /// an update that replaced the app and not the service; empty otherwise.
+    /// </summary>
+    public static string OlderService(string service, string app) =>
+        System.Version.TryParse(service, out var running)
+        && System.Version.TryParse(app, out var own)
+        && running < own
+            ? Names.Format(Strings.UpdatesOlderService, ProductInfo.Name, service, app)
+            : "";
+
     /// <summary>"12 min ago", or "Never" before the first check.</summary>
     public string LastChecked(Updates updates) =>
         updates.LastCheck?.At is { } at ? _lan.Ago(at) : Strings.UpdatesNever;

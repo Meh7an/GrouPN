@@ -60,7 +60,8 @@ sudo installer -pkg GrouPN-0.1.0.pkg -target /
 Install the newer pkg over the old one. The agent keeps running while the files are copied; the
 preinstall only quits the app. The postinstall then restarts the agent, whose old run leaves
 wireguard-go and its utun up for the new one, and starts the app again. If the new agent is not
-ready within 10 seconds, the postinstall puts the previous agent, wireguard-go and launchd plist
+ready in time (up to 60 seconds while its start makes progress, at once when it exits), the
+postinstall puts the previous agent, wireguard-go and launchd plist
 back, starts them, and the install fails. The saved profile and the logs stay.
 
 ## Uninstalling

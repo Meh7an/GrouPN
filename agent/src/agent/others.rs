@@ -432,6 +432,9 @@ where
         let was_up = other.exit_up;
         let (transport, config) = (other.transport.clone(), other.config.clone());
         let outcome = transport.connect(&config, Other::<T>::EXIT).await;
+        if outcome.is_ok() {
+            self.steps.done("another exit connected");
+        }
         self.record_dial(id, outcome);
         let is_up = self.others.get(&id).is_some_and(|other| other.exit_up);
         if is_up != was_up && self.ruled_profiles().contains(&id) {
@@ -493,6 +496,9 @@ where
                 }
             }
         };
+        if up {
+            self.steps.done("another link up");
+        }
         if let Some(link) = self.link_mut(id) {
             link.up = up;
             link.nudge_owed = kept;

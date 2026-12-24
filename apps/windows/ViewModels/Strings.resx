@@ -640,6 +640,7 @@
   <data name="AutoUpdate" xml:space="preserve"><value>Install updates automatically</value></data>
   <data name="AutoUpdateNote" xml:space="preserve"><value>New releases install in the background. Your connection stays up.</value></data>
   <data name="UpdatesInstalled" xml:space="preserve"><value>Installed</value></data>
+  <data name="UpdatesOlderService" xml:space="preserve"><value>The {0} service is still {1}. This app is {2}.</value><comment>product; the service's version; the app's version</comment></data>
   <data name="UpdatesLastChecked" xml:space="preserve"><value>Last checked</value></data>
   <data name="UpdatesNever" xml:space="preserve"><value>Never</value></data>
   <data name="UpdatesResult" xml:space="preserve"><value>Result</value></data>

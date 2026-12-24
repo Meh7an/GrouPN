@@ -341,7 +341,11 @@ async fn update(client: &mut Client, action: Option<UpdateCommand>) -> Result<()
             let answer = client.get_updates(v1::GetUpdatesRequest {}).await?;
             return match answer.into_inner().result {
                 Some(v1::get_updates_response::Result::Updates(updates)) => {
-                    print!("{}", show::updates(&updates, shared::Timestamp::now()));
+                    let tool = env!("CARGO_PKG_VERSION");
+                    print!(
+                        "{}",
+                        show::updates(&updates, tool, shared::Timestamp::now())
+                    );
                     Ok(())
                 }
                 Some(v1::get_updates_response::Result::Error(error)) => Err(refused(error)),

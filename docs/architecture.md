@@ -168,9 +168,10 @@ agent then stops without removing the tunnel, and the new one takes it over:
   the old product after copying the files, moves the running agent's file aside and restarts it
   at once.
 
-The package scripts keep the old agent and give the new one 10 seconds to mark itself ready
-(and, for an automatic update of a connected device, to reach the hub); otherwise they put the
-old one back. Automatic updates read the latest release's `SHA256SUMS` and its minisign
+The package scripts keep the old agent and wait for the new one to mark itself ready (and, for an
+automatic update of a connected device, to reach the hub): up to 60 seconds while its `progress`
+file shows a finished step at least every 20 seconds. Otherwise, or as soon as it exits, they put
+the old one back. Automatic updates read the latest release's `SHA256SUMS` and its minisign
 signature, check them against the key built into the agent, and run the same installers.
 
 ## The app-to-agent API

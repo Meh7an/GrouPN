@@ -58,7 +58,15 @@ private struct UpdatesTab: View {
                 .disabled(!updates.canToggle)
             }
             Section {
-                LabeledContent(Strings.updatesInstalled, value: updates.installed)
+                LabeledContent {
+                    Text(updates.installed)
+                } label: {
+                    Text(Strings.updatesInstalled)
+                    if let note = updates.olderService {
+                        Text(note)
+                    }
+                }
+                .accessibilityElement(children: .combine)
                 LabeledContent(Strings.updatesLastChecked, value: updates.lastChecked)
                 if let result = updates.result {
                     LabeledContent(Strings.updatesResult) {

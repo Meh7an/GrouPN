@@ -84,10 +84,11 @@ of the same version; `agent.json` and the logs stay. The connection stays too (M
   new one, waiting in 50 ms steps. The marker tells the old agent to hand over: it leaves both adapters,
   their addresses, routes and name rules with the keeper, and the new agent takes them over, so
   TCP sessions over the overlay (RDP among them) ride out a gap of a second or two.
-- The new agent must mark itself ready within 10 s (`groupn-agent await-ready`), or the install
-  fails and Windows Installer rolls back to the old version, which takes the adapters back. The
-  old product is removed only after the new one is in (`MajorUpgrade` after `InstallExecute`), so
-  a failure at any point leaves the old version installed and connected.
+- The new agent must mark itself ready (`groupn-agent await-ready`: up to 60 s while its start
+  makes progress, given up at once when it exits), or the install fails and Windows Installer
+  rolls back to the old version, which takes the adapters back. The old product is removed only
+  after the new one is in (`MajorUpgrade` after `InstallExecute`), so a failure at any point
+  leaves the old version installed and connected.
 - A running app is closed for its files; the new agent starts it again in the tray, in each
   signed-in session that had it, once the installer is done.
 - The keeper is not restarted: `groupn-keeper.exe` carries its own file version

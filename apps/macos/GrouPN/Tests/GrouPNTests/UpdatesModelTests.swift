@@ -48,7 +48,7 @@ enum SampleUpdates {
 struct UpdatesModelTests {
     let gateway = FakeGateway()
 
-    func model(_ updates: Updates? = nil) async -> UpdatesModel {
+    func model(_ updates: Updates? = nil, appVersion: String = "0.2.0") async -> UpdatesModel {
         if let updates {
             gateway.set { $0.updates = updates }
         }
@@ -56,10 +56,23 @@ struct UpdatesModelTests {
             gateway: gateway,
             clock: FixedTime.clock,
             delay: { _ in },
-            appVersion: "0.2.0"
+            appVersion: appVersion
         )
         await model.refresh()
         return model
+    }
+
+    @Test(arguments: [
+        ("0.2.1", "The GrouPN service is still 0.2.0. This app is 0.2.1."),
+        ("0.2.10", "The GrouPN service is still 0.2.0. This app is 0.2.10."),
+        ("0.2.0", nil),
+        ("0.1.9", nil),
+        ("dev", nil),
+    ])
+    func anOlderServiceIsNamedOnlyWhileItIsOlder(app: String, note: String?) async {
+        let updates = await model(appVersion: app)
+
+        #expect(updates.olderService == note)
     }
 
     @Test func theTabShowsTheInstalledVersionAndTheLastCheck() async {

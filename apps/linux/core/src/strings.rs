@@ -1723,6 +1723,11 @@ pub fn updates_need_newer_service() -> String {
     format!("Automatic updates need a newer {PRODUCT_NAME} service.")
 }
 
+/// Under the installed version while the service that runs is older than this app.
+pub fn older_service(service: &str, app: &str) -> String {
+    format!("The {PRODUCT_NAME} service is still {service}. This app is {app}.")
+}
+
 /// "GrouPN 0.2.0".
 pub fn product_version(version: &str) -> String {
     format!("{PRODUCT_NAME} {version}")

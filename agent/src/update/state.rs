@@ -15,8 +15,11 @@ use crate::{store::replace_private, update::release::Version};
 pub const UPDATE_FILE: &str = "update.json";
 /// The `format` this build writes.
 pub const UPDATE_FORMAT: &str = "groupn-update/1";
-/// Failed installs of one version, for reasons other than a rollback, before it is given up.
+/// Failed installs of one version, a rollback among them, before it is given up.
 pub const MAX_ATTEMPTS: u32 = 3;
+/// How long after its first and its second failed install a version is tried again: what made a
+/// start fail, such as a busy device or a hub that is down, may be over by then.
+const RETRY_AFTER_SECS: [i64; 2] = [6 * 60 * 60, 24 * 60 * 60];
 /// An install not settled after this long never restarted the agent: the installer failed
 /// before its swap.
 pub const PENDING_LIMIT_SECS: i64 = 10 * 60;
@@ -33,8 +36,8 @@ pub enum Verdict {
     Installing,
     /// The newer release is installed and its agent connected.
     Installed,
-    /// The new agent did not reach the hub and the old one came back; that version is never
-    /// tried again.
+    /// The new agent did not start or reach the hub, the old one came back, and it was the last
+    /// try of that version. A rollback with tries left is [`Failed`](Self::Failed).
     RolledBack,
     /// The check, download or install failed; a later check tries again.
     Failed,
@@ -94,6 +97,8 @@ pub struct UpdateState {
     pub bad: Vec<String>,
     /// Failed installs per version, short of [`MAX_ATTEMPTS`].
     pub attempts: BTreeMap<String, u32>,
+    /// When each version in `attempts` is tried again (M2.6). An older agent's file has none.
+    pub retry_at: BTreeMap<String, Timestamp>,
     pub pending: Option<Pending>,
 }
 
@@ -107,6 +112,7 @@ impl Default for UpdateState {
             latest: None,
             bad: Vec::new(),
             attempts: BTreeMap::new(),
+            retry_at: BTreeMap::new(),
             pending: None,
         }
     }
@@ -138,18 +144,41 @@ impl UpdateState {
         if !self.is_bad(version) {
             self.bad.push(version.to_string());
         }
-        self.attempts.remove(&version.to_string());
+        self.forget_failures(version);
     }
 
-    /// Counts a failed install of `version`; returns whether it is now given up.
-    pub fn count_failure(&mut self, version: Version) -> bool {
+    /// Drops what is remembered of `version`'s failed installs.
+    pub fn forget_failures(&mut self, version: Version) {
+        self.attempts.remove(&version.to_string());
+        self.retry_at.remove(&version.to_string());
+    }
+
+    /// Counts a failed install of `version` at `now`; returns whether it is now given up. Until
+    /// then the version waits before it is tried again.
+    pub fn count_failure(&mut self, version: Version, now: Timestamp) -> bool {
         let attempts = self.attempts.entry(version.to_string()).or_insert(0);
         *attempts += 1;
-        if *attempts >= MAX_ATTEMPTS {
-            self.give_up(version);
-            return true;
+        let wait = RETRY_AFTER_SECS.get(*attempts as usize - 1);
+        match wait {
+            Some(wait) if *attempts < MAX_ATTEMPTS => {
+                let at = Timestamp::from_unix_seconds(now.unix_seconds() + wait);
+                self.retry_at.insert(version.to_string(), at);
+                false
+            }
+            _ => {
+                self.give_up(version);
+                true
+            }
         }
-        false
+    }
+
+    /// When `version` is tried again, while that is still ahead of `now`. A time further ahead
+    /// than the longest wait was written under a wrong clock and holds nothing back.
+    pub fn waits_until(&self, version: Version, now: Timestamp) -> Option<Timestamp> {
+        let at = *self.retry_at.get(&version.to_string())?;
+        let ahead = at.seconds_since(now);
+        let longest = RETRY_AFTER_SECS.into_iter().max().unwrap_or_default();
+        (ahead > 0 && ahead <= longest).then_some(at)
     }
 
     /// Takes the install in flight and says what became of it, judged by the version this run
@@ -274,14 +303,54 @@ mod tests {
     }
 
     #[test]
-    fn test_failures_give_up_after_the_limit() {
+    fn test_failures_wait_longer_each_time_and_give_up_after_the_limit() {
         let mut state = UpdateState::default();
-        for _ in 1..MAX_ATTEMPTS {
-            assert!(!state.count_failure(V2));
+        let at = Timestamp::from_unix_seconds;
+        for (failed, wait) in [(1_000, 6 * 60 * 60), (100_000, 24 * 60 * 60)] {
+            assert!(!state.count_failure(V2, at(failed)));
+            let due = at(failed + wait);
+            assert_eq!(state.waits_until(V2, at(failed)), Some(due));
+            assert_eq!(state.waits_until(V2, at(failed + wait - 1)), Some(due));
+            assert_eq!(state.waits_until(V2, due), None);
+            assert_eq!(state.waits_until(Version::new(0, 2, 2), at(failed)), None);
         }
-        assert!(state.count_failure(V2));
+        assert!(state.count_failure(V2, at(200_000)));
         assert!(state.is_bad(V2));
         assert!(state.attempts.is_empty());
+        assert!(state.retry_at.is_empty());
+    }
+
+    #[test]
+    fn test_a_retry_time_written_under_a_wrong_clock_holds_nothing_back() {
+        let mut state = UpdateState::default();
+        let now = Timestamp::from_unix_seconds(1_000);
+        state.count_failure(V2, Timestamp::from_unix_seconds(500_000));
+        assert_eq!(state.waits_until(V2, now), None);
+    }
+
+    /// As 0.3.0 writes it: a version it gave up after one rollback, one it counted a failure of,
+    /// and an install in flight, with no retry times.
+    #[test]
+    fn test_an_older_agents_file_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let older = r#"{
+            "format": "groupn-update/1",
+            "enabled": true,
+            "last_check": {"at": 990, "result": "installing", "version": "0.2.1", "detail": "x"},
+            "last_install": {"at": 900, "result": "rolled_back", "version": "0.1.9", "detail": "y"},
+            "latest": "0.2.1",
+            "bad": ["0.1.9"],
+            "attempts": {"0.2.1": 2},
+            "pending": {"from": "0.2.0", "to": "0.2.1", "at": 990, "need_connected": true}
+        }"#;
+        fs::write(dir.path().join(UPDATE_FILE), older).unwrap();
+        let mut state = StateFile::new(dir.path().join(UPDATE_FILE)).load();
+        let now = Timestamp::from_unix_seconds(1_000);
+
+        assert!(state.is_bad(Version::new(0, 1, 9)));
+        assert_eq!(state.waits_until(V2, now), None);
+        assert_eq!(state.settle(V1, now), Settled::Back(V2));
+        assert!(state.count_failure(V2, now), "the third failure");
     }
 
     #[test]

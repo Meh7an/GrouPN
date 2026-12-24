@@ -218,7 +218,8 @@ pub fn rule_import(report: &RuleImport, adapters_applied: u32, dry_run: bool) ->
 }
 
 /// The automatic updates: on or off, the versions, and how the last check and install ended.
-pub fn updates(updates: &v1::Updates, now: Timestamp) -> String {
+/// `tool` is this program's version, named when the service that runs is older.
+pub fn updates(updates: &v1::Updates, tool: &str, now: Timestamp) -> String {
     let outcome = |outcome: &Option<v1::UpdateOutcome>| {
         outcome.as_ref().map_or_else(
             || "none yet".to_owned(),
@@ -238,6 +239,12 @@ pub fn updates(updates: &v1::Updates, now: Timestamp) -> String {
         if updates.enabled { "on" } else { "off" }
     );
     let _ = writeln!(text, "installed          {}", updates.installed_version);
+    if shared::is_older_version(&updates.installed_version, tool) {
+        let _ = writeln!(
+            text,
+            "app and tool       {tool}, newer than the running service"
+        );
+    }
     let _ = writeln!(
         text,
         "newest release     {}",
@@ -446,6 +453,22 @@ mod tests {
     use shared::{AccessLevel, ServiceEntry, ServiceSpec};
 
     use super::*;
+
+    #[test]
+    fn test_updates_names_the_tool_only_when_the_service_is_older() {
+        let state = v1::Updates {
+            enabled: true,
+            installed_version: "0.3.0".to_owned(),
+            ..v1::Updates::default()
+        };
+        let shown = |tool: &str| updates(&state, tool, Timestamp::from_unix_seconds(0));
+        let line = "installed          0.3.0\n\
+                    app and tool       0.3.1, newer than the running service\n";
+        assert!(shown("0.3.1").contains(line), "{}", shown("0.3.1"));
+        for same_or_older in ["0.3.0", "0.2.7"] {
+            assert!(!shown(same_or_older).contains("app and tool"));
+        }
+    }
 
     fn view(
         peer: &str,

@@ -12,9 +12,9 @@
 //!   device connected to the hub the upgrade's wait also requires the new agent to reach the hub
 //!   ([`RunDir::require_connected`]); otherwise the installer puts the old agent back.
 //! - **Judging it.** The agent that runs next reads `update.json`: the new version means
-//!   installed; the old one means it was put back. Then, if the old agent reaches the hub, the
-//!   new version is given up for good; if it does not either, the hub or the network was at
-//!   fault, and the version is tried again, up to [`state::MAX_ATTEMPTS`] times.
+//!   installed; the old one means it was put back. That is a failed install as any other (M2.6):
+//!   the version is tried again after 6 hours, then after 24 more, and given up for good after
+//!   [`state::MAX_ATTEMPTS`] tries. "Check now" does not wait.
 
 mod fetch;
 mod install;
@@ -25,7 +25,10 @@ mod verify;
 use std::{
     hash::{BuildHasher, RandomState},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -41,6 +44,7 @@ use crate::{
     diagnostics::EventLog,
     restart::Scoped,
     resume::RunDir,
+    start_wait::READY_LIMIT,
     update::{
         fetch::{FetchError, Fetcher, SMALL_LIMIT},
         release::{ReleaseError, Version},
@@ -88,9 +92,9 @@ const WAKE_GAP: Duration = Duration::from_secs(2 * 60);
 const AFTER_WAKE: Duration = Duration::from_secs(30);
 /// How long an agent that was put back waits to reach the hub before it judges the version.
 const BACK_WAIT: Duration = Duration::from_secs(60);
-/// After this long the upgrade's wait (10 s in the scripts and the MSI) has accepted a new agent
-/// that still runs.
-const ACCEPT_AFTER: Duration = Duration::from_secs(15);
+/// After this long the upgrade's wait, in the scripts and the MSI, has accepted a new agent that
+/// still runs: a little more than its longest.
+const ACCEPT_AFTER: Duration = READY_LIMIT.saturating_add(Duration::from_secs(15));
 /// How often an installer this agent started is looked at.
 #[cfg(any(target_os = "macos", windows))]
 const INSTALLER_POLL: Duration = Duration::from_secs(1);
@@ -161,6 +165,8 @@ struct Shared {
     status: watch::Receiver<AgentStatus>,
     events: EventLog,
     check: Notify,
+    /// Whether the next check was asked for by the user, and so tries a version that waits.
+    asked: AtomicBool,
 }
 
 /// How a check went, for the next wait.
@@ -191,6 +197,7 @@ impl Updates {
                 status: config.status,
                 events: config.events,
                 check: Notify::new(),
+                asked: AtomicBool::new(false),
             }),
         }
     }
@@ -230,8 +237,10 @@ impl Updates {
         }
     }
 
-    /// Checks now, and installs what it finds when updates are on.
+    /// Checks now, and installs what it finds when updates are on, also a version that waits
+    /// after a failed install.
     pub fn check_now(&self) {
+        self.shared.asked.store(true, Ordering::Release);
         self.shared.check.notify_one();
     }
 
@@ -291,7 +300,7 @@ impl Updates {
                 }
                 self.change(|state| {
                     state.pending = None;
-                    state.attempts.remove(&version.to_string());
+                    state.forget_failures(version);
                     state.last_install = Some(Outcome::now(
                         Verdict::Installed,
                         Some(version),
@@ -301,33 +310,21 @@ impl Updates {
                 self.record(format!("update: GrouPN {version} is installed"));
             }
             Settled::Back(version) => {
-                let reached = need_connected && self.reaches_hub(BACK_WAIT).await;
+                let why = if need_connected && !self.reaches_hub(BACK_WAIT).await {
+                    format!("{current} came back, which cannot reach the hub either")
+                } else {
+                    format!("{current} came back")
+                };
                 self.change(|state| {
                     state.pending = None;
-                    let (verdict, detail) = if !need_connected || reached {
-                        state.give_up(version);
-                        (
-                            Verdict::RolledBack,
-                            format!(
-                                "GrouPN {version} did not start or reach the hub, so {current} \
-                                 came back; {version} is skipped"
-                            ),
-                        )
+                    let (verdict, then) = if state.count_failure(version, Timestamp::now()) {
+                        (Verdict::RolledBack, "is skipped now")
                     } else {
-                        let given_up = state.count_failure(version);
-                        let then = if given_up {
-                            "it is skipped now"
-                        } else {
-                            "it is tried again later"
-                        };
-                        (
-                            Verdict::Failed,
-                            format!(
-                                "GrouPN {version} was put back, but {current} cannot reach the \
-                                 hub either; {then}"
-                            ),
-                        )
+                        (Verdict::Failed, "is tried again later")
                     };
+                    let detail = format!(
+                        "GrouPN {version} did not start or reach the hub, so {why}; {version} {then}"
+                    );
                     state.last_install = Some(Outcome::now(verdict, Some(version), detail));
                 });
                 let detail = self
@@ -342,6 +339,7 @@ impl Updates {
     }
 
     async fn round(&self) -> Round {
+        let asked = self.shared.asked.swap(false, Ordering::AcqRel);
         if self.state().pending.is_some() {
             return Round::Done;
         }
@@ -375,6 +373,14 @@ impl Updates {
         if !enabled {
             let detail = format!("GrouPN {version} is out; automatic updates are off");
             self.checked(Verdict::Available, Some(version), detail);
+            return Round::Done;
+        }
+        if !asked && let Some(at) = self.state().waits_until(version, Timestamp::now()) {
+            let detail = format!(
+                "GrouPN {version} failed to install and is tried again after {} UTC",
+                crate::diagnostics::utc(at)
+            );
+            self.checked(Verdict::Failed, Some(version), detail);
             return Round::Done;
         }
         self.checked(
@@ -572,7 +578,7 @@ impl Updates {
     fn install_failed(&self, version: Version, detail: String) {
         self.change(|state| {
             state.pending = None;
-            let given_up = state.count_failure(version);
+            let given_up = state.count_failure(version, Timestamp::now());
             let detail = if given_up {
                 format!("{detail}; GrouPN {version} is skipped now")
             } else {
@@ -767,19 +773,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn test_an_agent_put_back_that_reaches_the_hub_skips_the_new_version() {
+    async fn test_an_agent_put_back_that_reaches_the_hub_skips_the_version_after_three_tries() {
         let current = Version::current();
         let newer = Version::new(current.major, current.minor, current.patch + 1);
-        let (_dir, updates, sender) = pending_install(current, newer);
+        let (dir, updates, sender) = pending_install(current, newer);
         sender.send_replace(status(true));
-        updates.settle().await;
-        let state = updates.state();
-        assert_eq!(state.pending, None);
-        assert!(state.is_bad(newer));
-        assert_eq!(
-            state.last_install.map(|outcome| outcome.result),
-            Some(Verdict::RolledBack)
-        );
+        let pending = updates.state().pending;
+        for try_number in 1..=state::MAX_ATTEMPTS {
+            updates.change(|state| state.pending.clone_from(&pending));
+            updates.settle().await;
+            let saved = StateFile::new(dir.path().join(state::UPDATE_FILE)).load();
+            assert_eq!(saved.pending, None);
+            let last = try_number == state::MAX_ATTEMPTS;
+            assert_eq!(saved.is_bad(newer), last);
+            let waits = saved.waits_until(newer, Timestamp::now()).is_some();
+            assert_eq!(waits, !last);
+            let verdict = if last {
+                Verdict::RolledBack
+            } else {
+                Verdict::Failed
+            };
+            assert_eq!(
+                saved.last_install.map(|install| install.result),
+                Some(verdict)
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]

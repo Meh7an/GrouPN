@@ -24,6 +24,29 @@ public sealed class SettingsViewModelTests
     private static UpdatesText Text() => new(new FixedTime(), CultureInfo.InvariantCulture);
 
     [TestMethod]
+    [DataRow("0.3.0", "0.3.1", "The GrouPN service is still 0.3.0. This app is 0.3.1.")]
+    [DataRow("0.3.9", "0.3.10", "The GrouPN service is still 0.3.9. This app is 0.3.10.")]
+    [DataRow("0.3.1", "0.3.1", "")]
+    [DataRow("0.3.2", "0.3.1", "")]
+    [DataRow("dev", "0.3.1", "")]
+    public void An_older_service_is_named_only_while_it_is_older(
+        string service,
+        string app,
+        string note) =>
+        Assert.AreEqual(note, UpdatesText.OlderService(service, app));
+
+    [TestMethod]
+    public async Task The_page_says_that_the_service_is_older_than_the_app()
+    {
+        var model = await Opened();
+
+        Assert.AreEqual(
+            UpdatesText.OlderService(UpdateSamples.Installed, ProductInfo.Version),
+            model.OlderService);
+        Assert.IsTrue(model.HasOlderService);
+    }
+
+    [TestMethod]
     public void Each_result_has_its_own_sentence_and_look_and_never_the_agents_words()
     {
         var cases = new (UpdateResult Result, string Sentence, UpdateTone Tone)[]

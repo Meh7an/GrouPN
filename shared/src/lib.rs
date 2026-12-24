@@ -50,6 +50,7 @@ pub mod status_text;
 pub mod survey;
 mod time;
 pub mod tunnel;
+mod version;
 
 pub use adapter::{
     AdapterId, AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip,
@@ -98,6 +99,7 @@ pub use status::{
     ReconnectCause, RouteState, Routes, Selection, StreamHealth, TunnelHealth,
 };
 pub use time::Timestamp;
+pub use version::is_older_version;
 
 /// The product's display name.
 ///

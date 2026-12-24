@@ -81,8 +81,12 @@ pub struct Companion {
 
 impl Default for Companion {
     /// The companion of a hub on [`Overlay::DEFAULT`]; [`Companion::on`] moves it to the hub
-    /// the profile names.
+    /// the profile names. In this crate's tests it is a closed port of this device: the VPN of the
+    /// device they run on would take the calls to a live hub.
     fn default() -> Self {
+        if cfg!(test) {
+            return Self::new(SocketAddr::from(([127, 0, 0, 1], 9)));
+        }
         Self {
             fixed: false,
             ..Self::new(SocketAddr::V4(server_socket(Overlay::DEFAULT)))

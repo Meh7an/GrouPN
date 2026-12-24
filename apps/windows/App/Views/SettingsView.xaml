@@ -77,12 +77,19 @@
                                     Style="{StaticResource BodyTextBlockStyle}"
                                     Text="{x:Bind vm:Strings.UpdatesInstalled}"
                                     TextWrapping="WrapWholeWords" />
-                                <TextBlock
-                                    Grid.Column="1"
-                                    IsTextSelectionEnabled="True"
-                                    Style="{StaticResource BodyTextBlockStyle}"
-                                    Text="{x:Bind Settings.Installed, Mode=OneWay}"
-                                    TextWrapping="Wrap" />
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock
+                                        IsTextSelectionEnabled="True"
+                                        Style="{StaticResource BodyTextBlockStyle}"
+                                        Text="{x:Bind Settings.Installed, Mode=OneWay}"
+                                        TextWrapping="Wrap" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind Settings.OlderService, Mode=OneWay}"
+                                        TextWrapping="WrapWholeWords"
+                                        Visibility="{x:Bind Settings.HasOlderService, Mode=OneWay}" />
+                                </StackPanel>
                             </Grid>
 
                             <Grid Padding="0,8" ColumnSpacing="12">

@@ -240,6 +240,14 @@ impl UpdatesModel {
         self.installed_version().map(strings::product_version)
     }
 
+    /// The Installed row's subtitle while the service that runs is older than this app, as after
+    /// an update that replaced the app and not the service.
+    pub fn older_service(&self, app_version: &str) -> Option<String> {
+        self.installed_version()
+            .filter(|service| shared::is_older_version(service, app_version))
+            .map(|service| strings::older_service(service, app_version))
+    }
+
     /// The result row's title: "Last checked 12 min ago", or "Never checked"; `None` before the
     /// first read.
     pub fn checked_title(&self) -> Option<String> {
@@ -413,6 +421,19 @@ mod tests {
 
     fn pair(sentence: &str, tone: Tone) -> (String, Tone) {
         (sentence.to_owned(), tone)
+    }
+
+    #[test]
+    fn test_an_older_service_is_named_only_while_it_is_older() {
+        let model = checked(UpdateResult::UpToDate, None);
+        assert_eq!(
+            model.older_service("0.2.1").as_deref(),
+            Some("The GrouPN service is still 0.2.0. This app is 0.2.1.")
+        );
+        assert_eq!(model.older_service("0.2.0"), None);
+        assert_eq!(model.older_service("0.1.2"), None);
+        let unread = UpdatesModel::new(Box::new(FixedTime));
+        assert_eq!(unread.older_service("0.2.1"), None);
     }
 
     #[test]

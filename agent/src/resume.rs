@@ -10,6 +10,8 @@
 //! - `need-connected`: the auto-update (M1.3) writes it before installing on a device connected
 //!   to the hub. The scripts and the MSI then wait for `connected` instead of `ready`.
 //! - `connected`: written once the new agent has reached the hub after its start.
+//! - `progress`: written again after each step of a start (M2.6). The wait for a mark goes on
+//!   while it keeps changing, so a slow start is kept and a stuck one is not.
 //!
 //! A reboot empties the folder on Linux and macOS; on Windows, where it is in ProgramData, the
 //! age limit does the same.
@@ -23,6 +25,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use router::Steps;
 use serde::{Deserialize, Serialize};
 use shared::tunnel::Slot;
 use tracing::{info, warn};
@@ -39,6 +42,13 @@ pub const READY_FILE: &str = "ready";
 pub const CONNECTED_FILE: &str = "connected";
 /// Asks the upgrade's wait for [`CONNECTED_FILE`] instead of [`READY_FILE`].
 pub const NEED_CONNECTED_FILE: &str = "need-connected";
+/// Changes with each step a starting agent finishes: its pid and how many there were.
+pub const PROGRESS_FILE: &str = "progress";
+/// A start reports its steps for this long; what runs later is not a start.
+pub const STEPS_FOR: Duration = Duration::from_secs(120);
+/// A [`NEED_CONNECTED_FILE`] older than this belongs to an update whose installer never got to
+/// the restart. The agent gives such an install up after the same time.
+pub const NEED_CONNECTED_MAX_AGE: Duration = Duration::from_secs(10 * 60);
 /// The `format` of [`LEFT_FILE`] this build writes; another is ignored.
 pub const LEFT_FORMAT: &str = "groupn-agent-resume/1";
 /// A request or a record older than this belongs to an upgrade whose restart never came.
@@ -206,7 +216,35 @@ impl RunDir {
     pub fn handover_requested(&self) -> bool {
         fs::metadata(self.file(HANDOVER_FILE))
             .and_then(|metadata| metadata.modified())
-            .is_ok_and(recent)
+            .is_ok_and(|at| within(at, HANDOVER_MAX_AGE))
+    }
+
+    /// Reports this run's start: each step goes to the log with the time it took, so a slow start
+    /// says where it was slow, and into [`PROGRESS_FILE`] for the upgrade that waits.
+    pub fn steps(&self) -> Steps {
+        let progress = self.file(PROGRESS_FILE);
+        let started = Instant::now();
+        let last = Mutex::new((0u32, started));
+        Steps::new(move |step| {
+            let now = Instant::now();
+            let total = now.saturating_duration_since(started);
+            if total > STEPS_FOR {
+                return;
+            }
+            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+            let (count, before) = *last;
+            *last = (count + 1, now);
+            info!(
+                step,
+                ms = now.saturating_duration_since(before).as_millis(),
+                total_ms = total.as_millis(),
+                "start step"
+            );
+            let text = format!("{} {}\n", std::process::id(), count + 1);
+            if let Err(error) = fs::write(&progress, text) {
+                warn!(%error, "writing the start's progress failed");
+            }
+        })
     }
 
     /// Records what this run leaves up for the next one.
@@ -239,7 +277,10 @@ impl RunDir {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<LeftRecord>(&bytes).ok())
             .filter(|record| record.format == LEFT_FORMAT)
-            .filter(|record| recent(UNIX_EPOCH + Duration::from_secs(record.written_at)))
+            .filter(|record| {
+                let written_at = UNIX_EPOCH + Duration::from_secs(record.written_at);
+                within(written_at, HANDOVER_MAX_AGE)
+            })
             .map(|record| Left {
                 tunnel: record.tunnel,
                 slot: record.slot,
@@ -248,7 +289,13 @@ impl RunDir {
                 apps: record.apps,
             })
             .unwrap_or_default();
-        for name in [LEFT_FILE, HANDOVER_FILE, READY_FILE, CONNECTED_FILE] {
+        for name in [
+            LEFT_FILE,
+            HANDOVER_FILE,
+            READY_FILE,
+            CONNECTED_FILE,
+            PROGRESS_FILE,
+        ] {
             remove(&self.file(name));
         }
         if left != Left::default() {
@@ -287,7 +334,7 @@ impl RunDir {
         let path = self.file(NEED_CONNECTED_FILE);
         let asked = fs::metadata(&path)
             .and_then(|metadata| metadata.modified())
-            .is_ok_and(recent);
+            .is_ok_and(|at| within(at, NEED_CONNECTED_MAX_AGE));
         remove(&path);
         if asked { CONNECTED_FILE } else { READY_FILE }
     }
@@ -307,10 +354,10 @@ impl RunDir {
     }
 }
 
-fn recent(at: SystemTime) -> bool {
+fn within(at: SystemTime, max_age: Duration) -> bool {
     SystemTime::now()
         .duration_since(at)
-        .is_ok_and(|age| age <= HANDOVER_MAX_AGE)
+        .is_ok_and(|age| age <= max_age)
 }
 
 fn unix_seconds(at: SystemTime) -> u64 {
@@ -486,6 +533,23 @@ mod tests {
             fs::read_to_string(dir.path().join(READY_FILE)).unwrap(),
             format!("{}\n", std::process::id())
         );
+    }
+
+    #[test]
+    fn test_each_step_changes_the_progress_and_the_next_start_removes_it() {
+        let (dir, run) = run_dir();
+        let progress = dir.path().join(PROGRESS_FILE);
+        let steps = run.steps();
+        assert!(!progress.exists());
+
+        steps.done("first");
+        let first = fs::read_to_string(&progress).unwrap();
+        assert_eq!(first, format!("{} 1\n", std::process::id()));
+        steps.clone().done("second");
+        assert_ne!(fs::read_to_string(&progress).unwrap(), first);
+
+        run.take_left();
+        assert!(!progress.exists());
     }
 
     #[test]

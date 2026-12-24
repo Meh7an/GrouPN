@@ -1,9 +1,15 @@
 //! The Windows service: the service manager's entry point, and install and uninstall for the
 //! steps (the MSI in `packaging/windows` does the same).
 
-use std::{ffi::OsString, process::ExitCode, sync::OnceLock, thread, time::Duration};
+use std::{
+    ffi::OsString,
+    process::ExitCode,
+    sync::OnceLock,
+    thread,
+    time::{Duration, Instant},
+};
 
-use agent::{RotatingLog, STOP_WAIT};
+use agent::{RotatingLog, STOP_WAIT, resume::PROGRESS_FILE, start_wait::StartWait};
 use tokio::sync::watch;
 use tracing::{error, info, level_filters::LevelFilter};
 use windows_service::{
@@ -29,9 +35,6 @@ const SERVICE_TYPE: ServiceType = ServiceType::OWN_PROCESS;
 /// How long uninstall waits for the service to stop and go.
 const GONE_WAIT: Duration = Duration::from_secs(40);
 const POLL: Duration = Duration::from_millis(500);
-/// How long the MSI waits for the new agent to mark itself ready before it rolls the upgrade
-/// back, as the package scripts do (M1.1).
-const READY_WAIT: Duration = Duration::from_secs(10);
 const READY_POLL: Duration = Duration::from_millis(100);
 /// Windows Installer's own stop waits in whole seconds; the restart for an upgrade does not.
 const RESTART_POLL: Duration = Duration::from_millis(50);
@@ -281,7 +284,8 @@ fn try_restart() -> Result<Duration, String> {
 }
 
 /// Waits for the running service to mark itself ready: its `ready` file holds the service's own
-/// pid. The MSI runs this after starting the new agent and rolls back when it fails.
+/// pid. It waits as [`StartWait`] says. The MSI runs this after starting the new agent and rolls
+/// back when it fails.
 pub fn await_ready() -> ExitCode {
     match wait_ready() {
         Ok(pid) => {
@@ -309,21 +313,28 @@ fn wait_ready() -> Result<u32, String> {
     let service = manager
         .open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS)
         .map_err(|error| error.to_string())?;
-    let deadline = std::time::Instant::now() + READY_WAIT;
+    let progress = run.file(PROGRESS_FILE);
+    let began = Instant::now();
+    let mut wait = StartWait::new(began);
     loop {
         let status = service.query_status().map_err(|error| error.to_string())?;
         let marked = std::fs::read_to_string(&ready)
             .ok()
             .and_then(|text| text.trim().parse::<u32>().ok());
-        match (status.current_state, status.process_id) {
-            (ServiceState::Running, Some(pid)) if marked == Some(pid) => return Ok(pid),
-            (state, _) if std::time::Instant::now() >= deadline => {
-                return Err(format!(
-                    "{state:?} and no {awaited} mark after {READY_WAIT:?}"
-                ));
-            }
-            _ => thread::sleep(READY_POLL),
+        let (state, pid) = (status.current_state, status.process_id);
+        if let (ServiceState::Running, Some(pid)) = (state, pid)
+            && marked == Some(pid)
+        {
+            return Ok(pid);
         }
+        let progress = std::fs::read_to_string(&progress).ok();
+        if let Err(why) = wait.look(Instant::now(), pid, progress) {
+            let waited = began.elapsed().as_secs();
+            return Err(format!(
+                "{why} ({state:?}, no {awaited} mark after {waited} s)"
+            ));
+        }
+        thread::sleep(READY_POLL);
     }
 }
 

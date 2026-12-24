@@ -20,6 +20,7 @@ use agent::{
     update::{Config as UpdateConfig, Updates},
 };
 use anyhow::{Context, Result};
+use router::Steps;
 use tokio::sync::mpsc;
 use transport::Client;
 
@@ -106,6 +107,8 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
 
     let run_dir = agent::resume::RunDir::new(data.join("run"));
     let left = run_dir.take_left();
+    let steps = run_dir.steps();
+    steps.done("hand-over read");
     apps.ask_reopen(&left.apps);
     crate::win_apps::reopen_when_installed(app, apps.clone());
     let keeper = backend::windows::connect_keeper();
@@ -133,6 +136,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
                 log_ring,
                 child_logs: Vec::new(),
             },
+            steps,
             start: Start {
                 left,
                 run_dir: Some(run_dir),
@@ -161,6 +165,8 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
     let run = PathBuf::from("/run/groupn");
     let run_dir = agent::resume::RunDir::new(&run);
     let left = run_dir.take_left();
+    let steps = run_dir.steps();
+    steps.done("hand-over read");
     let platform = TunPlatform::new(Settings {
         state_file: run.join("routes"),
     })
@@ -185,6 +191,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
                 log_ring,
                 child_logs: Vec::new(),
             },
+            steps,
             start: Start {
                 left,
                 run_dir: Some(run_dir),
@@ -214,11 +221,14 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
     let run = PathBuf::from("/var/run/groupn");
     let run_dir = agent::resume::RunDir::new(&run);
     let left = run_dir.take_left();
+    let steps = run_dir.steps();
+    steps.done("hand-over read");
     let platform = TunPlatform::new(Settings {
         state_file: run.join("routes"),
     })
     .await
-    .context("cannot set up the router's TUN")?;
+    .context("cannot set up the router's TUN")?
+    .with_steps(steps.clone());
     let (router_events, router_received) = mpsc::channel(EVENT_QUEUE);
     // wireguard-go's stops reach the agent as the router's `TunLost`.
     let tunnel = WireGuard::new(
@@ -249,6 +259,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
                 log_ring,
                 child_logs: vec![("wireguard-go".to_owned(), wireguard_log)],
             },
+            steps,
             start: Start {
                 left,
                 run_dir: Some(run_dir),
@@ -296,11 +307,12 @@ where
     start_with_events(platform, tunnel, probe, events, keep, incoming, shutdown).await
 }
 
-/// Where the agent keeps its state, the logs its diagnostics export reads, and what the run
-/// before handed over.
+/// Where the agent keeps its state, the logs its diagnostics export reads, where its start is
+/// reported, and what the run before handed over.
 struct Keep {
     store: Store,
     diagnostics: DiagnosticsSources,
+    steps: Steps,
     start: Start,
 }
 
@@ -331,6 +343,7 @@ where
     let updater_client = client.clone();
     let router = router::Router::new(platform, VpnExit::new(client.clone()), router_events);
     let network_changes = router.physical_changes();
+    keep.steps.done("parts set up");
     let (agent, handle) = Agent::new(
         Parts {
             transport: client,
@@ -341,6 +354,7 @@ where
         },
         AgentSettings::default(),
     );
+    let agent = agent.with_steps(keep.steps);
     #[cfg(target_os = "linux")]
     let (agent, _adapter_watch) = match LinuxAdapters::start(handle.signals()).await {
         Ok((source, watch)) => (agent.with_adapter_source(source), Some(watch)),

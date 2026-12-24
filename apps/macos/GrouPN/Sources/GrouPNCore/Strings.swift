@@ -913,6 +913,9 @@ public enum Strings {
     public static let updatesResult = "Result"
     static let updatesNever = "Never"
     static func updatesRelease(_ version: String) -> String { "\(product) \(version)" }
+    static func updatesOlderService(_ service: String, _ app: String) -> String {
+        "The \(product) service is still \(service). This app is \(app)."
+    }
     public static let updatesFooter = """
         Only releases signed by \(product) install. If a new version can't reach your hub, the \
         one you had comes back. Installing needs no password: the \(product) service does it.
