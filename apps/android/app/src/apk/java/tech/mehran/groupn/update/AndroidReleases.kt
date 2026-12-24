@@ -50,8 +50,8 @@ class UnderlyingNetwork private constructor(private val networks: PhysicalNetwor
 
         /**
          * Calls `there` whenever a network of [Reach.FREE] comes up, for as long as the process
-         * lives. Android counts a VPN as metered, so a job that waits for an unmetered network
-         * never runs while GrouPN's VPN is up; the VPN keeps the process alive then.
+         * lives. While GrouPN's VPN is up, a job that waits for an unmetered network depends on what
+         * Android counts the VPN as; this does not, and the VPN keeps the process alive then.
          */
         fun onFree(context: Context, there: () -> Unit) {
             val request = NetworkRequest.Builder()

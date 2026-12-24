@@ -60,6 +60,10 @@ services still work) and back on when a chosen network returns. Android shows Wi
 with location access: choose precise location, then **Allow all the time**, so GrouPN can check
 the name with the app closed. If it cannot read the name, GrouPN stays on.
 
+To other apps the VPN is as metered as the network under it: on Wi-Fi they back up and download as
+they do without it, and on mobile data they hold back. In the Internet and Full profiles that
+traffic goes through the hub.
+
 ## Several hubs
 
 A phone can join up to 8 hubs and stay connected to several at once. **Hubs** in the Status menu

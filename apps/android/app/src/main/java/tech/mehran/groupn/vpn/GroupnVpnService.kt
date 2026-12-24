@@ -249,6 +249,8 @@ class GroupnVpnService : VpnService(), VpnHost {
         val builder = Builder()
             .setSession(SESSION)
             .setMtu(request.mtu.toInt())
+            // As metered as the network under it; without this every app sees a metered network.
+            .setMetered(false)
             .setConfigureIntent(
                 PendingIntent.getActivity(
                     this,
