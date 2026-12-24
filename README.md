@@ -147,6 +147,7 @@ work on the apps without a tunnel.
 | `keeper/` | `groupn-keeper`, the Windows service that keeps the tunnel's adapters across upgrades |
 | `core/` | Config and key generation for the hub and the devices |
 | `shared/` | Types shared by every crate |
+| `update/` | Finding, checking and downloading a signed release, for the agent and the Android app |
 | `proto/`, `contract/` | The app-to-agent gRPC contract, and its Rust side |
 | `apps/` | The Windows, macOS, Linux and Android apps |
 | `packaging/` | The MSI, pkg, deb and rpm builds, the notices, and the release's version and signing files |

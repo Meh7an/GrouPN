@@ -15,7 +15,7 @@ use tokio::time::timeout;
 use tracing::{debug, info};
 use transport::{Client, Route, WebRoots};
 
-use crate::update::{release::Digest, verify::Checksum};
+use crate::{release::Digest, verify::Checksum};
 
 /// The most redirects one fetch follows.
 const MAX_REDIRECTS: usize = 5;
@@ -105,11 +105,12 @@ fn writing(error: std::io::Error) -> FetchError {
 }
 
 impl Fetcher {
-    pub fn new(client: Client, roots: WebRoots) -> Self {
+    /// `agent` is the `User-Agent` sent, the program and its version.
+    pub fn new(client: Client, roots: WebRoots, agent: impl Into<String>) -> Self {
         Self {
             client,
             roots,
-            agent: format!("groupn-agent/{}", env!("CARGO_PKG_VERSION")),
+            agent: agent.into(),
         }
     }
 

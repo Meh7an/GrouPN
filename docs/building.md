@@ -105,8 +105,24 @@ needs JDK 21 (Android Studio's own works), the Android SDK, NDK 28.2.13676358, t
 
 ```sh
 cd apps/android
-sh gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-sh gradlew :app:connectedDebugAndroidTest   # with an emulator or a phone attached
+sh gradlew :app:assembleApkDebug :app:testApkDebugUnitTest :app:lintApkDebug
+sh gradlew :app:connectedApkDebugAndroidTest   # with an emulator or a phone attached
+```
+
+There are two builds of the one source, with the same application id and version code:
+
+- `apk` is the one releases carry. It has the permissions to install updates and, in the core, the
+  code that finds a release (`mobile-core`'s `updater` feature).
+- `play` is an app bundle for Google Play (`:app:bundlePlayRelease`), which updates its apps
+  itself, so it has neither. It is not published yet, and stays an unsigned artifact of the release
+  workflow's run.
+
+`packaging/android/channel.sh` looks for both in a built file, and CI fails when the `play` bundle
+has either:
+
+```sh
+sh packaging/android/channel.sh apk FILE.apk
+sh packaging/android/channel.sh play FILE.aab
 ```
 
 Debug builds carry both ABIs and install as **GrouPN dev** (`tech.mehran.groupn.debug`), beside

@@ -5,7 +5,7 @@
 use minisign_verify::{PublicKey, Signature};
 use sha2::{Digest as _, Sha256};
 
-use crate::update::release::{self, ReleaseError, Version};
+use crate::release::{self, ReleaseError, Version};
 
 /// Why a release was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

@@ -97,11 +97,14 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
 
-      # The agent's binary is desktop-only; mobile-core uses its library.
+      # The agent's binary is desktop-only; mobile-core uses its library. Google Play's build of
+      # mobile-core has no updater.
       - name: Clippy
-        run: >-
-          cargo ndk -t arm64-v8a -t x86_64 clippy --locked
-          -p mobile-core -p agent -p ipc -p router --lib -- -D warnings
+        run: |
+          cargo ndk -t arm64-v8a -t x86_64 clippy --locked \
+            -p mobile-core -p agent -p ipc -p router -p update-core --lib -- -D warnings
+          cargo ndk -t arm64-v8a clippy --locked \
+            -p mobile-core --no-default-features --lib -- -D warnings
 
       - name: Build
         run: >-
@@ -116,13 +119,21 @@ jobs:
             --language kotlin --no-format --out-dir "$RUNNER_TEMP/kotlin"
           grep -q "class Core" "$RUNNER_TEMP/kotlin/uniffi/mobile_core/mobile_core.kt"
 
-      # The app itself; its Compose UI tests need an emulator and run locally.
+      # The app itself, as the APK that updates itself and as Google Play's bundle; its Compose UI
+      # tests need an emulator and run locally.
       - name: Build the app, its unit tests and lint
         working-directory: apps/android
         run: |
           [ -n "${JAVA_HOME_21_X64:-}" ] || { echo "the runner has no JDK 21" >&2; exit 1; }
           export JAVA_HOME="$JAVA_HOME_21_X64"
-          sh gradlew --no-daemon --stacktrace :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+          sh gradlew --no-daemon --stacktrace :app:assembleApkDebug :app:testApkDebugUnitTest \
+            :app:lintApkDebug :app:bundlePlayRelease
+
+      - name: Check that only the APK has the updater
+        run: |
+          outputs=apps/android/app/build/outputs
+          sh packaging/android/channel.sh apk "$outputs/apk/apk/debug/app-apk-debug.apk"
+          sh packaging/android/channel.sh play "$outputs/bundle/playRelease/app-play-release.aab"
 
   # The server's schema.rs must be what diesel_cli generates from the migrations:
   # --locked-schema fails instead of rewriting it, and redo runs every down.sql and up.sql.

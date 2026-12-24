@@ -16,11 +16,8 @@
 //!   the version is tried again after 6 hours, then after 24 more, and given up for good after
 //!   [`state::MAX_ATTEMPTS`] tries. "Check now" does not wait.
 
-mod fetch;
 mod install;
-pub mod release;
 pub mod state;
-mod verify;
 
 use std::{
     hash::{BuildHasher, RandomState},
@@ -38,43 +35,25 @@ use tokio::{
     time::{Instant, sleep, sleep_until, timeout},
 };
 use tracing::{info, warn};
-use transport::{Client, WebRoots};
+use transport::Client;
+use update_core::{
+    NewestError, Release,
+    fetch::{FetchError, Fetcher},
+    release::{self, ReleaseError, Version},
+};
 
 use crate::{
     diagnostics::EventLog,
     restart::Scoped,
     resume::RunDir,
     start_wait::READY_LIMIT,
-    update::{
-        fetch::{FetchError, Fetcher, SMALL_LIMIT},
-        release::{ReleaseError, Version},
-        state::{Outcome, PENDING_LIMIT_SECS, Pending, Settled, StateFile, UpdateState, Verdict},
-        verify::VerifyError,
+    update::state::{
+        Outcome, PENDING_LIMIT_SECS, Pending, Settled, StateFile, UpdateState, Verdict,
     },
 };
 
-/// Where releases are read; a lab build points it at its own server.
-pub const RELEASES: &str = match option_env!("GROUPN_UPDATE_URL") {
-    Some(url) => url,
-    None => "https://github.com/Meh7an/GrouPN/releases",
-};
-
-/// The release key's public half as `minisign -G -E` writes it, which the release workflow also
-/// checks its signature against. A build from before the key existed never installs anything.
-const PUBLISHED_KEY: &str = include_str!("../../../packaging/release/minisign.pub");
-
-/// The key this build trusts, as minisign's base64 line; a lab build brings its own.
-pub fn release_key() -> &'static str {
-    option_env!("GROUPN_UPDATE_KEY").unwrap_or_else(|| {
-        PUBLISHED_KEY
-            .lines()
-            .find(|line| !line.trim().is_empty() && !line.starts_with("untrusted comment:"))
-            .unwrap_or_default()
-    })
-}
-
-/// A lab server's certificate authority, in PEM, trusted instead of the public web's.
-const LAB_ROOTS: Option<&str> = option_env!("GROUPN_UPDATE_CA");
+/// The `User-Agent` of every fetch.
+const USER_AGENT: &str = concat!("groupn-agent/", env!("CARGO_PKG_VERSION"));
 
 /// The first check after a start.
 const FIRST_CHECK: Duration = Duration::from_secs(2 * 60);
@@ -177,14 +156,6 @@ enum Round {
 
 impl Updates {
     pub fn new(config: Config) -> Self {
-        let roots = match LAB_ROOTS.map(WebRoots::from_pem) {
-            Some(Ok(roots)) => roots,
-            Some(Err(error)) => {
-                warn!(%error, "the lab roots built in cannot be read; using the public ones");
-                WebRoots::public()
-            }
-            None => WebRoots::public(),
-        };
         let file = StateFile::new(config.state_dir.join(state::UPDATE_FILE));
         let state = file.load();
         Self {
@@ -193,7 +164,7 @@ impl Updates {
                 state: Mutex::new(state),
                 downloads: config.state_dir.join("updates"),
                 run_dir: config.run_dir,
-                fetcher: Fetcher::new(config.client, roots),
+                fetcher: Fetcher::new(config.client, update_core::web_roots(), USER_AGENT),
                 status: config.status,
                 events: config.events,
                 check: Notify::new(),
@@ -213,7 +184,7 @@ impl Updates {
         let state = self.state();
         UpdateView {
             enabled: state.enabled,
-            installed: Version::current().to_string(),
+            installed: installed_version().to_string(),
             last_check: state.last_check.clone(),
             last_install: state.last_install.clone(),
             latest: state.latest.clone(),
@@ -280,7 +251,7 @@ impl Updates {
 
     /// Reads what became of an install the run before started.
     async fn settle(&self) {
-        let current = Version::current();
+        let current = installed_version();
         let mut judged = self.state();
         let need_connected = judged.pending.as_ref().is_some_and(|p| p.need_connected);
         let settled = judged.settle(current, Timestamp::now());
@@ -343,17 +314,13 @@ impl Updates {
         if self.state().pending.is_some() {
             return Round::Done;
         }
-        let current = Version::current();
-        let found = self.latest().await;
-        let (version, sums) = match found {
-            Ok(found) => found,
-            Err((verdict, detail)) => {
-                self.checked(verdict, None, detail);
-                return if verdict == Verdict::Failed {
-                    Round::Failed
-                } else {
-                    Round::Done
-                };
+        let current = installed_version();
+        let Release { version, sums } = match update_core::newest(&self.shared.fetcher).await {
+            Ok(release) => release,
+            Err(error) => {
+                let (verdict, round) = unusable(&error);
+                self.checked(verdict, None, error.to_string());
+                return round;
             }
         };
         let (wants, enabled) = {
@@ -389,50 +356,6 @@ impl Updates {
             format!("installing GrouPN {version}"),
         );
         self.install(current, version, &sums).await
-    }
-
-    /// The latest release's version and checksums, verified.
-    async fn latest(
-        &self,
-    ) -> Result<(Version, std::collections::BTreeMap<String, release::Digest>), (Verdict, String)>
-    {
-        let fetcher = &self.shared.fetcher;
-        let sums = fetcher
-            .bytes(
-                &format!("{RELEASES}/latest/download/SHA256SUMS"),
-                SMALL_LIMIT,
-            )
-            .await
-            .map_err(|error| {
-                (
-                    Verdict::Failed,
-                    format!("cannot read the latest release: {error}"),
-                )
-            })?;
-        let signature = fetcher
-            .bytes(
-                &format!("{RELEASES}/latest/download/SHA256SUMS.minisig"),
-                SMALL_LIMIT,
-            )
-            .await
-            .map_err(|error| match error {
-                FetchError::Status { status: 404, .. } => (
-                    Verdict::Refused,
-                    "the latest release is not signed".to_owned(),
-                ),
-                error => (
-                    Verdict::Failed,
-                    format!("cannot read the release's signature: {error}"),
-                ),
-            })?;
-        let refused = |error: VerifyError| (Verdict::Refused, error.to_string());
-        let key = verify::release_key(release_key()).map_err(refused)?;
-        let signature = String::from_utf8_lossy(&signature);
-        let version = verify::verify_sums(&key, &sums, &signature).map_err(refused)?;
-        let text = std::str::from_utf8(&sums)
-            .map_err(|_| (Verdict::Refused, "SHA256SUMS is not text".to_owned()))?;
-        let sums = release::parse_sums(text).map_err(|error| refused(error.into()))?;
-        Ok((version, sums))
     }
 
     async fn install(
@@ -474,7 +397,7 @@ impl Updates {
         }
         let mut paths = Vec::new();
         for (name, digest) in &files {
-            let url = format!("{RELEASES}/download/v{version}/{name}");
+            let url = update_core::file_url(version, name);
             let path = downloads.join(name);
             match self.shared.fetcher.file(&url, &path, digest).await {
                 Ok(()) => self.record(format!("update: downloaded and checked {name}")),
@@ -563,7 +486,7 @@ impl Updates {
     fn give_up_stale(&self) {
         let stale = self.state().pending.filter(|pending| {
             Timestamp::now().seconds_since(pending.at) > PENDING_LIMIT_SECS
-                && pending.from == Version::current().to_string()
+                && pending.from == installed_version().to_string()
         });
         if let Some(pending) = stale
             && let Ok(version) = pending.to.parse()
@@ -626,6 +549,23 @@ impl Updates {
             warn!(%error, "saving update.json failed");
         }
         result
+    }
+}
+
+/// The version this agent was built as.
+fn installed_version() -> Version {
+    env!("CARGO_PKG_VERSION")
+        .parse()
+        .unwrap_or(Version::new(0, 0, 0))
+}
+
+/// What a newest release that cannot be used means for the check, and for the next wait: one
+/// that was refused reads the same on an early retry.
+fn unusable(error: &NewestError) -> (Verdict, Round) {
+    if error.is_refusal() {
+        (Verdict::Refused, Round::Done)
+    } else {
+        (Verdict::Failed, Round::Failed)
     }
 }
 
@@ -748,7 +688,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn test_a_new_agent_keeps_the_record_until_the_upgrade_accepted_it() {
-        let current = Version::current();
+        let current = installed_version();
         let (dir, updates, sender) = pending_install(Version::new(0, 0, 1), current);
         let settling = tokio::spawn({
             let updates = updates.clone();
@@ -774,7 +714,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn test_an_agent_put_back_that_reaches_the_hub_skips_the_version_after_three_tries() {
-        let current = Version::current();
+        let current = installed_version();
         let newer = Version::new(current.major, current.minor, current.patch + 1);
         let (dir, updates, sender) = pending_install(current, newer);
         sender.send_replace(status(true));
@@ -802,7 +742,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn test_an_agent_put_back_without_the_hub_tries_the_version_again() {
-        let current = Version::current();
+        let current = installed_version();
         let newer = Version::new(current.major, current.minor, current.patch + 1);
         let (_dir, updates, _status) = pending_install(current, newer);
         updates.settle().await;
@@ -826,7 +766,7 @@ mod tests {
         let pid = i32::try_from(watched.id()).unwrap();
         let _dir = runtime.block_on(async {
             let (dir, updates, _sender) =
-                pending_install(Version::current(), Version::new(9, 9, 9));
+                pending_install(installed_version(), Version::new(9, 9, 9));
             tokio::spawn(updates.watch_installer(watched, Version::new(9, 9, 9)));
             sleep(Duration::from_millis(50)).await;
             dir
@@ -859,21 +799,20 @@ mod tests {
     }
 
     #[test]
-    fn test_the_published_key_file_holds_at_most_one_key_line() {
-        let lines: Vec<&str> = PUBLISHED_KEY
-            .lines()
-            .filter(|line| !line.trim().is_empty() && !line.starts_with("untrusted comment:"))
-            .collect();
-        assert!(lines.len() <= 1, "{lines:?}");
-        if let [key] = lines.as_slice() {
-            assert!(verify::release_key(key).is_ok(), "{key} is no minisign key");
-        }
+    fn test_a_refused_release_waits_for_the_next_check_and_an_unread_one_is_retried() {
+        let refused = unusable(&NewestError::Unsigned);
+        assert!(matches!(refused, (Verdict::Refused, Round::Done)));
+        let unread = NewestError::Sums(FetchError::Redirects);
+        assert!(matches!(
+            unusable(&unread),
+            (Verdict::Failed, Round::Failed)
+        ));
     }
 
     #[test]
-    fn test_release_urls_point_at_the_repository() {
-        if option_env!("GROUPN_UPDATE_URL").is_none() {
-            assert_eq!(RELEASES, "https://github.com/Meh7an/GrouPN/releases");
-        }
+    fn test_the_updater_goes_by_the_agents_own_version() {
+        let agent = env!("CARGO_PKG_VERSION");
+        assert_eq!(installed_version().to_string(), agent);
+        assert_eq!(USER_AGENT, format!("groupn-agent/{agent}"));
     }
 }

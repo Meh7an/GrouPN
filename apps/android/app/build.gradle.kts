@@ -48,6 +48,16 @@ android {
             }
         }
     }
+    flavorDimensions += "channel"
+    productFlavors {
+        create("apk") {
+            dimension = "channel"
+            isDefault = true
+        }
+        create("play") {
+            dimension = "channel"
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
@@ -83,6 +93,8 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
 
+abstract class CargoOutput : BuildService<BuildServiceParameters.None>
+
 abstract class CargoNdkTask : DefaultTask() {
     @get:Inject abstract val exec: ExecOperations
     @get:Inject abstract val files: FileSystemOperations
@@ -92,6 +104,7 @@ abstract class CargoNdkTask : DefaultTask() {
     @get:Input abstract val cargo: Property<String>
     @get:Input abstract val platform: Property<Int>
     @get:Input abstract val targets: MapProperty<String, String>
+    @get:Input abstract val updater: Property<Boolean>
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
 
     @TaskAction
@@ -103,7 +116,8 @@ abstract class CargoNdkTask : DefaultTask() {
             environment("CARGO_PROFILE_RELEASE_STRIP", "debuginfo")
             commandLine(
                 listOf(cargo.get(), "ndk") + abis.keys.flatMap { listOf("-t", it) } +
-                    listOf("-P", platform.get().toString(), "build", "--release", "--locked", "-p", "mobile-core", "--lib")
+                    listOf("-P", platform.get().toString(), "build", "--release", "--locked", "-p", "mobile-core", "--lib") +
+                    if (updater.get()) emptyList() else listOf("--no-default-features")
             )
         }
         files.sync {
@@ -159,6 +173,9 @@ abstract class NoticesTask : DefaultTask() {
 
 val workspaceDir = rootProject.layout.projectDirectory.dir("../..")
 val cargoCommand = providers.gradleProperty("groupn.cargo").orElse("cargo")
+val cargoOutput = gradle.sharedServices.registerIfAbsent("cargoOutput", CargoOutput::class) {
+    maxParallelUsages = 1
+}
 
 androidComponents {
     val ndkDir = sdkComponents.ndkDirectory
@@ -172,6 +189,8 @@ androidComponents {
             cargo.set(cargoCommand)
             platform.set(minSdkLevel)
             targets.set(abis)
+            updater.set(variant.flavorName != "play")
+            usesService(cargoOutput)
             doNotTrackState("cargo tracks the Rust sources itself")
         }
         val bindings = tasks.register<UniffiBindingsTask>("generateUniffiBindings$suffix") {

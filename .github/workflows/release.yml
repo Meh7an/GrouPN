@@ -324,14 +324,14 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
 
-      - name: Build the unsigned APK
+      - name: Build the unsigned APK and Google Play's bundle
         working-directory: apps/android
-        run: sh gradlew --no-daemon --stacktrace :app:assembleRelease
+        run: sh gradlew --no-daemon --stacktrace :app:assembleApkRelease :app:bundlePlayRelease
 
       # Only phones' arm64 code, only the core's own library, every page-aligned.
       - name: Check the APK's contents
         run: |
-          apk=apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          apk=apps/android/app/build/outputs/apk/apk/release/app-apk-release-unsigned.apk
           libs=$(unzip -Z1 "$apk" 'lib/*' | sort)
           echo "$libs"
           echo "$libs" | grep -qx 'lib/arm64-v8a/libmobile_core.so'
@@ -341,6 +341,23 @@ jobs:
           fi
           unzip -Z1 "$apk" | grep -qx 'assets/THIRD-PARTY-NOTICES.txt'
           "$BUILD_TOOLS/zipalign" -c -P 16 4 "$apk"
+          sh packaging/android/channel.sh apk "$apk"
+
+      # Google Play updates its own build, which may carry neither the updater nor the permissions
+      # to install apps. The bundle is unsigned, stays an artifact of this run, and never joins
+      # the release: the release job leaves out every artifact named play-*.
+      - name: Check Google Play's bundle
+        run: |
+          bundle=apps/android/app/build/outputs/bundle/playRelease/app-play-release.aab
+          sh packaging/android/channel.sh play "$bundle"
+          mkdir -p play
+          cp "$bundle" "play/GrouPN-$VERSION-play.aab"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: play-bundle
+          path: play/*
+          if-no-files-found: error
 
       # The key is Mehran's: a base64 PKCS12 keystore in a secret, its password and alias in two
       # more. It lives on the runner only while apksigner runs, and the result must carry the
@@ -365,7 +382,7 @@ jobs:
               --ks-key-alias "$ANDROID_KEY_ALIAS" \
               --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD \
               --v4-signing-enabled false \
-              --out "$apk" apps/android/app/build/outputs/apk/release/app-release-unsigned.apk \
+              --out "$apk" apps/android/app/build/outputs/apk/apk/release/app-apk-release-unsigned.apk \
               || signed=$?
           rm -f "$key"
           [ "$signed" = 0 ]
@@ -415,11 +432,16 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          pattern: "!play-*"
           merge-multiple: true
 
       - name: Write SHA256SUMS
         working-directory: dist
         run: |
+          if ls -- *.aab 2>/dev/null; then
+              echo "Google Play's bundle must not join the release" >&2
+              exit 1
+          fi
           sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
           cat SHA256SUMS

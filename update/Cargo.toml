@@ -1,0 +1,22 @@
+[package]
+name = "update-core"
+version = "0.1.0"
+edition = "2024"
+description = "GrouPN's signed releases, found, checked and downloaded"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+http-body-util = "0.1.5"
+hyper = { version = "1.13.0", features = ["client", "http1"] }
+hyper-util = { version = "0.1.21", features = ["http1", "tokio"] }
+minisign-verify = "0.3.2"
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt", "time"] }
+tracing = "0.1.44"
+transport = { version = "0.1.0", path = "../transport" }
+
+[dev-dependencies]
+blake2 = "0.11.0"
+ed25519-dalek = "2.2.0"

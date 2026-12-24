@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::update::release::{Arch, Device, Package};
+use update_core::release::{Arch, Device, Package};
 
 /// What an installer start gave back.
 #[derive(Debug)]

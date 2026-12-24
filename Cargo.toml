@@ -36,6 +36,7 @@ members = [
     "spikes/upgrade-gap/fdstore-tun",
     "spikes/upgrade-gap/probe",
     "transport",
+    "update",
     "wgframe",
 ]
 # vendor/rustls is cfal's rustls fork with REALITY hooks (github.com/cfal/rustls, f1a23c18, on

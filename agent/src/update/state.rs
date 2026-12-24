@@ -8,8 +8,9 @@ use std::{collections::BTreeMap, fs, io, path::PathBuf};
 use serde::{Deserialize, Serialize};
 use shared::Timestamp;
 use tracing::warn;
+use update_core::release::Version;
 
-use crate::{store::replace_private, update::release::Version};
+use crate::store::replace_private;
 
 /// The file's name in the agent's state folder.
 pub const UPDATE_FILE: &str = "update.json";

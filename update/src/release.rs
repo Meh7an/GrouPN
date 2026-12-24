@@ -15,13 +15,6 @@ pub struct Version {
 }
 
 impl Version {
-    /// The version this agent was built as.
-    pub fn current() -> Self {
-        env!("CARGO_PKG_VERSION")
-            .parse()
-            .unwrap_or(Self::new(0, 0, 0))
-    }
-
     pub const fn new(major: u32, minor: u32, patch: u32) -> Self {
         Self {
             major,
@@ -192,11 +185,30 @@ pub fn select(
 ) -> Result<Vec<(String, Digest)>, ReleaseError> {
     file_names(version, device)?
         .into_iter()
-        .map(|name| match sums.get(&name) {
-            Some(digest) => Ok((name, *digest)),
-            None => Err(ReleaseError::Missing { version, name }),
-        })
+        .map(|name| listed(sums, version, name))
         .collect()
+}
+
+/// Release `version`'s Android APK, with its checksum. Phones take one file for every build.
+///
+/// # Errors
+/// [`ReleaseError::Missing`] when the release has no APK.
+pub fn select_apk(
+    sums: &BTreeMap<String, Digest>,
+    version: Version,
+) -> Result<(String, Digest), ReleaseError> {
+    listed(sums, version, format!("GrouPN-{version}-arm64.apk"))
+}
+
+fn listed(
+    sums: &BTreeMap<String, Digest>,
+    version: Version,
+    name: String,
+) -> Result<(String, Digest), ReleaseError> {
+    match sums.get(&name) {
+        Some(digest) => Ok((name, *digest)),
+        None => Err(ReleaseError::Missing { version, name }),
+    }
 }
 
 fn file_names(version: Version, device: Device) -> Result<Vec<String>, ReleaseError> {
@@ -368,6 +380,21 @@ mod tests {
         for (device, expected) in cases {
             assert_eq!(names(device).unwrap(), expected, "{device:?}");
         }
+    }
+
+    #[test]
+    fn test_select_apk_takes_the_releases_own_apk_only() {
+        let name = "GrouPN-0.2.0-arm64.apk".to_owned();
+        let sums = parse_sums(&format!("{}  {name}\n", "ab".repeat(32))).unwrap();
+        assert_eq!(select_apk(&sums, V020), Ok((name.clone(), [0xab; 32])));
+        assert_eq!(
+            select_apk(&parse_sums(SUMS).unwrap(), V020),
+            Err(ReleaseError::Missing {
+                version: V020,
+                name
+            })
+        );
+        assert!(select_apk(&sums, Version::new(0, 2, 1)).is_err());
     }
 
     #[test]
