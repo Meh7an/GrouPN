@@ -395,6 +395,16 @@ pub fn interface_mtu(luid: u64) -> io::Result<u32> {
     Ok(row.NlMtu)
 }
 
+/// Whether the IPv4 interface takes packets for more than its own addresses, to pass them on or
+/// for another adapter of this machine.
+///
+/// # Errors
+/// Returns why Windows could not say.
+pub fn takes_others_packets(luid: u64) -> io::Result<bool> {
+    let row = interface(NET_LUID_LH { Value: luid }, AF_INET)?;
+    Ok(row.ForwardingEnabled || row.WeakHostReceive)
+}
+
 fn wait_for_interface(luid: NET_LUID_LH, family: u16) -> io::Result<MIB_IPINTERFACE_ROW> {
     let started = std::time::Instant::now();
     loop {

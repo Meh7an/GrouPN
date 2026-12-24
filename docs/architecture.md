@@ -210,8 +210,9 @@ peers.
 
 ### Devices on one LAN
 
-A direct path between two devices on the same LAN is built for Linux and macOS, but no release
-turns it on yet: agents announce nothing, and all traffic between devices goes through the hub.
+A direct path between two devices on the same LAN is built for Linux, macOS and Windows, but no
+release turns it on yet: agents announce nothing, and all traffic between devices goes through the
+hub.
 Only a build with the cargo feature `lan-direct` uses it.
 
 Once it is on, an agent tells each connected hub's companion, every minute and whenever its
@@ -226,12 +227,19 @@ The hub's answer is a lease. A peer that is revoked, or that the hub no longer n
 the next round. While the hub cannot be reached, its last answer holds for 10 minutes, time asleep
 included, and a restarted agent has none until the hub answers.
 
-For each hub that names peers, the agent opens a second WireGuard link beside the hub's, with the
-same key and overlay address and an MTU of 1420. On Linux it is a kernel link, `groupn-d0` for the
-first hub; on macOS a utun whose WireGuard (GotaTun) runs inside the agent. Each named peer is on
-it with its own overlay address and nothing else, so published subnets and exits stay on the hub.
-What moves a peer's traffic is one `/32` route to that link; without it, the hub's routes carry
-the traffic as before.
+For each hub that names peers, the agent on Linux and macOS opens a second WireGuard link beside the
+hub's, with the same key and overlay address and an MTU of 1420. On Linux it is a kernel link,
+`groupn-d0` for the first hub; on macOS a utun whose WireGuard (GotaTun) runs inside the agent. Each
+named peer is on it with its own overlay address and nothing else, so published subnets and exits
+stay on the hub. What moves a peer's traffic is one `/32` route to that link; without it, the hub's
+routes carry the traffic as before.
+
+On Windows the named peers join the hub's own adapter, which then listens on the direct port as
+well. What moves a peer's traffic is its `/32` in WireGuard's allowed addresses, from the hub's peer
+to the LAN peer and back. WireGuard takes a packet only from the peer that holds its source address,
+so when the two devices switch a moment apart, what one of them sends meanwhile is lost and TCP
+sends it again. While any peer of a hub is direct, that adapter's MTU is 1420 instead of 60000, also
+for the other traffic through the hub.
 
 - **Going direct.** The agent sends each peer a one-byte datagram every 2 seconds, through the
   direct link whichever way the traffic goes, and reads WireGuard's counters every second. Two

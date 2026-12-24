@@ -24,6 +24,8 @@ mod bsd_routes;
 mod found;
 #[cfg(any(target_os = "linux", test))]
 mod kernel_routes;
+#[cfg(any(windows, test))]
+mod lan_peers;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]

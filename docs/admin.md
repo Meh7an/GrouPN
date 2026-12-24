@@ -121,7 +121,10 @@ On the devices themselves, once this is on:
 - **Your own firewall rules that name GrouPN's interface do not cover the direct link**, which is an
   interface of its own: `groupn-d0` beside `groupn` on Linux, a second utun on a Mac. A rule that
   denies something on `groupn` does not deny it there, and one that allows a service does not allow
-  it there. Write the rule for both (`groupn*` in nftables), or by the overlay's addresses.
+  it there. Write the rule for both (`groupn*` in nftables), or by the overlay's addresses. On
+  Windows both paths use the one `GrouPN` adapter, so a rule covers both.
+- A Windows device keeps its traffic on the hub while it publishes subnets, or while forwarding or
+  "weak host receive" is on for the `GrouPN` adapter.
 
 ### Taking over a hub
 

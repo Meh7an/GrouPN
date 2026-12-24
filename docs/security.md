@@ -55,7 +55,10 @@ caller can place only itself.
   device's own overlay address: other addresses of the device, networks behind it, and IPv6. On
   Linux this is an nftables table (`groupn_direct0` for the first hub) that is loaded before the
   link opens and checked every 5 seconds; without `nft` the device does not go direct. On macOS the
-  agent drops such packets itself, before they reach the system.
+  agent drops such packets itself, before they reach the system. On Windows the system does it,
+  unless the adapter forwards or takes packets for the computer's other addresses ("weak host
+  receive"). The agent checks both every 5 seconds and does not go direct while either is on, or
+  while the device publishes subnets.
 
 ## Admin changes
 

@@ -2,6 +2,7 @@
 //! keeper service holds both adapters, so they outlive an agent that restarts for an upgrade.
 
 mod adapters;
+mod direct;
 mod network;
 mod platform;
 mod probe;
@@ -13,6 +14,7 @@ mod wireguard;
 use std::sync::Arc;
 
 pub use adapters::{Adapter, read_adapters};
+pub use direct::DirectLink;
 pub use keeper::Client as Keeper;
 pub use network::Watch;
 pub use platform::{Settings, TunDevice, TunPlatform, bind_interface};

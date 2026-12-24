@@ -1,16 +1,23 @@
 //! WireGuardNT's configuration buffer (`wireguard.h`, 1.1): one interface, then each peer (on a
-//! hub's link, the hub alone) followed by its allowed IPs. It is written by offset, so it needs no
-//! FFI structs and its layout is tested on every OS.
+//! hub's link the hub, and the LAN peers while there are any) followed by its allowed IPs. It is
+//! written by offset, so it needs no FFI structs and its layout is tested on every OS.
 
-use std::{net::SocketAddrV4, ops::Range};
+use std::{
+    net::{Ipv4Addr, SocketAddrV4},
+    ops::Range,
+};
 
-use shared::{Ipv4Network, Timestamp, tunnel::LinkSpec};
+use shared::{
+    Ipv4Network, Timestamp, WgPublicKey,
+    tunnel::{LinkSpec, PeerSpec},
+};
 
 const INTERFACE_SIZE: usize = 80;
 const PEER_SIZE: usize = 136;
 const ALLOWED_IP_SIZE: usize = 24;
 
 const INTERFACE_FLAGS: Range<usize> = 0..4;
+const INTERFACE_LISTEN_PORT: Range<usize> = 4..6;
 const INTERFACE_PRIVATE_KEY: Range<usize> = 6..38;
 const INTERFACE_PEERS_COUNT: Range<usize> = 72..76;
 
@@ -28,11 +35,14 @@ const ALLOWED_IP_FAMILY: Range<usize> = 16..18;
 const ALLOWED_IP_PREFIX_LEN: usize = 18;
 
 const HAS_PRIVATE_KEY: u32 = 2;
+const HAS_LISTEN_PORT: u32 = 4;
 const REPLACE_PEERS: u32 = 8;
 const HAS_PUBLIC_KEY: u32 = 1;
 const HAS_KEEPALIVE: u32 = 4;
 const HAS_ENDPOINT: u32 = 8;
 const REPLACE_ALLOWED_IPS: u32 = 32;
+const REMOVE: u32 = 64;
+const UPDATE_ONLY: u32 = 128;
 
 const AF_INET: u16 = 2;
 const FILETIME_TICKS_PER_SEC: u64 = 10_000_000;
@@ -49,38 +59,52 @@ impl Config {
     /// The configuration of the adapter as `link` says: its key, then each peer at its endpoint
     /// with its allowed IPs.
     pub fn for_link(link: &LinkSpec) -> Self {
+        let peers: Vec<_> = link.peers.iter().map(PeerChange::set).collect();
+        let mut config = Self::with_peers(&peers);
+        let interface = &mut bytes_mut(&mut config.words)[..INTERFACE_SIZE];
+        interface[INTERFACE_FLAGS]
+            .copy_from_slice(&(HAS_PRIVATE_KEY | REPLACE_PEERS).to_le_bytes());
+        interface[INTERFACE_PRIVATE_KEY].copy_from_slice(link.private_key.expose_bytes());
+        config
+    }
+
+    /// A change of `peers` in their order, and of the port the adapter listens on when one is
+    /// given (0 has the driver choose). Every other peer stays as it is.
+    pub fn change(listen_port: Option<u16>, peers: &[PeerChange]) -> Self {
+        let mut config = Self::with_peers(peers);
+        if let Some(port) = listen_port {
+            let interface = &mut bytes_mut(&mut config.words)[..INTERFACE_SIZE];
+            interface[INTERFACE_FLAGS].copy_from_slice(&HAS_LISTEN_PORT.to_le_bytes());
+            interface[INTERFACE_LISTEN_PORT].copy_from_slice(&port.to_le_bytes());
+        }
+        config
+    }
+
+    fn with_peers(peers: &[PeerChange]) -> Self {
         let size = INTERFACE_SIZE
-            + link
-                .peers
+            + peers
                 .iter()
                 .map(|peer| PEER_SIZE + ALLOWED_IP_SIZE * peer.allowed.len())
                 .sum::<usize>();
         let mut words = vec![0u64; size.div_ceil(8)];
-        let bytes = bytes_mut(&mut words);
+        let (interface, mut rest) = bytes_mut(&mut words).split_at_mut(INTERFACE_SIZE);
+        let count = u32::try_from(peers.len()).unwrap_or(u32::MAX);
+        interface[INTERFACE_PEERS_COUNT].copy_from_slice(&count.to_le_bytes());
 
-        let (interface, mut rest) = bytes.split_at_mut(INTERFACE_SIZE);
-        interface[INTERFACE_FLAGS]
-            .copy_from_slice(&(HAS_PRIVATE_KEY | REPLACE_PEERS).to_le_bytes());
-        interface[INTERFACE_PRIVATE_KEY].copy_from_slice(link.private_key.expose_bytes());
-        let peers = u32::try_from(link.peers.len()).unwrap_or(u32::MAX);
-        interface[INTERFACE_PEERS_COUNT].copy_from_slice(&peers.to_le_bytes());
-
-        for spec in &link.peers {
+        for change in peers {
             let (peer, after) = rest.split_at_mut(PEER_SIZE);
-            let mut flags = HAS_PUBLIC_KEY | HAS_ENDPOINT | REPLACE_ALLOWED_IPS;
-            if let Some(seconds) = spec.keepalive_secs {
-                flags |= HAS_KEEPALIVE;
-                peer[PEER_KEEPALIVE].copy_from_slice(&seconds.to_le_bytes());
+            peer[PEER_FLAGS].copy_from_slice(&change.flags.to_le_bytes());
+            peer[PEER_PUBLIC_KEY].copy_from_slice(change.public_key.as_bytes());
+            peer[PEER_KEEPALIVE].copy_from_slice(&change.keepalive_secs.to_le_bytes());
+            if let Some(address) = change.endpoint {
+                peer[PEER_ENDPOINT].copy_from_slice(&endpoint(address));
             }
-            peer[PEER_FLAGS].copy_from_slice(&flags.to_le_bytes());
-            peer[PEER_PUBLIC_KEY].copy_from_slice(spec.public_key.as_bytes());
-            peer[PEER_ENDPOINT].copy_from_slice(&endpoint(spec.endpoint));
-            let count = u32::try_from(spec.allowed.len()).unwrap_or(u32::MAX);
+            let count = u32::try_from(change.allowed.len()).unwrap_or(u32::MAX);
             peer[PEER_ALLOWED_IPS_COUNT].copy_from_slice(&count.to_le_bytes());
 
-            let (allowed, after) = after.split_at_mut(ALLOWED_IP_SIZE * spec.allowed.len());
+            let (allowed, after) = after.split_at_mut(ALLOWED_IP_SIZE * change.allowed.len());
             let (slots, _) = allowed.as_chunks_mut::<ALLOWED_IP_SIZE>();
-            for (slot, network) in slots.iter_mut().zip(&spec.allowed) {
+            for (slot, network) in slots.iter_mut().zip(&change.allowed) {
                 write_allowed_ip(slot, network);
             }
             rest = after;
@@ -119,7 +143,101 @@ impl Drop for Config {
     }
 }
 
-/// What wg0's configuration says about its peer.
+/// One peer as a configuration sets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerChange {
+    public_key: WgPublicKey,
+    flags: u32,
+    endpoint: Option<SocketAddrV4>,
+    keepalive_secs: u16,
+    allowed: Vec<Ipv4Network>,
+}
+
+impl PeerChange {
+    /// Makes the peer as `spec` says, or changes it to that and keeps its session.
+    pub fn set(spec: &PeerSpec) -> Self {
+        let keepalive = spec.keepalive_secs.map_or(0, |_| HAS_KEEPALIVE);
+        Self {
+            public_key: spec.public_key,
+            flags: HAS_PUBLIC_KEY | HAS_ENDPOINT | REPLACE_ALLOWED_IPS | keepalive,
+            endpoint: Some(spec.endpoint),
+            keepalive_secs: spec.keepalive_secs.unwrap_or_default(),
+            allowed: spec.allowed.clone(),
+        }
+    }
+
+    /// Removes the peer with `public_key`; an unknown one is no error.
+    pub fn remove(public_key: WgPublicKey) -> Self {
+        Self {
+            public_key,
+            flags: HAS_PUBLIC_KEY | REMOVE,
+            endpoint: None,
+            keepalive_secs: 0,
+            allowed: Vec::new(),
+        }
+    }
+
+    /// Gives a peer the adapter has the `allowed` networks in place of those it had, and stops
+    /// its keepalive. WireGuard takes them from any other peer that had the same ones.
+    pub fn allow(public_key: WgPublicKey, allowed: Vec<Ipv4Network>) -> Self {
+        Self {
+            public_key,
+            flags: HAS_PUBLIC_KEY | HAS_KEEPALIVE | REPLACE_ALLOWED_IPS | UPDATE_ONLY,
+            endpoint: None,
+            keepalive_secs: 0,
+            allowed,
+        }
+    }
+}
+
+/// One peer as a configuration read from the driver has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerRow {
+    pub public_key: WgPublicKey,
+    /// Where the peer was last heard from, or was set to be.
+    pub endpoint: Option<SocketAddrV4>,
+    pub stats: PeerStats,
+}
+
+/// Every peer of a configuration read from the driver, up to where the buffer ends.
+pub fn peers(config: &[u8]) -> Vec<PeerRow> {
+    let count = u32_at(config, INTERFACE_PEERS_COUNT).unwrap_or(0);
+    let mut at = INTERFACE_SIZE;
+    let mut rows = Vec::new();
+    for _ in 0..count {
+        let Some((row, allowed)) = config.get(at..at + PEER_SIZE).and_then(peer_row) else {
+            break;
+        };
+        rows.push(row);
+        at += PEER_SIZE + ALLOWED_IP_SIZE * allowed;
+    }
+    rows
+}
+
+/// A peer, and how many allowed IPs follow it.
+fn peer_row(peer: &[u8]) -> Option<(PeerRow, usize)> {
+    let ticks = u64_at(peer, PEER_HANDSHAKE)?;
+    let row = PeerRow {
+        public_key: WgPublicKey::from_bytes(peer.get(PEER_PUBLIC_KEY)?.try_into().ok()?),
+        endpoint: address(peer.get(PEER_ENDPOINT)?),
+        stats: PeerStats {
+            latest_handshake: (ticks != 0).then(|| handshake(ticks)),
+            received_bytes: u64_at(peer, PEER_RECEIVED)?,
+            sent_bytes: u64_at(peer, PEER_SENT)?,
+        },
+    };
+    let allowed = usize::try_from(u32_at(peer, PEER_ALLOWED_IPS_COUNT)?).ok()?;
+    Some((row, allowed))
+}
+
+/// The port the adapter listens on.
+pub fn listen_port(config: &[u8]) -> Option<u16> {
+    Some(u16::from_le_bytes(
+        config.get(INTERFACE_LISTEN_PORT)?.try_into().ok()?,
+    ))
+}
+
+/// A peer's counters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PeerStats {
     /// `None` before the first handshake.
@@ -128,38 +246,18 @@ pub struct PeerStats {
     pub sent_bytes: u64,
 }
 
-/// Reads the first peer's counters; `None` when the buffer holds no peer.
-pub fn peer_stats(config: &[u8]) -> Option<PeerStats> {
-    let interface = config.get(..INTERFACE_SIZE)?;
-    let peer = config.get(INTERFACE_SIZE..INTERFACE_SIZE + PEER_SIZE)?;
-    if u32_at(interface, INTERFACE_PEERS_COUNT)? == 0 {
-        return None;
-    }
-    let ticks = u64_at(peer, PEER_HANDSHAKE)?;
-    Some(PeerStats {
-        latest_handshake: (ticks != 0).then(|| handshake(ticks)),
-        received_bytes: u64_at(peer, PEER_RECEIVED)?,
-        sent_bytes: u64_at(peer, PEER_SENT)?,
-    })
-}
-
 /// Whether a configuration read from the driver has `link`'s key and its first peer at that
-/// peer's endpoint, as [`Config::for_link`] sets them.
+/// peer's endpoint, as [`Config::for_link`] sets them. It may have LAN peers besides.
 pub fn set_for(link: &LinkSpec, config: &[u8]) -> bool {
-    let (Some(interface), Some(peer), Some(first)) = (
-        config.get(..INTERFACE_SIZE),
-        config.get(INTERFACE_SIZE..INTERFACE_SIZE + PEER_SIZE),
-        link.first_peer(),
-    ) else {
+    let (Some(interface), Some(first)) = (config.get(..INTERFACE_SIZE), link.first_peer()) else {
         return false;
     };
     let has_key =
         u32_at(interface, INTERFACE_FLAGS).is_some_and(|flags| flags & HAS_PRIVATE_KEY != 0);
     let key = has_key && interface[INTERFACE_PRIVATE_KEY] == link.private_key.expose_bytes()[..];
-    let hub = u32_at(interface, INTERFACE_PEERS_COUNT).is_some_and(|count| count > 0)
-        && peer[PEER_PUBLIC_KEY] == first.public_key.as_bytes()[..]
-        && peer[PEER_ENDPOINT] == endpoint(first.endpoint);
-    key && hub
+    key && peers(config)
+        .iter()
+        .any(|peer| peer.public_key == first.public_key && peer.endpoint == Some(first.endpoint))
 }
 
 fn handshake(ticks: u64) -> Timestamp {
@@ -181,6 +279,18 @@ fn endpoint(address: SocketAddrV4) -> [u8; 28] {
     sockaddr
 }
 
+/// The address in a `SOCKADDR_INET`; `None` for one that is not set or not IPv4.
+fn address(sockaddr: &[u8]) -> Option<SocketAddrV4> {
+    let (&[family_low, family_high, port_high, port_low], rest) = sockaddr.split_first_chunk()?;
+    let ip: [u8; 4] = *rest.first_chunk()?;
+    (u16::from_le_bytes([family_low, family_high]) == AF_INET).then(|| {
+        SocketAddrV4::new(
+            Ipv4Addr::from(ip),
+            u16::from_be_bytes([port_high, port_low]),
+        )
+    })
+}
+
 fn write_allowed_ip(slot: &mut [u8], network: &Ipv4Network) {
     slot[ALLOWED_IP_ADDRESS].copy_from_slice(&network.network().octets());
     slot[ALLOWED_IP_FAMILY].copy_from_slice(&AF_INET.to_le_bytes());
@@ -197,12 +307,9 @@ fn u64_at(bytes: &[u8], at: Range<usize>) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
-
     use shared::{
         ClientProfile, DeviceKind, HostNumber, Peer, RealityPublicKey, ServerEndpoint, ShortId,
-        VlessUuid, WgPrivateKey, WgPublicKey,
-        tunnel::{PeerSpec, Slot},
+        VlessUuid, WgPrivateKey, tunnel::Slot,
     };
 
     use super::*;
@@ -390,34 +497,106 @@ mod tests {
         let _ = size_of::<Addr>();
     }
 
+    fn lan_peer() -> PeerSpec {
+        PeerSpec::direct(
+            WgPublicKey::from_bytes([5; 32]),
+            SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 9), 51830),
+            Ipv4Addr::new(10, 66, 0, 9),
+        )
+    }
+
     #[test]
-    fn test_peer_stats_reads_counters_and_handshake() {
-        let mut config = vec![0; INTERFACE_SIZE + PEER_SIZE];
-        config[INTERFACE_PEERS_COUNT].copy_from_slice(&1u32.to_le_bytes());
-        config[INTERFACE_SIZE..][PEER_SENT].copy_from_slice(&11u64.to_le_bytes());
-        config[INTERFACE_SIZE..][PEER_RECEIVED].copy_from_slice(&22u64.to_le_bytes());
+    fn test_a_change_sets_the_port_and_leaves_other_peers_and_the_key_alone() {
+        let config = Config::change(Some(51830), &[PeerChange::set(&lan_peer())]);
+        let bytes = config.as_bytes();
+
+        assert_eq!(u32_at(bytes, INTERFACE_FLAGS), Some(4));
+        assert_eq!(listen_port(bytes), Some(51830));
+        assert_eq!(bytes[INTERFACE_PRIVATE_KEY], [0; 32]);
+        assert_eq!(u32_at(bytes, INTERFACE_PEERS_COUNT), Some(1));
+        assert_eq!(
+            u32_at(&bytes[INTERFACE_SIZE..], PEER_FLAGS),
+            Some(1 | 8 | 32)
+        );
+
+        let without_port = Config::change(None, &[]);
+        assert_eq!(u32_at(without_port.as_bytes(), INTERFACE_FLAGS), Some(0));
+        assert_eq!(without_port.len(), INTERFACE_SIZE);
+    }
+
+    #[test]
+    fn test_removing_a_peer_and_moving_an_address_touch_nothing_else_of_it() {
+        let key = WgPublicKey::from_bytes([5; 32]);
+        let changes = [
+            PeerChange::remove(key),
+            PeerChange::allow(key, lan_peer().allowed),
+            PeerChange::allow(key, Vec::new()),
+        ];
+        let config = Config::change(None, &changes);
+        let removed = &config.as_bytes()[INTERFACE_SIZE..];
+        assert_eq!(u32_at(removed, PEER_FLAGS), Some(1 | 64));
+
+        let given = &removed[PEER_SIZE..];
+        assert_eq!(u32_at(given, PEER_FLAGS), Some(1 | 4 | 32 | 128));
+        assert_eq!(given[PEER_ENDPOINT], [0; 28]);
+        assert_eq!(u32_at(given, PEER_ALLOWED_IPS_COUNT), Some(1));
+        assert_eq!(given[PEER_SIZE..][ALLOWED_IP_ADDRESS], [10, 66, 0, 9]);
+
+        let taken = &given[PEER_SIZE + ALLOWED_IP_SIZE..];
+        assert_eq!(u32_at(taken, PEER_FLAGS), Some(1 | 4 | 32 | 128));
+        assert_eq!(u32_at(taken, PEER_ALLOWED_IPS_COUNT), Some(0));
+    }
+
+    #[test]
+    fn test_peers_reads_each_peers_key_endpoint_counters_and_handshake() {
+        let mut link = link();
+        link.peers.push(lan_peer());
+        let mut config = Config::for_link(&link).as_bytes().to_vec();
+        let lan = INTERFACE_SIZE + PEER_SIZE + 2 * ALLOWED_IP_SIZE;
+        config[lan..][PEER_SENT].copy_from_slice(&11u64.to_le_bytes());
+        config[lan..][PEER_RECEIVED].copy_from_slice(&22u64.to_le_bytes());
         // 1970-01-01 00:00:05 UTC in FILETIME.
         let ticks = (11_644_473_600u64 + 5) * FILETIME_TICKS_PER_SEC;
-        config[INTERFACE_SIZE..][PEER_HANDSHAKE].copy_from_slice(&ticks.to_le_bytes());
+        config[lan..][PEER_HANDSHAKE].copy_from_slice(&ticks.to_le_bytes());
 
-        let stats = peer_stats(&config).unwrap();
+        let rows = peers(&config);
 
-        assert_eq!(stats.sent_bytes, 11);
-        assert_eq!(stats.received_bytes, 22);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].public_key, link.peers[0].public_key);
+        assert_eq!(rows[0].stats, PeerStats::default());
         assert_eq!(
-            stats.latest_handshake,
-            Some(Timestamp::from_unix_seconds(5))
+            rows[1],
+            PeerRow {
+                public_key: lan_peer().public_key,
+                endpoint: Some(lan_peer().endpoint),
+                stats: PeerStats {
+                    latest_handshake: Some(Timestamp::from_unix_seconds(5)),
+                    received_bytes: 22,
+                    sent_bytes: 11,
+                },
+            }
         );
     }
 
     #[test]
-    fn test_peer_stats_handles_no_handshake_no_peer_and_short_buffers() {
+    fn test_peers_handles_no_peer_no_endpoint_and_short_buffers() {
         let mut config = vec![0; INTERFACE_SIZE + PEER_SIZE];
-        assert_eq!(peer_stats(&config), None);
+        assert!(peers(&config).is_empty());
         config[INTERFACE_PEERS_COUNT].copy_from_slice(&1u32.to_le_bytes());
-        assert_eq!(peer_stats(&config).unwrap().latest_handshake, None);
-        assert_eq!(peer_stats(&config[..INTERFACE_SIZE]), None);
-        assert_eq!(peer_stats(&[]), None);
+        assert_eq!(peers(&config)[0].endpoint, None);
+        assert!(peers(&config[..INTERFACE_SIZE]).is_empty());
+        assert!(peers(&[]).is_empty());
+        assert_eq!(listen_port(&[]), None);
+    }
+
+    #[test]
+    fn test_set_for_finds_the_hub_beside_lan_peers() {
+        let hub = link();
+        let mut both = hub.clone();
+        both.peers.insert(0, lan_peer());
+        assert!(set_for(&hub, Config::for_link(&both).as_bytes()));
+        both.peers.pop();
+        assert!(!set_for(&hub, Config::for_link(&both).as_bytes()));
     }
 
     #[test]

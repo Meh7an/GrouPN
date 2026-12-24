@@ -10,7 +10,7 @@
 use std::{
     ffi::c_void,
     fmt, io,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     ptr,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -23,7 +23,7 @@ use router::{
     socket2::{Domain, Protocol, Socket, Type},
 };
 use shared::{
-    Ipv4Network, Overlay, Timestamp,
+    Ipv4Network, Overlay, Timestamp, WgPublicKey,
     tunnel::{LinkSpec, Slot},
 };
 use tokio::task::spawn_blocking;
@@ -34,6 +34,7 @@ use windows_sys::{
 
 use super::{
     Keeper,
+    direct::DirectLink,
     network::{self, AdapterSetup, Family},
     platform::bind_interface,
     sys::is,
@@ -41,10 +42,10 @@ use super::{
 use crate::{
     overlay::{OverlayInterface, RoutePolicy, subnet_routes},
     routes::Route,
-    wg_config::{self, Config},
+    wg_config::{self, Config, PeerChange},
 };
 
-/// The hub's discard port, which the nudge goes to.
+/// The discard port, which the nudge goes to.
 const DISCARD_PORT: u16 = 9;
 /// `WIREGUARD_ADAPTER_STATE_UP`.
 const STATE_UP: i32 = 1;
@@ -77,7 +78,7 @@ pub enum Error {
 }
 
 impl Error {
-    fn windows(what: &'static str) -> impl FnOnce(io::Error) -> Self {
+    pub(super) fn windows(what: &'static str) -> impl FnOnce(io::Error) -> Self {
         move |source| Self::Windows { what, source }
     }
 }
@@ -102,6 +103,7 @@ pub struct WireGuard {
 struct Shared {
     dll: PathBuf,
     keeper: Option<Arc<Keeper>>,
+    slot: Slot,
     /// The slot's adapter, as the keeper names it.
     kept: Kept,
     adapter: Mutex<Option<Adapter>>,
@@ -111,25 +113,39 @@ impl WireGuard {
     /// The first slot's adapter through `dll`, the official `wireguard.dll`, loaded by this path
     /// only; the adapter comes from `keeper` when there is one.
     pub fn new(dll: PathBuf, keeper: Option<Arc<Keeper>>) -> Self {
-        Self::with(dll, keeper, Kept::WireGuard)
+        Self::with(dll, keeper, Slot::FIRST)
     }
 
     /// The adapter of `slot`, through the same DLL and keeper.
     #[must_use]
     pub fn at(&self, slot: Slot) -> Self {
-        let kept = Kept::wireguard(slot.index()).unwrap_or(Kept::WireGuard);
-        Self::with(self.shared.dll.clone(), self.shared.keeper.clone(), kept)
+        Self::with(self.shared.dll.clone(), self.shared.keeper.clone(), slot)
     }
 
-    fn with(dll: PathBuf, keeper: Option<Arc<Keeper>>, kept: Kept) -> Self {
+    fn with(dll: PathBuf, keeper: Option<Arc<Keeper>>, slot: Slot) -> Self {
         Self {
             shared: Arc::new(Shared {
                 dll,
                 keeper,
-                kept,
+                slot,
+                kept: Kept::wireguard(slot.index()).unwrap_or(Kept::WireGuard),
                 adapter: Mutex::new(None),
             }),
         }
+    }
+
+    /// Opens the slot's LAN direct link as `link` says, on the adapter of its hub, which is up.
+    ///
+    /// # Errors
+    /// Returns why the peers could not be put on the adapter; it is the hub's alone then.
+    pub async fn open_direct(&self, link: &LinkSpec) -> Result<DirectLink, Error> {
+        DirectLink::open(
+            self.shared.dll.clone(),
+            self.shared.kept,
+            self.shared.slot,
+            link,
+        )
+        .await
     }
 
     /// Brings the adapter up as `link` says with every route, replacing the one that is up.
@@ -177,14 +193,13 @@ impl WireGuard {
     /// # Errors
     /// Returns why the adapter or the socket failed; wg0 not up is [`io::ErrorKind::NotFound`].
     pub fn nudge(&self, overlay: Overlay) -> io::Result<()> {
-        let interface = self
-            .interface()
+        let luid = self
+            .shared
+            .lock()
+            .as_ref()
+            .map(Adapter::luid)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "wg0 is not up"))?;
-        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-        bind_interface(&socket, false, interface.index)?;
-        let hub = SocketAddr::from((overlay.server_address(), DISCARD_PORT));
-        socket.send_to(&[0], &hub.into())?;
-        Ok(())
+        send_to_discard(luid, overlay.server_address())
     }
 
     /// Takes wg0 down, also one an earlier run left with the keeper; nothing to take down is no
@@ -293,7 +308,7 @@ impl Shared {
             }
             None => Adapter::create(api, self.kept),
         };
-        let set_up = made.and_then(|made| made.set_up(link, routes).map(|()| made));
+        let set_up = made.and_then(|mut made| made.set_up(link, routes).map(|()| made));
         match set_up {
             Ok(made) => {
                 *adapter = Some(made);
@@ -328,7 +343,7 @@ impl Shared {
         else {
             return Ok(false);
         };
-        let adapter = Adapter::open(Arc::new(Api::load(&self.dll)?), luid, self.kept)?;
+        let mut adapter = Adapter::open(Arc::new(Api::load(&self.dll)?), luid, self.kept)?;
         let address = IpAddr::V4(link.address);
         let holder = network::holder_with_prefix(address, None)
             .map_err(Error::windows("reading this machine's addresses"))?;
@@ -338,6 +353,7 @@ impl Shared {
             && made_with == Some(routes)
             && wg_config::set_for(link, adapter.configuration()?.as_bytes());
         if set {
+            adapter.keep_only_hub(link)?;
             tracing::info!(
                 adapter = %self.kept.name(),
                 "kept the WireGuard adapter the last run handed over"
@@ -382,7 +398,7 @@ type SetConfiguration = unsafe extern "system" fn(*mut c_void, *const u8, u32) -
 type GetConfiguration = unsafe extern "system" fn(*mut c_void, *mut u8, *mut u32) -> i32;
 
 /// The DLL's functions; `wireguard.h` declares them.
-struct Api {
+pub(super) struct Api {
     // Holds the DLL in memory for the pointers below.
     _library: Library,
     create: CreateAdapter,
@@ -402,7 +418,7 @@ impl fmt::Debug for Api {
 }
 
 impl Api {
-    fn load(path: &Path) -> Result<Self, Error> {
+    pub(super) fn load(path: &Path) -> Result<Self, Error> {
         let failed = |source| Error::Load {
             path: path.display().to_string(),
             source,
@@ -448,10 +464,12 @@ unsafe fn function<F: Copy>(library: &Library, name: &[u8]) -> Result<F, libload
 
 /// This run's handle on the WireGuardNT adapter. Closing it removes an adapter this process
 /// created; the keeper's stays.
-struct Adapter {
+pub(super) struct Adapter {
     api: Arc<Api>,
     handle: *mut c_void,
     luid: u64,
+    /// The hub, whose counters are the link's; LAN peers may be on the adapter too.
+    hub: Option<WgPublicKey>,
 }
 
 // SAFETY: the DLL's functions may be called from any thread, one at a time here.
@@ -475,7 +493,7 @@ impl Adapter {
     }
 
     /// Opens the keeper's adapter `kept` by name, and checks that it is the one with `luid`.
-    fn open(api: Arc<Api>, luid: u64, kept: Kept) -> Result<Self, Error> {
+    pub(super) fn open(api: Arc<Api>, luid: u64, kept: Kept) -> Result<Self, Error> {
         let name = super::sys::wide(&kept.name());
         // SAFETY: the name is NUL-terminated and outlives the call.
         let handle = unsafe { (api.open)(name.as_ptr()) };
@@ -500,24 +518,50 @@ impl Adapter {
             handle,
             // SAFETY: every bit pattern of the union is a valid `u64`.
             luid: unsafe { luid.Value },
+            hub: None,
         })
     }
 
-    fn set_up(&self, link: &LinkSpec, routes: RoutePolicy) -> Result<(), Error> {
+    pub(super) fn luid(&self) -> u64 {
+        self.luid
+    }
+
+    fn set_up(&mut self, link: &LinkSpec, routes: RoutePolicy) -> Result<(), Error> {
+        self.hub = link.first_peer().map(|hub| hub.public_key);
         self.configure(&Config::for_link(link))?;
         let address = IpAddr::V4(link.address);
-        network::set_up_interface(AdapterSetup {
-            luid: self.luid,
-            family: Family::V4,
-            mtu: Some(u32::from(link.mtu)),
-        })
-        .map_err(Error::windows("setting wg0's MTU"))?;
+        self.set_mtu(link)?;
         network::add_address(self.luid, address, routes.address_prefix_len())
             .map_err(Error::windows("setting wg0's address"))?;
         self.set_state(STATE_UP)?;
         // The address' own prefix routes the overlay under `Full`; nothing is added otherwise.
         for network in subnet_routes(link, routes) {
             self.route(&network)?;
+        }
+        Ok(())
+    }
+
+    fn set_mtu(&self, link: &LinkSpec) -> Result<(), Error> {
+        network::set_up_interface(AdapterSetup {
+            luid: self.luid,
+            family: Family::V4,
+            mtu: Some(u32::from(link.mtu)),
+        })
+        .map_err(Error::windows("setting wg0's MTU"))
+    }
+
+    /// Takes off what a run that crashed left of its LAN direct link: the peers, one of which may
+    /// hold an address no one watches, and their MTU.
+    fn keep_only_hub(&mut self, link: &LinkSpec) -> Result<(), Error> {
+        self.hub = link.first_peer().map(|hub| hub.public_key);
+        let others: Vec<_> = wg_config::peers(self.configuration()?.as_bytes())
+            .into_iter()
+            .filter(|peer| Some(peer.public_key) != self.hub)
+            .map(|peer| PeerChange::remove(peer.public_key))
+            .collect();
+        if !others.is_empty() {
+            self.configure(&Config::change(None, &others))?;
+            self.set_mtu(link)?;
         }
         Ok(())
     }
@@ -537,7 +581,7 @@ impl Adapter {
             .map_err(Error::windows("adding a wg0 route"))
     }
 
-    fn configure(&self, config: &Config) -> Result<(), Error> {
+    pub(super) fn configure(&self, config: &Config) -> Result<(), Error> {
         let bytes = config.as_bytes();
         let len = u32::try_from(bytes.len()).map_err(|_| too_long())?;
         // SAFETY: the buffer holds `len` bytes, is 8-aligned and outlives the call.
@@ -566,7 +610,11 @@ impl Adapter {
     fn stats(&self) -> Result<Stats, Error> {
         let state = self.state()?;
         let config = self.configuration()?;
-        let peer = wg_config::peer_stats(config.as_bytes()).unwrap_or_default();
+        let peer = wg_config::peers(config.as_bytes())
+            .into_iter()
+            .find(|peer| Some(peer.public_key) == self.hub)
+            .map(|peer| peer.stats)
+            .unwrap_or_default();
         let mtu = network::interface_mtu(self.luid).map_err(Error::windows("reading wg0's MTU"))?;
         Ok(Stats {
             up: state == STATE_UP,
@@ -577,7 +625,7 @@ impl Adapter {
         })
     }
 
-    fn configuration(&self) -> Result<Config, Error> {
+    pub(super) fn configuration(&self) -> Result<Config, Error> {
         let mut size = CONFIG_SIZE;
         loop {
             let mut config = Config::with_size(size);
@@ -604,6 +652,15 @@ impl Drop for Adapter {
         unsafe { (self.api.close)(self.handle) };
         self.handle = ptr::null_mut();
     }
+}
+
+/// Sends the overlay `address` one datagram through the adapter with `luid`, to its discard port.
+pub(super) fn send_to_discard(luid: u64, address: Ipv4Addr) -> io::Result<()> {
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    bind_interface(&socket, false, network::index_of_luid(luid)?)?;
+    let to = SocketAddr::from((address, DISCARD_PORT));
+    socket.send_to(&[0], &to.into())?;
+    Ok(())
 }
 
 fn too_long() -> Error {

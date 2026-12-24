@@ -1,16 +1,18 @@
 //! The Windows parts (M2.3) behind the agent's traits: WireGuardNT and the system checks of the
 //! `backend` crate. The router takes `backend`'s `TunPlatform` as it is.
 
-use ::backend::windows::{TunPlatform, WindowsProbe, WireGuard};
+use std::net::Ipv4Addr;
+
+use ::backend::windows::{DirectLink as WindowsDirectLink, TunPlatform, WindowsProbe, WireGuard};
 use shared::{
-    Overlay, PortHealth,
-    tunnel::{LinkSpec, Slot},
+    Overlay, PortHealth, WgPublicKey,
+    tunnel::{LinkSpec, PeerSpec, Slot},
 };
 
 use crate::{
     parts::{
-        BackendError, NoDirectLink, OverlayInterface, OverlayPlatform, RoutePolicy, SystemProbe,
-        TunnelBackend, WireGuardStats,
+        BackendError, DirectLink, DirectPeerStats, OverlayInterface, OverlayPlatform, RoutePolicy,
+        SystemProbe, TunnelBackend, WireGuardStats,
     },
     routing::described,
 };
@@ -31,8 +33,70 @@ impl OverlayPlatform for TunPlatform {
     }
 }
 
+impl DirectLink for WindowsDirectLink {
+    async fn set_peer(&mut self, peer: &PeerSpec) -> Result<(), BackendError> {
+        WindowsDirectLink::set_peer(self, peer)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
+
+    async fn remove_peer(&mut self, key: &WgPublicKey) -> Result<(), BackendError> {
+        WindowsDirectLink::remove_peer(self, key)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
+
+    async fn stats(&self) -> Result<Vec<DirectPeerStats>, BackendError> {
+        let peers = WindowsDirectLink::stats(self)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))?;
+        Ok(peers
+            .into_iter()
+            .map(|peer| DirectPeerStats {
+                public_key: peer.public_key,
+                received_bytes: peer.received_bytes,
+                shook_hands: peer.shook_hands,
+            })
+            .collect())
+    }
+
+    fn probe(&self, address: Ipv4Addr) {
+        WindowsDirectLink::probe(self, address);
+    }
+
+    async fn go_direct(&mut self, address: Ipv4Addr) -> Result<(), BackendError> {
+        WindowsDirectLink::go_direct(self, address)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
+
+    async fn go_hub(&mut self, address: Ipv4Addr) -> Result<(), BackendError> {
+        WindowsDirectLink::go_hub(self, address)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
+
+    async fn check(&mut self) -> Result<(), BackendError> {
+        WindowsDirectLink::check(self)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
+
+    async fn close(self) -> Result<(), BackendError> {
+        WindowsDirectLink::close(self)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
+}
+
 impl TunnelBackend for WireGuard {
-    type Direct = NoDirectLink;
+    type Direct = WindowsDirectLink;
+
+    async fn open_direct(&self, link: &LinkSpec) -> Result<WindowsDirectLink, BackendError> {
+        WireGuard::open_direct(self, link)
+            .await
+            .map_err(|error| BackendError::new(described(&error)))
+    }
 
     fn at(&self, slot: Slot) -> Self {
         WireGuard::at(self, slot)
