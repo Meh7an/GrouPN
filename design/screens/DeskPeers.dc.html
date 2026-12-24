@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peers window</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+input::placeholder{color:inherit;opacity:0.75}
+</style>
+</helmet>
+<div style="position: relative; width: 400px; height: {{t.height}}px; box-sizing: border-box; display: flex; flex-direction: column; background: {{t.win}}; border: {{t.edgeW}}px solid {{t.edge}}; border-radius: {{t.corner}}px; overflow: hidden; font-family: {{t.font}}; font-size: {{t.size}}px; color: {{t.fg}}">
+  <dc-import name="Head" os="{{os}}" theme="{{theme}}" page="{{headPage}}" hint-size="100%,52px"></dc-import>
+  <main style="flex-grow: 1; min-height: 0; display: flex; flex-direction: column">
+    <sc-if value="{{list}}" hint-placeholder-val="{{ true }}">
+      <div style="padding: 14px 16px 4px; display: flex; flex-direction: column">
+        <input type="search" aria-label="Search peers" placeholder="{{searchHint}}" style="height: {{t.btnH}}px; box-sizing: border-box; padding: 0 12px; border-radius: {{t.fieldR}}px; border: {{t.edgeW}}px solid {{t.fieldLine}}; background: {{t.field}}; font: inherit; color: {{t.fg}}">
+      </div>
+      <div style="margin: 4px 16px 2px; min-height: 24px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: {{t.muted}}"><span>5 peers on home · 4 online</span><a href="#" style="color: {{t.link}}; line-height: 24px">{{changeHub}}</a></div>
+      <div style="margin: 0 16px; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+        <sc-for list="{{peers}}" as="p" hint-placeholder-count="5">
+          <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 56px; box-sizing: border-box; padding: 8px 12px 8px 14px; border-top: {{p.divider}}; color: {{t.fg}}; text-decoration: none"><span aria-hidden="true" style="width: 10px; height: 10px; box-sizing: border-box; border-radius: 9999px; background: {{p.dot}}; border: 2px solid {{p.ring}}; flex-shrink: 0"></span><span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">{{p.name}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{p.detail}}</span></span><span style="font-family: {{t.mono}}; font-size: 13px; color: {{t.muted}}">{{p.address}}</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="m9 18 6-6-6-6"></path></svg></a>
+        </sc-for>
+      </div>
+    </sc-if>
+    <sc-if value="{{detail}}" hint-placeholder-val="{{ false }}">
+      <div style="padding: {{t.titlePad}}; display: flex; flex-direction: column; gap: 2px">
+        <h3 style="margin: 0; font-size: 20px; line-height: 27px; font-weight: 600">nas-04</h3>
+        <span style="color: {{t.muted}}; font-size: 13px">Node · Online</span>
+      </div>
+      <div style="margin: 0 16px; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 10px 0 14px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: {{t.muted}}">Address</span><span style="font-family: {{t.mono}}; font-size: 14px">10.66.0.24</span></span><button style="height: {{t.btnH}}px; padding: 0 12px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">{{copy}}</button></div>
+        <div style="display: flex; align-items: center; min-height: 56px; padding: 0 14px; border-top: {{t.edgeW}}px solid {{t.inner}}"><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: {{t.muted}}">Path</span><span>{{path}}</span></span></div>
+        <div style="display: flex; align-items: center; min-height: 56px; padding: 8px 14px; border-top: {{t.edgeW}}px solid {{t.inner}}"><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: {{t.muted}}">{{subnetLabel}}</span><span style="font-family: {{t.mono}}; font-size: 14px">192.168.50.0/24</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">Devices on nas-04's network, reached through nas-04</span></span></div>
+      </div>
+      <h4 style="margin: 16px 16px 6px; font-size: 14px; font-weight: 600">Services</h4>
+      <div style="margin: 0 16px; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+        <sc-for list="{{services}}" as="s" hint-placeholder-count="2">
+          <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 10px 0 14px; border-top: {{s.divider}}"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">{{s.name}}</span><span style="display: flex; align-items: center; gap: 4px; font-size: 12px; color: {{t.muted}}">{{s.port}} ·<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.tunnel}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>Reachable</span></span><button aria-label="{{s.copyLabel}}" style="height: {{t.btnH}}px; padding: 0 12px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">Copy</button></div>
+        </sc-for>
+      </div>
+    </sc-if>
+  </main>
+  <sc-if value="{{mac}}" hint-placeholder-val="{{ false }}"><div style="position: absolute; left: 16px; right: 16px; bottom: 16px"><dc-import name="Nav" os="mac" dark="{{dark}}" hint-size="100%,62px"></dc-import></div></sc-if>
+  <sc-if value="{{linux}}" hint-placeholder-val="{{ false }}"><dc-import name="Nav" os="linux" dark="{{dark}}" hint-size="100%,56px"></dc-import></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"os":{"editor":"enum","options":["win","mac","linux"],"default":"win"},"theme":{"editor":"enum","options":["light","dark","contrast"],"default":"light"},"view":{"editor":"enum","options":["list","local","hub"],"default":"list"},"$preview":{"width":400,"height":760}}'>
+class Component extends DCLogic {
+renderVals() {
+const os = this.props.os ?? 'win';
+const theme = this.props.theme ?? 'light';
+const view = this.props.view ?? 'list';
+const dark = theme === 'dark';
+const mono = '\'Cascadia Mono\', ui-monospace, \'SF Mono\', Consolas, monospace';
+const shape = {
+  win: { height: 760, corner: 8, size: 14, cardR: 6, btnH: 32, btnR: 4, fieldR: 4, titlePad: '4px 16px 12px', font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif' },
+  mac: { height: 860, corner: 16, size: 13, cardR: 14, btnH: 30, btnR: 16, fieldR: 15, titlePad: '8px 20px 12px', font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' },
+  linux: { height: 800, corner: 15, size: 14, cardR: 12, btnH: 34, btnR: 9, fieldR: 9, titlePad: '12px 20px 12px', font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif' },
+};
+const looks = {
+  win: dark
+    ? { win: '#14181c', edge: '#2e353b', card: '#1d2226', cardLine: '#2e353b', inner: '#2e353b', fg: '#e8ecef', muted: '#9aa4ab', ctl: '#2e353b', ctlLine: '#6b7379', field: '#1d2226', fieldLine: '#6b7379', link: '#e8ecef' }
+    : { win: '#f6f7f8', edge: '#dde1e4', card: '#ffffff', cardLine: '#dde1e4', inner: '#eceef0', fg: '#15191c', muted: '#545c63', ctl: '#ffffff', ctlLine: '#6b7379', field: '#ffffff', fieldLine: '#6b7379', link: '#15191c' },
+  mac: dark
+    ? { win: '#1c1e20', edge: '#3a3d40', card: '#26292c', cardLine: '#303437', inner: '#34383b', fg: '#e8ecef', muted: '#9aa3aa', ctl: '#34383b', ctlLine: '#4a4f53', field: '#26292c', fieldLine: '#6f767b', link: '#8ab8f5' }
+    : { win: '#f2f3f4', edge: '#cfd3d6', card: '#ffffff', cardLine: '#e3e6e8', inner: '#eceef0', fg: '#1d1d1f', muted: '#5c6266', ctl: '#f4f5f6', ctlLine: '#d3d7da', field: '#ffffff', fieldLine: '#7d8489', link: '#0a5fb8' },
+  linux: dark
+    ? { win: '#222226', edge: '#38383d', card: '#343438', cardLine: '#343438', inner: '#45454a', fg: '#ffffff', muted: '#b6b6bb', ctl: '#4a4a4f', ctlLine: '#4a4a4f', field: '#343438', fieldLine: '#7d7d84', link: '#81baf5' }
+    : { win: '#fafafb', edge: '#d5d5d9', card: '#ffffff', cardLine: '#e2e2e5', inner: '#ebebed', fg: '#2e2e33', muted: '#62626a', ctl: '#ececee', ctlLine: '#ececee', field: '#ffffff', fieldLine: '#7d7d84', link: '#1a63bd' },
+};
+const contrast = theme === 'contrast'
+  ? { win: '#ffffff', edge: '#15191c', cardLine: '#15191c', inner: '#15191c', muted: '#15191c', ctlLine: '#15191c', fieldLine: '#15191c', edgeW: 2 }
+  : {};
+const t = { mono, edgeW: 1, tunnel: dark ? '#7bcdd9' : theme === 'contrast' ? '#004c54' : '#00646e', ring: dark ? '#8b949b' : '#6b7379', ...shape[os], ...looks[os], ...contrast };
+const caps = os !== 'win';
+const space = String.fromCharCode(160);
+const line = (parts) => parts.map((part) => part.replaceAll(' ', space)).join(space + '· ');
+const rows = [
+  ['desk-01', ['Node', 'Online', '2 services'], '10.66.0.22', true],
+  ['laptop-02', ['Node', 'Online'], '10.66.0.23', true],
+  ['nas-04', ['Node', 'Online', 'Local network', '1 subnet', '2 services'], '10.66.0.24', true],
+  ['phone-05', ['Phone', 'Online', 'Local network'], '10.66.0.26', true],
+  ['phone-03', ['Phone', 'Last seen 2 h ago'], '10.66.0.25', false],
+];
+const divider = (index) => index === 0 ? 'none' : t.edgeW + 'px solid ' + t.inner;
+return {
+  os, theme, dark, t,
+  mac: os === 'mac', linux: os === 'linux',
+  list: view === 'list', detail: view !== 'list',
+  headPage: view === 'list' ? 'peers' : 'peer',
+  searchHint: caps ? 'Search Peers' : 'Search peers',
+  changeHub: caps ? 'Change Hub' : 'Change hub',
+  copy: caps ? 'Copy Address' : 'Copy address',
+  subnetLabel: caps ? 'Published Subnet' : 'Published subnet',
+  path: view === 'local' ? 'Local network, encrypted' : 'Through home',
+  peers: rows.map(([name, parts, address, online], index) => ({
+    name, address, detail: line(parts), divider: divider(index),
+    dot: online ? t.tunnel : 'transparent', ring: online ? t.tunnel : t.ring,
+  })),
+  services: [['File share', 'TCP 445'], ['Photos web app', 'TCP 8080']].map(([name, port], index) => ({
+    name, port, divider: divider(index), copyLabel: 'Copy 10.66.0.24:' + port.slice(4),
+  })),
+};
+}
+}
+</script>
+</body>
+</html>

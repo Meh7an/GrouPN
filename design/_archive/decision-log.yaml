@@ -745,3 +745,79 @@ records:
     status: active
     supersedes: null
     date: 2026-12-24
+  - id: D040
+    stage: S7
+    title: Where the local network shows
+    question: "Where do the apps show that a peer is reached over the LAN, and where is it turned off?"
+    axis: null
+    options: []
+    recommended: null
+    choice: local.peers-and-settings
+    modules: []
+    values: ["peers_row=Local network, after Online", "peer_page=a Path row: Local network, encrypted; or Through and the hub's name", "tray=the same words in Copy peer address", "setting=one switch per device in Settings, Preferences on Linux, a tab of its own on macOS", "default=on, except on a Linux device that updates from before the setting", "unchanged=Status, icon states and notifications"]
+    reason: "Mehran took every recommendation at the M3.3 gate; drawn on the canvas and approved with the screens."
+    decided_by: user
+    door: two-way
+    depends_on: [D031, D034, D036]
+    constrains: [D041, D042]
+    revisit_if: "People ask why a peer is fast or slow and don't find it on Peers."
+    status: active
+    supersedes: null
+    date: 2026-12-25
+  - id: D041
+    stage: S17
+    title: The word for LAN direct
+    question: "What do the apps call traffic that goes straight between two devices on one LAN?"
+    axis: null
+    options: []
+    recommended: null
+    choice: word.local-network
+    modules: []
+    values: ["word=Local network", "direct=stays for traffic outside the VPN", "setting=Use the local network between devices", "turning_off=says that traffic between the devices can pause for a few seconds"]
+    reason: "Direct already means outside the VPN in every view; this traffic is encrypted and inside it."
+    decided_by: user
+    door: two-way
+    depends_on: [D018, D040]
+    constrains: []
+    revisit_if: "People read Local network as the hub's LAN profile."
+    status: active
+    supersedes: null
+    date: 2026-12-25
+  - id: D042
+    stage: S16
+    title: When the local network is not used
+    question: "What does the setting say when the switch is on and the local network still isn't used?"
+    axis: null
+    options: []
+    recommended: null
+    choice: local.lines-under-the-switch
+    modules: []
+    values: ["hub_off=a line per hub that has it turned off", "hub_old=a line per hub that needs a newer version", "device=a line saying this device can't use it, and what to do", "old_service=the switch is hidden and the group says that a newer service is needed", "android_17=a line and Allow local network access, or Open Android settings once Android no longer asks", "linux=a note that firewall rules naming groupn don't cover the link", "tone=neutral, since traffic goes on through the hub"]
+    reason: "The switch would otherwise look broken; approved with the screens."
+    decided_by: user
+    door: two-way
+    depends_on: [D037, D040]
+    constrains: []
+    revisit_if: "A test on an Android 17 phone shows that the permission isn't needed."
+    status: active
+    supersedes: null
+    date: 2026-12-25
+  - id: D043
+    stage: S20
+    title: Local network, verify and approve
+    question: "Do you approve the local network screens?"
+    axis: null
+    options: []
+    recommended: null
+    choice: approved
+    modules: []
+    values: ["contrast=26 of 26 pairs pass (light and dark)", "lint_ui=0 errors, 2 warnings (radii counted over three platforms' looks, 11 pt macOS toolbar labels)", "render=all six sheets seen at full size in a local render, no overflow", "not_run=wide window (same rows and page side by side), large text, keyboard and screen reader (checked in the apps, M3.3b), copy_lint (not usable on .dc.html), separate evaluator"]
+    reason: "Mehran: Approve all."
+    decided_by: user
+    door: one-way
+    depends_on: [D040, D041, D042]
+    constrains: []
+    revisit_if: "A change request reopens a stage (change mode)."
+    status: active
+    supersedes: null
+    date: 2026-12-25

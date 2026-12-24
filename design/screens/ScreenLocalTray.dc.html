@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Copy peer address in the tray menus</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1960px; height: 424px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-size: 13px">
+  <sc-for list="{{trays}}" as="m" hint-placeholder-count="3">
+    <section style="width: 600px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px">
+      <h2 style="margin: 0; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; font-size: 14px; font-weight: 600">{{m.title}}</h2>
+      <div style="display: flex; align-items: flex-start; gap: 4px; font-family: {{m.font}}; color: {{m.fg}}">
+        <div role="menu" aria-label="GrouPN" style="width: 252px; flex-shrink: 0; box-sizing: border-box; padding: 4px; background: {{m.bg}}; border: 1px solid {{m.line}}; border-radius: {{m.r}}px; display: flex; flex-direction: column">
+          <sc-for list="{{m.main}}" as="i" hint-placeholder-count="8"><div style="display: flex; flex-direction: column"><sc-if value="{{i.rule}}" hint-placeholder-val="{{ false }}"><span role="separator" style="height: 1px; margin: 4px 0; background: {{m.rule}}"></span></sc-if><span role="menuitem" aria-disabled="{{i.disabled}}" style="height: 28px; display: flex; align-items: center; padding: 0 10px 0 24px; border-radius: {{m.itemR}}px; background: {{i.bg}}; color: {{i.color}}"><span style="flex-grow: 1">{{i.label}}</span><sc-if value="{{i.sub}}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{i.color}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></sc-if></span></div></sc-for>
+        </div>
+        <div role="menu" aria-label="{{m.sub}}" style="width: 340px; flex-shrink: 0; box-sizing: border-box; margin-top: 146px; padding: 4px; background: {{m.bg}}; border: 1px solid {{m.line}}; border-radius: {{m.r}}px; display: flex; flex-direction: column">
+          <sc-for list="{{peers}}" as="p" hint-placeholder-count="5"><span role="menuitem" style="height: 28px; display: flex; align-items: center; padding: 0 12px; white-space: nowrap">{{p}}</span></sc-for>
+        </div>
+      </div>
+    </section>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1960,"height":424}}'>
+class Component extends DCLogic {
+renderVals() {
+const menu = (caps, look) => {
+  const item = (label, more) => ({ label, disabled: 'false', color: look.fg, bg: 'transparent', sub: false, rule: false, ...more });
+  return {
+    ...look,
+    sub: caps ? 'Copy Peer Address' : 'Copy peer address',
+    main: [
+      item('GrouPN · home connected in Full', { disabled: 'true', color: look.muted }),
+      item('Disconnect home', { rule: true }),
+      item(caps ? 'Exit Route' : 'Exit route', { sub: true }),
+      item(caps ? 'Copy My Address' : 'Copy my address', { rule: true }),
+      item(caps ? 'Copy Peer Address' : 'Copy peer address', { sub: true, bg: look.pick, color: look.onPick }),
+      item('Open GrouPN'),
+      item(caps ? 'Quit GrouPN (VPN Stays On)' : 'Quit GrouPN (VPN stays on)', { rule: true }),
+    ],
+  };
+};
+return {
+  trays: [
+    menu(false, { title: 'Windows, tray menu', font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif', bg: '#f9f9f9', line: '#c8ccd0', rule: '#dde1e4', fg: '#15191c', muted: '#636b72', pick: '#e4e7ea', onPick: '#15191c', r: 8, itemR: 4 }),
+    menu(true, { title: 'macOS, menu-bar menu', font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif', bg: '#333b40', line: '#4a5358', rule: '#4a5358', fg: '#e8ecef', muted: '#a9b3b9', pick: '#0a6fd6', onPick: '#ffffff', r: 14, itemR: 8 }),
+    menu(true, { title: 'Linux, tray menu', font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif', bg: '#fcfcfc', line: '#c8ccd0', rule: '#dde1e4', fg: '#15191c', muted: '#636b72', pick: '#e4e7ea', onPick: '#15191c', r: 6, itemR: 4 }),
+  ],
+  peers: [
+    'desk-01 · Online · 10.66.0.22',
+    'laptop-02 · Online · 10.66.0.23',
+    'nas-04 · Online · Local network · 10.66.0.24',
+    'phone-05 · Online · Local network · 10.66.0.26',
+    'phone-03 · Last seen 2 h ago · 10.66.0.25',
+  ],
+};
+}
+}
+</script>
+</body>
+</html>

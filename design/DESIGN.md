@@ -4,12 +4,12 @@
 
 | Field | Value |
 |---|---|
-| State | Locked (approved by Mehran, M4.1; several hubs approved 2026-12-23) |
+| State | Locked (approved by Mehran, M4.1; several hubs approved 2026-12-23; local network approved 2026-12-25) |
 | Locked on | 2026-11-28 |
 | Skill version | 1.0.0 |
 | Produced by | design-wizard, wizard mode, on Claude Code with a Design canvas |
-| Decision log | `design/_archive/decision-log.yaml` (39 records, 38 active) |
-| Visual reference | Design canvas "GrouPN Client Design" (private artifact): https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR, Screens page and the three Several hubs pages; explorations on its Explorations page, and for several hubs on the canvas "GrouPN several hubs", https://claude.ai/artifact/55uYcDDumxahxZtJYRC6BG |
+| Decision log | `design/_archive/decision-log.yaml` (43 records, 42 active) |
+| Visual reference | Design canvas "GrouPN Client Design" (private artifact): https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR, Screens page and the three Several hubs pages; explorations on its Explorations page, and for several hubs on the canvas "GrouPN several hubs", https://claude.ai/artifact/55uYcDDumxahxZtJYRC6BG; local network on the canvas "GrouPN local network screens", https://claude.ai/artifact/J6pe29EdDbPeWSzCRMcNk4 |
 
 Load before designing anything in this project:
 
@@ -82,6 +82,10 @@ Generated from the decision log. One row per active record.
 | S16 | Android's install permission | Asked when the first update is waiting: notification, row and sheet | There is something to install then | two-way | user | 2026-12-24 |
 | S16 | After an update installed by itself | Only Settings says so | As the desktop apps do | two-way | user | 2026-12-24 |
 | S20 | Android updates approved | The Android updates page joins the locked design | Mehran: "Approve the design" | one-way | user | 2026-12-24 |
+| S7 | Where the local network shows | On Peers, a peer's page and the tray's peer lines; one switch per device in Settings | Status stays as it is | two-way | user | 2026-12-25 |
+| S17 | The word for LAN direct | "Local network"; "direct" stays for traffic outside the VPN | One word, one meaning | two-way | user | 2026-12-25 |
+| S16 | When the local network is not used | Neutral lines under the switch: the hub, this device, or Android's permission | The switch would look broken without them | two-way | user | 2026-12-25 |
+| S20 | Local network approved | The local network screens join the locked design | Mehran: "Approve all" | one-way | user | 2026-12-25 |
 
 Overrides waived by name: none.
 
@@ -190,6 +194,26 @@ Native components used (all states come from the toolkit): buttons (primary in t
 - A service's access can apply to every hub or "Only while home is selected".
 - Alerts, under the existing setting: one when a hub other than the selected one can't be reached, one when it is back.
 
+### Local network
+
+Two devices on one LAN can send each other their traffic without the hub (LAN direct). Built in v0.3 M3.3b.
+
+- Peers: a peer reached that way has "Local network" after "Online" in its row. The dot stays presence only. A long line wraps between its parts, never inside one.
+- A peer's page: a Path row under Address, "Local network, encrypted" or "Through home".
+- Tray: the same words in the lines of Copy peer address. Status, the icon states and the notifications don't change.
+- The setting: a Local network group above Updates in Settings (Windows, Android) and Preferences (Linux), and a Local Network tab on macOS. One switch covers every hub.
+- Default: on; off on a Linux device that updates from before the setting, until the user turns it on.
+- The sentence about the pause shows only while the switch is on.
+- Lines under the switch, only while it is on. They are neutral, with an info icon, because traffic goes on through the hub:
+
+| Why it isn't used | What the group shows |
+|---|---|
+| A hub has it turned off | "home has this turned off", one line per hub |
+| A hub is too old | "office needs a newer version", one line per hub |
+| This device can't use it | "This device can't use the local network now" (Linux: "yet"), with the reason or what to do |
+| Android 17 without the local network permission | A line and "Allow local network access"; once Android no longer asks, "Open Android settings" |
+| The service is older than the setting | No switch, and a sentence that says so |
+
 ### Key screens
 
 | Screen | Layout | Path | States covered |
@@ -215,6 +239,12 @@ Native components used (all states come from the toolkit): buttons (primary in t
 | Several hubs: Windows dark, macOS, Linux | The same views per platform | `design/screens/ScreenDarkHubs.dc.html`, `ScreenMacHubs.dc.html`, `ScreenLinuxHubs.dc.html` | light and dark |
 | Several hubs: Android | Status, Hubs, add and Services, Rules, system surfaces | `design/screens/ScreenAndroidStatus.dc.html`, `ScreenAndroidHubs.dc.html`, `ScreenAndroidAdd.dc.html`, `ScreenAndroidRules.dc.html`, `ScreenAndroidSystem.dc.html` | light and dark; tile, notifications, tablet |
 | Android updates | Updates group in Settings, permission sheet, two notifications | `design/screens/ScreenAndroidUpdates.html` (opens in any browser) | 16 states, installed by a store, built by hand; light and dark |
+| Local network: Peers | List, and a peer's page with the Path row | `design/screens/ScreenLocalPeers.dc.html` | on the local network, through the hub |
+| Local network: the setting | Local network group in Settings | `design/screens/ScreenLocalSetting.dc.html` | on, off, two hubs don't take part, not possible on this device, older service |
+| Local network: macOS and Linux | Peer page, Settings tab, Peers, Preferences | `design/screens/ScreenLocalMacLinux.dc.html` | off after an update, without nftables; light and dark |
+| Local network: Android | Settings, Peers, a peer's page | `design/screens/ScreenLocalAndroid.dc.html` | on, permission not given, Android no longer asks, two hubs don't take part; light and dark |
+| Local network: dark and high contrast | Windows Peers and Settings | `design/screens/ScreenLocalContrast.dc.html` | dark, high contrast |
+| Local network: tray and menu bar | Copy peer address on three systems | `design/screens/ScreenLocalTray.dc.html` | peers on the local network and not |
 
 ### Scoped exceptions
 
@@ -347,6 +377,7 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
   - Preferred terms: VPN, peer, node, phone, profile (LAN, Internet, Full), exit route (REALITY, CDN fallback), always via VPN, never via VPN, rule (never "entry"), bundle, service, admin, sign (an admin change), go direct.
   - Hub: a GrouPN server this device has joined, with its own LAN. The agent's contract calls it a profile; the apps never do, because profile means LAN, Internet or Full. Hub names are written as typed, with no quotes.
   - Selected hub: the one that sets the profile, exit route, peers and services. Not "default", "active" or "global".
+  - Local network: the path between two devices on one LAN that skips the hub. Never "direct", which means outside the VPN, and never "LAN", which is a profile.
   - "Exit route" rather than "exit", because the tray menu also has Quit.
   - Kept out of the Status, Peers, Services and Rules views: WireGuard, sing-box, wgframe, handshake, AllowedIPs, SNI, endpoint, UUID, fail-open. Diagnostics and Admin may use them.
 - Numbers and dates: `Intl` for the locale. Relative times under 24 h ("2 h ago"), then the date, and times in the device's time zone.
@@ -372,6 +403,15 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
   - Remove: "Remove office from this device?" / "This device disconnects from office and deletes its keys. To come back, you need a bundle for office." / "Remove office"
   - Tooltips: "GrouPN: home connected in Full since 09:14. 2 of 3 hubs connected."; "GrouPN: home connected in Full. office can't be reached."; "GrouPN: home is off. office stays connected."
   - Notifications: "office can't be reached" / "home stays connected. 1 rule that uses office is skipped until it answers."; "office is back" / "1 rule uses office again."
+- Canonical strings for the local network:
+  - Switch: "Use the local network between devices" / "Devices on the same network reach each other without the hub. The traffic stays encrypted." While on, also: "Turning this off can pause traffic between them for a few seconds."
+  - Android's switch: "Devices on the same network reach each other without the hub, still encrypted. This phone does so only while you use it."
+  - Hub lines: "home has this turned off" / "Its devices reach each other through home."; "office needs a newer version" / "Until then its devices reach each other through office."
+  - Linux without nftables: "This device can't use the local network yet" / "Install the nftables package. GrouPN tries again within 5 minutes."
+  - Windows: "This device can't use the local network now" / "Windows is set to pass on traffic that isn't for this device. Traffic between devices goes through the hub."
+  - Linux note: "Firewall rules that name groupn don't cover this link. Name groupn-d0 as well."
+  - Older service: "Using the local network needs a newer GrouPN service."
+  - Android 17: "Android doesn't let GrouPN use your local network" / "Until you allow it, traffic between your devices goes through the hub."; once Android no longer asks, "Allow it for GrouPN in Android's settings. Until then, traffic between your devices goes through the hub."
 
 ### Content needed
 
@@ -415,6 +455,7 @@ Skipped (S18, D019): GrouPN shows no charts. Diagnostics shows plain numbers. If
 - Keyboard: every action is reachable without a pointer, with shortcuts listed in Patterns. The tray menu follows the OS's keyboard access.
   - Hubs page: arrow keys only move the focus inside the radio group, and Space selects; Tab reaches each row's button and menu. Moving through the list must not select or connect anything. After Remove, focus goes to the next row; after a dialog, back to the control that opened it.
 - Several hubs, checked 2026-12-23: 63 more color pairs (Windows dark, macOS, Linux, Android) all pass. Text wrapping, keyboard paths and screen readers were not checked on the mockups; M2.3 and M2.4 check them in the apps.
+- Local network, checked 2026-12-25: 26 color pairs pass. "Local network" is part of a peer row's accessible name; a peer that changes its path is not announced, since it can happen often. The lines under the switch are its description.
 - Accepted exceptions: none.
 - Tests run at lock: listed in `design/_archive/transcript.md` under S20; per-platform screen-reader and keyboard passes belong to M6.2.
 
@@ -476,3 +517,4 @@ Fix with this work, because a second hub makes them visible:
 | 2026-12-07 | Logo, app icon and G tray marks designed; masters and platform exports in `design/brand/` | Mehran asked for a logo and standard formats | D022-D029 |
 | 2026-12-23 | Several hubs: Hubs page, Hubs row on Status, Through field in rules, access per hub, tray submenu, Android section, handoff list for v0.3 M2.3 and M2.4. Linux copy casing recorded as title case, as shipped | v0.3 Phase 2; Mehran approved all screens | D030-D035 |
 | 2026-12-24 | Android updates: Updates group in Settings, permission sheet, two notifications, the store-installed look | v0.3 M2.7b; Mehran approved the page and both recommended choices | D036-D039 |
+| 2026-12-25 | Local network: words on Peers and in the tray, the Path row, the setting and its states, Android 17's permission | v0.3 M3.3a; Mehran approved all screens | D040-D043 |

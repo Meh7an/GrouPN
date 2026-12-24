@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Android</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+input::placeholder{color:inherit;opacity:0.75}
+</style>
+</helmet>
+<div style="width: 2300px; height: 1000px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: Roboto, system-ui, sans-serif; font-size: 14px">
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Settings, on</h2><dc-import name="PhoneScreen" view="settings" state="on" hint-size="412px,892px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Android 17, permission not given</h2><dc-import name="PhoneScreen" view="settings" state="ask" hint-size="412px,892px"></dc-import></section>
+  <div style="width: 412px; display: flex; flex-direction: column; gap: 24px">
+    <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Android 17, Android no longer asks</h2><div style="padding: 0 16px 16px; border-radius: 24px; background: #111318"><dc-import name="PhoneGroup" dark="{{ true }}" state="refused" hint-size="100%,330px"></dc-import></div></section>
+    <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Two hubs don't take part</h2><div style="padding: 0 16px 16px; border-radius: 24px; background: #f9f9ff"><dc-import name="PhoneGroup" state="hubs" hint-size="100%,340px"></dc-import></div></section>
+  </div>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Peers</h2><dc-import name="PhoneScreen" dark="{{ true }}" view="peers" hint-size="412px,892px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">A peer on the local network</h2><dc-import name="PhoneScreen" view="peer" hint-size="412px,892px"></dc-import></section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2300,"height":1000}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

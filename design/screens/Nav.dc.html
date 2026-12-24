@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bottom view switcher, macOS and Linux</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<nav aria-label="Views" style="width: 100%; height: {{t.height}}px; box-sizing: border-box; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: {{t.pad}}; border-radius: {{t.radius}}px; background: {{t.bg}}; border: {{t.border}}; border-top: {{t.top}}; box-shadow: {{t.shadow}}; font-family: {{t.font}}; font-size: {{t.size}}px">
+  <sc-for list="{{items}}" as="v" hint-placeholder-count="4">
+    <a href="#" aria-current="{{v.current}}" style="border-radius: {{t.item}}px; background: {{v.bg}}; color: {{v.fg}}; font-weight: {{v.weight}}; text-decoration: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="{{v.fg}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{v.icon}}"></path></svg>{{v.label}}</a>
+  </sc-for>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"os":{"editor":"enum","options":["mac","linux"],"default":"mac"},"dark":{"editor":"boolean","default":false},"$preview":{"width":368,"height":62}}'>
+class Component extends DCLogic {
+renderVals() {
+const mac = (this.props.os ?? 'mac') === 'mac';
+const dark = this.props.dark ?? false;
+const macLook = { height: 62, pad: '4px', radius: 31, item: 27, size: 11, font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' };
+const linuxLook = { height: 56, pad: '5px 6px', radius: 0, item: 9, size: 12, border: 'none', shadow: 'none', font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif' };
+const t = mac
+  ? dark
+    ? { ...macLook, bg: 'rgba(44,48,52,0.94)', border: '1px solid rgba(255,255,255,0.16)', top: '1px solid rgba(255,255,255,0.24)', shadow: '0 10px 30px rgba(0,0,0,0.45)', on: '#7bcdd9', onBg: 'rgba(123,205,217,0.20)', off: '#c9d0d5' }
+    : { ...macLook, bg: 'rgba(255,255,255,0.94)', border: '1px solid rgba(0,0,0,0.10)', top: '1px solid rgba(0,0,0,0.06)', shadow: '0 8px 24px rgba(0,0,0,0.16)', on: '#00646e', onBg: 'rgba(0,100,110,0.12)', off: '#45494d' }
+  : dark
+    ? { ...linuxLook, bg: '#2e2e32', top: '1px solid #1b1b1e', on: '#ffffff', onBg: '#46464b', off: '#ffffff' }
+    : { ...linuxLook, bg: '#ffffff', top: '1px solid #dcdce0', on: '#2e2e33', onBg: '#e4e4e6', off: '#2e2e33' };
+const defs = [
+  ['Status', 'M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04'],
+  ['Peers', 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75'],
+  ['Services', 'M4 2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM4 14h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM6 6h.01M6 18h.01'],
+  ['Rules', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'],
+];
+return {
+  t,
+  items: defs.map(([label, icon]) => {
+    const on = label === 'Peers';
+    return { label, icon, current: on ? 'page' : 'false', bg: on ? t.onBg : 'transparent', fg: on ? t.on : t.off, weight: on ? 600 : 500 };
+  }),
+};
+}
+}
+</script>
+</body>
+</html>

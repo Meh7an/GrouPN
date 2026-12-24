@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Local network setting</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 100%; display: flex; flex-direction: column; gap: 8px; font-family: {{t.font}}; font-size: {{t.size}}px; line-height: {{t.lead}}px; color: {{t.fg}}">
+  <sc-if value="{{t.heading}}" hint-placeholder-val="{{ true }}"><h4 style="margin: 0; font-size: inherit; font-weight: {{t.headWeight}}">{{t.heading}}</h4></sc-if>
+  <div style="background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+    <sc-if value="{{older}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 14px">Using the local network needs a newer GrouPN service.</p></sc-if>
+    <sc-if value="{{current}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; align-items: center; gap: 14px; padding: 12px 14px">
+        <span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span>Use the local network between devices</span><span style="font-size: 12px; line-height: 17px; color: {{t.muted}}">Devices on the same network reach each other without the hub. The traffic stays encrypted.{{pause}}</span></span>
+        <button role="switch" aria-checked="{{checked}}" aria-label="Use the local network between devices" style="width: {{t.trackW}}px; height: {{t.trackH}}px; flex-shrink: 0; padding: 0; box-sizing: border-box; border: {{track.line}}; border-radius: 9999px; background: {{track.bg}}; cursor: pointer; display: flex; align-items: center; justify-content: {{track.side}}"><span aria-hidden="true" style="width: {{track.knob}}px; height: {{track.knob}}px; margin: 0 {{track.inset}}px; border-radius: 9999px; background: {{track.dot}}"></span></button>
+      </div>
+      <sc-for list="{{notes}}" as="n" hint-placeholder-count="0">
+        <div style="display: flex; gap: 10px; padding: 10px 14px; border-top: {{t.edgeW}}px solid {{t.inner}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 2px"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 16v-4M12 8h.01"></path></svg><span style="display: flex; flex-direction: column; gap: 2px"><span>{{n.title}}</span><span style="font-size: 12px; line-height: 17px; color: {{t.muted}}">{{n.body}}</span></span></div>
+      </sc-for>
+    </sc-if>
+  </div>
+  <sc-if value="{{firewall}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 0 4px; font-size: 12px; line-height: 17px; color: {{t.muted}}">Firewall rules that name <span style="font-family: {{t.mono}}; color: {{t.fg}}">groupn</span> don't cover this link. Name <span style="font-family: {{t.mono}}; color: {{t.fg}}">groupn-d0</span> as well.</p></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"os":{"editor":"enum","options":["win","mac","linux"],"default":"win"},"theme":{"editor":"enum","options":["light","dark","contrast"],"default":"light"},"state":{"editor":"enum","options":["on","off","hubs","blocked","older"],"default":"on"},"$preview":{"width":368,"height":200}}'>
+class Component extends DCLogic {
+renderVals() {
+const os = this.props.os ?? 'win';
+const theme = this.props.theme ?? 'light';
+const state = this.props.state ?? 'on';
+const dark = theme === 'dark';
+const shape = {
+  win: { size: 14, lead: 20, cardR: 6, heading: 'Local network', headWeight: 600, trackW: 40, trackH: 20, font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif' },
+  mac: { size: 13, lead: 18, cardR: 14, heading: '', headWeight: 600, trackW: 38, trackH: 22, font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' },
+  linux: { size: 14, lead: 20, cardR: 12, heading: 'Local Network', headWeight: 700, trackW: 46, trackH: 26, font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif' },
+};
+const looks = {
+  win: dark
+    ? { card: '#1d2226', cardLine: '#2e353b', inner: '#2e353b', fg: '#e8ecef', muted: '#9aa4ab', accent: '#e8ecef', onAccent: '#14181c', off: 'transparent', offLine: '#9aa4ab' }
+    : { card: '#ffffff', cardLine: '#dde1e4', inner: '#eceef0', fg: '#15191c', muted: '#545c63', accent: '#15191c', onAccent: '#ffffff', off: 'transparent', offLine: '#6b7379' },
+  mac: dark
+    ? { card: '#26292c', cardLine: '#303437', inner: '#34383b', fg: '#e8ecef', muted: '#9aa3aa', accent: '#0a74e0', onAccent: '#ffffff', off: '#6f767b', offLine: '#6f767b' }
+    : { card: '#ffffff', cardLine: '#e3e6e8', inner: '#eceef0', fg: '#1d1d1f', muted: '#5c6266', accent: '#0a6fd6', onAccent: '#ffffff', off: '#858b90', offLine: '#858b90' },
+  linux: dark
+    ? { card: '#343438', cardLine: '#343438', inner: '#45454a', fg: '#ffffff', muted: '#b6b6bb', accent: '#3584e4', onAccent: '#ffffff', off: '#7d7d84', offLine: '#7d7d84' }
+    : { card: '#ffffff', cardLine: '#e2e2e5', inner: '#ebebed', fg: '#2e2e33', muted: '#62626a', accent: '#1c71d8', onAccent: '#ffffff', off: '#85858c', offLine: '#85858c' },
+};
+const contrast = theme === 'contrast' ? { cardLine: '#15191c', inner: '#15191c', muted: '#15191c', offLine: '#15191c', edgeW: 2 } : {};
+const t = { mono: '\'Cascadia Mono\', ui-monospace, \'SF Mono\', Consolas, monospace', edgeW: 1, ...shape[os], ...looks[os], ...contrast };
+const on = state !== 'off';
+const win = os === 'win';
+const knob = win ? 12 : t.trackH - 4;
+const notes = {
+  hubs: [
+    { title: 'home has this turned off', body: 'Its devices reach each other through home.' },
+    { title: 'office needs a newer version', body: 'Until then its devices reach each other through office.' },
+  ],
+  blocked: [os === 'linux'
+    ? { title: 'This device can\'t use the local network yet', body: 'Install the nftables package. GrouPN tries again within 5 minutes.' }
+    : { title: 'This device can\'t use the local network now', body: 'Windows is set to pass on traffic that isn\'t for this device. Traffic between devices goes through the hub.' }],
+};
+return {
+  t,
+  older: state === 'older', current: state !== 'older',
+  checked: on ? 'true' : 'false',
+  pause: on ? ' Turning this off can pause traffic between them for a few seconds.' : '',
+  track: {
+    bg: on ? t.accent : t.off,
+    line: on ? '1px solid ' + t.accent : '1px solid ' + t.offLine,
+    side: on ? 'flex-end' : 'flex-start',
+    dot: on ? t.onAccent : win ? t.offLine : '#ffffff',
+    knob, inset: win ? 3 : 1,
+  },
+  notes: notes[state] ?? [],
+  firewall: os === 'linux' && state !== 'older',
+};
+}
+}
+</script>
+</body>
+</html>

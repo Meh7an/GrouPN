@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>macOS and Linux</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+input::placeholder{color:inherit;opacity:0.75}
+</style>
+</helmet>
+<div style="width: 2320px; height: 964px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">macOS, a peer on the local network</h2><dc-import name="DeskPeers" os="mac" theme="dark" view="local" hint-size="400px,860px"></dc-import></section>
+  <div style="display: flex; flex-direction: column; gap: 32px">
+    <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">macOS, a new Settings tab</h2><dc-import name="SetWin" os="mac" theme="light" state="on" hint-size="480px,400px"></dc-import></section>
+    <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">macOS, two hubs don't take part</h2><dc-import name="SetWin" os="mac" theme="dark" state="hubs" hint-size="480px,400px"></dc-import></section>
+  </div>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Linux, Peers</h2><dc-import name="DeskPeers" os="linux" theme="light" view="list" hint-size="400px,800px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Linux, Preferences after an update</h2><dc-import name="SetWin" os="linux" theme="light" state="off" hint-size="400px,640px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Linux without nftables</h2><dc-import name="SetWin" os="linux" theme="dark" state="blocked" hint-size="400px,640px"></dc-import></section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2320,"height":964}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

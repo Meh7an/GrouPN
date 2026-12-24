@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The setting on Windows</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1360px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Settings, on</h2><dc-import name="SetWin" os="win" theme="light" state="on" hint-size="400px,760px"></dc-import></section>
+  <div style="width: 400px; display: flex; flex-direction: column; gap: 32px">
+    <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Off</h2><div style="padding: 16px; border-radius: 8px; background: #f6f7f8"><dc-import name="SetGroup" os="win" theme="light" state="off" hint-size="100%,120px"></dc-import></div></section>
+    <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">On, but two hubs don't take part</h2><div style="padding: 16px; border-radius: 8px; background: #f6f7f8"><dc-import name="SetGroup" os="win" theme="light" state="hubs" hint-size="100%,260px"></dc-import></div></section>
+  </div>
+  <div style="width: 400px; display: flex; flex-direction: column; gap: 32px">
+    <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">On, but not possible on this device</h2><div style="padding: 16px; border-radius: 8px; background: #f6f7f8"><dc-import name="SetGroup" os="win" theme="light" state="blocked" hint-size="100%,220px"></dc-import></div></section>
+    <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">The app is newer than the service</h2><div style="padding: 16px; border-radius: 8px; background: #f6f7f8"><dc-import name="SetGroup" os="win" theme="light" state="older" hint-size="100%,80px"></dc-import></div></section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

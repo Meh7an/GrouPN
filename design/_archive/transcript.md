@@ -56,3 +56,20 @@ Spec mode, on the canvas "GrouPN several hubs" (https://claude.ai/artifact/55uYc
 | UI lint, `lint_ui.py` over 37 files | 0 errors, 3 warnings (radii and shadows, counted over four platforms' looks) |
 | Render | Every board draws; seen at 6% zoom only, so wrapping and overflow are unchecked |
 | Not run | Readable-zoom screenshots (the browser pane needs a sign-in), keyboard and screen reader (static mockups; M2.3 and M2.4), separate evaluator, copy lint (not usable on `.dc.html`) |
+
+## Local network (v0.3 M3.3a, 2026-12-25)
+
+Change mode, on the canvas "GrouPN local network screens" (https://claude.ai/artifact/J6pe29EdDbPeWSzCRMcNk4).
+
+| Stage | Question | Shown | Answer |
+|---|---|---|---|
+| S7, S17 | Where does it show, what is it called, what does turning it off say? | The M3.3 gate, with a recommendation each | "All recommended" |
+| S7 | Why a switch at all? | Asked by Mehran; four cases for one, and the choice to keep it out of the apps | Kept: "let's do it" |
+| S16, S20 | Do you approve these screens? | Six sheets, with three new texts named | "Approve all" |
+
+| Check | Result |
+|---|---|
+| Contrast, `contrast.py --pairs` | 26 of 26 |
+| UI lint, `lint_ui.py` over 13 files | 0 errors, 2 warnings (radii over three platforms' looks, 11 pt macOS toolbar labels) |
+| Render | All six sheets seen at full size in a local render; no overflow. Fixed after: the name shown twice on macOS, a faint search hint in dark, jargon in the Windows line |
+| Not run | Wide window, large text, keyboard and screen reader (M3.3b), separate evaluator, copy lint |
