@@ -26,6 +26,7 @@ import tech.mehran.groupn.ui.AlwaysOn
 import tech.mehran.groupn.ui.HeroKind
 import tech.mehran.groupn.ui.Hubs
 import tech.mehran.groupn.ui.StatusText
+import tech.mehran.groupn.update.AppUpdates
 import uniffi.mobile_core.Connection
 import uniffi.mobile_core.ExitRoute
 import uniffi.mobile_core.Profile
@@ -112,6 +113,7 @@ class GroupnVpnService : VpnService(), VpnHost {
                 .onFailure { Log.w(TAG, "the core refused the network: ${it.message}") }
         }
         networks.start()
+        AppUpdates.start(this)
         NetworkWatch.start(this)
         scope.launch {
             combine(NetworkWatch.now, settings.choice, ::Pair).collect { (now, choice) ->

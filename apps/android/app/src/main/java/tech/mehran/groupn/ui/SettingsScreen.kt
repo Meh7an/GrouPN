@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -21,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,50 +63,80 @@ fun KeepOnSection(alwaysOn: AlwaysOn?, openVpnSettings: () -> Unit) {
             )
         }
         Spacer(Modifier.height(2.dp))
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(8.dp, 8.dp, 24.dp, 24.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .clickable(role = Role.Button, onClick = openVpnSettings),
-        ) {
-            Row(
-                Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    Strings.CHANGE_IN_VPN_SETTINGS,
-                    Modifier.weight(1f),
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Icon(GroupnIcons.External, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-            }
-        }
+        ActionRow(Strings.CHANGE_IN_VPN_SETTINGS, openVpnSettings, external = true)
     }
 }
 
 @Composable
-private fun SettingRow(title: String, body: String?, shape: RoundedCornerShape) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = shape, modifier = Modifier.fillMaxWidth()) {
+fun SettingRow(
+    title: String,
+    body: String?,
+    shape: RoundedCornerShape,
+    modifier: Modifier = Modifier,
+    below: @Composable () -> Unit = {},
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = shape, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             body?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            below()
+        }
+    }
+}
+
+/** The last row of a group: what to do about it; `external` when that is in another app. */
+@Composable
+fun ActionRow(text: String, act: () -> Unit, external: Boolean = false, enabled: Boolean = true) {
+    val color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(8.dp, 8.dp, 24.dp, 24.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(enabled, role = Role.Button, onClick = act),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text, Modifier.weight(1f), color = color, fontWeight = if (enabled) FontWeight.SemiBold else null)
+            if (external) Icon(GroupnIcons.External, null, Modifier.size(18.dp), tint = color)
+        }
+    }
+}
+
+/**
+ * Settings' Updates when a store installed the app, by the store's name; `openStore` is null when
+ * there is nowhere to go.
+ */
+@Composable
+fun StoreUpdates(title: String, body: String, openStore: (() -> Unit)?) {
+    Column {
+        SettingRow(title, body, if (openStore == null) RoundedCornerShape(24.dp) else groupShape(0, 2))
+        openStore?.let {
+            Spacer(Modifier.height(2.dp))
+            ActionRow(Strings.OPEN_GOOGLE_PLAY, it, external = true)
         }
     }
 }
 
 /** The canvas's permission sheets: why, then Android's own dialog. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PermissionSheet(sheet: Sheet, accept: () -> Unit, decline: () -> Unit) {
     val (title, body, yes, no) = when (sheet) {
         Sheet.LOCAL_NETWORK -> listOf(Strings.LOCAL_NETWORK_TITLE, Strings.LOCAL_NETWORK_BODY, Strings.CONTINUE, Strings.CONNECT_WITHOUT_IT)
         Sheet.NOTIFICATIONS -> listOf(Strings.NOTIFICATIONS_TITLE, Strings.NOTIFICATIONS_BODY, Strings.ALLOW_NOTIFICATIONS, Strings.NOT_NOW)
     }
-    ModalBottomSheet(onDismissRequest = decline) {
-        Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
+    AskSheet(title, body, yes, no, accept, decline)
+}
+
+/** A sheet with one question and its two answers. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AskSheet(title: String, body: String, yes: String, no: String, accept: () -> Unit, decline: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = decline, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
             Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             Text(body, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(20.dp))

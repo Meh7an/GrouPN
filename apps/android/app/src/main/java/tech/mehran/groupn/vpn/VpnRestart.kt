@@ -7,6 +7,7 @@ import android.net.VpnService
 import android.util.Log
 import kotlin.concurrent.thread
 import tech.mehran.groupn.core.CoreRuntime
+import tech.mehran.groupn.update.AppUpdates
 
 /** Starts the VPN service again as the user left it, when the process runs without it. */
 object VpnRestart {
@@ -31,6 +32,7 @@ object VpnRestart {
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        AppUpdates.start(context)
         val pending = goAsync()
         thread(name = "groupn-updated") {
             runCatching {

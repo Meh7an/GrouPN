@@ -57,6 +57,9 @@ done
 
 look manifest android.permission.REQUEST_INSTALL_PACKAGES
 look manifest android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION
+look manifest tech.mehran.groupn.update.UpdateJobs
+look code tech/mehran/groupn/update/Updater
+look code 'android/content/pm/PackageInstaller$SessionParams'
 look code uniffi/mobile_core/NewestRelease
 look core newest_release
 look core /latest/download/SHA256SUMS

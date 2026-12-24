@@ -94,6 +94,12 @@ certificate is not the one in `packaging/android/signing-cert.sha256`. Android i
 only when it carries the same certificate as the installed app, so a different APK cannot replace
 GrouPN ([android.md](android.md#installing)).
 
+The Android app checks a release as the agent does: the signature over `SHA256SUMS`, the APK's
+checksum, and that it is newer. It then compares the APK's application id and certificate with its
+own before it hands the file to Android. The download stays in the app's private folder. The app
+uses Android's permission to install apps only for this, and only after the user allows it. The
+build for Google Play has neither the updater nor the permission, and CI fails if it does.
+
 The desktop installers are not signed by a publisher yet. Windows SmartScreen and macOS
 Gatekeeper warn before the first install, and the Linux packages carry no signature. Check the
 checksums, the signature and the attestation before installing

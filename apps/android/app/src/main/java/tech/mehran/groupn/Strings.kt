@@ -105,6 +105,14 @@ object Strings {
     const val ALWAYS_ON_UNKNOWN =
         "Connect once to see whether always-on and blocking are set for GrouPN."
 
+    // Settings: updates by a store
+    const val UPDATES = "Updates"
+    const val GOOGLE_PLAY = "Google Play"
+    const val OPEN_GOOGLE_PLAY = "Open Google Play"
+    const val PLAY_UPDATES_BODY = "You can change that for each app in Google Play."
+    const val STORE_UPDATES_BODY = "GrouPN doesn't update itself when a store installed it."
+    fun storeUpdates(store: String) = "$store updates GrouPN"
+
     // Notifications
     const val CHANNEL_VPN = "VPN"
     const val CHANNEL_VPN_BODY = "GrouPN's status while it runs"
@@ -138,15 +146,17 @@ object Strings {
         else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
     }
 
+    fun seenAgo(then: Long, now: Long): String = "seen ${ago(then, now)}"
+
     /** "2 h ago" from Unix seconds. */
-    fun seenAgo(then: Long, now: Long): String {
+    fun ago(then: Long, now: Long): String {
         val seconds = (now - then).coerceAtLeast(0)
         return when {
-            seconds < 60 -> "seen just now"
-            seconds < 3600 -> "seen ${seconds / 60} min ago"
-            seconds < 86_400 -> "seen ${seconds / 3600} h ago"
-            seconds < 2 * 86_400 -> "seen yesterday"
-            else -> "seen ${seconds / 86_400} days ago"
+            seconds < 60 -> "just now"
+            seconds < 3600 -> "${seconds / 60} min ago"
+            seconds < 86_400 -> "${seconds / 3600} h ago"
+            seconds < 2 * 86_400 -> "yesterday"
+            else -> "${seconds / 86_400} days ago"
         }
     }
 
@@ -317,7 +327,7 @@ object Strings {
     const val REACHABLE = "Reachable"
     const val NOT_REACHABLE = "Not reachable"
     const val CHECKING = "Checking…"
-    fun savedListAsOf(seconds: Long) = "The list from your last connection, " + seenAgo(seconds, System.currentTimeMillis() / 1000).removePrefix("seen ")
+    fun savedListAsOf(seconds: Long) = "The list from your last connection, " + ago(seconds, System.currentTimeMillis() / 1000)
     const val NO_SERVICES = "No peer announces a service yet."
     const val THIS_PHONE = "This phone"
     const val NO_LOCAL_SERVICES = "This phone announces no services."

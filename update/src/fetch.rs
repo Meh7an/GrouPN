@@ -1,4 +1,4 @@
-//! HTTPS GETs for the updater. GitHub sends a release file through two redirects, the last to
+//! HTTPS requests for the updater. GitHub sends a release file through two redirects, the last to
 //! a signed URL on another host that expires, so every redirect is followed and none is kept.
 //! A fetch goes straight out first; when that fails before an answer, it goes through the exit.
 
@@ -6,9 +6,9 @@ use std::{fs::File, io::Write as _, path::Path, time::Duration};
 
 use http_body_util::{BodyExt, Empty};
 use hyper::{
-    Request, StatusCode,
+    Method, Request, StatusCode,
     body::Bytes,
-    header::{ACCEPT, HOST, LOCATION, USER_AGENT},
+    header::{ACCEPT, CONTENT_LENGTH, HOST, LOCATION, USER_AGENT},
 };
 use hyper_util::rt::TokioIo;
 use tokio::time::timeout;
@@ -46,6 +46,8 @@ pub enum FetchError {
     Broken(String),
     #[error("{0} does not match its checksum")]
     Checksum(String),
+    #[error("the download was cancelled")]
+    Cancelled,
 }
 
 impl FetchError {
@@ -61,11 +63,32 @@ pub struct Fetcher {
     client: Client,
     roots: WebRoots,
     agent: String,
+    routes: &'static [Route],
 }
+
+/// Told the bytes a download has and how many there will be, when the server says; false stops
+/// the download.
+pub type Watch<'a> = &'a (dyn Fn(u64, Option<u64>) -> bool + Send + Sync);
 
 /// Where a fetch puts the body.
 trait Sink {
+    /// The body is about to come, `total` bytes long when the server says so.
+    fn expect(&mut self, _total: Option<u64>) {}
+
     async fn take(&mut self, bytes: &[u8]) -> Result<(), FetchError>;
+}
+
+/// Keeps only how long the body is.
+struct Length(Option<u64>);
+
+impl Sink for Length {
+    fn expect(&mut self, total: Option<u64>) {
+        self.0 = total;
+    }
+
+    async fn take(&mut self, _bytes: &[u8]) -> Result<(), FetchError> {
+        Ok(())
+    }
 }
 
 struct Memory(Vec<u8>);
@@ -77,19 +100,32 @@ impl Sink for Memory {
     }
 }
 
-struct Download {
+struct Download<'a> {
     file: File,
     checksum: Checksum,
+    taken: u64,
+    total: Option<u64>,
+    watch: Watch<'a>,
 }
 
-impl Sink for Download {
+impl Sink for Download<'_> {
+    fn expect(&mut self, total: Option<u64>) {
+        self.total = total;
+    }
+
     async fn take(&mut self, bytes: &[u8]) -> Result<(), FetchError> {
         self.checksum.update(bytes);
-        self.file.write_all(bytes).map_err(writing)
+        self.file.write_all(bytes).map_err(writing)?;
+        self.taken += bytes.len() as u64;
+        if (self.watch)(self.taken, self.total) {
+            Ok(())
+        } else {
+            Err(FetchError::Cancelled)
+        }
     }
 }
 
-impl Download {
+impl Download<'_> {
     /// Flushes the file to disk off the runtime's threads.
     async fn finish(&self) -> Result<(), FetchError> {
         let file = self.file.try_clone().map_err(writing)?;
@@ -111,7 +147,33 @@ impl Fetcher {
             client,
             roots,
             agent: agent.into(),
+            routes: &[Route::Direct, Route::Exit],
         }
+    }
+
+    /// As [`Fetcher::new`], for a `client` that never has an exit.
+    pub fn direct(client: Client, roots: WebRoots, agent: impl Into<String>) -> Self {
+        Self {
+            routes: &[Route::Direct],
+            ..Self::new(client, roots, agent)
+        }
+    }
+
+    /// How many bytes `url` holds, when the server says so.
+    ///
+    /// # Errors
+    /// [`FetchError`].
+    pub async fn length(&self, url: &str) -> Result<Option<u64>, FetchError> {
+        let mut last = None;
+        for &route in self.routes {
+            let mut length = Length(None);
+            match self.fetch(route, Method::HEAD, url, 0, &mut length).await {
+                Ok(()) => return Ok(length.0),
+                Err(error) if error.unanswered() => last = Some(error),
+                Err(error) => return Err(error),
+            }
+        }
+        Err(last.unwrap_or_else(|| FetchError::Url(url.to_owned())))
     }
 
     /// The body at `url`, at most `limit` bytes.
@@ -120,9 +182,12 @@ impl Fetcher {
     /// [`FetchError`].
     pub async fn bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, FetchError> {
         let mut last = None;
-        for route in [Route::Direct, Route::Exit] {
+        for &route in self.routes {
             let mut memory = Memory(Vec::new());
-            match self.fetch(route, url, limit, &mut memory).await {
+            match self
+                .fetch(route, Method::GET, url, limit, &mut memory)
+                .await
+            {
                 Ok(()) => return Ok(memory.0),
                 Err(error) if error.unanswered() => last = Some(error),
                 Err(error) => return Err(error),
@@ -137,18 +202,37 @@ impl Fetcher {
     /// # Errors
     /// [`FetchError`], [`FetchError::Checksum`] for a mismatch.
     pub async fn file(&self, url: &str, path: &Path, expected: &Digest) -> Result<(), FetchError> {
+        self.file_watched(url, path, expected, &|_, _| true).await
+    }
+
+    /// As [`file`](Self::file), told to `watch` as it comes.
+    ///
+    /// # Errors
+    /// [`FetchError`], [`FetchError::Cancelled`] once `watch` answers false.
+    pub async fn file_watched(
+        &self,
+        url: &str,
+        path: &Path,
+        expected: &Digest,
+        watch: Watch<'_>,
+    ) -> Result<(), FetchError> {
         let name = path
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
         let mut last = None;
-        for route in [Route::Direct, Route::Exit] {
+        for &route in self.routes {
             let file = File::create(path)
                 .map_err(|error| FetchError::Broken(format!("creating the file: {error}")))?;
             let mut download = Download {
                 file,
                 checksum: Checksum::default(),
+                taken: 0,
+                total: None,
+                watch,
             };
-            let fetched = self.fetch(route, url, FILE_LIMIT, &mut download).await;
+            let fetched = self
+                .fetch(route, Method::GET, url, FILE_LIMIT, &mut download)
+                .await;
             let fetched = match fetched {
                 Ok(()) => download.finish().await,
                 Err(error) => Err(error),
@@ -178,11 +262,12 @@ impl Fetcher {
     async fn fetch(
         &self,
         route: Route,
+        method: Method,
         url: &str,
         limit: u64,
         sink: &mut impl Sink,
     ) -> Result<(), FetchError> {
-        timeout(WHOLE, self.follow(route, url, limit, sink))
+        timeout(WHOLE, self.follow(route, method, url, limit, sink))
             .await
             .unwrap_or_else(|_| Err(FetchError::Broken("it took too long".to_owned())))
     }
@@ -190,13 +275,14 @@ impl Fetcher {
     async fn follow(
         &self,
         route: Route,
+        method: Method,
         url: &str,
         limit: u64,
         sink: &mut impl Sink,
     ) -> Result<(), FetchError> {
         let mut url = Url::parse(url)?;
         for _ in 0..=MAX_REDIRECTS {
-            match self.get(route, &url, limit, sink).await? {
+            match self.ask(route, &method, &url, limit, sink).await? {
                 None => return Ok(()),
                 Some(location) => {
                     debug!(from = %url.host, "redirected");
@@ -207,10 +293,11 @@ impl Fetcher {
         Err(FetchError::Redirects)
     }
 
-    /// One GET: `None` once the body is in `sink`, or where a redirect points.
-    async fn get(
+    /// One request: `None` once the body is in `sink`, or where a redirect points.
+    async fn ask(
         &self,
         route: Route,
+        method: &Method,
         url: &Url,
         limit: u64,
         sink: &mut impl Sink,
@@ -228,7 +315,9 @@ impl Fetcher {
             .await
             .map_err(|error| unreachable(error.to_string()))?;
         tokio::spawn(connection);
-        let request = Request::get(url.path.as_str())
+        let request = Request::builder()
+            .method(method)
+            .uri(url.path.as_str())
             .header(HOST, url.authority())
             .header(USER_AGENT, &self.agent)
             .header(ACCEPT, "*/*")
@@ -253,6 +342,11 @@ impl Fetcher {
                 status: status.as_u16(),
             });
         }
+        let total = response
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok()?.parse().ok());
+        sink.expect(total);
         let mut body = response.into_body();
         let mut taken = 0u64;
         loop {
@@ -356,6 +450,33 @@ impl std::fmt::Display for Url {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_a_watched_download_counts_its_bytes_and_stops_when_told() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("groupn-watched-{}", std::process::id()));
+        let seen = std::sync::Mutex::new(Vec::new());
+        let watch = |taken, total| {
+            seen.lock().unwrap().push((taken, total));
+            taken < 5
+        };
+        let mut download = Download {
+            file: File::create(&path).unwrap(),
+            checksum: Checksum::default(),
+            taken: 0,
+            total: None,
+            watch: &watch,
+        };
+        download.expect(Some(8));
+        assert_eq!(runtime.block_on(download.take(b"abc")), Ok(()));
+        let stopped = runtime.block_on(download.take(b"def"));
+        assert_eq!(stopped, Err(FetchError::Cancelled));
+        assert_eq!(*seen.lock().unwrap(), [(3, Some(8)), (6, Some(8))]);
+        drop(download);
+        remove(&path);
+    }
 
     #[test]
     fn test_url_splits_host_port_and_path() {

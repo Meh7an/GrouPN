@@ -3,7 +3,7 @@
 A computer with GrouPN installs new releases by itself, and an upgrade, by itself or by hand,
 keeps the connection: remote sessions over the VPN (SSH, RDP) stay up through it. This page covers
 computers. A hub is upgraded by hand ([runbook.md](runbook.md#upgrading-the-hub)). The Android
-app updates when its new APK is installed by hand ([android.md](android.md#updates)), and
+app updates itself too, but its VPN stops for a few seconds ([android.md](android.md#updates)).
 iPhones use the sing-box app, which updates through its own store.
 
 ## Automatic updates

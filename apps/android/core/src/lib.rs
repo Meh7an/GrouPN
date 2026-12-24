@@ -31,7 +31,10 @@ use tokio::{runtime::Runtime, task::JoinHandle};
 
 use crate::engine::Engine;
 #[cfg(feature = "updater")]
-pub use crate::updates::{NewestRelease, UpdateNetwork, newest_release};
+pub use crate::updates::{
+    DownloadWatch, DownloadedRelease, NewestRelease, UpdateError, UpdateNetwork, download_release,
+    newest_release,
+};
 pub use crate::{
     bundle::{BundleKind, BundlePreview, HubImport, HubPreview, preview_bundle},
     directory::{

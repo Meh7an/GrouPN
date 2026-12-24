@@ -103,6 +103,7 @@ import tech.mehran.groupn.ui.networkCard
 import tech.mehran.groupn.ui.networkName
 import tech.mehran.groupn.ui.runsOnLine
 import tech.mehran.groupn.ui.theme.GroupnTheme
+import tech.mehran.groupn.update.AppUpdates
 import tech.mehran.groupn.vpn.AppSettings
 import tech.mehran.groupn.vpn.GroupnVpnService
 import tech.mehran.groupn.vpn.NetworkWatch
@@ -131,9 +132,10 @@ class MainActivity : ComponentActivity() {
         follow(intent)
     }
 
-    /** A long press on the quick-settings tile opens Hubs. */
+    /** A long press on the quick-settings tile opens Hubs, an update's notification Settings. */
     private fun follow(intent: Intent) {
         if (intent.action == TileService.ACTION_QS_TILE_PREFERENCES) holder.model.openHubs()
+        if (AppUpdates.follow(this, intent)) holder.model.openSettings()
     }
 }
 
@@ -161,6 +163,7 @@ class ModelHolder(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { CoreRuntime.status.collect { status -> status?.let(hubs::apply) } }
         model.open()
         VpnRestart.run(application)
+        AppUpdates.start(application)
     }
 
     /** Opens the app picker on the apps that have a rule now. */
@@ -439,6 +442,7 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             setAlerts = holder.settings::setAlerts,
             version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() },
             openLicenses = { model.open(Screen.Licenses) },
+            updates = { AppUpdates.Section() },
         )
         Screen.Licenses -> LicensesScreen(
             load = { withContext(Dispatchers.IO) { runCatching { context.assets.open(NOTICES).bufferedReader().use { it.readText() } }.getOrNull() } },
@@ -550,6 +554,7 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             Sheet.NOTIFICATIONS -> PermissionSheet(shown, model::allowNotifications, model::dismissSheet)
         }
     }
+    AppUpdates.Sheets()
 }
 
 /** The four tabs in their frame, each with its own top bar actions. */

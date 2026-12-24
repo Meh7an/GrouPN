@@ -19,8 +19,8 @@ Releases are tagged `vX.Y.Z`.
 Every desktop installer puts the agent service, the `groupn` command and the app on the device. After
 installing, import the bundle your admin made for this device ([usage.md](usage.md)). From then
 on, GrouPN installs new releases by itself, and an upgrade keeps the connection
-([updates.md](updates.md)). The Android app installs and updates by hand
-([android.md](android.md)).
+([updates.md](updates.md)). The Android app is installed by hand and then updates itself
+([android.md](android.md#updates)).
 
 ## Checking a download
 

@@ -26,6 +26,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import tech.mehran.groupn.ui.theme.GroupnTheme
+import tech.mehran.groupn.update.AppUpdates
 import tech.mehran.groupn.vpn.NetworkChoice
 import uniffi.mobile_core.BundleKind
 import uniffi.mobile_core.BundlePreview
@@ -224,6 +225,7 @@ class AccessibilityTest {
             setAlerts = {},
             version = "0.2.4",
             openLicenses = {},
+            updates = { AppUpdates.Section() },
         )
     }
 

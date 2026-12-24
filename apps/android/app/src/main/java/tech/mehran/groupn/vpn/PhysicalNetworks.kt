@@ -60,6 +60,8 @@ class PhysicalNetworks(
         .maxByOrNull { (_, _, caps) -> rank(caps) }
         ?.let { (network, properties, _) -> network to properties }
 
+    fun capabilities(network: Network): NetworkCapabilities? = capabilities[network]
+
     /** Waits up to `millis` for a network with resolvers; true once there is one. */
     fun waitForResolvers(millis: Long): Boolean {
         val deadline = System.currentTimeMillis() + millis

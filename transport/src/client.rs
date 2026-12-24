@@ -2,7 +2,7 @@
 
 use std::{
     io,
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     pin::Pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -44,6 +44,10 @@ pub const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Prepares each TCP socket to the exit before it connects, given the address it will dial: an
 /// agent keeps the socket on one network adapter.
 pub type Bind = Arc<dyn Fn(&TcpSocket, SocketAddr) -> io::Result<()> + Send + Sync>;
+
+/// Looks up a host's addresses for [`Client::connect_web`] in the OS's place, where a socket
+/// kept on one network must not use the names of another. It may block.
+pub type Resolve = Arc<dyn Fn(&str) -> io::Result<Vec<IpAddr>> + Send + Sync>;
 
 /// What an exit did by itself, for the agent's health.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +115,7 @@ struct Inner {
     events: Option<mpsc::Sender<Event>>,
     cdn_roots: Arc<RootCertStore>,
     bind: Mutex<Option<Bind>>,
+    resolve: Mutex<Option<Resolve>>,
     dial_failures: AtomicU32,
 }
 
@@ -145,6 +150,7 @@ impl Client {
                 events,
                 cdn_roots: Arc::new(roots),
                 bind: Mutex::new(None),
+                resolve: Mutex::new(None),
                 dial_failures: AtomicU32::new(0),
             }),
         }
@@ -160,6 +166,16 @@ impl Client {
             .unwrap_or_else(PoisonError::into_inner) = bind;
     }
 
+    /// Runs `resolve` for every later [`connect_web`](Self::connect_web) that goes straight out;
+    /// `None` leaves names to the OS.
+    pub fn set_resolve(&self, resolve: Option<Resolve>) {
+        *self
+            .inner
+            .resolve
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = resolve;
+    }
+
     /// Makes a client of its own that trusts the same CDN roots and holds no exit, no bind and no
     /// event channel, so that an exit can be tried another way (over another network adapter)
     /// without touching this client's connection.
@@ -170,6 +186,7 @@ impl Client {
                 events: None,
                 cdn_roots: Arc::clone(&self.inner.cdn_roots),
                 bind: Mutex::new(None),
+                resolve: Mutex::new(None),
                 dial_failures: AtomicU32::new(0),
             }),
         }
@@ -321,10 +338,28 @@ impl Client {
         }
     }
 
-    async fn dial_direct(&self, host: &str, port: u16) -> Result<TcpStream, Error> {
-        let addresses = tokio::net::lookup_host((host, port))
+    async fn addresses(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+        let resolve = self
+            .inner
+            .resolve
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(resolve) = resolve else {
+            return Ok(tokio::net::lookup_host((host, port)).await?.collect());
+        };
+        let host = host.to_owned();
+        let found = tokio::task::spawn_blocking(move || resolve(&host))
             .await
-            .map_err(Error::Connect)?;
+            .map_err(io::Error::other)??;
+        Ok(found
+            .into_iter()
+            .map(|address| SocketAddr::new(address, port))
+            .collect())
+    }
+
+    async fn dial_direct(&self, host: &str, port: u16) -> Result<TcpStream, Error> {
+        let addresses = self.addresses(host, port).await.map_err(Error::Connect)?;
         let bind = self
             .inner
             .bind
@@ -780,6 +815,22 @@ mod tests {
             .expect("the exit saw the dial in time")
             .expect("the exit saw the dial");
         assert_eq!(server_side.peer_addr().unwrap(), local);
+    }
+
+    #[tokio::test]
+    async fn test_a_direct_dial_uses_the_addresses_of_the_resolver_set() {
+        let (port, mut kept) = fake_exit(Answer::Garbage).await;
+        let client = Client::new(None);
+        client.set_resolve(Some(Arc::new(|host| match host {
+            "releases.invalid" => Ok(vec![Ipv4Addr::LOCALHOST.into()]),
+            _ => Err(io::ErrorKind::NotFound.into()),
+        })));
+
+        let mut stream = client.dial_direct("releases.invalid", port).await.unwrap();
+        stream.write_all(b"x").await.unwrap();
+        assert!(kept.recv().await.is_some(), "the server saw no dial");
+        let unknown = client.dial_direct("other.invalid", port).await;
+        assert!(matches!(unknown, Err(Error::Connect(_))));
     }
 
     #[tokio::test]

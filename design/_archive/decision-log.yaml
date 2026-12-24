@@ -669,3 +669,79 @@ records:
     status: active
     supersedes: null
     date: 2026-12-23
+  - id: D036
+    stage: S7
+    title: Android updates in Settings
+    question: "Where do Android's updates live, and what do they show?"
+    axis: null
+    options: []
+    recommended: null
+    choice: updates.settings-group
+    modules: []
+    values: ["place=an Updates group between Networks and alerts and About, as on the desktop apps", "rows=the switch, how things stand, and the one action for it", "store=a store's name instead of the switch and the check, with Open Google Play for Google Play", "mobile_data=waits for Wi-Fi, with Download now and the size", "notifications=two, silent, each once per release"]
+    reason: "The desktop apps' place and wording with the app's own rows; drawn as one clear option and approved with the page."
+    decided_by: user
+    door: two-way
+    depends_on: [D034]
+    constrains: [D037, D038]
+    revisit_if: "Updates need more than one action at a time."
+    status: active
+    supersedes: null
+    date: 2026-12-24
+  - id: D037
+    stage: S16
+    title: When Android's install permission is asked
+    question: "When does GrouPN ask for the install permission?"
+    axis: "how early"
+    options: [permission.first-update, permission.first-start, permission.settings-only]
+    recommended: permission.first-update
+    choice: permission.first-update
+    modules: []
+    values: ["ask=a notification, the row in Settings and the sheet", "no_notifications=the sheet opens the next time the app opens, once per release"]
+    reason: "It asks when there is something to install."
+    decided_by: user
+    door: two-way
+    depends_on: [D036]
+    constrains: []
+    revisit_if: "Phones stay on old versions because the first update waits."
+    status: active
+    supersedes: null
+    date: 2026-12-24
+  - id: D038
+    stage: S16
+    title: After an update installed by itself
+    question: "Does GrouPN tell you after an update it installed by itself?"
+    axis: "how loud"
+    options: [installed.settings-only, installed.silent-notification]
+    recommended: installed.settings-only
+    choice: installed.settings-only
+    modules: []
+    values: ["settings=GrouPN 0.3.2 was installed 5 h ago, for a day"]
+    reason: "As the desktop apps do."
+    decided_by: user
+    door: two-way
+    depends_on: [D036]
+    constrains: []
+    revisit_if: "Someone wonders why the VPN dropped at night."
+    status: active
+    supersedes: null
+    date: 2026-12-24
+  - id: D039
+    stage: S20
+    title: Android updates, verify and approve
+    question: "Do you approve this design, with both recommended choices?"
+    axis: null
+    options: []
+    recommended: null
+    choice: approved
+    modules: []
+    values: ["contrast=17 of 17 pairs pass (light and dark)", "lint_ui=0 errors, 0 warnings", "copy_lint=0 errors, 0 warnings, grade 3.9 at most", "render=seen at 1280 px in full and at 360 px in part, no overflow at 360 px", "not_run=large text, TalkBack and keyboard (checked in the app, M2.7b), separate evaluator"]
+    reason: "Mehran: Approve the design."
+    decided_by: user
+    door: one-way
+    depends_on: [D036, D037, D038]
+    constrains: []
+    revisit_if: "A change request reopens a stage (change mode)."
+    status: active
+    supersedes: null
+    date: 2026-12-24

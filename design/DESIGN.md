@@ -8,7 +8,7 @@
 | Locked on | 2026-11-28 |
 | Skill version | 1.0.0 |
 | Produced by | design-wizard, wizard mode, on Claude Code with a Design canvas |
-| Decision log | `design/_archive/decision-log.yaml` (35 records, 34 active) |
+| Decision log | `design/_archive/decision-log.yaml` (39 records, 38 active) |
 | Visual reference | Design canvas "GrouPN Client Design" (private artifact): https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR, Screens page and the three Several hubs pages; explorations on its Explorations page, and for several hubs on the canvas "GrouPN several hubs", https://claude.ai/artifact/55uYcDDumxahxZtJYRC6BG |
 
 Load before designing anything in this project:
@@ -78,6 +78,10 @@ Generated from the decision log. One row per active record.
 | S16 | Hubs in the tray | A Hubs submenu that selects and connects, from two hubs up | Profile and exit route already change from the tray | two-way | user | 2026-12-23 |
 | S16 | Several hubs per platform | Tray icon follows the selected hub; macOS popover Hubs button; Android tile toggles the selected hub; no hub field in Android app rules | Approved with the screens | two-way | user | 2026-12-23 |
 | S20 | Several hubs approved | The Several hubs screens join the locked design | Mehran: "Approve all" | one-way | user | 2026-12-23 |
+| S7 | Android updates in Settings | An Updates group: the switch, how things stand, one action; a store's name when a store installed the app | The desktop apps' place and wording | two-way | user | 2026-12-24 |
+| S16 | Android's install permission | Asked when the first update is waiting: notification, row and sheet | There is something to install then | two-way | user | 2026-12-24 |
+| S16 | After an update installed by itself | Only Settings says so | As the desktop apps do | two-way | user | 2026-12-24 |
+| S20 | Android updates approved | The Android updates page joins the locked design | Mehran: "Approve the design" | one-way | user | 2026-12-24 |
 
 Overrides waived by name: none.
 
@@ -210,6 +214,7 @@ Native components used (all states come from the toolkit): buttons (primary in t
 | Several hubs: wide | Hubs in one column (640 px at most) with addresses; Peers list and detail | `design/screens/ScreenWideHubs.dc.html` | from 720 px |
 | Several hubs: Windows dark, macOS, Linux | The same views per platform | `design/screens/ScreenDarkHubs.dc.html`, `ScreenMacHubs.dc.html`, `ScreenLinuxHubs.dc.html` | light and dark |
 | Several hubs: Android | Status, Hubs, add and Services, Rules, system surfaces | `design/screens/ScreenAndroidStatus.dc.html`, `ScreenAndroidHubs.dc.html`, `ScreenAndroidAdd.dc.html`, `ScreenAndroidRules.dc.html`, `ScreenAndroidSystem.dc.html` | light and dark; tile, notifications, tablet |
+| Android updates | Updates group in Settings, permission sheet, two notifications | `design/screens/ScreenAndroidUpdates.html` (opens in any browser) | 16 states, installed by a store, built by hand; light and dark |
 
 ### Scoped exceptions
 
@@ -317,6 +322,7 @@ Native components used (all states come from the toolkit): buttons (primary in t
 - **Quick Settings tile:** a tap connects or disconnects the selected hub; a long press opens Hubs. Labels: "home · Full", "home off · office on".
 - **Notification:** the title names the selected hub ("Connected to home · Full"), and other hubs follow in the text.
 - **Targets:** 48 dp at least. The radio and the button in a hub row are separate targets.
+- **Updates (M2.7):** one group in Settings. The middle row says how things stand, and the last row holds the one action for it. The Google Play build has no switch and no check. The Updates notification channel is silent, and each of its two notifications shows once per release.
 
 ### Token mapping per toolkit
 
@@ -469,3 +475,4 @@ Fix with this work, because a second hub makes them visible:
 | 2026-11-28 | Popup hero grows from 72 to 96 px, and the window hero label goes from 15 to 14 px | Mehran: "Disconnect" filled the circle | none (two-way) |
 | 2026-12-07 | Logo, app icon and G tray marks designed; masters and platform exports in `design/brand/` | Mehran asked for a logo and standard formats | D022-D029 |
 | 2026-12-23 | Several hubs: Hubs page, Hubs row on Status, Through field in rules, access per hub, tray submenu, Android section, handoff list for v0.3 M2.3 and M2.4. Linux copy casing recorded as title case, as shipped | v0.3 Phase 2; Mehran approved all screens | D030-D035 |
+| 2026-12-24 | Android updates: Updates group in Settings, permission sheet, two notifications, the store-installed look | v0.3 M2.7b; Mehran approved the page and both recommended choices | D036-D039 |

@@ -196,7 +196,10 @@ fun DiagnosticsScreen(details: List<Detail>, copy: () -> Unit, share: () -> Unit
     }
 }
 
-/** Settings: always-on and lockdown as Android has them, the networks, and the alerts. */
+/**
+ * Settings: always-on and lockdown as Android has them, the networks, the alerts, and `updates`,
+ * which each build of the app brings itself.
+ */
 @Composable
 fun SettingsScreen(
     alwaysOn: AlwaysOn?,
@@ -208,6 +211,7 @@ fun SettingsScreen(
     setAlerts: (Boolean) -> Unit,
     version: String?,
     openLicenses: () -> Unit,
+    updates: @Composable () -> Unit,
 ) {
     Page(Strings.SETTINGS, back) {
         KeepOnSection(alwaysOn, openVpnSettings)
@@ -235,6 +239,8 @@ fun SettingsScreen(
                 }
             }
         }
+        SectionTitle(Strings.UPDATES)
+        updates()
         SectionTitle(Strings.ABOUT)
         Surface(onClick = openLicenses, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = 20.dp).heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {

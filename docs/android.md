@@ -103,9 +103,41 @@ libraries in the app and their licenses, and Settings shows the app's version.
 
 ## Updates
 
-GrouPN on Android does not update itself. When a release is out, download its APK on the phone
-and open it: the update keeps the imported bundles, the rules and the settings, and the hubs that
-were on connect again by themselves.
+GrouPN looks for a new release about every 6 hours, downloads it on Wi-Fi and installs it while you
+are not using the phone. An update keeps the imported bundles, the rules and the settings, and the
+hubs that were on connect again by themselves.
+
+**The permission.** Android lets GrouPN install its updates only after you allow it once. When the
+first update is out, GrouPN sends a notification: tap **Allow updates**, then **Open Android
+settings**, and turn on **Allow from this source**. Nothing is downloaded before that.
+
+**What Android asks.** On Android 12 and later an update installs without a question. Android may
+still want to ask, and Android 10 and 11 always do; GrouPN then sends one notification, and
+**Install now** opens Android's question. If you cancel it, GrouPN does not ask again for that
+release.
+
+**The VPN stops for a few seconds.** Installing ends the app, and the VPN with it, until the new
+version starts. During that time traffic goes out directly, unless **Block connections without
+VPN** is on in Android's VPN settings ([Always-on and lockdown](#always-on-and-lockdown)).
+
+**Settings > Updates** shows how updates stand and has the one button for it:
+
+- **Check now** looks for a release at once, on any network.
+- **Download now** does not wait for Wi-Fi, and says how much mobile data it uses. A Wi-Fi that
+  Android counts as metered, such as a hotspot, is treated as mobile data.
+- **Install now** does not wait until the phone is idle.
+- **Install updates automatically** turns the downloads and installs off. GrouPN still checks, and
+  this page says when a newer release is out.
+
+GrouPN reads the release straight from GitHub, outside the VPN, and through the VPN if that fails.
+It installs only an APK that the release key signed for, that is newer than the installed version
+and that has the same application id and certificate ([security.md](security.md#releases)).
+
+**From a store.** When a store such as Google Play installed GrouPN, the store updates it, and
+GrouPN does not update itself. Google Play's build has neither the updater nor the permission to
+install apps. GrouPN is not in Google Play yet.
+
+**By hand** works as before: download the APK of a newer release and open it.
 
 Test builds from a computer are called **GrouPN dev** and install beside GrouPN; only one of them
 can be connected at a time.

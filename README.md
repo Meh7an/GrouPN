@@ -117,7 +117,7 @@ desktop apps. Not yet:
 - Signed installers, and package repositories for apt and dnf. Releases are checked by a signed
   `SHA256SUMS`.
 - A GrouPN app for iPhones; they use the sing-box app. The Android app is not in an app store,
-  and has no admin mode, adapter rules or automatic updates.
+  and has no admin mode or adapter rules.
 - A kill switch that blocks *always* traffic while the VPN is down.
 
 ## Building from source
