@@ -220,7 +220,11 @@ async fn test_direct_refuses_a_bad_announcement_without_repeating_the_address() 
     let api = forwarding_hub("base");
     let public = json!({"addresses": ["203.0.113.7/24"], "port": 51830});
     let too_many: Vec<String> = (1..=5).map(|n| format!("192.168.1.{n}/24")).collect();
-    for body in [public, json!({"addresses": too_many, "port": 51830})] {
+    for body in [
+        public,
+        json!({"addresses": too_many, "port": 51830}),
+        json!({"addresses": ["192.168.1.20/24"], "port": 53}),
+    ] {
         let reply = api.call(Method::PUT, paths::DIRECT, DESK, Some(body)).await;
         assert_eq!(reply.code(), "invalid");
         let text = reply.body.to_string();

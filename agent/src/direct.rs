@@ -1,11 +1,15 @@
 //! LAN direct path, the agreement (v0.3 M3.1): this device tells the companion of each connected
 //! hub where it is on its LANs, and the companion names the peers of that hub that may share one.
 //! What comes out is [`Candidates`], the peers a direct link may be tried with. No traffic moves
-//! here; the link itself, with its probes and the way back to the hub, is M3.2.
+//! here: [`links`] keeps the links, and [`tracker`] decides for each peer when its traffic goes
+//! direct and when it goes back to the hub (M3.2).
 //!
 //! The hub decides, so its answer is a lease: a peer it no longer names is gone at once, and
 //! while the hub does not answer its peers stay for [`LEASE`] and no longer. Nothing is saved, so
 //! after a restart a hub has to answer before any peer is a candidate again.
+
+pub(crate) mod links;
+mod tracker;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -31,9 +35,9 @@ use crate::{
     sync,
 };
 
-/// Whether this build announces anything. Off until the apps can show and turn off the direct
-/// path (M3.3).
-pub const ENABLED: bool = false;
+/// Whether this build announces anything and goes direct. Off until the apps can show and turn off
+/// the direct path (M3.3); the `lan-direct` feature turns it on for a lab, and no release has it.
+pub const ENABLED: bool = cfg!(feature = "lan-direct");
 /// How often each hub is told this device's addresses; the companion forgets them after three
 /// missed rounds.
 pub const ANNOUNCE_EVERY: Duration = Duration::from_secs(60);
@@ -254,8 +258,9 @@ impl Hubs {
         }
     }
 
-    /// The peers that may be tried now: those the hub lets this device reach in full, at the
-    /// addresses that may share a LAN with it as it is now.
+    /// The peers that may be tried now: those the hub lets this device reach in full, at a direct
+    /// link's port and the addresses that may share a LAN with it as it is now. The port is
+    /// checked here too, since a hub older than the check passes any on.
     fn candidates(&self) -> Candidates {
         self.hubs
             .iter()
@@ -273,7 +278,7 @@ impl Hubs {
     }
 
     fn reachable(&self, peer: &DirectPeer) -> Option<DirectPeer> {
-        if peer.access != PairAccess::All {
+        if peer.access != PairAccess::All || !Slot::is_direct_port(peer.port) {
             return None;
         }
         let addresses: Vec<_> = peer
@@ -626,6 +631,21 @@ mod tests {
             candidates[&hub_id(1)][0].addresses,
             [lan("192.168.1.30/24")]
         );
+    }
+
+    #[test]
+    fn test_a_peer_at_a_port_no_direct_link_uses_is_no_candidate() {
+        let at = |name, port| DirectPeer {
+            port: NonZeroU16::new(port).unwrap(),
+            ..peer(name, "192.168.1.30/24")
+        };
+
+        let lab = Lab::answered(
+            &["192.168.1.20/24"],
+            vec![at("dns", 53), at("tv", 51837), at("past", 51838)],
+        );
+
+        assert_eq!(lab.names(), ["tv"]);
     }
 
     #[test]

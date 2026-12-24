@@ -23,6 +23,8 @@ use crate::{
 
 /// How long the agent may take to take the tunnel down once the server has stopped.
 pub const STOP_WAIT: Duration = Duration::from_secs(30);
+/// How long the LAN direct links may take to close before the rest is stopped without them.
+const DIRECT_STOP_WAIT: Duration = Duration::from_secs(5);
 
 /// Why serving stopped with an error.
 #[derive(Debug, thiserror::Error)]
@@ -64,6 +66,7 @@ where
     IO: AsyncRead + AsyncWrite + Connected + Send + Unpin + 'static,
     IO::ConnectInfo: Clone + Send + Sync + 'static,
 {
+    let direct_tunnel = direct::ENABLED.then(|| agent.direct_tunnel());
     let running = tokio::spawn(agent.run());
     let (stop, stopping) = watch::channel(false);
     let run_dir = start.run_dir.clone();
@@ -76,7 +79,11 @@ where
         .with_diagnostics(diagnostics)
         .with_updates(updates);
     let sync = service.spawn_sync();
-    let direct = direct::ENABLED.then(|| service.spawn_direct(handing.lans()));
+    let direct = direct_tunnel.map(|tunnel| {
+        let (agreement, candidates) = service.spawn_direct(handing.lans());
+        let links = service.spawn_direct_links(tunnel, handing.paths(), candidates);
+        (agreement, links)
+    });
     let signal = async {
         shutdown.await;
         info!("stopping");
@@ -87,7 +94,14 @@ where
         .serve_with_incoming_shutdown(incoming, signal)
         .await;
     drop(sync);
-    drop(direct);
+    if let Some((agreement, mut links)) = direct {
+        // The links close themselves once no hub names a peer any more. They go before the hubs'
+        // links are handed over: the next run opens its own.
+        drop(agreement);
+        if timeout(DIRECT_STOP_WAIT, links.join()).await.is_err() {
+            warn!("the LAN direct links did not close within {DIRECT_STOP_WAIT:?}");
+        }
+    }
     drop(updating);
     if let Some(run_dir) = run_dir.filter(RunDir::handover_requested) {
         match handing.hand_over().await {

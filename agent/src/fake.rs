@@ -1,6 +1,7 @@
 //! Fakes for every part, recording what the agent asked of them.
 
 use std::{
+    collections::{BTreeSet, HashMap},
     fmt, io,
     net::Ipv4Addr,
     sync::{
@@ -14,8 +15,8 @@ use overlay_core::{RouterPlan, TransportConfig};
 use router::{AppGroup, PathLink, PhysicalPath};
 use shared::{
     CdnEndpoint, ClientProfile, DeviceKind, DomainName, Exit, ExitFailure, Host, HostNumber,
-    Overlay, Peer, PortHealth, ProfileId, ServerEndpoint, Timestamp,
-    tunnel::{LinkSpec, Slot},
+    Overlay, Peer, PortHealth, ProfileId, ServerEndpoint, Timestamp, WgPublicKey,
+    tunnel::{LinkSpec, PeerSpec, Slot},
 };
 use tokio::{
     io::{DuplexStream, ReadHalf, WriteHalf, duplex, split},
@@ -24,8 +25,8 @@ use tokio::{
 
 use crate::{
     parts::{
-        BackendError, Clock, OverlayInterface, PlaceError, RoutePolicy, Router, SystemProbe,
-        Transport, TunnelBackend, WireGuardStats,
+        BackendError, Clock, DirectLink, DirectPeerStats, OverlayInterface, PlaceError,
+        RoutePolicy, Router, SystemProbe, Transport, TunnelBackend, WireGuardStats,
     },
     process::{ChildExit, ChildSpec, ProcessRunner, RunningChild},
 };
@@ -484,9 +485,15 @@ pub struct FakeTunnel {
     nudges: AtomicU32,
     /// The links of the other slots, made on first use; slot 0 is this one.
     slots: Mutex<Vec<(Slot, Arc<FakeTunnel>)>>,
+    direct: Arc<FakeDirect>,
 }
 
 impl FakeTunnel {
+    /// The slot's LAN direct link.
+    pub fn direct(&self) -> Arc<FakeDirect> {
+        Arc::clone(&self.direct)
+    }
+
     /// The fake of `slot`'s link: this one for the first slot.
     pub fn slot(self: &Arc<Self>, slot: Slot) -> Arc<Self> {
         if slot == Slot::FIRST {
@@ -542,7 +549,169 @@ impl FakeTunnel {
     }
 }
 
+/// A slot's LAN direct link: its peers, whose traffic goes through it, and how the test has it
+/// fail. What a peer sent counts across openings.
+#[derive(Debug, Default)]
+pub struct FakeDirect {
+    state: Mutex<FakeDirectState>,
+}
+
+#[derive(Debug, Default)]
+struct FakeDirectState {
+    spec: Option<LinkSpec>,
+    received: HashMap<WgPublicKey, u64>,
+    direct: BTreeSet<Ipv4Addr>,
+    probes: u32,
+    opens: u32,
+    refusals: u32,
+    removals: u32,
+    refuses_opening: bool,
+    refuses_hub: bool,
+    guard_broken: bool,
+}
+
+impl FakeDirect {
+    /// Counts one datagram from the peer with `key`.
+    pub fn hear(&self, key: WgPublicKey) {
+        *lock(&self.state).received.entry(key).or_default() += 32;
+    }
+
+    /// The overlay addresses whose traffic goes through the link.
+    pub fn direct(&self) -> Vec<Ipv4Addr> {
+        lock(&self.state).direct.iter().copied().collect()
+    }
+
+    /// The link as it is open, its peers as they are now; `None` while it is closed.
+    pub fn spec(&self) -> Option<LinkSpec> {
+        lock(&self.state).spec.clone()
+    }
+
+    pub fn peers(&self) -> Vec<PeerSpec> {
+        self.spec().map(|spec| spec.peers).unwrap_or_default()
+    }
+
+    pub fn is_open(&self) -> bool {
+        lock(&self.state).spec.is_some()
+    }
+
+    pub fn probes(&self) -> u32 {
+        lock(&self.state).probes
+    }
+
+    pub fn opens(&self) -> u32 {
+        lock(&self.state).opens
+    }
+
+    /// How many times opening was refused.
+    pub fn refusals(&self) -> u32 {
+        lock(&self.state).refusals
+    }
+
+    /// How many times a peer was taken off the link.
+    pub fn removals(&self) -> u32 {
+        lock(&self.state).removals
+    }
+
+    pub fn refuse_opening(&self, refuse: bool) {
+        lock(&self.state).refuses_opening = refuse;
+    }
+
+    /// Makes taking a peer back to the hub path fail.
+    pub fn refuse_hub(&self) {
+        lock(&self.state).refuses_hub = true;
+    }
+
+    /// Removes what limits the link's incoming traffic, for good.
+    pub fn break_guard(&self) {
+        lock(&self.state).guard_broken = true;
+    }
+}
+
+/// An open [`FakeDirect`].
+#[derive(Debug)]
+pub struct FakeDirectLink(Arc<FakeDirect>);
+
+impl DirectLink for FakeDirectLink {
+    async fn set_peer(&mut self, peer: &PeerSpec) -> Result<(), BackendError> {
+        if let Some(spec) = &mut lock(&self.0.state).spec {
+            spec.peers.retain(|held| held.public_key != peer.public_key);
+            spec.peers.push(peer.clone());
+        }
+        Ok(())
+    }
+
+    async fn remove_peer(&mut self, key: &WgPublicKey) -> Result<(), BackendError> {
+        let mut state = lock(&self.0.state);
+        state.removals += 1;
+        state.received.remove(key);
+        if let Some(spec) = &mut state.spec {
+            spec.peers.retain(|held| held.public_key != *key);
+        }
+        Ok(())
+    }
+
+    async fn stats(&self) -> Result<Vec<DirectPeerStats>, BackendError> {
+        let state = lock(&self.0.state);
+        let peers = state.spec.iter().flat_map(|spec| &spec.peers);
+        Ok(peers
+            .map(|peer| {
+                let received = state.received.get(&peer.public_key).copied();
+                DirectPeerStats {
+                    public_key: peer.public_key,
+                    received_bytes: received.unwrap_or_default(),
+                    shook_hands: received.is_some(),
+                }
+            })
+            .collect())
+    }
+
+    fn probe(&self, _address: Ipv4Addr) {
+        lock(&self.0.state).probes += 1;
+    }
+
+    async fn go_direct(&mut self, address: Ipv4Addr) -> Result<(), BackendError> {
+        lock(&self.0.state).direct.insert(address);
+        Ok(())
+    }
+
+    async fn go_hub(&mut self, address: Ipv4Addr) -> Result<(), BackendError> {
+        let mut state = lock(&self.0.state);
+        if state.refuses_hub {
+            return Err(BackendError::new("the route would not go"));
+        }
+        state.direct.remove(&address);
+        Ok(())
+    }
+
+    async fn check(&mut self) -> Result<(), BackendError> {
+        if lock(&self.0.state).guard_broken {
+            return Err(BackendError::new("the guard is gone"));
+        }
+        Ok(())
+    }
+
+    async fn close(self) -> Result<(), BackendError> {
+        let mut state = lock(&self.0.state);
+        state.spec = None;
+        state.direct.clear();
+        Ok(())
+    }
+}
+
 impl TunnelBackend for Arc<FakeTunnel> {
+    type Direct = FakeDirectLink;
+
+    async fn open_direct(&self, link: &LinkSpec) -> Result<FakeDirectLink, BackendError> {
+        let mut state = lock(&self.direct.state);
+        if state.refuses_opening {
+            state.refusals += 1;
+            return Err(BackendError::new("nft is not installed"));
+        }
+        state.opens += 1;
+        state.spec = Some(link.clone());
+        Ok(FakeDirectLink(Arc::clone(&self.direct)))
+    }
+
     fn at(&self, slot: Slot) -> Self {
         self.slot(slot)
     }

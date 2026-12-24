@@ -3,9 +3,15 @@
 
 use std::{ffi::CStr, net::Ipv4Addr};
 
+#[cfg(target_os = "linux")]
+use ::backend::linux::is_direct_link;
+#[cfg(target_os = "macos")]
+use ::backend::macos::is_direct_link;
+
 use crate::parts::OverlayInterface;
 
 /// The interface that holds `address`, as its name and index; `None` when no interface has it.
+/// A LAN direct link holds its hub link's address too and is passed over.
 pub(crate) fn holding(address: Ipv4Addr) -> Option<OverlayInterface> {
     let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
     // SAFETY: on success `list` is the head of a list that getifaddrs allocated and that stays
@@ -18,8 +24,11 @@ pub(crate) fn holding(address: Ipv4Addr) -> Option<OverlayInterface> {
     while !cursor.is_null() {
         // SAFETY: `cursor` is a node of the list above, not yet freed.
         let entry = unsafe { &*cursor };
-        if has_address(entry, address) {
-            found = named(entry);
+        if has_address(entry, address)
+            && let Some(interface) = named(entry)
+            && !is_direct_link(&interface.name)
+        {
+            found = Some(interface);
             break;
         }
         cursor = entry.ifa_next;

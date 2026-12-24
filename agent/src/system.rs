@@ -181,6 +181,11 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
             .await
             .context("cannot remove a WireGuard link left by an earlier run")?;
     }
+    // A LAN direct link is never handed over, and with no agent nothing takes its peers back to
+    // the hub when the LAN goes.
+    if let Err(error) = backend::linux::direct::sweep().await {
+        tracing::warn!(%error, "removing a LAN direct link an earlier run left failed");
+    }
     start(
         platform,
         tunnel,

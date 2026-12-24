@@ -14,7 +14,7 @@ use contract::{
     ServiceLevelChange, ServiceView, admin_outcome_to_proto, rule_to_proto, v1,
 };
 use ipc::PeerInfo;
-use router::AppGroup;
+use router::{AppGroup, PhysicalPath};
 use shared::{
     AccessLevel, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules, AddressLease,
     AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
@@ -40,7 +40,7 @@ use crate::{
     companion::{Companion, CompanionError},
     diagnostics::{self, DiagnosticsSources},
     direct::{self, Candidates},
-    parts::SystemClock,
+    parts::{SystemClock, TunnelBackend},
     pins::{self, Known},
     resume::Start,
     store::{Directory, Imported, Saved, Store},
@@ -343,6 +343,24 @@ impl AgentService {
             sender,
         );
         (Scoped::spawn(run), candidates)
+    }
+
+    /// Starts keeping a LAN direct link to each of `candidates` that answers, opened with
+    /// `tunnel` and tried anew whenever `paths` changes ([`direct`]). It closes the links and
+    /// ends by itself once `candidates` ends; one that is dropped before may leave links up.
+    #[must_use]
+    pub(crate) fn spawn_direct_links(
+        &self,
+        tunnel: impl TunnelBackend,
+        paths: watch::Receiver<PhysicalPath>,
+        candidates: watch::Receiver<Candidates>,
+    ) -> Scoped {
+        let service = self.clone();
+        let hubs = move || {
+            let service = service.clone();
+            async move { service.saved_hubs().await }
+        };
+        Scoped::spawn(direct::links::run(tunnel, candidates, paths, hubs))
     }
 
     pub(crate) fn status(&self) -> watch::Receiver<AgentStatus> {

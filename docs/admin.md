@@ -113,6 +113,16 @@ sudo groupn-server lan-direct off
 follow within about a minute, or within 10 minutes while they cannot reach the hub. A hub that
 does not forward between its devices names nobody either way.
 
+On the devices themselves, once this is on:
+
+- The two devices talk over UDP ports 51830 (the first hub) to 51837. A firewall that keeps track of
+  connections needs no rule for this, because both sides send first.
+- A Linux device needs `nft` (the nftables package). Without it, its traffic stays on the hub.
+- **Your own firewall rules that name GrouPN's interface do not cover the direct link**, which is an
+  interface of its own: `groupn-d0` beside `groupn` on Linux, a second utun on a Mac. A rule that
+  denies something on `groupn` does not deny it there, and one that allows a service does not allow
+  it there. Write the rule for both (`groupn*` in nftables), or by the overlay's addresses.
+
 ### Taking over a hub
 
 A new hub is set up from the server package with `groupn-server init`

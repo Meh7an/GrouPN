@@ -455,6 +455,11 @@ impl AgentHandle {
         self.physical.borrow().clone()
     }
 
+    /// Returns the physical path as it changes. A wake from sleep sends it again as it is.
+    pub fn paths(&self) -> watch::Receiver<PhysicalPath> {
+        self.physical.clone()
+    }
+
     /// Returns this device's addresses on its LANs, as its adapters have them. None where no
     /// adapter is read, as on Android.
     pub fn lans(&self) -> watch::Receiver<Vec<LanAddress>> {
@@ -787,6 +792,12 @@ where
             lans: lans_rx,
         };
         (agent, handle)
+    }
+
+    /// The WireGuard the LAN direct links are opened with: another handle to this OS's, which
+    /// holds no hub's link.
+    pub(crate) fn direct_tunnel(&self) -> W {
+        self.parts.tunnel.at(Slot::FIRST)
     }
 
     /// Reads the machine's adapters from `source` instead of this OS's.

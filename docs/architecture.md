@@ -210,19 +210,45 @@ peers.
 
 ### Devices on one LAN
 
-The groundwork for a direct path between two devices on the same LAN is in place, but the apps do
-not use it yet: agents announce nothing, and all traffic between devices goes through the hub.
+A direct path between two devices on the same LAN is built for Linux and macOS, but no release
+turns it on yet: agents announce nothing, and all traffic between devices goes through the hub.
+Only a build with the cargo feature `lan-direct` uses it.
 
 Once it is on, an agent tells each connected hub's companion, every minute and whenever its
 network changes, the private IPv4 addresses of its wired and Wi-Fi adapters (four at most) and the
-UDP port of its direct link for that hub: 51830 for the first hub, up to 51837. The companion
-keeps this in memory for three minutes and answers with the peers whose subnets match, with their
-keys and what the hub lets the pair send each other. A shared subnet is only a hint, since many
-homes use the same range; the WireGuard handshake with the peer's key is the proof.
+UDP port of its direct link for that hub: 51830 for the first hub, up to 51837. No other port is
+accepted, on the hub or by a peer. The companion keeps this in memory for three minutes and answers
+with the peers whose subnets match, with their keys and what the hub lets the pair send each other.
+A shared subnet is only a hint, since many homes use the same range; the WireGuard handshake with
+the peer's key is the proof.
 
 The hub's answer is a lease. A peer that is revoked, or that the hub no longer names, is dropped at
 the next round. While the hub cannot be reached, its last answer holds for 10 minutes, time asleep
 included, and a restarted agent has none until the hub answers.
+
+For each hub that names peers, the agent opens a second WireGuard link beside the hub's, with the
+same key and overlay address and an MTU of 1420. On Linux it is a kernel link, `groupn-d0` for the
+first hub; on macOS a utun whose WireGuard (GotaTun) runs inside the agent. Each named peer is on
+it with its own overlay address and nothing else, so published subnets and exits stay on the hub.
+What moves a peer's traffic is one `/32` route to that link; without it, the hub's routes carry
+the traffic as before.
+
+- **Going direct.** The agent sends each peer a one-byte datagram every 2 seconds, through the
+  direct link whichever way the traffic goes, and reads WireGuard's counters every second. Two
+  growths of a peer's received bytes and a finished handshake move it to the direct link.
+- **Going back.** Six seconds without a received byte move it back to the hub. So do a changed
+  network and a wake from sleep, at once, and so does a hub that stops naming the peer. The peer is
+  then tried again.
+- **Giving up.** A peer that does not answer is tried for 10 seconds at each address, then left
+  alone for 30 seconds, then 1, 2 and at most 5 minutes. One that was direct is tried for 2 more
+  minutes first. Anything received from it ends the pause.
+- **An address inside a subnet that a hub routes to this device is not tried**, since the packets
+  could take the way through that hub.
+
+The direct links are not handed over when the agent restarts for an update. The other device
+notices within 6 to 8 seconds and uses the hub. An open TCP connection goes on at its next retry,
+which can take it to about 13 seconds. One case is not noticed that fast: when only one of the two
+hears the other, that one stays direct until WireGuard's session runs out, a few minutes.
 
 ## Compatibility
 

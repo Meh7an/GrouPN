@@ -23,10 +23,14 @@ overrides:
     depends:
       - libc6 (>= ${GROUPN_GLIBC})
       - libgcc-s1
+    recommends:
+      - nftables
   rpm:
     depends:
       - glibc >= ${GROUPN_GLIBC}
       - libgcc
+    recommends:
+      - nftables
 
 contents:
   - src: target/nfpm-stage/groupn-agent

@@ -2,6 +2,7 @@
 //! its routes and split DNS, and the read-only system checks.
 
 mod adapters;
+pub mod direct;
 mod dns;
 mod notices;
 mod owners;
@@ -11,6 +12,7 @@ mod sys;
 mod wireguard;
 
 pub use adapters::{Adapter, read_adapters};
+pub use direct::is_direct_link;
 pub use notices::listen as route_notices;
 pub use platform::{Settings, TunDevice, TunPlatform};
 pub use probe::MacProbe;

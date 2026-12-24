@@ -22,6 +22,7 @@ use rtnetlink::{
     proto::sys::SocketAddr,
 };
 
+use super::wireguard::is_direct_link;
 use crate::kernel_routes::{Candidate, Route};
 
 /// The protocol the agent's routes carry (`ip route show proto 154`), so a sweep can tell them
@@ -189,7 +190,8 @@ impl Netlink {
             .map_err(io_error)
     }
 
-    /// The index of a link that holds `address`, if any.
+    /// The index of a link that holds `address`, if any. This agent's LAN direct links do not
+    /// count: each holds its hub link's address beside it.
     ///
     /// # Errors
     /// Returns why the kernel could not be asked.
@@ -205,17 +207,23 @@ impl Netlink {
     /// # Errors
     /// Returns why the kernel could not be asked.
     pub async fn holder_with_prefix(&self, address: IpAddr) -> io::Result<Option<(u32, u8)>> {
-        let mut found = self
+        let found: Vec<_> = self
             .handle
             .address()
             .get()
             .set_address_filter(address)
-            .execute();
-        Ok(found
-            .try_next()
+            .execute()
+            .try_collect()
             .await
-            .map_err(io_error)?
-            .map(|message| (message.header.index, message.header.prefix_len)))
+            .map_err(io_error)?;
+        if found.is_empty() {
+            return Ok(None);
+        }
+        let names = self.link_names().await?;
+        Ok(found
+            .into_iter()
+            .map(|message| (message.header.index, message.header.prefix_len))
+            .find(|(index, _)| !names.get(index).is_some_and(|name| is_direct_link(name))))
     }
 
     /// Adds `route`, marked as the agent's. A route to the same network with the same metric is
@@ -337,6 +345,9 @@ impl Netlink {
             builder = builder.gateway(gateway).map_err(io::Error::other)?;
         }
         let mut message = builder.build();
+        if let Some(metric) = route.metric {
+            message.attributes.push(RouteAttribute::Priority(metric));
+        }
         if let Some(mtu) = route.mtu {
             message
                 .attributes

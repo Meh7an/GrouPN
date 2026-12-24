@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     HostNumber, Ipv4Network, PeerName, WgPublicKey, api::ApiError, encoding::serde_via_text,
-    secret::REDACTED,
+    secret::REDACTED, tunnel::Slot,
 };
 
 /// The most LAN addresses one device announces.
@@ -111,7 +111,7 @@ pub struct DirectAnnouncement {
 }
 
 impl DirectAnnouncement {
-    /// Refuses more than [`MAX_LAN_ADDRESSES`] addresses.
+    /// Refuses more than [`MAX_LAN_ADDRESSES`] addresses, and a port no direct link listens on.
     ///
     /// # Errors
     /// [`ApiError::Invalid`], as the companion answers it.
@@ -119,6 +119,11 @@ impl DirectAnnouncement {
         if self.addresses.len() > MAX_LAN_ADDRESSES {
             return Err(ApiError::Invalid {
                 message: format!("at most {MAX_LAN_ADDRESSES} LAN addresses can be announced"),
+            });
+        }
+        if !Slot::is_direct_port(self.port) {
+            return Err(ApiError::Invalid {
+                message: "the port is not one a direct link uses".to_owned(),
             });
         }
         Ok(())
@@ -242,5 +247,21 @@ mod tests {
             announcement(5).check(),
             Err(ApiError::Invalid { .. })
         ));
+    }
+
+    #[test]
+    fn test_check_refuses_a_port_no_direct_link_uses() {
+        let announcement = |port| DirectAnnouncement {
+            addresses: vec!["192.168.1.20/24".parse().unwrap()],
+            port: NonZeroU16::new(port).unwrap(),
+        };
+        assert_eq!(announcement(51830).check(), Ok(()));
+        assert_eq!(announcement(51837).check(), Ok(()));
+        for port in [53, 51829, 51838] {
+            assert!(matches!(
+                announcement(port).check(),
+                Err(ApiError::Invalid { .. })
+            ));
+        }
     }
 }

@@ -9,8 +9,8 @@ use shared::{
 
 use crate::{
     parts::{
-        BackendError, OverlayInterface, OverlayPlatform, RoutePolicy, SystemProbe, TunnelBackend,
-        WireGuardStats,
+        BackendError, NoDirectLink, OverlayInterface, OverlayPlatform, RoutePolicy, SystemProbe,
+        TunnelBackend, WireGuardStats,
     },
     routing::described,
 };
@@ -32,6 +32,8 @@ impl OverlayPlatform for TunPlatform {
 }
 
 impl TunnelBackend for WireGuard {
+    type Direct = NoDirectLink;
+
     fn at(&self, slot: Slot) -> Self {
         WireGuard::at(self, slot)
     }

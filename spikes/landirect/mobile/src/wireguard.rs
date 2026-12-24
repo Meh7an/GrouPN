@@ -7,7 +7,9 @@ use std::{
     time::Duration,
 };
 
-use agent::parts::{BackendError, OverlayInterface, RoutePolicy, TunnelBackend, WireGuardStats};
+use agent::parts::{
+    BackendError, NoDirectLink, OverlayInterface, RoutePolicy, TunnelBackend, WireGuardStats,
+};
 use gotatun::{
     device::{Device, DeviceBuilder, Peer},
     udp::socket::UdpSocketFactory,
@@ -62,6 +64,8 @@ impl GotaTun {
 }
 
 impl TunnelBackend for GotaTun {
+    type Direct = NoDirectLink;
+
     fn at(&self, _slot: Slot) -> Self {
         Self::new(Arc::clone(&self.tun), self.frame)
     }

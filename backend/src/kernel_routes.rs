@@ -50,6 +50,9 @@ pub struct Route {
     pub gateway: Option<IpAddr>,
     /// The path MTU for this route alone, as `ip route ... mtu` sets it.
     pub mtu: Option<u32>,
+    /// `None` for metric 0, the lowest, which wins over every other route to the same network.
+    /// The state file leaves it out: a deletion that names no metric matches any.
+    pub metric: Option<u32>,
 }
 
 impl Route {
@@ -60,6 +63,7 @@ impl Route {
             link: link.to_owned(),
             gateway: None,
             mtu: None,
+            metric: None,
         }
     }
 
@@ -86,6 +90,7 @@ impl Route {
             link,
             gateway,
             mtu,
+            metric: None,
         })
     }
 }
@@ -110,6 +115,9 @@ impl fmt::Display for Route {
             write!(f, " via {gateway}")?;
         }
         write!(f, " dev {}", self.link)?;
+        if let Some(metric) = self.metric {
+            write!(f, " metric {metric}")?;
+        }
         if let Some(mtu) = self.mtu {
             write!(f, " mtu {mtu}")?;
         }

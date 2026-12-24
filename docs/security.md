@@ -50,6 +50,12 @@ caller can place only itself.
   `[redacted]`. A peer revoked on the hub is dropped within about a minute, or within 10 minutes
   by a device that cannot reach the hub. An admin can turn the direct path off for the whole hub
   ([admin.md](admin.md#devices-on-one-lan)).
+- **A direct link gives a peer no more than the hub does.** WireGuard proves who sends a packet but
+  not where it may go, so the agent drops everything from a direct link that is not for the
+  device's own overlay address: other addresses of the device, networks behind it, and IPv6. On
+  Linux this is an nftables table (`groupn_direct0` for the first hub) that is loaded before the
+  link opens and checked every 5 seconds; without `nft` the device does not go direct. On macOS the
+  agent drops such packets itself, before they reach the system.
 
 ## Admin changes
 

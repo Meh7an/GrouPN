@@ -21,6 +21,10 @@ pub const HUB_KEEPALIVE_SECS: u16 = 25;
 /// The UDP port of the first slot's LAN direct link (v0.3 M0.2); slot n listens n ports above it.
 pub const LAN_DIRECT_PORT: NonZeroU16 = NonZeroU16::new(51830).unwrap();
 
+/// The MTU of a LAN direct link: what fits a 1500-byte Ethernet frame with WireGuard's headers.
+/// The hub's link can be far larger, since its packets travel in a stream.
+pub const LAN_DIRECT_MTU: u16 = 1420;
+
 /// Which of this device's hub links a profile uses: its link name, its wgframe port and, on
 /// Windows, its adapter. Slot 0 is the one 0.2.x used, so an upgraded device keeps its link.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -71,6 +75,12 @@ impl Slot {
         LAN_DIRECT_PORT.saturating_add(self.0 as u16)
     }
 
+    /// Whether `port` is some slot's [`Self::direct_port`]. A device sends to the port a peer
+    /// announced, so any other port could aim it at another service on the LAN.
+    pub fn is_direct_port(port: NonZeroU16) -> bool {
+        Self::all().any(|slot| slot.direct_port() == port)
+    }
+
     /// The first slot not in `taken`; `None` when every slot is.
     pub fn first_free(taken: impl IntoIterator<Item = Self>) -> Option<Self> {
         let taken: Vec<Self> = taken.into_iter().collect();
@@ -105,6 +115,19 @@ pub struct PeerSpec {
     /// The addresses the peer may send from, and that are sent to it.
     pub allowed: Vec<Ipv4Network>,
     pub keepalive_secs: Option<u16>,
+}
+
+impl PeerSpec {
+    /// A LAN peer of a direct link (v0.3 M3.2): reached at `endpoint` and allowed its own overlay
+    /// address and nothing else. It has no keepalive, since the agent's probes do its work.
+    pub fn direct(public_key: WgPublicKey, endpoint: SocketAddrV4, address: Ipv4Addr) -> Self {
+        Self {
+            public_key,
+            endpoint,
+            allowed: vec![Ipv4Network::from_canonical_parts(address, 32)],
+            keepalive_secs: None,
+        }
+    }
 }
 
 /// Everything a platform needs to bring one WireGuard link up. It holds the private key, which
@@ -156,6 +179,27 @@ impl LinkSpec {
                 .collect(),
             capped_mtu: profile.app_mtu,
             forwards: !profile.peer.subnets().is_empty(),
+        }
+    }
+
+    /// The direct link to LAN `peers` of `profile`'s hub (v0.3 M3.2): this device's own key and
+    /// address, and no route of its own, since a peer's traffic goes through it only while the
+    /// peer answers there.
+    pub fn direct(profile: &ClientProfile, peers: Vec<PeerSpec>) -> Self {
+        Self {
+            private_key: profile.wg_private_key.clone(),
+            address: profile.address(),
+            overlay: profile.overlay,
+            mtu: LAN_DIRECT_MTU,
+            peers,
+            subnets: Vec::new(),
+            capped: profile
+                .app_hosts
+                .iter()
+                .map(|host| host.address(profile.overlay))
+                .collect(),
+            capped_mtu: profile.app_mtu,
+            forwards: false,
         }
     }
 
@@ -226,6 +270,13 @@ mod tests {
     }
 
     #[test]
+    fn test_only_the_slots_own_ports_are_direct_ports() {
+        let is_direct = |port| Slot::is_direct_port(NonZeroU16::new(port).unwrap());
+        assert!(is_direct(51830) && is_direct(51837));
+        assert!(!is_direct(51829) && !is_direct(51838) && !is_direct(53));
+    }
+
+    #[test]
     fn test_first_free_skips_taken_slots_and_runs_out() {
         let taken = [Slot::FIRST, Slot::new(2).unwrap()];
         assert_eq!(Slot::first_free(taken), Some(Slot::new(1).unwrap()));
@@ -254,6 +305,24 @@ mod tests {
         assert_eq!(hub.allowed, profile.lan_routes);
         assert_eq!(hub.public_key, profile.server.wg_public_key);
         assert!(!link.forwards);
+    }
+
+    #[test]
+    fn test_direct_link_routes_nothing_and_allows_a_peer_its_own_address_only() {
+        let profile = profile(Overlay::DEFAULT, &["192.168.50.0/24"]);
+        let lan = SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 30), 51830);
+        let address = Ipv4Addr::new(10, 66, 0, 12);
+        let peer = PeerSpec::direct(WgPublicKey::from_bytes([7; 32]), lan, address);
+
+        let link = LinkSpec::direct(&profile, vec![peer]);
+
+        assert_eq!(link.private_key, profile.wg_private_key);
+        assert_eq!(link.address, profile.address());
+        assert_eq!(link.mtu, 1420);
+        assert!(link.subnets.is_empty() && !link.forwards);
+        let peer = link.first_peer().unwrap();
+        assert_eq!(peer.allowed, vec!["10.66.0.12/32".parse().unwrap()]);
+        assert_eq!((peer.endpoint, peer.keepalive_secs), (lan, None));
     }
 
     #[test]

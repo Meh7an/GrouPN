@@ -527,7 +527,7 @@ async fn add_route(route: Route) -> io::Result<()> {
 
 /// A route that is gone already is no error, nor is one into a utun that is closed, which took
 /// its routes with it.
-async fn delete_route(route: Route) -> io::Result<()> {
+pub(super) async fn delete_route(route: Route) -> io::Result<()> {
     if let Via::Interface(name) = &route.via
         && sys::interface_index(name).is_err()
     {
@@ -539,7 +539,7 @@ async fn delete_route(route: Route) -> io::Result<()> {
     }
 }
 
-async fn run_route(action: &'static str, route: Route) -> io::Result<()> {
+pub(super) async fn run_route(action: &'static str, route: Route) -> io::Result<()> {
     spawn_blocking(move || {
         let args = route.args();
         let mut command = vec!["-n", action];
@@ -550,7 +550,7 @@ async fn run_route(action: &'static str, route: Route) -> io::Result<()> {
     .map_err(io::Error::other)?
 }
 
-fn exists(error: &io::Error) -> bool {
+pub(super) fn exists(error: &io::Error) -> bool {
     error.to_string().contains("File exists")
 }
 

@@ -27,7 +27,7 @@ use rtnetlink::packet_core::{
 };
 use shared::{
     Ipv4Network, Overlay, Timestamp,
-    tunnel::{LinkSpec, Slot},
+    tunnel::{LinkSpec, PeerSpec, Slot},
 };
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::Mutex;
@@ -40,6 +40,11 @@ use crate::{
 
 /// The first slot's link name. Never `wg0`: the old setup's wg-quick link has that name.
 pub const LINK_NAME: &str = "groupn";
+/// What a LAN direct link's name starts with, before its slot's number.
+const DIRECT_PREFIX: &str = "groupn-d";
+/// The metric of a phone's route on the hub's link, so that a direct link's route to the same
+/// phone, at metric 0, wins over it and falls back to it.
+const PHONE_METRIC: u32 = 10;
 const IP_FORWARD: &str = "/proc/sys/net/ipv4/ip_forward";
 /// The discard port: the hub drops the datagram after its WireGuard has seen it.
 const DISCARD_PORT: u16 = 9;
@@ -52,9 +57,22 @@ pub fn link_name(slot: Slot) -> String {
     }
 }
 
-/// The names of every slot's link, which are this agent's and never the physical path.
+/// The name of `slot`'s LAN direct link (v0.3 M3.2): `groupn-d0` and on.
+pub fn direct_link_name(slot: Slot) -> String {
+    format!("{DIRECT_PREFIX}{slot}")
+}
+
+/// Whether `name` is a LAN direct link's. It holds the same overlay address as its hub's link, so
+/// a search for the hub's link by that address passes over it.
+pub fn is_direct_link(name: &str) -> bool {
+    name.starts_with(DIRECT_PREFIX)
+}
+
+/// The names of every slot's links, which are this agent's and never the physical path.
 pub fn link_names() -> Vec<String> {
-    Slot::all().map(link_name).collect()
+    Slot::all()
+        .flat_map(|slot| [link_name(slot), direct_link_name(slot)])
+        .collect()
 }
 
 /// Why a link could not be brought up or read.
@@ -73,7 +91,7 @@ pub enum Error {
 }
 
 impl Error {
-    fn kernel(what: &'static str) -> impl FnOnce(io::Error) -> Self {
+    pub(super) fn kernel(what: &'static str) -> impl FnOnce(io::Error) -> Self {
         move |source| Self::Kernel { what, source }
     }
 }
@@ -91,6 +109,7 @@ pub struct Stats {
 /// One slot's link on Linux, run on the tokio runtime it is called on.
 #[derive(Debug)]
 pub struct WireGuard {
+    slot: Slot,
     name: String,
     // One change at a time: `up` replaces the link that `down` removes.
     changing: Mutex<()>,
@@ -111,9 +130,15 @@ impl WireGuard {
     /// The link of `slot`.
     pub fn for_slot(slot: Slot) -> Self {
         Self {
+            slot,
             name: link_name(slot),
             changing: Mutex::new(()),
         }
+    }
+
+    /// The slot the link belongs to.
+    pub fn slot(&self) -> Slot {
+        self.slot
     }
 
     /// The link's name.
@@ -347,6 +372,7 @@ fn routes(name: &str, link: &LinkSpec, policy: RoutePolicy) -> Vec<Route> {
         .map(|network| Route::on_link(network_of(&network), name));
     let phones = link.capped.iter().map(|&address| Route {
         mtu: Some(u32::from(link.capped_mtu)),
+        metric: Some(PHONE_METRIC),
         ..Route::on_link(
             Network {
                 address: IpAddr::V4(address),
@@ -376,35 +402,34 @@ fn forward_ip() -> io::Result<()> {
     Ok(())
 }
 
-/// The device's configuration: its key, and its peers at their endpoints.
-fn device(name: &str, link: &LinkSpec) -> Vec<WireguardAttribute> {
-    let peers = link
-        .peers
+/// One peer's configuration, at its endpoint.
+pub(super) fn peer_message(peer: &PeerSpec) -> WireguardPeer {
+    let allowed_ips = peer
+        .allowed
         .iter()
-        .map(|peer| {
-            let allowed_ips = peer
-                .allowed
-                .iter()
-                .map(|network| {
-                    WireguardAllowedIp(vec![
-                        WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv4),
-                        WireguardAllowedIpAttr::IpAddr(IpAddr::V4(network.network())),
-                        WireguardAllowedIpAttr::Cidr(network.prefix_len()),
-                    ])
-                })
-                .collect();
-            let mut attributes = vec![
-                WireguardPeerAttribute::PublicKey(*peer.public_key.as_bytes()),
-                WireguardPeerAttribute::Flags(WireguardPeerFlags::ReplaceAllowedIps),
-                WireguardPeerAttribute::Endpoint(SocketAddr::V4(peer.endpoint)),
-            ];
-            if let Some(seconds) = peer.keepalive_secs {
-                attributes.push(WireguardPeerAttribute::PersistentKeepalive(seconds));
-            }
-            attributes.push(WireguardPeerAttribute::AllowedIps(allowed_ips));
-            WireguardPeer(attributes)
+        .map(|network| {
+            WireguardAllowedIp(vec![
+                WireguardAllowedIpAttr::Family(WireguardAddressFamily::Ipv4),
+                WireguardAllowedIpAttr::IpAddr(IpAddr::V4(network.network())),
+                WireguardAllowedIpAttr::Cidr(network.prefix_len()),
+            ])
         })
         .collect();
+    let mut attributes = vec![
+        WireguardPeerAttribute::PublicKey(*peer.public_key.as_bytes()),
+        WireguardPeerAttribute::Flags(WireguardPeerFlags::ReplaceAllowedIps),
+        WireguardPeerAttribute::Endpoint(SocketAddr::V4(peer.endpoint)),
+    ];
+    if let Some(seconds) = peer.keepalive_secs {
+        attributes.push(WireguardPeerAttribute::PersistentKeepalive(seconds));
+    }
+    attributes.push(WireguardPeerAttribute::AllowedIps(allowed_ips));
+    WireguardPeer(attributes)
+}
+
+/// The device's configuration: its key, and its peers at their endpoints.
+pub(super) fn device(name: &str, link: &LinkSpec) -> Vec<WireguardAttribute> {
+    let peers = link.peers.iter().map(peer_message).collect();
     vec![
         WireguardAttribute::IfName(name.to_owned()),
         WireguardAttribute::PrivateKey(*link.private_key.expose_bytes()),
@@ -480,7 +505,7 @@ async fn peer_counters(name: &str) -> io::Result<Stats> {
 }
 
 /// Sends one WireGuard request over a connection of its own and gathers the replies.
-async fn request(
+pub(super) async fn request(
     cmd: WireguardCmd,
     attributes: Vec<WireguardAttribute>,
     flags: u16,
@@ -572,7 +597,18 @@ mod tests {
         assert_eq!(link_name(Slot::FIRST), "groupn");
         assert_eq!(link_name(Slot::new(3).unwrap()), "groupn3");
         assert_eq!(WireGuard::for_slot(Slot::new(1).unwrap()).name(), "groupn1");
-        assert_eq!(link_names().len(), usize::from(Slot::COUNT));
+        assert_eq!(link_names().len(), 2 * usize::from(Slot::COUNT));
+    }
+
+    #[test]
+    fn test_only_direct_links_are_taken_for_one() {
+        let direct = direct_link_name(Slot::new(7).unwrap());
+        assert_eq!(direct, "groupn-d7");
+        assert!(is_direct_link(&direct));
+        for other in Slot::all().map(link_name) {
+            assert!(!is_direct_link(&other), "{other}");
+        }
+        assert!(!is_direct_link("groupn-router"));
     }
 
     #[test]
@@ -585,8 +621,8 @@ mod tests {
             lines,
             [
                 "192.168.40.0/24 dev groupn",
-                "10.66.0.30/32 dev groupn mtu 9000",
-                "10.66.0.31/32 dev groupn mtu 9000",
+                "10.66.0.30/32 dev groupn metric 10 mtu 9000",
+                "10.66.0.31/32 dev groupn metric 10 mtu 9000",
             ]
         );
     }

@@ -3,6 +3,7 @@
 //! adapters as the kernel lists them.
 
 mod adapters;
+pub mod direct;
 mod netlink;
 mod platform;
 mod probe;
@@ -13,6 +14,6 @@ pub use adapters::read_adapters;
 pub use netlink::Notices;
 pub use platform::{Settings, TunDevice, TunPlatform};
 pub use probe::LinuxProbe;
-pub use wireguard::{Error, Stats, WireGuard};
+pub use wireguard::{Error, Stats, WireGuard, is_direct_link};
 
 pub use crate::adapters::Found as Adapter;

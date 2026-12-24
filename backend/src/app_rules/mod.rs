@@ -34,7 +34,7 @@ pub use owners::{CgroupOwners, SharedGroups};
 pub use policy::Via;
 use router::AppGroup;
 #[cfg(target_os = "linux")]
-pub use routing::{AppRouting, SysCommands, Want};
+pub use routing::{AppRouting, Commands, SysCommands, Want};
 use shared::RuleListKind;
 
 /// What the name of every named profile's cgroup starts with.

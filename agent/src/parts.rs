@@ -6,8 +6,8 @@ use std::{net::Ipv4Addr, time::Duration};
 use overlay_core::{RouterPlan, TransportConfig};
 use router::{AppGroup, PhysicalPath};
 use shared::{
-    DomainName, Exit, ExitFailure, Overlay, PortHealth, ProfileId, Timestamp,
-    tunnel::{LinkSpec, Slot},
+    DomainName, Exit, ExitFailure, Overlay, PortHealth, ProfileId, Timestamp, WgPublicKey,
+    tunnel::{LinkSpec, PeerSpec, Slot},
 };
 
 /// Wall-clock time for the status stream, which reports Unix seconds.
@@ -106,9 +106,143 @@ pub trait OverlayPlatform: router::Platform {
     }
 }
 
+/// A LAN peer's counters on a direct link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirectPeerStats {
+    pub public_key: WgPublicKey,
+    pub received_bytes: u64,
+    /// Whether the peer has completed a handshake on this link.
+    pub shook_hands: bool,
+}
+
+/// One slot's LAN direct link (v0.3 M3.2): a WireGuard link of its own beside the hub's, with
+/// this device's key and overlay address, listening on [`Slot::direct_port`]. What comes in
+/// through it reaches this device's overlay address and nothing else, as the hub would have it.
+/// It is closed with [`close`](Self::close); the OS may keep one that is only dropped.
+pub trait DirectLink: Send + 'static {
+    /// Adds `peer`, or points it at another endpoint and keeps its session. Its traffic stays on
+    /// the hub path.
+    ///
+    /// # Errors
+    /// Returns why the OS refused.
+    fn set_peer(
+        &mut self,
+        peer: &PeerSpec,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send;
+
+    /// Forgets the peer with `key`, whose traffic is on the hub path; an unknown one is no error.
+    ///
+    /// # Errors
+    /// Returns why the OS refused.
+    fn remove_peer(
+        &mut self,
+        key: &WgPublicKey,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send;
+
+    /// Reads every peer's counters.
+    ///
+    /// # Errors
+    /// Returns why the OS could not be asked.
+    fn stats(&self) -> impl Future<Output = Result<Vec<DirectPeerStats>, BackendError>> + Send;
+
+    /// Sends the peer at the overlay `address` one small datagram through this link, whichever
+    /// way its traffic goes. One that is lost is made up for by the next.
+    fn probe(&self, address: Ipv4Addr);
+
+    /// Sends the traffic for the overlay `address` through this link.
+    ///
+    /// # Errors
+    /// Returns why it stays on the hub path.
+    fn go_direct(
+        &mut self,
+        address: Ipv4Addr,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send;
+
+    /// Sends the traffic for the overlay `address` to the hub again.
+    ///
+    /// # Errors
+    /// Returns why it may still go through this link, which then has to be closed.
+    fn go_hub(
+        &mut self,
+        address: Ipv4Addr,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send;
+
+    /// Checks that the link and what limits its incoming traffic still stand, and restores the
+    /// limit when another program removed it.
+    ///
+    /// # Errors
+    /// Returns what is gone and could not be restored; the link must be closed then.
+    fn check(&mut self) -> impl Future<Output = Result<(), BackendError>> + Send;
+
+    /// Removes the link; all its peers' traffic is on the hub path afterwards.
+    ///
+    /// # Errors
+    /// Returns why something of it may be left.
+    fn close(self) -> impl Future<Output = Result<(), BackendError>> + Send;
+}
+
+/// The direct link of a platform that has none yet: there is never one.
+#[derive(Debug, Clone, Copy)]
+pub enum NoDirectLink {}
+
+impl DirectLink for NoDirectLink {
+    async fn set_peer(&mut self, _peer: &PeerSpec) -> Result<(), BackendError> {
+        match *self {}
+    }
+
+    async fn remove_peer(&mut self, _key: &WgPublicKey) -> Result<(), BackendError> {
+        match *self {}
+    }
+
+    async fn stats(&self) -> Result<Vec<DirectPeerStats>, BackendError> {
+        match *self {}
+    }
+
+    fn probe(&self, _address: Ipv4Addr) {
+        match *self {}
+    }
+
+    async fn go_direct(&mut self, _address: Ipv4Addr) -> Result<(), BackendError> {
+        match *self {}
+    }
+
+    async fn go_hub(&mut self, _address: Ipv4Addr) -> Result<(), BackendError> {
+        match *self {}
+    }
+
+    async fn check(&mut self) -> Result<(), BackendError> {
+        match *self {}
+    }
+
+    async fn close(self) -> Result<(), BackendError> {
+        match self {}
+    }
+}
+
 /// WireGuard on this OS: wireguard-go, WireGuard-NT or the kernel. One value drives the link of
 /// one slot; [`at`](Self::at) gives the others (v0.3 M2.1).
 pub trait TunnelBackend: Send + Sync + 'static {
+    /// The slot's LAN direct link, [`NoDirectLink`] where the OS has none yet.
+    type Direct: DirectLink;
+
+    /// Opens the slot's LAN direct link as `link` says, beside the hub's link and with all its
+    /// peers' traffic on the hub path. One an earlier run left is replaced.
+    ///
+    /// # Errors
+    /// Returns why it could not be opened, its limit on incoming traffic included; nothing of it
+    /// is left then.
+    fn open_direct(
+        &self,
+        link: &LinkSpec,
+    ) -> impl Future<Output = Result<Self::Direct, BackendError>> + Send {
+        let _ = link;
+        async {
+            Err(BackendError::new(
+                "this system has no LAN direct link in this version",
+            ))
+        }
+    }
+
     /// The link of `slot`, driven by the same program, folders and keeper.
     #[must_use]
     fn at(&self, slot: Slot) -> Self

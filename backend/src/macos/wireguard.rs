@@ -42,7 +42,7 @@ use tokio::{
 };
 use tun_rs::{DeviceBuilder, SyncDevice};
 
-use super::sys;
+use super::{direct, platform::exists, sys};
 use crate::{
     bsd_routes::Route,
     overlay::{RoutePolicy, subnet_routes},
@@ -104,7 +104,7 @@ pub enum Error {
 }
 
 impl Error {
-    fn system(what: &'static str) -> impl FnOnce(io::Error) -> Self {
+    pub(super) fn system(what: &'static str) -> impl FnOnce(io::Error) -> Self {
         move |source| Self::System { what, source }
     }
 }
@@ -179,6 +179,11 @@ impl WireGuard {
             slot,
             running: Mutex::default(),
         }
+    }
+
+    /// The slot this WireGuard belongs to.
+    pub fn slot(&self) -> Slot {
+        self.slot
     }
 
     /// Brings WireGuard up as `link` says with every route, replacing what is up.
@@ -467,12 +472,13 @@ impl WireGuard {
     }
 }
 
-/// The interface that has `address`, if one does.
-fn holder_of(address: Ipv4Addr) -> Result<Option<String>, Error> {
+/// The interface that has `address`, if one does. A LAN direct link has its hub's utun's address
+/// too and is passed over.
+pub(super) fn holder_of(address: Ipv4Addr) -> Result<Option<String>, Error> {
     Ok(sys::ipv4_addresses()
         .map_err(Error::system("reading this machine's addresses"))?
         .into_iter()
-        .find(|(_, held)| *held == address)
+        .find(|(interface, held)| *held == address && !direct::is_direct_link(interface))
         .map(|(interface, _)| interface))
 }
 
@@ -524,7 +530,12 @@ async fn set_up(running: &Running, link: &LinkSpec) -> Result<(), Error> {
         let args = route.args();
         let mut command = vec!["-n", "add"];
         command.extend(args.iter().map(String::as_str));
-        sys::run("route", &command).map_err(Error::system("adding a route"))?;
+        match sys::run("route", &command) {
+            // A phone that is direct on the LAN has its route there, and gets this one when it
+            // goes back to the hub path.
+            Err(error) if route.mtu.is_some() && direct::any_open() && exists(&error) => {}
+            added => added.map(drop).map_err(Error::system("adding a route"))?,
+        }
     }
     Ok(())
 }
