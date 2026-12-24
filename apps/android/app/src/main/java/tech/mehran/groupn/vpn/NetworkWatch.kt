@@ -8,6 +8,7 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
  * asks for them.
  */
 object NetworkWatch {
+    private const val TAG = "GroupnNetwork"
     private const val UNKNOWN_SSID = "<unknown ssid>"
 
     private val nowFlow = MutableStateFlow<NetworkNow>(NetworkNow.None)
@@ -106,11 +108,16 @@ object NetworkWatch {
 
     private fun wifiName(caps: NetworkCapabilities): String? {
         val fromCaps = (caps.transportInfo as? WifiInfo)?.ssid
-        @Suppress("DEPRECATION")
         val ssid = fromCaps?.takeUnless { it == UNKNOWN_SSID }
-            ?: if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) wifi?.connectionInfo?.ssid else null
+            ?: if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) connectedName() else null
         return cleanName(ssid)
     }
+
+    /** The name before Android 12. A failure must not end the process, and the VPN with it. */
+    @Suppress("DEPRECATION")
+    private fun connectedName(): String? = runCatching { wifi?.connectionInfo?.ssid }
+        .onFailure { Log.w(TAG, "Android gave no Wi-Fi name: ${it.message}") }
+        .getOrNull()
 
     /** A Wi-Fi name without Android's quotes; null when Android hides it. */
     fun cleanName(ssid: String?): String? {
