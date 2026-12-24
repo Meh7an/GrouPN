@@ -1,7 +1,7 @@
 //! The agent's status as Kotlin sees it: the parts of [`shared::AgentStatus`] the Android
 //! screens show, as UniFFI records. Times are Unix seconds.
 
-use shared::{AgentStatus, ConnectionState, ProfileStatus, Timestamp, tunnel::Slot};
+use shared::{AgentStatus, ConnectionState, ProfileStatus, Timestamp, direct, tunnel::Slot};
 
 /// The traffic a connection carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -110,6 +110,34 @@ pub struct HubRecord {
     /// Whether its exit answers; `None` while nothing uses it. A hub that is off has one while a
     /// rule goes through it.
     pub exit_up: Option<bool>,
+    /// Whether it takes part in LAN direct; `None` while it was not asked.
+    #[uniffi(default = None)]
+    pub lan_direct: Option<LanDirectOffer>,
+    /// Why this phone cannot open its direct link for it.
+    #[uniffi(default = None)]
+    pub lan_direct_problem: Option<String>,
+    /// The addresses there of the peers whose traffic goes over the LAN now.
+    #[uniffi(default = [])]
+    pub direct_peers: Vec<String>,
+}
+
+/// Whether a hub takes part in LAN direct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LanDirectOffer {
+    Offered,
+    TurnedOff,
+    /// The hub is older than the feature.
+    TooOld,
+}
+
+impl From<direct::LanDirectOffer> for LanDirectOffer {
+    fn from(offer: direct::LanDirectOffer) -> Self {
+        match offer {
+            direct::LanDirectOffer::Offered => Self::Offered,
+            direct::LanDirectOffer::TurnedOff => Self::TurnedOff,
+            direct::LanDirectOffer::TooOld => Self::TooOld,
+        }
+    }
 }
 
 impl From<&ProfileStatus> for HubRecord {
@@ -124,6 +152,14 @@ impl From<&ProfileStatus> for HubRecord {
             connection: status.connection.into(),
             refused: status.refused.clone(),
             exit_up: status.exit_up,
+            lan_direct: status.lan_direct.offer.map(Into::into),
+            lan_direct_problem: status.lan_direct.problem.clone(),
+            direct_peers: status
+                .lan_direct
+                .peers
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
         }
     }
 }
@@ -152,6 +188,9 @@ pub struct Status {
     /// How many hubs a phone holds.
     #[uniffi(default = 1)]
     pub max_hubs: u32,
+    /// Whether the user has LAN direct on.
+    #[uniffi(default = false)]
+    pub lan_direct: bool,
 }
 
 impl Status {
@@ -175,6 +214,7 @@ impl Status {
             checked_at: None,
             hubs: Vec::new(),
             max_hubs: u32::from(Slot::COUNT),
+            lan_direct: false,
         }
     }
 }
@@ -207,6 +247,7 @@ impl From<&AgentStatus> for Status {
             checked_at: health.map(|health| health.checked_at.unix_seconds()),
             hubs: status.profiles.iter().map(Into::into).collect(),
             max_hubs: status.max_profiles,
+            lan_direct: status.lan_direct.unwrap_or(false),
         }
     }
 }
@@ -362,14 +403,23 @@ mod tests {
                 connection: ConnectionState::Off,
                 refused: None,
                 exit_up: Some(true),
+                lan_direct: direct::HubLanDirect {
+                    offer: Some(direct::LanDirectOffer::Offered),
+                    problem: None,
+                    peers: vec![Ipv4Addr::new(10, 66, 0, 12)],
+                },
             }],
             max_profiles: 8,
+            lan_direct: Some(true),
         };
 
         let status = Status::from(&agent);
 
         assert_eq!(status.max_hubs, 8);
+        assert!(status.lan_direct);
         let hub = &status.hubs[0];
+        assert_eq!(hub.lan_direct, Some(LanDirectOffer::Offered));
+        assert_eq!(hub.direct_peers, ["10.66.0.12"]);
         assert_eq!(hub.id.parse(), Ok(agent.profiles[0].id));
         assert_eq!(
             (

@@ -77,7 +77,9 @@ pub use types::{BundleHub, BundleSummary, PlaceRefusal, ServiceLevelChange, Serv
 /// Revision 25 adds what the apps' hub screens need (v0.3 M2.3): `BundleSummary.hub` with
 /// `BundleHub`, `ProfileStatus.exit_up`, `ServiceEntry.local_level_for_profile` and
 /// `AgentStatus.max_profiles`.
-pub const CONTRACT_REVISION: u32 = 25;
+/// Revision 26 adds LAN direct (v0.3 M3.3): `SetLanDirect`, `AgentStatus.lan_direct`, and
+/// `ProfileStatus.lan_direct` with `HubLanDirect` and `LanDirectOffer`.
+pub const CONTRACT_REVISION: u32 = 26;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

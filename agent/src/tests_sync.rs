@@ -923,6 +923,7 @@ async fn test_two_devices_on_one_lan_are_named_to_each_other_until_one_disconnec
         .await
         .unwrap();
 
+    lab.service.switch_lan_direct(true).await;
     let (_lans, own) = watch::channel(at_home("192.168.1.20/24").addresses);
     let (_direct, mut candidates) = lab.service.spawn_direct(own);
     timeout(PATIENCE, candidates.wait_for(|hubs| !hubs.is_empty()))

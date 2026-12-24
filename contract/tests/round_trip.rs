@@ -23,6 +23,7 @@ use shared::{
         AuditLog, CDN_ON_STEP, FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction,
         SshSignature,
     },
+    direct::{HubLanDirect, LanDirectOffer},
     tunnel::Slot,
 };
 
@@ -200,8 +201,46 @@ fn test_agent_status_round_trips_in_every_connection_state() {
                 },
             ],
             max_profiles: 8,
+            lan_direct: Some(true),
         });
     }
+}
+
+#[test]
+fn test_lan_direct_on_a_hub_round_trips_and_an_unknown_offer_is_refused() {
+    let offers = [
+        None,
+        Some(LanDirectOffer::Offered),
+        Some(LanDirectOffer::TurnedOff),
+        Some(LanDirectOffer::TooOld),
+    ];
+    for offer in offers {
+        round_trip::<_, v1::HubLanDirect>(HubLanDirect {
+            offer,
+            problem: Some("nft is not installed".to_owned()),
+            peers: vec![Ipv4Addr::new(10, 66, 0, 12), Ipv4Addr::new(10, 66, 0, 13)],
+        });
+    }
+    let unknown = v1::HubLanDirect {
+        offer: 99,
+        ..v1::HubLanDirect::default()
+    };
+    assert!(HubLanDirect::try_from(unknown).is_err());
+}
+
+#[test]
+fn test_an_agent_before_lan_direct_reads_as_one_that_does_not_say() {
+    let mut older = v1::ProfileStatus::from(profile_status(
+        "oracle",
+        "10.67.0.0/24",
+        1,
+        ConnectionState::Off,
+    ));
+    older.lan_direct = None;
+
+    let read = ProfileStatus::try_from(older).unwrap();
+
+    assert_eq!(read.lan_direct, HubLanDirect::default());
 }
 
 /// A hub profile on `overlay` in `slot`, selected in slot 0.
@@ -223,6 +262,7 @@ fn profile_status(
         connection,
         refused: None,
         exit_up: None,
+        lan_direct: HubLanDirect::default(),
     }
 }
 
@@ -260,6 +300,7 @@ fn test_agent_status_without_a_profile_round_trips() {
         health: None,
         profiles: Vec::new(),
         max_profiles: 0,
+        lan_direct: None,
     });
 }
 
@@ -284,6 +325,7 @@ fn test_every_adapter_enforcement_round_trips_in_the_status() {
             health: None,
             profiles: Vec::new(),
             max_profiles: 1,
+            lan_direct: Some(false),
         };
         round_trip::<_, v1::AgentStatus>(status);
     }

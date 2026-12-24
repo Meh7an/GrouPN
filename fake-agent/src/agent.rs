@@ -180,6 +180,8 @@ struct World {
     /// Automatic updates: on or off, and when the last check ran.
     auto_update: bool,
     last_check: Option<Timestamp>,
+    /// LAN direct as the user left it; `None` plays an agent from before it.
+    lan_direct: Option<bool>,
 }
 
 impl World {
@@ -253,6 +255,7 @@ impl World {
             health: health::check(self.health, self.connection, Timestamp::now()),
             profiles: self.profiles(),
             max_profiles: u32::from(Slot::COUNT),
+            lan_direct: self.lan_direct,
         }
     }
 
@@ -481,6 +484,7 @@ impl FakeAgent {
             health,
             auto_update: true,
             last_check: None,
+            lan_direct: Some(true),
         };
         world.place_device();
         let (status, _) = watch::channel(world.status());
@@ -600,6 +604,13 @@ impl FakeAgent {
         self.publish(&world);
     }
 
+    /// Plays an agent with LAN direct on or off, or with `None` one from before it.
+    pub fn set_lan_direct_as(&self, state: Option<bool>) {
+        let mut world = self.world();
+        world.lan_direct = state;
+        self.publish(&world);
+    }
+
     /// Each list a caller was placed for, oldest first.
     pub fn placed(&self) -> Vec<RuleListKind> {
         self.world().placed.clone()
@@ -645,7 +656,10 @@ impl FakeAgent {
     /// # Errors
     /// [`NotOnLan`] for a peer the LAN does not hold.
     pub fn set_online(&self, peer: &str, online: bool) -> Result<(), NotOnLan> {
-        self.world().lan.set_online(peer, online, Timestamp::now())
+        let mut world = self.world();
+        world.lan.set_online(peer, online, Timestamp::now())?;
+        self.publish(&world);
+        Ok(())
     }
 
     /// Sets what the hub's last probe of a service found.
@@ -1690,6 +1704,28 @@ impl v1::agent_server::Agent for FakeAgent {
         Ok(Response::new(reply!(
             SetAutoUpdateResponse,
             set_auto_update_response,
+            Done,
+            result
+        )))
+    }
+
+    async fn set_lan_direct(
+        &self,
+        request: Request<v1::SetLanDirectRequest>,
+    ) -> Result<Response<v1::SetLanDirectResponse>, Status> {
+        let enabled = request.into_inner().enabled;
+        if self.world().lan_direct.is_none() {
+            return Err(Status::unimplemented("this agent has no LAN direct"));
+        }
+        let result = self.begin().map(|mut world| {
+            world.lan_direct = Some(enabled);
+            self.publish(&world);
+            v1::Done {}
+        });
+        self.log("SetLanDirect", &result);
+        Ok(Response::new(reply!(
+            SetLanDirectResponse,
+            set_lan_direct_response,
             Done,
             result
         )))

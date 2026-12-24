@@ -365,6 +365,58 @@ public nonisolated enum Groupn_Agent_V1_ExitFailure: SwiftProtobuf.Enum, Swift.C
 
 }
 
+/// Whether a hub takes part in LAN direct, by its last answer.
+public nonisolated enum Groupn_Agent_V1_LanDirectOffer: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+
+  /// The hub was not asked: LAN direct is off on this device, the hub is not connected or did not
+  /// answer yet, or this device is on no LAN.
+  case unspecified // = 0
+
+  /// It names the peers that may share a LAN with this device.
+  case offered // = 1
+
+  /// It is turned off there, or the hub forwards nothing between its devices.
+  case turnedOff // = 2
+
+  /// The hub is older than the feature.
+  case tooOld // = 3
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .offered
+    case 2: self = .turnedOff
+    case 3: self = .tooOld
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .offered: return 1
+    case .turnedOff: return 2
+    case .tooOld: return 3
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Groupn_Agent_V1_LanDirectOffer] = [
+    .unspecified,
+    .offered,
+    .turnedOff,
+    .tooOld,
+  ]
+
+}
+
 /// What kind of device a peer is.
 public nonisolated enum Groupn_Agent_V1_DeviceKind: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
@@ -2214,6 +2266,17 @@ public nonisolated struct Groupn_Agent_V1_AgentStatus: @unchecked Sendable {
     set {_uniqueStorage()._maxProfiles = newValue}
   }
 
+  /// Whether the user has LAN direct on for this device (revision 26); unset from an agent before
+  /// revision 26, which has no switch for it.
+  public var lanDirect: Bool {
+    get {_storage._lanDirect ?? false}
+    set {_uniqueStorage()._lanDirect = newValue}
+  }
+  /// Returns true if `lanDirect` has been explicitly set.
+  public var hasLanDirect: Bool {_storage._lanDirect != nil}
+  /// Clears the value of `lanDirect`. Subsequent reads from it will return its default value.
+  public mutating func clearLanDirect() {_uniqueStorage()._lanDirect = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2280,6 +2343,16 @@ public nonisolated struct Groupn_Agent_V1_ProfileStatus: Sendable {
   /// Clears the value of `exitUp`. Subsequent reads from it will return its default value.
   public mutating func clearExitUp() {self._exitUp = nil}
 
+  /// LAN direct on this hub (revision 26).
+  public var lanDirect: Groupn_Agent_V1_HubLanDirect {
+    get {_lanDirect ?? Groupn_Agent_V1_HubLanDirect()}
+    set {_lanDirect = newValue}
+  }
+  /// Returns true if `lanDirect` has been explicitly set.
+  public var hasLanDirect: Bool {self._lanDirect != nil}
+  /// Clears the value of `lanDirect`. Subsequent reads from it will return its default value.
+  public mutating func clearLanDirect() {self._lanDirect = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2287,6 +2360,38 @@ public nonisolated struct Groupn_Agent_V1_ProfileStatus: Sendable {
   fileprivate var _connection: Groupn_Agent_V1_ConnectionState? = nil
   fileprivate var _refused: String? = nil
   fileprivate var _exitUp: Bool? = nil
+  fileprivate var _lanDirect: Groupn_Agent_V1_HubLanDirect? = nil
+}
+
+/// LAN direct on one hub: traffic between two of its devices on one LAN goes straight from one to
+/// the other, still encrypted, and not through the hub.
+public nonisolated struct Groupn_Agent_V1_HubLanDirect: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var offer: Groupn_Agent_V1_LanDirectOffer = .unspecified
+
+  /// Why this device cannot open its direct link for this hub, in one English sentence, for display
+  /// only; unset while nothing is wrong.
+  public var problem: String {
+    get {_problem ?? String()}
+    set {_problem = newValue}
+  }
+  /// Returns true if `problem` has been explicitly set.
+  public var hasProblem: Bool {self._problem != nil}
+  /// Clears the value of `problem`. Subsequent reads from it will return its default value.
+  public mutating func clearProblem() {self._problem = nil}
+
+  /// The overlay addresses of the peers whose traffic goes over the LAN now, such as "10.67.0.12".
+  /// Their LAN addresses are never sent.
+  public var peers: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _problem: String? = nil
 }
 
 /// A host in the overlay network (10.66.0.0/24).
@@ -6573,6 +6678,52 @@ public nonisolated struct Groupn_Agent_V1_SetAutoUpdateResponse: Sendable {
   public init() {}
 }
 
+public nonisolated struct Groupn_Agent_V1_SetLanDirectRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var enabled: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Groupn_Agent_V1_SetLanDirectResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var result: Groupn_Agent_V1_SetLanDirectResponse.OneOf_Result? = nil
+
+  public var done: Groupn_Agent_V1_Done {
+    get {
+      if case .done(let v)? = result {return v}
+      return Groupn_Agent_V1_Done()
+    }
+    set {result = .done(newValue)}
+  }
+
+  public var error: Groupn_Agent_V1_Error {
+    get {
+      if case .error(let v)? = result {return v}
+      return Groupn_Agent_V1_Error()
+    }
+    set {result = .error(newValue)}
+  }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Result: Equatable, Sendable {
+    case done(Groupn_Agent_V1_Done)
+    case error(Groupn_Agent_V1_Error)
+
+  }
+
+  public init() {}
+}
+
 public nonisolated struct Groupn_Agent_V1_CheckForUpdatesRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -7297,6 +7448,10 @@ nonisolated extension Groupn_Agent_V1_AppEnforcement: SwiftProtobuf._ProtoNamePr
 
 nonisolated extension Groupn_Agent_V1_ExitFailure: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0EXIT_FAILURE_UNSPECIFIED\0\u{1}EXIT_FAILURE_REFUSED\0\u{1}EXIT_FAILURE_TIMEOUT\0\u{1}EXIT_FAILURE_TLS\0\u{1}EXIT_FAILURE_AUTH\0\u{1}EXIT_FAILURE_OTHER\0")
+}
+
+nonisolated extension Groupn_Agent_V1_LanDirectOffer: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0LAN_DIRECT_OFFER_UNSPECIFIED\0\u{1}LAN_DIRECT_OFFER_OFFERED\0\u{1}LAN_DIRECT_OFFER_TURNED_OFF\0\u{1}LAN_DIRECT_OFFER_TOO_OLD\0")
 }
 
 nonisolated extension Groupn_Agent_V1_DeviceKind: SwiftProtobuf._ProtoNameProviding {
@@ -8688,7 +8843,7 @@ nonisolated extension Groupn_Agent_V1_HealthCheck: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AgentStatus"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}connection\0\u{1}selection\0\u{1}exits\0\u{1}routes\0\u{1}rules\0\u{1}address\0\u{1}health\0\u{3}services_kept\0\u{3}app_rules\0\u{1}adapters\0\u{3}adapter_enforcement\0\u{1}profiles\0\u{3}max_profiles\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}connection\0\u{1}selection\0\u{1}exits\0\u{1}routes\0\u{1}rules\0\u{1}address\0\u{1}health\0\u{3}services_kept\0\u{3}app_rules\0\u{1}adapters\0\u{3}adapter_enforcement\0\u{1}profiles\0\u{3}max_profiles\0\u{3}lan_direct\0")
 
   fileprivate class _StorageClass {
     var _connection: Groupn_Agent_V1_ConnectionState? = nil
@@ -8704,6 +8859,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
     var _adapterEnforcement: Groupn_Agent_V1_AdapterEnforcement = .unspecified
     var _profiles: [Groupn_Agent_V1_ProfileStatus] = []
     var _maxProfiles: UInt32 = 0
+    var _lanDirect: Bool? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -8727,6 +8883,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
       _adapterEnforcement = source._adapterEnforcement
       _profiles = source._profiles
       _maxProfiles = source._maxProfiles
+      _lanDirect = source._lanDirect
     }
   }
 
@@ -8758,6 +8915,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
         case 11: try { try decoder.decodeSingularEnumField(value: &_storage._adapterEnforcement) }()
         case 12: try { try decoder.decodeRepeatedMessageField(value: &_storage._profiles) }()
         case 13: try { try decoder.decodeSingularUInt32Field(value: &_storage._maxProfiles) }()
+        case 14: try { try decoder.decodeSingularBoolField(value: &_storage._lanDirect) }()
         default: break
         }
       }
@@ -8809,6 +8967,9 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
       if _storage._maxProfiles != 0 {
         try visitor.visitSingularUInt32Field(value: _storage._maxProfiles, fieldNumber: 13)
       }
+      try { if let v = _storage._lanDirect {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 14)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -8831,6 +8992,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
         if _storage._adapterEnforcement != rhs_storage._adapterEnforcement {return false}
         if _storage._profiles != rhs_storage._profiles {return false}
         if _storage._maxProfiles != rhs_storage._maxProfiles {return false}
+        if _storage._lanDirect != rhs_storage._lanDirect {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -8842,7 +9004,7 @@ nonisolated extension Groupn_Agent_V1_AgentStatus: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Groupn_Agent_V1_ProfileStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ProfileStatus"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}overlay\0\u{1}address\0\u{1}slot\0\u{1}selected\0\u{1}connection\0\u{1}refused\0\u{3}exit_up\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}overlay\0\u{1}address\0\u{1}slot\0\u{1}selected\0\u{1}connection\0\u{1}refused\0\u{3}exit_up\0\u{3}lan_direct\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -8859,6 +9021,7 @@ nonisolated extension Groupn_Agent_V1_ProfileStatus: SwiftProtobuf.Message, Swif
       case 7: try { try decoder.decodeSingularMessageField(value: &self._connection) }()
       case 8: try { try decoder.decodeSingularStringField(value: &self._refused) }()
       case 9: try { try decoder.decodeSingularBoolField(value: &self._exitUp) }()
+      case 10: try { try decoder.decodeSingularMessageField(value: &self._lanDirect) }()
       default: break
       }
     }
@@ -8896,6 +9059,9 @@ nonisolated extension Groupn_Agent_V1_ProfileStatus: SwiftProtobuf.Message, Swif
     try { if let v = self._exitUp {
       try visitor.visitSingularBoolField(value: v, fieldNumber: 9)
     } }()
+    try { if let v = self._lanDirect {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -8909,6 +9075,51 @@ nonisolated extension Groupn_Agent_V1_ProfileStatus: SwiftProtobuf.Message, Swif
     if lhs._connection != rhs._connection {return false}
     if lhs._refused != rhs._refused {return false}
     if lhs._exitUp != rhs._exitUp {return false}
+    if lhs._lanDirect != rhs._lanDirect {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_HubLanDirect: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".HubLanDirect"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}offer\0\u{1}problem\0\u{1}peers\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self.offer) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._problem) }()
+      case 3: try { try decoder.decodeRepeatedStringField(value: &self.peers) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if self.offer != .unspecified {
+      try visitor.visitSingularEnumField(value: self.offer, fieldNumber: 1)
+    }
+    try { if let v = self._problem {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    if !self.peers.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.peers, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_HubLanDirect, rhs: Groupn_Agent_V1_HubLanDirect) -> Bool {
+    if lhs.offer != rhs.offer {return false}
+    if lhs._problem != rhs._problem {return false}
+    if lhs.peers != rhs.peers {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -16610,6 +16821,103 @@ nonisolated extension Groupn_Agent_V1_SetAutoUpdateResponse: SwiftProtobuf.Messa
   }
 
   public static func ==(lhs: Groupn_Agent_V1_SetAutoUpdateResponse, rhs: Groupn_Agent_V1_SetAutoUpdateResponse) -> Bool {
+    if lhs.result != rhs.result {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_SetLanDirectRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SetLanDirectRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}enabled\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.enabled) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.enabled != false {
+      try visitor.visitSingularBoolField(value: self.enabled, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_SetLanDirectRequest, rhs: Groupn_Agent_V1_SetLanDirectRequest) -> Bool {
+    if lhs.enabled != rhs.enabled {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_SetLanDirectResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SetLanDirectResponse"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}done\0\u{1}error\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try {
+        var v: Groupn_Agent_V1_Done?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .done(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .done(v)
+        }
+      }()
+      case 2: try {
+        var v: Groupn_Agent_V1_Error?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .error(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .error(v)
+        }
+      }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    switch self.result {
+    case .done?: try {
+      guard case .done(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    }()
+    case .error?: try {
+      guard case .error(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    }()
+    case nil: break
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_SetLanDirectResponse, rhs: Groupn_Agent_V1_SetLanDirectResponse) -> Bool {
     if lhs.result != rhs.result {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

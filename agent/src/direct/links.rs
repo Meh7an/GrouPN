@@ -26,7 +26,7 @@ use tokio::{
 use tracing::{info, warn};
 
 use super::{
-    Candidates,
+    Board, Candidates, LinkState,
     tracker::{PROBE_EVERY, Sample, Step, Tracker},
 };
 use crate::parts::{BackendError, DirectLink, TunnelBackend};
@@ -42,12 +42,14 @@ const CHECK_READINGS: u64 = 5;
 const REOPEN_AFTER: Duration = Duration::from_secs(300);
 
 /// Keeps a direct link to the peers of each hub in `candidates`, starting over whenever `paths`
-/// changes, until either ends; then every link is closed. `hubs` reads the saved profiles.
+/// changes, until either ends; then every link is closed. `hubs` reads the saved profiles, and
+/// `board` is told which peers are direct.
 pub(crate) async fn run<W, H, F>(
     tunnel: W,
     mut candidates: watch::Receiver<Candidates>,
     mut paths: watch::Receiver<PhysicalPath>,
     hubs: H,
+    board: Board,
 ) where
     W: TunnelBackend,
     H: Fn() -> F + Send + 'static,
@@ -98,8 +100,10 @@ pub(crate) async fn run<W, H, F>(
                 }
             }
         }
+        board.set_links(links.states());
     }
     links.close().await;
+    board.set_links(BTreeMap::new());
 }
 
 /// Every hub's direct link.
@@ -116,6 +120,8 @@ struct HubLink<L> {
     /// `None` while it waits to be opened again.
     link: Option<L>,
     reopen_at: Instant,
+    /// Why it could not be opened or was closed; `None` once it is open.
+    problem: Option<String>,
     peers: Vec<Peer>,
 }
 
@@ -193,6 +199,7 @@ impl<W: TunnelBackend> Links<W> {
                 spec,
                 link: None,
                 reopen_at: now,
+                problem: None,
                 peers: Vec::new(),
             });
             hub.follow(peers, now).await;
@@ -227,6 +234,13 @@ impl<W: TunnelBackend> Links<W> {
         }
     }
 
+    fn states(&self) -> BTreeMap<ProfileId, LinkState> {
+        self.hubs
+            .iter()
+            .map(|(id, hub)| (*id, hub.state()))
+            .collect()
+    }
+
     async fn close(&mut self) {
         for hub in self.hubs.values_mut() {
             hub.close().await;
@@ -257,6 +271,20 @@ fn usable(peers: &[DirectPeer], hub: &HubProfile, routed: &[Ipv4Network]) -> Vec
 }
 
 impl<L: DirectLink> HubLink<L> {
+    /// What the status shows of it. A closed link has every peer on the hub path.
+    fn state(&self) -> LinkState {
+        let direct = |peer: &&Peer| self.link.is_some() && peer.tracker.is_direct();
+        LinkState {
+            problem: self.problem.clone(),
+            peers: self
+                .peers
+                .iter()
+                .filter(direct)
+                .map(|peer| peer.address)
+                .collect(),
+        }
+    }
+
     /// Drops the peers `named` leaves out.
     async fn keep_only(&mut self, named: &[DirectPeer]) {
         let mut index = 0;
@@ -318,6 +346,7 @@ impl<L: DirectLink> HubLink<L> {
             Ok(link) => {
                 info!(slot = %self.slot, peers = spec.peers.len(), "the LAN direct link is open");
                 self.link = Some(link);
+                self.problem = None;
             }
             Err(error) => {
                 warn!(
@@ -325,6 +354,7 @@ impl<L: DirectLink> HubLink<L> {
                     "the LAN direct link could not be opened; its peers stay on the hub path"
                 );
                 self.reopen_at = now + REOPEN_AFTER;
+                self.problem = Some(error.to_string());
             }
         }
     }
@@ -426,6 +456,7 @@ impl<L: DirectLink> HubLink<L> {
         warn!(slot = %self.slot, %error, "the LAN direct link failed and is closed");
         self.close().await;
         self.reopen_at = Instant::now() + REOPEN_AFTER;
+        self.problem = Some(error.to_string());
     }
 
     async fn close(&mut self) {
@@ -449,7 +480,10 @@ async fn renew(link: &mut impl DirectLink, peer: &PeerSpec) -> Result<(), Backen
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use shared::{Exit, Profile, Selection, WgPublicKey, direct::PairAccess};
+    use shared::{
+        Exit, Profile, Selection, WgPublicKey,
+        direct::{HubLanDirect, PairAccess},
+    };
     use tokio::time::sleep;
 
     use super::*;
@@ -498,6 +532,7 @@ mod tests {
         saved: Arc<Mutex<HubProfile>>,
         candidates: watch::Sender<Candidates>,
         paths: watch::Sender<PhysicalPath>,
+        board: Board,
         task: Scoped,
     }
 
@@ -512,17 +547,31 @@ mod tests {
             let (candidates, candidates_seen) = watch::channel(Self::named(peers));
             let (paths, paths_seen) = watch::channel(PhysicalPath::default());
             let read = Arc::clone(&saved);
-            let task = Scoped::spawn(run(tunnel, candidates_seen, paths_seen, move || {
+            let hubs = move || {
                 let hub = read.lock().unwrap().clone();
                 async move { vec![hub] }
-            }));
+            };
+            let board = Board::default();
+            let task = Scoped::spawn(run(
+                tunnel,
+                candidates_seen,
+                paths_seen,
+                hubs,
+                board.clone(),
+            ));
             Self {
                 link,
                 saved,
                 candidates,
                 paths,
+                board,
                 task,
             }
+        }
+
+        /// The hub's part as the status shows it.
+        fn shown(&self) -> HubLanDirect {
+            self.board.subscribe().borrow().hub(saved().id())
         }
 
         fn named(peers: Vec<DirectPeer>) -> Candidates {
@@ -553,11 +602,13 @@ mod tests {
 
         lab.pass(4, &[12]).await;
         assert_eq!(lab.link.direct(), [TV], "the other one never answered");
+        assert_eq!(lab.shown().peers, [TV]);
 
         lab.pass(4, &[]).await;
         assert_eq!(lab.link.direct(), [TV]);
         lab.pass(4, &[]).await;
         assert!(lab.link.direct().is_empty(), "within 8 s");
+        assert!(lab.shown().peers.is_empty());
 
         lab.pass(4, &[12]).await;
         assert_eq!(lab.link.direct(), [TV], "within 5 s");
@@ -659,11 +710,13 @@ mod tests {
         let lab = Lab::on(tunnel, vec![tv()]);
         lab.pass(200, &[]).await;
         assert_eq!(link.refusals(), 1);
+        assert!(lab.shown().problem.is_some());
 
         link.refuse_opening(false);
         lab.paths.send_replace(PhysicalPath::default());
         lab.pass(5, &[12]).await;
         assert_eq!(link.direct(), [TV]);
+        assert_eq!(lab.shown().problem, None);
     }
 
     #[tokio::test(start_paused = true)]
@@ -676,6 +729,8 @@ mod tests {
 
         assert!(!lab.link.is_open());
         assert!(lab.link.direct().is_empty());
+        let shown = lab.shown();
+        assert!(shown.peers.is_empty() && shown.problem.is_some());
     }
 
     #[tokio::test(start_paused = true)]
@@ -709,6 +764,7 @@ mod tests {
         let Lab {
             link,
             candidates,
+            board,
             mut task,
             ..
         } = lab;
@@ -717,5 +773,7 @@ mod tests {
         task.join().await;
 
         assert!(!link.is_open());
+        let standing = board.subscribe();
+        assert!(standing.borrow().hub(saved().id()).peers.is_empty());
     }
 }

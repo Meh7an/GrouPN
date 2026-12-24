@@ -43,13 +43,13 @@ caller can place only itself.
   a caller by the source address, which WireGuard ties to that device's key. Subnets that a
   computer publishes never count as identity. The API is plain HTTP, because WireGuard already
   encrypts it and proves the caller.
-- **LAN addresses** are for a direct path between devices on one LAN, which the apps do not use
-  yet, so no device sends them today. Once it is on, a device tells its hub the private addresses
-  it has, and the hub shows them only to peers of the same network whose own subnet matches. The
-  hub keeps them in memory for three minutes, never in its database, and logs print them as
-  `[redacted]`. A peer revoked on the hub is dropped within about a minute, or within 10 minutes
-  by a device that cannot reach the hub. An admin can turn the direct path off for the whole hub
-  ([admin.md](admin.md#devices-on-one-lan)).
+- **LAN addresses** are for a direct path between devices on one LAN, which is off until the user
+  of a device turns it on; until then the device sends none. While it is on, a device tells its hub
+  the private addresses it has, and the hub shows them only to peers of the same network whose own
+  subnet matches. The hub keeps them in memory for three minutes, never in its database, and logs
+  print them as `[redacted]`. Turning it off withdraws them. A peer revoked on the hub is dropped
+  within about 20 seconds, or within 10 minutes by a device that cannot reach the hub. An admin can
+  turn the direct path off for the whole hub ([admin.md](admin.md#devices-on-one-lan)).
 - **A direct link gives a peer no more than the hub does.** WireGuard proves who sends a packet but
   not where it may go, so the agent drops everything from a direct link that is not for the
   device's own overlay address: other addresses of the device, networks behind it, and IPv6. On

@@ -127,21 +127,23 @@ pub(super) async fn announce_direct<H: Host + Send + 'static>(
     let Json(announcement) = body?;
     announcement.check()?;
     let shared = state.clone();
-    let peers = state
+    let answer = state
         .as_caller(source, move |conn, host, caller| {
-            let allowed = repo::lan_direct(conn)? && forwarding::enabled(host)?;
+            let offered = repo::lan_direct(conn)? && forwarding::enabled(host)?;
             let active = repo::active_peers(conn)?;
             let mut announcements = shared.announcements();
-            if !allowed {
+            let peers = if offered {
+                let now = Instant::now();
+                announcements.announce(caller.keys.wg_public_key, announcement, now);
+                announcements.peers_of(caller, &active, now)
+            } else {
                 announcements.clear();
-                return Ok(Vec::new());
-            }
-            let now = Instant::now();
-            announcements.announce(caller.keys.wg_public_key, announcement, now);
-            Ok(announcements.peers_of(caller, &active, now))
+                Vec::new()
+            };
+            Ok(DirectPeers { peers, offered })
         })
         .await?;
-    Ok(Json(DirectPeers { peers }))
+    Ok(Json(answer))
 }
 
 /// The stored services as the API shows them, of one peer only when `peer` is given.

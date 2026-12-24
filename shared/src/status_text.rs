@@ -5,10 +5,11 @@ use std::fmt::Write;
 
 use crate::{
     adapter::AdapterStatus,
+    direct::LanDirectOffer,
     status::{
         AdapterEnforcement, AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState,
-        ExitHealth, HealthCheck, PortHealth, ProcessHealth, ReconnectCause, RouteState, Selection,
-        StreamHealth, TunnelHealth,
+        ExitHealth, HealthCheck, PortHealth, ProcessHealth, ProfileStatus, ReconnectCause,
+        RouteState, Selection, StreamHealth, TunnelHealth,
     },
     time::Timestamp,
 };
@@ -68,9 +69,46 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
     if status.services_kept > 0 && status.connection != ConnectionState::Off {
         line("services", format!("{} kept", status.services_kept));
     }
+    if let Some(on) = status.lan_direct {
+        line("lan direct", lan_direct_text(on, &status.profiles));
+    }
     if let Some(health) = &status.health {
         for (name, value) in health_lines(health, now) {
             line(name, value);
+        }
+    }
+    text
+}
+
+/// What the LAN direct line says: off, or the peers that are direct now and why a hub takes no
+/// part.
+fn lan_direct_text(on: bool, hubs: &[ProfileStatus]) -> String {
+    if !on {
+        return "off".to_owned();
+    }
+    let direct: Vec<String> = hubs
+        .iter()
+        .flat_map(|hub| &hub.lan_direct.peers)
+        .map(ToString::to_string)
+        .collect();
+    let mut text = if direct.is_empty() {
+        "on, no peer is direct now".to_owned()
+    } else {
+        format!("on, direct now: {}", direct.join(", "))
+    };
+    for hub in hubs {
+        let name = &hub.name;
+        if let Some(problem) = &hub.lan_direct.problem {
+            let _ = write!(text, "; {name}: {problem}");
+        }
+        match hub.lan_direct.offer {
+            Some(LanDirectOffer::TurnedOff) => {
+                let _ = write!(text, "; {name} has it turned off");
+            }
+            Some(LanDirectOffer::TooOld) => {
+                let _ = write!(text, "; {name} is too old for it");
+            }
+            Some(LanDirectOffer::Offered) | None => {}
         }
     }
     text
@@ -336,6 +374,7 @@ fn bytes(count: u64) -> String {
 mod tests {
     use super::*;
     use crate::{
+        direct::HubLanDirect,
         profile::{Exit, Profile},
         rules::RuleCounts,
         status::Routes,
@@ -384,6 +423,7 @@ mod tests {
             health: None,
             profiles: Vec::new(),
             max_profiles: 0,
+            lan_direct: None,
         };
 
         let text = self::status(&status, at(60));
@@ -421,6 +461,7 @@ mod tests {
             health: None,
             profiles: Vec::new(),
             max_profiles: 0,
+            lan_direct: None,
         };
 
         let text = self::status(&status, at(3));
@@ -446,7 +487,65 @@ mod tests {
             health: None,
             profiles: Vec::new(),
             max_profiles: 0,
+            lan_direct: None,
         }
+    }
+
+    fn hub(name: &str, lan_direct: HubLanDirect) -> ProfileStatus {
+        ProfileStatus {
+            id: crate::ProfileId::from_hub_key(crate::WgPublicKey::from_bytes([1; 32])),
+            name: name.parse().unwrap(),
+            overlay: "10.66.0.0/24".parse().unwrap(),
+            address: "10.66.0.22".parse().unwrap(),
+            slot: crate::tunnel::Slot::FIRST,
+            selected: true,
+            connection: ConnectionState::Off,
+            refused: None,
+            exit_up: None,
+            lan_direct,
+        }
+    }
+
+    #[test]
+    fn test_status_says_which_peers_are_direct_and_why_a_hub_takes_no_part() {
+        let part = |offer| HubLanDirect {
+            offer: Some(offer),
+            ..HubLanDirect::default()
+        };
+        let status = |lan_direct, profiles| AgentStatus {
+            lan_direct,
+            profiles,
+            ..off_keeping(0)
+        };
+        let direct = HubLanDirect {
+            peers: vec!["10.66.0.12".parse().unwrap()],
+            ..part(LanDirectOffer::Offered)
+        };
+        let blocked = HubLanDirect {
+            problem: Some("nft is not installed".to_owned()),
+            ..part(LanDirectOffer::Offered)
+        };
+        let hubs = vec![
+            hub("home", direct),
+            hub("office", part(LanDirectOffer::TurnedOff)),
+            hub("lab", part(LanDirectOffer::TooOld)),
+            hub("den", blocked),
+            hub("away", HubLanDirect::default()),
+        ];
+
+        let on = self::status(&status(Some(true), hubs.clone()), at(0));
+        let off = self::status(&status(Some(false), hubs), at(0));
+        let older = self::status(&status(None, Vec::new()), at(0));
+
+        assert!(
+            on.contains(
+                "lan direct  on, direct now: 10.66.0.12; office has it turned off; \
+                 lab is too old for it; den: nft is not installed\n"
+            ),
+            "{on}"
+        );
+        assert!(off.contains("lan direct  off\n"), "{off}");
+        assert!(!older.contains("lan direct"), "{older}");
     }
 
     fn adapter(name: &str, carries: bool) -> AdapterStatus {

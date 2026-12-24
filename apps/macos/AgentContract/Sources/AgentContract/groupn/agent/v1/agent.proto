@@ -149,6 +149,10 @@ service Agent {
   rpc RenameProfile(RenameProfileRequest) returns (RenameProfileResponse);
   // Disconnects and forgets a profile that is not the selected one.
   rpc RemoveProfile(RemoveProfileRequest) returns (RemoveProfileResponse);
+
+  // Turns LAN direct on or off for this device (revision 26). Off, every peer that is direct goes
+  // back to its hub at once. AgentStatus shows the switch, and what each hub and peer does.
+  rpc SetLanDirect(SetLanDirectRequest) returns (SetLanDirectResponse);
 }
 
 // The result of a call that returns nothing else.
@@ -471,6 +475,9 @@ message AgentStatus {
   repeated ProfileStatus profiles = 12;
   // How many hub profiles the device can hold (revision 25); 0 from an agent that does not say.
   uint32 max_profiles = 13;
+  // Whether the user has LAN direct on for this device (revision 26); unset from an agent before
+  // revision 26, which has no switch for it.
+  optional bool lan_direct = 14;
 }
 
 // One hub profile (revision 23).
@@ -498,6 +505,33 @@ message ProfileStatus {
   // Unset while the exit is not kept, or was not tried yet, and from an agent before
   // revision 25.
   optional bool exit_up = 9;
+  // LAN direct on this hub (revision 26).
+  HubLanDirect lan_direct = 10;
+}
+
+// Whether a hub takes part in LAN direct, by its last answer.
+enum LanDirectOffer {
+  // The hub was not asked: LAN direct is off on this device, the hub is not connected or did not
+  // answer yet, or this device is on no LAN.
+  LAN_DIRECT_OFFER_UNSPECIFIED = 0;
+  // It names the peers that may share a LAN with this device.
+  LAN_DIRECT_OFFER_OFFERED = 1;
+  // It is turned off there, or the hub forwards nothing between its devices.
+  LAN_DIRECT_OFFER_TURNED_OFF = 2;
+  // The hub is older than the feature.
+  LAN_DIRECT_OFFER_TOO_OLD = 3;
+}
+
+// LAN direct on one hub: traffic between two of its devices on one LAN goes straight from one to
+// the other, still encrypted, and not through the hub.
+message HubLanDirect {
+  LanDirectOffer offer = 1;
+  // Why this device cannot open its direct link for this hub, in one English sentence, for display
+  // only; unset while nothing is wrong.
+  optional string problem = 2;
+  // The overlay addresses of the peers whose traffic goes over the LAN now, such as "10.67.0.12".
+  // Their LAN addresses are never sent.
+  repeated string peers = 3;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -1777,6 +1811,17 @@ message SetAutoUpdateRequest {
 }
 
 message SetAutoUpdateResponse {
+  oneof result {
+    Done done = 1;
+    Error error = 2;
+  }
+}
+
+message SetLanDirectRequest {
+  bool enabled = 1;
+}
+
+message SetLanDirectResponse {
   oneof result {
     Done done = 1;
     Error error = 2;

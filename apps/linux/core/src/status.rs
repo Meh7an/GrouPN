@@ -1210,6 +1210,7 @@ pub(crate) mod tests {
             health: None,
             profiles: Vec::new(),
             max_profiles: 8,
+            lan_direct: Some(true),
         }
     }
 
@@ -1228,6 +1229,7 @@ pub(crate) mod tests {
             health: None,
             profiles: Vec::new(),
             max_profiles: 8,
+            lan_direct: Some(true),
         }
     }
 

@@ -93,6 +93,32 @@ async fn test_info_and_status_of_a_ready_agent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_lan_direct_is_switched_and_status_names_the_direct_peer() {
+    let agent = Fake::agent(Scenario::Connected);
+    agent.set_direct("nas-04", true).unwrap();
+    let fake = Fake::serve(agent.clone());
+    let line = |fake: &Fake| {
+        let text = stdout(&fake.groupn(&["status"]));
+        let line = text.lines().find(|line| line.starts_with("lan direct"));
+        line.map(str::to_owned)
+    };
+    assert_eq!(
+        line(&fake).unwrap(),
+        "lan direct  on, direct now: 10.66.0.24"
+    );
+
+    let off = fake.groupn(&["lan-direct", "off"]);
+    assert!(off.status.success(), "{}", stderr(&off));
+    assert_eq!(line(&fake).unwrap(), "lan direct  off");
+    assert!(fake.groupn(&["lan-direct", "on"]).status.success());
+    assert!(line(&fake).unwrap().contains("direct now"));
+
+    agent.set_lan_direct_as(None);
+    assert_eq!(line(&fake), None, "an agent before it");
+    assert!(!fake.groupn(&["lan-direct", "on"]).status.success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_status_and_diagnostics_show_a_crash_loop() {
     let fake = Fake::start(Scenario::CrashLoop);
     let status = fake.groupn(&["status"]);

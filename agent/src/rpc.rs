@@ -245,6 +245,7 @@ impl AgentService {
         if let Err(error) = handle.resume(resumed).await {
             warn!(%error, "the saved state was refused");
         }
+        handle.lan_direct().set_enabled(saved.lan_direct_on());
         let connecting = handle.clone();
         tokio::spawn(async move {
             if connect && let Err(error) = connecting.connect(None).await {
@@ -277,6 +278,7 @@ impl AgentService {
     #[must_use]
     pub fn embedded(handle: AgentHandle, store: Store, saved: Saved) -> Self {
         let (_never_stopping, stopping) = watch::channel(false);
+        handle.lan_direct().set_enabled(saved.lan_direct_on());
         Self {
             inner: Arc::new(Inner {
                 handle,
@@ -327,8 +329,9 @@ impl AgentService {
         Scoped::spawn(sync::run(self.clone()))
     }
 
-    /// Starts announcing `lans`, this device's addresses, to the hubs it is connected to, and
-    /// returns the peers each names ([`direct`]); it stops when the returned task is dropped.
+    /// Starts announcing `lans`, this device's addresses, to the hubs it is connected to while
+    /// LAN direct is on, and returns the peers each names ([`direct`]); it stops when the
+    /// returned task is dropped.
     #[must_use]
     pub fn spawn_direct(
         &self,
@@ -341,6 +344,7 @@ impl AgentService {
             self.companion.clone(),
             SystemClock,
             sender,
+            self.handle().lan_direct().clone(),
         );
         (Scoped::spawn(run), candidates)
     }
@@ -360,7 +364,8 @@ impl AgentService {
             let service = service.clone();
             async move { service.saved_hubs().await }
         };
-        Scoped::spawn(direct::links::run(tunnel, candidates, paths, hubs))
+        let board = self.handle().lan_direct().clone();
+        Scoped::spawn(direct::links::run(tunnel, candidates, paths, hubs, board))
     }
 
     pub(crate) fn status(&self) -> watch::Receiver<AgentStatus> {
@@ -1049,6 +1054,17 @@ impl AgentService {
     /// whatever runs now.
     pub async fn saved_hubs(&self) -> Vec<HubProfile> {
         self.saved().await.hubs()
+    }
+
+    /// Turns LAN direct on or off for this device and saves it. Off, every peer goes back to its
+    /// hub at once. This happens before the saved state is free, which a dialling agent can hold
+    /// for seconds; what is saved is then the last of several calls.
+    pub async fn switch_lan_direct(&self, on: bool) {
+        let board = self.handle().lan_direct();
+        board.set_enabled(on);
+        let mut saved = self.saved().await;
+        saved.lan_direct = Some(board.is_enabled());
+        self.save(&saved);
     }
 
     /// Saves that the user left the selected profile connected, without connecting it: for a
@@ -1883,6 +1899,20 @@ impl v1::agent_server::Agent for AgentService {
             set_auto_update_response,
             Done,
             result
+        )
+    }
+
+    async fn set_lan_direct(
+        &self,
+        request: Request<v1::SetLanDirectRequest>,
+    ) -> Result<Response<v1::SetLanDirectResponse>, Status> {
+        self.switch_lan_direct(request.into_inner().enabled).await;
+        reply!(
+            self,
+            SetLanDirectResponse,
+            set_lan_direct_response,
+            Done,
+            Ok::<_, Fault>(v1::Done {})
         )
     }
 

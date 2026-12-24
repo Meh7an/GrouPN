@@ -4,6 +4,7 @@ use shared::{
     AdapterEnforcement, AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState, Exit,
     ExitFailure, ExitHealth, HealthCheck, PortHealth, ProcessEntry, ProcessHealth, Profile,
     ProfileStatus, ReconnectCause, RouteState, Routes, Selection, StreamHealth, TunnelHealth,
+    direct::{HubLanDirect, LanDirectOffer},
     tunnel::Slot,
 };
 
@@ -48,6 +49,12 @@ enum_mapping!(RouteState <=> RouteState {
     Waiting <=> Waiting,
     Unreachable <=> Unreachable,
     Bypassed <=> Bypassed,
+});
+
+enum_mapping!(LanDirectOffer <=> LanDirectOffer {
+    Offered <=> Offered,
+    TurnedOff <=> TurnedOff,
+    TooOld <=> TooOld,
 });
 
 impl From<Selection> for v1::Selection {
@@ -473,7 +480,37 @@ impl From<AgentStatus> for v1::AgentStatus {
             adapter_enforcement: v1::AdapterEnforcement::from(status.adapter_enforcement).into(),
             profiles: encode_all(status.profiles),
             max_profiles: status.max_profiles,
+            lan_direct: status.lan_direct,
         }
+    }
+}
+
+impl From<HubLanDirect> for v1::HubLanDirect {
+    fn from(state: HubLanDirect) -> Self {
+        Self {
+            offer: state.offer.map(EnumField::encode).unwrap_or_default(),
+            problem: state.problem,
+            peers: state.peers.iter().map(ToString::to_string).collect(),
+        }
+    }
+}
+
+impl TryFrom<v1::HubLanDirect> for HubLanDirect {
+    type Error = MappingError;
+
+    fn try_from(state: v1::HubLanDirect) -> Result<Self, Self::Error> {
+        let asked = state.offer != i32::from(v1::LanDirectOffer::Unspecified);
+        Ok(Self {
+            offer: asked
+                .then(|| LanDirectOffer::decode(state.offer, "HubLanDirect.offer"))
+                .transpose()?,
+            problem: state.problem,
+            peers: state
+                .peers
+                .iter()
+                .map(|address| parse_address(address, "HubLanDirect.peers"))
+                .collect::<Result<_, _>>()?,
+        })
     }
 }
 
@@ -489,6 +526,7 @@ impl From<ProfileStatus> for v1::ProfileStatus {
             connection: Some(status.connection.into()),
             refused: status.refused,
             exit_up: status.exit_up,
+            lan_direct: Some(status.lan_direct.into()),
         }
     }
 }
@@ -513,6 +551,7 @@ impl TryFrom<v1::ProfileStatus> for ProfileStatus {
             connection: convert(status.connection, "ProfileStatus.connection")?,
             refused: status.refused,
             exit_up: status.exit_up,
+            lan_direct: convert_optional(status.lan_direct)?.unwrap_or_default(),
         })
     }
 }
@@ -538,6 +577,7 @@ impl TryFrom<v1::AgentStatus> for AgentStatus {
             health: convert_optional(status.health)?,
             profiles: convert_all(status.profiles)?,
             max_profiles: status.max_profiles,
+            lan_direct: status.lan_direct,
         })
     }
 }

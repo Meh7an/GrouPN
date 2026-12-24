@@ -1223,6 +1223,30 @@ async fn test_restart_restores_profile_rules_and_connection() {
     second.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn test_lan_direct_is_off_until_switched_shown_and_kept_across_a_restart() {
+    let place = Place::new();
+    let mut first = place.serve().await;
+    first.until(|status| status.lan_direct == Some(false)).await;
+    let answer = first
+        .client
+        .set_lan_direct(v1::SetLanDirectRequest { enabled: true })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        answer.result,
+        Some(v1::set_lan_direct_response::Result::Done(v1::Done {}))
+    );
+    first.until(|status| status.lan_direct == Some(true)).await;
+    assert_eq!(place.saved().lan_direct, Some(true));
+    first.stop().await;
+
+    let mut second = place.serve().await;
+    second.until(|status| status.lan_direct == Some(true)).await;
+    second.stop().await;
+}
+
 /// Waits until the runtime folder has `name`.
 async fn until_file(place: &Place, name: &str) {
     let path = place.run.path().join(name);

@@ -129,6 +129,9 @@ pub struct Saved {
     /// M2.1); absent while there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<HubProfile>,
+    /// Whether LAN direct is on (v0.3 M3.3); absent until the user switches it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_direct: Option<bool>,
     /// Fields a newer build wrote, kept for it.
     #[serde(flatten)]
     pub unknown: Unknown,
@@ -148,6 +151,12 @@ pub enum Imported {
 }
 
 impl Saved {
+    /// Whether LAN direct is on: as the user left it, and off until they switch it, since the
+    /// apps have no switch for it yet.
+    pub fn lan_direct_on(&self) -> bool {
+        self.lan_direct.unwrap_or(false)
+    }
+
     /// The selected profile as a hub profile; `None` without one.
     pub fn selected_hub(&self) -> Option<HubProfile> {
         let profile = self.profile.clone()?;
@@ -362,6 +371,7 @@ impl Default for Saved {
             directory: Directory::default(),
             hub: None,
             profiles: Vec::new(),
+            lan_direct: None,
             unknown: Unknown::default(),
         }
     }
@@ -666,6 +676,22 @@ mod tests {
         .unwrap();
         let back: Saved = serde_json::from_value(written).unwrap();
         assert_eq!(back, full_state_0_3());
+    }
+
+    #[test]
+    fn test_lan_direct_is_off_until_switched_and_then_as_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        assert!(!store.load().unwrap().lan_direct_on());
+        for on in [true, false] {
+            let state = Saved {
+                lan_direct: Some(on),
+                ..saved()
+            };
+            store.save(&state).unwrap();
+            assert_eq!(store.load().unwrap(), state);
+            assert_eq!(state.lan_direct_on(), on);
+        }
     }
 
     #[test]

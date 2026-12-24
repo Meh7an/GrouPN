@@ -128,6 +128,7 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn adapters never ADAPTER` | Never uses the adapter for the tunnel or direct traffic |
 | `groupn adapters auto ADAPTER` | Takes the adapter's rule away |
 | `groupn run [--via-vpn\|--via HUB\|--direct] -- APP [ARGS]` | Linux: starts an application in the group of its application rule's list, or of the flag's |
+| `groupn lan-direct on\|off` | Lets this device and others on the same local network reach each other without the hub, or not; `status` shows who is direct. See [admin.md](admin.md#devices-on-one-lan) for firewall rules |
 | `groupn update [on\|off\|check]` | How automatic updates stand; turns them on or off; checks now |
 | `groupn diagnostics [--out FILE]` | Saves a diagnostics report; `-` prints it |
 | `groupn admin ...` | Admin actions; see [admin.md](admin.md) |

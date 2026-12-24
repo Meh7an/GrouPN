@@ -1,11 +1,11 @@
 //! The fake LAN that ListPeers and ListServices answer with: the design's sample peers on
 //! 10.66.0.x, with presence and reachability the console can change.
 
-use std::{fmt, num::NonZeroU16};
+use std::{fmt, net::Ipv4Addr, num::NonZeroU16};
 
 use shared::{
-    AccessLevel, AdminAction, DeviceKind, HostNumber, LocalService, Peer, PeerName, PeerStatus,
-    Presence, Protocol, Reachability, ServiceEntry, ServiceSpec, Timestamp,
+    AccessLevel, AdminAction, DeviceKind, HostNumber, LocalService, Overlay, Peer, PeerName,
+    PeerStatus, Presence, Protocol, Reachability, ServiceEntry, ServiceSpec, Timestamp,
     api::{ApiError, PeerList, ServiceList},
 };
 
@@ -27,6 +27,8 @@ enum Seen {
 struct FakePeer {
     peer: Peer,
     seen: Seen,
+    /// Whether it shares this device's LAN, so its traffic goes over it while it is online.
+    direct: bool,
 }
 
 /// A reachability set from the console: [`Lan::set_reachability`] stamps it with a time.
@@ -215,6 +217,29 @@ impl Lan {
         Ok(())
     }
 
+    /// Puts a peer on this device's LAN, or takes it off.
+    ///
+    /// # Errors
+    /// [`NotOnLan`] for a name the LAN does not hold.
+    pub fn set_direct(&mut self, name: &str, direct: bool) -> Result<(), NotOnLan> {
+        let fake = self
+            .peers
+            .iter_mut()
+            .find(|fake| fake.peer.name().as_str() == name)
+            .ok_or_else(|| NotOnLan(format!("peer {name}")))?;
+        fake.direct = direct;
+        Ok(())
+    }
+
+    /// The addresses on `overlay` of the online peers on this device's LAN.
+    pub fn direct(&self, overlay: Overlay) -> Vec<Ipv4Addr> {
+        self.peers
+            .iter()
+            .filter(|fake| fake.direct && matches!(fake.seen, Seen::Online { .. }))
+            .map(|fake| fake.peer.address(overlay))
+            .collect()
+    }
+
     /// Returns the peer other than `except` that uses `host`.
     pub fn used_by(&self, host: HostNumber, except: &PeerName) -> Option<&PeerName> {
         self.peers
@@ -246,6 +271,7 @@ impl Lan {
                 FakePeer {
                     peer: device.clone(),
                     seen: Seen::Online { seconds_ago: 0 },
+                    direct: false,
                 },
             ),
         }
@@ -310,6 +336,7 @@ impl Lan {
             AdminAction::AddPeer { peer } => self.peers.push(FakePeer {
                 peer: peer.clone(),
                 seen: Seen::Offline { last_seen: None },
+                direct: false,
             }),
             AdminAction::RevokePeer { name } => {
                 self.peers.retain(|fake| fake.peer.name() != name);
@@ -409,7 +436,11 @@ fn fake_peer(name: &str, kind: DeviceKind, host: u8, subnets: &[&str], seen: See
             .collect(),
     )
     .expect("a sample peer is valid");
-    FakePeer { peer, seen }
+    FakePeer {
+        peer,
+        seen,
+        direct: false,
+    }
 }
 
 fn entry(

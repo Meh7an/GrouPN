@@ -204,6 +204,7 @@ mod tests {
             connection,
             refused: None,
             exit_up: None,
+            lan_direct: Default::default(),
         }
     }
 

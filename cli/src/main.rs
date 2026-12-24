@@ -121,6 +121,11 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Lets this device and others on the same local network reach each other without the hub, or
+    /// not; the traffic stays encrypted. `status` shows who is direct. Off, traffic between them
+    /// can pause for a few seconds. On Linux, firewall rules that name `groupn` do not cover this
+    /// link: name `groupn-d0` as well.
+    LanDirect { state: SwitchArg },
     /// Automatic updates: how they stand, on or off for this device, or a check now.
     Update {
         #[command(subcommand)]
@@ -238,6 +243,12 @@ impl From<ExitArg> for v1::Exit {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum SwitchArg {
+    On,
+    Off,
+}
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum ListArg {
     Always,
@@ -330,6 +341,16 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Run(args) => run::run(&mut client, args).await,
         Command::Admin(args) => admin::run(&mut client, args).await,
         Command::Diagnostics { out } => diagnostics(&mut client, out).await,
+        Command::LanDirect { state } => {
+            let request = v1::SetLanDirectRequest {
+                enabled: state == SwitchArg::On,
+            };
+            let answer = client.set_lan_direct(request).await?;
+            done(answer.into_inner().result.map(|result| match result {
+                v1::set_lan_direct_response::Result::Done(_) => Ok(()),
+                v1::set_lan_direct_response::Result::Error(error) => Err(error),
+            }))
+        }
         Command::Update { action } => update(&mut client, action).await,
         Command::Hub(_) => unreachable!("hub commands return before the agent is reached"),
     }

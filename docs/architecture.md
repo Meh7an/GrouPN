@@ -210,17 +210,23 @@ peers.
 
 ### Devices on one LAN
 
-A direct path between two devices on the same LAN is built for Linux, macOS, Windows and Android, but
-no release turns it on yet: agents announce nothing, and all traffic between devices goes through
-the hub. Only a build with the cargo feature `lan-direct` uses it.
+Two devices on the same LAN can send each other their traffic directly, on Linux, macOS, Windows and
+Android. Each device has one switch for this, for all its hubs, which the agent keeps in its state.
+It is off until the user turns it on (`groupn lan-direct on`); the apps do not show it yet. While it
+is off, the agent announces nothing, and all traffic between devices goes through the hub. Turning
+it off withdraws what was announced and moves every direct peer back to its hub at once.
 
-Once it is on, an agent tells each connected hub's companion, every minute and whenever its
+While it is on, an agent tells each connected hub's companion, every 20 seconds and whenever its
 network changes, the private IPv4 addresses of its wired and Wi-Fi adapters (four at most) and the
 UDP port of its direct link for that hub: 51830 for the first hub, up to 51837. No other port is
 accepted, on the hub or by a peer. The companion keeps this in memory for three minutes and answers
 with the peers whose subnets match, with their keys and what the hub lets the pair send each other.
 A shared subnet is only a hint, since many homes use the same range; the WireGuard handshake with
 the peer's key is the proof.
+
+The answer also says when the hub's own switch is off. A hub older than this feature has no such
+call; it is asked again every 60 seconds. The agent's status has, for each hub, which of these holds,
+why this device cannot open its direct link if that failed, and which peers are direct now.
 
 The hub's answer is a lease. A peer that is revoked, or that the hub no longer names, is dropped at
 the next round. While the hub cannot be reached, its last answer holds for 10 minutes, time asleep

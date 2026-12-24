@@ -10,6 +10,7 @@ use shared::{
 
 use crate::{
     FakeAgent, Fault, HealthMode, ParseError, Phase,
+    agent::hubs::HubPart,
     lan::{NotOnLan, Probe},
 };
 
@@ -24,6 +25,10 @@ commands:
   hubs <count>       hold that many hubs, 1 to 8: the selected one and samples beside it
   hub <name> up | down                           whether a hub answers, on or off
   peer <name> online | offline                   change a peer's presence
+  peer <name> direct | through-hub               put a peer on this device's LAN, or take it off
+  lan-direct on | off | older                    the LAN direct switch, or an agent before it
+  lan-direct <hub> offered | off | too-old | blocked
+                                                 a hub's part in it; blocked: no nftables here
   service <peer> <port> reachable | unreachable | checking | unchecked
                                                  change what the last probe found
   lan sample | lan empty                         the sample peers and services, or none
@@ -63,6 +68,18 @@ pub enum Command {
     Presence {
         peer: String,
         online: bool,
+    },
+    /// Puts a peer on this device's LAN (`true`), or takes it off.
+    Direct {
+        peer: String,
+        direct: bool,
+    },
+    /// Turns LAN direct on or off; `None` plays an agent from before it.
+    LanDirect(Option<bool>),
+    /// Sets what a hub does with LAN direct.
+    HubPart {
+        hub: String,
+        part: HubPart,
     },
     /// Sets what the last probe of a peer's service found.
     Probe {
@@ -121,6 +138,17 @@ impl FromStr for Command {
             ["peer", peer, state @ ("online" | "offline")] => Self::Presence {
                 peer: (*peer).to_owned(),
                 online: *state == "online",
+            },
+            ["peer", peer, state @ ("direct" | "through-hub")] => Self::Direct {
+                peer: (*peer).to_owned(),
+                direct: *state == "direct",
+            },
+            ["lan-direct", "on"] => Self::LanDirect(Some(true)),
+            ["lan-direct", "off"] => Self::LanDirect(Some(false)),
+            ["lan-direct", "older"] => Self::LanDirect(None),
+            ["lan-direct", hub, part] => Self::HubPart {
+                hub: (*hub).to_owned(),
+                part: hub_part(part)?,
             },
             ["service", peer, port, state] => Self::Probe {
                 peer: (*peer).to_owned(),
@@ -284,6 +312,18 @@ fn enforcement(word: &str) -> Result<Enforcement, ParseError> {
     }
 }
 
+fn hub_part(word: &str) -> Result<HubPart, ParseError> {
+    match word {
+        "offered" => Ok(HubPart::Offered),
+        "off" => Ok(HubPart::TurnedOff),
+        "too-old" => Ok(HubPart::TooOld),
+        "blocked" => Ok(HubPart::Blocked),
+        _ => Err(ParseError::new(format!(
+            "{word:?} is not offered, off, too-old or blocked"
+        ))),
+    }
+}
+
 fn probe(word: &str) -> Result<Probe, ParseError> {
     match word {
         "reachable" => Ok(Probe::Reachable),
@@ -345,6 +385,9 @@ pub fn apply(agent: &FakeAgent, command: Command) -> Result<String, Refusal> {
                 if online { "online" } else { "offline" }
             ));
         }
+        Command::Direct { peer, direct } => agent.set_direct(&peer, direct)?,
+        Command::LanDirect(state) => agent.set_lan_direct_as(state),
+        Command::HubPart { hub, part } => agent.set_hub_part(&hub, part)?,
         Command::Probe { peer, port, probe } => {
             agent.set_reachability(&peer, port, probe)?;
             return Ok(format!("{peer} port {port}: {probe:?}"));
@@ -404,6 +447,14 @@ pub fn describe(status: &AgentStatus) -> String {
         let hubs: Vec<String> = status.profiles.iter().map(hub).collect();
         line.push_str(&format!(", hubs {}", hubs.join(" and ")));
     }
+    let direct = status
+        .profiles
+        .iter()
+        .map(|hub| hub.lan_direct.peers.len())
+        .sum::<usize>();
+    if direct > 0 {
+        line.push_str(&format!(", {direct} direct on the LAN"));
+    }
     line
 }
 
@@ -457,6 +508,21 @@ mod tests {
             Ok(Command::Presence {
                 peer: "phone-03".to_owned(),
                 online: true
+            })
+        );
+        assert_eq!(
+            "peer nas-04 direct".parse(),
+            Ok(Command::Direct {
+                peer: "nas-04".to_owned(),
+                direct: true
+            })
+        );
+        assert_eq!("lan-direct older".parse(), Ok(Command::LanDirect(None)));
+        assert_eq!(
+            "lan-direct office too-old".parse(),
+            Ok(Command::HubPart {
+                hub: "office".to_owned(),
+                part: HubPart::TooOld
             })
         );
         assert_eq!(

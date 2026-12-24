@@ -544,6 +544,19 @@ public enum Groupn_Agent_V1_Agent: Sendable {
                 type: .unary
             )
         }
+        /// Namespace for "SetLanDirect" metadata.
+        public enum SetLanDirect: Sendable {
+            /// Request type for "SetLanDirect".
+            public typealias Input = Groupn_Agent_V1_SetLanDirectRequest
+            /// Response type for "SetLanDirect".
+            public typealias Output = Groupn_Agent_V1_SetLanDirectResponse
+            /// Descriptor for "SetLanDirect".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "SetLanDirect",
+                type: .unary
+            )
+        }
         /// Descriptors for all methods in the "groupn.agent.v1.Agent" service.
         public static let descriptors: [GRPCCore.MethodDescriptor] = [
             GetAgentInfo.descriptor,
@@ -584,7 +597,8 @@ public enum Groupn_Agent_V1_Agent: Sendable {
             DisconnectProfile.descriptor,
             SelectProfile.descriptor,
             RenameProfile.descriptor,
-            RemoveProfile.descriptor
+            RemoveProfile.descriptor,
+            SetLanDirect.descriptor
         ]
     }
 }
@@ -1537,6 +1551,30 @@ extension Groupn_Agent_V1_Agent {
             deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_RemoveProfileResponse>,
             options: GRPCCore.CallOptions,
             onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_RemoveProfileResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "SetLanDirect" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Turns LAN direct on or off for this device (revision 26). Off, every peer that is direct goes
+        /// > back to its hub at once. AgentStatus shows the switch, and what each hub and peer does.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_SetLanDirectRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_SetLanDirectRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_SetLanDirectResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func setLanDirect<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_SetLanDirectRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_SetLanDirectRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_SetLanDirectResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SetLanDirectResponse>) async throws -> Result
         ) async throws -> Result where Result: Sendable
     }
 
@@ -2917,6 +2955,41 @@ extension Groupn_Agent_V1_Agent {
                 onResponse: handleResponse
             )
         }
+
+        /// Call the "SetLanDirect" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Turns LAN direct on or off for this device (revision 26). Off, every peer that is direct goes
+        /// > back to its hub at once. AgentStatus shows the switch, and what each hub and peer does.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_SetLanDirectRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_SetLanDirectRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_SetLanDirectResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func setLanDirect<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_SetLanDirectRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_SetLanDirectRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_SetLanDirectResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SetLanDirectResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.SetLanDirect.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
     }
 }
 
@@ -4080,6 +4153,36 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
             request: request,
             serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_RemoveProfileRequest>(),
             deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_RemoveProfileResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "SetLanDirect" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Turns LAN direct on or off for this device (revision 26). Off, every peer that is direct goes
+    /// > back to its hub at once. AgentStatus shows the switch, and what each hub and peer does.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_SetLanDirectRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func setLanDirect<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_SetLanDirectRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SetLanDirectResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.setLanDirect(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_SetLanDirectRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_SetLanDirectResponse>(),
             options: options,
             onResponse: handleResponse
         )
@@ -5401,6 +5504,40 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
             metadata: metadata
         )
         return try await self.removeProfile(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "SetLanDirect" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Turns LAN direct on or off for this device (revision 26). Off, every peer that is direct goes
+    /// > back to its hub at once. AgentStatus shows the switch, and what each hub and peer does.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func setLanDirect<Result>(
+        _ message: Groupn_Agent_V1_SetLanDirectRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SetLanDirectResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_SetLanDirectRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.setLanDirect(
             request: request,
             options: options,
             onResponse: handleResponse

@@ -731,6 +731,7 @@ where
                 .find(|(refused, _)| *refused == id)
                 .map(|(_, why)| why.clone())
         };
+        let lan_direct = self.lan_direct.borrow();
         let selected = self.selected_hub().map(|hub| ProfileStatus {
             id: hub.id(),
             name: hub.name.clone(),
@@ -741,6 +742,7 @@ where
             connection: self.state.connection,
             refused: None,
             exit_up: self.state.exit.answers(),
+            lan_direct: lan_direct.hub(hub.id()),
         });
         let others = self.state.others.iter().filter_map(|hub| {
             let id = hub.id();
@@ -761,6 +763,7 @@ where
                 exit_up: running
                     .filter(|other| other.last_dial.is_some())
                     .map(|other| other.exit_up),
+                lan_direct: lan_direct.hub(id),
             })
         });
         selected.into_iter().chain(others).collect()

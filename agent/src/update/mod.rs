@@ -655,6 +655,7 @@ mod tests {
             health: None,
             profiles: Vec::new(),
             max_profiles: 0,
+            lan_direct: None,
         }
     }
 

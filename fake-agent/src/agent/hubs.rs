@@ -4,11 +4,16 @@
 use contract::{AgentError, BundleHub, BundleSummary};
 use shared::{
     ConnectionState, Exit, Overlay, Profile, ProfileId, ProfileName, ProfileNames, ProfileStatus,
-    RuleListKind, Selection, Timestamp, WgPublicKey, tunnel::Slot,
+    RuleListKind, Selection, Timestamp, WgPublicKey,
+    direct::{HubLanDirect, LanDirectOffer},
+    tunnel::Slot,
 };
 
 use super::{FakeAgent, Phase, World};
-use crate::{bundle, lan::Lan};
+use crate::{
+    bundle,
+    lan::{Lan, NotOnLan},
+};
 
 /// The design's sample hubs: the name and overlay of each. lab has home's overlay, so it cannot
 /// connect beside it.
@@ -32,7 +37,25 @@ pub(super) struct Identity {
     pub slot: Slot,
     /// Whether the hub's exit answers; the console changes it.
     pub answers: bool,
+    /// What the hub, or this device's link for it, does with LAN direct.
+    pub lan_direct: HubPart,
 }
+
+/// What a hub does with LAN direct, as the console sets it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HubPart {
+    /// The hub names the peers on this device's LAN.
+    #[default]
+    Offered,
+    TurnedOff,
+    TooOld,
+    /// The hub offers it, and this device cannot open its link.
+    Blocked,
+}
+
+/// What a Linux agent says without nftables.
+const BLOCKED: &str = "setting the direct link's guard: nft is not installed; going direct on the \
+                       LAN needs nftables";
 
 impl Identity {
     pub(super) fn new(hub: &BundleHub, slot: Slot) -> Self {
@@ -41,6 +64,7 @@ impl Identity {
             name: hub.name.clone(),
             slot,
             answers: true,
+            lan_direct: HubPart::default(),
         }
     }
 }
@@ -217,10 +241,55 @@ impl World {
         }
     }
 
+    /// LAN direct on the hub, whose peers are on `lan`: nothing is known unless it is on here and
+    /// the hub is connected with its overlay.
+    fn lan_direct(
+        &self,
+        hub: &Identity,
+        overlay: Overlay,
+        lan: &Lan,
+        carries_overlay: bool,
+    ) -> HubLanDirect {
+        if self.lan_direct != Some(true) || !carries_overlay {
+            return HubLanDirect::default();
+        }
+        let offer = Some(match hub.lan_direct {
+            HubPart::Offered | HubPart::Blocked => LanDirectOffer::Offered,
+            HubPart::TurnedOff => LanDirectOffer::TurnedOff,
+            HubPart::TooOld => LanDirectOffer::TooOld,
+        });
+        let peers = lan.direct(overlay);
+        match hub.lan_direct {
+            HubPart::Offered => HubLanDirect {
+                offer,
+                problem: None,
+                peers,
+            },
+            HubPart::Blocked => HubLanDirect {
+                offer,
+                problem: (!peers.is_empty()).then(|| BLOCKED.to_owned()),
+                peers: Vec::new(),
+            },
+            HubPart::TurnedOff | HubPart::TooOld => HubLanDirect {
+                offer,
+                ..HubLanDirect::default()
+            },
+        }
+    }
+
     /// Every hub as the status shows it, the selected one first.
     pub(super) fn profiles(&self) -> Vec<ProfileStatus> {
-        let status =
-            |hub: &Identity, device: &BundleSummary, connection, selected, refused| ProfileStatus {
+        let status = |hub: &Identity,
+                      device: &BundleSummary,
+                      lan: &Lan,
+                      connection: ConnectionState,
+                      selected: bool| {
+            let carries_overlay = matches!(
+                connection,
+                ConnectionState::Connected { selection, .. }
+                    if !selected || selection.profile.uses_overlay()
+            );
+            ProfileStatus {
                 id: hub.id,
                 name: hub.name.clone(),
                 overlay: device.overlay.network(),
@@ -228,21 +297,24 @@ impl World {
                 slot: hub.slot,
                 selected,
                 connection,
-                refused,
+                refused: None,
                 exit_up: self.exit_up(hub, connection),
-            };
+                lan_direct: self.lan_direct(hub, device.overlay, lan, carries_overlay),
+            }
+        };
         let selected = self
             .hub
             .iter()
             .zip(&self.device)
-            .map(|(hub, device)| status(hub, device, self.connection, true, None));
-        let others = self.others.iter().map(|other| {
-            status(
+            .map(|(hub, device)| status(hub, device, &self.lan, self.connection, true));
+        let others = self.others.iter().map(|other| ProfileStatus {
+            refused: other.refused.clone(),
+            ..status(
                 &other.hub,
                 &other.device,
+                &other.lan,
                 other.connection,
                 false,
-                other.refused.clone(),
             )
         });
         selected.chain(others).collect()
@@ -458,6 +530,40 @@ impl FakeAgent {
         Ok(())
     }
 
+    /// Sets what a hub does with LAN direct.
+    ///
+    /// # Errors
+    /// [`AgentError::ProfileNotFound`] for a hub this device does not have.
+    pub fn set_hub_part(&self, key: &str, part: HubPart) -> Result<(), AgentError> {
+        let mut world = self.world();
+        let id = world.find_hub(key)?;
+        if let Some(other) = world.other(id) {
+            other.hub.lan_direct = part;
+        } else if let Some(hub) = &mut world.hub {
+            hub.lan_direct = part;
+        }
+        self.publish(&world);
+        Ok(())
+    }
+
+    /// Puts a peer of any hub on this device's LAN, or takes it off.
+    ///
+    /// # Errors
+    /// [`NotOnLan`] for a peer no hub holds.
+    pub fn set_direct(&self, peer: &str, direct: bool) -> Result<(), NotOnLan> {
+        let mut world = self.world();
+        let others = world.others.iter_mut().map(|other| &mut other.lan);
+        let on_another = others
+            .map(|lan| lan.set_direct(peer, direct))
+            .any(|set| set.is_ok());
+        let on_selected = world.lan.set_direct(peer, direct);
+        if !on_another {
+            on_selected?;
+        }
+        self.publish(&world);
+        Ok(())
+    }
+
     pub(super) fn connect_hub(&self, key: &str) -> Result<(), AgentError> {
         let mut world = self.begin()?;
         let id = world.find_hub(key)?;
@@ -608,7 +714,7 @@ impl FakeAgent {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{net::Ipv4Addr, time::Duration};
 
     use super::*;
     use crate::{Options, Scenario, Timings};
@@ -655,6 +761,30 @@ mod tests {
         let agent = agent(Scenario::Connected);
         assert_eq!(states(&agent), [row("hub-66", true, true)]);
         assert_eq!(agent.status().max_profiles, 8);
+    }
+
+    #[tokio::test]
+    async fn test_lan_direct_follows_the_switch_the_hub_and_the_peers_presence() {
+        let agent = agent(Scenario::Hubs);
+        let part = |agent: &FakeAgent, hub: usize| agent.status().profiles[hub].lan_direct.clone();
+        agent.set_direct("nas-04", true).unwrap();
+        agent.set_direct("build-01", true).unwrap();
+        assert!(agent.set_direct("nobody", true).is_err());
+        assert_eq!(part(&agent, 0).peers, [Ipv4Addr::new(10, 66, 0, 24)]);
+        assert_eq!(part(&agent, 1).peers, [Ipv4Addr::new(10, 67, 0, 15)]);
+        assert_eq!(part(&agent, 2), HubLanDirect::default(), "lab is off");
+
+        agent.set_hub_part("office", HubPart::TurnedOff).unwrap();
+        assert_eq!(part(&agent, 1).offer, Some(LanDirectOffer::TurnedOff));
+        assert!(part(&agent, 1).peers.is_empty());
+        agent.set_hub_part("home", HubPart::Blocked).unwrap();
+        assert!(part(&agent, 0).problem.is_some() && part(&agent, 0).peers.is_empty());
+        agent.set_hub_part("home", HubPart::Offered).unwrap();
+        agent.set_online("nas-04", false).unwrap();
+        assert!(part(&agent, 0).peers.is_empty());
+
+        agent.set_lan_direct_as(Some(false));
+        assert_eq!(part(&agent, 1), HubLanDirect::default());
     }
 
     #[tokio::test]

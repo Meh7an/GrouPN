@@ -8,6 +8,7 @@ use crate::{
     Ipv4Network, ProfileId, ProfileName,
     adapter::AdapterStatus,
     app::AppId,
+    direct::HubLanDirect,
     profile::{Exit, Profile},
     rules::RuleCounts,
     time::Timestamp,
@@ -86,6 +87,9 @@ pub struct ProfileStatus {
     /// tried yet, and from agents before contract revision 25.
     #[serde(default)]
     pub exit_up: Option<bool>,
+    /// LAN direct on this hub: whether it takes part, and the peers that are direct now.
+    #[serde(default)]
+    pub lan_direct: HubLanDirect,
 }
 
 /// Why the agent is reconnecting.
@@ -368,6 +372,9 @@ pub struct AgentStatus {
     /// How many hub profiles the device can hold; 0 from agents before contract revision 25.
     #[serde(default)]
     pub max_profiles: u32,
+    /// Whether the user has LAN direct on; `None` from agents before contract revision 26.
+    #[serde(default)]
+    pub lan_direct: Option<bool>,
 }
 
 #[cfg(test)]
@@ -468,6 +475,7 @@ mod tests {
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             profiles: Vec::new(),
             max_profiles: 0,
+            lan_direct: Some(true),
             health: Some(HealthCheck {
                 checked_at: Timestamp::from_unix_seconds(1_764_320_160),
                 tunnel: Some(TunnelHealth {

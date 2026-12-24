@@ -666,6 +666,7 @@ pub(crate) mod tests {
                 ConnectionState::Down { .. } => Some(false),
                 _ => None,
             },
+            lan_direct: Default::default(),
         }
     }
 

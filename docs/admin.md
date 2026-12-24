@@ -101,19 +101,20 @@ sudo systemctl enable --now cdn-firewall.service
 
 ### Devices on one LAN
 
-A later release lets two devices on the same LAN talk directly instead of through the hub; the
-apps do not do this yet. The hub names such devices to each other by default. To keep all traffic
-between devices on the hub, turn that off:
+Two devices on the same LAN can talk directly instead of through the hub, once both have it turned
+on (`groupn lan-direct on`; it is off by default). The hub names such devices to each other by
+default. To keep all traffic between devices on the hub, turn that off:
 
 ```sh
 sudo groupn-server lan-direct off
 ```
 
 `lan-direct on` turns it back on. The running companion follows without a restart, and devices
-follow within about a minute, or within 10 minutes while they cannot reach the hub. A hub that
-does not forward between its devices names nobody either way.
+follow within about 20 seconds, or within 10 minutes while they cannot reach the hub. `groupn
+status` on a device then says that the hub has it turned off. A hub that does not forward between
+its devices names nobody either way.
 
-On the devices themselves, once this is on:
+On the devices themselves, while this is on:
 
 - The two devices talk over UDP ports 51830 (the first hub) to 51837. A firewall that keeps track of
   connections needs no rule for this, because both sides send first.

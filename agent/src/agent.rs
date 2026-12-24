@@ -44,6 +44,7 @@ use crate::{
     },
     apps::AppRuleSupport,
     diagnostics::EventLog,
+    direct::{Board, Standing},
     error::Error,
     parts::{
         BackendError, Clock, RoutePolicy, Router, Signal, SystemProbe, Transport, TunnelBackend,
@@ -252,6 +253,7 @@ pub struct AgentHandle {
     events: EventLog,
     physical: watch::Receiver<PhysicalPath>,
     lans: watch::Receiver<Vec<LanAddress>>,
+    lan_direct: Board,
 }
 
 impl AgentHandle {
@@ -464,6 +466,11 @@ impl AgentHandle {
     /// adapter is read, as on Android.
     pub fn lans(&self) -> watch::Receiver<Vec<LanAddress>> {
         self.lans.clone()
+    }
+
+    /// Where LAN direct is switched and says how it stands; the status shows it.
+    pub(crate) fn lan_direct(&self) -> &Board {
+        &self.lan_direct
     }
 
     async fn call(&self, command: impl FnOnce(Reply) -> Command) -> Result<(), Error> {
@@ -697,6 +704,7 @@ pub struct Agent<T, R, W, S, C> {
     events: EventLog,
     physical: watch::Sender<PhysicalPath>,
     lans: watch::Sender<Vec<LanAddress>>,
+    lan_direct: watch::Receiver<Standing>,
     adapters: Adapters,
     probe_reports: mpsc::Receiver<ProbeReport>,
     probe_sender: mpsc::Sender<ProbeReport>,
@@ -721,6 +729,8 @@ enum Event {
     AdapterProbed(ProbeReport),
     /// A check of the exit after a failed dial ended.
     ExitChecked(CheckReport),
+    /// LAN direct was switched, or a hub or a peer changed its part.
+    LanDirect,
     Closed,
 }
 
@@ -745,6 +755,7 @@ where
         let events = EventLog::default();
         let (physical, physical_rx) = watch::channel(state.path.clone());
         let (lans, lans_rx) = watch::channel(Vec::new());
+        let lan_direct = Board::default();
         let (status, status_rx) = watch::channel(AgentStatus {
             connection: ConnectionState::Off,
             selection: None,
@@ -762,6 +773,7 @@ where
             health: None,
             profiles: Vec::new(),
             max_profiles: u32::from(settings.max_profiles),
+            lan_direct: Some(lan_direct.is_enabled()),
         });
         let agent = Self {
             parts,
@@ -776,6 +788,7 @@ where
             events: events.clone(),
             physical,
             lans,
+            lan_direct: lan_direct.subscribe(),
             adapters: Adapters::new(system_source()),
             probe_reports,
             probe_sender,
@@ -790,6 +803,7 @@ where
             events,
             physical: physical_rx,
             lans: lans_rx,
+            lan_direct,
         };
         (agent, handle)
     }
@@ -870,6 +884,7 @@ where
                 () = adapter_wake => Event::AdapterWake,
                 Some(report) = self.probe_reports.recv() => Event::AdapterProbed(report),
                 Some(report) = self.check_reports.recv() => Event::ExitChecked(report),
+                Ok(()) = self.lan_direct.changed() => Event::LanDirect,
             };
             match event {
                 Event::Command(command) => self.handle(command).await,
@@ -920,6 +935,7 @@ where
                     self.exit_checked(report).await;
                     self.health_pass().await;
                 }
+                Event::LanDirect => self.publish(),
                 Event::Closed => {
                     self.shut_down().await;
                     return;
@@ -2339,6 +2355,7 @@ where
             health: state.health.clone(),
             profiles: self.profile_statuses(),
             max_profiles: u32::from(self.settings.max_profiles),
+            lan_direct: Some(self.lan_direct.borrow().is_enabled()),
         };
         let previous = self.status.borrow().connection;
         if std::mem::discriminant(&previous) != std::mem::discriminant(&status.connection) {

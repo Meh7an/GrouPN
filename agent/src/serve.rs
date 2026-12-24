@@ -13,7 +13,6 @@ use tracing::{info, warn};
 use crate::{
     Agent, AgentHandle,
     diagnostics::DiagnosticsSources,
-    direct,
     parts::{Clock, Router, SystemProbe, Transport, TunnelBackend},
     resume::{RunDir, Start},
     rpc::AgentService,
@@ -66,7 +65,7 @@ where
     IO: AsyncRead + AsyncWrite + Connected + Send + Unpin + 'static,
     IO::ConnectInfo: Clone + Send + Sync + 'static,
 {
-    let direct_tunnel = direct::ENABLED.then(|| agent.direct_tunnel());
+    let direct_tunnel = agent.direct_tunnel();
     let running = tokio::spawn(agent.run());
     let (stop, stopping) = watch::channel(false);
     let run_dir = start.run_dir.clone();
@@ -79,11 +78,8 @@ where
         .with_diagnostics(diagnostics)
         .with_updates(updates);
     let sync = service.spawn_sync();
-    let direct = direct_tunnel.map(|tunnel| {
-        let (agreement, candidates) = service.spawn_direct(handing.lans());
-        let links = service.spawn_direct_links(tunnel, handing.paths(), candidates);
-        (agreement, links)
-    });
+    let (agreement, candidates) = service.spawn_direct(handing.lans());
+    let mut links = service.spawn_direct_links(direct_tunnel, handing.paths(), candidates);
     let signal = async {
         shutdown.await;
         info!("stopping");
@@ -94,13 +90,11 @@ where
         .serve_with_incoming_shutdown(incoming, signal)
         .await;
     drop(sync);
-    if let Some((agreement, mut links)) = direct {
-        // The links close themselves once no hub names a peer any more. They go before the hubs'
-        // links are handed over: the next run opens its own.
-        drop(agreement);
-        if timeout(DIRECT_STOP_WAIT, links.join()).await.is_err() {
-            warn!("the LAN direct links did not close within {DIRECT_STOP_WAIT:?}");
-        }
+    // The links close themselves once no hub names a peer any more. They go before the hubs'
+    // links are handed over: the next run opens its own.
+    drop(agreement);
+    if timeout(DIRECT_STOP_WAIT, links.join()).await.is_err() {
+        warn!("the LAN direct links did not close within {DIRECT_STOP_WAIT:?}");
     }
     drop(updating);
     if let Some(run_dir) = run_dir.filter(RunDir::handover_requested) {

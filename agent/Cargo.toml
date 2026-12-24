@@ -52,8 +52,3 @@ backend = { version = "0.1.0", path = "../backend" }
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"
-
-[features]
-# The LAN direct path, for lab builds only: no package, app or release turns it on. Its switch in
-# the apps comes with v0.3 M3.3 and replaces this.
-lan-direct = []

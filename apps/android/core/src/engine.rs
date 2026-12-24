@@ -13,7 +13,6 @@ use agent::{
     apps::AppRuleSupport,
     companion::Companion,
     diagnostics::DiagnosticsSources,
-    direct,
     parts::SystemClock,
     relay_events, relay_network_changes, relay_router_events,
     resume::Left,
@@ -65,7 +64,7 @@ pub struct Engine {
     handle: RwLock<Option<AgentHandle>>,
     service: RwLock<Option<AgentService>>,
     sync: Mutex<Option<Scoped>>,
-    /// The LAN direct path, once [`direct::ENABLED`].
+    /// The LAN direct path, `None` once stopped.
     direct: Mutex<Option<DirectPath>>,
     screen: watch::Sender<bool>,
     running: Mutex<Option<JoinHandle<()>>>,
@@ -194,13 +193,12 @@ impl Engine {
             });
         let sync = service.spawn_sync();
         let screen = watch::Sender::new(true);
-        let direct = direct::ENABLED
-            .then(|| DirectPath::start(&service, &physical, screen.subscribe(), tunnel()));
+        let direct = DirectPath::start(&service, &physical, screen.subscribe(), tunnel());
         Ok(Self {
             handle: RwLock::new(Some(handle)),
             service: RwLock::new(Some(service)),
             sync: Mutex::new(Some(sync)),
-            direct: Mutex::new(direct),
+            direct: Mutex::new(Some(direct)),
             screen,
             running: Mutex::new(Some(running)),
             physical,
@@ -594,6 +592,12 @@ impl Engine {
             .map_err(|reason| CoreError::Invalid { reason })
     }
 
+    /// Turns LAN direct on or off and saves it.
+    pub async fn set_lan_direct(&self, on: bool) -> Result<(), CoreError> {
+        self.service()?.switch_lan_direct(on).await;
+        Ok(())
+    }
+
     /// Whether the phone's screen is on, which the LAN direct path follows.
     pub fn set_screen_on(&self, on: bool) {
         self.screen.send_replace(on);
@@ -938,6 +942,28 @@ mod tests {
         Engine::start(state.path().to_owned(), Arc::new(NoTun))
             .await
             .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_lan_direct_is_off_until_switched_and_kept_across_a_restart() {
+        let state = tempfile::tempdir().unwrap();
+        let switched = async |engine: &Engine, on: bool| {
+            let mut status = engine.handle().unwrap().status();
+            let seen = status.wait_for(|status| status.lan_direct == Some(on));
+            timeout(Duration::from_secs(5), seen)
+                .await
+                .unwrap()
+                .unwrap();
+        };
+        let engine = started(&state).await;
+        switched(&engine, false).await;
+        engine.set_lan_direct(true).await.unwrap();
+        switched(&engine, true).await;
+        engine.shutdown().await;
+
+        let engine = started(&state).await;
+        switched(&engine, true).await;
+        engine.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

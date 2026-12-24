@@ -7,19 +7,27 @@
 //! The hub decides, so its answer is a lease: a peer it no longer names is gone at once, and
 //! while the hub does not answer its peers stay for [`LEASE`] and no longer. Nothing is saved, so
 //! after a restart a hub has to answer before any peer is a candidate again.
+//!
+//! The user's switch and what comes of it are on the [`Board`], which the status shows (M3.3).
+//! While it is off this device has no address to announce: it withdraws what the hubs hold, and
+//! every peer goes back to its hub at once.
 
 pub(crate) mod links;
 mod tracker;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    net::Ipv4Addr,
     time::Duration,
 };
 
 use shared::{
     AgentStatus, ConnectionState, Overlay, ProfileId, ProfileName, Timestamp,
     api::ApiError,
-    direct::{DirectAnnouncement, DirectPeer, DirectPeers, LanAddress, PairAccess},
+    direct::{
+        DirectAnnouncement, DirectPeer, DirectPeers, HubLanDirect, LanAddress, LanDirectOffer,
+        PairAccess,
+    },
     tunnel::Slot,
 };
 use tokio::{
@@ -35,12 +43,11 @@ use crate::{
     sync,
 };
 
-/// Whether this build announces anything and goes direct. Off until the apps can show and turn off
-/// the direct path (M3.3); the `lan-direct` feature turns it on for a lab, and no release has it.
-pub const ENABLED: bool = cfg!(feature = "lan-direct");
-/// How often each hub is told this device's addresses; the companion forgets them after three
-/// missed rounds.
-pub const ANNOUNCE_EVERY: Duration = Duration::from_secs(60);
+/// How often each hub is told this device's addresses, and so how long a peer that came or left
+/// can go unnoticed.
+pub const ANNOUNCE_EVERY: Duration = Duration::from_secs(20);
+/// How often a hub that is too old for this is asked again.
+pub const ASK_OLD_HUB_EVERY: Duration = Duration::from_secs(60);
 /// How long a hub's peers stay candidates while it does not answer.
 pub const LEASE: Duration = Duration::from_secs(600);
 /// How often the leases are checked while there are candidates. A sleep stops the timers but not
@@ -51,6 +58,74 @@ const CHECK_EVERY: Duration = Duration::from_secs(5);
 /// LAN with this device now. A hub with none is left out. A peer known through two hubs is two
 /// peers, each with its own key and port.
 pub type Candidates = BTreeMap<ProfileId, Vec<DirectPeer>>;
+
+/// How LAN direct stands: whether the user has it on, what each hub answered, and what the links
+/// carry.
+#[derive(Debug, Default)]
+pub(crate) struct Standing {
+    enabled: bool,
+    offers: BTreeMap<ProfileId, LanDirectOffer>,
+    links: BTreeMap<ProfileId, LinkState>,
+}
+
+/// One hub's direct link.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct LinkState {
+    problem: Option<String>,
+    peers: Vec<Ipv4Addr>,
+}
+
+impl Standing {
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// The part of the hub `id`, as the status shows it.
+    pub(crate) fn hub(&self, id: ProfileId) -> HubLanDirect {
+        let link = self.links.get(&id).cloned().unwrap_or_default();
+        HubLanDirect {
+            offer: self.offers.get(&id).copied(),
+            problem: link.problem,
+            peers: link.peers,
+        }
+    }
+}
+
+/// Where the switch, the agreement and the links each write their part of the [`Standing`], and
+/// the agent reads it for the status.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Board(watch::Sender<Standing>);
+
+impl Board {
+    pub(crate) fn subscribe(&self) -> watch::Receiver<Standing> {
+        self.0.subscribe()
+    }
+
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.0.borrow().enabled
+    }
+
+    pub(crate) fn set_enabled(&self, on: bool) {
+        self.put(|standing| &mut standing.enabled, on);
+    }
+
+    fn set_offers(&self, offers: BTreeMap<ProfileId, LanDirectOffer>) {
+        self.put(|standing| &mut standing.offers, offers);
+    }
+
+    fn set_links(&self, links: BTreeMap<ProfileId, LinkState>) {
+        self.put(|standing| &mut standing.links, links);
+    }
+
+    fn put<T: PartialEq>(&self, part: impl FnOnce(&mut Standing) -> &mut T, value: T) {
+        self.0.send_if_modified(|standing| {
+            let part = part(standing);
+            let changed = *part != value;
+            *part = value;
+            changed
+        });
+    }
+}
 
 /// A hub whose overlay this device carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +194,8 @@ struct Answer {
 struct Hub {
     carried: Carried,
     answer: Option<Answer>,
+    /// Whether it takes part, by its last answer; `None` before one and once that is too old.
+    offer: Option<LanDirectOffer>,
     /// Whether the companion may still hold addresses of this device.
     announced: bool,
     due: Instant,
@@ -188,6 +265,7 @@ impl Hubs {
                 Hub {
                     carried,
                     answer: None,
+                    offer: None,
                     announced: false,
                     due: now,
                     calling: None,
@@ -201,6 +279,7 @@ impl Hubs {
     fn expire(&mut self, now: Moment) {
         for hub in self.hubs.values_mut() {
             if hub.answer.take_if(|answer| answer.at.lapsed(now)).is_some() {
+                hub.offer = None;
                 hub.due = now.steady;
                 info!(hub = %hub.carried.name, "the hub's word on LAN peers is too old to keep");
             }
@@ -247,6 +326,11 @@ impl Hubs {
         match ended.outcome {
             Ok(answer) => {
                 hub.announced &= !ended.withdrew;
+                hub.offer = Some(if answer.offered {
+                    LanDirectOffer::Offered
+                } else {
+                    LanDirectOffer::TurnedOff
+                });
                 hub.answer = Some(Answer {
                     peers: answer.peers,
                     at: now,
@@ -254,8 +338,29 @@ impl Hubs {
             }
             Err(CompanionError::Refused(ApiError::Internal))
             | Err(CompanionError::Unreachable(_) | CompanionError::Malformed(_)) => {}
-            Err(CompanionError::Refused(_) | CompanionError::NotOffered) => hub.answer = None,
+            Err(CompanionError::Refused(_)) => {
+                hub.answer = None;
+                hub.offer = None;
+            }
+            Err(CompanionError::NotOffered) => {
+                hub.answer = None;
+                hub.offer = Some(LanDirectOffer::TooOld);
+                hub.announced = false;
+                hub.due = hub.due.max(now.steady + ASK_OLD_HUB_EVERY);
+            }
         }
+    }
+
+    /// Whether each hub takes part, by its last answer. None is known while this device has no
+    /// address to announce, since then no hub is asked.
+    fn offers(&self) -> BTreeMap<ProfileId, LanDirectOffer> {
+        if self.own.is_empty() {
+            return BTreeMap::new();
+        }
+        self.hubs
+            .iter()
+            .filter_map(|(id, hub)| Some((*id, hub.offer?)))
+            .collect()
     }
 
     /// The peers that may be tried now: those the hub lets this device reach in full, at a direct
@@ -329,26 +434,34 @@ impl Hub {
     }
 }
 
-/// Announces `lans` to every hub `status` says is carried, and keeps `candidates` to what the
-/// hubs answer, until the agent stops.
+/// While `board` has LAN direct on, announces `lans` to every hub `status` says is carried, and
+/// keeps `candidates` to what the hubs answer, until the agent stops.
 pub(crate) async fn run(
     mut status: watch::Receiver<AgentStatus>,
     mut lans: watch::Receiver<Vec<LanAddress>>,
     companion: Companion,
     clock: impl Clock,
     candidates: watch::Sender<Candidates>,
+    board: Board,
 ) {
     let mut hubs = Hubs::default();
     let mut calls = JoinSet::new();
+    let mut standing = board.subscribe();
     loop {
         let now = Moment {
             steady: Instant::now(),
             wall: clock.now(),
         };
+        let enabled = standing.borrow_and_update().is_enabled();
+        let mut own = lans.borrow_and_update().clone();
+        if !enabled {
+            own.clear();
+        }
         let carried = carried(&status.borrow_and_update());
-        hubs.follow(carried, &lans.borrow_and_update(), now.steady);
+        hubs.follow(carried, &own, now.steady);
         hubs.expire(now);
         publish(&candidates, hubs.candidates());
+        board.set_offers(hubs.offers());
         for call in hubs.calls(now.steady) {
             calls.spawn(announce(companion.on(call.overlay), call));
         }
@@ -361,6 +474,7 @@ pub(crate) async fn run(
                 Ok(()) => None,
                 Err(_) => break,
             },
+            Ok(()) = standing.changed() => None,
             Some(Ok(ended)) = calls.join_next() => Some(ended),
             () = sleep_until(hubs.next_wake(now.steady)) => None,
         };
@@ -373,6 +487,7 @@ pub(crate) async fn run(
         }
     }
     publish(&candidates, Candidates::new());
+    board.set_offers(BTreeMap::new());
 }
 
 async fn announce(companion: Companion, call: Call) -> Ended {
@@ -475,6 +590,7 @@ mod tests {
             connection,
             refused: None,
             exit_up: None,
+            lan_direct: HubLanDirect::default(),
         }
     }
 
@@ -493,6 +609,7 @@ mod tests {
             health: None,
             profiles,
             max_profiles: 8,
+            lan_direct: Some(true),
         }
     }
 
@@ -532,7 +649,10 @@ mod tests {
                 hub: call.hub,
                 serial: call.serial,
                 withdrew: call.announcement.addresses.is_empty(),
-                outcome: outcome.map(|peers| DirectPeers { peers }),
+                outcome: outcome.map(|peers| DirectPeers {
+                    peers,
+                    offered: true,
+                }),
             };
             self.hubs.ended(ended, self.now);
         }
@@ -699,6 +819,66 @@ mod tests {
     }
 
     #[test]
+    fn test_a_hub_is_told_every_twenty_seconds_and_one_too_old_is_asked_every_minute() {
+        let on = || vec![hub(1, connected(Profile::Lan))];
+        let mut lab = Lab::answered(&["192.168.1.20/24"], Vec::new());
+        lab.pass(19, 19);
+        assert!(lab.follow(on()).is_empty());
+        lab.pass(1, 1);
+        let calls = lab.follow(on());
+
+        lab.end(&calls[0], Err(CompanionError::NotOffered));
+
+        lab.pass(59, 59);
+        assert!(lab.follow(on()).is_empty());
+        lab.pass(1, 1);
+        assert_eq!(lab.follow(on()).len(), 1);
+    }
+
+    #[test]
+    fn test_each_hubs_part_follows_its_last_answer() {
+        let offer = |lab: &Lab| lab.hubs.offers().get(&hub_id(1)).copied();
+        let on = || vec![hub(1, connected(Profile::Lan))];
+        let mut lab = Lab::new(&["192.168.1.20/24"]);
+        let calls = lab.follow(on());
+        assert_eq!(offer(&lab), None, "not asked yet");
+        lab.end(&calls[0], Ok(Vec::new()));
+        assert_eq!(offer(&lab), Some(LanDirectOffer::Offered));
+
+        lab.pass(20, 20);
+        let calls = lab.follow(on());
+        let turned_off = Ended {
+            hub: calls[0].hub,
+            serial: calls[0].serial,
+            withdrew: false,
+            outcome: Ok(DirectPeers {
+                peers: Vec::new(),
+                offered: false,
+            }),
+        };
+        lab.hubs.ended(turned_off, lab.now);
+        assert_eq!(offer(&lab), Some(LanDirectOffer::TurnedOff));
+
+        lab.pass(20, 20);
+        let calls = lab.follow(on());
+        lab.end(&calls[0], Err(unreachable()));
+        assert_eq!(
+            offer(&lab),
+            Some(LanDirectOffer::TurnedOff),
+            "its last word"
+        );
+
+        lab.pass(20, 20);
+        let calls = lab.follow(on());
+        lab.end(&calls[0], Err(CompanionError::NotOffered));
+        assert_eq!(offer(&lab), Some(LanDirectOffer::TooOld));
+
+        lab.own.clear();
+        lab.follow(on());
+        assert_eq!(offer(&lab), None, "on no LAN");
+    }
+
+    #[test]
     fn test_leaving_the_lan_drops_its_peers_at_once_and_withdraws_once() {
         let mut lab = Lab::answered(&["192.168.1.20/24"], vec![peer("tv", "192.168.1.30/24")]);
         let on = || vec![hub(1, connected(Profile::Lan))];
@@ -759,6 +939,7 @@ mod tests {
         status: watch::Sender<AgentStatus>,
         lans: watch::Sender<Vec<LanAddress>>,
         candidates: watch::Receiver<Candidates>,
+        board: Board,
         task: crate::Scoped,
     }
 
@@ -767,17 +948,21 @@ mod tests {
         let (lans, lans_seen) = watch::channel(vec![lan("192.168.1.20/24")]);
         let (sender, candidates) = watch::channel(Candidates::new());
         let companion = Companion::new(stub.address);
+        let board = Board::default();
+        board.set_enabled(true);
         let task = crate::Scoped::spawn(run(
             status_seen,
             lans_seen,
             companion,
             FakeClock::default(),
             sender,
+            board.clone(),
         ));
         Running {
             status,
             lans,
             candidates,
+            board,
             task,
         }
     }
@@ -794,6 +979,7 @@ mod tests {
     fn naming(name: &str, address: &str) -> (&'static str, String) {
         let peers = DirectPeers {
             peers: vec![peer(name, address)],
+            offered: true,
         };
         ("200 OK", serde_json::to_string(&peers).unwrap())
     }
@@ -829,6 +1015,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_turning_it_off_drops_the_peers_and_withdraws_and_turning_it_on_asks_again() {
+        let stub = stub::serve(vec![
+            naming("tv", "192.168.1.30/24"),
+            ("200 OK", r#"{"peers":[]}"#.to_owned()),
+            naming("tv", "192.168.1.30/24"),
+        ])
+        .await;
+        let asked = async |times: usize| {
+            let enough = async {
+                while stub.seen.lock().unwrap().len() < times {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            timeout(WAIT, enough).await.expect("the hub was not asked");
+        };
+        let mut running = start(&stub, vec![hub(1, connected(Profile::Lan))]);
+        let mut standing = running.board.subscribe();
+        running.until(|candidates| candidates.len() == 1).await;
+        let offered = |standing: &Standing| standing.hub(hub_id(1)).offer.is_some();
+        timeout(WAIT, standing.wait_for(offered))
+            .await
+            .unwrap()
+            .unwrap();
+
+        running.board.set_enabled(false);
+        running.until(Candidates::is_empty).await;
+        timeout(WAIT, standing.wait_for(|standing| !offered(standing)))
+            .await
+            .unwrap()
+            .unwrap();
+        asked(2).await;
+        running.board.set_enabled(true);
+        asked(3).await;
+        running.until(|candidates| candidates.len() == 1).await;
+
+        let addresses: Vec<_> = stub
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|seen| {
+                let body: serde_json::Value = serde_json::from_str(&seen.body).unwrap();
+                body["addresses"].as_array().unwrap().len()
+            })
+            .collect();
+        assert_eq!(addresses, [1, 0, 1]);
+    }
+
+    #[tokio::test]
     async fn test_run_clears_the_candidates_when_the_hub_is_turned_off_or_the_agent_stops() {
         let stub = stub::serve(vec![
             naming("tv", "192.168.1.30/24"),
@@ -851,6 +1086,7 @@ mod tests {
             status,
             lans: _lans,
             candidates,
+            board: _board,
             mut task,
         } = running;
         drop(status);

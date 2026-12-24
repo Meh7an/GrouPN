@@ -169,7 +169,7 @@ async fn test_direct_names_two_devices_on_one_lan_to_each_other() {
         .call(Method::PUT, paths::DIRECT, DESK, Some(on_lan(20)))
         .await;
     assert_eq!(first.status, StatusCode::OK);
-    assert_eq!(first.body, json!({"peers": []}));
+    assert_eq!(first.body, json!({"peers": [], "offered": true}));
 
     let second = api
         .call(Method::PUT, paths::DIRECT, PHONE, Some(on_lan(30)))
@@ -194,7 +194,7 @@ async fn test_direct_names_nobody_while_switched_off_or_not_forwarding() {
         .call(Method::PUT, paths::DIRECT, PHONE, Some(on_lan(30)))
         .await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.body, json!({"peers": []}));
+    assert_eq!(reply.body, json!({"peers": [], "offered": false}));
 
     db::repo::set_lan_direct(&mut conn, true).unwrap();
     let reply = off
@@ -202,7 +202,7 @@ async fn test_direct_names_nobody_while_switched_off_or_not_forwarding() {
         .await;
     assert_eq!(
         reply.body,
-        json!({"peers": []}),
+        json!({"peers": [], "offered": true}),
         "turning it off forgets what was announced"
     );
 
@@ -211,7 +211,7 @@ async fn test_direct_names_nobody_while_switched_off_or_not_forwarding() {
         let reply = not_forwarding
             .call(Method::PUT, paths::DIRECT, from, Some(on_lan(host)))
             .await;
-        assert_eq!(reply.body, json!({"peers": []}));
+        assert_eq!(reply.body, json!({"peers": [], "offered": false}));
     }
 }
 

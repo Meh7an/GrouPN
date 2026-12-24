@@ -43,8 +43,8 @@ pub use crate::{
         ServiceProtocol, ServiceReach, ServiceRecord,
     },
     status::{
-        Connection, ExitRoute, HubRecord, Profile, ReconnectCause, RouteState, Routes, Selection,
-        Status, TunnelStatus,
+        Connection, ExitRoute, HubRecord, LanDirectOffer, Profile, ReconnectCause, RouteState,
+        Routes, Selection, Status, TunnelStatus,
     },
 };
 
@@ -552,6 +552,15 @@ impl Core {
     /// [`CoreError::Invalid`] for a resolver or gateway that is not an address.
     pub fn set_network(&self, network: Option<PhysicalNetwork>) -> Result<(), CoreError> {
         self.engine.set_network(network.as_ref())
+    }
+
+    /// Turns LAN direct on or off for this phone and saves it. Off, every peer that is direct
+    /// goes back to its hub at once.
+    ///
+    /// # Errors
+    /// Only once the core was shut down.
+    pub fn set_lan_direct(&self, on: bool) -> Result<(), CoreError> {
+        self.runtime.block_on(self.engine.set_lan_direct(on))
     }
 
     /// Tells the core whether the screen is on: a minute after it went off the phone's traffic to

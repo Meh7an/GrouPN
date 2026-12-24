@@ -160,9 +160,45 @@ pub struct DirectPeer {
 
 /// The peers the caller may try directly, all of them: a peer that is left out must go back to
 /// the hub path at once.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirectPeers {
     pub peers: Vec<DirectPeer>,
+    /// Whether the hub offers this at all: `false` while its switch is off or it forwards nothing
+    /// between devices, which an empty list alone does not tell from having no neighbours.
+    #[serde(default = "offered_unless_said")]
+    pub offered: bool,
+}
+
+const fn offered_unless_said() -> bool {
+    true
+}
+
+/// Whether a hub takes part in LAN direct, by its last answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LanDirectOffer {
+    /// It names the peers that may share a LAN with this device.
+    Offered,
+    /// It is turned off there, or the hub forwards nothing between its devices.
+    TurnedOff,
+    /// The hub is older than the feature.
+    TooOld,
+}
+
+/// LAN direct on one hub as the status shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HubLanDirect {
+    /// `None` while the hub was not asked: LAN direct is off on this device, the hub is not
+    /// connected or did not answer yet, or this device is on no LAN.
+    #[serde(default)]
+    pub offer: Option<LanDirectOffer>,
+    /// Why this device cannot open its direct link for this hub, as a sentence; `None` while
+    /// nothing is wrong.
+    #[serde(default)]
+    pub problem: Option<String>,
+    /// The overlay addresses of the peers whose traffic goes over the LAN now.
+    #[serde(default)]
+    pub peers: Vec<Ipv4Addr>,
 }
 
 #[cfg(test)]
@@ -232,6 +268,13 @@ mod tests {
         assert_eq!(peer(r#""access":"all","#), PairAccess::All);
         assert_eq!(peer(r#""access":"tcp_only","#), PairAccess::Unknown);
         assert_eq!(peer(""), PairAccess::Unknown);
+    }
+
+    #[test]
+    fn test_an_answer_that_does_not_say_whether_it_is_offered_reads_as_offered() {
+        let read = |text| serde_json::from_str::<DirectPeers>(text).unwrap().offered;
+        assert!(read(r#"{"peers":[]}"#));
+        assert!(!read(r#"{"peers":[],"offered":false}"#));
     }
 
     #[test]
