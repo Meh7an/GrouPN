@@ -156,8 +156,12 @@ fn links() -> io::Result<Vec<LinkRecord>> {
         if family == libc::AF_INET {
             // SAFETY: an AF_INET address is a sockaddr_in.
             let address = unsafe { &*ifaddr.ifa_addr.cast::<libc::sockaddr_in>() };
-            link.ipv4
-                .push(Ipv4Addr::from(u32::from_be(address.sin_addr.s_addr)));
+            // SAFETY: the netmask is null or a sockaddr of `sa_len` readable bytes.
+            let prefix_len = unsafe { prefix_len(ifaddr.ifa_netmask) };
+            link.ipv4.push((
+                Ipv4Addr::from(u32::from_be(address.sin_addr.s_addr)),
+                prefix_len,
+            ));
         } else if family == libc::AF_LINK {
             // SAFETY: an AF_LINK address is a sockaddr_dl of `sdl_len` bytes.
             let (index, mac) = unsafe { link_address(ifaddr.ifa_addr.cast()) };
@@ -168,6 +172,28 @@ fn links() -> io::Result<Vec<LinkRecord>> {
     // SAFETY: `first` came from getifaddrs and is freed once.
     unsafe { libc::freeifaddrs(first) };
     Ok(found.into_values().filter(|link| link.index != 0).collect())
+}
+
+/// The prefix length of an IPv4 netmask; 32 without one. macOS may leave the mask's trailing zero
+/// bytes out of `sa_len`, so only the bytes inside it are read.
+///
+/// # Safety
+/// `mask` must be null or point at a `sockaddr` whose `sa_len` bytes are readable.
+unsafe fn prefix_len(mask: *const libc::sockaddr) -> u8 {
+    const START: usize = offset_of!(libc::sockaddr_in, sin_addr);
+    if mask.is_null() {
+        return 32;
+    }
+    // SAFETY: the caller's promise: `sa_len` is the first byte of every sockaddr.
+    let len = usize::from(unsafe { *mask.cast::<u8>() });
+    let mut octets = [0_u8; 4];
+    for (at, octet) in octets.iter_mut().enumerate() {
+        if START + at < len {
+            // SAFETY: the byte lies inside the `sa_len` the caller promises readable.
+            *octet = unsafe { *mask.cast::<u8>().add(START + at) };
+        }
+    }
+    u32::from_be_bytes(octets).leading_ones() as u8
 }
 
 /// The interface index and the six-byte hardware address, when it has one.
@@ -209,6 +235,21 @@ mod tests {
             .expect("lo0 is listed");
         assert_eq!(lo.kind, AdapterKind::Loopback);
         assert!(adapters.iter().all(|adapter| adapter.index > 0));
+    }
+
+    #[test]
+    fn test_a_netmask_is_read_within_its_length_only() {
+        let mask = |bytes: [u8; 16]| {
+            // SAFETY: 16 readable bytes, and every length used here is at most that.
+            unsafe { prefix_len(bytes.as_ptr().cast()) }
+        };
+        let full = [16, 2, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let short = [6, 2, 0, 0, 255, 255, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9];
+
+        assert_eq!(mask(full), 24);
+        assert_eq!(mask(short), 16);
+        // SAFETY: null is allowed.
+        assert_eq!(unsafe { prefix_len(std::ptr::null()) }, 32);
     }
 
     #[test]

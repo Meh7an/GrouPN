@@ -81,6 +81,7 @@ impl From<backend::macos::Adapter> for Adapter {
             kind: found.kind,
             up: found.up,
             ipv4: found.ipv4,
+            lans: found.lans,
             gateway: found.gateway,
             metric: found.metric,
         }

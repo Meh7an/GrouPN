@@ -80,6 +80,7 @@ impl From<backend::linux::Adapter> for Adapter {
             kind: found.kind,
             up: found.up,
             ipv4: found.ipv4,
+            lans: found.lans,
             gateway: found.gateway,
             metric: found.metric,
         }
@@ -143,6 +144,7 @@ mod tests {
             kind: AdapterKind::Wired,
             up: true,
             ipv4: vec![Ipv4Addr::new(192, 168, 1, 10)],
+            lans: vec!["192.168.1.10/24".parse().unwrap()],
             gateway: Some(Ipv4Addr::new(192, 168, 1, 1)),
             metric: Some(100),
         };
@@ -153,6 +155,7 @@ mod tests {
         assert_eq!(adapter.id.as_str(), "52:54:00:ab:cd:01");
         assert_eq!(adapter.kind, AdapterKind::Wired);
         assert_eq!(adapter.metric, Some(100));
+        assert_eq!(adapter.lans.len(), 1);
         assert_eq!(adapter.readiness(), Ok(()));
     }
 

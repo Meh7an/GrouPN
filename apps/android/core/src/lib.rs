@@ -101,6 +101,10 @@ pub struct PhysicalNetwork {
     /// Its DNS servers, as addresses.
     pub resolvers: Vec<String>,
     pub gateway: Option<String>,
+    /// The phone's IPv4 addresses on it, each with its prefix length: `192.168.1.20/24`.
+    pub addresses: Vec<String>,
+    /// Whether it is Wi-Fi or Ethernet. Mobile data can have a private address too, but no LAN.
+    pub is_lan: bool,
 }
 
 /// How much a log line matters.

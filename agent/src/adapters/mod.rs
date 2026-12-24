@@ -38,7 +38,9 @@ pub use failover::{
 pub use linux::LinuxAdapters;
 #[cfg(target_os = "macos")]
 pub use macos::MacAdapters;
-use shared::{AdapterEnforcement, AdapterId, AdapterRules, AdapterStatus, Overlay};
+use shared::{
+    AdapterEnforcement, AdapterId, AdapterRules, AdapterStatus, Overlay, direct::LanAddress,
+};
 pub use source::{AdapterSource, NoAdapters, system_source};
 pub use table::AdapterTable;
 use tracing::warn;
@@ -199,6 +201,11 @@ impl Adapters {
                 .os_default()
                 .is_some_and(|default| default.id == carrier.id);
         (!follows_os).then_some(carrier.index)
+    }
+
+    /// This device's addresses on its LANs, which a direct path announces.
+    pub fn lans(&self) -> Vec<LanAddress> {
+        self.table.lans()
     }
 
     /// The adapters as the status shows them.

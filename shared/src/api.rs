@@ -43,6 +43,10 @@ pub mod paths {
     pub const ADDRESS: &str = "/v1/address";
     /// `GET`: [`Exits`](super::Exits).
     pub const EXITS: &str = "/v1/exits";
+    /// `PUT`: [`DirectAnnouncement`](crate::direct::DirectAnnouncement), answered with
+    /// [`DirectPeers`](crate::direct::DirectPeers) (v0.3 M3.1). An older hub answers 404 with no
+    /// [`ErrorBody`](super::ErrorBody).
+    pub const DIRECT: &str = "/v1/direct";
     /// `POST`: [`AdminChallengeRequest`](super::AdminChallengeRequest), answered with an
     /// [`AdminChallenge`](super::AdminChallenge).
     pub const ADMIN_CHALLENGE: &str = "/v1/admin/challenge";

@@ -102,6 +102,7 @@ diesel::table! {
         overlay -> Text,
         reality_port -> Integer,
         hub_listen -> Nullable<Text>,
+        lan_direct -> Bool,
     }
 }
 

@@ -27,6 +27,7 @@ use shared::{
         ServiceList, SetServices, SignedAdminAction, check_services,
     },
     bundle::{BUNDLE_EXTENSION, BundleFile},
+    direct::LanAddress,
 };
 use tokio::sync::{Mutex, MutexGuard, Notify, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
@@ -38,6 +39,8 @@ use crate::{
     agent::mode_of,
     companion::{Companion, CompanionError},
     diagnostics::{self, DiagnosticsSources},
+    direct::{self, Candidates},
+    parts::SystemClock,
     pins::{self, Known},
     resume::Start,
     store::{Directory, Imported, Saved, Store},
@@ -129,8 +132,8 @@ impl From<CompanionError> for Fault {
                 warn!(%reason, "the server companion did not answer");
                 AgentError::ServerUnreachable.into()
             }
-            CompanionError::Malformed(reason) => {
-                error!(%reason, "the server companion answered something unexpected");
+            error @ (CompanionError::Malformed(_) | CompanionError::NotOffered) => {
+                error!(%error, "the server companion answered something unexpected");
                 AgentError::AgentFailure.into()
             }
         }
@@ -322,6 +325,24 @@ impl AgentService {
     #[must_use]
     pub fn spawn_sync(&self) -> Scoped {
         Scoped::spawn(sync::run(self.clone()))
+    }
+
+    /// Starts announcing `lans`, this device's addresses, to the hubs it is connected to, and
+    /// returns the peers each names ([`direct`]); it stops when the returned task is dropped.
+    #[must_use]
+    pub fn spawn_direct(
+        &self,
+        lans: watch::Receiver<Vec<LanAddress>>,
+    ) -> (Scoped, watch::Receiver<Candidates>) {
+        let (sender, candidates) = watch::channel(Candidates::new());
+        let run = direct::run(
+            self.status(),
+            lans,
+            self.companion.clone(),
+            SystemClock,
+            sender,
+        );
+        (Scoped::spawn(run), candidates)
     }
 
     pub(crate) fn status(&self) -> watch::Receiver<AgentStatus> {

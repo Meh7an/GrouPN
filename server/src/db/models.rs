@@ -4,7 +4,7 @@
 //! rest are plain SQL values that [`super::repo`] checks when it builds `shared`'s structs.
 //! `New*` structs borrow, so writing a secret makes no copy of it.
 
-use diesel::{Insertable, Queryable, Selectable, sqlite::Sqlite};
+use diesel::{AsChangeset, Insertable, Queryable, Selectable, sqlite::Sqlite};
 use shared::{
     AccessLevel, AdminAction, AdminKeyAlgorithm, CdnPath, CdnPort, CertificatePem, DeviceKind,
     DomainName, Host, HostNumber, Ipv4Network, KeyFingerprint, Overlay, PeerName, PhoneApp,
@@ -64,8 +64,8 @@ pub struct SettingsRow {
     pub hub_listen: Option<String>,
 }
 
-#[derive(Debug, Insertable)]
-#[diesel(table_name = settings, check_for_backend(Sqlite))]
+#[derive(Debug, Insertable, AsChangeset)]
+#[diesel(table_name = settings, check_for_backend(Sqlite), treat_none_as_null = true)]
 pub struct NewSettings<'a> {
     pub id: i32,
     pub server_address: String,

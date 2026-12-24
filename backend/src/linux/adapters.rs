@@ -102,8 +102,15 @@ fn link_record(message: &LinkMessage, sysfs: &Path) -> Option<LinkRecord> {
             .contains(LinkFlags::Up | LinkFlags::Running),
         has_device,
         wireless,
+        mobile_data: is_mobile_data(sysfs, &name),
         name,
     })
+}
+
+/// Whether the link is a mobile data modem's, as its driver tells udev.
+fn is_mobile_data(sysfs: &Path, name: &str) -> bool {
+    std::fs::read_to_string(sysfs.join(name).join("uevent"))
+        .is_ok_and(|uevent| uevent.lines().any(|line| line == "DEVTYPE=wwan"))
 }
 
 /// Whether a device is behind the link, and whether it is a wireless one.
@@ -138,6 +145,7 @@ fn address_record(message: &AddressMessage) -> Option<AddressRecord> {
     Some(AddressRecord {
         index: message.header.index,
         address,
+        prefix_len: message.header.prefix_len,
     })
 }
 
@@ -275,6 +283,14 @@ mod tests {
         fs::create_dir_all(root.join("wlan0/phy80211")).unwrap();
         fs::create_dir_all(root.join("wlan0/device")).unwrap();
         fs::create_dir_all(root.join("br0")).unwrap();
+        fs::create_dir_all(root.join("wwan0")).unwrap();
+        fs::write(
+            root.join("wwan0/uevent"),
+            "DEVTYPE=wwan\nINTERFACE=wwan0\nIFINDEX=5\n",
+        )
+        .unwrap();
+        fs::write(root.join("wlan0/uevent"), "DEVTYPE=wlan\n").unwrap();
+        let mobile = ["wwan0", "wlan0", "br0"].map(|name| is_mobile_data(&root, name));
 
         let wlan0 = behind(&root, "wlan0");
         let bridge = behind(&root, "br0");
@@ -284,6 +300,7 @@ mod tests {
         assert_eq!(wlan0, (true, true));
         assert_eq!(bridge, (false, false));
         assert_eq!(missing, (false, false));
+        assert_eq!(mobile, [true, false, false]);
     }
 
     #[test]
@@ -291,6 +308,7 @@ mod tests {
         let mut message = AddressMessage::default();
         message.header.family = AddressFamily::Inet;
         message.header.index = 3;
+        message.header.prefix_len = 24;
         message.attributes = vec![
             AddressAttribute::Address(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2))),
             AddressAttribute::Local(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))),
@@ -302,6 +320,7 @@ mod tests {
 
         assert_eq!(record.index, 3);
         assert_eq!(record.address, Ipv4Addr::new(10, 0, 0, 1));
+        assert_eq!(record.prefix_len, 24);
         assert_eq!(address_record(&v6), None);
     }
 

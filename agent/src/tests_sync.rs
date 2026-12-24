@@ -24,11 +24,14 @@ use shared::{
     Profile, Protocol, ServiceSpec, Timestamp,
     api::{ApiError, PeerList, ServiceList},
     bundle::BundleFile,
+    direct::DirectAnnouncement,
+    tunnel::Slot,
 };
 use tempfile::TempDir;
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::watch,
+    time::timeout,
 };
 use tonic::Request;
 use v1::agent_server::Agent as _;
@@ -44,6 +47,8 @@ use crate::{
 
 /// phone-03's WireGuard public key in the golden case.
 const PHONE_KEY: &str = "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo=";
+/// phone-03's overlay address there.
+const PHONE_ADDRESS: &str = "10.66.0.13";
 
 /// How long a test waits for something the agent does in the background.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -68,10 +73,11 @@ fn installed_hub() -> FakeHost {
 }
 
 /// Accepts the agent's connections as if they came from its overlay address: the one the fake
-/// WireGuard is up on, or loopback (no peer) while it is down.
+/// WireGuard is up on, or `otherwise` while it is down.
 struct Overlay {
     listener: TcpListener,
     tunnel: Arc<FakeTunnel>,
+    otherwise: Ipv4Addr,
 }
 
 impl Listener for Overlay {
@@ -84,7 +90,7 @@ impl Listener for Overlay {
                 let address = self
                     .tunnel
                     .link()
-                    .map_or(Ipv4Addr::LOCALHOST, |link| link.address);
+                    .map_or(self.otherwise, |link| link.address);
                 return (stream, SocketAddr::from((address, from.port())));
             }
         }
@@ -95,8 +101,28 @@ impl Listener for Overlay {
     }
 }
 
+/// Serves the companion's routes over `state` on loopback, each caller placed as [`Overlay`] does.
+async fn serve(
+    state: AppState<FakeHost>,
+    tunnel: Arc<FakeTunnel>,
+    otherwise: Ipv4Addr,
+) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let overlay = Overlay {
+        listener,
+        tunnel,
+        otherwise,
+    };
+    let app = server::api::router(state).into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move { axum::serve(overlay.tap_io(|_| {}), app).await });
+    address
+}
+
 struct Lab {
     service: AgentService,
+    /// The companion's state, for another device to call it.
+    state: AppState<FakeHost>,
     tunnel: Arc<FakeTunnel>,
     router: Arc<FakeRouter>,
     pool: DbPool,
@@ -111,7 +137,7 @@ async fn lab(connect: Option<Profile>) -> Lab {
     let server_dir = tempfile::tempdir().unwrap();
     let db_path = server_dir.path().join("server.db");
     let mut conn = server::db::open(&db_path).unwrap();
-    let hub = installed_hub();
+    let hub = installed_hub().with_file("/proc/sys/net/ipv4/ip_forward", "1\n");
     let now = Timestamp::now();
     server::import::import(
         &mut conn,
@@ -146,14 +172,7 @@ async fn lab(connect: Option<Profile>) -> Lab {
     let (agent, handle) = Agent::new(parts, settings);
     tokio::spawn(agent.run());
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let overlay = Overlay {
-        listener,
-        tunnel: Arc::clone(&tunnel),
-    };
-    let app = server::api::router(state).into_make_service_with_connect_info::<SocketAddr>();
-    tokio::spawn(async move { axum::serve(overlay.tap_io(|_| {}), app).await });
+    let address = serve(state.clone(), Arc::clone(&tunnel), Ipv4Addr::LOCALHOST).await;
 
     let agent_dir = tempfile::tempdir().unwrap();
     let store = Store::in_dir(agent_dir.path());
@@ -183,6 +202,7 @@ async fn lab(connect: Option<Profile>) -> Lab {
     );
     Lab {
         service,
+        state,
         tunnel,
         router,
         pool,
@@ -887,6 +907,46 @@ async fn test_an_override_and_the_services_kept_survive_a_restart() {
     assert_eq!(router.last_plan().pins, with_own(laptop_pin(8080)));
     assert_eq!(tunnel.routes(), Some(crate::parts::RoutePolicy::PinnedOnly));
     assert_eq!(lab.saved().service_levels.len(), 1);
+}
+
+#[tokio::test]
+async fn test_two_devices_on_one_lan_are_named_to_each_other_until_one_disconnects() {
+    let lab = lab(Some(Profile::Lan)).await;
+    let phone = PHONE_ADDRESS.parse().unwrap();
+    let phone = Companion::new(serve(lab.state.clone(), Arc::default(), phone).await);
+    let at_home = |address: &str| DirectAnnouncement {
+        addresses: vec![address.parse().unwrap()],
+        port: Slot::FIRST.direct_port(),
+    };
+    phone
+        .announce_direct(&at_home("192.168.1.30/24"))
+        .await
+        .unwrap();
+
+    let (_lans, own) = watch::channel(at_home("192.168.1.20/24").addresses);
+    let (_direct, mut candidates) = lab.service.spawn_direct(own);
+    timeout(PATIENCE, candidates.wait_for(|hubs| !hubs.is_empty()))
+        .await
+        .expect("the hub named nobody")
+        .unwrap();
+
+    let hub = lab.status().profiles[0].id;
+    let named = candidates.borrow_and_update()[&hub].clone();
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].name.as_str(), "phone-03");
+    assert_eq!(named[0].wg_public_key.to_string(), PHONE_KEY);
+    let seen = phone
+        .announce_direct(&at_home("192.168.1.30/24"))
+        .await
+        .unwrap();
+    assert_eq!(seen.peers[0].name.as_str(), "desk-01");
+
+    lab.disconnect().await;
+
+    timeout(PATIENCE, candidates.wait_for(|hubs| hubs.is_empty()))
+        .await
+        .expect("the peers of a hub that is off stayed")
+        .unwrap();
 }
 
 #[tokio::test]

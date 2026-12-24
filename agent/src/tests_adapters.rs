@@ -214,6 +214,26 @@ async fn test_the_status_reports_how_far_adapter_rules_are_enforced() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn test_the_lan_addresses_follow_the_machine_and_the_never_rules() {
+    let lab = Lab::started(vec![eth0(), tailscale0()]).await;
+    let mut lans = lab.handle.lans();
+    assert_eq!(*lans.borrow_and_update(), eth0().lans);
+
+    let moved = Adapter {
+        lans: vec!["10.1.2.3/24".parse().unwrap()],
+        ..eth0()
+    };
+    lab.machine_has(vec![moved.clone()]).await;
+    timeout(WAIT, lans.wait_for(|now| *now == moved.lans))
+        .await
+        .expect("the new address was not told")
+        .unwrap();
+
+    lab.set_rules(&[("eth0", AdapterRule::Never)]).await;
+    assert!(lans.borrow().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn test_with_no_adapter_source_nothing_is_ever_bound() {
     let transport = Arc::new(FakeTransport::default());
     let router = Arc::new(FakeRouter::default());

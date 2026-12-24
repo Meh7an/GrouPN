@@ -20,6 +20,7 @@ use std::{collections::HashSet, net::Ipv4Addr};
 use shared::{AdapterId, AdapterKind};
 
 pub use crate::found::Found;
+use crate::found::lans;
 
 /// The main routing table.
 pub const MAIN_TABLE: u32 = 254;
@@ -68,6 +69,8 @@ pub struct LinkRecord {
     pub has_device: bool,
     /// `/sys/class/net/<name>/wireless` or `phy80211` exists.
     pub wireless: bool,
+    /// `/sys/class/net/<name>/uevent` says `DEVTYPE=wwan`: a mobile data modem.
+    pub mobile_data: bool,
 }
 
 /// One IPv4 address a link holds.
@@ -75,6 +78,7 @@ pub struct LinkRecord {
 pub struct AddressRecord {
     pub index: u32,
     pub address: Ipv4Addr,
+    pub prefix_len: u8,
 }
 
 /// One IPv4 route, whichever table it is in.
@@ -112,16 +116,18 @@ pub fn assemble(records: Records) -> Vec<Found> {
             let kind = kind_of(&link);
             let id = adapter_id(&link, kind, &shared)?;
             let default = default_route(&routes, link.index);
+            let own: Vec<(Ipv4Addr, u8)> = addresses
+                .iter()
+                .filter(|record| record.index == link.index)
+                .map(|record| (record.address, record.prefix_len))
+                .collect();
             Some(Found {
                 index: link.index,
                 id,
                 kind,
                 up: link.up,
-                ipv4: addresses
-                    .iter()
-                    .filter(|record| record.index == link.index)
-                    .map(|record| record.address)
-                    .collect(),
+                ipv4: own.iter().map(|&(address, _)| address).collect(),
+                lans: lans(&own, link.mobile_data),
                 gateway: default.map(|route| route.gateway.unwrap_or(Ipv4Addr::UNSPECIFIED)),
                 metric: default.map(|route| route.metric),
                 name: link.name,
@@ -219,6 +225,7 @@ mod tests {
             up: true,
             has_device: true,
             wireless: false,
+            mobile_data: false,
         }
     }
 
@@ -226,6 +233,7 @@ mod tests {
         AddressRecord {
             index,
             address: Ipv4Addr::new(192, 168, 1, last),
+            prefix_len: 24,
         }
     }
 
@@ -468,6 +476,25 @@ mod tests {
         assert_eq!(found[0].metric, Some(100));
         assert_eq!(found[1].metric, Some(600));
         assert_eq!(found[1].gateway, Some(Ipv4Addr::new(192, 168, 1, 1)));
+    }
+
+    #[test]
+    fn test_a_modems_private_address_is_no_lan() {
+        let modem = LinkRecord {
+            mobile_data: true,
+            ..link(3, "wwan0", None)
+        };
+        let records = Records {
+            links: vec![link(2, "eth0", None), modem],
+            addresses: vec![address(2, 10), address(3, 20)],
+            ..Records::default()
+        };
+
+        let found = assemble(records);
+
+        assert_eq!(found[0].lans, ["192.168.1.10/24".parse().unwrap()]);
+        assert_eq!(found[1].ipv4.len(), 1);
+        assert!(found[1].lans.is_empty());
     }
 
     #[test]

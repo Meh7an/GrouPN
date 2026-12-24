@@ -3,7 +3,7 @@
 
 use std::net::Ipv4Addr;
 
-use shared::{AdapterId, AdapterKind, AdapterSkip, Overlay};
+use shared::{AdapterId, AdapterKind, AdapterSkip, Overlay, direct::LanAddress};
 
 /// The router's TUN and FakeIP ranges, inside `198.18.0.0/15`.
 const ROUTER_NETWORK: (Ipv4Addr, u8) = (Ipv4Addr::new(198, 18, 0, 0), 15);
@@ -29,6 +29,8 @@ pub struct Adapter {
     /// Up with a link: a cable, or an association.
     pub up: bool,
     pub ipv4: Vec<Ipv4Addr>,
+    /// The private addresses among them with their subnets; none on mobile data.
+    pub lans: Vec<LanAddress>,
     /// The gateway of this adapter's IPv4 default route.
     pub gateway: Option<Ipv4Addr>,
     /// The default route's metric as the OS ranks it; lower is preferred.

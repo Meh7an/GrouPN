@@ -75,11 +75,11 @@ unsafe fn records(mut adapter: *const IP_ADAPTER_ADDRESSES_LH) -> Vec<AdapterRec
         // SAFETY: the caller promises a valid list, whose strings and addresses are valid too.
         unsafe {
             let entry = &*adapter;
-            let mut ipv4: Vec<Ipv4Addr> = Vec::new();
+            let mut ipv4: Vec<(Ipv4Addr, u8)> = Vec::new();
             let mut unicast = entry.FirstUnicastAddress;
             while !unicast.is_null() {
                 if let Some(IpAddr::V4(ip)) = network::socket_ip(&(*unicast).Address) {
-                    ipv4.push(ip);
+                    ipv4.push((ip, (*unicast).OnLinkPrefixLength));
                 }
                 unicast = (*unicast).Next;
             }

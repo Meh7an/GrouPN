@@ -14,13 +14,15 @@
 //! local pipe or socket, with its state saved across restarts ([`store`]) and its tunnel handed
 //! from one run to the next across an upgrade ([`resume`]). The `groupn-agent`
 //! binary runs it as a service on each OS. Admin calls go to the server companion through
-//! [`companion`]. [`diagnostics`] builds the redacted report the apps export.
+//! [`companion`]. [`direct`] agrees with each hub on the peers a LAN direct path may be tried with
+//! (v0.3 M3.1). [`diagnostics`] builds the redacted report the apps export.
 
 pub mod adapters;
 mod agent;
 pub mod apps;
 pub mod companion;
 pub mod diagnostics;
+pub mod direct;
 mod error;
 mod exit;
 #[cfg(test)]

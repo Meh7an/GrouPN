@@ -144,6 +144,90 @@ async fn test_every_route_refuses_a_source_that_is_not_a_peer() {
             )
             .await;
         assert_eq!(reply.code(), "not_a_peer");
+        let reply = api
+            .call(Method::PUT, paths::DIRECT, from, Some(on_lan(20)))
+            .await;
+        assert_eq!(reply.code(), "not_a_peer");
+    }
+}
+
+/// An announcement of `192.168.1.<host>/24`, as a device sends it.
+fn on_lan(host: u8) -> Value {
+    json!({"addresses": [format!("192.168.1.{host}/24")], "port": 51830})
+}
+
+fn forwarding_hub(case: &str) -> Api {
+    api_with(case, |hub| {
+        hub.with_file("/proc/sys/net/ipv4/ip_forward", "1\n")
+    })
+}
+
+#[tokio::test]
+async fn test_direct_names_two_devices_on_one_lan_to_each_other() {
+    let api = forwarding_hub("base");
+    let first = api
+        .call(Method::PUT, paths::DIRECT, DESK, Some(on_lan(20)))
+        .await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(first.body, json!({"peers": []}));
+
+    let second = api
+        .call(Method::PUT, paths::DIRECT, PHONE, Some(on_lan(30)))
+        .await;
+    let named = &second.body["peers"][0];
+    assert_eq!(named["name"], "desk-01");
+    assert_eq!(named["host"], 11);
+    assert_eq!(named["access"], "all");
+    assert_eq!(named["addresses"], json!(["192.168.1.20/24"]));
+    assert_eq!(named["port"], 51830);
+    assert_eq!(second.body["peers"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn test_direct_names_nobody_while_switched_off_or_not_forwarding() {
+    let off = forwarding_hub("base");
+    let mut conn = db::open(&off._db.path()).unwrap();
+    off.call(Method::PUT, paths::DIRECT, DESK, Some(on_lan(20)))
+        .await;
+    db::repo::set_lan_direct(&mut conn, false).unwrap();
+    let reply = off
+        .call(Method::PUT, paths::DIRECT, PHONE, Some(on_lan(30)))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body, json!({"peers": []}));
+
+    db::repo::set_lan_direct(&mut conn, true).unwrap();
+    let reply = off
+        .call(Method::PUT, paths::DIRECT, PHONE, Some(on_lan(30)))
+        .await;
+    assert_eq!(
+        reply.body,
+        json!({"peers": []}),
+        "turning it off forgets what was announced"
+    );
+
+    let not_forwarding = api("base");
+    for (from, host) in [(DESK, 20), (PHONE, 30)] {
+        let reply = not_forwarding
+            .call(Method::PUT, paths::DIRECT, from, Some(on_lan(host)))
+            .await;
+        assert_eq!(reply.body, json!({"peers": []}));
+    }
+}
+
+#[tokio::test]
+async fn test_direct_refuses_a_bad_announcement_without_repeating_the_address() {
+    let api = forwarding_hub("base");
+    let public = json!({"addresses": ["203.0.113.7/24"], "port": 51830});
+    let too_many: Vec<String> = (1..=5).map(|n| format!("192.168.1.{n}/24")).collect();
+    for body in [public, json!({"addresses": too_many, "port": 51830})] {
+        let reply = api.call(Method::PUT, paths::DIRECT, DESK, Some(body)).await;
+        assert_eq!(reply.code(), "invalid");
+        let text = reply.body.to_string();
+        assert!(
+            !text.contains("203.0") && !text.contains("192.168"),
+            "{text}"
+        );
     }
 }
 

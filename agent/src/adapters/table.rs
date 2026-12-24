@@ -7,7 +7,10 @@
 //! when it cannot carry traffic, and, unless a priority rule names it, when it is a tunnel or a
 //! virtual adapter: GrouPN's own TUN, Tailscale, another VPN, Docker or a VM bridge.
 
-use shared::{AdapterId, AdapterRule, AdapterRules, AdapterSkip, AdapterStatus, Overlay};
+use shared::{
+    AdapterId, AdapterKind, AdapterRule, AdapterRules, AdapterSkip, AdapterStatus, Overlay,
+    direct::{LanAddress, MAX_LAN_ADDRESSES},
+};
 
 use super::Adapter;
 
@@ -130,6 +133,34 @@ impl AdapterTable {
         (group, number, &adapter.id, adapter.index)
     }
 
+    /// This device's addresses on its LANs, as a direct path announces them (v0.3 M3.1): those of
+    /// every wired and Wi-Fi adapter that has a link and no *never* rule, a default route or not.
+    /// Past [`MAX_LAN_ADDRESSES`] the ones on adapters without a default route go first, then
+    /// those tried last. A tunnel or a virtual adapter leads to no LAN, even when a rule prefers it.
+    pub fn lans(&self) -> Vec<LanAddress> {
+        let mut adapters: Vec<&Adapter> = self
+            .adapters
+            .iter()
+            .filter(|adapter| {
+                adapter.up
+                    && adapter.kind != AdapterKind::Loopback
+                    && self.rule(&adapter.id) != AdapterRule::Never
+                    && adapter.protection(self.overlay).is_none()
+            })
+            .collect();
+        adapters.sort_by(|a, b| {
+            (a.gateway.is_none(), self.rank(a)).cmp(&(b.gateway.is_none(), self.rank(b)))
+        });
+        let mut lans = Vec::new();
+        for lan in adapters.iter().flat_map(|adapter| &adapter.lans) {
+            if !lans.contains(lan) {
+                lans.push(*lan);
+            }
+        }
+        lans.truncate(MAX_LAN_ADDRESSES);
+        lans
+    }
+
     /// The adapters as the status shows them: those that may be chosen in the order they are
     /// tried, then the others by id, then the adapters a rule names that are not present.
     /// `carrier` is the adapter the tunnel and the direct traffic leave from, `failing` the ones
@@ -188,7 +219,7 @@ impl AdapterTable {
 mod tests {
     use std::net::Ipv4Addr;
 
-    use shared::{AdapterKind, AdapterRuleEntry};
+    use shared::AdapterRuleEntry;
 
     use super::*;
     use crate::adapters::testing::{adapter, wired};
@@ -536,6 +567,54 @@ mod tests {
         assert!(!status[0].usable);
         assert!(!status[0].carries_tunnel && !status[0].carries_direct);
         assert_eq!(status[0].skipped, Some(AdapterSkip::LinkDown));
+    }
+
+    fn on_lans(adapter: Adapter, lans: &[&str]) -> Adapter {
+        Adapter {
+            lans: lans.iter().map(|text| text.parse().unwrap()).collect(),
+            ..adapter
+        }
+    }
+
+    fn lans_of(table: &AdapterTable) -> Vec<String> {
+        table.lans().iter().map(LanAddress::to_text).collect()
+    }
+
+    #[test]
+    fn test_lans_are_those_of_wired_and_wifi_adapters_with_a_link_and_no_never_rule() {
+        let mut down = on_lans(wired("eth1", 1), &["192.168.2.10/24"]);
+        down.up = false;
+        let mut adapters = protected_adapters();
+        adapters.extend([
+            down,
+            on_lans(wired("eth2", 1), &["192.168.3.10/24"]),
+            on_lans(adapter("wlan0", AdapterKind::Wireless), &["10.1.2.3/24"]),
+            on_lans(adapter("lo", AdapterKind::Loopback), &["10.9.9.9/24"]),
+        ]);
+        let rules = rules(&[("eth2", AdapterRule::Never), ("docker0", prefer(1))]);
+
+        assert_eq!(lans_of(&table(adapters, rules)), ["10.1.2.3/24"]);
+    }
+
+    #[test]
+    fn test_lans_past_the_limit_drop_those_without_a_default_route_first() {
+        let mut lab = on_lans(wired("eth1", 1), &["172.16.0.5/24"]);
+        lab.gateway = None;
+        let home = ["192.168.1.10/24", "192.168.1.11/24", "192.168.1.12/24"];
+        let adapters = vec![
+            lab,
+            on_lans(wired("wlan0", 600), &["192.168.1.10/24", "10.1.2.3/24"]),
+            on_lans(wired("eth0", 100), &home),
+        ];
+
+        let mut kept = table(adapters.clone(), AdapterRules::new());
+        assert_eq!(lans_of(&kept), [&home[..], &["10.1.2.3/24"]].concat());
+
+        kept.set_adapters(adapters[..2].to_vec());
+        assert_eq!(
+            lans_of(&kept),
+            ["192.168.1.10/24", "10.1.2.3/24", "172.16.0.5/24"]
+        );
     }
 
     fn os_default_of(table: &AdapterTable) -> Option<String> {

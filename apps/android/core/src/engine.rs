@@ -13,6 +13,7 @@ use agent::{
     apps::AppRuleSupport,
     companion::Companion,
     diagnostics::DiagnosticsSources,
+    direct,
     parts::SystemClock,
     relay_events, relay_network_changes, relay_router_events,
     resume::Left,
@@ -57,6 +58,8 @@ pub struct Engine {
     handle: RwLock<Option<AgentHandle>>,
     service: RwLock<Option<AgentService>>,
     sync: Mutex<Option<Scoped>>,
+    /// Tells the hubs where the phone is on its LAN, once [`direct::ENABLED`].
+    direct: Mutex<Option<Scoped>>,
     running: Mutex<Option<JoinHandle<()>>>,
     physical: Arc<Physical>,
     tun: Arc<Tun>,
@@ -143,10 +146,12 @@ impl Engine {
                 child_logs: Vec::new(),
             });
         let sync = service.spawn_sync();
+        let direct = direct::ENABLED.then(|| service.spawn_direct(physical.lans()).0);
         Ok(Self {
             handle: RwLock::new(Some(handle)),
             service: RwLock::new(Some(service)),
             sync: Mutex::new(Some(sync)),
+            direct: Mutex::new(direct),
             running: Mutex::new(Some(running)),
             physical,
             tun,
@@ -571,6 +576,7 @@ impl Engine {
     /// stops.
     pub async fn shutdown(&self) {
         drop(lock(&self.sync).take());
+        drop(lock(&self.direct).take());
         let service = self
             .service
             .write()

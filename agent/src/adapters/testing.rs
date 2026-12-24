@@ -22,6 +22,7 @@ pub fn adapter(name: &str, kind: AdapterKind) -> Adapter {
         kind,
         up: true,
         ipv4: vec![Ipv4Addr::new(192, 168, 1, 10)],
+        lans: vec!["192.168.1.10/24".parse().unwrap()],
         gateway: Some(Ipv4Addr::new(192, 168, 1, 1)),
         metric: Some(100),
     }

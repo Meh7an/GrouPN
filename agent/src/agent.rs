@@ -26,6 +26,7 @@ use shared::{
     HubProfile, PortHealth, ProcessEntry, ProcessHealth, Profile, ProfileId, ProfileName,
     ReconnectCause as Cause, RoutingRule, RuleEntry, RuleListKind, RuleLists, Selection,
     StreamHealth, Timestamp, TunnelHealth,
+    direct::LanAddress,
     method::LOCAL_FRAME_UDP_PORT,
     tunnel::{LinkSpec, Slot},
 };
@@ -250,6 +251,7 @@ pub struct AgentHandle {
     status: watch::Receiver<AgentStatus>,
     events: EventLog,
     physical: watch::Receiver<PhysicalPath>,
+    lans: watch::Receiver<Vec<LanAddress>>,
 }
 
 impl AgentHandle {
@@ -451,6 +453,12 @@ impl AgentHandle {
     /// Returns the physical path the agent last saw.
     pub fn physical(&self) -> PhysicalPath {
         self.physical.borrow().clone()
+    }
+
+    /// Returns this device's addresses on its LANs, as its adapters have them. None where no
+    /// adapter is read, as on Android.
+    pub fn lans(&self) -> watch::Receiver<Vec<LanAddress>> {
+        self.lans.clone()
     }
 
     async fn call(&self, command: impl FnOnce(Reply) -> Command) -> Result<(), Error> {
@@ -683,6 +691,7 @@ pub struct Agent<T, R, W, S, C> {
     others: BTreeMap<ProfileId, others::Other<T>>,
     events: EventLog,
     physical: watch::Sender<PhysicalPath>,
+    lans: watch::Sender<Vec<LanAddress>>,
     adapters: Adapters,
     probe_reports: mpsc::Receiver<ProbeReport>,
     probe_sender: mpsc::Sender<ProbeReport>,
@@ -730,6 +739,7 @@ where
         };
         let events = EventLog::default();
         let (physical, physical_rx) = watch::channel(state.path.clone());
+        let (lans, lans_rx) = watch::channel(Vec::new());
         let (status, status_rx) = watch::channel(AgentStatus {
             connection: ConnectionState::Off,
             selection: None,
@@ -760,6 +770,7 @@ where
             others: BTreeMap::new(),
             events: events.clone(),
             physical,
+            lans,
             adapters: Adapters::new(system_source()),
             probe_reports,
             probe_sender,
@@ -773,6 +784,7 @@ where
             status: status_rx,
             events,
             physical: physical_rx,
+            lans: lans_rx,
         };
         (agent, handle)
     }
@@ -2328,6 +2340,12 @@ where
             if changed {
                 *current = status;
             }
+            changed
+        });
+        let lans = self.adapters.lans();
+        self.lans.send_if_modified(|current| {
+            let changed = *current != lans;
+            *current = lans;
             changed
         });
     }

@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::{net::SocketAddr, time::Instant};
 
 use axum::{
     Json,
@@ -7,12 +7,14 @@ use axum::{
 use shared::{
     AddressLease, PeerName, ServiceEntry, Timestamp,
     api::{AddressChangeRequest, Exits, FreeAddresses, PeerList, ServiceList, SetServices},
+    direct::{DirectAnnouncement, DirectPeers},
 };
 
 use super::{AppError, AppState};
 use crate::{
     actions, bundle,
     db::repo::{self, StoredService},
+    forwarding,
     host::Host,
     peers, pool, presence, render,
 };
@@ -112,6 +114,34 @@ pub(super) async fn exits<H: Host + Send + 'static>(
         })
         .await?;
     Ok(Json(exits))
+}
+
+/// Takes where the caller can be reached on its LANs, and answers the peers it may try there.
+/// There are none while the hub's switch is off, or while its kernel forwards nothing between
+/// devices: a direct path may carry only what the hub would.
+pub(super) async fn announce_direct<H: Host + Send + 'static>(
+    State(state): State<AppState<H>>,
+    ConnectInfo(source): Source,
+    body: Result<Json<DirectAnnouncement>, JsonRejection>,
+) -> Result<Json<DirectPeers>, AppError> {
+    let Json(announcement) = body?;
+    announcement.check()?;
+    let shared = state.clone();
+    let peers = state
+        .as_caller(source, move |conn, host, caller| {
+            let allowed = repo::lan_direct(conn)? && forwarding::enabled(host)?;
+            let active = repo::active_peers(conn)?;
+            let mut announcements = shared.announcements();
+            if !allowed {
+                announcements.clear();
+                return Ok(Vec::new());
+            }
+            let now = Instant::now();
+            announcements.announce(caller.keys.wg_public_key, announcement, now);
+            Ok(announcements.peers_of(caller, &active, now))
+        })
+        .await?;
+    Ok(Json(DirectPeers { peers }))
 }
 
 /// The stored services as the API shows them, of one peer only when `peer` is given.

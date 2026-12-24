@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use server::{
     admin,
     db::{self, repo},
@@ -76,6 +76,13 @@ enum Command {
         #[command(subcommand)]
         command: AdminKeyCommand,
         #[arg(long, default_value = DEFAULT_DB, global = true)]
+        db: PathBuf,
+    },
+    /// Turns the LAN direct path on or off for the whole hub: whether it names devices on one
+    /// LAN to each other. On by default; the running companion follows within a minute.
+    LanDirect {
+        state: OnOff,
+        #[arg(long, default_value = DEFAULT_DB)]
         db: PathBuf,
     },
     /// Writes the hub server's own config and unit (`groupn-hub`, which replaces sing-box) into
@@ -184,6 +191,12 @@ enum Command {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum OnOff {
+    On,
+    Off,
+}
+
 #[derive(Debug, Subcommand)]
 enum AdminKeyCommand {
     /// Adds the OpenSSH public key in FILE (ssh-ed25519 or sk-ssh-ed25519@openssh.com).
@@ -223,6 +236,7 @@ fn main() -> Result<ExitCode> {
             }
         }
         Command::AdminKey { command, db } => admin_key(command, &existing(&db)?),
+        Command::LanDirect { state, db } => set_lan_direct(state, &existing(&db)?),
         Command::RenderHub { db, root } => render_hub(&root, &existing(&db)?),
         Command::Switch { to, db, plan } => switch_engine(&hub()?, to, &db, plan),
         Command::Init {
@@ -321,6 +335,16 @@ fn admin_key(command: AdminKeyCommand, db: &Path) -> Result<ExitCode> {
             println!("removed {fingerprint}");
         }
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn set_lan_direct(state: OnOff, db: &Path) -> Result<ExitCode> {
+    let mut conn = db::open(db).with_context(|| format!("cannot open {}", db.display()))?;
+    let on = state == OnOff::On;
+    if !repo::set_lan_direct(&mut conn, on)? {
+        bail!("{} has no hub settings yet", db.display());
+    }
+    println!("LAN direct is {}", if on { "on" } else { "off" });
     Ok(ExitCode::SUCCESS)
 }
 

@@ -28,6 +28,7 @@ use shared::{
         AuditLog, ErrorBody, Exits, FreeAddresses, PeerList, ServiceList, SetServices,
         SignedAdminAction, paths, server_socket,
     },
+    direct::{DirectAnnouncement, DirectPeers},
 };
 #[cfg(unix)]
 use tokio::net::TcpSocket;
@@ -50,6 +51,9 @@ pub enum CompanionError {
     /// An answer the agent does not understand.
     #[error("the server's answer is not understood: {0}")]
     Malformed(String),
+    /// The companion has no such call: its release is older than the agent's.
+    #[error("the server does not offer this")]
+    NotOffered,
 }
 
 #[cfg(unix)]
@@ -201,6 +205,18 @@ impl Companion {
         self.call(Method::PUT, paths::SERVICES, Some(request)).await
     }
 
+    /// Replaces the LAN addresses this device announces; answers the peers it may try directly.
+    ///
+    /// # Errors
+    /// [`CompanionError`]; [`CompanionError::NotOffered`] from a hub before v0.3 M3.1.
+    pub async fn announce_direct(
+        &self,
+        announcement: &DirectAnnouncement,
+    ) -> Result<DirectPeers, CompanionError> {
+        self.call(Method::PUT, paths::DIRECT, Some(announcement))
+            .await
+    }
+
     /// Lists the host numbers still free in the pool.
     ///
     /// # Errors
@@ -263,6 +279,7 @@ impl Companion {
         }
         match serde_json::from_slice::<ErrorBody>(&answer) {
             Ok(body) => Err(CompanionError::Refused(body.error)),
+            Err(_) if status == StatusCode::NOT_FOUND => Err(CompanionError::NotOffered),
             Err(_) => Err(CompanionError::Malformed(format!("status {status}"))),
         }
     }
@@ -469,6 +486,20 @@ mod tests {
         let stub = stub::serve(vec![("502 Bad Gateway", "oops".to_owned())]).await;
         let result = Companion::new(stub.address).audit_log(None).await;
         assert!(matches!(result, Err(CompanionError::Malformed(_))));
+    }
+
+    #[tokio::test]
+    async fn test_a_call_the_companion_does_not_have_is_not_offered() {
+        let stub = stub::serve(vec![("404 Not Found", String::new())]).await;
+        let announcement = DirectAnnouncement {
+            addresses: Vec::new(),
+            port: shared::tunnel::Slot::FIRST.direct_port(),
+        };
+        let result = Companion::new(stub.address)
+            .announce_direct(&announcement)
+            .await;
+        assert!(matches!(result, Err(CompanionError::NotOffered)));
+        assert_eq!(stub.seen.lock().unwrap()[0].line, "PUT /v1/direct HTTP/1.1");
     }
 
     #[cfg(unix)]

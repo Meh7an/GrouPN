@@ -18,7 +18,11 @@ use router::{
     TunConfig,
     socket2::{Domain, Socket},
 };
-use shared::{AppId, tunnel::Slot};
+use shared::{
+    AppId,
+    direct::{LanAddress, MAX_LAN_ADDRESSES},
+    tunnel::Slot,
+};
 use tokio::sync::watch;
 
 use crate::{
@@ -97,6 +101,7 @@ fn keep_on(
 pub struct Physical {
     resolvers: RwLock<Vec<SocketAddr>>,
     path: watch::Sender<PhysicalPath>,
+    lans: watch::Sender<Vec<LanAddress>>,
 }
 
 impl Default for Physical {
@@ -104,6 +109,7 @@ impl Default for Physical {
         Self {
             resolvers: RwLock::default(),
             path: watch::Sender::new(PhysicalPath::default()),
+            lans: watch::Sender::default(),
         }
     }
 }
@@ -127,8 +133,32 @@ impl Physical {
             *current = path;
             changed
         });
+        let lans = network.map(read_lans).unwrap_or_default();
+        self.lans.send_if_modified(|current| {
+            let changed = *current != lans;
+            *current = lans;
+            changed
+        });
         Ok(())
     }
+
+    /// The phone's addresses on its LAN; none on mobile data.
+    pub fn lans(&self) -> watch::Receiver<Vec<LanAddress>> {
+        self.lans.subscribe()
+    }
+}
+
+/// The addresses that can be a LAN's: public ones and those of another form are left out.
+fn read_lans(network: &PhysicalNetwork) -> Vec<LanAddress> {
+    if !network.is_lan {
+        return Vec::new();
+    }
+    network
+        .addresses
+        .iter()
+        .filter_map(|text| text.parse().ok())
+        .take(MAX_LAN_ADDRESSES)
+        .collect()
 }
 
 fn read_network(network: &PhysicalNetwork) -> Result<(Vec<SocketAddr>, PhysicalPath), String> {
@@ -385,7 +415,28 @@ mod tests {
             index: 30,
             resolvers: vec!["192.168.1.1".to_owned(), "2001:db8::53".to_owned()],
             gateway: Some("192.168.1.1".to_owned()),
+            addresses: vec!["192.168.1.20/24".to_owned()],
+            is_lan: true,
         }
+    }
+
+    #[test]
+    fn test_lans_are_the_private_addresses_of_wifi_and_none_on_mobile_data() {
+        let physical = Physical::default();
+        let lans = physical.lans();
+        let mut network = wifi();
+        network.addresses.push("203.0.113.7/24".to_owned());
+
+        physical.set(Some(&network)).unwrap();
+        assert_eq!(*lans.borrow(), ["192.168.1.20/24".parse().unwrap()]);
+
+        network.is_lan = false;
+        physical.set(Some(&network)).unwrap();
+        assert!(lans.borrow().is_empty());
+
+        physical.set(Some(&wifi())).unwrap();
+        physical.set(None).unwrap();
+        assert!(lans.borrow().is_empty());
     }
 
     #[test]

@@ -24,7 +24,7 @@ use std::{collections::HashSet, net::Ipv4Addr};
 
 use shared::{AdapterId, AdapterKind};
 
-use crate::found::Found;
+use crate::found::{Found, lans};
 
 /// Where a service missing from the order (a VPN's, say) is placed: after every ordered one.
 const UNORDERED: u32 = 1000;
@@ -34,7 +34,8 @@ const HIDDEN_MAC: [u8; 6] = [0x02, 0, 0, 0, 0, 0];
 const TUNNEL_PREFIXES: [&str; 6] = ["utun", "ipsec", "ppp", "gif", "stf", "tun"];
 const VIRTUAL_PREFIXES: [&str; 7] = ["bridge", "vmenet", "vnic", "awdl", "llw", "anpi", "ap"];
 const TUNNEL_TYPES: [&str; 4] = ["PPP", "IPSec", "L2TP", "PPTP"];
-const WIRELESS_TYPES: [&str; 2] = ["IEEE80211", "WWAN"];
+const MOBILE_DATA_TYPE: &str = "WWAN";
+const WIRELESS_TYPES: [&str; 2] = ["IEEE80211", MOBILE_DATA_TYPE];
 const VIRTUAL_TYPES: [&str; 2] = ["Bridge", "VLAN"];
 
 /// One interface, as `getifaddrs` and SystemConfiguration list it.
@@ -46,7 +47,8 @@ pub struct LinkRecord {
     pub loopback: bool,
     /// `IFF_UP` and `IFF_RUNNING`.
     pub up: bool,
-    pub ipv4: Vec<Ipv4Addr>,
+    /// Each address with its prefix length.
+    pub ipv4: Vec<(Ipv4Addr, u8)>,
     /// SystemConfiguration's type for the interface (`IEEE80211`, `Ethernet`, `Bridge`), when it
     /// knows the interface.
     pub sc_type: Option<String>,
@@ -80,7 +82,11 @@ pub fn assemble(mut links: Vec<LinkRecord>, services: &[ServiceRecord]) -> Vec<F
                 id,
                 kind,
                 up: link.up,
-                ipv4: link.ipv4,
+                ipv4: link.ipv4.iter().map(|&(address, _)| address).collect(),
+                lans: lans(
+                    &link.ipv4,
+                    link.sc_type.as_deref() == Some(MOBILE_DATA_TYPE),
+                ),
                 gateway: service.and_then(|service| service.router),
                 metric: service.map(|service| service.order.unwrap_or(UNORDERED)),
                 name: link.name,
@@ -151,7 +157,7 @@ mod tests {
             mac,
             loopback: false,
             up: true,
-            ipv4: vec![Ipv4Addr::new(192, 168, 1, 10)],
+            ipv4: vec![(Ipv4Addr::new(192, 168, 1, 10), 24)],
             sc_type: sc_type.map(str::to_owned),
         }
     }
@@ -201,6 +207,8 @@ mod tests {
         assert_eq!(home[0].id.as_str(), "en0");
         assert_eq!(elsewhere[0].id, home[0].id);
         assert_eq!(home[1].id.as_str(), "pdp_ip0");
+        assert_eq!(home[0].lans, ["192.168.1.10/24".parse().unwrap()]);
+        assert!(home[1].lans.is_empty(), "mobile data is no LAN");
     }
 
     #[test]

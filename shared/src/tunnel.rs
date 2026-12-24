@@ -5,6 +5,7 @@
 use std::{
     fmt,
     net::{Ipv4Addr, SocketAddrV4},
+    num::NonZeroU16,
 };
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,9 @@ use crate::{
 
 /// Seconds between keepalives to the hub, as gen.py's confs have it.
 pub const HUB_KEEPALIVE_SECS: u16 = 25;
+
+/// The UDP port of the first slot's LAN direct link (v0.3 M0.2); slot n listens n ports above it.
+pub const LAN_DIRECT_PORT: NonZeroU16 = NonZeroU16::new(51830).unwrap();
 
 /// Which of this device's hub links a profile uses: its link name, its wgframe port and, on
 /// Windows, its adapter. Slot 0 is the one 0.2.x used, so an upgraded device keeps its link.
@@ -59,6 +63,12 @@ impl Slot {
     /// The slot's wgframe endpoint on loopback.
     pub const fn frame_endpoint(self) -> SocketAddrV4 {
         SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.frame_port())
+    }
+
+    /// The UDP port of the slot's LAN direct link: each hub knows this device by another key, so
+    /// each has a link of its own.
+    pub const fn direct_port(self) -> NonZeroU16 {
+        LAN_DIRECT_PORT.saturating_add(self.0 as u16)
     }
 
     /// The first slot not in `taken`; `None` when every slot is.
@@ -209,6 +219,8 @@ mod tests {
     fn test_slot_ports_follow_the_first_and_stop_before_the_lan_direct_port() {
         assert_eq!(Slot::FIRST.frame_port(), LOCAL_FRAME_UDP_PORT);
         assert_eq!(Slot::new(7).unwrap().frame_port(), 51828);
+        assert_eq!(Slot::FIRST.direct_port().get(), 51830);
+        assert_eq!(Slot::new(7).unwrap().direct_port().get(), 51837);
         assert_eq!(Slot::new(8), Err(ValidationError::Slot(8)));
         assert_eq!(Slot::all().count(), 8);
     }

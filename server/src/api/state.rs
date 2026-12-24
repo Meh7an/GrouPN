@@ -1,4 +1,8 @@
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 use diesel::SqliteConnection;
 use shared::Timestamp;
@@ -10,6 +14,7 @@ use tokio::{
 use super::AppError;
 use crate::{
     db::{DbError, DbPool, repo, repo::StoredPeer},
+    direct::Announcements,
     engine::Engine,
     error::Error,
     host::Host,
@@ -42,6 +47,7 @@ struct Inner<H> {
     writes: Arc<Mutex<()>>,
     probe_now: Notify,
     apply_delay: Duration,
+    announcements: std::sync::Mutex<Announcements>,
 }
 
 impl<H> Clone for AppState<H> {
@@ -63,8 +69,17 @@ impl<H: Host + Send + 'static> AppState<H> {
                 writes: Arc::new(Mutex::new(())),
                 probe_now: Notify::new(),
                 apply_delay,
+                announcements: std::sync::Mutex::default(),
             }),
         }
+    }
+
+    /// What the peers announced for the LAN direct path.
+    pub(super) fn announcements(&self) -> MutexGuard<'_, Announcements> {
+        self.inner
+            .announcements
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Runs `work` on a blocking thread with a pooled connection, for the active peer whose own

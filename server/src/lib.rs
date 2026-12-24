@@ -27,6 +27,7 @@ pub mod api;
 pub mod apply;
 pub mod bundle;
 pub mod db;
+pub mod direct;
 pub mod engine;
 mod error;
 pub mod forwarding;

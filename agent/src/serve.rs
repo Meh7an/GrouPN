@@ -13,6 +13,7 @@ use tracing::{info, warn};
 use crate::{
     Agent, AgentHandle,
     diagnostics::DiagnosticsSources,
+    direct,
     parts::{Clock, Router, SystemProbe, Transport, TunnelBackend},
     resume::{RunDir, Start},
     rpc::AgentService,
@@ -75,6 +76,7 @@ where
         .with_diagnostics(diagnostics)
         .with_updates(updates);
     let sync = service.spawn_sync();
+    let direct = direct::ENABLED.then(|| service.spawn_direct(handing.lans()));
     let signal = async {
         shutdown.await;
         info!("stopping");
@@ -85,6 +87,7 @@ where
         .serve_with_incoming_shutdown(incoming, signal)
         .await;
     drop(sync);
+    drop(direct);
     drop(updating);
     if let Some(run_dir) = run_dir.filter(RunDir::handover_requested) {
         match handing.hand_over().await {

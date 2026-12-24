@@ -185,6 +185,8 @@ fn test_settings_round_trip_with_and_without_cdn() {
         Some(settings.clone())
     );
     assert_eq!(repo::load_overlay(&mut conn).unwrap(), Overlay::DEFAULT);
+    assert!(repo::lan_direct(&mut conn).unwrap(), "on by default");
+    assert!(repo::set_lan_direct(&mut conn, false).unwrap());
 
     settings.cdn = None;
     settings.overlay = "10.67.0.0/24".parse().unwrap();
@@ -196,6 +198,17 @@ fn test_settings_round_trip_with_and_without_cdn() {
         Some(settings.clone())
     );
     assert_eq!(repo::load_overlay(&mut conn).unwrap(), settings.overlay);
+    assert!(
+        !repo::lan_direct(&mut conn).unwrap(),
+        "saving the settings keeps the switch"
+    );
+}
+
+#[test]
+fn test_lan_direct_before_the_settings_is_off_and_cannot_be_set() {
+    let (_dir, mut conn) = open_temp();
+    assert!(!repo::lan_direct(&mut conn).unwrap());
+    assert!(!repo::set_lan_direct(&mut conn, true).unwrap());
 }
 
 #[test]

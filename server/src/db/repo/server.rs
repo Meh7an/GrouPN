@@ -1,6 +1,8 @@
 use std::net::Ipv4Addr;
 
-use diesel::{OptionalExtension, QueryDsl, RunQueryDsl, SelectableHelper, SqliteConnection};
+use diesel::{
+    ExpressionMethods, OptionalExtension, QueryDsl, RunQueryDsl, SelectableHelper, SqliteConnection,
+};
 use shared::{CdnKeys, CdnSettings, Overlay, ServerKeys, ServerSettings};
 
 use super::corrupt;
@@ -73,7 +75,7 @@ fn server_keys_from_row(row: ServerSecretsRow) -> Result<ServerKeys, DbError> {
     })
 }
 
-/// Stores the server-wide settings, replacing any stored before.
+/// Stores the server-wide settings, replacing any stored before; [`lan_direct`] keeps its value.
 ///
 /// # Errors
 /// [`DbError::Query`].
@@ -95,10 +97,37 @@ pub fn save_settings(
         reality_port: i32::from(server_settings.reality_port),
         hub_listen: server_settings.hub_listen.map(|listen| listen.to_string()),
     };
-    diesel::replace_into(settings::table)
+    diesel::insert_into(settings::table)
         .values(&row)
+        .on_conflict(settings::id)
+        .do_update()
+        .set(&row)
         .execute(conn)?;
     Ok(())
+}
+
+/// Whether the hub names devices on one LAN to each other; `false` before the settings are
+/// stored.
+///
+/// # Errors
+/// [`DbError::Query`].
+pub fn lan_direct(conn: &mut SqliteConnection) -> Result<bool, DbError> {
+    Ok(settings::table
+        .select(settings::lan_direct)
+        .first(conn)
+        .optional()?
+        .unwrap_or(false))
+}
+
+/// Turns [`lan_direct`] on or off. Returns whether the settings were stored to change.
+///
+/// # Errors
+/// [`DbError::Query`].
+pub fn set_lan_direct(conn: &mut SqliteConnection, on: bool) -> Result<bool, DbError> {
+    let changed = diesel::update(settings::table.find(SINGLE_ROW_ID))
+        .set(settings::lan_direct.eq(on))
+        .execute(conn)?;
+    Ok(changed == 1)
 }
 
 /// Returns the server-wide settings, or `None` before they are stored.

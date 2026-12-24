@@ -208,6 +208,22 @@ which keeps the other tunnels up. It reloads `groupn-hub` with `SIGHUP` only whe
 the CDN certificate changed; a reload keeps live connections and closes only those of removed
 peers.
 
+### Devices on one LAN
+
+The groundwork for a direct path between two devices on the same LAN is in place, but the apps do
+not use it yet: agents announce nothing, and all traffic between devices goes through the hub.
+
+Once it is on, an agent tells each connected hub's companion, every minute and whenever its
+network changes, the private IPv4 addresses of its wired and Wi-Fi adapters (four at most) and the
+UDP port of its direct link for that hub: 51830 for the first hub, up to 51837. The companion
+keeps this in memory for three minutes and answers with the peers whose subnets match, with their
+keys and what the hub lets the pair send each other. A shared subnet is only a hint, since many
+homes use the same range; the WireGuard handshake with the peer's key is the proof.
+
+The hub's answer is a lease. A peer that is revoked, or that the hub no longer names, is dropped at
+the next round. While the hub cannot be reached, its last answer holds for 10 minutes, time asleep
+included, and a restarted agent has none until the hub answers.
+
 ## Compatibility
 
 The hub layout, the framing, the ports, the keys and the phone profiles are compatible with the

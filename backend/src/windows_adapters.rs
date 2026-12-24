@@ -17,7 +17,7 @@ use std::net::Ipv4Addr;
 
 use shared::{AdapterId, AdapterKind};
 
-use crate::found::Found;
+use crate::found::{Found, lans};
 
 const IF_TYPE_ETHERNET_CSMACD: u32 = 6;
 const IF_TYPE_PPP: u32 = 23;
@@ -50,7 +50,8 @@ pub struct AdapterRecord {
     pub if_type: u32,
     /// `OperStatus` is up.
     pub up: bool,
-    pub ipv4: Vec<Ipv4Addr>,
+    /// Each address with its prefix length.
+    pub ipv4: Vec<(Ipv4Addr, u8)>,
 }
 
 /// One IPv4 default route.
@@ -82,7 +83,11 @@ pub fn assemble(mut adapters: Vec<AdapterRecord>, defaults: &[DefaultRecord]) ->
                     .unwrap_or_else(|_| fallback_id(adapter.index)),
                 kind: kind_of(adapter.if_type, &adapter.description),
                 up: adapter.up,
-                ipv4: adapter.ipv4,
+                ipv4: adapter.ipv4.iter().map(|&(address, _)| address).collect(),
+                lans: lans(
+                    &adapter.ipv4,
+                    matches!(adapter.if_type, IF_TYPE_WWANPP | IF_TYPE_WWANPP2),
+                ),
                 gateway: default.map(|route| route.gateway.unwrap_or(Ipv4Addr::UNSPECIFIED)),
                 metric: default.map(|route| route.metric),
                 name: adapter.alias,
@@ -126,7 +131,7 @@ mod tests {
             description: "Intel(R) Ethernet Connection I219-V".to_owned(),
             if_type: IF_TYPE_ETHERNET_CSMACD,
             up: true,
-            ipv4: vec![Ipv4Addr::new(192, 168, 1, 10)],
+            ipv4: vec![(Ipv4Addr::new(192, 168, 1, 10), 24)],
         }
     }
 
@@ -156,6 +161,17 @@ mod tests {
         let found = assemble(vec![ethernet(3, "", "Ethernet")], &[]);
 
         assert_eq!(found[0].id.as_str(), "Ethernet");
+    }
+
+    #[test]
+    fn test_mobile_broadband_is_no_lan() {
+        let mut modem = ethernet(7, GUID, "Cellular");
+        modem.if_type = IF_TYPE_WWANPP;
+
+        let found = assemble(vec![modem, ethernet(12, "{B}", "Ethernet")], &[]);
+
+        assert!(found[0].lans.is_empty());
+        assert_eq!(found[1].lans, ["192.168.1.10/24".parse().unwrap()]);
     }
 
     #[test]
