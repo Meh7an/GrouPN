@@ -1,0 +1,63 @@
+name: Swift hang
+
+on:
+  push:
+    branches: [lab/swift-hang]
+
+permissions:
+  contents: read
+
+jobs:
+  loop:
+    name: Loop ${{ matrix.tests }} ${{ matrix.copy }}
+    runs-on: macos-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tests: before, copy: 1 }
+          - { tests: before, copy: 2 }
+          - { tests: before, copy: 3 }
+          - { tests: after, copy: 1 }
+          - { tests: after, copy: 2 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Put the tests back as they were
+        if: matrix.tests == 'before'
+        run: |
+          git checkout HEAD~1 -- apps/macos/GrouPN/Tests/GrouPNTests/LanModelTests.swift
+          git diff --cached --stat
+
+      - name: Show the toolchain
+        id: toolchain
+        run: |
+          sw_vers
+          swift --version
+          echo "hash=$(swift --version | shasum -a 256 | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            apps/macos/AgentContract/.build
+            apps/macos/GrouPN/.build
+          key: swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('apps/macos/AgentContract/Package.resolved', 'apps/macos/GrouPN/Package.resolved') }}
+
+      - name: Build the app and its tests
+        working-directory: apps/macos/GrouPN
+        run: swift build --build-tests
+
+      - name: Repeat the tests for 10 minutes
+        working-directory: apps/macos/GrouPN
+        env:
+          LIMIT: "90"
+        run: |
+          helper=$(find "$(xcode-select -p)/Toolchains" -name swiftpm-testing-helper -type f | head -1)
+          bundle=$(find -L "$(swift build --show-bin-path)" -path '*.xctest/Contents/MacOS/*' -type f | head -1)
+          echo "$helper"
+          echo "$bundle"
+          bash loop.sh "$helper" "$bundle" 600
