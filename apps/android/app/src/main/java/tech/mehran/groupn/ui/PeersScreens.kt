@@ -148,13 +148,15 @@ private fun HubLine(text: String, changeHub: () -> Unit) {
 
 /**
  * The Peers tab: search, then each peer with its address and state. `hub` is the selected hub's
- * name where there are several, and `address` this phone's there.
+ * name where there are several, and `address` this phone's there. `isLocal` says which are reached
+ * over the local network now.
  */
 @Composable
 fun PeersTab(
     peers: Loaded<List<PeerRecord>>,
     hub: String?,
     address: String?,
+    isLocal: (PeerRecord) -> Boolean,
     query: String,
     search: (String) -> Unit,
     changeHub: () -> Unit,
@@ -179,7 +181,7 @@ fun PeersTab(
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         itemsIndexed(shown, key = { _, peer -> peer.address }) { index, peer ->
-                            PeerRow(peer, groupShape(index, shown.size)) { open(peer) }
+                            PeerRow(peer, isLocal(peer), groupShape(index, shown.size)) { open(peer) }
                         }
                     }
                 }
@@ -189,14 +191,14 @@ fun PeersTab(
 }
 
 @Composable
-private fun PeerRow(peer: PeerRecord, shape: RoundedCornerShape, open: () -> Unit) {
+private fun PeerRow(peer: PeerRecord, local: Boolean, shape: RoundedCornerShape, open: () -> Unit) {
     Surface(onClick = open, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = shape, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             PresenceDot(peer.online)
             Spacer(Modifier.width(16.dp))
             Column {
                 Text(peer.name, style = MaterialTheme.typography.titleMedium)
-                Text(Strings.peerLine(peer.address, presence(peer), kindName(peer.kind)), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(Strings.peerLine(peer.address, presence(peer), kindName(peer.kind), local), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (peer.subnets.isNotEmpty()) {
                     Text(Strings.publishes(peer.subnets), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -215,10 +217,13 @@ private fun presence(peer: PeerRecord): String = when {
     else -> peer.lastSeen?.let { Strings.seenAgo(it, System.currentTimeMillis() / 1000) } ?: Strings.OFFLINE_PEER
 }
 
-/** A peer: its address with Copy and its services, each with Copy or Check again. */
+/**
+ * A peer: its address with Copy, the `path` its traffic takes, and its services, each with Copy or
+ * Check again.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PeerDetailScreen(peer: PeerRecord, services: Loaded<ServiceList>, back: () -> Unit, checkAgain: () -> Unit) {
+fun PeerDetailScreen(peer: PeerRecord, path: String?, services: Loaded<ServiceList>, back: () -> Unit, checkAgain: () -> Unit) {
     Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { IconButton(back) { Icon(GroupnIcons.Back, Strings.BACK_TO_PEERS) } }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.padding(horizontal = 8.dp)) {
@@ -229,13 +234,27 @@ fun PeerDetailScreen(peer: PeerRecord, services: Loaded<ServiceList>, back: () -
                     Text("${presence(peer)} · ${kindName(peer.kind)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(start = 20.dp, end = 8.dp).heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(Strings.ADDRESS, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(peer.address, style = AddressStyle)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val rows = if (path == null) 1 else 2
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = groupShape(0, rows), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(start = 20.dp, end = 8.dp).heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(Strings.ADDRESS, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(peer.address, style = AddressStyle)
+                        }
+                        CopyButton(peer.address, Strings.copyThis(peer.address))
                     }
-                    CopyButton(peer.address, Strings.copyThis(peer.address))
+                }
+                path?.let {
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = groupShape(1, rows), modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            Modifier.semantics(mergeDescendants = true) {}.heightIn(min = 72.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(Strings.PATH, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(it, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
                 }
             }
             SectionTitle(Strings.TAB_SERVICES)

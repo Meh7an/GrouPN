@@ -75,7 +75,8 @@ class PhysicalNetworks(
         return true
     }
 
-    private fun report() {
+    /** Passes the network on: as it changes, and once the local network permission does. */
+    fun report() {
         val now = current()
         changed(now?.first, now?.let { (network, properties) -> physical(properties, capabilities[network]) })
         synchronized(lock) { lock.notifyAll() }
@@ -106,7 +107,8 @@ class PhysicalNetworks(
         val addresses = properties.linkAddresses
             .filter { it.address is Inet4Address }
             .map { "${it.address.hostAddress}/${it.prefixLength}" }
-        val isLan = caps != null &&
+        // On a network that is no LAN the core announces nothing and tries no peer directly.
+        val isLan = LocalNetworkPermission.held.value && caps != null &&
             (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
         return PhysicalNetwork(name, index.toUInt(), resolvers(properties), gateway, addresses, isLan)
     }

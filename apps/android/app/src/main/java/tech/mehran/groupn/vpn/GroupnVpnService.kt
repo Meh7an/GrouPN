@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import tech.mehran.groupn.MainActivity
 import tech.mehran.groupn.core.CoreRuntime
@@ -107,6 +108,7 @@ class GroupnVpnService : VpnService(), VpnHost {
         CoreRuntime.start(this)
         CoreRuntime.attach(this)
         CoreRuntime.addListener(listener)
+        LocalNetworkPermission.refresh(this)
         networks = PhysicalNetworks(this) { network, physical ->
             underlying = network
             setUnderlyingNetworks(network?.let { arrayOf(it) })
@@ -114,6 +116,9 @@ class GroupnVpnService : VpnService(), VpnHost {
                 .onFailure { Log.w(TAG, "the core refused the network: ${it.message}") }
         }
         networks.start()
+        scope.launch {
+            LocalNetworkPermission.held.drop(1).collect { worker.execute(networks::report) }
+        }
         screen = ScreenWatch(this, CoreRuntime::setScreenOn)
         screen.start()
         AppUpdates.start(this)

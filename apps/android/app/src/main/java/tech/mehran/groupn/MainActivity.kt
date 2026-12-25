@@ -1,6 +1,7 @@
 package tech.mehran.groupn
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -19,6 +20,7 @@ import android.provider.Settings
 import android.service.quicksettings.TileService
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import java.io.File
@@ -71,6 +74,10 @@ import tech.mehran.groupn.ui.HubsScreen
 import tech.mehran.groupn.ui.InstalledApp
 import tech.mehran.groupn.ui.LicensesScreen
 import tech.mehran.groupn.ui.Loaded
+import tech.mehran.groupn.ui.LocalNetwork
+import tech.mehran.groupn.ui.LocalNetworkAccess
+import tech.mehran.groupn.ui.LocalNetworkModel
+import tech.mehran.groupn.ui.LocalNetworkSection
 import tech.mehran.groupn.ui.NOTICES
 import tech.mehran.groupn.ui.MainScreen
 import tech.mehran.groupn.ui.ModeSwitchDialog
@@ -106,6 +113,7 @@ import tech.mehran.groupn.ui.theme.GroupnTheme
 import tech.mehran.groupn.update.AppUpdates
 import tech.mehran.groupn.vpn.AppSettings
 import tech.mehran.groupn.vpn.GroupnVpnService
+import tech.mehran.groupn.vpn.LocalNetworkPermission
 import tech.mehran.groupn.vpn.NetworkWatch
 import tech.mehran.groupn.vpn.Notifications
 import tech.mehran.groupn.vpn.VpnRestart
@@ -148,6 +156,8 @@ class ModelHolder(application: Application) : AndroidViewModel(application) {
     val rules: RulesModel
     val catalog = PackageCatalog(application)
     val settings = AppSettings.of(application)
+    val permissions = AndroidPermissions(application)
+    val localNetwork = LocalNetworkModel(CoreRuntime, background)
 
     /** Here, as [AppModel.screen] is: both outlive a rotation. */
     private val pickerFlow = MutableStateFlow<AppPickerModel?>(null)
@@ -156,7 +166,7 @@ class ModelHolder(application: Application) : AndroidViewModel(application) {
     init {
         CoreRuntime.start(application)
         NetworkWatch.start(application)
-        model = AppModel(CoreRuntime, CoreRuntime, AndroidPermissions(application), background)
+        model = AppModel(CoreRuntime, CoreRuntime, permissions, background)
         hubs = HubsModel(CoreRuntime, background)
         network = NetworkModel(CoreRuntime, background)
         rules = RulesModel(CoreRuntime, background)
@@ -205,10 +215,21 @@ class PackageCatalog(private val context: Context) : AppCatalog {
 class AndroidPermissions(private val context: Context) : Permissions {
     private val asked = context.getSharedPreferences("asked", Context.MODE_PRIVATE)
 
-    override fun needsLocalNetwork(): Boolean {
-        if (Build.VERSION.SDK_INT < LOCAL_NETWORK_SDK || granted(LOCAL_NETWORK)) return false
-        return once(KEY_LOCAL_NETWORK)
+    override fun needsLocalNetwork(): Boolean = !LocalNetworkPermission.isHeld(context) && once(KEY_LOCAL_NETWORK)
+
+    /**
+     * What Settings offers for the local network. Android says that it would explain itself while
+     * it still asks, except before the first time, which the app has to remember.
+     */
+    fun localNetworkAccess(activity: Activity?): LocalNetworkAccess = when {
+        LocalNetworkPermission.isHeld(context) -> LocalNetworkAccess.ALLOWED
+        !asked.getBoolean(KEY_LOCAL_NETWORK_DIALOG, false) -> LocalNetworkAccess.ASK
+        activity?.shouldShowRequestPermissionRationale(LocalNetworkPermission.NAME) == true -> LocalNetworkAccess.ASK
+        else -> LocalNetworkAccess.SETTINGS
     }
+
+    /** Android's own dialog for the local network is about to show. */
+    fun localNetworkAsked() = asked.edit().putBoolean(KEY_LOCAL_NETWORK_DIALOG, true).apply()
 
     override fun needsVpnConsent(): Boolean = VpnService.prepare(context) != null
 
@@ -247,10 +268,11 @@ class AndroidPermissions(private val context: Context) : Permissions {
     }
 
     companion object {
-        /** Android 17's runtime permission for the app's own sockets to local networks. */
-        const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
-        const val LOCAL_NETWORK_SDK = 37
+        /** The sheet before Connect was shown. */
         private const val KEY_LOCAL_NETWORK = "local_network"
+
+        /** Android's dialog was shown, which the sheet can be left without. */
+        private const val KEY_LOCAL_NETWORK_DIALOG = "local_network_dialog"
         private const val KEY_NOTIFICATIONS = "notifications"
     }
 }
@@ -290,8 +312,24 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
 
     val say: (String) -> Unit = { text -> scope.launch { snackbar.showSnackbar(text) } }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { cameraAllowed = it }
+    val activity = LocalActivity.current
+    var localNetworkAccess by remember { mutableStateOf(holder.permissions.localNetworkAccess(activity)) }
+    val readLocalNetwork = {
+        localNetworkAccess = holder.permissions.localNetworkAccess(activity)
+        LocalNetworkPermission.refresh(context)
+    }
+    // The user may come back from Android's settings, where the permission can change.
+    LifecycleResumeEffect(Unit) {
+        readLocalNetwork()
+        onPauseOrDispose {}
+    }
     val localNetwork = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        readLocalNetwork()
         model.localNetworkDone()
+    }
+    // Asked again from Settings, where nothing connects after it.
+    val localNetworkAgain = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        readLocalNetwork()
     }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         model.requestDone()
@@ -340,7 +378,10 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
 
     LaunchedEffect(request) {
         when (val now = request) {
-            Request.LocalNetwork -> localNetwork.launch(AndroidPermissions.LOCAL_NETWORK)
+            Request.LocalNetwork -> {
+                holder.permissions.localNetworkAsked()
+                localNetwork.launch(LocalNetworkPermission.NAME)
+            }
             Request.Vpn -> {
                 val consent = VpnService.prepare(context)
                 if (consent == null) model.vpnAnswered(true) else vpn.launch(consent)
@@ -442,6 +483,26 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             setAlerts = holder.settings::setAlerts,
             version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() },
             openLicenses = { model.open(Screen.Licenses) },
+            localNetwork = {
+                val pending by holder.localNetwork.pending.collectAsStateWithLifecycle()
+                val failed by holder.localNetwork.error.collectAsStateWithLifecycle()
+                val on = pending ?: (status?.lanDirect == true)
+                LocalNetworkSection(
+                    on,
+                    if (on) LocalNetwork.notes(status, localNetworkAccess) else emptyList(),
+                    localNetworkAccess,
+                    failed,
+                    change = holder.localNetwork::set,
+                    allow = {
+                        holder.permissions.localNetworkAsked()
+                        localNetworkAgain.launch(LocalNetworkPermission.NAME)
+                    },
+                    openAppSettings = {
+                        val app = Uri.fromParts("package", context.packageName, null)
+                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))
+                    },
+                )
+            },
             updates = { AppUpdates.Section() },
         )
         Screen.Licenses -> LicensesScreen(
@@ -486,7 +547,7 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             if (peer == null) {
                 LaunchedEffect(Unit) { model.back() }
             } else {
-                PeerDetailScreen(peer, services, back = { model.back() }, checkAgain = holder.network::refreshServices)
+                PeerDetailScreen(peer, LocalNetwork.path(status, peer), services, back = { model.back() }, checkAgain = holder.network::refreshServices)
             }
         }
         Screen.AddService -> AddServiceScreen(save = holder.network::addLocal, close = { model.back() })
@@ -626,6 +687,7 @@ private fun Tabs(
                     peers,
                     hub,
                     status.address,
+                    isLocal = { LocalNetwork.isLocal(status, it) },
                     query,
                     search = holder.network::search,
                     changeHub = model::openHubs,
@@ -694,8 +756,8 @@ private fun diagnostics(
     val handshake = tunnel?.latestHandshake?.let { Strings.handshakeAgo((now - it).coerceAtLeast(0)) } ?: Strings.NONE_YET
     val exit = status?.selection?.let { "${StatusText.exitName(it.exit)} · Vision" } ?: Strings.UNKNOWN
     val localNetwork = when {
-        Build.VERSION.SDK_INT < AndroidPermissions.LOCAL_NETWORK_SDK -> Strings.NOT_NEEDED
-        context.checkSelfPermission(AndroidPermissions.LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED -> Strings.ALLOWED
+        Build.VERSION.SDK_INT < LocalNetworkPermission.SDK -> Strings.NOT_NEEDED
+        LocalNetworkPermission.isHeld(context) -> Strings.ALLOWED
         else -> Strings.NOT_ALLOWED
     }
     val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()

@@ -55,6 +55,8 @@ class AppModelTest {
 
         override fun removeHub(id: String) = Unit
 
+        override fun setLanDirect(on: Boolean) = Unit
+
         override fun select(selection: Selection) {
             flow.value = status(selection)
         }

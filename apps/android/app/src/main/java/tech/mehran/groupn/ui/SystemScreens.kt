@@ -197,8 +197,8 @@ fun DiagnosticsScreen(details: List<Detail>, copy: () -> Unit, share: () -> Unit
 }
 
 /**
- * Settings: always-on and lockdown as Android has them, the networks, the alerts, and `updates`,
- * which each build of the app brings itself.
+ * Settings: always-on and lockdown as Android has them, the networks, the alerts, `localNetwork`
+ * (a [LocalNetworkSection]), and `updates`, which each build of the app brings itself.
  */
 @Composable
 fun SettingsScreen(
@@ -211,6 +211,7 @@ fun SettingsScreen(
     setAlerts: (Boolean) -> Unit,
     version: String?,
     openLicenses: () -> Unit,
+    localNetwork: @Composable () -> Unit,
     updates: @Composable () -> Unit,
 ) {
     Page(Strings.SETTINGS, back) {
@@ -239,6 +240,7 @@ fun SettingsScreen(
                 }
             }
         }
+        localNetwork()
         SectionTitle(Strings.UPDATES)
         updates()
         SectionTitle(Strings.ABOUT)

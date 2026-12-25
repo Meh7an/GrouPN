@@ -225,6 +225,17 @@ class AccessibilityTest {
             setAlerts = {},
             version = "0.2.4",
             openLicenses = {},
+            localNetwork = {
+                LocalNetworkSection(
+                    on = true,
+                    listOf(LocalNetworkNote("Android doesn't let GrouPN use your local network", "Until you allow it.")),
+                    LocalNetworkAccess.ASK,
+                    error = null,
+                    change = {},
+                    allow = {},
+                    openAppSettings = {},
+                )
+            },
             updates = { AppUpdates.Section() },
         )
     }

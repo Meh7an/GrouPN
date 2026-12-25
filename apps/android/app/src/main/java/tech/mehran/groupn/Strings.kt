@@ -290,6 +290,24 @@ object Strings {
     const val NETWORKS_AND_ALERTS = "Networks and alerts"
     const val ALERT_WHEN_DOWN = "Alert when the VPN goes down"
     const val AND_WHEN_BACK = "And when it is back"
+
+    const val LOCAL_NETWORK = "Local network"
+    const val USE_LOCAL_NETWORK = "Use the local network between devices"
+    const val USE_LOCAL_NETWORK_BODY =
+        "Devices on the same network reach each other without the hub, still encrypted. This phone does so only while you use it."
+    const val LOCAL_NETWORK_PAUSE = "Turning this off can pause traffic between them for a few seconds."
+    const val LOCAL_NETWORK_BLOCKED = "This device can't use the local network now"
+    const val LOCAL_NETWORK_REFUSED = "Android doesn't let GrouPN use your local network"
+    const val LOCAL_NETWORK_UNTIL_ALLOWED = "Until you allow it, traffic between your devices goes through the hub."
+    const val LOCAL_NETWORK_IN_SETTINGS =
+        "Allow it for GrouPN in Android's settings. Until then, traffic between your devices goes through the hub."
+    const val ALLOW_LOCAL_NETWORK = "Allow local network access"
+    const val OPEN_ANDROID_SETTINGS = "Open Android settings"
+    fun hubLocalNetworkOff(hub: String) = "$hub has this turned off"
+    fun hubLocalNetworkOffBody(hub: String) = "Its devices reach each other through $hub."
+    fun hubTooOld(hub: String) = "$hub needs a newer version"
+    fun hubTooOldBody(hub: String) = "Until then its devices reach each other through $hub."
+
     const val ABOUT = "About"
     fun version(name: String?) = "Version ${name ?: "unknown"}"
     const val OPEN_SOURCE_LICENSES = "Open-source licenses"
@@ -319,7 +337,17 @@ object Strings {
     const val PHONE = "Phone"
     const val ONLINE = "Online"
     const val OFFLINE_PEER = "Offline"
-    fun peerLine(address: String, presence: String, kind: String) = "$address · $presence · $kind"
+    const val PATH = "Path"
+    const val PATH_LOCAL = "Local network, encrypted"
+    fun pathThrough(hub: String) = "Through $hub"
+
+    /** A no-break space, by its number since it looks like any other. */
+    private val NO_BREAK = Char(0xA0).toString()
+
+    /** A peer's line, which wraps between its parts and never inside one. */
+    fun peerLine(address: String, presence: String, kind: String, local: Boolean) =
+        listOfNotNull(address, presence, kind, LOCAL_NETWORK.takeIf { local })
+            .joinToString("$NO_BREAK· ") { it.replace(" ", NO_BREAK) }
     fun publishes(subnets: List<String>) = "Publishes " + subnets.joinToString(", ")
     const val BACK_TO_PEERS = "Back to Peers"
     fun peerAnnouncesNone(name: String) = "$name announces no services."

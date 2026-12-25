@@ -49,6 +49,8 @@ class HubsModelTest {
         }
 
         override fun removeHub(id: String) = call("remove $id")
+
+        override fun setLanDirect(on: Boolean) = call("local network $on")
     }
 
     private fun page(status: Status) = HubsModel(FakeHubs(), now).also { it.apply(status) }.page.value

@@ -70,6 +70,9 @@ interface HubsGateway {
 
     /** Forgets a hub that is not the selected one. */
     fun removeHub(id: String)
+
+    /** Lets this phone and its peers on one LAN reach each other without their hub, or not. */
+    fun setLanDirect(on: Boolean)
 }
 
 /** The core as the screens use it; a fake stands in for it in unit tests. */
@@ -279,6 +282,8 @@ object CoreRuntime : CoreGateway, NetworkGateway, HubsGateway {
         started().removeHub(id)
         vpn?.hubsChanged()
     }
+
+    override fun setLanDirect(on: Boolean) = started().setLanDirect(on)
 
     private fun isSelected(id: String): Boolean = now()?.hubs.orEmpty().any { it.selected && it.id == id }
 
