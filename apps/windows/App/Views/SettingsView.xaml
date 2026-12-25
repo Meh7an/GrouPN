@@ -163,6 +163,7 @@
                                     VerticalAlignment="Center"
                                     AutomationProperties.HelpText="{x:Bind vm:Strings.AutoUpdateNote}"
                                     AutomationProperties.Name="{x:Bind vm:Strings.AutoUpdate}"
+                                    local:FocusReturn.IsEnabled="True"
                                     IsEnabled="{x:Bind Settings.CanToggle, Mode=OneWay}"
                                     IsOn="{x:Bind Settings.AutoUpdate, Mode=OneWay}"
                                     OffContent=""
