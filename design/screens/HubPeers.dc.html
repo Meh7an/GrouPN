@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peers of every hub</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+input::placeholder{color:inherit;opacity:0.75}
+</style>
+</helmet>
+<div style="position: relative; width: {{t.width}}px; height: {{t.height}}px; box-sizing: border-box; display: flex; flex-direction: column; background: {{t.win}}; border: {{t.edgeW}}px solid {{t.edge}}; border-radius: {{t.corner}}px; overflow: hidden; font-family: {{t.font}}; font-size: {{t.size}}px; color: {{t.fg}}">
+  <sc-if value="{{narrow}}" hint-placeholder-val="{{ true }}"><dc-import name="Head" os="{{os}}" theme="{{theme}}" page="{{headPage}}" name-of-peer="{{peerName}}" hint-size="100%,52px"></dc-import></sc-if>
+  <sc-if value="{{wide}}" hint-placeholder-val="{{ false }}">
+    <div style="height: 48px; flex-shrink: 0; display: flex; align-items: center; padding: 0 8px 0 16px; border-bottom: {{t.edgeW}}px solid {{t.edge}}"><span style="width: 120px; font-weight: 600">GrouPN</span><nav aria-label="Views" style="flex-grow: 1; display: flex; justify-content: center; gap: 4px"><sc-for list="{{tabs}}" as="v" hint-placeholder-count="4"><a href="#" aria-current="{{v.current}}" style="height: 36px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; border-radius: {{t.btnR}}px; background: {{v.bg}}; color: {{t.fg}}; text-decoration: none; font-weight: {{v.weight}}">{{v.label}}</a></sc-for></nav><span style="width: 120px; display: flex; justify-content: flex-end"><button aria-label="More options" style="width: 32px; height: 32px; border: none; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></span></div>
+  </sc-if>
+  <main style="flex-grow: 1; min-height: 0; display: flex">
+    <sc-if value="{{list}}" hint-placeholder-val="{{ true }}">
+      <div style="width: {{t.listW}}; box-sizing: border-box; flex-shrink: 0; border-right: {{t.split}}; display: flex; flex-direction: column">
+        <div style="padding: 14px 16px 4px; display: flex; flex-direction: column">
+          <input type="search" aria-label="Search peers" placeholder="{{searchHint}}" style="height: {{t.btnH}}px; box-sizing: border-box; padding: 0 12px; border-radius: {{t.fieldR}}px; border: {{t.edgeW}}px solid {{t.fieldLine}}; background: {{t.field}}; font: inherit; color: {{t.fg}}">
+        </div>
+        <div style="margin: 4px 16px 2px; min-height: 24px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: {{t.muted}}"><span>{{count}}</span><a href="#" style="color: {{t.link}}; line-height: 24px; white-space: nowrap">{{manageHubs}}</a></div>
+        <sc-if value="{{notice}}" hint-placeholder-val="{{ false }}">
+          <div style="margin: 2px 16px 10px; display: flex; gap: 8px; font-size: 13px; line-height: 18px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{notice.ink}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><path d="{{notice.icon}}"></path></svg><span style="display: flex; flex-direction: column"><span style="font-weight: 600; color: {{notice.ink}}">{{notice.title}}</span><span style="color: {{t.muted}}">{{notice.body}}</span></span></div>
+        </sc-if>
+        <div style="margin: 0 16px; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; overflow: hidden; display: flex; flex-direction: column">
+          <sc-for list="{{peers}}" as="p" hint-placeholder-count="7">
+            <a href="#" aria-label="{{p.spoken}}" aria-current="{{p.current}}" style="display: flex; align-items: center; gap: 12px; min-height: 56px; box-sizing: border-box; padding: 8px 12px 8px 14px; border-top: {{p.divider}}; background: {{p.bg}}; color: {{t.fg}}; text-decoration: none"><span aria-hidden="true" style="width: 10px; height: 10px; box-sizing: border-box; border-radius: 9999px; background: {{p.dot}}; border: {{p.ring}}; flex-shrink: 0"></span><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600; overflow-wrap: anywhere">{{p.name}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{p.detail}}</span></span><span style="flex-shrink: 0; max-width: 55%; display: flex; flex-direction: column; gap: 2px"><sc-for list="{{p.addresses}}" as="a" hint-placeholder-count="1"><span style="display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; line-height: 18px"><sc-if value="{{a.hub}}" hint-placeholder-val="{{ true }}"><span style="max-width: 88px; overflow-wrap: anywhere; text-align: right; font-size: 12px; color: {{t.muted}}">{{a.hub}}</span></sc-if><span style="font-family: {{t.mono}}; font-size: 13px; color: {{t.fg}}">{{a.address}}</span></span></sc-for></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="m9 18 6-6-6-6"></path></svg></a>
+          </sc-for>
+        </div>
+      </div>
+    </sc-if>
+    <sc-if value="{{detail}}" hint-placeholder-val="{{ false }}">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column">
+        <div style="padding: {{t.titlePad}}; display: flex; flex-direction: column; gap: 2px">
+          <h3 style="margin: 0; font-size: 20px; line-height: 27px; font-weight: 600">{{peerName}}</h3>
+          <span style="color: {{t.muted}}; font-size: 13px">{{page.line}}</span>
+        </div>
+        <div style="margin: 0 16px; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+          <sc-for list="{{page.addresses}}" as="a" hint-placeholder-count="2">
+            <div style="display: flex; align-items: center; gap: 12px; min-height: 72px; box-sizing: border-box; padding: 8px 10px 8px 14px; border-top: {{a.divider}}"><span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: {{t.muted}}">{{a.label}}</span><span style="font-family: {{t.mono}}; font-size: 14px">{{a.address}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{a.state}}</span></span><button aria-label="{{a.copyLabel}}" style="height: {{t.btnH}}px; flex-shrink: 0; padding: 0 12px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">Copy</button></div>
+          </sc-for>
+          <sc-if value="{{page.subnet}}" hint-placeholder-val="{{ false }}"><div style="display: flex; align-items: center; min-height: 56px; padding: 8px 14px; border-top: {{t.edgeW}}px solid {{t.inner}}"><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: {{t.muted}}">{{subnetLabel}}</span><span style="font-family: {{t.mono}}; font-size: 14px">192.168.50.0/24</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">Devices on nas-04's network, reached through nas-04</span></span></div></sc-if>
+        </div>
+        <sc-if value="{{page.servicesTitle}}" hint-placeholder-val="{{ true }}"><h4 style="margin: 16px 16px 6px; font-size: 14px; font-weight: 600">{{page.servicesTitle}}</h4></sc-if>
+        <sc-if value="{{page.note}}" hint-placeholder-val="{{ false }}"><p style="margin: 0 16px; font-size: 13px; line-height: 18px; color: {{t.muted}}">{{page.note}}</p></sc-if>
+        <sc-if value="{{page.services}}" hint-placeholder-val="{{ false }}">
+          <div style="margin: 0 16px; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+            <sc-for list="{{page.services}}" as="s" hint-placeholder-count="2">
+              <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 10px 0 14px; border-top: {{s.divider}}"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">{{s.name}}</span><span style="display: flex; align-items: center; gap: 4px; font-size: 12px; color: {{t.muted}}">{{s.port}} ·<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.tunnel}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>Reachable</span></span><button aria-label="{{s.copyLabel}}" style="height: {{t.btnH}}px; padding: 0 12px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">Copy</button></div>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+  </main>
+  <sc-if value="{{macBar}}" hint-placeholder-val="{{ false }}"><div style="position: absolute; left: 16px; right: 16px; bottom: 16px"><dc-import name="Nav" os="mac" dark="{{dark}}" hint-size="100%,62px"></dc-import></div></sc-if>
+  <sc-if value="{{linuxBar}}" hint-placeholder-val="{{ false }}"><dc-import name="Nav" os="linux" dark="{{dark}}" hint-size="100%,56px"></dc-import></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"os":{"editor":"enum","options":["win","mac","linux"],"default":"win"},"theme":{"editor":"enum","options":["light","dark","contrast"],"default":"light"},"view":{"editor":"enum","options":["list","down","first","internet","many","merged","partly","names","other"],"default":"list"},"wide":{"editor":"boolean","default":false},"$preview":{"width":400,"height":760}}'>
+class Component extends DCLogic {
+renderVals() {
+const os = this.props.os ?? 'win';
+const theme = this.props.theme ?? 'light';
+const view = this.props.view ?? 'list';
+const wide = this.props.wide ?? false;
+const dark = theme === 'dark';
+const mono = '\'Cascadia Mono\', ui-monospace, \'SF Mono\', Consolas, monospace';
+const shape = {
+  win: { height: 760, corner: 8, size: 14, cardR: 6, btnH: 32, btnR: 4, fieldR: 4, titlePad: '4px 16px 12px', font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif' },
+  mac: { height: 860, corner: 16, size: 13, cardR: 14, btnH: 30, btnR: 16, fieldR: 15, titlePad: '8px 20px 12px', font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' },
+  linux: { height: 800, corner: 15, size: 14, cardR: 12, btnH: 34, btnR: 9, fieldR: 9, titlePad: '12px 20px 12px', font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif' },
+};
+const looks = {
+  win: dark
+    ? { win: '#14181c', edge: '#2e353b', card: '#1d2226', cardLine: '#2e353b', inner: '#2e353b', fg: '#e8ecef', muted: '#9aa4ab', ctl: '#2e353b', ctlLine: '#6b7379', field: '#1d2226', fieldLine: '#6b7379', link: '#e8ecef' }
+    : { win: '#f6f7f8', edge: '#dde1e4', card: '#ffffff', cardLine: '#dde1e4', inner: '#eceef0', fg: '#15191c', muted: '#545c63', ctl: '#ffffff', ctlLine: '#6b7379', field: '#ffffff', fieldLine: '#6b7379', link: '#15191c' },
+  mac: dark
+    ? { win: '#1c1e20', edge: '#3a3d40', card: '#26292c', cardLine: '#303437', inner: '#34383b', fg: '#e8ecef', muted: '#9aa3aa', ctl: '#34383b', ctlLine: '#4a4f53', field: '#26292c', fieldLine: '#6f767b', link: '#8ab8f5' }
+    : { win: '#f2f3f4', edge: '#cfd3d6', card: '#ffffff', cardLine: '#e3e6e8', inner: '#eceef0', fg: '#1d1d1f', muted: '#5c6266', ctl: '#f4f5f6', ctlLine: '#d3d7da', field: '#ffffff', fieldLine: '#7d8489', link: '#0a5fb8' },
+  linux: dark
+    ? { win: '#222226', edge: '#38383d', card: '#343438', cardLine: '#343438', inner: '#45454a', fg: '#ffffff', muted: '#b6b6bb', ctl: '#4a4a4f', ctlLine: '#4a4a4f', field: '#343438', fieldLine: '#7d7d84', link: '#81baf5' }
+    : { win: '#fafafb', edge: '#d5d5d9', card: '#ffffff', cardLine: '#e2e2e5', inner: '#ebebed', fg: '#2e2e33', muted: '#62626a', ctl: '#ececee', ctlLine: '#ececee', field: '#ffffff', fieldLine: '#7d7d84', link: '#1a63bd' },
+};
+const contrast = theme === 'contrast'
+  ? { win: '#ffffff', edge: '#15191c', cardLine: '#15191c', inner: '#15191c', muted: '#15191c', ctlLine: '#15191c', fieldLine: '#15191c', edgeW: 2 }
+  : {};
+const t = { mono, edgeW: 1, tunnel: dark ? '#7bcdd9' : theme === 'contrast' ? '#004c54' : '#00646e', ring: dark ? '#8b949b' : '#6b7379', down: dark ? '#ff8f85' : '#b3261e', ...shape[os], ...looks[os], ...contrast };
+t.width = wide ? 880 : 400;
+t.height = wide ? 640 : t.height;
+t.listW = wide ? '400px' : '100%';
+t.split = wide ? t.edgeW + 'px solid ' + t.edge : 'none';
+if (wide) t.titlePad = '16px 16px 12px';
+
+const caps = os !== 'win';
+const space = String.fromCharCode(160);
+const dot = String.fromCharCode(183);
+const line = (parts) => parts.map((part) => part.replaceAll(' ', space)).join(space + dot + ' ');
+const divider = (index) => index === 0 ? 'none' : t.edgeW + 'px solid ' + t.inner;
+
+const home = (host) => ({ hub: 'home', address: '10.66.0.' + host });
+const office = (host) => ({ hub: 'office', address: '10.67.0.' + host });
+const seen = 'Last seen 2 h ago';
+const down = view === 'down' || view === 'partly';
+const lists = {
+  list: [
+    ['build-02', ['Node', 'Online'], [office(31)]],
+    ['desk-01', ['Node', 'Online', '2 services'], [home(22)]],
+    ['desk-01', ['Node', 'Online'], [office(22)]],
+    ['laptop-02', ['Node', 'Online'], [office(23), home(23)]],
+    ['nas-04', ['Node', 'Online', 'Local network', '1 subnet', '2 services'], [home(24), office(24)]],
+    ['phone-05', ['Phone', 'Online'], [home(26), office(26)]],
+    ['phone-03', ['Phone', seen], [home(25)]],
+  ],
+  down: [
+    ['desk-01', ['Node', 'Online', '2 services'], [home(22)]],
+    ['nas-04', ['Node', 'Online', 'Local network', '1 subnet', '2 services'], [home(24), office(24)]],
+    ['phone-05', ['Phone', 'Online'], [home(26), office(26)]],
+    ['build-02', ['Node', 'Unknown'], [office(31)]],
+    ['desk-01', ['Node', 'Unknown'], [office(22)]],
+    ['laptop-02', ['Node', 'Unknown'], [home(23), office(23)]],
+    ['phone-03', ['Phone', seen], [home(25)]],
+  ],
+  first: [
+    ['desk-01', ['Node', 'Online', '2 services'], [home(22)]],
+    ['nas-04', ['Node', 'Online', 'Local network', '1 subnet', '2 services'], [home(24)]],
+    ['phone-05', ['Phone', 'Online'], [home(26)]],
+    ['laptop-02', ['Node', seen], [home(23)]],
+    ['phone-03', ['Phone', seen], [home(25)]],
+  ],
+  internet: [
+    ['build-02', ['Node', 'Online'], [office(31)]],
+    ['desk-01', ['Node', 'Online'], [office(22)]],
+    ['laptop-02', ['Node', 'Online'], [office(23)]],
+    ['nas-04', ['Node', 'Online'], [office(24)]],
+    ['work-phone', ['Phone', 'Online'], [office(26)]],
+  ],
+  many: [
+    ['desk-01', ['Node', 'Online', '2 services'], [home(22)]],
+    ['kiosk-front-desk-ground-floor', ['Node', 'Online'], [{ hub: 'customer-site-amsterdam', address: '10.201.120.131' }]],
+    ['laptop-02', ['Node', 'Online'], [home(23), { hub: 'customer-site-amsterdam', address: '10.201.120.23' }]],
+    ['nas-04', ['Node', 'Online', 'Local network', '1 subnet', '2 services'], [home(24), office(24), { hub: '', address: '', more: '2 more' }]],
+    ['phone-03', ['Phone', seen], [home(25)]],
+  ],
+};
+const counts = {
+  list: '7 peers on 2 hubs ' + dot + ' 6 online',
+  down: '7 peers on 2 hubs ' + dot + ' 3 online',
+  first: '5 peers on home ' + dot + ' 3 online',
+  internet: '5 peers on office ' + dot + ' 5 online',
+  many: '5 peers on 4 hubs ' + dot + ' 4 online',
+};
+const warn = 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01';
+const info = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 16v-4M12 8h.01';
+const notices = {
+  down: { title: 'office can\'t be reached', body: 'Its peers show as Unknown until it answers.', ink: t.down, icon: warn },
+  first: { title: 'office can\'t be reached', body: 'Its peers show once it answers.', ink: t.down, icon: warn },
+  internet: { title: 'home\'s peers aren\'t listed', body: 'Your Internet profile doesn\'t use home\'s LAN.', ink: t.fg, icon: info },
+};
+const listView = view === 'partly' ? 'down' : lists[view] ? view : 'list';
+const several = listView !== 'first' && listView !== 'internet';
+const chosen = { merged: 'nas-04', partly: 'nas-04', names: 'phone-05', other: 'build-02' }[view] ?? 'nas-04';
+
+const local = 'Online ' + dot + ' Local network, encrypted';
+const through = (hub) => 'Online ' + dot + ' Through ' + hub;
+const pages = {
+  'nas-04': {
+    line: line(['Node', 'Online']),
+    addresses: [
+      ['On home', '10.66.0.24', local],
+      ['On office', '10.67.0.24', view === 'partly' ? 'Unknown ' + dot + ' office can\'t be reached' : through('office')],
+    ],
+    subnet: true, note: '',
+    servicesTitle: caps ? 'Services on home' : 'Services on home',
+    services: [['File share', 'TCP 445'], ['Photos web app', 'TCP 8080']].map(([name, port], index) => ({
+      name, port, divider: divider(index), copyLabel: 'Copy 10.66.0.24:' + port.slice(4),
+    })),
+  },
+  'phone-05': {
+    line: line(['Phone', 'Online']),
+    addresses: [
+      ['On home', '10.66.0.26', through('home')],
+      ['On office, as work-phone', '10.67.0.26', through('office')],
+    ],
+    subnet: false, note: '', servicesTitle: '', services: null,
+  },
+  'build-02': {
+    line: line(['Node', 'Online']),
+    addresses: [['On office', '10.67.0.31', through('office')]],
+    subnet: false, services: null,
+    servicesTitle: 'Services', note: 'Services show for the selected hub, home.',
+  },
+};
+const page = pages[chosen];
+const names = ['Status', 'Peers', 'Services', 'Rules'];
+const isPage = !lists[view];
+return {
+  os, theme, dark, t, wide,
+  narrow: !wide,
+  macBar: os === 'mac' && !wide, linuxBar: os === 'linux' && !wide,
+  list: wide || !isPage, detail: wide || isPage,
+  headPage: isPage ? 'peer' : 'peers',
+  peerName: chosen,
+  searchHint: caps ? 'Search Peers' : 'Search peers',
+  manageHubs: caps ? 'Manage Hubs' : 'Manage hubs',
+  subnetLabel: caps ? 'Published Subnet on home' : 'Published subnet on home',
+  count: counts[listView],
+  notice: notices[listView] ?? null,
+  tabs: names.map((label) => ({ label, current: label === 'Peers' ? 'page' : 'false', weight: label === 'Peers' ? 600 : 400, bg: label === 'Peers' ? t.inner : 'transparent' })),
+  peers: lists[listView].map(([name, parts, addresses], index) => {
+    const online = parts.includes('Online');
+    const unknown = parts.includes('Unknown');
+    const current = wide && name === chosen;
+    return {
+      name, detail: line(parts), divider: divider(index),
+      current: current ? 'true' : 'false', bg: current ? t.inner : 'transparent',
+      addresses: addresses.map((entry) => ({ address: entry.address, hub: entry.more ?? (several ? entry.hub : '') })),
+      spoken: [name, ...parts, ...addresses.map((entry) => entry.more ? entry.more + ' addresses' : entry.address + (several ? ' on ' + entry.hub : ''))].join(', '),
+      dot: online ? t.tunnel : 'transparent',
+      ring: '2px ' + (unknown ? 'dotted ' : 'solid ') + (online ? t.tunnel : t.ring),
+    };
+  }),
+  page: {
+    ...page,
+    addresses: page.addresses.map(([label, address, state], index) => ({
+      label, address, state, divider: divider(index), copyLabel: 'Copy ' + address + ', ' + label,
+    })),
+  },
+};
+}
+}
+</script>
+</body>
+</html>

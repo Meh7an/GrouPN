@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peers of every hub, macOS and Linux</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+input::placeholder{color:inherit;opacity:0.75}
+</style>
+</helmet>
+<div style="width: 1800px; height: 964px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">macOS, two hubs</h2><dc-import name="HubPeers" os="mac" theme="light" view="list" hint-size="400px,860px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">macOS, a device on both hubs</h2><dc-import name="HubPeers" os="mac" theme="dark" view="merged" hint-size="400px,860px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Linux, office stops answering</h2><dc-import name="HubPeers" os="linux" theme="dark" view="down" hint-size="400px,800px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">Linux, a device on both hubs</h2><dc-import name="HubPeers" os="linux" theme="light" view="merged" hint-size="400px,800px"></dc-import></section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1800,"height":964}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

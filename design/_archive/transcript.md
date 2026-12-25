@@ -73,3 +73,19 @@ Change mode, on the canvas "GrouPN local network screens" (https://claude.ai/art
 | UI lint, `lint_ui.py` over 13 files | 0 errors, 2 warnings (radii over three platforms' looks, 11 pt macOS toolbar labels) |
 | Render | All six sheets seen at full size in a local render; no overflow. Fixed after: the name shown twice on macOS, a faint search hint in dark, jargon in the Windows line |
 | Not run | Wide window, large text, keyboard and screen reader (M3.3b), separate evaluator, copy lint |
+
+## Peers of every hub (v0.3 M3.5a, 2026-12-25)
+
+Change mode, on local renders of the sheets; no canvas was made.
+
+| Stage | Question | Shown | Answer |
+|---|---|---|---|
+| S7, S16, S17 | How is one device recognized, what do a hub that is off, differing presence and names show, do Services follow? | The M3.5a gate, with a recommendation each | "All recommended" |
+| S20 | Do you approve these Peers screens? | Six sheets, with seven choices listed to check | "Approve all" |
+
+| Check | Result |
+|---|---|
+| Contrast, `contrast.py --pairs` | 31 of 31 |
+| UI lint, `lint_ui.py` over 8 files | 0 errors, 0 warnings |
+| Render | All six sheets seen in a local render; no overflow, with four hubs and long names. Fixed after: the wide macOS list did not match its page |
+| Not run | Large text, keyboard and screen reader (M3.5b), separate evaluator, copy lint |

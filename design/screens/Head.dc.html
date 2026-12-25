@@ -65,7 +65,7 @@ return {
   t,
   win: os === 'win', mac: os === 'mac', linux: os === 'linux',
   sub: page !== 'peers', main: page === 'peers', tabbed: page !== 'settings',
-  title: page !== 'peer' ? 'GrouPN' : os === 'mac' ? '' : 'nas-04',
+  title: page !== 'peer' ? 'GrouPN' : os === 'mac' ? '' : this.props.nameOfPeer ?? 'nas-04',
   back: page === 'peer' ? 'Peers' : 'Back',
   tabs: names.map(([id, label]) => ({ label, current: id === 'peers' ? 'page' : 'false', weight: id === 'peers' ? 600 : 400, under: id === 'peers' ? t.fg : 'transparent' })),
 };

@@ -4,11 +4,11 @@
 
 | Field | Value |
 |---|---|
-| State | Locked (approved by Mehran, M4.1; several hubs approved 2026-12-23; local network approved 2026-12-25) |
+| State | Locked (approved by Mehran, M4.1; several hubs approved 2026-12-23; local network and peers of every hub approved 2026-12-25) |
 | Locked on | 2026-11-28 |
 | Skill version | 1.0.0 |
 | Produced by | design-wizard, wizard mode, on Claude Code with a Design canvas |
-| Decision log | `design/_archive/decision-log.yaml` (43 records, 42 active) |
+| Decision log | `design/_archive/decision-log.yaml` (47 records, 46 active) |
 | Visual reference | Design canvas "GrouPN Client Design" (private artifact): https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR, Screens page and the three Several hubs pages; explorations on its Explorations page, and for several hubs on the canvas "GrouPN several hubs", https://claude.ai/artifact/55uYcDDumxahxZtJYRC6BG; local network on the canvas "GrouPN local network screens", https://claude.ai/artifact/J6pe29EdDbPeWSzCRMcNk4 |
 
 Load before designing anything in this project:
@@ -86,6 +86,10 @@ Generated from the decision log. One row per active record.
 | S17 | The word for LAN direct | "Local network"; "direct" stays for traffic outside the VPN | One word, one meaning | two-way | user | 2026-12-25 |
 | S16 | When the local network is not used | Neutral lines under the switch: the hub, this device, or Android's permission | The switch would look broken without them | two-way | user | 2026-12-25 |
 | S20 | Local network approved | The local network screens join the locked design | Mehran: "Approve all" | one-way | user | 2026-12-25 |
+| S7 | Peers of every connected hub | One list for all connected hubs; a device on several hubs is one entry with all its addresses | Mehran's request; replaces "Peers follows the selected hub" | two-way | user | 2026-12-25 |
+| S16 | Which name and address come first | The selected hub's; another hub's address when the device is online only there | A copied address should work | two-way | user | 2026-12-25 |
+| S17 | Unknown presence | "Unknown" and a dotted ring while a peer's hub doesn't answer | Online or offline would be a guess | two-way | user | 2026-12-25 |
+| S20 | Peers of every hub approved | The All peers screens join the locked design | Mehran: "Approve all" | one-way | user | 2026-12-25 |
 
 Overrides waived by name: none.
 
@@ -116,7 +120,7 @@ The OS owns chrome, controls and selection. GrouPN owns only the content layer: 
   - Primary buttons, selected segments, switches and links use the OS accent (WinUI AccentButton, SwiftUI `accentColor`, the Adwaita accent).
   - The mockups draw them in neutral ink (`#15191c`, `#e8ecef` in dark), so the hue keeps a single meaning.
 - High contrast (`tokens.hc.json`, `@media (prefers-contrast: more)` in `tokens.css`): muted text becomes default text, borders become `#15191c` at 2 px, the tunnel steps to `#004c54` (9.71:1), and the direct line to `#3c434a`. Windows contrast themes replace every GrouPN color with system colors (see Windows notes); the solid, dashed and dotted patterns stay.
-- Meaning never rests on color: every state has a word, and lines differ by pattern (solid, dashed, dotted). Online and offline peers differ by filled and hollow dots plus text, and rule tags by line pattern plus a word.
+- Meaning never rests on color: every state has a word, and lines differ by pattern (solid, dashed, dotted). Online, offline and unknown peers differ by filled, hollow and dotted dots plus text, and rule tags by line pattern plus a word.
 
 ### Type, space, shape, motion
 
@@ -172,7 +176,7 @@ Native components used (all states come from the toolkit): buttons (primary in t
 ### Several hubs
 
 - One hub: every view, the tray and the tile look as before. The only addition is Hubs in More, which is where a second hub is added.
-- Selected hub: it sets the profile, exit route, peers, services and admin. Other connected hubs carry their own LAN, plus the rules that use them.
+- Selected hub: it sets the profile, exit route, services and admin. Other connected hubs carry their own LAN, plus the rules that use them. Peers shows every connected hub's (Peers of every hub, below).
 - Status, from two hubs up: the title names the hub ("Connected to home"), a Hubs row shows the connected count with Manage hubs, and the address row reads "My address on home". A hub that can't be reached adds its name to the row, in words and with an icon.
 - Hubs page, a secondary page with Back:
   - The radio selects a hub. The button connects or disconnects it. The row menu has Select, Copy my address, Rename and Remove.
@@ -180,7 +184,7 @@ Native components used (all states come from the toolkit): buttons (primary in t
   - Two hubs whose networks overlap can't both be connected; the row says which one to disconnect first.
   - At 8 hubs, Add hub is disabled and a line says why.
 - Add hub reuses the bundle review of first run and adds a name field. "Add and connect" is the main action, "Add only" the other. A bundle from a hub the device already has becomes Replace, which keeps the name and the rules.
-- Peers and Services name their hub on the count line, with Change hub. Admin names it in the title.
+- Services names its hub on the count line, with Change hub. Admin names it in the title.
 - Rules, from two hubs up: an Always rule gets a Through field (the selected hub, or one hub by name). A Never rule has none, because it goes direct.
 
 | The rule's hub is | The rule | What the row says |
@@ -193,6 +197,29 @@ Native components used (all states come from the toolkit): buttons (primary in t
 - Port rules cover public addresses only; the form says so.
 - A service's access can apply to every hub or "Only while home is selected".
 - Alerts, under the existing setting: one when a hub other than the selected one can't be reached, one when it is back.
+
+### Peers of every hub
+
+Approved in v0.3 M3.5a; the apps get it in M3.5b. Until then they show the selected hub's peers.
+
+- One hub connected: Peers, a peer's page and the tray look as before, with no hub beside an address.
+- The list holds the peers of every connected hub, online first, then unknown, then offline, each by name. The count line reads "7 peers on 2 hubs · 6 online", with Manage hubs.
+- A device on several hubs is one row. It shows up to two addresses, each with its hub, then "2 more". The agent recognizes it by a key the device proves to each hub, never by its name.
+- Two entries that aren't recognized as one device stay two rows, also with the same name. The hub beside the address tells them apart.
+- Name: the one on the selected hub, else on the first hub in the Hubs page's order.
+- First address, which the row starts with and Copy and the tray use: the selected hub's, unless the device is offline there and online on another hub.
+- Presence of a row: Online when any address is, else Unknown when any is, else the latest "Last seen". "Local network" is about the first address.
+- A peer's page: one entry per address with "On home", the address, its presence and path, and Copy. A different name shows as "On office, as work-phone". A published subnet names its hub.
+- Services stay with the selected hub: "Services on home". For a device that isn't on it: "Services show for the selected hub, home."
+- Search finds every name, address and hub.
+- Tray: one line per device, "nas-04 · Online · Local network · 10.66.0.24 on home".
+
+| A hub | What Peers shows |
+|---|---|
+| The user disconnected it | Its peers leave the list. A device on another hub keeps its other addresses |
+| Stops answering | "office can't be reached" / "Its peers show as Unknown until it answers." |
+| Has not answered since the service started | "office can't be reached" / "Its peers show once it answers." |
+| Is the selected one, in the Internet profile, while others are connected | "home's peers aren't listed" / "Your Internet profile doesn't use home's LAN." (neutral, with an info icon) |
 
 ### Local network
 
@@ -245,6 +272,12 @@ Two devices on one LAN can send each other their traffic without the hub (LAN di
 | Local network: Android | Settings, Peers, a peer's page | `design/screens/ScreenLocalAndroid.dc.html` | on, permission not given, Android no longer asks, two hubs don't take part; light and dark |
 | Local network: dark and high contrast | Windows Peers and Settings | `design/screens/ScreenLocalContrast.dc.html` | dark, high contrast |
 | Local network: tray and menu bar | Copy peer address on three systems | `design/screens/ScreenLocalTray.dc.html` | peers on the local network and not |
+| Peers of every hub | List, and a peer's page with an entry per address | `design/screens/ScreenAllPeers.dc.html` | two hubs, a device on both, other name, on another hub only, one hub (unchanged) |
+| Peers of every hub: states | List and page | `design/screens/ScreenAllPeersStates.dc.html` | a hub stops answering, never answered, the Internet profile, four hubs with long names |
+| Peers of every hub: macOS and Linux | List and page | `design/screens/ScreenAllPeersMacLinux.dc.html` | light and dark |
+| Peers of every hub: Android | List and page | `design/screens/ScreenAllPeersAndroid.dc.html` | light and dark; offline on one hub |
+| Peers of every hub: wide, dark, high contrast | List and detail from 720 px | `design/screens/ScreenAllPeersWide.dc.html` | Windows and macOS |
+| Peers of every hub: tray and menu bar | Copy peer address on three systems | `design/screens/ScreenAllPeersTray.dc.html` | two hubs, a hub that doesn't answer |
 
 ### Scoped exceptions
 
@@ -376,7 +409,7 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
 - Glossary:
   - Preferred terms: VPN, peer, node, phone, profile (LAN, Internet, Full), exit route (REALITY, CDN fallback), always via VPN, never via VPN, rule (never "entry"), bundle, service, admin, sign (an admin change), go direct.
   - Hub: a GrouPN server this device has joined, with its own LAN. The agent's contract calls it a profile; the apps never do, because profile means LAN, Internet or Full. Hub names are written as typed, with no quotes.
-  - Selected hub: the one that sets the profile, exit route, peers and services. Not "default", "active" or "global".
+  - Selected hub: the one that sets the profile, exit route and services. Not "default", "active" or "global".
   - Local network: the path between two devices on one LAN that skips the hub. Never "direct", which means outside the VPN, and never "LAN", which is a profile.
   - "Exit route" rather than "exit", because the tray menu also has Quit.
   - Kept out of the Status, Peers, Services and Rules views: WireGuard, sing-box, wgframe, handshake, AllowedIPs, SNI, endpoint, UUID, fail-open. Diagnostics and Admin may use them.
@@ -395,7 +428,7 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
 - Canonical strings for several hubs:
   - Status title: "Connected to home"; with the selected hub off, "home is off" / "office stays connected"
   - Hubs row: "2 of 3 connected"; with a problem, "office can't be reached"
-  - Hubs page: "The selected hub sets your profile, exit route, peers and services. Other connected hubs carry their own LAN and the rules that use them."
+  - Hubs page: "The selected hub sets your profile, exit route and services. Other connected hubs carry their own LAN and the rules that use them."
   - Overlap: "lab and home both use 10.66.0.0/24. Disconnect home first, then connect lab."
   - Limit: "This device holds 8 hubs at most. Remove one to add another."
   - Rename error: "A name can't contain spaces. Try head-office."
@@ -457,6 +490,7 @@ Skipped (S18, D019): GrouPN shows no charts. Diagnostics shows plain numbers. If
   - Hubs page: arrow keys only move the focus inside the radio group, and Space selects; Tab reaches each row's button and menu. Moving through the list must not select or connect anything. After Remove, focus goes to the next row; after a dialog, back to the control that opened it.
 - Several hubs, checked 2026-12-23: 63 more color pairs (Windows dark, macOS, Linux, Android) all pass. Text wrapping, keyboard paths and screen readers were not checked on the mockups; M2.3 and M2.4 check them in the apps.
 - Local network, checked 2026-12-25: 26 color pairs pass. "Local network" is part of a peer row's accessible name; a peer that changes its path is not announced, since it can happen often. The lines under the switch are its description.
+- Peers of every hub, checked 2026-12-25: 31 color pairs pass. A row's accessible name says each address with its hub ("nas-04, Node, Online, 10.66.0.24 on home, 10.67.0.24 on office"), and each Copy button names its address and hub. A hub that stops answering is announced once, as on Status.
 - Accepted exceptions: none.
 - Tests run at lock: listed in `design/_archive/transcript.md` under S20; per-platform screen-reader and keyboard passes belong to M6.2.
 
@@ -535,3 +569,4 @@ Paths as in the table above; models are in `windows/ViewModels`, `macos/GrouPN/S
 | 2026-12-24 | Android updates: Updates group in Settings, permission sheet, two notifications, the store-installed look | v0.3 M2.7b; Mehran approved the page and both recommended choices | D036-D039 |
 | 2026-12-25 | Local network: words on Peers and in the tray, the Path row, the setting and its states, Android 17's permission | v0.3 M3.3a; Mehran approved all screens | D040-D043 |
 | 2026-12-25 | Local network as built: where it is in each app, and a sentence for any other cause that stops this device | v0.3 M3.3b; Mehran approved the sentence at the gate | none (two-way, no decision reopened) |
+| 2026-12-25 | Peers of every hub: one list, one entry per device with all its addresses, Unknown presence. Peers no longer follows the selected hub | v0.3 M3.5a; Mehran's request, and he approved all screens | D044-D047 |

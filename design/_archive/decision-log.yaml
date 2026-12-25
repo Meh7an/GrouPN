@@ -821,3 +821,79 @@ records:
     status: active
     supersedes: null
     date: 2026-12-25
+  - id: D044
+    stage: S7
+    title: Peers of every connected hub
+    question: "Does Peers show the selected hub's peers, or every connected hub's?"
+    axis: null
+    options: []
+    recommended: null
+    choice: peers.every-connected-hub
+    modules: []
+    values: ["replaces=the peers part of D030 and D031: the selected hub no longer decides which peers show", "one_hub=as before", "row=up to two addresses, each with its hub, then a count of the rest", "page=one entry per address with its hub, presence, path and Copy", "same_device=recognized by a proven device key, never by name", "count_line=7 peers on 2 hubs, with Manage hubs", "off=a hub the user disconnected leaves the list", "no_answer=its peers stay as Unknown, with a line on top", "internet=the selected hub's peers aren't listed, with a line on top", "services=stay with the selected hub, and the page says so"]
+    reason: "Mehran asked for every hub's peers at once and one entry per device; gate answered with all recommended."
+    decided_by: user
+    door: two-way
+    depends_on: [D030, D031, D040]
+    constrains: []
+    revisit_if: "Services get the same view, or peers get names in DNS (Phase 5)."
+    status: active
+    supersedes: null
+    date: 2026-12-25
+  - id: D045
+    stage: S16
+    title: Which name and address come first
+    question: "What is a device on several hubs called, and which address do the row, Copy and the tray use first?"
+    axis: null
+    options: []
+    recommended: null
+    choice: peers.selected-hub-first
+    modules: []
+    values: ["name=the selected hub's, else the first hub's in the Hubs page's order; another name shows beside its address", "address=the selected hub's, unless the device is offline there and online on another hub", "tray=one line per device, with the first address and its hub"]
+    reason: "The selected hub is the one the user looks at; a copied address should work."
+    decided_by: user
+    door: two-way
+    depends_on: [D044]
+    constrains: []
+    revisit_if: "An address that changes places confuses people."
+    status: active
+    supersedes: null
+    date: 2026-12-25
+  - id: D046
+    stage: S17
+    title: Unknown presence
+    question: "What does a peer show while its hub doesn't answer?"
+    axis: null
+    options: []
+    recommended: null
+    choice: word.unknown
+    modules: []
+    values: ["word=Unknown", "dot=dotted ring, beside filled for online and hollow for offline", "order=online, unknown, offline"]
+    reason: "The last list is still useful, but online or offline would be a guess."
+    decided_by: user
+    door: two-way
+    depends_on: [D044]
+    constrains: []
+    revisit_if: null
+    status: active
+    supersedes: null
+    date: 2026-12-25
+  - id: D047
+    stage: S20
+    title: Peers of every hub, verify and approve
+    question: "Do you approve these Peers screens?"
+    axis: null
+    options: []
+    recommended: null
+    choice: approved
+    modules: []
+    values: ["contrast=31 of 31 pairs pass (light and dark)", "lint_ui=0 errors, 0 warnings over 8 files", "render=all six sheets seen in a local render, no overflow, with four hubs and long names", "not_run=large text, keyboard and screen reader (checked in the apps, M3.5b), copy_lint (not usable on .dc.html), separate evaluator"]
+    reason: "Mehran: Approve all."
+    decided_by: user
+    door: one-way
+    depends_on: [D044, D045, D046]
+    constrains: []
+    revisit_if: "A change request reopens a stage (change mode)."
+    status: active
+    supersedes: null
+    date: 2026-12-25
