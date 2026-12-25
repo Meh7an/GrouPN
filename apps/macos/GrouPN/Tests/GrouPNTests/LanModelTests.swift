@@ -324,7 +324,7 @@ struct LanModelTests {
     @Test func listsAreReadAgainEveryThirtySecondsWhileShown() async {
         let model = await model(Statuses.connected())
         #expect(gateway.peerReads == 1)
-        #expect(delay.pending == 1)
+        await waitUntil { delay.pending == 1 }
 
         delay.releaseAll()
         await waitUntil { gateway.peerReads == 2 && delay.pending == 1 }
