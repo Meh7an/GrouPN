@@ -14,7 +14,7 @@ use std::{
 };
 
 use shared::{
-    AgentStatus, ConnectionState, Overlay, ProfileId, ProfileStatus,
+    AgentStatus, ConnectionState, Overlay, Peer, ProfileId, ProfileStatus,
     api::{ApiError, PeerList},
     device_list::{self, DeviceAddress, DeviceList, HubListing, ListedHub, ProvenPeer},
 };
@@ -57,22 +57,39 @@ impl HubPeers {
     /// Asks every hub that `status` says can be reached, and lists the devices they name but for
     /// this one.
     pub(crate) async fn list(&self, status: &AgentStatus, companion: &Companion) -> DeviceList {
-        let asked = self.ask(status, companion);
-        let answers = async {
-            for mut asking in asked {
-                // It is only ever closed.
-                let _ = asking.changed().await;
-            }
-        };
-        if timeout(LIST_WAIT, answers).await.is_err() {
-            debug!("a hub did not list its peers in time");
-        }
+        wait_for(self.ask(status, companion, |_| true)).await;
         self.listed(status)
     }
 
-    /// Forgets the hubs no longer connected, and asks each of the others unless a call to it is
-    /// still on its way.
-    fn ask(&self, status: &AgentStatus, companion: &Companion) -> Vec<watch::Receiver<()>> {
+    /// Asks the hubs that are not the selected one, and returns the other peers each lists now,
+    /// with the overlay they are on. A hub that did not answer lately is left out.
+    pub(crate) async fn of_others(
+        &self,
+        status: &AgentStatus,
+        companion: &Companion,
+    ) -> BTreeMap<ProfileId, (Overlay, Vec<Peer>)> {
+        let selected = status.profiles.iter().find(|hub| hub.selected);
+        let selected = selected.map(|hub| hub.id);
+        wait_for(self.ask(status, companion, |id| Some(id) != selected)).await;
+        self.hubs()
+            .iter()
+            .filter(|(id, _)| Some(**id) != selected)
+            .filter_map(|(id, hub)| {
+                let answer = hub.answer.as_ref()?;
+                let peers = answer.peers.iter().map(|peer| peer.place.peer.clone());
+                (answer.at.elapsed() < CURRENT_FOR).then(|| (*id, (hub.overlay, peers.collect())))
+            })
+            .collect()
+    }
+
+    /// Forgets the hubs no longer connected, and asks each of the others that is `wanted` unless a
+    /// call to it is still on its way.
+    fn ask(
+        &self,
+        status: &AgentStatus,
+        companion: &Companion,
+        wanted: impl Fn(ProfileId) -> bool,
+    ) -> Vec<watch::Receiver<()>> {
         let carried = carried(status);
         let mut hubs = self.hubs();
         hubs.retain(|id, hub| {
@@ -82,7 +99,7 @@ impl HubPeers {
         });
         carried
             .into_iter()
-            .filter(|(_, hub)| hub.reachable)
+            .filter(|(id, hub)| hub.reachable && wanted(*id))
             .map(|(id, Carried { overlay, own, .. })| {
                 let hub = hubs.entry(id).or_insert(Hub {
                     overlay,
@@ -206,6 +223,19 @@ fn proven(hub: ProfileId, overlay: Overlay, own: Ipv4Addr, list: PeerList) -> Ve
         })
         .filter(|peer| peer.place.address != own)
         .collect()
+}
+
+/// Waits for the calls `asked` to end, [`LIST_WAIT`] at most.
+async fn wait_for(asked: Vec<watch::Receiver<()>>) {
+    let answers = async {
+        for mut asking in asked {
+            // It is only ever closed.
+            let _ = asking.changed().await;
+        }
+    };
+    if timeout(LIST_WAIT, answers).await.is_err() {
+        debug!("a hub did not list its peers in time");
+    }
 }
 
 /// Whether the call that holds the other end is still on its way.
@@ -414,7 +444,7 @@ mod tests {
             shown(&devices),
             ["desk-01 10.201.0.22", "nas-04 10.201.0.24"]
         );
-        let _ = board.ask(&left, &Companion::default());
+        let _ = board.ask(&left, &Companion::default(), |_| true);
         assert_eq!(board.hubs().len(), 1, "and its list is forgotten");
     }
 
@@ -517,7 +547,7 @@ mod tests {
             [HubListing::Current, HubListing::Unanswered]
         );
         assert_eq!(shown(&devices), ["desk-01 10.201.0.22"]);
-        let waiting = board.ask(&both_connected(), &companion);
+        let waiting = board.ask(&both_connected(), &companion, |_| true);
         assert_eq!(waiting.len(), 2);
         assert!(
             is_open(&waiting[1]),

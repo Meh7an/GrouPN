@@ -329,11 +329,14 @@ impl AgentService {
         self
     }
 
-    /// Starts keeping this device current with the companion ([`sync`]); it stops when the
-    /// returned task is dropped.
+    /// Starts keeping this device current with the companion of each connected hub ([`sync`]); it
+    /// stops when the returned task is dropped.
     #[must_use]
     pub fn spawn_sync(&self) -> Scoped {
-        Scoped::spawn(sync::run(self.clone()))
+        let (selected, others) = (self.clone(), self.clone());
+        Scoped::spawn(async move {
+            tokio::join!(sync::run(selected), sync::run_others(others));
+        })
     }
 
     /// Starts telling this device's hubs which device it is while it has several ([`identity`]);
@@ -505,6 +508,33 @@ impl AgentService {
                 self.save(&saved);
             }
             Err(error) => warn!(%error, "the profile from the server was refused"),
+        }
+    }
+
+    /// Gives the hubs that are not the selected one the routes their peers imply now, and saves
+    /// them, when that changed any. A hub that does not answer keeps its routes.
+    pub(crate) async fn refresh_others(&self) {
+        let status = self.status().borrow().clone();
+        let listed = self.hub_peers.of_others(&status, &self.companion).await;
+        let mut saved = self.saved().await;
+        let mut others = saved.profiles.clone();
+        for hub in &mut others {
+            if let Some((overlay, peers)) = listed.get(&hub.id())
+                && *overlay == hub.profile.overlay
+            {
+                hub.profile = sync::routed(&hub.profile, peers);
+            }
+        }
+        if others == saved.profiles {
+            return;
+        }
+        match self.handle().set_profiles(None, others.clone()).await {
+            Ok(()) => {
+                info!("another hub's routes follow its peers");
+                saved.profiles = others;
+                self.save(&saved);
+            }
+            Err(error) => warn!(%error, "another hub's routes were refused"),
         }
     }
 

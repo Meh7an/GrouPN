@@ -2,13 +2,14 @@
 //! through its own tunnel, a round every [`SYNC_EVERY`] reads the exits, the peers and the
 //! services: the profile follows the exits and the routes they imply, and this device's
 //! services are announced again whenever the server's copy differs. A failed round is retried
-//! sooner, backing off from [`RETRY_FIRST`] to [`RETRY_MAX`].
+//! sooner, backing off from [`RETRY_FIRST`] to [`RETRY_MAX`]. This is the selected hub's; of the
+//! other connected hubs the routes are kept current.
 
 use std::time::Duration;
 
 use shared::{
     AgentStatus, ClientProfile, ConnectionState, LocalService, Peer, PeerName, PeerStatus,
-    ServiceSpec,
+    ProfileId, ServiceSpec,
     api::{Exits, ServiceList},
 };
 use tracing::{info, warn};
@@ -86,6 +87,39 @@ pub(crate) async fn run(service: AgentService) {
     }
 }
 
+/// Keeps the routes of the connected hubs that are not the selected one current, until the agent
+/// stops: at once on reaching one, then every [`SYNC_EVERY`]. The selected hub's come with
+/// [`run`]'s rounds.
+pub(crate) async fn run_others(service: AgentService) {
+    let mut status = service.status();
+    loop {
+        let reached = others_reached(&status.borrow_and_update());
+        if !reached.is_empty() {
+            service.refresh_others().await;
+        }
+        let changed = status.wait_for(|status| others_reached(status) != reached);
+        tokio::select! {
+            changed = changed => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            () = tokio::time::sleep(SYNC_EVERY), if !reached.is_empty() => {}
+        }
+    }
+}
+
+/// The hubs that are not the selected one and can be reached now.
+fn others_reached(status: &AgentStatus) -> Vec<ProfileId> {
+    status
+        .profiles
+        .iter()
+        .filter(|hub| !hub.selected)
+        .filter(|hub| matches!(hub.connection, ConnectionState::Connected { .. }))
+        .map(|hub| hub.id)
+        .collect()
+}
+
 /// Logs a round's failure when it differs from the previous one, and the recovery.
 fn report(failing: &mut Option<String>, outcome: &Result<(), CompanionError>) {
     match outcome {
@@ -125,11 +159,19 @@ pub(crate) fn refreshed(
     }
     if let Some(peers) = peers {
         let peers: Vec<Peer> = peers.iter().map(|status| status.peer.clone()).collect();
-        let routes = overlay_core::overlay_routes(profile.overlay, &profile.peer, &peers);
-        refreshed.lan_routes = routes.lan_routes;
-        refreshed.app_hosts = routes.app_hosts;
+        refreshed = routed(&refreshed, &peers);
     }
     refreshed
+}
+
+/// `profile` with the routes its hub's `peers` imply.
+pub(crate) fn routed(profile: &ClientProfile, peers: &[Peer]) -> ClientProfile {
+    let routes = overlay_core::overlay_routes(profile.overlay, &profile.peer, peers);
+    ClientProfile {
+        lan_routes: routes.lan_routes,
+        app_hosts: routes.app_hosts,
+        ..profile.clone()
+    }
 }
 
 /// The services of `local` that peers may see.

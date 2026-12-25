@@ -25,6 +25,7 @@ use shared::{
     WgPublicKey,
     device::{DeviceKey, ListedDevice},
     device_list::{DeviceList, HubListing},
+    tunnel::Slot,
 };
 use tempfile::TempDir;
 use tokio::{
@@ -115,7 +116,7 @@ impl Hub {
         keys.wg_public_key = WgPublicKey::from_bytes([key; 32]);
         repo::save_server_keys(&mut conn, &keys).unwrap();
         let pool = server::db::open_pool(&path, 4).unwrap();
-        add_peer(&mut pool.get().unwrap(), own_name, OWN_HOST);
+        add_peer(&mut pool.get().unwrap(), own_name, OWN_HOST, &[]);
         let profile =
             server::bundle::client_profile(&mut conn, &own_name.parse().unwrap()).unwrap();
 
@@ -141,7 +142,7 @@ impl Hub {
     /// Adds the device grown from `seed`, which has told this hub its proof.
     fn add_device(&self, name: &str, host: u8, seed: u8) {
         let mut conn = self.pool.get().unwrap();
-        let key = add_peer(&mut conn, name, host);
+        let key = add_peer(&mut conn, name, host, &[]);
         let proof = DeviceKey::from_bytes([seed; 32]).prove(self.id, key);
         assert!(repo::set_device_proof(&mut conn, &name.parse().unwrap(), Some(&proof)).unwrap());
     }
@@ -155,14 +156,17 @@ impl Hub {
     }
 }
 
-/// Adds a node with keys of its own; returns its WireGuard public key.
-fn add_peer(conn: &mut DbConnection, name: &str, host: u8) -> WgPublicKey {
+/// Adds a node with keys of its own that publishes `subnets`; returns its WireGuard public key.
+fn add_peer(conn: &mut DbConnection, name: &str, host: u8, subnets: &[&str]) -> WgPublicKey {
     let (private_key, public_key) = overlay_core::wg_keypair().unwrap();
     let peer = Peer::new(
         name.parse().unwrap(),
         DeviceKind::Node,
         HostNumber::new(host).unwrap(),
-        Vec::new(),
+        subnets
+            .iter()
+            .map(|subnet| subnet.parse().unwrap())
+            .collect(),
     )
     .unwrap();
     let keys = PeerKeys {
@@ -179,6 +183,8 @@ struct Lab {
     home: Hub,
     office: Hub,
     service: AgentService,
+    transport: Arc<FakeTransport>,
+    tunnel: Arc<FakeTunnel>,
     store: Store,
     _state: TempDir,
     _stop: watch::Sender<bool>,
@@ -189,10 +195,12 @@ impl Lab {
     async fn new() -> Self {
         let home = Hub::new("10.66.0.0/24", 0x41, "this-device").await;
         let office = Hub::new("10.67.0.0/24", 0x42, "work-device").await;
+        let transport = Arc::new(FakeTransport::default());
+        let tunnel = Arc::new(FakeTunnel::default());
         let parts = Parts {
-            transport: Arc::new(FakeTransport::default()),
+            transport: Arc::clone(&transport),
             router: Arc::new(FakeRouter::default()),
-            tunnel: Arc::new(FakeTunnel::default()),
+            tunnel: Arc::clone(&tunnel),
             probe: Arc::new(FakeProbe::default()),
             clock: FakeClock::default(),
         };
@@ -217,6 +225,8 @@ impl Lab {
             home,
             office,
             service,
+            transport,
+            tunnel,
             store,
             _state: state,
             _stop: stop,
@@ -354,6 +364,40 @@ async fn test_a_device_with_two_hubs_proves_itself_to_both_and_withdraws_back_at
     })
     .await;
     until("the key going", || lab.saved().device_key.is_none()).await;
+}
+
+#[tokio::test]
+async fn test_a_subnet_published_on_a_hub_that_is_not_selected_is_routed_without_a_new_exit() {
+    let lab = Lab::new().await;
+    let subnet = "192.168.77.0/24".parse().unwrap();
+    let mut conn = lab.office.pool.get().unwrap();
+    add_peer(&mut conn, "nas-09", 70, &["192.168.77.0/24"]);
+    let link = lab.tunnel.slot(Slot::new(1).unwrap());
+    let exit = Arc::clone(&lab.transport.fresh_ones()[0]);
+    let dials = exit.connects().len();
+    let (downs, home_downs) = (link.downs(), lab.tunnel.downs());
+    assert_eq!(link.link().unwrap().subnets, []);
+
+    let _sync = lab.service.spawn_sync();
+
+    until("office's subnet getting its route", || {
+        link.link().is_some_and(|link| link.subnets == [subnet])
+    })
+    .await;
+    let spec = link.link().unwrap();
+    assert!(spec.peers[0].allowed.contains(&subnet));
+    assert_eq!(link.downs(), downs + 1, "the link alone was replaced");
+    assert_eq!(lab.transport.fresh_ones().len(), 1);
+    assert_eq!(
+        exit.connects().len(),
+        dials,
+        "the exit was not dialed again"
+    );
+    until("the route being saved", || {
+        lab.saved().profiles[0].profile.lan_routes.contains(&subnet)
+    })
+    .await;
+    assert_eq!(lab.tunnel.downs(), home_downs, "home's link is left alone");
 }
 
 #[tokio::test]

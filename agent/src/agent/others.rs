@@ -15,8 +15,8 @@ use std::{collections::BTreeSet, net::Ipv4Addr};
 
 use overlay_core::TransportConfig;
 use shared::{
-    ConnectionState, Exit, ExitFailure, HubProfile, ProfileId, ProfileName, ProfileStatus,
-    RuleListKind, Selection, Timestamp, check_overlay,
+    ClientProfile, ConnectionState, Exit, ExitFailure, HubProfile, ProfileId, ProfileName,
+    ProfileStatus, RuleListKind, Selection, Timestamp, check_overlay,
     tunnel::{LinkSpec, Slot},
 };
 use tokio::time::Instant;
@@ -123,6 +123,16 @@ impl<T: Transport> Other<T> {
         self.hub.slot == hub.slot && self.hub.profile == hub.profile
     }
 
+    /// Whether `hub` differs from what it runs on in its routes alone, which only its link needs.
+    fn is_rerouted(&self, hub: &HubProfile) -> bool {
+        let rerouted = ClientProfile {
+            lan_routes: hub.profile.lan_routes.clone(),
+            app_hosts: hub.profile.app_hosts.clone(),
+            ..self.hub.profile.clone()
+        };
+        !self.runs(hub) && self.hub.slot == hub.slot && rerouted == hub.profile
+    }
+
     /// The exit the other profiles dial: REALITY, which needs no name looked up first.
     const EXIT: Exit = Exit::Reality;
 }
@@ -186,6 +196,12 @@ where
             })
             .filter(|hub| hub.connected || ruled.contains(&hub.id()))
             .collect();
+        for hub in &wanted {
+            let running = self.others.get(&hub.id());
+            if running.is_some_and(|other| other.is_rerouted(hub)) {
+                self.reroute(hub).await;
+            }
+        }
         let stale: Vec<ProfileId> = self
             .others
             .iter()
@@ -207,6 +223,36 @@ where
             self.sync_other(hub, link_up, &ruled).await;
         }
         self.publish_exits();
+    }
+
+    /// Gives a running profile the routes of `hub`: its link comes up anew with them, while its
+    /// exit and its stream stay. A link that does not come up is tried again by the health pass.
+    async fn reroute(&mut self, hub: &HubProfile) {
+        let id = hub.id();
+        let Some(other) = self.others.get_mut(&id) else {
+            return;
+        };
+        other.hub.profile = hub.profile.clone();
+        let Some(mut link) = other.link.take() else {
+            return;
+        };
+        let taken = self.routed_subnets();
+        let spec = LinkSpec::hub(&hub.profile, hub.slot).without_subnets(&taken);
+        let changed = link.spec != spec;
+        if changed && link.up {
+            if let Err(error) = self.tunnel(hub.slot).down().await {
+                warn!(profile = %hub.name, %error, "taking another profile's link down failed");
+            }
+            link.up = false;
+        }
+        link.spec = spec;
+        if let Some(other) = self.others.get_mut(&id) {
+            other.link = Some(link);
+        }
+        if changed {
+            info!(profile = %hub.name, "another profile's routes changed");
+            self.other_link_up(id).await;
+        }
     }
 
     /// Runs `hub` as [`sync_others`](Self::sync_others) says. A connected one that cannot sit
