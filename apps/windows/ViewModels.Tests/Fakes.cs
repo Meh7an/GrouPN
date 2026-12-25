@@ -580,6 +580,21 @@ internal sealed class FakeGateway : IAgentGateway
         return Task.FromResult(new SetAutoUpdateResponse { Done = new Done() });
     }
 
+    /// <summary>Each SetLanDirect the app sent.</summary>
+    public List<bool> LanDirectSet { get; } = [];
+
+    /// <summary>Answers SetLanDirect; by default it is done.</summary>
+    public Func<Task<SetLanDirectResponse>> LanDirectReply { get; set; } =
+        () => Task.FromResult(new SetLanDirectResponse { Done = new Done() });
+
+    public Task<SetLanDirectResponse> SetLanDirectAsync(
+        bool enabled,
+        CancellationToken cancellationToken)
+    {
+        LanDirectSet.Add(enabled);
+        return LanDirectReply();
+    }
+
     public Task<CheckForUpdatesResponse> CheckForUpdatesAsync(CancellationToken cancellationToken)
     {
         UpdateChecks++;

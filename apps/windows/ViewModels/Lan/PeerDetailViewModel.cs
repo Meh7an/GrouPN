@@ -36,6 +36,13 @@ public sealed partial class PeerDetailViewModel : ObservableObject
     [ObservableProperty]
     public partial string Address { get; private set; } = "";
 
+    /// <summary>"Local network, encrypted" or "Through home"; empty where no hub is named.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPath))]
+    public partial string Path { get; private set; } = "";
+
+    public bool HasPath => Path.Length > 0;
+
     [ObservableProperty]
     public partial bool IsPhone { get; private set; }
 
@@ -89,6 +96,7 @@ public sealed partial class PeerDetailViewModel : ObservableObject
             LanText.KindName(peer.Kind),
             Lan.Text.DetailPresenceLine(status.Presence));
         Address = LanSnapshot.AddressOf(status);
+        Path = Lan.PathOf(status);
         IsPhone = peer.Kind == DeviceKind.App;
         Subnets = [.. peer.Subnets];
         HasSubnets = Subnets.Count > 0;

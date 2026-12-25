@@ -153,6 +153,7 @@
                     Diagnostics="{x:Bind Shell.Diagnostics}"
                     Visibility="{x:Bind local:MainPage.Is(Shell.Page, 8), Mode=OneWay}" />
                 <views:SettingsView
+                    LocalNetwork="{x:Bind Shell.LocalNetwork}"
                     Settings="{x:Bind Shell.Settings}"
                     Visibility="{x:Bind local:MainPage.Is(Shell.Page, 9), Mode=OneWay}" />
                 <views:AdaptersView

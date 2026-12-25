@@ -78,6 +78,17 @@ public sealed class LanText(TimeProvider time, CultureInfo culture)
     public static string Count(int count, string one, string many) =>
         count == 1 ? one : Names.Format(many, count);
 
+    /// <summary>A no-break space, by its number since it looks like any other.</summary>
+    private const char NoBreak = (char)0xA0;
+
+    /// <summary>
+    /// The parts of a row's line, which wraps between two of them and never inside one.
+    /// </summary>
+    public static string WrappingLine(IEnumerable<string> parts) =>
+        string.Join(
+            NoBreak + Strings.LineSeparator.TrimStart(),
+            parts.Select(part => part.Replace(' ', NoBreak)));
+
     /// <summary>"10.66.0.24:445", as a copy puts it on the clipboard.</summary>
     public static string Endpoint(string address, uint port) =>
         string.Create(CultureInfo.InvariantCulture, $"{address}:{port}");

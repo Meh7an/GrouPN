@@ -52,7 +52,7 @@ public sealed partial class PeersViewModel : ObservableObject
         var query = Query.Trim();
         Rows = snapshot is null
             ? []
-            : [.. peers.Select(status => snapshot.Row(status, _lan.Text))
+            : [.. peers.Select(status => snapshot.Row(status, _lan.Text, _lan.IsLocal(status)))
                 .Where(row => Matches(row, query))];
         IsEmpty = snapshot is not null && peers.Count == 0;
         IsNoMatch = peers.Count > 0 && Rows.Count == 0;

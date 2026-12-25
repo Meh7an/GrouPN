@@ -3,7 +3,10 @@ using GrouPN.Agent.V1;
 
 namespace GrouPN.ViewModels.Lan;
 
-/// <summary>One peer in the tray menu: "nas-04 · Online · 10.66.0.24", which copies its address.</summary>
+/// <summary>
+/// One peer in the tray menu: "nas-04 · Online · Local network · 10.66.0.24", which copies its
+/// address.
+/// </summary>
 public sealed record TrayPeer(string Name, string Address, string Label)
 {
     public bool CanCopy => Address.Length > 0;
@@ -42,17 +45,23 @@ public sealed partial class TrayPeersViewModel : ObservableObject
         var peers = snapshot?.Peers ?? [];
         Items = snapshot is null
             ? []
-            : [.. peers.Take(Limit).Select(status => Item(snapshot.Row(status, _lan.Text), status))];
+            : [.. peers.Take(Limit).Select(Item)];
         MoreLabel = peers.Count > Limit ? Names.Format(Strings.MenuAllPeers, peers.Count) : null;
     }
 
-    private TrayPeer Item(PeerRow row, PeerStatus status)
+    private TrayPeer Item(PeerStatus status)
     {
-        var parts = new List<string> { row.Name, _lan.Text.PresenceLine(status.Presence) };
-        if (row.Address.Length > 0)
+        var name = status.Peer.Name;
+        var address = LanSnapshot.AddressOf(status);
+        var parts = new List<string> { name, _lan.Text.PresenceLine(status.Presence) };
+        if (_lan.IsLocal(status))
         {
-            parts.Add(row.Address);
+            parts.Add(Strings.PeerLocal);
         }
-        return new TrayPeer(row.Name, row.Address, string.Join(Strings.LineSeparator, parts));
+        if (address.Length > 0)
+        {
+            parts.Add(address);
+        }
+        return new TrayPeer(name, address, string.Join(Strings.LineSeparator, parts));
     }
 }

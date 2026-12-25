@@ -50,30 +50,52 @@
                     Severity="Warning" />
 
                 <Border Style="{StaticResource GrouPNCardStyle}">
-                    <Grid Style="{StaticResource GrouPNRowStyle}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock
-                            Style="{StaticResource GrouPNRowLabelStyle}"
-                            Text="{x:Bind vm:Strings.PeerAddress}" />
-                        <TextBlock
-                            Grid.Column="1"
-                            Style="{StaticResource GrouPNAddressTextStyle}"
-                            Text="{x:Bind Shell.Lan.Detail.Address, Mode=OneWay}" />
-                        <Button
-                            Grid.Column="2"
-                            Width="32"
-                            Height="32"
-                            Padding="0"
-                            AutomationProperties.Name="{x:Bind vm:Strings.CopyAddress}"
-                            Click="OnCopyAddress"
-                            ToolTipService.ToolTip="{x:Bind vm:Strings.CopyAddress}">
-                            <FontIcon FontSize="16" Glyph="&#xE8C8;" />
-                        </Button>
-                    </Grid>
+                    <StackPanel>
+                        <Grid Style="{StaticResource GrouPNRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="64" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Style="{StaticResource GrouPNRowLabelStyle}"
+                                Text="{x:Bind vm:Strings.PeerAddress}" />
+                            <TextBlock
+                                Grid.Column="1"
+                                Style="{StaticResource GrouPNAddressTextStyle}"
+                                Text="{x:Bind Shell.Lan.Detail.Address, Mode=OneWay}" />
+                            <Button
+                                Grid.Column="2"
+                                Width="32"
+                                Height="32"
+                                Padding="0"
+                                AutomationProperties.Name="{x:Bind vm:Strings.CopyAddress}"
+                                Click="OnCopyAddress"
+                                ToolTipService.ToolTip="{x:Bind vm:Strings.CopyAddress}">
+                                <FontIcon FontSize="16" Glyph="&#xE8C8;" />
+                            </Button>
+                        </Grid>
+                        <Border
+                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            BorderThickness="0,1,0,0"
+                            Visibility="{x:Bind Shell.Lan.Detail.HasPath, Mode=OneWay}">
+                            <Grid Style="{StaticResource GrouPNRowStyle}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="64" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    Style="{StaticResource GrouPNRowLabelStyle}"
+                                    Text="{x:Bind vm:Strings.PeerPath}" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource BodyTextBlockStyle}"
+                                    Text="{x:Bind Shell.Lan.Detail.Path, Mode=OneWay}"
+                                    TextWrapping="WrapWholeWords" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
                 </Border>
 
                 <StackPanel

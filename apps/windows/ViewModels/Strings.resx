@@ -194,6 +194,7 @@
   <data name="PresenceOnlineSeen" xml:space="preserve"><value>Online · seen {0}</value><comment>{0}: how long ago, such as "48 s ago"</comment></data>
   <data name="PresenceLastSeen" xml:space="preserve"><value>Last seen {0}</value><comment>{0}: how long ago, or a date</comment></data>
   <data name="PresenceNeverSeen" xml:space="preserve"><value>Never seen</value></data>
+  <data name="PeerLocal" xml:space="preserve"><value>Local network</value><comment>after "Online": the peer is reached over the LAN now, not through the hub</comment></data>
   <data name="AgoSeconds" xml:space="preserve"><value>{0} s ago</value></data>
   <data name="AgoMinutes" xml:space="preserve"><value>{0} min ago</value></data>
   <data name="AgoHours" xml:space="preserve"><value>{0} h ago</value></data>
@@ -239,6 +240,9 @@
   <data name="PeersEmptyBody" xml:space="preserve"><value>When your admin adds a device, it shows up here.</value></data>
   <data name="PeersNoMatch" xml:space="preserve"><value>No peers match {0}.</value><comment>{0}: the search text</comment></data>
   <data name="PeerAddress" xml:space="preserve"><value>Address</value></data>
+  <data name="PeerPath" xml:space="preserve"><value>Path</value></data>
+  <data name="PeerPathLocal" xml:space="preserve"><value>Local network, encrypted</value></data>
+  <data name="PeerPathHub" xml:space="preserve"><value>Through {0}</value><comment>{0}: the hub's name</comment></data>
   <data name="PublishedSubnetOne" xml:space="preserve"><value>Published subnet</value></data>
   <data name="PublishedSubnetMany" xml:space="preserve"><value>Published subnets</value></data>
   <data name="SubnetHint" xml:space="preserve"><value>Devices on {0}'s network, reached through {0}</value><comment>{0}: the peer's name</comment></data>
@@ -634,6 +638,18 @@
   <data name="DiagnosticsSaved" xml:space="preserve"><value>Diagnostics saved.</value></data>
   <data name="ErrorDiagnosticsNotSaved" xml:space="preserve"><value>The diagnostics file couldn't be saved. Pick another place.</value></data>
   <data name="DiagnosticsClient" xml:space="preserve"><value>{0} for Windows {1}</value><comment>product; the app's version. Sent to the service for the report's header.</comment></data>
+
+  <!-- Settings (More, then Settings): the local network -->
+  <data name="LocalNetworkHeading" xml:space="preserve"><value>Local network</value></data>
+  <data name="LocalNetworkSwitch" xml:space="preserve"><value>Use the local network between devices</value></data>
+  <data name="LocalNetworkNote" xml:space="preserve"><value>Devices on the same network reach each other without the hub. The traffic stays encrypted.</value></data>
+  <data name="LocalNetworkPause" xml:space="preserve"><value>Turning this off can pause traffic between them for a few seconds.</value><comment>after LocalNetworkNote, while the switch is on</comment></data>
+  <data name="LocalNetworkBlocked" xml:space="preserve"><value>This device can't use the local network now</value></data>
+  <data name="LocalNetworkNeedsNewerService" xml:space="preserve"><value>Using the local network needs a newer {0} service.</value><comment>product</comment></data>
+  <data name="HubLocalNetworkOff" xml:space="preserve"><value>{0} has this turned off</value><comment>{0}: the hub's name</comment></data>
+  <data name="HubLocalNetworkOffBody" xml:space="preserve"><value>Its devices reach each other through {0}.</value><comment>{0}: the hub's name</comment></data>
+  <data name="HubTooOld" xml:space="preserve"><value>{0} needs a newer version</value><comment>{0}: the hub's name</comment></data>
+  <data name="HubTooOldBody" xml:space="preserve"><value>Until then its devices reach each other through {0}.</value><comment>{0}: the hub's name</comment></data>
 
   <!-- Settings (More, then Settings): Updates and About -->
   <data name="UpdatesHeading" xml:space="preserve"><value>Updates</value></data>

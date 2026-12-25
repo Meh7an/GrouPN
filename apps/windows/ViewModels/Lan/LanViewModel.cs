@@ -41,6 +41,11 @@ public sealed partial class LanViewModel : ObservableObject
     private bool _savedMode;
     private int _fetchingSaved = -1;
     private string? _hub;
+    // The selected hub's name for a peer's path, with one hub too.
+    private string? _pathHub;
+    // The peers it reaches over the local network now, by overlay address. The status says it as
+    // it changes, and the lists are up to RefreshInterval old.
+    private HashSet<string> _local = [];
     private PeerList _knownPeers = new();
 
     public LanViewModel(
@@ -72,7 +77,9 @@ public sealed partial class LanViewModel : ObservableObject
     /// <summary>The last read that worked since connecting; null before one.</summary>
     public LanSnapshot? Snapshot { get; private set; }
 
-    /// <summary>Raised when <see cref="Snapshot"/> changes, including to null.</summary>
+    /// <summary>
+    /// Raised when <see cref="Snapshot"/> changes, including to null, and when a peer's path does.
+    /// </summary>
     public event EventHandler? SnapshotChanged;
 
     [ObservableProperty]
@@ -212,9 +219,38 @@ public sealed partial class LanViewModel : ObservableObject
             SavedNote = "";
             SetSnapshot(null);
         }
+        FollowPaths(status);
         HubName = HubText.SelectedOfSeveral(status.Profiles)?.Name;
         return isAnother;
     }
+
+    private void FollowPaths(AgentStatus status)
+    {
+        var selected = status.Profiles.FirstOrDefault(hub => hub.Selected);
+        HashSet<string> local = [.. selected?.LanDirect?.Peers ?? []];
+        if (_pathHub == selected?.Name && _local.SetEquals(local))
+        {
+            return;
+        }
+        _pathHub = selected?.Name;
+        _local = local;
+        SnapshotChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Whether a peer that the lists have as online is reached over the local network now.
+    /// </summary>
+    internal bool IsLocal(PeerStatus status) =>
+        LanText.IsOnline(status.Presence) && _local.Contains(LanSnapshot.AddressOf(status));
+
+    /// <summary>
+    /// How the traffic to a peer goes: "Local network, encrypted" or "Through home"; empty from
+    /// an agent that names no hub.
+    /// </summary>
+    internal string PathOf(PeerStatus status) =>
+        IsLocal(status) ? Strings.PeerPathLocal
+            : _pathHub is { } hub ? Names.Format(Strings.PeerPathHub, hub)
+            : "";
 
     /// <summary>
     /// Sets this device's own access level for a row's service from its menu, for the hub alone

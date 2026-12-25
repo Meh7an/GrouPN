@@ -372,6 +372,14 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
         return Invoke(options => _client.SetAutoUpdateAsync(request, options), cancellationToken);
     }
 
+    public Task<SetLanDirectResponse> SetLanDirectAsync(
+        bool enabled,
+        CancellationToken cancellationToken)
+    {
+        var request = new SetLanDirectRequest { Enabled = enabled };
+        return Invoke(options => _client.SetLanDirectAsync(request, options), cancellationToken);
+    }
+
     public Task<CheckForUpdatesResponse> CheckForUpdatesAsync(
         CancellationToken cancellationToken) =>
         Invoke(

@@ -43,7 +43,9 @@ public enum ServiceAction
 }
 
 /// <summary>One row of the peers list.</summary>
-/// <param name="Line">"Node · Online · 1 subnet · 2 services".</param>
+/// <param name="Line">
+/// "Node · Online · Local network · 1 subnet · 2 services", which wraps between its parts only.
+/// </param>
 /// <param name="AccessibleName">The row as a screen reader says it.</param>
 public sealed record PeerRow(
     string Name,

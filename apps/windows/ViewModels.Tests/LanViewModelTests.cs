@@ -45,14 +45,80 @@ public sealed class LanViewModelTests
             new[] { "desk-01", "laptop-02", "nas-04", "phone-05", "phone-03" },
             model.Peers.Rows.Select(row => row.Name).ToList());
         var nas = model.Peers.Rows[2];
-        Assert.AreEqual("Node · Online · 1 subnet · 3 services", nas.Line);
+        Assert.AreEqual("Node · Online · 1 subnet · 3 services", Line(nas));
         Assert.AreEqual("10.66.0.24", nas.Address);
         Assert.AreEqual(
             "nas-04, Node, Online, 1 subnet, 3 services, 10.66.0.24",
             nas.AccessibleName);
-        Assert.AreEqual("Phone · Last seen 2 h ago", model.Peers.Rows[4].Line);
+        Assert.AreEqual("Phone · Last seen 2 h ago", Line(model.Peers.Rows[4]));
         Assert.IsFalse(model.Peers.Rows[4].IsOnline);
-        Assert.AreEqual("Node · Online", model.Peers.Rows[1].Line);
+        Assert.AreEqual("Node · Online", Line(model.Peers.Rows[1]));
+    }
+
+    /// <summary>A row's line with ordinary spaces.</summary>
+    private static string Line(PeerRow row) => string.Join(' ', row.Line.Split((char[]?)null));
+
+    /// <summary>
+    /// Connected to home alone, which reaches the peers at these addresses over the local
+    /// network.
+    /// </summary>
+    private static AgentStatus Local(params string[] addresses)
+    {
+        var status = SampleHubs.One();
+        var part = new HubLanDirect { Offer = LanDirectOffer.Offered };
+        part.Peers.Add(addresses);
+        status.Profiles[0].LanDirect = part;
+        return status;
+    }
+
+    [TestMethod]
+    public void A_rows_line_wraps_only_after_a_separator()
+    {
+        var pieces = Model(Statuses.Connected()).Peers.Rows[2].Line.Split(' ');
+
+        Assert.HasCount(4, pieces);
+        Assert.IsTrue(pieces[..3].All(piece => piece.EndsWith('·')));
+    }
+
+    [TestMethod]
+    public void A_peer_on_the_local_network_says_so_everywhere_as_the_status_changes()
+    {
+        var model = Model(Statuses.Connected());
+        model.OpenDetail(model.Peers.Rows[2]);
+        Assert.IsFalse(model.Detail!.HasPath, "no hub is named");
+
+        model.Apply(Local("10.66.0.24", "10.66.0.26"));
+
+        var nas = model.Peers.Rows[2];
+        Assert.AreEqual("Node · Online · Local network · 1 subnet · 3 services", Line(nas));
+        Assert.AreEqual(
+            "nas-04, Node, Online, Local network, 1 subnet, 3 services, 10.66.0.24",
+            nas.AccessibleName);
+        Assert.AreEqual("Node · Online", Line(model.Peers.Rows[1]));
+        Assert.AreEqual(
+            "nas-04 · Online · Local network · 10.66.0.24",
+            model.TrayPeers.Items[2].Label);
+        Assert.AreEqual("Local network, encrypted", model.Detail.Path);
+
+        model.Apply(Local());
+
+        Assert.AreEqual("Through home", model.Detail.Path);
+        Assert.AreEqual("Node · Online · 1 subnet · 3 services", Line(model.Peers.Rows[2]));
+    }
+
+    [TestMethod]
+    public void A_peer_the_list_has_as_offline_is_not_on_the_local_network()
+    {
+        var model = Model(Statuses.Connected());
+        model.OpenDetail(model.Peers.Rows[4]);
+
+        model.Apply(Local("10.66.0.25"));
+
+        Assert.AreEqual("Phone · Last seen 2 h ago", Line(model.Peers.Rows[4]));
+        Assert.AreEqual(
+            "phone-03 · Last seen 2 h ago · 10.66.0.25",
+            model.TrayPeers.Items[4].Label);
+        Assert.AreEqual("Through home", model.Detail!.Path);
     }
 
     [TestMethod]

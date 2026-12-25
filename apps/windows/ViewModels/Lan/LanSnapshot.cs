@@ -55,8 +55,11 @@ public sealed class LanSnapshot
     public IEnumerable<ServiceEntry> ServicesOf(string peer) =>
         Services.Where(entry => entry.Peer == peer);
 
-    /// <summary>A peer's row: "Node · Online · 1 subnet · 2 services" and its address.</summary>
-    public PeerRow Row(PeerStatus status, LanText text)
+    /// <summary>
+    /// A peer's row: "Node · Online · 1 subnet · 2 services" and its address, with "Local
+    /// network" after "Online" where <paramref name="isLocal"/>.
+    /// </summary>
+    public PeerRow Row(PeerStatus status, LanText text, bool isLocal)
     {
         var peer = status.Peer;
         var parts = new List<string>
@@ -64,6 +67,10 @@ public sealed class LanSnapshot
             LanText.KindName(peer.Kind),
             text.PresenceLine(status.Presence),
         };
+        if (isLocal)
+        {
+            parts.Add(Strings.PeerLocal);
+        }
         if (peer.Subnets.Count > 0)
         {
             parts.Add(LanText.Count(peer.Subnets.Count, Strings.SubnetsOne, Strings.SubnetsMany));
@@ -78,7 +85,7 @@ public sealed class LanSnapshot
             peer.Name,
             address,
             LanText.IsOnline(status.Presence),
-            string.Join(Strings.LineSeparator, parts),
+            LanText.WrappingLine(parts),
             string.Join(Strings.NameSeparator, parts.Prepend(peer.Name).Append(address)));
     }
 

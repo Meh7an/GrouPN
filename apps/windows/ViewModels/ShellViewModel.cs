@@ -102,6 +102,7 @@ public sealed partial class ShellViewModel : ObservableObject
         Settings = settings;
         Local = new LocalServicesViewModel(gateway);
         Adapters = new AdaptersViewModel(gateway);
+        LocalNetwork = new LocalNetworkViewModel(gateway);
         FirstRun.Now = () => new HubsNow(Hubs.All, Hubs.Max, Status.ProfileInUse);
         FirstRun.Imported += (_, done) => OnImported(done);
         FirstRun.Canceled += (_, _) => Back();
@@ -177,6 +178,9 @@ public sealed partial class ShellViewModel : ObservableObject
     public SettingsViewModel Settings { get; }
 
     public AdaptersViewModel Adapters { get; }
+
+    /// <summary>Settings' Local network group.</summary>
+    public LocalNetworkViewModel LocalNetwork { get; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSwitcherVisible), nameof(IsBackVisible), nameof(Heading))]
@@ -266,6 +270,7 @@ public sealed partial class ShellViewModel : ObservableObject
         else if (oldValue == ShellPage.Settings)
         {
             Settings.Close();
+            LocalNetwork.Close();
         }
     }
 
@@ -564,6 +569,7 @@ public sealed partial class ShellViewModel : ObservableObject
         }
         Status.Apply(status);
         Lan.Apply(status);
+        LocalNetwork.Apply(status);
         Rules.Apply(status);
         Adapters.Apply(status);
         Admin.Apply(status);

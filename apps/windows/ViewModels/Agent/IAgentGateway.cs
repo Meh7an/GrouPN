@@ -224,6 +224,13 @@ public interface IAgentGateway
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Lets this device and others on its LAN reach each other without the hub, or not.
+    /// </summary>
+    Task<SetLanDirectResponse> SetLanDirectAsync(
+        bool enabled,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// Asks for a check now. The agent answers at once; <see cref="GetUpdatesAsync"/> shows how
     /// it went.
     /// </summary>

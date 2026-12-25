@@ -12,9 +12,21 @@ public sealed partial class SettingsView : UserControl
         typeof(SettingsView),
         new PropertyMetadata(null, OnSettingsChanged));
 
+    public static readonly DependencyProperty LocalNetworkProperty = DependencyProperty.Register(
+        nameof(LocalNetwork),
+        typeof(LocalNetworkViewModel),
+        typeof(SettingsView),
+        new PropertyMetadata(null));
+
     public SettingsView()
     {
         InitializeComponent();
+    }
+
+    public LocalNetworkViewModel? LocalNetwork
+    {
+        get => (LocalNetworkViewModel?)GetValue(LocalNetworkProperty);
+        set => SetValue(LocalNetworkProperty, value);
     }
 
     public SettingsViewModel? Settings
@@ -56,6 +68,15 @@ public sealed partial class SettingsView : UserControl
         if (Live.IsShown(ResultText))
         {
             Live.Announce(ResultText, text, "GrouPNUpdates", important: false);
+        }
+    }
+
+    private async void OnLocalNetworkToggled(object sender, RoutedEventArgs args)
+    {
+        // As below: the binding's own move of the switch is no change.
+        if (LocalNetwork is { } localNetwork && LocalNetworkSwitch.IsOn != localNetwork.IsOn)
+        {
+            await localNetwork.SetAsync(LocalNetworkSwitch.IsOn);
         }
     }
 

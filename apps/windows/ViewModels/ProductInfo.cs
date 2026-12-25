@@ -45,6 +45,9 @@ public static class ProductText
 
     public static string CrashLoop => ProductInfo.Fill(Strings.CrashLoop);
 
+    public static string LocalNetworkNeedsNewerService =>
+        ProductInfo.Fill(Strings.LocalNetworkNeedsNewerService);
+
     public static string UpdatesNote => ProductInfo.Fill(Strings.UpdatesNote);
 
     public static string UpdatesNeedNewerService =>
