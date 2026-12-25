@@ -256,4 +256,5 @@ jobs:
 
       - name: Test the view models
         working-directory: apps/macos/GrouPN
+        timeout-minutes: 5
         run: swift test --skip-build

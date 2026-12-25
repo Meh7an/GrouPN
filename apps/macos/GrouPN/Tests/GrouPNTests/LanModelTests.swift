@@ -227,7 +227,7 @@ struct LanModelTests {
         let photos = try #require(row(model, 8080))
 
         let opening = Task { await model.openService(photos) }
-        await waitUntil { model.notice != nil }
+        await waitUntil { model.notice != nil && delay.pending == 2 }
 
         #expect(model.notice == "Couldn't open http://10.66.0.24:8080/.")
         delay.releaseAll()
@@ -240,7 +240,7 @@ struct LanModelTests {
         let share = try #require(row(model, 445))
 
         let copying = Task { await model.performAction(share) }
-        await waitUntil { model.notice != nil }
+        await waitUntil { model.notice != nil && delay.pending == 1 }
         #expect(clipboard.text == "10.66.0.24:445")
         #expect(model.notice == "Copied 10.66.0.24:445")
         delay.releaseAll()
@@ -248,7 +248,7 @@ struct LanModelTests {
         #expect(model.notice == nil)
 
         let address = Task { await model.copyAddress("10.66.0.24") }
-        await waitUntil { model.notice != nil }
+        await waitUntil { model.notice != nil && delay.pending == 1 }
         #expect(clipboard.text == "10.66.0.24")
         #expect(model.notice == "Address copied")
         delay.releaseAll()
@@ -324,7 +324,7 @@ struct LanModelTests {
     @Test func listsAreReadAgainEveryThirtySecondsWhileShown() async {
         let model = await model(Statuses.connected())
         #expect(gateway.peerReads == 1)
-        #expect(delay.pending == 1)
+        await waitUntil { delay.pending == 1 }
 
         delay.releaseAll()
         await waitUntil { gateway.peerReads == 2 && delay.pending == 1 }
