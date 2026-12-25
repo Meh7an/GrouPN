@@ -345,11 +345,10 @@ fn holder(address: Ipv4Addr) -> Result<Option<u64>, Error> {
 }
 
 fn refuse_others_packets(luid: u64) -> Result<(), Error> {
-    let what = "checking what the adapter takes";
-    if network::takes_others_packets(luid).map_err(Error::windows(what))? {
-        return Err(Error::windows(what)(io::Error::other(
-            "forwarding or weak host receive is on, so a LAN peer could reach past this device",
-        )));
+    let takes = network::takes_others_packets(luid)
+        .map_err(Error::windows("checking what the adapter takes"))?;
+    if takes {
+        return Err(Error::TakesOthersPackets);
     }
     Ok(())
 }

@@ -26,7 +26,7 @@ use shared::{
     api::ApiError,
     direct::{
         DirectAnnouncement, DirectPeer, DirectPeers, HubLanDirect, LanAddress, LanDirectOffer,
-        PairAccess,
+        LinkProblem, PairAccess,
     },
     tunnel::Slot,
 };
@@ -71,7 +71,7 @@ pub(crate) struct Standing {
 /// One hub's direct link.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct LinkState {
-    problem: Option<String>,
+    problem: Option<LinkProblem>,
     peers: Vec<Ipv4Addr>,
 }
 
@@ -85,7 +85,7 @@ impl Standing {
         let link = self.links.get(&id).cloned().unwrap_or_default();
         HubLanDirect {
             offer: self.offers.get(&id).copied(),
-            problem: link.problem,
+            problem: link.problem.map(|problem| problem.sentence().to_owned()),
             peers: link.peers,
         }
     }

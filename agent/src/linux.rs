@@ -4,10 +4,11 @@
 use std::net::Ipv4Addr;
 
 use ::backend::linux::{
-    LinuxProbe, TunPlatform, WireGuard, direct::DirectLink as KernelDirectLink,
+    Error, LinuxProbe, TunPlatform, WireGuard, direct::DirectLink as KernelDirectLink,
 };
 use shared::{
     Overlay, PortHealth, WgPublicKey,
+    direct::LinkProblem,
     tunnel::{LinkSpec, PeerSpec, Slot},
 };
 
@@ -80,9 +81,7 @@ impl DirectLink for KernelDirectLink {
     }
 
     async fn check(&mut self) -> Result<(), BackendError> {
-        KernelDirectLink::check(self)
-            .await
-            .map_err(|error| BackendError::new(described(&error)))
+        KernelDirectLink::check(self).await.map_err(link_error)
     }
 
     async fn close(self) -> Result<(), BackendError> {
@@ -92,13 +91,22 @@ impl DirectLink for KernelDirectLink {
     }
 }
 
+/// Why the direct link is not open, with what the apps say of it.
+fn link_error(error: Error) -> BackendError {
+    let problem = match error {
+        Error::NoNftables => LinkProblem::NoNftables,
+        _ => LinkProblem::Other,
+    };
+    BackendError::new(described(&error)).with_link_problem(problem)
+}
+
 impl TunnelBackend for WireGuard {
     type Direct = KernelDirectLink;
 
     async fn open_direct(&self, link: &LinkSpec) -> Result<KernelDirectLink, BackendError> {
         KernelDirectLink::open(self.slot(), link)
             .await
-            .map_err(|error| BackendError::new(described(&error)))
+            .map_err(link_error)
     }
 
     fn at(&self, slot: Slot) -> Self {

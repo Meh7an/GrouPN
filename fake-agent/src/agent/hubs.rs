@@ -5,7 +5,7 @@ use contract::{AgentError, BundleHub, BundleSummary};
 use shared::{
     ConnectionState, Exit, Overlay, Profile, ProfileId, ProfileName, ProfileNames, ProfileStatus,
     RuleListKind, Selection, Timestamp, WgPublicKey,
-    direct::{HubLanDirect, LanDirectOffer},
+    direct::{HubLanDirect, LanDirectOffer, LinkProblem},
     tunnel::Slot,
 };
 
@@ -53,9 +53,14 @@ pub enum HubPart {
     Blocked,
 }
 
-/// What a Linux agent says without nftables.
-const BLOCKED: &str = "setting the direct link's guard: nft is not installed; going direct on the \
-                       LAN needs nftables";
+/// Why the direct link is not open on a blocked hub: what an agent on this OS can run into.
+const BLOCKED: LinkProblem = if cfg!(target_os = "linux") {
+    LinkProblem::NoNftables
+} else if cfg!(windows) {
+    LinkProblem::ForwardsPackets
+} else {
+    LinkProblem::Other
+};
 
 impl Identity {
     pub(super) fn new(hub: &BundleHub, slot: Slot) -> Self {
@@ -267,7 +272,7 @@ impl World {
             },
             HubPart::Blocked => HubLanDirect {
                 offer,
-                problem: (!peers.is_empty()).then(|| BLOCKED.to_owned()),
+                problem: (!peers.is_empty()).then(|| BLOCKED.sentence().to_owned()),
                 peers: Vec::new(),
             },
             HubPart::TurnedOff | HubPart::TooOld => HubLanDirect {

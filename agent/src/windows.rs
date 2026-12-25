@@ -3,9 +3,12 @@
 
 use std::net::Ipv4Addr;
 
-use ::backend::windows::{DirectLink as WindowsDirectLink, TunPlatform, WindowsProbe, WireGuard};
+use ::backend::windows::{
+    DirectLink as WindowsDirectLink, Error, TunPlatform, WindowsProbe, WireGuard,
+};
 use shared::{
     Overlay, PortHealth, WgPublicKey,
+    direct::LinkProblem,
     tunnel::{LinkSpec, PeerSpec, Slot},
 };
 
@@ -77,9 +80,7 @@ impl DirectLink for WindowsDirectLink {
     }
 
     async fn check(&mut self) -> Result<(), BackendError> {
-        WindowsDirectLink::check(self)
-            .await
-            .map_err(|error| BackendError::new(described(&error)))
+        WindowsDirectLink::check(self).await.map_err(link_error)
     }
 
     async fn close(self) -> Result<(), BackendError> {
@@ -89,13 +90,20 @@ impl DirectLink for WindowsDirectLink {
     }
 }
 
+/// Why the direct link is not open, with what the apps say of it.
+fn link_error(error: Error) -> BackendError {
+    let problem = match error {
+        Error::TakesOthersPackets => LinkProblem::ForwardsPackets,
+        _ => LinkProblem::Other,
+    };
+    BackendError::new(described(&error)).with_link_problem(problem)
+}
+
 impl TunnelBackend for WireGuard {
     type Direct = WindowsDirectLink;
 
     async fn open_direct(&self, link: &LinkSpec) -> Result<WindowsDirectLink, BackendError> {
-        WireGuard::open_direct(self, link)
-            .await
-            .map_err(|error| BackendError::new(described(&error)))
+        WireGuard::open_direct(self, link).await.map_err(link_error)
     }
 
     fn at(&self, slot: Slot) -> Self {

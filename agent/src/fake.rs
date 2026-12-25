@@ -16,6 +16,7 @@ use router::{AppGroup, PathLink, PhysicalPath};
 use shared::{
     CdnEndpoint, ClientProfile, DeviceKind, DomainName, Exit, ExitFailure, Host, HostNumber,
     Overlay, Peer, PortHealth, ProfileId, ServerEndpoint, Timestamp, WgPublicKey,
+    direct::LinkProblem,
     tunnel::{LinkSpec, PeerSpec, Slot},
 };
 use tokio::{
@@ -705,7 +706,8 @@ impl TunnelBackend for Arc<FakeTunnel> {
         let mut state = lock(&self.direct.state);
         if state.refuses_opening {
             state.refusals += 1;
-            return Err(BackendError::new("nft is not installed"));
+            return Err(BackendError::new("nft is not installed")
+                .with_link_problem(LinkProblem::NoNftables));
         }
         state.opens += 1;
         state.spec = Some(link.clone());

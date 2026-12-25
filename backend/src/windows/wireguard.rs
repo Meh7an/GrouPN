@@ -72,6 +72,9 @@ pub enum Error {
     /// Another adapter has this device's overlay address, such as the old app's tunnel.
     #[error("{address} is already on {adapter}")]
     AddressTaken { address: IpAddr, adapter: String },
+    /// A direct link is only opened where Windows drops what is not for this device.
+    #[error("forwarding or weak host receive is on, so a LAN peer could reach past this device")]
+    TakesOthersPackets,
     /// The task was cancelled, or it panicked.
     #[error("the task stopped")]
     Stopped,

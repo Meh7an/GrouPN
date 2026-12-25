@@ -185,6 +185,34 @@ pub enum LanDirectOffer {
     TooOld,
 }
 
+/// Why this device cannot open its direct link, as far as its user can do something about it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum LinkProblem {
+    /// Linux has no `nft`, which limits what the link takes.
+    NoNftables,
+    /// Windows takes packets for more than this device's own address on the hub's adapter.
+    ForwardsPackets,
+    /// Anything else; the agent's log has the details.
+    #[default]
+    Other,
+}
+
+impl LinkProblem {
+    /// What the apps show under "This device can't use the local network".
+    pub const fn sentence(self) -> &'static str {
+        match self {
+            Self::NoNftables => {
+                "Install the nftables package. GrouPN tries again within 5 minutes."
+            }
+            Self::ForwardsPackets => {
+                "Windows is set to pass on traffic that isn't for this device. Traffic between \
+                 devices goes through the hub."
+            }
+            Self::Other => "The link couldn't be opened. GrouPN tries again within 5 minutes.",
+        }
+    }
+}
+
 /// LAN direct on one hub as the status shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HubLanDirect {
@@ -192,8 +220,8 @@ pub struct HubLanDirect {
     /// connected or did not answer yet, or this device is on no LAN.
     #[serde(default)]
     pub offer: Option<LanDirectOffer>,
-    /// Why this device cannot open its direct link for this hub, as a sentence; `None` while
-    /// nothing is wrong.
+    /// Why this device cannot open its direct link for this hub, as [`LinkProblem::sentence`]
+    /// says it; `None` while nothing is wrong.
     #[serde(default)]
     pub problem: Option<String>,
     /// The overlay addresses of the peers whose traffic goes over the LAN now.

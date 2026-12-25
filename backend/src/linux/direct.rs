@@ -79,9 +79,7 @@ impl DirectLink {
             .delete_link(&name)
             .await
             .map_err(Error::kernel("removing the link up before"))?;
-        load(ruleset(&table, &name, link.address))
-            .await
-            .map_err(Error::kernel("setting the direct link's guard"))?;
+        guard(&table, &name, link.address).await?;
         match set_up(&netlink, slot, &name, link).await {
             Ok(probes) => Ok(Self {
                 hub_link: link_name(slot),
@@ -213,9 +211,7 @@ impl DirectLink {
             ));
         }
         loosen(&self.hub_link);
-        load(ruleset(&self.table, &self.name, self.address))
-            .await
-            .map_err(Error::kernel("setting the direct link's guard"))
+        guard(&self.table, &self.name, self.address).await
     }
 
     /// Removes the link with its routes, then its guard.
@@ -381,18 +377,22 @@ fn empty(table: &str) -> String {
     format!("table inet {table}\ndelete table inet {table}\n")
 }
 
+/// Loads the guard of `link`, new or again.
+async fn guard(table: &str, link: &str, address: Ipv4Addr) -> Result<(), Error> {
+    load(ruleset(table, link, address)).await.map_err(unguarded)
+}
+
+fn unguarded(error: io::Error) -> Error {
+    match error.kind() {
+        io::ErrorKind::NotFound => Error::NoNftables,
+        _ => Error::kernel("setting the direct link's guard")(error),
+    }
+}
+
+/// Runs `nft` on `ruleset`; `NotFound` says that it is not installed.
 async fn load(ruleset: String) -> io::Result<()> {
     let run = move || SysCommands.run("nft", &["-f".to_owned(), "-".to_owned()], Some(&ruleset));
-    let output = spawn_blocking(run)
-        .await
-        .map_err(io::Error::other)?
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => io::Error::new(
-                io::ErrorKind::NotFound,
-                "nft is not installed; going direct on the LAN needs nftables",
-            ),
-            _ => error,
-        })?;
+    let output = spawn_blocking(run).await.map_err(io::Error::other)??;
     if output.success {
         return Ok(());
     }
@@ -422,6 +422,18 @@ table inet groupn_direct1 {
 }
 "
         );
+    }
+
+    #[test]
+    fn test_only_a_missing_nft_is_named_as_such() {
+        assert!(matches!(
+            unguarded(io::ErrorKind::NotFound.into()),
+            Error::NoNftables
+        ));
+        assert!(matches!(
+            unguarded(io::Error::other("nft: syntax error")),
+            Error::Kernel { .. }
+        ));
     }
 
     #[test]

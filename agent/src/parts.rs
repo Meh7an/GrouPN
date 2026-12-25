@@ -7,6 +7,7 @@ use overlay_core::{RouterPlan, TransportConfig};
 use router::{AppGroup, PhysicalPath};
 use shared::{
     DomainName, Exit, ExitFailure, Overlay, PortHealth, ProfileId, Timestamp, WgPublicKey,
+    direct::LinkProblem,
     tunnel::{LinkSpec, PeerSpec, Slot},
 };
 
@@ -30,13 +31,29 @@ impl Clock for SystemClock {
 #[error("{message}")]
 pub struct BackendError {
     message: String,
+    link_problem: LinkProblem,
 }
 
 impl BackendError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            link_problem: LinkProblem::default(),
         }
+    }
+
+    /// The same error, with what the apps say of the direct link it stopped.
+    #[must_use]
+    pub fn with_link_problem(self, link_problem: LinkProblem) -> Self {
+        Self {
+            link_problem,
+            ..self
+        }
+    }
+
+    /// What the apps say of the direct link this error stopped.
+    pub fn link_problem(&self) -> LinkProblem {
+        self.link_problem
     }
 }
 

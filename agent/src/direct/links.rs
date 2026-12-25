@@ -16,7 +16,7 @@ use std::{
 use router::PhysicalPath;
 use shared::{
     HubProfile, Ipv4Network, ProfileId,
-    direct::DirectPeer,
+    direct::{DirectPeer, LinkProblem},
     tunnel::{LinkSpec, PeerSpec, Slot},
 };
 use tokio::{
@@ -121,7 +121,7 @@ struct HubLink<L> {
     link: Option<L>,
     reopen_at: Instant,
     /// Why it could not be opened or was closed; `None` once it is open.
-    problem: Option<String>,
+    problem: Option<LinkProblem>,
     peers: Vec<Peer>,
 }
 
@@ -275,7 +275,7 @@ impl<L: DirectLink> HubLink<L> {
     fn state(&self) -> LinkState {
         let direct = |peer: &&Peer| self.link.is_some() && peer.tracker.is_direct();
         LinkState {
-            problem: self.problem.clone(),
+            problem: self.problem,
             peers: self
                 .peers
                 .iter()
@@ -354,7 +354,7 @@ impl<L: DirectLink> HubLink<L> {
                     "the LAN direct link could not be opened; its peers stay on the hub path"
                 );
                 self.reopen_at = now + REOPEN_AFTER;
-                self.problem = Some(error.to_string());
+                self.problem = Some(error.link_problem());
             }
         }
     }
@@ -456,7 +456,7 @@ impl<L: DirectLink> HubLink<L> {
         warn!(slot = %self.slot, %error, "the LAN direct link failed and is closed");
         self.close().await;
         self.reopen_at = Instant::now() + REOPEN_AFTER;
-        self.problem = Some(error.to_string());
+        self.problem = Some(error.link_problem());
     }
 
     async fn close(&mut self) {
@@ -710,7 +710,8 @@ mod tests {
         let lab = Lab::on(tunnel, vec![tv()]);
         lab.pass(200, &[]).await;
         assert_eq!(link.refusals(), 1);
-        assert!(lab.shown().problem.is_some());
+        let problem = LinkProblem::NoNftables.sentence();
+        assert_eq!(lab.shown().problem.as_deref(), Some(problem));
 
         link.refuse_opening(false);
         lab.paths.send_replace(PhysicalPath::default());

@@ -88,6 +88,9 @@ pub enum Error {
     /// Another link has this device's overlay address, such as the old setup's `wg0`.
     #[error("{address} is already on {link}")]
     AddressTaken { address: IpAddr, link: String },
+    /// A direct link is only opened behind its guard, which `nft` loads.
+    #[error("nft is not installed; going direct on the LAN needs nftables")]
+    NoNftables,
 }
 
 impl Error {
