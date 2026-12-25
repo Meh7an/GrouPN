@@ -13,6 +13,7 @@ use crate::{
     hubs::HubsModel,
     lan::LanModel,
     local::LocalServices,
+    local_network::LocalNetwork,
     network::{AdapterNames, AdaptersModel},
     rules::RulesModel,
     status::{ExitPicker, Link, StatusModel, TrayView},
@@ -111,6 +112,8 @@ pub struct Shell {
     pub address_change: Option<AddressChange>,
     /// The Preferences dialog while it is open.
     pub preferences: Option<UpdatesModel>,
+    /// Its Local Network group, which follows the status whether it is open or not.
+    pub local_network: LocalNetwork,
     page: Page,
     view: View,
     /// The Hubs page opened the import page, so Back leads there.
@@ -139,6 +142,7 @@ impl Shell {
             exit_picker: None,
             address_change: None,
             preferences: None,
+            local_network: LocalNetwork::default(),
             page: Page::Starting,
             view: View::Status,
             adds_from_hubs: false,
@@ -223,6 +227,7 @@ impl Shell {
             self.address_change = None;
         }
         self.lan.apply(&status);
+        self.local_network.apply(&status);
         self.admin.apply(&status);
         self.diagnostics.apply(&status);
         self.adapters.apply(&status);

@@ -779,6 +779,20 @@ async fn test_export_diagnostics_names_the_client_in_the_report() {
 }
 
 #[tokio::test]
+async fn test_the_local_network_switch_reaches_the_agent() {
+    let agent = fake(Scenario::Ready, Duration::from_millis(50));
+    let (gateway, _socket) = serve(agent.clone());
+
+    gateway.set_lan_direct(false).await.unwrap();
+    assert_eq!(agent.status().lan_direct, Some(false));
+    gateway.set_lan_direct(true).await.unwrap();
+    assert_eq!(agent.status().lan_direct, Some(true));
+
+    agent.set_lan_direct_as(None);
+    assert_eq!(gateway.set_lan_direct(true).await, Err(CallFailure::Fault));
+}
+
+#[tokio::test]
 async fn test_updates_read_switch_and_check_now() {
     let (gateway, _socket) = start(Scenario::Ready, Duration::from_millis(50));
 

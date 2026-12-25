@@ -732,6 +732,21 @@ impl Gateway {
         }))
     }
 
+    /// Lets this device and others on its LAN reach each other without the hub, or not.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn set_lan_direct(&self, enabled: bool) -> Result<(), CallFailure> {
+        let request = v1::SetLanDirectRequest { enabled };
+        let response = self
+            .unary(|mut agent| async move { agent.set_lan_direct(request).await })
+            .await?;
+        answer(response.result.map(|result| match result {
+            v1::set_lan_direct_response::Result::Done(_) => Ok(()),
+            v1::set_lan_direct_response::Result::Error(error) => Err(error),
+        }))
+    }
+
     /// Starts a check for a new release. It answers at once; [`Self::get_updates`] shows how
     /// the check went.
     ///

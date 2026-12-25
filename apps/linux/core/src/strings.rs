@@ -372,6 +372,8 @@ pub const KIND_PHONE: &str = "Phone";
 pub const KIND_ANDROID_PHONE: &str = "Android phone";
 pub const PRESENCE_ONLINE: &str = "Online";
 pub const PRESENCE_NEVER_SEEN: &str = "Never seen";
+/// A peer whose traffic goes over the LAN now, and not through the hub.
+pub const PEER_LOCAL: &str = "Local network";
 pub const SUBNETS_ONE: &str = "1 subnet";
 pub const SERVICES_ONE: &str = "1 service";
 pub const TRANSPORT_TCP: &str = "TCP";
@@ -397,6 +399,8 @@ pub const PEERS_ONE: &str = "1 peer";
 pub const PEERS_EMPTY_TITLE: &str = "No Other Peers Yet";
 pub const PEERS_EMPTY_BODY: &str = "When your admin adds a device, it shows up here.";
 pub const PEER_ADDRESS: &str = "Address";
+pub const PEER_PATH: &str = "Path";
+pub const PEER_PATH_LOCAL: &str = "Local network, encrypted";
 pub const PUBLISHED_SUBNET_ONE: &str = "Published Subnet";
 pub const PUBLISHED_SUBNET_MANY: &str = "Published Subnets";
 pub const PEER_SERVICES: &str = "Services";
@@ -419,6 +423,11 @@ pub fn lan_internet_body() -> String {
         "This profile sends only internet traffic through {PRODUCT_NAME}, so peers and their \
          services can't be reached. Full gives you both; LAN gives you peers only."
     )
+}
+
+/// "Through home": the path of a peer that the hub carries.
+pub fn peer_path_hub(hub: &str) -> String {
+    format!("Through {hub}")
 }
 
 pub fn presence_online_seen(ago: &str) -> String {
@@ -1691,6 +1700,39 @@ fn restarts_24h(restarts: u32) -> String {
 
 pub fn diag_transfer(received: &str, sent: &str) -> String {
     format!("{received} received, {sent} sent")
+}
+
+// Preferences: the local network
+pub const LOCAL_NETWORK_GROUP: &str = "Local Network";
+pub const LOCAL_NETWORK_TITLE: &str = "Use the local network between devices";
+pub const LOCAL_NETWORK_SUBTITLE: &str = "Devices on the same network reach each other without \
+                                          the hub. The traffic stays encrypted.";
+pub const LOCAL_NETWORK_PAUSE: &str =
+    "Turning this off can pause traffic between them for a few seconds.";
+pub const LOCAL_NETWORK_BLOCKED: &str = "This device can't use the local network yet";
+/// GTK markup: the interfaces' names are in a monospace font.
+pub const LOCAL_NETWORK_FIREWALL: &str = "Firewall rules that name <tt>groupn</tt> don't cover \
+                                          this link. Name <tt>groupn-d0</tt> as well.";
+
+/// An agent before contract revision 26, which has no switch for it.
+pub fn local_network_needs_newer_service() -> String {
+    format!("Using the local network needs a newer {PRODUCT_NAME} service.")
+}
+
+pub fn hub_local_network_off(hub: &str) -> String {
+    format!("{hub} has this turned off")
+}
+
+pub fn hub_local_network_off_body(hub: &str) -> String {
+    format!("Its devices reach each other through {hub}.")
+}
+
+pub fn hub_too_old(hub: &str) -> String {
+    format!("{hub} needs a newer version")
+}
+
+pub fn hub_too_old_body(hub: &str) -> String {
+    format!("Until then its devices reach each other through {hub}.")
 }
 
 // Preferences: automatic updates and versions

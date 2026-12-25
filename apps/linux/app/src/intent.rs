@@ -179,6 +179,8 @@ pub enum Intent {
     /// The crash-loop banner's Open Diagnostics.
     ShowDiagnostics,
     ExportDiagnostics,
+    /// Preferences' local network switch.
+    SetLocalNetwork(bool),
     /// Preferences' automatic updates switch.
     SetAutoUpdate(bool),
     /// Preferences' Check Now.

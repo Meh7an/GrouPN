@@ -31,7 +31,7 @@ pub struct PeerRow {
     pub name: String,
     pub address: String,
     pub is_online: bool,
-    /// "Node · Online · 1 subnet · 2 services".
+    /// "Node · Online · Local network · 1 subnet · 2 services", as [`text::wrapping_line`] has it.
     pub line: String,
     /// The row as a screen reader says it.
     pub accessible_name: String,
@@ -156,14 +156,18 @@ impl LanSnapshot {
             .filter(move |view| view.entry.peer.as_str() == peer)
     }
 
-    /// A peer's row: "Node · Online · 1 subnet · 2 services" and its address.
-    pub fn peer_row(&self, status: &PeerStatus, text: LanText<'_>) -> PeerRow {
+    /// A peer's row: "Node · Online · 1 subnet · 2 services" and its address, with "Local
+    /// network" after "Online" where `is_local`.
+    pub fn peer_row(&self, status: &PeerStatus, text: LanText<'_>, is_local: bool) -> PeerRow {
         let peer = &status.peer;
         let name = peer.name().as_str();
         let mut parts = vec![
             text::kind_name(peer.kind()).to_owned(),
             text.presence_line(status.presence),
         ];
+        if is_local {
+            parts.push(strings::PEER_LOCAL.to_owned());
+        }
         if !peer.subnets().is_empty() {
             parts.push(text::count(
                 peer.subnets().len(),
@@ -187,7 +191,7 @@ impl LanSnapshot {
             name: name.to_owned(),
             address,
             is_online: text::is_online(status.presence),
-            line: parts.join(strings::LINE_SEPARATOR),
+            line: text::wrapping_line(&parts),
             accessible_name: spoken.join(strings::NAME_SEPARATOR),
         }
     }

@@ -14,8 +14,8 @@ use std::{net::Ipv4Addr, time::Duration};
 pub use contract::ServiceLevelChange;
 use contract::ServiceView;
 use shared::{
-    AccessLevel, AgentStatus, ConnectionState, DeviceKind, Profile, ProfileId, Timestamp,
-    api::PeerList,
+    AccessLevel, AgentStatus, ConnectionState, DeviceKind, PeerStatus, Profile, ProfileId,
+    Timestamp, api::PeerList,
 };
 
 pub use self::{
@@ -32,7 +32,8 @@ pub const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 /// How many peers the tray menu lists.
 pub const TRAY_PEER_LIMIT: usize = 10;
 
-/// One peer in the tray menu: "nas-04 · Online · 10.66.0.24", which copies its address.
+/// One peer in the tray menu: "nas-04 · Online · Local network · 10.66.0.24", which copies its
+/// address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayPeer {
     pub label: String,
@@ -108,6 +109,11 @@ pub struct LanModel {
     hub: Option<ProfileId>,
     /// Its name, which the pages show where there are several hubs.
     hub_name: Option<String>,
+    /// Its name for a peer's path, with one hub too.
+    path_hub: Option<String>,
+    /// The peers it reaches over the local network now, by overlay address. The status says it
+    /// as it changes, and the lists are up to [`REFRESH_INTERVAL`] old.
+    local: Vec<Ipv4Addr>,
     phase: Phase,
     internet: bool,
     connected: bool,
@@ -158,6 +164,8 @@ impl LanModel {
             own: None,
             hub: None,
             hub_name: None,
+            path_hub: None,
+            local: Vec::new(),
             phase: Phase::None,
             internet: false,
             connected: false,
@@ -296,6 +304,8 @@ impl LanModel {
         self.hub_name = selected
             .filter(|_| status.profiles.len() > 1)
             .map(|hub| hub.name.to_string());
+        self.path_hub = selected.map(|hub| hub.name.to_string());
+        self.local = selected.map_or_else(Vec::new, |hub| hub.lan_direct.peers.clone());
         let hub = selected.map(|hub| hub.id);
         if hub != self.hub {
             if self.hub.is_some() {
@@ -558,12 +568,15 @@ impl LanModel {
             .take(TRAY_PEER_LIMIT)
             .map(|status| {
                 let address = status.peer.address(snapshot.overlay).to_string();
-                let label = [
-                    status.peer.name().as_str(),
-                    &self.text().presence_line(status.presence),
-                    &address,
-                ]
-                .join(strings::LINE_SEPARATOR);
+                let mut parts = vec![
+                    status.peer.name().as_str().to_owned(),
+                    self.text().presence_line(status.presence),
+                ];
+                if self.is_local(snapshot, status) {
+                    parts.push(strings::PEER_LOCAL.to_owned());
+                }
+                parts.push(address.clone());
+                let label = parts.join(strings::LINE_SEPARATOR);
                 TrayPeer { label, address }
             })
             .collect();
@@ -620,6 +633,12 @@ impl LanModel {
         self.snapshot = None;
     }
 
+    /// Whether a peer that is online in `snapshot` is reached over the local network now.
+    fn is_local(&self, snapshot: &LanSnapshot, status: &PeerStatus) -> bool {
+        text::is_online(status.presence)
+            && self.local.contains(&status.peer.address(snapshot.overlay))
+    }
+
     // The Peers view
 
     pub fn peer_rows(&self) -> Vec<PeerRow> {
@@ -630,7 +649,7 @@ impl LanModel {
         snapshot
             .peers
             .iter()
-            .map(|status| snapshot.peer_row(status, self.text()))
+            .map(|status| snapshot.peer_row(status, self.text(), self.is_local(snapshot, status)))
             .filter(|row| matches(row, query))
             .collect()
     }
@@ -818,6 +837,11 @@ impl LanModel {
             ]
             .join(strings::LINE_SEPARATOR),
             address: peer.address(snapshot.overlay).to_string(),
+            path: if self.is_local(snapshot, status) {
+                Some(strings::PEER_PATH_LOCAL.to_owned())
+            } else {
+                self.path_hub.as_deref().map(strings::peer_path_hub)
+            },
             is_phone,
             subnets_label: if subnets.len() == 1 {
                 strings::PUBLISHED_SUBNET_ONE
@@ -843,6 +867,8 @@ pub struct PeerDetail {
     /// "Node · Online · seen 48 s ago".
     pub subtitle: String,
     pub address: String,
+    /// "Local network, encrypted" or "Through home"; `None` from an agent that names no hub.
+    pub path: Option<String>,
     pub is_phone: bool,
     pub subnets: Vec<String>,
     /// "Published Subnet" or "Published Subnets".
@@ -888,7 +914,10 @@ mod tests {
     };
 
     use super::*;
-    use crate::status::tests::{FULL, SINCE, status};
+    use crate::{
+        hubs::tests::{UP, hub},
+        status::tests::{FULL, SINCE, status},
+    };
 
     /// A day at 09:30 UTC.
     const NOW: Timestamp = Timestamp::from_unix_seconds(1_764_322_200);
@@ -977,6 +1006,27 @@ mod tests {
         rows.iter().map(|row| row.name.as_str()).collect()
     }
 
+    /// A row's line with ordinary spaces.
+    fn line(row: &PeerRow) -> String {
+        row.line
+            .split(char::is_whitespace)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Connected to home alone, which reaches the peers at `addresses` over the local network.
+    fn with_local(addresses: &[&str]) -> AgentStatus {
+        let mut home = hub(0, "home", UP);
+        home.lan_direct.peers = addresses
+            .iter()
+            .map(|address| address.parse().unwrap())
+            .collect();
+        AgentStatus {
+            profiles: vec![home],
+            ..connected()
+        }
+    }
+
     #[test]
     fn test_peers_list_others_online_first_with_the_designs_lines() {
         let model = read(Ok(sample()));
@@ -988,15 +1038,78 @@ mod tests {
             names(&rows),
             ["desk-01", "laptop-02", "nas-04", "phone-05", "phone-03"]
         );
-        assert_eq!(rows[2].line, "Node · Online · 1 subnet · 3 services");
+        assert_eq!(line(&rows[2]), "Node · Online · 1 subnet · 3 services");
         assert_eq!(rows[2].address, "10.66.0.24");
         assert_eq!(
             rows[2].accessible_name,
             "nas-04, Node, Online, 1 subnet, 3 services, 10.66.0.24"
         );
-        assert_eq!(rows[4].line, "Phone · Last seen 2 h ago");
+        assert_eq!(line(&rows[4]), "Phone · Last seen 2 h ago");
         assert!(!rows[4].is_online);
-        assert_eq!(rows[1].line, "Node · Online · 1 service");
+        assert_eq!(line(&rows[1]), "Node · Online · 1 service");
+    }
+
+    #[test]
+    fn test_a_rows_line_wraps_only_after_a_separator() {
+        let rows = read(Ok(sample())).peer_rows();
+
+        let pieces: Vec<&str> = rows[2].line.split(' ').collect();
+
+        assert_eq!(pieces.len(), 4, "{pieces:?}");
+        assert!(pieces[..3].iter().all(|piece| piece.ends_with('·')));
+    }
+
+    #[test]
+    fn test_a_peer_on_the_local_network_says_so_everywhere_as_the_status_changes() {
+        let mut model = read(Ok(sample()));
+        model.open_detail("nas-04");
+        assert_eq!(model.detail().unwrap().path, None, "no hub is named");
+
+        model.apply(&with_local(&["10.66.0.24", "10.66.0.26"]));
+
+        let rows = model.peer_rows();
+        assert_eq!(
+            line(&rows[2]),
+            "Node · Online · Local network · 1 subnet · 3 services"
+        );
+        assert_eq!(
+            rows[2].accessible_name,
+            "nas-04, Node, Online, Local network, 1 subnet, 3 services, 10.66.0.24"
+        );
+        assert_eq!(line(&rows[3]), "Phone · Online · Local network");
+        assert_eq!(line(&rows[1]), "Node · Online · 1 service");
+        assert_eq!(
+            model.tray_peers().items[2].label,
+            "nas-04 · Online · Local network · 10.66.0.24"
+        );
+        let path = |model: &LanModel| model.detail().unwrap().path;
+        assert_eq!(path(&model).as_deref(), Some("Local network, encrypted"));
+
+        model.apply(&with_local(&[]));
+
+        assert_eq!(path(&model).as_deref(), Some("Through home"));
+        assert_eq!(
+            line(&model.peer_rows()[2]),
+            "Node · Online · 1 subnet · 3 services"
+        );
+    }
+
+    #[test]
+    fn test_a_peer_the_list_has_as_offline_is_not_on_the_local_network() {
+        let mut model = read(Ok(sample()));
+        model.open_detail("phone-03");
+
+        model.apply(&with_local(&["10.66.0.25"]));
+
+        assert_eq!(line(&model.peer_rows()[4]), "Phone · Last seen 2 h ago");
+        assert_eq!(
+            model.tray_peers().items[4].label,
+            "phone-03 · Last seen 2 h ago · 10.66.0.25"
+        );
+        assert_eq!(
+            model.detail().unwrap().path.as_deref(),
+            Some("Through home")
+        );
     }
 
     #[test]

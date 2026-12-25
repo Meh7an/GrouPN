@@ -594,7 +594,7 @@ impl App {
             dialog.close();
         }
         if let (Some(dialog), Some(model)) = (&dialogs.preferences, &shell.preferences) {
-            dialog.render(model, APP_VERSION);
+            dialog.render(&shell.local_network, model, APP_VERSION);
         }
         if let Some(dialog) = &dialogs.rename_hub {
             match shell.hubs.rename() {
@@ -1337,6 +1337,7 @@ impl App {
                 self.render();
             }
             Intent::ExportDiagnostics => self.export_diagnostics(),
+            Intent::SetLocalNetwork(on) => self.set_local_network(on),
             Intent::SetAutoUpdate(enabled) => self.set_auto_update(enabled),
             Intent::CheckForUpdates => self.check_for_updates(),
             Intent::DialogClosed(kind) => self.dialog_closed(kind),
@@ -1824,6 +1825,7 @@ impl App {
             DialogKind::Preferences => {
                 dialogs.preferences = None;
                 shell.preferences = None;
+                shell.local_network.clear_error();
                 for timer in [&self.updates_timer, &self.check_timer] {
                     if let Some(timer) = timer.borrow_mut().take() {
                         timer.remove();
@@ -2263,6 +2265,22 @@ impl App {
                 if let Some(model) = &mut app.shell.borrow_mut().preferences {
                     model.finish_read(answer);
                 }
+                app.render();
+            },
+        );
+    }
+
+    fn set_local_network(self: &Rc<Self>, on: bool) {
+        let sent = self.shell.borrow_mut().local_network.begin_set(on);
+        self.render();
+        let Some(on) = sent else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.set_lan_direct(on).await },
+            |app, answer| {
+                app.shell.borrow_mut().local_network.finish_set(answer);
                 app.render();
             },
         );

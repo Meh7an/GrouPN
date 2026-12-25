@@ -148,6 +148,7 @@ pub struct PeerPage {
     name: gtk::Label,
     subtitle: gtk::Label,
     address: adw::ActionRow,
+    path: adw::ActionRow,
     subnets: adw::PreferencesGroup,
     services: adw::PreferencesGroup,
     phone_note: gtk::Label,
@@ -196,8 +197,13 @@ impl PeerPage {
             .subtitle_selectable(true)
             .build();
         address.add_suffix(&copy);
+        let path = adw::ActionRow::builder()
+            .title(strings::PEER_PATH)
+            .css_classes(["property"])
+            .build();
         let address_group = adw::PreferencesGroup::new();
         address_group.add(&address);
+        address_group.add(&path);
 
         let subnets = adw::PreferencesGroup::new();
         let services = adw::PreferencesGroup::builder()
@@ -246,6 +252,7 @@ impl PeerPage {
             name,
             subtitle,
             address,
+            path,
             subnets,
             services,
             phone_note,
@@ -287,6 +294,10 @@ impl PeerPage {
         self.address.set_subtitle(&detail.address);
         name_titled(&self.address);
         self.address_text.replace(detail.address.clone());
+        self.path.set_visible(detail.path.is_some());
+        self.path
+            .set_subtitle(detail.path.as_deref().unwrap_or_default());
+        name_titled(&self.path);
 
         for row in self.subnet_rows.borrow_mut().drain(..) {
             self.subnets.remove(&row);

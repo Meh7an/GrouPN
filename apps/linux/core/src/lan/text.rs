@@ -120,6 +120,19 @@ pub fn is_online(presence: Presence) -> bool {
     matches!(presence, Presence::Online { .. })
 }
 
+/// A no-break space, by its number since it looks like any other.
+const NO_BREAK: char = 0xA0_u8 as char;
+
+/// The parts of a row's line, which wraps between two of them and never inside one.
+pub fn wrapping_line(parts: &[String]) -> String {
+    let between = strings::LINE_SEPARATOR.replacen(' ', &NO_BREAK.to_string(), 1);
+    parts
+        .iter()
+        .map(|part| part.replace(' ', &NO_BREAK.to_string()))
+        .collect::<Vec<_>>()
+        .join(&between)
+}
+
 /// The singular text for one, else the plural for `count`.
 pub fn count(count: usize, one: &str, many: fn(usize) -> String) -> String {
     if count == 1 {
