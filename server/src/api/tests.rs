@@ -12,7 +12,11 @@ use axum::{
     http::{Method, Request, StatusCode},
 };
 use serde_json::{Value, json};
-use shared::api::{ApiError, paths};
+use shared::{
+    ProfileId, WgPublicKey,
+    api::{ApiError, PeerList, paths},
+    device::DeviceKey,
+};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
@@ -148,6 +152,15 @@ async fn test_every_route_refuses_a_source_that_is_not_a_peer() {
             .call(Method::PUT, paths::DIRECT, from, Some(on_lan(20)))
             .await;
         assert_eq!(reply.code(), "not_a_peer");
+        let reply = api
+            .call(
+                Method::PUT,
+                paths::DEVICE,
+                from,
+                Some(proof(1, HUB_KEY, DESK_KEY)),
+            )
+            .await;
+        assert_eq!(reply.code(), "not_a_peer");
     }
 }
 
@@ -233,6 +246,78 @@ async fn test_direct_refuses_a_bad_announcement_without_repeating_the_address() 
             "{text}"
         );
     }
+}
+
+/// The golden case's keys: each is one byte repeated.
+const HUB_KEY: u8 = 0x44;
+const DESK_KEY: u8 = 0x66;
+const PHONE_KEY: u8 = 0xaa;
+
+/// The proof of the device grown from `seed` for the peer with the key `peer` on the hub `hub`.
+fn proof(seed: u8, hub: u8, peer: u8) -> Value {
+    let key = |byte| WgPublicKey::from_bytes([byte; 32]);
+    let proof =
+        DeviceKey::from_bytes([seed; 32]).prove(ProfileId::from_hub_key(key(hub)), key(peer));
+    json!({ "proof": proof })
+}
+
+#[tokio::test]
+async fn test_a_device_proof_is_listed_until_it_is_withdrawn() {
+    let api = api("base");
+    let before = api.get(paths::PEERS, PHONE).await;
+    assert!(
+        before.body.get("devices").is_none(),
+        "as an older hub answers"
+    );
+
+    let sent = proof(1, HUB_KEY, DESK_KEY);
+    let reply = api
+        .call(Method::PUT, paths::DEVICE, DESK, Some(sent.clone()))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body, sent);
+
+    let listed: PeerList = serde_json::from_value(api.get(paths::PEERS, PHONE).await.body).unwrap();
+    let hub = ProfileId::from_hub_key(WgPublicKey::from_bytes([HUB_KEY; 32]));
+    let devices: Vec<_> = listed
+        .devices
+        .iter()
+        .map(|listed| (listed.host.get(), listed.device(hub)))
+        .collect();
+    assert_eq!(
+        devices,
+        [(11, Some(DeviceKey::from_bytes([1; 32]).id()))],
+        "a reader can check it with nothing but the list and the hub's key"
+    );
+
+    let withdraw = json!({"proof": null});
+    api.call(Method::PUT, paths::DEVICE, DESK, Some(withdraw))
+        .await;
+    let after = api.get(paths::PEERS, PHONE).await;
+    assert!(after.body.get("devices").is_none());
+}
+
+#[tokio::test]
+async fn test_a_proof_for_another_peer_or_hub_is_refused_and_changes_nothing() {
+    let api = api("base");
+    let own = proof(2, HUB_KEY, PHONE_KEY);
+    api.call(Method::PUT, paths::DEVICE, PHONE, Some(own.clone()))
+        .await;
+
+    let copied = proof(1, HUB_KEY, DESK_KEY);
+    let elsewhere = proof(1, 0x45, PHONE_KEY);
+    let mut posing = own.clone();
+    posing["proof"]["device"] = copied["proof"]["device"].clone();
+    for forged in [copied, elsewhere, posing] {
+        let reply = api
+            .call(Method::PUT, paths::DEVICE, PHONE, Some(forged))
+            .await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(reply.code(), "invalid");
+    }
+
+    let listed = api.get(paths::PEERS, DESK).await;
+    assert_eq!(listed.body["devices"][0]["proof"], own["proof"]);
 }
 
 #[tokio::test]

@@ -18,6 +18,15 @@ pub enum PeerKind {
     Phone,
 }
 
+impl From<DeviceKind> for PeerKind {
+    fn from(kind: DeviceKind) -> Self {
+        match kind {
+            DeviceKind::Node => Self::Computer,
+            DeviceKind::App => Self::Phone,
+        }
+    }
+}
+
 /// One peer as the server lists it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PeerRecord {
@@ -42,10 +51,7 @@ impl PeerRecord {
         Self {
             name: peer.name().to_string(),
             address: peer.address(overlay).to_string(),
-            kind: match peer.kind() {
-                DeviceKind::Node => PeerKind::Computer,
-                DeviceKind::App => PeerKind::Phone,
-            },
+            kind: peer.kind().into(),
             online,
             last_seen: last_seen.map(shared::Timestamp::unix_seconds),
             subnets: peer.subnets().iter().map(ToString::to_string).collect(),

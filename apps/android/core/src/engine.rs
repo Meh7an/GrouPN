@@ -35,6 +35,7 @@ use crate::{
     CoreError, DiagnosticsReport, Host, HubsLeftOn, PhysicalNetwork, RulesImport, SkippedRule,
     Status, StatusListener,
     bundle::{HubImport, HubPreview},
+    devices::DeviceListRecord,
     direct::while_in_use,
     directory::{
         Level, LocalServiceRecord, PeerRecord, RuleList, RuleRecord, ServiceList, ServiceProtocol,
@@ -64,6 +65,8 @@ pub struct Engine {
     handle: RwLock<Option<AgentHandle>>,
     service: RwLock<Option<AgentService>>,
     sync: Mutex<Option<Scoped>>,
+    /// Tells the hubs which device this phone is while it has several.
+    identity: Mutex<Option<Scoped>>,
     /// The LAN direct path, `None` once stopped.
     direct: Mutex<Option<DirectPath>>,
     screen: watch::Sender<bool>,
@@ -192,12 +195,14 @@ impl Engine {
                 child_logs: Vec::new(),
             });
         let sync = service.spawn_sync();
+        let identity = service.spawn_identity();
         let screen = watch::Sender::new(true);
         let direct = DirectPath::start(&service, &physical, screen.subscribe(), tunnel());
         Ok(Self {
             handle: RwLock::new(Some(handle)),
             service: RwLock::new(Some(service)),
             sync: Mutex::new(Some(sync)),
+            identity: Mutex::new(Some(identity)),
             direct: Mutex::new(Some(direct)),
             screen,
             running: Mutex::new(Some(running)),
@@ -507,6 +512,11 @@ impl Engine {
             .collect())
     }
 
+    /// The other devices on every connected hub, a device on several of them once.
+    pub async fn devices(&self) -> Result<DeviceListRecord, CoreError> {
+        Ok(self.service()?.devices().await.into())
+    }
+
     /// The other peers' services; this phone's own come from [`Engine::local_services`].
     pub async fn services(&self) -> Result<ServiceList, CoreError> {
         let service = self.service()?;
@@ -635,6 +645,7 @@ impl Engine {
     /// stops.
     pub async fn shutdown(&self) {
         drop(lock(&self.sync).take());
+        drop(lock(&self.identity).take());
         let direct = lock(&self.direct).take();
         if let Some(direct) = direct {
             direct.stop().await;
@@ -1243,6 +1254,7 @@ mod tests {
             .unwrap();
 
         let peers = engine.peers().await;
+        let devices = engine.devices().await.unwrap();
         let free = engine.free_addresses().await;
         let services = engine.services().await.unwrap();
         let saved = engine
@@ -1259,6 +1271,7 @@ mod tests {
         engine.shutdown().await;
 
         assert!(matches!(peers, Err(CoreError::Offline { .. })));
+        assert!(devices.hubs.is_empty() && devices.devices.is_empty());
         assert!(matches!(free, Err(CoreError::Offline { .. })));
         assert!(services.services.is_empty());
         assert_eq!(saved, listed);

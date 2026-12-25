@@ -56,6 +56,8 @@ diesel::table! {
         created_at -> BigInt,
         revoked_at -> Nullable<BigInt>,
         phone_app -> Text,
+        device_id -> Nullable<Binary>,
+        device_signature -> Nullable<Binary>,
     }
 }
 

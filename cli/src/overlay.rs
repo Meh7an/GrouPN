@@ -13,7 +13,9 @@ use contract::{ServiceLevelChange, ServiceView, v1};
 use shared::{
     AccessLevel, AddressLease, HostNumber, LocalService, Protocol, ServiceSpec, Timestamp,
     api::{FreeAddresses, PeerList},
+    device_list::{DeviceList, HubListing},
 };
+use tonic::Code;
 
 use crate::{Client, hub_overlay, refused, show};
 
@@ -94,11 +96,20 @@ pub enum AddressCommand {
     },
 }
 
-/// Every peer with its presence, phones included.
+/// Every peer of the connected hubs with its presence, phones included. As JSON, or from an agent
+/// that lists one hub alone, it is the selected hub's peers.
 ///
 /// # Errors
 /// A refusal, or an answer this build cannot read.
 pub async fn peers(client: &mut Client, json: bool) -> Result<()> {
+    if !json
+        && let Some(devices) = devices(client).await?
+        // With no LAN to list, the call below says why.
+        && devices.hubs.iter().any(|hub| hub.listing != HubListing::Unused)
+    {
+        print!("{}", show::devices(&devices, Timestamp::now()));
+        return Ok(());
+    }
     let answer = client.list_peers(v1::ListPeersRequest {}).await?;
     let peers = match answer.into_inner().result {
         Some(v1::list_peers_response::Result::Peers(peers)) => {
@@ -114,6 +125,22 @@ pub async fn peers(client: &mut Client, json: bool) -> Result<()> {
         print!("{}", show::peers(&peers, overlay, Timestamp::now()));
     }
     Ok(())
+}
+
+/// The devices on every connected hub; `None` from an agent before contract revision 27.
+async fn devices(client: &mut Client) -> Result<Option<DeviceList>> {
+    let answer = match client.list_devices(v1::ListDevicesRequest {}).await {
+        Ok(answer) => answer,
+        Err(status) if status.code() == Code::Unimplemented => return Ok(None),
+        Err(status) => return Err(status.into()),
+    };
+    match answer.into_inner().result {
+        Some(v1::list_devices_response::Result::Devices(devices)) => DeviceList::try_from(devices)
+            .map(Some)
+            .context("the agent sent devices this build cannot read"),
+        Some(v1::list_devices_response::Result::Error(error)) => Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    }
 }
 
 /// Every announced service, or this device's own and changes to them.

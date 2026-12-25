@@ -59,6 +59,7 @@ macro_rules! enum_mapping {
 
 mod adapters;
 mod admin;
+mod devices;
 mod errors;
 mod peers;
 mod place;

@@ -23,6 +23,7 @@ use shared::{
         AuditLog, CDN_ON_STEP, FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction,
         SshSignature,
     },
+    device_list::{Device, DeviceAddress, DeviceList, HubListing, ListedHub},
     direct::{HubLanDirect, LanDirectOffer},
     tunnel::Slot,
 };
@@ -768,7 +769,76 @@ fn test_peer_list_round_trips_with_presence() {
                 presence: Presence::Offline { last_seen: None },
             },
         ],
+        devices: Vec::new(),
     });
+}
+
+#[test]
+fn test_device_list_round_trips_with_every_listing_and_an_unknown_presence() {
+    let hub = |number| ProfileId::from_hub_key(WgPublicKey::from_bytes([number; 32]));
+    let listings = [
+        HubListing::Current,
+        HubListing::LastKnown,
+        HubListing::Unanswered,
+        HubListing::Connecting,
+        HubListing::Unused,
+    ];
+    let hubs = (1..)
+        .zip(listings)
+        .map(|(number, listing)| ListedHub {
+            id: hub(number),
+            name: format!("hub-{number}").parse().unwrap(),
+            listing,
+        })
+        .collect();
+    let online = Some(Presence::Online {
+        last_handshake: at(1_764_320_148),
+    });
+    let list = DeviceList {
+        hubs,
+        devices: vec![
+            Device {
+                name: name("phone-05"),
+                kind: DeviceKind::App,
+                presence: online,
+                addresses: vec![
+                    DeviceAddress {
+                        hub: hub(1),
+                        peer: phone().with_phone_app(PhoneApp::Groupn),
+                        address: Ipv4Addr::new(10, 66, 0, 26),
+                        presence: online,
+                    },
+                    DeviceAddress {
+                        hub: hub(2),
+                        peer: phone(),
+                        address: Ipv4Addr::new(10, 67, 0, 26),
+                        presence: None,
+                    },
+                ],
+            },
+            Device {
+                name: name("nas-04"),
+                kind: DeviceKind::Node,
+                presence: None,
+                addresses: vec![DeviceAddress {
+                    hub: hub(2),
+                    peer: node(),
+                    address: Ipv4Addr::new(10, 67, 0, 24),
+                    presence: None,
+                }],
+            },
+        ],
+    };
+    round_trip::<_, v1::DeviceList>(list.clone());
+
+    let mut nowhere = v1::DeviceList::from(list);
+    nowhere.devices[0].addresses.clear();
+    assert!(matches!(
+        DeviceList::try_from(nowhere),
+        Err(MappingError::Missing {
+            field: "Device.addresses"
+        })
+    ));
 }
 
 #[test]

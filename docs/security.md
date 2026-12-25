@@ -60,6 +60,14 @@ caller can place only itself.
   does it, unless the adapter forwards or takes packets for the computer's other addresses ("weak
   host receive"). The agent checks both every 5 seconds and does not go direct while either is on,
   or while the device publishes subnets.
+- **Which device it is.** A device with two or more hubs makes an Ed25519 key of its own and signs,
+  for each hub, that it is the one with that hub's WireGuard key for it. The hub keeps the signature
+  and lists it with its peers, and every device that reads two hubs' lists checks both signatures
+  itself. A signature names one hub and one WireGuard key, so a device that copies it, or a hub that
+  repeats one from another hub, links nothing. What it reveals: whoever sees two hubs' lists, which
+  is their admins together and every device on both, can tell which entries are one device, whatever
+  the hubs call it. A device with one hub sends nothing. Back at one hub, it withdraws its signature
+  from that hub and forgets the key.
 
 ## Admin changes
 
@@ -76,7 +84,8 @@ Changes to anyone else, or to the hub, need an admin signature:
 
 ## Secrets
 
-- **On the device:** `agent.json` holds the device's WireGuard key and VLESS ID. On macOS and
+- **On the device:** `agent.json` holds the device's WireGuard key and VLESS ID, and with several
+  hubs the key it proves itself with, which no hub ever has. On macOS and
   Linux it is mode 0600 in a root-only folder; on Windows its folder admits only SYSTEM and
   Administrators. On macOS and Linux, the apps save exported bundles readable by their owner
   only.
@@ -137,4 +146,9 @@ checksums, the signature and the attestation before installing
 - Whoever holds the release key can publish an update that every device with automatic updates
   on installs as root or SYSTEM. A lost key means no further update can be signed with a key the
   installed agents trust; each device then needs one release installed by hand.
-- The hub holds every key. Whoever controls the hub controls the network.
+- The hub holds every WireGuard key. Whoever controls the hub controls the network, and what it says
+  of its own peers is taken as it is. For a device that joined both hubs, that includes which address
+  it has here. It cannot make a peer pass for a device that never joined it.
+- A computer cloned with its `agent.json`, then joined to another hub, looks like the original to
+  devices on both hubs. Two entries of one hub with the same device key are never merged with
+  another hub's.

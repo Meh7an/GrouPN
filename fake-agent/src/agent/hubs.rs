@@ -3,8 +3,9 @@
 
 use contract::{AgentError, BundleHub, BundleSummary};
 use shared::{
-    ConnectionState, Exit, Overlay, Profile, ProfileId, ProfileName, ProfileNames, ProfileStatus,
-    RuleListKind, Selection, Timestamp, WgPublicKey,
+    ConnectionState, Exit, HostNumber, Overlay, Profile, ProfileId, ProfileName, ProfileNames,
+    ProfileStatus, RuleListKind, Selection, Timestamp, WgPublicKey,
+    device_list::{self, DeviceList, HubListing, ListedHub},
     direct::{HubLanDirect, LanDirectOffer, LinkProblem},
     tunnel::Slot,
 };
@@ -37,6 +38,8 @@ pub(super) struct Identity {
     pub slot: Slot,
     /// Whether the hub's exit answers; the console changes it.
     pub answers: bool,
+    /// Whether it ever listed its peers; the console makes one that is connected and never did.
+    pub lists_peers: bool,
     /// What the hub, or this device's link for it, does with LAN direct.
     pub lan_direct: HubPart,
 }
@@ -69,6 +72,7 @@ impl Identity {
             name: hub.name.clone(),
             slot,
             answers: true,
+            lists_peers: true,
             lan_direct: HubPart::default(),
         }
     }
@@ -107,6 +111,20 @@ impl Other {
             ConnectionState::Down { selection, since }
         };
     }
+}
+
+/// How the hub's part of the list of devices stands; `None` for one that is off.
+fn listing(hub: &Identity, status: &ProfileStatus) -> Option<HubListing> {
+    let selection = status.connection.selection()?;
+    if status.selected && !selection.profile.uses_overlay() {
+        return Some(HubListing::Unused);
+    }
+    Some(match status.connection {
+        ConnectionState::Connecting { .. } => HubListing::Connecting,
+        _ if !hub.lists_peers => HubListing::Unanswered,
+        ConnectionState::Down { .. } => HubListing::LastKnown,
+        _ => HubListing::Current,
+    })
 }
 
 /// The id of the fake hub `number`: a key nobody holds.
@@ -325,6 +343,58 @@ impl World {
         selected.chain(others).collect()
     }
 
+    /// The devices on every connected hub, as the real agent lists them.
+    pub(super) fn devices(&self, now: Timestamp) -> DeviceList {
+        let lans = std::iter::once(&self.lan).chain(self.others.iter().map(|other| &other.lan));
+        let mut hubs = Vec::new();
+        let mut peers = Vec::new();
+        for ((hub, status), lan) in self.identities().zip(self.profiles()).zip(lans) {
+            let Some(listing) = listing(hub, &status) else {
+                continue;
+            };
+            hubs.push(ListedHub {
+                id: hub.id,
+                name: hub.name.clone(),
+                listing,
+            });
+            if !matches!(listing, HubListing::Current | HubListing::LastKnown) {
+                continue;
+            }
+            let overlay = Overlay::containing(status.address);
+            let own = HostNumber::new(status.address.octets()[3]);
+            for mut peer in own
+                .into_iter()
+                .flat_map(|own| lan.proven(hub.id, overlay, own, now))
+            {
+                if listing == HubListing::LastKnown {
+                    peer.place.presence = None;
+                }
+                peers.push(peer);
+            }
+        }
+        DeviceList {
+            hubs,
+            devices: device_list::merge(peers),
+        }
+    }
+
+    /// The LAN and the peer's name that `key` gives: `nas-04` for the selected hub's, or
+    /// `office/nas-04`.
+    pub(super) fn place<'k>(&mut self, key: &'k str) -> Result<(&mut Lan, &'k str), NotOnLan> {
+        let Some((hub, peer)) = key.split_once('/') else {
+            return Ok((&mut self.lan, key));
+        };
+        let id = self
+            .find_hub(hub)
+            .map_err(|_| NotOnLan::named(format!("hub {hub}")))?;
+        if self.selected_id() == Some(id) {
+            return Ok((&mut self.lan, peer));
+        }
+        self.other(id)
+            .map(|other| (&mut other.lan, peer))
+            .ok_or_else(|| NotOnLan::named(format!("hub {hub}")))
+    }
+
     /// Takes the selected hub out of the state, to keep it as one of the others.
     fn take_selected(&mut self) -> Option<Other> {
         let hub = self.hub.take()?;
@@ -535,6 +605,36 @@ impl FakeAgent {
         Ok(())
     }
 
+    /// Makes a hub answer, or be connected without ever having listed its peers.
+    ///
+    /// # Errors
+    /// [`AgentError::ProfileNotFound`] for a hub this device does not have.
+    pub fn set_hub_lists(&self, key: &str, lists: bool) -> Result<(), AgentError> {
+        let mut world = self.world();
+        let id = world.find_hub(key)?;
+        if let Some(other) = world.other(id) {
+            other.hub.lists_peers = lists;
+        } else if let Some(hub) = &mut world.hub {
+            hub.lists_peers = lists;
+        }
+        Ok(())
+    }
+
+    /// Takes a peer's proof of which device it is; `office/nas-04` names one of another hub.
+    ///
+    /// # Errors
+    /// [`NotOnLan`] for a peer the hub does not hold.
+    pub fn forget_proof(&self, peer: &str) -> Result<(), NotOnLan> {
+        let mut world = self.world();
+        let (lan, name) = world.place(peer)?;
+        lan.forget_proof(name)
+    }
+
+    /// Plays an agent that lists the devices of every hub, or one from before it.
+    pub fn set_lists_devices(&self, lists: bool) {
+        self.world().lists_devices = lists;
+    }
+
     /// Sets what a hub does with LAN direct.
     ///
     /// # Errors
@@ -551,12 +651,19 @@ impl FakeAgent {
         Ok(())
     }
 
-    /// Puts a peer of any hub on this device's LAN, or takes it off.
+    /// Puts a peer on this device's LAN, or takes it off: on every hub that holds it, or on one as
+    /// `office/nas-04`.
     ///
     /// # Errors
     /// [`NotOnLan`] for a peer no hub holds.
     pub fn set_direct(&self, peer: &str, direct: bool) -> Result<(), NotOnLan> {
         let mut world = self.world();
+        if peer.contains('/') {
+            let (lan, name) = world.place(peer)?;
+            lan.set_direct(name, direct)?;
+            self.publish(&world);
+            return Ok(());
+        }
         let others = world.others.iter_mut().map(|other| &mut other.lan);
         let on_another = others
             .map(|lan| lan.set_direct(peer, direct))
@@ -772,7 +879,7 @@ mod tests {
     async fn test_lan_direct_follows_the_switch_the_hub_and_the_peers_presence() {
         let agent = agent(Scenario::Hubs);
         let part = |agent: &FakeAgent, hub: usize| agent.status().profiles[hub].lan_direct.clone();
-        agent.set_direct("nas-04", true).unwrap();
+        agent.set_direct("home/nas-04", true).unwrap();
         agent.set_direct("build-01", true).unwrap();
         assert!(agent.set_direct("nobody", true).is_err());
         assert_eq!(part(&agent, 0).peers, [Ipv4Addr::new(10, 66, 0, 24)]);
@@ -790,6 +897,72 @@ mod tests {
 
         agent.set_lan_direct_as(Some(false));
         assert_eq!(part(&agent, 1), HubLanDirect::default());
+    }
+
+    /// Each device as `nas-04 10.66.0.24 10.67.0.40`, online, unknown and offline in that order.
+    fn devices(agent: &FakeAgent) -> Vec<String> {
+        let list = agent.world().devices(Timestamp::now());
+        list.devices
+            .iter()
+            .map(|device| {
+                let addresses = device.addresses.iter().map(|place| place.address);
+                addresses.fold(device.name.to_string(), |text, address| {
+                    format!("{text} {address}")
+                })
+            })
+            .collect()
+    }
+
+    fn listings(agent: &FakeAgent) -> Vec<HubListing> {
+        let list = agent.world().devices(Timestamp::now());
+        list.hubs.iter().map(|hub| hub.listing).collect()
+    }
+
+    #[tokio::test]
+    async fn test_the_devices_of_both_hubs_are_one_list_without_this_one() {
+        let agent = agent(Scenario::Hubs);
+        assert_eq!(listings(&agent), [HubListing::Current; 2], "lab is off");
+        assert_eq!(
+            devices(&agent),
+            [
+                "build-01 10.67.0.15",
+                "desk-01 10.66.0.22",
+                "desk-01 10.67.0.22",
+                "laptop-02 10.66.0.23 10.67.0.41",
+                "nas-04 10.66.0.24 10.67.0.40",
+                "phone-05 10.66.0.26 10.67.0.42",
+                "phone-03 10.66.0.25",
+            ]
+        );
+
+        agent.set_online("laptop-02", false).unwrap();
+        agent.forget_proof("office/nas-04").unwrap();
+        let listed = devices(&agent);
+        assert!(listed.contains(&"laptop-02 10.67.0.41 10.66.0.23".to_owned()));
+        assert!(listed.contains(&"nas-04 10.67.0.40".to_owned()));
+        assert!(agent.forget_proof("nowhere/nas-04").is_err());
+    }
+
+    #[tokio::test]
+    async fn test_each_way_a_hub_can_stand_can_be_played() {
+        let agent = agent(Scenario::Hubs);
+        agent.set_hub_answers("office", false).unwrap();
+        assert_eq!(
+            listings(&agent),
+            [HubListing::Current, HubListing::LastKnown]
+        );
+        let unknown = agent.world().devices(Timestamp::now()).devices;
+        assert!(unknown.iter().any(|device| device.presence.is_none()));
+
+        agent.set_hub_answers("office", true).unwrap();
+        agent.set_hub_lists("office", false).unwrap();
+        assert_eq!(
+            listings(&agent),
+            [HubListing::Current, HubListing::Unanswered]
+        );
+        agent.disconnect_hub("office").unwrap();
+        assert_eq!(listings(&agent), [HubListing::Current]);
+        assert!(devices(&agent).contains(&"nas-04 10.66.0.24".to_owned()));
     }
 
     #[tokio::test]

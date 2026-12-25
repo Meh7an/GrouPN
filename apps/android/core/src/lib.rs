@@ -9,6 +9,7 @@
 #![cfg(unix)]
 
 mod bundle;
+mod devices;
 mod direct;
 mod directory;
 mod engine;
@@ -38,6 +39,7 @@ pub use crate::updates::{
 };
 pub use crate::{
     bundle::{BundleKind, BundlePreview, HubImport, HubPreview, preview_bundle},
+    devices::{DeviceAddressRecord, DeviceListRecord, DeviceRecord, HubListState, ListedHubRecord},
     directory::{
         Level, LocalServiceRecord, PeerKind, PeerRecord, RuleList, RuleRecord, ServiceList,
         ServiceProtocol, ServiceReach, ServiceRecord,
@@ -468,6 +470,16 @@ impl Core {
     /// [`CoreError::Offline`] unless connected in LAN or Full.
     pub fn peers(&self) -> Result<Vec<PeerRecord>, CoreError> {
         self.runtime.block_on(self.engine.peers())
+    }
+
+    /// The other devices on every connected hub, a device on several of them once. A hub that is
+    /// slow or does not answer is in the list with how it stands, and holds it up for a few
+    /// seconds at most; with no hub connected the list is empty.
+    ///
+    /// # Errors
+    /// [`CoreError::Failed`] once the core was shut down.
+    pub fn devices(&self) -> Result<DeviceListRecord, CoreError> {
+        self.runtime.block_on(self.engine.devices())
     }
 
     /// The peers' services with this phone's levels: read now while connected in LAN or Full,

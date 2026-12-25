@@ -7,7 +7,8 @@
 //! ListServices answer from that LAN (the `lan` module, M5.2), which also holds the free
 //! addresses, this device's address changes and its announced services (M5.3). The rule calls
 //! keep real lists, with the rules file of the real agent (M5.5). The profile calls hold several
-//! hubs (the `hubs` module, v0.3 M2.3): everything above is the selected one's.
+//! hubs (the `hubs` module, v0.3 M2.3): everything above is the selected one's. ListDevices answers
+//! from every connected hub's LAN (v0.3 M3.5).
 
 pub(crate) mod hubs;
 
@@ -182,6 +183,8 @@ struct World {
     last_check: Option<Timestamp>,
     /// LAN direct as the user left it; `None` plays an agent from before it.
     lan_direct: Option<bool>,
+    /// Whether it has ListDevices; without it, it plays an agent from before revision 27.
+    lists_devices: bool,
 }
 
 impl World {
@@ -485,6 +488,7 @@ impl FakeAgent {
             auto_update: true,
             last_check: None,
             lan_direct: Some(true),
+            lists_devices: true,
         };
         world.place_device();
         let (status, _) = watch::channel(world.status());
@@ -651,13 +655,15 @@ impl FakeAgent {
         Ok(())
     }
 
-    /// Brings a peer on the fake LAN online, or takes it offline.
+    /// Brings a peer on the fake LAN online, or takes it offline; `office/nas-04` names one of
+    /// another hub.
     ///
     /// # Errors
     /// [`NotOnLan`] for a peer the LAN does not hold.
     pub fn set_online(&self, peer: &str, online: bool) -> Result<(), NotOnLan> {
         let mut world = self.world();
-        world.lan.set_online(peer, online, Timestamp::now())?;
+        let (lan, name) = world.place(peer)?;
+        lan.set_online(name, online, Timestamp::now())?;
         self.publish(&world);
         Ok(())
     }
@@ -1304,6 +1310,24 @@ impl v1::agent_server::Agent for FakeAgent {
             ListPeersResponse,
             list_peers_response,
             Peers,
+            result
+        )))
+    }
+
+    async fn list_devices(
+        &self,
+        _request: Request<v1::ListDevicesRequest>,
+    ) -> Result<Response<v1::ListDevicesResponse>, Status> {
+        if !self.world().lists_devices {
+            return Err(Status::unimplemented("this agent lists one hub's peers"));
+        }
+        let result = self.begin().map(|world| world.devices(Timestamp::now()));
+        self.log("ListDevices", &result);
+        let result = result.map(v1::DeviceList::from);
+        Ok(Response::new(reply!(
+            ListDevicesResponse,
+            list_devices_response,
+            Devices,
             result
         )))
     }

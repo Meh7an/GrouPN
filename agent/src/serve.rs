@@ -78,6 +78,7 @@ where
         .with_diagnostics(diagnostics)
         .with_updates(updates);
     let sync = service.spawn_sync();
+    let identity = service.spawn_identity();
     let (agreement, candidates) = service.spawn_direct(handing.lans());
     let mut links = service.spawn_direct_links(direct_tunnel, handing.paths(), candidates);
     let signal = async {
@@ -90,6 +91,7 @@ where
         .serve_with_incoming_shutdown(incoming, signal)
         .await;
     drop(sync);
+    drop(identity);
     // The links close themselves once no hub names a peer any more. They go before the hubs'
     // links are handed over: the next run opens its own.
     drop(agreement);
@@ -109,8 +111,7 @@ where
         }
     }
     drop(handing);
-    // The server and the sync task have dropped the service and its handle, so the agent now
-    // stops.
+    // The server and the tasks have dropped the service and its handle, so the agent now stops.
     match timeout(STOP_WAIT, running).await {
         Ok(Ok(())) => info!("the agent stopped"),
         Ok(Err(error)) => warn!("the agent task failed: {error}"),

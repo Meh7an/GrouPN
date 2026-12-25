@@ -6,7 +6,10 @@ use axum::{
 };
 use shared::{
     AddressLease, PeerName, ServiceEntry, Timestamp,
-    api::{AddressChangeRequest, Exits, FreeAddresses, PeerList, ServiceList, SetServices},
+    api::{
+        AddressChangeRequest, ApiError, Exits, FreeAddresses, PeerList, ServiceList, SetServices,
+    },
+    device::DeviceAnnouncement,
     direct::{DirectAnnouncement, DirectPeers},
 };
 
@@ -14,6 +17,7 @@ use super::{AppError, AppState};
 use crate::{
     actions, bundle,
     db::repo::{self, StoredService},
+    error::Error,
     forwarding,
     host::Host,
     peers, pool, presence, render,
@@ -25,12 +29,41 @@ pub(super) async fn peers<H: Host + Send + 'static>(
     State(state): State<AppState<H>>,
     ConnectInfo(source): Source,
 ) -> Result<Json<PeerList>, AppError> {
-    let peers = state
+    let list = state
         .as_caller(source, |conn, host, _| {
-            presence::peer_statuses(conn, host, Timestamp::now())
+            Ok(PeerList {
+                peers: presence::peer_statuses(conn, host, Timestamp::now())?,
+                devices: repo::device_proofs(conn)?,
+            })
         })
         .await?;
-    Ok(Json(PeerList { peers }))
+    Ok(Json(list))
+}
+
+/// Keeps the caller's proof of which device it is, or forgets it. One that does not hold for the
+/// caller's own key on this hub is refused, though every device that reads it checks it too.
+pub(super) async fn announce_device<H: Host + Send + 'static>(
+    State(state): State<AppState<H>>,
+    ConnectInfo(source): Source,
+    body: Result<Json<DeviceAnnouncement>, JsonRejection>,
+) -> Result<Json<DeviceAnnouncement>, AppError> {
+    let Json(announcement) = body?;
+    let _guard = state.lock_writes().await;
+    state
+        .as_caller(source, move |conn, _, caller| {
+            if let Some(proof) = &announcement.proof {
+                let hub = repo::hub_id(conn)?;
+                if !hub.is_some_and(|hub| proof.holds(hub, caller.keys.wg_public_key)) {
+                    return Err(Error::Refused(ApiError::Invalid {
+                        message: "the proof is not for this device's key on this hub".to_owned(),
+                    }));
+                }
+            }
+            repo::set_device_proof(conn, caller.peer.name(), announcement.proof.as_ref())?;
+            Ok(())
+        })
+        .await?;
+    Ok(Json(announcement))
 }
 
 pub(super) async fn services<H: Host + Send + 'static>(

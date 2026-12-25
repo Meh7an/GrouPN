@@ -3,7 +3,7 @@
 
 use shared::{
     CdnKeys, CdnPath, ClientKeys, Peer, PeerName, RealityPrivateKey, RealityPublicKey, ServerKeys,
-    ServerSettings, ServerState, ShortId, VlessUuid, WgPrivateKey, WgPublicKey,
+    ServerSettings, ServerState, ShortId, VlessUuid, WgPrivateKey, WgPublicKey, device::DeviceKey,
 };
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -44,6 +44,15 @@ pub fn wg_keypair() -> Result<(WgPrivateKey, WgPublicKey), Error> {
         WgPrivateKey::from_bytes(private_key),
         WgPublicKey::from_bytes(public_key),
     ))
+}
+
+/// A new key for this device to prove itself with on its hubs. Unlike a WireGuard key, no hub
+/// ever makes or sees it.
+///
+/// # Errors
+/// [`Error::Random`] if the system random source fails.
+pub fn device_key() -> Result<DeviceKey, Error> {
+    Ok(DeviceKey::from_bytes(random()?))
 }
 
 /// A new REALITY keypair (`sing-box generate reality-keypair`).

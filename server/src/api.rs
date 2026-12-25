@@ -39,6 +39,7 @@ pub fn router<H: Host + Send + 'static>(state: AppState<H>) -> Router {
         .route(paths::ADDRESS, post(routes::request_address::<H>))
         .route(paths::EXITS, get(routes::exits::<H>))
         .route(paths::DIRECT, put(routes::announce_direct::<H>))
+        .route(paths::DEVICE, put(routes::announce_device::<H>))
         .route(paths::ADMIN_CHALLENGE, post(admin::challenge::<H>))
         .route(paths::ADMIN_ACTION, post(admin::action::<H>))
         .route(paths::AUDIT_LOG, get(admin::audit::<H>))

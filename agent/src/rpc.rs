@@ -27,6 +27,7 @@ use shared::{
         ServiceList, SetServices, SignedAdminAction, check_services,
     },
     bundle::{BUNDLE_EXTENSION, BundleFile},
+    device_list::DeviceList,
     direct::LanAddress,
 };
 use tokio::sync::{Mutex, MutexGuard, Notify, mpsc, watch};
@@ -40,7 +41,9 @@ use crate::{
     companion::{Companion, CompanionError},
     diagnostics::{self, DiagnosticsSources},
     direct::{self, Candidates},
+    identity::{self, Identity},
     parts::{SystemClock, TunnelBackend},
+    peers::HubPeers,
     pins::{self, Known},
     resume::Start,
     store::{Directory, Imported, Saved, Store},
@@ -194,6 +197,8 @@ macro_rules! reply {
 pub struct AgentService {
     inner: Arc<Inner>,
     companion: Companion,
+    /// What each connected hub last listed.
+    hub_peers: HubPeers,
     diagnostics: DiagnosticsSources,
     updates: Option<Updates>,
 }
@@ -267,6 +272,7 @@ impl AgentService {
                 wake: Notify::new(),
             }),
             companion: Companion::default(),
+            hub_peers: HubPeers::default(),
             diagnostics: DiagnosticsSources::default(),
             updates: None,
         })
@@ -288,6 +294,7 @@ impl AgentService {
                 wake: Notify::new(),
             }),
             companion: Companion::default(),
+            hub_peers: HubPeers::default(),
             diagnostics: DiagnosticsSources::default(),
             updates: None,
         }
@@ -327,6 +334,46 @@ impl AgentService {
     #[must_use]
     pub fn spawn_sync(&self) -> Scoped {
         Scoped::spawn(sync::run(self.clone()))
+    }
+
+    /// Starts telling this device's hubs which device it is while it has several ([`identity`]);
+    /// it stops when the returned task is dropped.
+    #[must_use]
+    pub fn spawn_identity(&self) -> Scoped {
+        Scoped::spawn(identity::run(self.clone(), self.companion.clone()))
+    }
+
+    /// What this device tells its hubs, with the hubs it has. With a second hub it gets the key
+    /// to prove itself with.
+    pub(crate) async fn identity(&self) -> (Identity, Vec<HubProfile>) {
+        let mut saved = self.saved().await;
+        let hubs = saved.hubs();
+        let identity = match (saved.device_key.clone(), hubs.len()) {
+            (Some(key), 2..) => Identity::Proven(key),
+            (Some(_), _) => Identity::Withdrawn,
+            (None, 2..) => match overlay_core::device_key() {
+                Ok(key) => {
+                    saved.device_key = Some(key.clone());
+                    self.save(&saved);
+                    Identity::Proven(key)
+                }
+                Err(error) => {
+                    warn!(%error, "no key could be made for this device");
+                    Identity::Untold
+                }
+            },
+            (None, _) => Identity::Untold,
+        };
+        (identity, hubs)
+    }
+
+    /// Forgets this device's key once no hub lists a proof made with it, unless a second hub was
+    /// added meanwhile.
+    pub(crate) async fn forget_device_key(&self) {
+        let mut saved = self.saved().await;
+        if saved.hubs().len() < 2 && saved.device_key.take().is_some() {
+            self.save(&saved);
+        }
     }
 
     /// Starts announcing `lans`, this device's addresses, to the hubs it is connected to while
@@ -568,6 +615,13 @@ impl AgentService {
         self.refresh(None, Some(&peers.peers)).await;
         self.learn(Some(&peers.peers), None).await;
         Ok(peers)
+    }
+
+    /// The other devices on every connected hub, as the hubs list them now. A hub that is slow or
+    /// does not answer is in the list with how it stands, so this never fails.
+    pub async fn devices(&self) -> DeviceList {
+        let status = self.status().borrow().clone();
+        self.hub_peers.list(&status, &self.companion).await
     }
 
     async fn list_services_now(&self) -> Result<v1::ServiceList, Fault> {
@@ -1608,6 +1662,16 @@ impl v1::agent_server::Agent for AgentService {
     ) -> Result<Response<v1::ListPeersResponse>, Status> {
         let result = self.list_peers_now().await;
         reply!(self, ListPeersResponse, list_peers_response, Peers, result)
+    }
+
+    async fn list_devices(
+        &self,
+        _request: Request<v1::ListDevicesRequest>,
+    ) -> Result<Response<v1::ListDevicesResponse>, Status> {
+        let devices = self.devices().await;
+        Ok(Response::new(v1::ListDevicesResponse {
+            result: Some(v1::list_devices_response::Result::Devices(devices.into())),
+        }))
     }
 
     async fn list_services(

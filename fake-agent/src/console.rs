@@ -24,8 +24,12 @@ commands:
   cdn on | cdn off   offer the CDN exit route, or take it away
   hubs <count>       hold that many hubs, 1 to 8: the selected one and samples beside it
   hub <name> up | down                           whether a hub answers, on or off
+  hub <name> silent | listed                     a hub that never listed its peers, or did
   peer <name> online | offline                   change a peer's presence
   peer <name> direct | through-hub               put a peer on this device's LAN, or take it off
+  peer <name> unproven                           a peer that does not say which device it is
+                                                 (office/nas-04 names a peer of another hub)
+  devices on | older                             list every hub's peers, or an agent before it
   lan-direct on | off | older                    the LAN direct switch, or an agent before it
   lan-direct <hub> offered | off | too-old | blocked
                                                  a hub's part in it; blocked: no nftables here
@@ -64,6 +68,17 @@ pub enum Command {
         name: String,
         answers: bool,
     },
+    /// Makes a hub one that listed its peers (`true`), or one that never did.
+    HubLists {
+        name: String,
+        lists: bool,
+    },
+    /// Takes a peer's proof of which device it is.
+    Unproven {
+        peer: String,
+    },
+    /// Lists the devices of every hub (`true`), or plays an agent from before it.
+    Devices(bool),
     /// Brings a peer online (`true`) or takes it offline.
     Presence {
         peer: String,
@@ -135,6 +150,15 @@ impl FromStr for Command {
                 name: (*name).to_owned(),
                 answers: *state == "up",
             },
+            ["hub", name, state @ ("silent" | "listed")] => Self::HubLists {
+                name: (*name).to_owned(),
+                lists: *state == "listed",
+            },
+            ["peer", peer, "unproven"] => Self::Unproven {
+                peer: (*peer).to_owned(),
+            },
+            ["devices", "on"] => Self::Devices(true),
+            ["devices", "older"] => Self::Devices(false),
             ["peer", peer, state @ ("online" | "offline")] => Self::Presence {
                 peer: (*peer).to_owned(),
                 online: *state == "online",
@@ -378,6 +402,21 @@ pub fn apply(agent: &FakeAgent, command: Command) -> Result<String, Refusal> {
         Command::Cdn(offered) => agent.set_cdn(offered)?,
         Command::Hubs(count) => agent.set_hubs(count)?,
         Command::Hub { name, answers } => agent.set_hub_answers(&name, answers)?,
+        Command::HubLists { name, lists } => {
+            agent.set_hub_lists(&name, lists)?;
+            return Ok(format!(
+                "{name} {}",
+                if lists { "listed" } else { "silent" }
+            ));
+        }
+        Command::Unproven { peer } => {
+            agent.forget_proof(&peer)?;
+            return Ok(format!("{peer} unproven"));
+        }
+        Command::Devices(lists) => {
+            agent.set_lists_devices(lists);
+            return Ok(format!("devices {}", if lists { "on" } else { "older" }));
+        }
         Command::Presence { peer, online } => {
             agent.set_online(&peer, online)?;
             return Ok(format!(
@@ -517,6 +556,20 @@ mod tests {
                 direct: true
             })
         );
+        assert_eq!(
+            "hub office silent".parse(),
+            Ok(Command::HubLists {
+                name: "office".to_owned(),
+                lists: false
+            })
+        );
+        assert_eq!(
+            "peer office/nas-04 unproven".parse(),
+            Ok(Command::Unproven {
+                peer: "office/nas-04".to_owned()
+            })
+        );
+        assert_eq!("devices older".parse(), Ok(Command::Devices(false)));
         assert_eq!("lan-direct older".parse(), Ok(Command::LanDirect(None)));
         assert_eq!(
             "lan-direct office too-old".parse(),

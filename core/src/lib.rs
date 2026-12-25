@@ -28,8 +28,8 @@ pub use error::Error;
 pub use file::{FileMode, GeneratedFile};
 pub use hub::{HUB_CONF, HUB_UNIT};
 pub use keygen::{
-    cdn_path, clamp_private_key, ensure_keys, reality_keypair, short_id, vless_uuid, wg_keypair,
-    x25519_public_key,
+    cdn_path, clamp_private_key, device_key, ensure_keys, reality_keypair, short_id, vless_uuid,
+    wg_keypair, x25519_public_key,
 };
 pub use router::{
     Mode, PlanEntry, PlanMatch, Policy, ROUTER_FAKE_IP_RANGE, Route, RouterInput, RouterPlan,

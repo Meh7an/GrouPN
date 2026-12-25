@@ -18,9 +18,10 @@ use server::db::{
 use shared::{
     AccessLevel, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AuditEntry, AuditOutcome, CdnKeys,
     CdnPort, CdnSettings, DeviceKind, Host, HostNumber, KeyFingerprint, Overlay, Peer, PeerName,
-    Protocol, Reachability, ServerSettings, ServerState, ServiceSpec, Timestamp, VlessUuid,
-    WgPrivateKey, WgPublicKey,
+    ProfileId, Protocol, Reachability, ServerSettings, ServerState, ServiceSpec, Timestamp,
+    VlessUuid, WgPrivateKey, WgPublicKey,
     api::{ApiError, Nonce},
+    device::{DeviceKey, ListedDevice},
 };
 use tempfile::TempDir;
 
@@ -141,6 +142,41 @@ fn test_server_keys_when_saved_again_replace_the_row_and_cdn_keys() {
     server.cdn = None;
     repo::save_server_keys(&mut conn, &server).unwrap();
     assert_eq!(repo::load_server_keys(&mut conn).unwrap(), Some(server));
+}
+
+#[test]
+fn test_a_device_proof_goes_with_its_peer() {
+    let (_dir, mut conn) = open_temp();
+    let desk = peer("desk-01", DeviceKind::Node, 2, &[]);
+    repo::insert_peer(&mut conn, &desk, &keys(0x11), at(0)).unwrap();
+    assert_eq!(repo::hub_id(&mut conn).unwrap(), None);
+    assert_eq!(repo::device_proofs(&mut conn).unwrap(), []);
+
+    let hub = ProfileId::from_hub_key(WgPublicKey::from_bytes([0x44; 32]));
+    let wg_public_key = keys(0x11).wg_public_key;
+    let proof = DeviceKey::from_bytes([1; 32]).prove(hub, wg_public_key);
+    assert!(repo::set_device_proof(&mut conn, desk.name(), Some(&proof)).unwrap());
+    let listed = ListedDevice {
+        host: host(2),
+        wg_public_key,
+        proof,
+    };
+    assert_eq!(repo::device_proofs(&mut conn).unwrap(), [listed]);
+
+    repo::readdress_peer(&mut conn, desk.name(), host(9)).unwrap();
+    assert_eq!(repo::device_proofs(&mut conn).unwrap()[0].host, host(9));
+
+    repo::revoke_peer(&mut conn, desk.name(), at(1)).unwrap();
+    assert_eq!(repo::device_proofs(&mut conn).unwrap(), []);
+    assert!(!repo::set_device_proof(&mut conn, desk.name(), Some(&proof)).unwrap());
+    let kept: Option<Vec<u8>> = peers::table
+        .select(peers::device_id)
+        .first(&mut conn)
+        .unwrap();
+    assert_eq!(
+        kept, None,
+        "a revoked peer's row says nothing of its device"
+    );
 }
 
 #[test]

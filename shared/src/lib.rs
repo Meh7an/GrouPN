@@ -11,6 +11,8 @@
 //! - [`ServerState`], the exact contents of gen.py's `out/state.json`.
 //! - [`api`]: the messages between the agent and the server companion.
 //! - [`direct`]: what devices announce of their LANs, and the peers to try there (v0.3 M3.1).
+//! - [`device`]: how a device proves to be the same one on several hubs; [`device_list`], the
+//!   peers of every connected hub as one list of devices (v0.3 M3.5).
 //! - [`bundle`]: the `.groupn` file that carries a node's profile from the server to the agent.
 //! - [`hub`]: the hub server's config file, which the companion renders for `groupn-hub`.
 //! - [`survey`]: the report of a VPS's survey over SSH (v0.3 M1.1), which the planner reads;
@@ -27,6 +29,8 @@ mod admin;
 pub mod api;
 mod app;
 pub mod bundle;
+pub mod device;
+pub mod device_list;
 pub mod direct;
 mod encoding;
 mod error;

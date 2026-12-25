@@ -14,9 +14,10 @@ use std::{
 use overlay_core::{RouterPlan, TransportConfig};
 use router::{AppGroup, PathLink, PhysicalPath};
 use shared::{
-    CdnEndpoint, ClientProfile, DeviceKind, DomainName, Exit, ExitFailure, Host, HostNumber,
-    Overlay, Peer, PortHealth, ProfileId, ServerEndpoint, Timestamp, WgPublicKey,
-    direct::LinkProblem,
+    AgentStatus, CdnEndpoint, ClientProfile, ConnectionState, DeviceKind, DomainName, Exit,
+    ExitFailure, Host, HostNumber, Overlay, Peer, PortHealth, Profile, ProfileId, ProfileStatus,
+    Selection, ServerEndpoint, Timestamp, WgPublicKey,
+    direct::{HubLanDirect, LinkProblem},
     tunnel::{LinkSpec, PeerSpec, Slot},
 };
 use tokio::{
@@ -68,6 +69,70 @@ pub fn sample_profile() -> ClientProfile {
         node_mtu: 60000,
         app_mtu: 9000,
         overlay: Overlay::DEFAULT,
+    }
+}
+
+/// The ID of the hub [`hub`] makes with the same `key`.
+pub fn hub_id(key: u8) -> ProfileId {
+    ProfileId::from_hub_key(WgPublicKey::from_bytes([key; 32]))
+}
+
+pub fn selection(profile: Profile) -> Selection {
+    Selection {
+        profile,
+        exit: Exit::Reality,
+    }
+}
+
+pub fn connected(profile: Profile) -> ConnectionState {
+    ConnectionState::Connected {
+        selection: selection(profile),
+        since: Timestamp::from_unix_seconds(CLOCK_START),
+    }
+}
+
+pub fn down(profile: Profile) -> ConnectionState {
+    ConnectionState::Down {
+        selection: selection(profile),
+        since: Timestamp::from_unix_seconds(CLOCK_START),
+    }
+}
+
+/// The hub `key` on slot `key - 1`, with this device at `10.20<key>.0.11`; hub 1 is the selected
+/// one.
+pub fn hub(key: u8, connection: ConnectionState) -> ProfileStatus {
+    let address = Ipv4Addr::new(10, 200 + key, 0, 11);
+    ProfileStatus {
+        id: hub_id(key),
+        name: format!("hub-{key}").parse().unwrap(),
+        overlay: Overlay::containing(address).network(),
+        address,
+        slot: Slot::new(key - 1).unwrap(),
+        selected: key == 1,
+        connection,
+        refused: None,
+        exit_up: None,
+        lan_direct: HubLanDirect::default(),
+    }
+}
+
+/// The status of an agent with the hubs `profiles`.
+pub fn status(profiles: Vec<ProfileStatus>) -> AgentStatus {
+    AgentStatus {
+        connection: ConnectionState::Off,
+        selection: None,
+        exits: Vec::new(),
+        routes: Default::default(),
+        rules: Default::default(),
+        services_kept: 0,
+        app_rules: Default::default(),
+        adapters: Vec::new(),
+        adapter_enforcement: Default::default(),
+        address: None,
+        health: None,
+        profiles,
+        max_profiles: 8,
+        lan_direct: Some(true),
     }
 }
 

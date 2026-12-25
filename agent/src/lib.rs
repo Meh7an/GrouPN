@@ -15,7 +15,9 @@
 //! from one run to the next across an upgrade ([`resume`]). The `groupn-agent`
 //! binary runs it as a service on each OS. Admin calls go to the server companion through
 //! [`companion`]. [`direct`] agrees with each hub on the peers a LAN direct path may be tried with
-//! (v0.3 M3.1). [`diagnostics`] builds the redacted report the apps export.
+//! (v0.3 M3.1). The `peers` module lists the devices on every connected hub, and `identity` tells
+//! the hubs which device this one is (v0.3 M3.5). [`diagnostics`] builds the redacted report the
+//! apps export.
 
 pub mod adapters;
 mod agent;
@@ -27,6 +29,7 @@ mod error;
 mod exit;
 #[cfg(test)]
 mod fake;
+mod identity;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod iface;
 #[cfg(target_os = "linux")]
@@ -35,6 +38,7 @@ mod logs;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod parts;
+mod peers;
 pub mod pins;
 mod process;
 mod qr;
@@ -51,6 +55,8 @@ pub mod sync;
 mod tests_adapters;
 #[cfg(test)]
 mod tests_admin;
+#[cfg(test)]
+mod tests_devices;
 #[cfg(test)]
 mod tests_ipc;
 #[cfg(test)]

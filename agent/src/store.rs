@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use shared::{
     AdapterRules, ClientProfile, Exit, HubProfile, LocalService, Peer, PeerName, Profile,
     ProfileConflict, ProfileId, ProfileName, ProfileNames, Protocol, RuleLists, Selection,
-    ServiceEntry, ServiceLevelOverride, Timestamp, tunnel::Slot,
+    ServiceEntry, ServiceLevelOverride, Timestamp, device::DeviceKey, tunnel::Slot,
 };
 use tracing::error;
 
@@ -133,6 +133,10 @@ pub struct Saved {
     /// switched it since. Absent on one from before the setting until they switch it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_direct: Option<bool>,
+    /// The key this device proves itself with on its hubs (v0.3 M3.5), which `Debug` redacts.
+    /// Absent on a device with one hub, which has nothing to link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_key: Option<DeviceKey>,
     /// Fields a newer build wrote, kept for it.
     #[serde(flatten)]
     pub unknown: Unknown,
@@ -382,6 +386,7 @@ impl Default for Saved {
             hub: None,
             profiles: Vec::new(),
             lan_direct: None,
+            device_key: None,
             unknown: Unknown::default(),
         }
     }
@@ -1031,6 +1036,29 @@ mod tests {
         let written: serde_json::Value =
             serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
         assert_eq!(written, newer);
+    }
+
+    #[test]
+    fn test_the_device_key_is_a_field_of_its_own_that_an_older_build_keeps_unread() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        let before = serde_json::to_value(saved()).unwrap();
+        assert!(before.get("device_key").is_none(), "nothing without a key");
+
+        let mut state = saved();
+        state.device_key = Some(DeviceKey::from_bytes([7; 32]));
+        store.save(&state).unwrap();
+
+        assert_eq!(store.load().unwrap(), state);
+        let mut written: serde_json::Value =
+            serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        let key = written.as_object_mut().unwrap().remove("device_key");
+        assert!(key.unwrap().is_string());
+        assert_eq!(written, before, "the rest reads as it did before the key");
+        assert!(
+            !format!("{state:?}").contains("BwcH"),
+            "the key is redacted"
+        );
     }
 
     #[test]

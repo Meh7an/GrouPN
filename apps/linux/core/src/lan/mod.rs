@@ -398,10 +398,7 @@ impl LanModel {
         let Ok(list) = answer else {
             return;
         };
-        let peers = self
-            .known_peers
-            .clone()
-            .unwrap_or(PeerList { peers: Vec::new() });
+        let peers = self.known_peers.clone().unwrap_or_default();
         self.saved = Some(LanSnapshot::new(peers, list.services, self.own));
         let note = if off {
             strings::saved_list_off()

@@ -5,8 +5,10 @@ use std::{fmt, net::Ipv4Addr, num::NonZeroU16};
 
 use shared::{
     AccessLevel, AdminAction, DeviceKind, HostNumber, LocalService, Overlay, Peer, PeerName,
-    PeerStatus, Presence, Protocol, Reachability, ServiceEntry, ServiceSpec, Timestamp,
+    PeerStatus, Presence, ProfileId, Protocol, Reachability, ServiceEntry, ServiceSpec, Timestamp,
     api::{ApiError, PeerList, ServiceList},
+    device::DeviceKey,
+    device_list::{DeviceAddress, ProvenPeer},
 };
 
 /// How long ago the hub last checked a service, for the states that carry a time.
@@ -29,7 +31,14 @@ struct FakePeer {
     seen: Seen,
     /// Whether it shares this device's LAN, so its traffic goes over it while it is online.
     direct: bool,
+    /// What its key is made from when it proves which device it is: the same on every hub.
+    device: Option<u8>,
 }
+
+/// The sample devices that are on two hubs.
+const NAS: u8 = 1;
+const PHONE: u8 = 2;
+const LAPTOP: u8 = 3;
 
 /// A reachability set from the console: [`Lan::set_reachability`] stamps it with a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +61,12 @@ impl fmt::Display for NotOnLan {
 
 impl std::error::Error for NotOnLan {}
 
+impl NotOnLan {
+    pub(crate) const fn named(what: String) -> Self {
+        Self(what)
+    }
+}
+
 /// The peers and services the hub would list.
 #[derive(Debug, Clone)]
 pub struct Lan {
@@ -67,14 +82,15 @@ impl Lan {
         let peers = vec![
             fake_peer("laptop-07", DeviceKind::Node, 21, &[], online(5)),
             fake_peer("desk-01", DeviceKind::Node, 22, &[], online(12)),
-            fake_peer("laptop-02", DeviceKind::Node, 23, &[], online(70)),
+            fake_peer("laptop-02", DeviceKind::Node, 23, &[], online(70)).proving(LAPTOP),
             fake_peer(
                 "nas-04",
                 DeviceKind::Node,
                 24,
                 &["192.168.50.0/24"],
                 online(48),
-            ),
+            )
+            .proving(NAS),
             fake_peer(
                 "phone-03",
                 DeviceKind::App,
@@ -84,7 +100,7 @@ impl Lan {
                     last_seen: Some(seconds_before(now, LAST_SEEN_SECONDS_AGO)),
                 },
             ),
-            fake_peer("phone-05", DeviceKind::App, 26, &[], online(30)),
+            fake_peer("phone-05", DeviceKind::App, 26, &[], online(30)).proving(PHONE),
         ];
         let checked_at = seconds_before(now, CHECKED_SECONDS_AGO);
         let services = vec![
@@ -150,16 +166,19 @@ impl Lan {
         }
     }
 
-    /// The LAN of a hub that is not the first sample's: `device`, and one node with one service.
+    /// The LAN of a hub that is not the first sample's: `device`, a node with one service, three
+    /// of the sample's devices, one of them under another name, and another device that is called
+    /// desk-01 too.
     pub fn office(device: &Peer) -> Self {
+        let online = Seen::Online { seconds_ago: 20 };
         let mut lan = Self {
-            peers: vec![fake_peer(
-                "build-01",
-                DeviceKind::Node,
-                15,
-                &[],
-                Seen::Online { seconds_ago: 20 },
-            )],
+            peers: vec![
+                fake_peer("build-01", DeviceKind::Node, 15, &[], online),
+                fake_peer("desk-01", DeviceKind::Node, 22, &[], online),
+                fake_peer("laptop-02", DeviceKind::Node, 41, &[], online).proving(LAPTOP),
+                fake_peer("nas-04", DeviceKind::Node, 40, &[], online).proving(NAS),
+                fake_peer("work-phone", DeviceKind::App, 42, &[], online).proving(PHONE),
+            ],
             services: vec![entry(
                 "build-01",
                 "Build pages",
@@ -179,15 +198,54 @@ impl Lan {
             .iter()
             .map(|fake| PeerStatus {
                 peer: fake.peer.clone(),
-                presence: match fake.seen {
-                    Seen::Online { seconds_ago } => Presence::Online {
-                        last_handshake: seconds_before(now, seconds_ago),
-                    },
-                    Seen::Offline { last_seen } => Presence::Offline { last_seen },
-                },
+                presence: fake.seen.presence(now),
             })
             .collect();
-        PeerList { peers }
+        PeerList {
+            peers,
+            devices: Vec::new(),
+        }
+    }
+
+    /// Every peer but `own`, as the hub `hub` on `overlay` shows it in the list of devices.
+    pub fn proven(
+        &self,
+        hub: ProfileId,
+        overlay: Overlay,
+        own: HostNumber,
+        now: Timestamp,
+    ) -> Vec<ProvenPeer> {
+        self.peers
+            .iter()
+            .filter(|fake| fake.peer.host() != own)
+            .map(|fake| ProvenPeer {
+                place: DeviceAddress {
+                    hub,
+                    peer: fake.peer.clone(),
+                    address: fake.peer.address(overlay),
+                    presence: Some(fake.seen.presence(now)),
+                },
+                device: fake
+                    .device
+                    .map(|seed| DeviceKey::from_bytes([seed; 32]).id()),
+            })
+            .collect()
+    }
+
+    fn named(&mut self, name: &str) -> Result<&mut FakePeer, NotOnLan> {
+        self.peers
+            .iter_mut()
+            .find(|fake| fake.peer.name().as_str() == name)
+            .ok_or_else(|| NotOnLan(format!("peer {name}")))
+    }
+
+    /// Takes a peer's proof of which device it is, as an older app or phone has none.
+    ///
+    /// # Errors
+    /// [`NotOnLan`] for a name the LAN does not hold.
+    pub fn forget_proof(&mut self, name: &str) -> Result<(), NotOnLan> {
+        self.named(name)?.device = None;
+        Ok(())
     }
 
     /// Every announced service with its reachability.
@@ -202,11 +260,7 @@ impl Lan {
     /// # Errors
     /// [`NotOnLan`] for a name the LAN does not hold.
     pub fn set_online(&mut self, name: &str, online: bool, now: Timestamp) -> Result<(), NotOnLan> {
-        let fake = self
-            .peers
-            .iter_mut()
-            .find(|fake| fake.peer.name().as_str() == name)
-            .ok_or_else(|| NotOnLan(format!("peer {name}")))?;
+        let fake = self.named(name)?;
         fake.seen = match (online, fake.seen) {
             (true, Seen::Online { .. }) | (false, Seen::Offline { .. }) => fake.seen,
             (true, Seen::Offline { .. }) => Seen::Online { seconds_ago: 0 },
@@ -222,12 +276,7 @@ impl Lan {
     /// # Errors
     /// [`NotOnLan`] for a name the LAN does not hold.
     pub fn set_direct(&mut self, name: &str, direct: bool) -> Result<(), NotOnLan> {
-        let fake = self
-            .peers
-            .iter_mut()
-            .find(|fake| fake.peer.name().as_str() == name)
-            .ok_or_else(|| NotOnLan(format!("peer {name}")))?;
-        fake.direct = direct;
+        self.named(name)?.direct = direct;
         Ok(())
     }
 
@@ -272,6 +321,7 @@ impl Lan {
                     peer: device.clone(),
                     seen: Seen::Online { seconds_ago: 0 },
                     direct: false,
+                    device: None,
                 },
             ),
         }
@@ -337,6 +387,7 @@ impl Lan {
                 peer: peer.clone(),
                 seen: Seen::Offline { last_seen: None },
                 direct: false,
+                device: None,
             }),
             AdminAction::RevokePeer { name } => {
                 self.peers.retain(|fake| fake.peer.name() != name);
@@ -440,6 +491,28 @@ fn fake_peer(name: &str, kind: DeviceKind, host: u8, subnets: &[&str], seen: See
         peer,
         seen,
         direct: false,
+        device: None,
+    }
+}
+
+impl FakePeer {
+    /// The same peer, proving that it is the device with a key made from `seed`.
+    fn proving(self, seed: u8) -> Self {
+        Self {
+            device: Some(seed),
+            ..self
+        }
+    }
+}
+
+impl Seen {
+    fn presence(self, now: Timestamp) -> Presence {
+        match self {
+            Self::Online { seconds_ago } => Presence::Online {
+                last_handshake: seconds_before(now, seconds_ago),
+            },
+            Self::Offline { last_seen } => Presence::Offline { last_seen },
+        }
     }
 }
 

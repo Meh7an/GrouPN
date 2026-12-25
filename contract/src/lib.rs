@@ -79,7 +79,9 @@ pub use types::{BundleHub, BundleSummary, PlaceRefusal, ServiceLevelChange, Serv
 /// `AgentStatus.max_profiles`.
 /// Revision 26 adds LAN direct (v0.3 M3.3): `SetLanDirect`, `AgentStatus.lan_direct`, and
 /// `ProfileStatus.lan_direct` with `HubLanDirect` and `LanDirectOffer`.
-pub const CONTRACT_REVISION: u32 = 26;
+/// Revision 27 adds the peers of every connected hub (v0.3 M3.5): `ListDevices` with `DeviceList`,
+/// `Device`, `DeviceAddress`, `ListedHub` and `HubListing`.
+pub const CONTRACT_REVISION: u32 = 27;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

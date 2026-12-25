@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     admin::{AdminAction, AuditEntry},
+    device::ListedDevice,
     encoding::{self, serde_via_text},
     error::{EncodedKind, ValidationError},
     net::{DomainName, HostNumber, Overlay},
@@ -47,6 +48,9 @@ pub mod paths {
     /// [`DirectPeers`](crate::direct::DirectPeers) (v0.3 M3.1). An older hub answers 404 with no
     /// [`ErrorBody`](super::ErrorBody).
     pub const DIRECT: &str = "/v1/direct";
+    /// `PUT`: [`DeviceAnnouncement`](crate::device::DeviceAnnouncement), answered with what the hub
+    /// keeps of it (v0.3 M3.5). An older hub answers 404 as for [`DIRECT`].
+    pub const DEVICE: &str = "/v1/device";
     /// `POST`: [`AdminChallengeRequest`](super::AdminChallengeRequest), answered with an
     /// [`AdminChallenge`](super::AdminChallenge).
     pub const ADMIN_CHALLENGE: &str = "/v1/admin/challenge";
@@ -62,9 +66,13 @@ pub mod paths {
 }
 
 /// Every peer, with presence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerList {
     pub peers: Vec<PeerStatus>,
+    /// The peers that prove which device they are, for a device that knows them from another hub
+    /// too (v0.3 M3.5). None from an older hub.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<ListedDevice>,
 }
 
 /// Every announced service, with reachability.

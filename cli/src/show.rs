@@ -7,10 +7,11 @@ use contract::{BundleSummary, ServiceView, v1};
 pub use shared::status_text::status;
 use shared::{
     AdapterEnforcement, AdapterId, AdapterRule, AdapterStatus, AppEnforcement, AppRule,
-    AppRuleStatus, AuditOutcome, DeviceKind, LocalService, Overlay, Presence, ProfileId,
+    AppRuleStatus, AuditOutcome, DeviceKind, LocalService, Overlay, Peer, Presence, ProfileId,
     ProfileNames, Protocol, Reachability, RoutingRule, RuleImport, RuleListKind, RuleLists,
     SkipReason, Timestamp,
     api::{AuditLog, PeerList},
+    device_list::{DeviceList, HubListing},
     status_text::ago,
 };
 
@@ -293,32 +294,103 @@ pub fn peers(list: &PeerList, overlay: Overlay, now: Timestamp) -> String {
     }
     for status in &list.peers {
         let peer = &status.peer;
-        let kind = match peer.kind() {
-            DeviceKind::Node => "node",
-            DeviceKind::App => "phone",
-        };
-        let presence = match status.presence {
-            Presence::Online { last_handshake } => {
-                format!("online, handshake {} ago", ago(last_handshake, now))
-            }
-            Presence::Offline {
-                last_seen: Some(seen),
-            } => format!("offline, last seen {} ago", ago(seen, now)),
-            Presence::Offline { last_seen: None } => "offline, never seen".to_owned(),
-        };
-        let _ = write!(
+        let _ = writeln!(
             text,
-            "{:<16}{kind:<7}{:<14}{presence}",
+            "{:<16}{:<7}{:<14}{}{}",
             peer.name().as_str(),
-            peer.address(overlay).to_string()
+            kind(peer.kind()),
+            peer.address(overlay).to_string(),
+            presence(status.presence, now),
+            publishes(peer)
         );
-        if !peer.subnets().is_empty() {
-            let subnets: Vec<String> = peer.subnets().iter().map(ToString::to_string).collect();
-            let _ = write!(text, ", publishes {}", subnets.join(", "));
-        }
-        text.push('\n');
     }
     text
+}
+
+/// Every device on the connected hubs, one line per address: name and kind on its first line,
+/// then the address, its hub, presence, the name it has there when that is another one, and
+/// published subnets. A line for each hub whose peers are not listed as they are now follows.
+pub fn devices(list: &DeviceList, now: Timestamp) -> String {
+    let mut text = String::new();
+    if list.devices.is_empty() {
+        text.push_str("(no peers)\n");
+    }
+    let hub_name = |id: ProfileId| {
+        let hub = list.hubs.iter().find(|hub| hub.id == id);
+        hub.map_or("?", |hub| hub.name.as_str())
+    };
+    let width = list.hubs.iter().map(|hub| hub.name.as_str().len()).max();
+    let width = width.unwrap_or(0) + 2;
+    for device in &list.devices {
+        let (mut name, mut device_kind) = (device.name.as_str(), kind(device.kind));
+        for place in &device.addresses {
+            let presence = place.presence.map_or_else(
+                || "unknown".to_owned(),
+                |presence| self::presence(presence, now),
+            );
+            let _ = write!(
+                text,
+                "{name:<16}{device_kind:<7}{:<16}{:<width$}{presence}",
+                place.address.to_string(),
+                hub_name(place.hub),
+            );
+            if place.peer.name() != &device.name {
+                let _ = write!(text, ", as {}", place.peer.name());
+            }
+            let _ = writeln!(text, "{}", publishes(&place.peer));
+            (name, device_kind) = ("", "");
+        }
+    }
+    for hub in &list.hubs {
+        let name = &hub.name;
+        let _ = match hub.listing {
+            HubListing::Current => Ok(()),
+            HubListing::LastKnown => writeln!(
+                text,
+                "({name} can't be reached: its peers are the last it listed)"
+            ),
+            HubListing::Unanswered => {
+                writeln!(
+                    text,
+                    "({name} can't be reached: its peers show once it answers)"
+                )
+            }
+            HubListing::Connecting => writeln!(text, "({name} is still connecting)"),
+            HubListing::Unused => writeln!(
+                text,
+                "({name}'s peers are not listed: the internet profile doesn't use its LAN)"
+            ),
+        };
+    }
+    text
+}
+
+const fn kind(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Node => "node",
+        DeviceKind::App => "phone",
+    }
+}
+
+fn presence(presence: Presence, now: Timestamp) -> String {
+    match presence {
+        Presence::Online { last_handshake } => {
+            format!("online, handshake {} ago", ago(last_handshake, now))
+        }
+        Presence::Offline {
+            last_seen: Some(seen),
+        } => format!("offline, last seen {} ago", ago(seen, now)),
+        Presence::Offline { last_seen: None } => "offline, never seen".to_owned(),
+    }
+}
+
+/// The subnets `peer` publishes, as the end of its line.
+fn publishes(peer: &Peer) -> String {
+    if peer.subnets().is_empty() {
+        return String::new();
+    }
+    let subnets: Vec<String> = peer.subnets().iter().map(ToString::to_string).collect();
+    format!(", publishes {}", subnets.join(", "))
 }
 
 /// A service's protocol and port as the CLI takes and shows them, such as `tcp/445`.

@@ -1366,6 +1366,7 @@ mod tests {
                 peer("laptop-02", DeviceKind::Node, 23, &[]),
                 peer("phone-05", DeviceKind::App, 26, &[]),
             ],
+            devices: Vec::new(),
         }
     }
 

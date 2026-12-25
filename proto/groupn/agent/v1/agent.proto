@@ -44,8 +44,13 @@ service Agent {
   // Changes the exit route, the same way as SetProfile.
   rpc SetExit(SetExitRequest) returns (SetExitResponse);
 
-  // Lists every peer with its presence. Needs the overlay: LAN or Full, connected.
+  // Lists every peer of the selected hub with its presence. Needs the overlay: LAN or Full,
+  // connected.
   rpc ListPeers(ListPeersRequest) returns (ListPeersResponse);
+  // Lists the other devices on every connected hub (revision 27). A device that proves to be the
+  // same on several hubs is one entry with all its addresses. It waits a few seconds at most for a
+  // hub that is slow, and answers with an empty list while no hub is connected.
+  rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse);
   // Lists every service the peers announce, with reachability. Needs the overlay.
   rpc ListServices(ListServicesRequest) returns (ListServicesResponse);
   // Lists the addresses still free in the server's pool.
@@ -592,6 +597,63 @@ message PeerStatus {
 
 message PeerList {
   repeated PeerStatus peers = 1;
+}
+
+// How a hub's part of a device list stands (revision 27).
+enum HubListing {
+  HUB_LISTING_UNSPECIFIED = 0;
+  // Its peers are listed as it has them now.
+  HUB_LISTING_CURRENT = 1;
+  // It does not answer. Its peers are the last it listed, with no presence.
+  HUB_LISTING_LAST_KNOWN = 2;
+  // It has not answered since this device connected to it: none of its peers are listed.
+  HUB_LISTING_UNANSWERED = 3;
+  // This device is still connecting to it: none of its peers are listed.
+  HUB_LISTING_CONNECTING = 4;
+  // The selected hub in the Internet profile, which does not use its LAN: none of its peers are
+  // listed.
+  HUB_LISTING_UNUSED = 5;
+}
+
+// One of the hubs a device list is made from (revision 27).
+message ListedHub {
+  // Its profile's id, as in ProfileStatus.
+  string id = 1;
+  // One DNS label, such as "oracle".
+  string name = 2;
+  HubListing listing = 3;
+}
+
+// A device's place on one hub (revision 27).
+message DeviceAddress {
+  // The hub's id, one of DeviceList.hubs.
+  string hub = 1;
+  // The device as this hub lists it: the name it has there, its address and its subnets.
+  Peer peer = 2;
+  // Unset while the hub does not answer: whether the device is online there is not known.
+  Presence presence = 3;
+}
+
+// One device on every hub that lists it (revision 27).
+message Device {
+  // What the selected hub calls it, or the first hub in order that lists it.
+  string name = 1;
+  DeviceKind kind = 2;
+  // Online when it is on any hub. Unset when it is on none and a hub that lists it does not
+  // answer. Else the latest it was seen.
+  Presence presence = 3;
+  // Never empty. The first is the one to show and copy: the selected hub's, unless the device is
+  // online on another hub only. The rest are in the hubs' order.
+  repeated DeviceAddress addresses = 4;
+}
+
+// The devices on every connected hub (revision 27).
+message DeviceList {
+  // The connected hubs, the selected one first.
+  repeated ListedHub hubs = 1;
+  // Online first, then those with no presence, then offline, each by name. This device is not
+  // among them. Two devices can have one name.
+  repeated Device devices = 2;
 }
 
 // A peer's address in the server's pool.
@@ -1507,6 +1569,15 @@ message ListPeersRequest {}
 message ListPeersResponse {
   oneof result {
     PeerList peers = 1;
+    Error error = 2;
+  }
+}
+
+message ListDevicesRequest {}
+
+message ListDevicesResponse {
+  oneof result {
+    DeviceList devices = 1;
     Error error = 2;
   }
 }

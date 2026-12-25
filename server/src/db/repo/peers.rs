@@ -7,6 +7,7 @@ use diesel::{
 use shared::{
     HostNumber, Ipv4Network, Peer, PeerName, PhoneApp, Protocol, Reachability, ServiceSpec,
     Timestamp, VlessUuid, WgPrivateKey, WgPublicKey,
+    device::{DeviceId, DeviceProof, DeviceSignature, ListedDevice},
 };
 
 use super::corrupt;
@@ -113,8 +114,67 @@ pub fn find_active_peer(
     Ok(with_subnets(conn, rows)?.pop())
 }
 
-/// Revokes the active peer with this name: wipes its WireGuard private key, and drops its
-/// subnets and services, which frees its name, host and subnets. Returns whether it existed.
+/// Returns the active peers that prove which device they are, in the order they were added.
+///
+/// # Errors
+/// [`DbError::Query`], or [`DbError::Corrupt`] for an ID without its signature.
+pub fn device_proofs(conn: &mut SqliteConnection) -> Result<Vec<ListedDevice>, DbError> {
+    let rows: Vec<(
+        HostNumber,
+        WgPublicKey,
+        Option<DeviceId>,
+        Option<DeviceSignature>,
+    )> = peers::table
+        .filter(
+            peers::revoked_at
+                .is_null()
+                .and(peers::device_id.is_not_null()),
+        )
+        .order(peers::id)
+        .select((
+            peers::host,
+            peers::wg_public_key,
+            peers::device_id,
+            peers::device_signature,
+        ))
+        .load(conn)?;
+    rows.into_iter()
+        .map(|(host, wg_public_key, device, signature)| {
+            let (Some(device), Some(signature)) = (device, signature) else {
+                return Err(corrupt("peers", "device_signature"));
+            };
+            Ok(ListedDevice {
+                host,
+                wg_public_key,
+                proof: DeviceProof { device, signature },
+            })
+        })
+        .collect()
+}
+
+/// Keeps the proof of the active peer with this name in place of its last one, or forgets it.
+/// Returns whether the peer existed.
+///
+/// # Errors
+/// [`DbError::Query`].
+pub fn set_device_proof(
+    conn: &mut SqliteConnection,
+    name: &PeerName,
+    proof: Option<&DeviceProof>,
+) -> Result<bool, DbError> {
+    let changed =
+        diesel::update(peers::table.filter(peers::name.eq(name).and(peers::revoked_at.is_null())))
+            .set((
+                peers::device_id.eq(proof.map(|proof| proof.device)),
+                peers::device_signature.eq(proof.map(|proof| proof.signature)),
+            ))
+            .execute(conn)?;
+    Ok(changed == 1)
+}
+
+/// Revokes the active peer with this name: wipes its WireGuard private key and its device proof,
+/// and drops its subnets and services, which frees its name, host and subnets. Returns whether it
+/// existed.
 ///
 /// # Errors
 /// [`DbError::Query`].
@@ -131,6 +191,8 @@ pub fn revoke_peer(
             .set((
                 peers::revoked_at.eq(at),
                 peers::wg_private_key.eq(None::<WgPrivateKey>),
+                peers::device_id.eq(None::<DeviceId>),
+                peers::device_signature.eq(None::<DeviceSignature>),
             ))
             .execute(conn)?;
         diesel::delete(peer_subnets::table.filter(peer_subnets::peer_id.eq(peer_id)))

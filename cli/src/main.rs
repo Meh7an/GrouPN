@@ -95,9 +95,10 @@ enum Command {
     /// it to the OS's metric.
     #[command(subcommand)]
     Adapters(adapters::AdaptersCommand),
-    /// Every peer with its presence, phones included.
+    /// Every peer of the connected hubs with its presence, phones included. A device on several
+    /// hubs is one entry with a line for each address.
     Peers {
-        /// Print JSON instead of a table.
+        /// Print the selected hub's peers as JSON instead of a table.
         #[arg(long)]
         json: bool,
     },

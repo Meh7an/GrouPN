@@ -21,6 +21,7 @@ use crate::{
     Protocol, RealityPrivateKey, RealityPublicKey, ServiceName, ShortId, Timestamp,
     TlsPrivateKeyPem, VlessUuid, WgPrivateKey, WgPublicKey,
     api::{ApiError, Nonce},
+    device::{DeviceId, DeviceSignature},
 };
 
 /// Stores a fixed-size byte type as a `BLOB`: `$bytes` borrows the bytes, `$from` wraps them.
@@ -116,6 +117,8 @@ blob_sql!(ShortId, expose_bytes, ShortId::from_bytes);
 blob_sql!(VlessUuid, expose_bytes, VlessUuid::from_bytes);
 blob_sql!(KeyFingerprint, digest, KeyFingerprint::from_digest);
 blob_sql!(Nonce, as_bytes, Nonce::from_bytes);
+blob_sql!(DeviceId, as_bytes, DeviceId::from_bytes);
+blob_sql!(DeviceSignature, as_bytes, DeviceSignature::from_bytes);
 
 text_sql!(PeerName, as_str);
 text_sql!(DomainName, as_str);

@@ -28,6 +28,7 @@ use shared::{
         AuditLog, ErrorBody, Exits, FreeAddresses, PeerList, ServiceList, SetServices,
         SignedAdminAction, paths, server_socket,
     },
+    device::DeviceAnnouncement,
     direct::{DirectAnnouncement, DirectPeers},
 };
 #[cfg(unix)]
@@ -77,6 +78,9 @@ pub struct Companion {
     address: SocketAddr,
     /// Set for a stub: [`Companion::on`] then keeps this address.
     fixed: bool,
+    /// Set by [`Companion::stubs`]: a stub of its own for each hub.
+    #[cfg(test)]
+    stubs: Vec<(Overlay, SocketAddr)>,
     client: Client<HttpConnector, Full<Bytes>>,
     /// Set by [`Companion::within`]: what every call's socket goes through first.
     #[cfg(unix)]
@@ -106,9 +110,20 @@ impl Companion {
         Self {
             address,
             fixed: true,
+            #[cfg(test)]
+            stubs: Vec::new(),
             client: client(connector()),
             #[cfg(unix)]
             keeper: None,
+        }
+    }
+
+    /// A client to several stubs, each the companion of the hub on its overlay.
+    #[cfg(test)]
+    pub(crate) fn stubs(stubs: Vec<(Overlay, SocketAddr)>) -> Self {
+        Self {
+            stubs,
+            ..Self::default()
         }
     }
 
@@ -133,6 +148,10 @@ impl Companion {
         let mut moved = self.clone();
         if !self.fixed {
             moved.address = SocketAddr::V4(server_socket(overlay));
+        }
+        #[cfg(test)]
+        if let Some((_, address)) = self.stubs.iter().find(|(hub, _)| *hub == overlay) {
+            moved.address = *address;
         }
         moved
     }
@@ -214,6 +233,19 @@ impl Companion {
         announcement: &DirectAnnouncement,
     ) -> Result<DirectPeers, CompanionError> {
         self.call(Method::PUT, paths::DIRECT, Some(announcement))
+            .await
+    }
+
+    /// Gives the hub this device's proof of which device it is, or withdraws it; answers what the
+    /// hub keeps.
+    ///
+    /// # Errors
+    /// [`CompanionError`]; [`CompanionError::NotOffered`] from a hub before v0.3 M3.5.
+    pub async fn announce_device(
+        &self,
+        announcement: &DeviceAnnouncement,
+    ) -> Result<DeviceAnnouncement, CompanionError> {
+        self.call(Method::PUT, paths::DEVICE, Some(announcement))
             .await
     }
 

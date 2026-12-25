@@ -128,6 +128,19 @@ public enum Groupn_Agent_V1_Agent: Sendable {
                 type: .unary
             )
         }
+        /// Namespace for "ListDevices" metadata.
+        public enum ListDevices: Sendable {
+            /// Request type for "ListDevices".
+            public typealias Input = Groupn_Agent_V1_ListDevicesRequest
+            /// Response type for "ListDevices".
+            public typealias Output = Groupn_Agent_V1_ListDevicesResponse
+            /// Descriptor for "ListDevices".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "ListDevices",
+                type: .unary
+            )
+        }
         /// Namespace for "ListServices" metadata.
         public enum ListServices: Sendable {
             /// Request type for "ListServices".
@@ -566,6 +579,7 @@ public enum Groupn_Agent_V1_Agent: Sendable {
             SetProfile.descriptor,
             SetExit.descriptor,
             ListPeers.descriptor,
+            ListDevices.descriptor,
             ListServices.descriptor,
             ListFreeAddresses.descriptor,
             RequestAddress.descriptor,
@@ -768,7 +782,8 @@ extension Groupn_Agent_V1_Agent {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > Lists every peer with its presence. Needs the overlay: LAN or Full, connected.
+        /// > Lists every peer of the selected hub with its presence. Needs the overlay: LAN or Full,
+        /// > connected.
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Groupn_Agent_V1_ListPeersRequest` message.
@@ -785,6 +800,31 @@ extension Groupn_Agent_V1_Agent {
             deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ListPeersResponse>,
             options: GRPCCore.CallOptions,
             onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListPeersResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "ListDevices" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Lists the other devices on every connected hub (revision 27). A device that proves to be the
+        /// > same on several hubs is one entry with all its addresses. It waits a few seconds at most for a
+        /// > hub that is slow, and answers with an empty list while no hub is connected.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ListDevicesRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ListDevicesRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ListDevicesResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func listDevices<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListDevicesRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ListDevicesRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ListDevicesResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListDevicesResponse>) async throws -> Result
         ) async throws -> Result where Result: Sendable
 
         /// Call the "ListServices" method.
@@ -1808,7 +1848,8 @@ extension Groupn_Agent_V1_Agent {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > Lists every peer with its presence. Needs the overlay: LAN or Full, connected.
+        /// > Lists every peer of the selected hub with its presence. Needs the overlay: LAN or Full,
+        /// > connected.
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Groupn_Agent_V1_ListPeersRequest` message.
@@ -1831,6 +1872,42 @@ extension Groupn_Agent_V1_Agent {
             try await self.client.unary(
                 request: request,
                 descriptor: Groupn_Agent_V1_Agent.Method.ListPeers.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
+
+        /// Call the "ListDevices" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Lists the other devices on every connected hub (revision 27). A device that proves to be the
+        /// > same on several hubs is one entry with all its addresses. It waits a few seconds at most for a
+        /// > hub that is slow, and answers with an empty list while no hub is connected.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ListDevicesRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ListDevicesRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ListDevicesResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func listDevices<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListDevicesRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ListDevicesRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ListDevicesResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListDevicesResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.ListDevices.descriptor,
                 serializer: serializer,
                 deserializer: deserializer,
                 options: options,
@@ -3175,7 +3252,8 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > Lists every peer with its presence. Needs the overlay: LAN or Full, connected.
+    /// > Lists every peer of the selected hub with its presence. Needs the overlay: LAN or Full,
+    /// > connected.
     ///
     /// - Parameters:
     ///   - request: A request containing a single `Groupn_Agent_V1_ListPeersRequest` message.
@@ -3195,6 +3273,37 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
             request: request,
             serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_ListPeersRequest>(),
             deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_ListPeersResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ListDevices" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Lists the other devices on every connected hub (revision 27). A device that proves to be the
+    /// > same on several hubs is one entry with all its addresses. It waits a few seconds at most for a
+    /// > hub that is slow, and answers with an empty list while no hub is connected.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_ListDevicesRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func listDevices<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListDevicesRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListDevicesResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.listDevices(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_ListDevicesRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_ListDevicesResponse>(),
             options: options,
             onResponse: handleResponse
         )
@@ -4395,7 +4504,8 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > Lists every peer with its presence. Needs the overlay: LAN or Full, connected.
+    /// > Lists every peer of the selected hub with its presence. Needs the overlay: LAN or Full,
+    /// > connected.
     ///
     /// - Parameters:
     ///   - message: request message to send.
@@ -4418,6 +4528,41 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
             metadata: metadata
         )
         return try await self.listPeers(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ListDevices" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Lists the other devices on every connected hub (revision 27). A device that proves to be the
+    /// > same on several hubs is one entry with all its addresses. It waits a few seconds at most for a
+    /// > hub that is slow, and answers with an empty list while no hub is connected.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func listDevices<Result>(
+        _ message: Groupn_Agent_V1_ListDevicesRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListDevicesResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_ListDevicesRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.listDevices(
             request: request,
             options: options,
             onResponse: handleResponse

@@ -65,7 +65,15 @@ computer each link is an interface, and its wgframe client listens on a loopback
 to 51828; an Android phone has one interface, which all its hubs share. The selected hub sets the
 profile and the exit route; each other connected hub carries its own overlay network, its
 published subnets and the rules that name it. Two hubs on the same range cannot be connected at
-once. The hubs know nothing of each other, and need no change for this.
+once. The hubs know nothing of each other.
+
+The agent asks each connected hub for its peers and makes one list of devices from the answers. A
+hub gives a device a WireGuard key, an address and a name of its own, so the device proves to each
+hub, with a key it makes itself, which device it is ([security.md](security.md#between-a-device-and-the-hub)).
+Peers whose proofs name the same device are one entry with several addresses. Peers without a proof
+stay apart, also when they share a name: devices on an older version, phones with the sing-box app,
+and everyone on a hub older than this. A hub that stops answering keeps its last list, without
+saying who is online. Its lists are kept in memory only.
 
 ## Profiles
 

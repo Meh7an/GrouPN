@@ -4142,6 +4142,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "diesel",
+ "ed25519-dalek",
  "ipnet",
  "serde",
  "serde_json",

@@ -129,17 +129,19 @@ impl Board {
 
 /// A hub whose overlay this device carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Carried {
+pub(crate) struct Carried {
     name: ProfileName,
-    overlay: Overlay,
+    pub(crate) overlay: Overlay,
+    /// This device's address on it.
+    pub(crate) own: Ipv4Addr,
     slot: Slot,
     /// Whether its companion can be called now, through its own link.
-    reachable: bool,
+    pub(crate) reachable: bool,
 }
 
 /// The hubs whose overlay this device carries: the selected one in `lan` or `full`, and each
 /// other one the user left connected. One that is reconnecting is carried but not reachable.
-fn carried(status: &AgentStatus) -> BTreeMap<ProfileId, Carried> {
+pub(crate) fn carried(status: &AgentStatus) -> BTreeMap<ProfileId, Carried> {
     status
         .profiles
         .iter()
@@ -157,6 +159,7 @@ fn carried(status: &AgentStatus) -> BTreeMap<ProfileId, Carried> {
             let carried = Carried {
                 name: hub.name.clone(),
                 overlay: Overlay::containing(hub.address),
+                own: hub.address,
                 slot: hub.slot,
                 reachable,
             };
@@ -523,26 +526,19 @@ mod tests {
     use std::num::NonZeroU16;
 
     use serde_json::json;
-    use shared::{Exit, Profile, ProfileStatus, Selection, WgPublicKey};
+    use shared::{Profile, ProfileStatus, WgPublicKey};
     use tokio::time::timeout;
 
     use super::*;
     use crate::{
         companion::stub::{self, Stub},
-        fake::{CLOCK_START, FakeClock},
+        fake::{CLOCK_START, FakeClock, connected, down, hub, hub_id, status},
     };
 
     const WAIT: Duration = Duration::from_secs(10);
 
     fn lan(text: &str) -> LanAddress {
         text.parse().unwrap()
-    }
-
-    fn hub_id(key: u8) -> ProfileId {
-        WgPublicKey::from_bytes([key; 32])
-            .to_string()
-            .parse()
-            .unwrap()
     }
 
     fn peer(name: &str, address: &str) -> DirectPeer {
@@ -553,63 +549,6 @@ mod tests {
             access: PairAccess::All,
             addresses: vec![lan(address)],
             port: NonZeroU16::new(51830).unwrap(),
-        }
-    }
-
-    fn connected(profile: Profile) -> ConnectionState {
-        ConnectionState::Connected {
-            selection: selection(profile),
-            since: Timestamp::from_unix_seconds(CLOCK_START),
-        }
-    }
-
-    fn down(profile: Profile) -> ConnectionState {
-        ConnectionState::Down {
-            selection: selection(profile),
-            since: Timestamp::from_unix_seconds(CLOCK_START),
-        }
-    }
-
-    fn selection(profile: Profile) -> Selection {
-        Selection {
-            profile,
-            exit: Exit::Reality,
-        }
-    }
-
-    /// The hub `key` on slot `key - 1` and overlay `10.20<key>.0.0/24`; hub 1 is the selected one.
-    fn hub(key: u8, connection: ConnectionState) -> ProfileStatus {
-        let address = std::net::Ipv4Addr::new(10, 200 + key, 0, 11);
-        ProfileStatus {
-            id: hub_id(key),
-            name: format!("hub-{key}").parse().unwrap(),
-            overlay: Overlay::containing(address).network(),
-            address,
-            slot: Slot::new(key - 1).unwrap(),
-            selected: key == 1,
-            connection,
-            refused: None,
-            exit_up: None,
-            lan_direct: HubLanDirect::default(),
-        }
-    }
-
-    fn status(profiles: Vec<ProfileStatus>) -> AgentStatus {
-        AgentStatus {
-            connection: ConnectionState::Off,
-            selection: None,
-            exits: Vec::new(),
-            routes: Default::default(),
-            rules: Default::default(),
-            services_kept: 0,
-            app_rules: Default::default(),
-            adapters: Vec::new(),
-            adapter_enforcement: Default::default(),
-            address: None,
-            health: None,
-            profiles,
-            max_profiles: 8,
-            lan_direct: Some(true),
         }
     }
 

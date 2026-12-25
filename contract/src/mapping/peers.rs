@@ -180,9 +180,11 @@ impl From<InOverlay<PeerList>> for v1::PeerList {
 impl TryFrom<v1::PeerList> for PeerList {
     type Error = MappingError;
 
+    /// The agent checks the peers' device proofs itself and does not pass them on.
     fn try_from(list: v1::PeerList) -> Result<Self, Self::Error> {
         Ok(Self {
             peers: convert_all(list.peers)?,
+            devices: Vec::new(),
         })
     }
 }

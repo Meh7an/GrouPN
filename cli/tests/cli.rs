@@ -605,6 +605,50 @@ async fn test_a_device_that_never_synced_lists_no_services_and_no_note() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_peers_list_both_hubs_and_each_address_of_one_device() {
+    let agent = Fake::agent(Scenario::Hubs);
+    let fake = Fake::serve(agent.clone());
+    let peers = |args: &[&str]| {
+        let output = fake.groupn(args);
+        assert!(output.status.success(), "{}", stderr(&output));
+        stdout(&output)
+    };
+
+    let both = peers(&["peers"]);
+    assert!(
+        both.contains(
+            "nas-04          node   10.66.0.24      home    online, handshake 48s ago, \
+             publishes 192.168.50.0/24\n\
+             \x20                      10.67.0.40      office  online, handshake 20s ago\n"
+        ),
+        "{both}"
+    );
+    assert!(
+        both.contains("10.67.0.42      office  online, handshake 20s ago, as work-phone\n"),
+        "{both}"
+    );
+
+    agent.set_hub_answers("office", false).unwrap();
+    let down = peers(&["peers"]);
+    assert!(
+        down.contains("build-01        node   10.67.0.15      office  unknown\n"),
+        "{down}"
+    );
+    assert!(down.ends_with("(office can't be reached: its peers are the last it listed)\n"));
+
+    let json: serde_json::Value = serde_json::from_str(&peers(&["peers", "--json"])).unwrap();
+    assert_eq!(json["peers"].as_array().unwrap().len(), 6, "home's alone");
+    assert!(json.get("devices").is_none());
+
+    agent.set_lists_devices(false);
+    let older = peers(&["peers"]);
+    assert!(
+        older.contains("nas-04") && !older.contains("10.67."),
+        "{older}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_peers_while_off_are_refused_as_not_connected() {
     let fake = Fake::start(Scenario::Ready);
     let peers = fake.groupn(&["peers"]);

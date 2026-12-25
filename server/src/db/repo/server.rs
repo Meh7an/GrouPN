@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use diesel::{
     ExpressionMethods, OptionalExtension, QueryDsl, RunQueryDsl, SelectableHelper, SqliteConnection,
 };
-use shared::{CdnKeys, CdnSettings, Overlay, ServerKeys, ServerSettings};
+use shared::{CdnKeys, CdnSettings, Overlay, ProfileId, ServerKeys, ServerSettings, WgPublicKey};
 
 use super::corrupt;
 use crate::db::{
@@ -47,6 +47,19 @@ pub fn load_server_keys(conn: &mut SqliteConnection) -> Result<Option<ServerKeys
         .optional()?
         .map(server_keys_from_row)
         .transpose()
+}
+
+/// Returns the ID devices know this hub by, its WireGuard public key, or `None` before the keys
+/// are stored.
+///
+/// # Errors
+/// [`DbError::Query`].
+pub fn hub_id(conn: &mut SqliteConnection) -> Result<Option<ProfileId>, DbError> {
+    Ok(server_secrets::table
+        .select(server_secrets::wg_public_key)
+        .first::<WgPublicKey>(conn)
+        .optional()?
+        .map(ProfileId::from_hub_key))
 }
 
 fn server_keys_from_row(row: ServerSecretsRow) -> Result<ServerKeys, DbError> {

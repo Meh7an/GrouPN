@@ -122,7 +122,7 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn profiles [list [--json]]` | The hubs this device has joined, the selected one first |
 | `groupn profiles connect\|disconnect\|select\|remove HUB` | Connects, disconnects, selects or removes one hub, by its name |
 | `groupn profiles rename HUB NAME` | Renames a hub on this device |
-| `groupn peers [--json]` | Every peer with its presence (LAN or Full) |
+| `groupn peers [--json]` | The peers of every connected hub with their presence, a device on several hubs once with each address; with `--json`, the selected hub's peers (LAN or Full) |
 | `groupn services [--json]` | The services the peers announce, with levels; the saved list while off or in Internet |
 | `groupn services level PEER tcp/22 lan\|internet\|full\|default [--via HUB]` | Sets or clears your own level for a peer's service, for every hub or for one |
 | `groupn services local` | This device's own services |
