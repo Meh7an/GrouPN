@@ -169,6 +169,11 @@ public protocol AgentGateway: Sendable {
     func setAutoUpdate(_ enabled: Bool) async throws(AgentCallError)
         -> Groupn_Agent_V1_SetAutoUpdateResponse
 
+    /// Lets this device and others on its LAN reach each other without the hub, or not
+    /// (revision 26).
+    func setLanDirect(_ enabled: Bool) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetLanDirectResponse
+
     /// Checks for a newer release now; it returns at once and `getUpdates` shows how it went
     /// (revision 10).
     func checkForUpdates() async throws(AgentCallError) -> Groupn_Agent_V1_CheckForUpdatesResponse

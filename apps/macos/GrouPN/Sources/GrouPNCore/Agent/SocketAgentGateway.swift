@@ -348,6 +348,16 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
+    public func setLanDirect(_ enabled: Bool) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetLanDirectResponse
+    {
+        var request = Groupn_Agent_V1_SetLanDirectRequest()
+        request.enabled = enabled
+        return try await unary { [request] agent, options in
+            try await agent.setLanDirect(request, options: options)
+        }
+    }
+
     public func checkForUpdates() async throws(AgentCallError)
         -> Groupn_Agent_V1_CheckForUpdatesResponse
     {

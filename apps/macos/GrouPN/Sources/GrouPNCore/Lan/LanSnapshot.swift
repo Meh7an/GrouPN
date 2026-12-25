@@ -22,7 +22,7 @@ public struct PeerRow: Sendable, Equatable, Identifiable {
     public var name: String
     public var address: String
     public var isOnline: Bool
-    /// "Node · Online · 1 subnet · 2 services".
+    /// "Node · Online · Local network · 1 subnet · 2 services", which wraps between its parts only.
     public var line: String
     /// The row as a screen reader says it.
     public var accessibleName: String
@@ -140,10 +140,14 @@ public struct LanSnapshot: Sendable {
         status.peer.host.address
     }
 
-    /// A peer's row: "Node · Online · 1 subnet · 2 services" and its address.
-    public func row(_ status: PeerStatus, _ text: LanText) -> PeerRow {
+    /// A peer's row: "Node · Online · 1 subnet · 2 services" and its address, with "Local
+    /// network" after "Online" where `isLocal`.
+    func row(_ status: PeerStatus, _ text: LanText, isLocal: Bool) -> PeerRow {
         let peer = status.peer
         var parts = [LanText.kindName(peer.kind), text.presenceLine(status.presence)]
+        if isLocal {
+            parts.append(Strings.peerLocal)
+        }
         if !peer.subnets.isEmpty {
             parts.append(
                 LanText.count(peer.subnets.count, Strings.subnetsOne, Strings.subnetsMany)
@@ -158,7 +162,7 @@ public struct LanSnapshot: Sendable {
             name: peer.name,
             address: address,
             isOnline: LanText.isOnline(status.presence),
-            line: parts.joined(separator: Strings.lineSeparator),
+            line: LanText.wrappingLine(parts),
             accessibleName: ([peer.name] + parts + [address])
                 .joined(separator: Strings.nameSeparator)
         )

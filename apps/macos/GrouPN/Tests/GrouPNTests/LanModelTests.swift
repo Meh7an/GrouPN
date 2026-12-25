@@ -42,12 +42,68 @@ struct LanModelTests {
                 == ["desk-01", "laptop-02", "nas-04", "phone-05", "phone-03"]
         )
         let nas = model.peers.rows[2]
-        #expect(nas.line == "Node · Online · 1 subnet · 3 services")
+        #expect(line(nas) == "Node · Online · 1 subnet · 3 services")
         #expect(nas.address == "10.66.0.24")
         #expect(nas.accessibleName == "nas-04, Node, Online, 1 subnet, 3 services, 10.66.0.24")
-        #expect(model.peers.rows[4].line == "Phone · Last seen 2 h ago")
+        #expect(line(model.peers.rows[4]) == "Phone · Last seen 2 h ago")
         #expect(!model.peers.rows[4].isOnline)
-        #expect(model.peers.rows[1].line == "Node · Online")
+        #expect(line(model.peers.rows[1]) == "Node · Online")
+    }
+
+    @Test func aRowsLineWrapsOnlyAfterASeparator() async {
+        let model = await model(Statuses.connected())
+
+        let pieces = model.peers.rows[2].line.split(separator: " ")
+
+        #expect(pieces.count == 4)
+        #expect(pieces.dropLast().allSatisfy { $0.hasSuffix("·") })
+    }
+
+    @Test func aPeerOnTheLocalNetworkSaysSoEverywhereAsTheStatusChanges() async {
+        let model = await model(Statuses.connected())
+        let nas = model.openDetail("nas-04")
+        #expect(nas.path == nil, "no hub is named")
+
+        model.apply(local(["10.66.0.24", "10.66.0.26"]))
+
+        let row = model.peers.rows[2]
+        #expect(line(row) == "Node · Online · Local network · 1 subnet · 3 services")
+        #expect(
+            row.accessibleName
+                == "nas-04, Node, Online, Local network, 1 subnet, 3 services, 10.66.0.24"
+        )
+        #expect(line(model.peers.rows[1]) == "Node · Online")
+        #expect(
+            model.trayPeers.items[2].label == "nas-04 · Online · Local network · 10.66.0.24"
+        )
+        #expect(nas.path == "Local network, encrypted")
+
+        model.apply(local([]))
+
+        #expect(nas.path == "Through home")
+        #expect(line(model.peers.rows[2]) == "Node · Online · 1 subnet · 3 services")
+    }
+
+    @Test func aPeerTheListHasAsOfflineIsNotOnTheLocalNetwork() async {
+        let model = await model(Statuses.connected())
+
+        model.apply(local(["10.66.0.25"]))
+
+        #expect(line(model.peers.rows[4]) == "Phone · Last seen 2 h ago")
+        #expect(model.trayPeers.items[4].label == "phone-03 · Last seen 2 h ago · 10.66.0.25")
+        #expect(model.openDetail("phone-03").path == "Through home")
+    }
+
+    /// A row's line with ordinary spaces.
+    private func line(_ row: PeerRow) -> String {
+        row.line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Connected to home alone, which reaches the peers at `addresses` over the local network.
+    private func local(_ addresses: [String]) -> AgentStatus {
+        var home = SampleHubs.three()[0]
+        home.lanDirect.peers = addresses
+        return SampleHubs.status([home])
     }
 
     @Test func searchMatchesANameOrAnAddress() async {

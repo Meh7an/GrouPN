@@ -89,6 +89,11 @@ public final class LanModel {
     /// The selected hub's name, which the pages show beside a way to change it; nil with one
     /// hub.
     public private(set) var hubName: String?
+    /// Its name for a peer's path, with one hub too.
+    private var pathHub: String?
+    /// The peers it reaches over the local network now, by overlay address. The status says it
+    /// as it changes, and the lists are up to `refreshInterval` old.
+    private var local: Set<String> = []
 
     public init(
         gateway: any AgentGateway,
@@ -191,6 +196,8 @@ public final class LanModel {
         setConnected(phase == .connected && !internet)
         setSavedMode(phase == .off || (phase == .connected && internet))
         hubName = status.namedHub
+        pathHub = status.selectedHub?.name
+        local = Set(status.selectedHub?.lanDirect.peers ?? [])
         let selected = status.selectedHub?.id
         if selected != hub {
             let isFirst = hub == nil
@@ -248,16 +255,30 @@ public final class LanModel {
         updateLoop()
     }
 
+    /// Whether a peer that the lists have as online is reached over the local network now.
+    fileprivate func isLocal(_ status: PeerStatus) -> Bool {
+        LanText.isOnline(status.presence) && local.contains(LanSnapshot.addressOf(status))
+    }
+
+    /// How the traffic to a peer goes: "Local network, encrypted" or "Through home"; nil from an
+    /// agent that names no hub.
+    fileprivate func path(_ status: PeerStatus) -> String? {
+        isLocal(status) ? Strings.peerPathLocal : pathHub.map(Strings.peerPathHub)
+    }
+
     /// The menu-bar menu's peers: the first `TrayPeers.limit` in the Peers view's order (online
     /// first, then by name), and "All 14 Peers…" when there are more.
     public var trayPeers: TrayPeers {
         guard let snapshot else { return TrayPeers() }
         let items = snapshot.peers.prefix(TrayPeers.limit).map { status in
-            let row = snapshot.row(status, text)
-            let parts = [row.name, text.presenceLine(status.presence), row.address]
+            let address = LanSnapshot.addressOf(status)
+            let parts = [
+                status.peer.name, text.presenceLine(status.presence),
+                isLocal(status) ? Strings.peerLocal : "", address,
+            ]
             return TrayPeer(
-                name: row.name,
-                address: row.address,
+                name: status.peer.name,
+                address: address,
                 label: parts.filter { !$0.isEmpty }.joined(separator: Strings.lineSeparator)
             )
         }
@@ -530,7 +551,7 @@ public final class PeersModel {
         guard let snapshot, let lan else { return [] }
         let query = trimmedQuery
         return snapshot.peers
-            .map { snapshot.row($0, lan.text) }
+            .map { snapshot.row($0, lan.text, isLocal: lan.isLocal($0)) }
             .filter { Self.matches($0, query) }
     }
 
@@ -670,6 +691,11 @@ public final class PeerDetailModel {
 
     public var address: String {
         status.map(LanSnapshot.addressOf) ?? ""
+    }
+
+    /// "Local network, encrypted" or "Through home".
+    public var path: String? {
+        status.flatMap(lan.path)
     }
 
     public var isPhone: Bool {

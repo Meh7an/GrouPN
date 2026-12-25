@@ -76,6 +76,7 @@ private struct PeerRowButton: View {
                     Text(row.line)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 8)
                 Text(row.address)
@@ -167,6 +168,18 @@ struct PeerDetailView: View {
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 52)
+            if let path = detail.path {
+                Divider().padding(.leading, 12)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Strings.peerPath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(path)
+                }
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            }
         }
         if detail.hasSubnets {
             VStack(alignment: .leading, spacing: 4) {

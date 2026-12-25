@@ -81,6 +81,16 @@ public struct LanText: Sendable {
         count == 1 ? one : many(count)
     }
 
+    /// A no-break space, by its number since it looks like any other.
+    private static let noBreak = String(UnicodeScalar(0xA0 as UInt8))
+
+    /// The parts of a row's line, which wraps between two of them and never inside one.
+    static func wrappingLine(_ parts: [String]) -> String {
+        parts
+            .map { $0.replacingOccurrences(of: " ", with: noBreak) }
+            .joined(separator: noBreak + Strings.lineSeparator.dropFirst())
+    }
+
     /// "10.66.0.24:445", as a copy puts it on the clipboard.
     public static func endpoint(_ address: String, _ port: UInt32) -> String {
         "\(address):\(port)"

@@ -129,6 +129,11 @@ final class FakeGateway: AgentGateway {
         var updatesFault: AgentCallError?
         var updatesReads = 0
         var autoUpdatesSet: [Bool] = []
+        var lanDirectSet: [Bool] = []
+        /// Answers SetLanDirect; by default it is done.
+        var lanDirectReply: Reply<Groupn_Agent_V1_SetLanDirectResponse> = {
+            .with { $0.done = Groupn_Agent_V1_Done() }
+        }
         var updateChecks = 0
         /// What Check Now finds, and how many reads after it still answer the old state.
         var checkFinds: (lag: Int, updates: Updates)?
@@ -225,6 +230,7 @@ final class FakeGateway: AgentGateway {
     var diagnosticsClients: [String] { state.withLock { $0.diagnosticsClients } }
     var updatesReads: Int { state.withLock { $0.updatesReads } }
     var autoUpdatesSet: [Bool] { state.withLock { $0.autoUpdatesSet } }
+    var lanDirectSet: [Bool] { state.withLock { $0.lanDirectSet } }
     var updateChecks: Int { state.withLock { $0.updateChecks } }
 
     /// Changes the fake's state, such as a reply, under its lock.
@@ -578,6 +584,16 @@ final class FakeGateway: AgentGateway {
             throw fault
         }
         return .with { $0.done = Groupn_Agent_V1_Done() }
+    }
+
+    func setLanDirect(_ enabled: Bool) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetLanDirectResponse
+    {
+        let reply = state.withLock {
+            $0.lanDirectSet.append(enabled)
+            return $0.lanDirectReply
+        }
+        return try await reply()
     }
 
     func checkForUpdates() async throws(AgentCallError) -> Groupn_Agent_V1_CheckForUpdatesResponse {

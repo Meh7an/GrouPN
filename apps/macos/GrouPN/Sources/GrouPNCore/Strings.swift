@@ -411,6 +411,8 @@ public enum Strings {
     static func presenceOnlineSeen(_ ago: String) -> String { "Online · seen \(ago)" }
     static func presenceLastSeen(_ ago: String) -> String { "Last seen \(ago)" }
     static let presenceNeverSeen = "Never seen"
+    /// A peer whose traffic goes over the LAN now, and not through the hub.
+    static let peerLocal = "Local network"
     static func agoSeconds(_ count: Int64) -> String { "\(count) s ago" }
     static func agoMinutes(_ count: Int64) -> String { "\(count) min ago" }
     static func agoHours(_ count: Int64) -> String { "\(count) h ago" }
@@ -460,6 +462,9 @@ public enum Strings {
     public static let peersEmptyBody = "When your admin adds a device, it shows up here."
     static func peersNoMatch(_ query: String) -> String { "No peers match \(query)." }
     public static let peerAddress = "Address"
+    public static let peerPath = "Path"
+    static let peerPathLocal = "Local network, encrypted"
+    static func peerPathHub(_ hub: String) -> String { "Through \(hub)" }
     static let publishedSubnetOne = "Published subnet"
     static let publishedSubnetMany = "Published subnets"
     static func subnetHint(_ peer: String) -> String {
@@ -903,6 +908,23 @@ public enum Strings {
     static let errorDiagnosticsNotSaved = "The diagnostics file couldn't be saved. Pick another place."
 
     // Settings
+    public static let settingsLocalNetwork = "Local Network"
+    public static let localNetworkSwitch = "Use the local network between devices"
+    static let localNetworkNote =
+        "Devices on the same network reach each other without the hub. The traffic stays encrypted."
+    static let localNetworkPause =
+        "Turning this off can pause traffic between them for a few seconds."
+    static let localNetworkBlocked = "This device can't use the local network now"
+    static let localNetworkNeedsNewerService =
+        "Using the local network needs a newer \(product) service."
+    static func hubLocalNetworkOff(_ hub: String) -> String { "\(hub) has this turned off" }
+    static func hubLocalNetworkOffBody(_ hub: String) -> String {
+        "Its devices reach each other through \(hub)."
+    }
+    static func hubTooOld(_ hub: String) -> String { "\(hub) needs a newer version" }
+    static func hubTooOldBody(_ hub: String) -> String {
+        "Until then its devices reach each other through \(hub)."
+    }
     public static let settingsUpdates = "Updates"
     public static let settingsAbout = "About"
     public static let updatesAutomatic = "Install updates automatically"

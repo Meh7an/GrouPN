@@ -67,6 +67,7 @@ public final class ShellModel {
     public let admin: AdminModel
     public let diagnostics: DiagnosticsModel
     public let adapters: AdaptersModel
+    public let localNetwork: LocalNetworkModel
 
     public private(set) var page = ShellPage.starting {
         didSet { pageChanged(from: oldValue) }
@@ -102,6 +103,7 @@ public final class ShellModel {
         local = LocalServicesModel(gateway: gateway)
         adapters = AdaptersModel(gateway: gateway, names: status.adapterNames)
         hubs = HubsModel(gateway: gateway)
+        localNetwork = LocalNetworkModel(gateway: gateway)
         firstRun.hubsNow = { [weak self] in
             guard let self else { return HubsNow() }
             return HubsNow(hubs: hubs.all, max: hubs.max, profile: self.status.profile)
@@ -359,6 +361,7 @@ public final class ShellModel {
         self.status.apply(status)
         hubs.apply(status)
         lan.apply(status)
+        localNetwork.apply(status)
         rules.apply(status)
         adapters.apply(status)
         admin.apply(status)

@@ -36,7 +36,10 @@ struct GrouPNApp: App {
         }
 
         Settings {
-            SettingsView(updates: AppState.shared.updates)
+            SettingsView(
+                updates: AppState.shared.updates,
+                localNetwork: AppState.shared.shell.localNetwork
+            )
         }
     }
 }
