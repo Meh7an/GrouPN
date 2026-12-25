@@ -17,7 +17,7 @@ path = "src/bin/uniffi-bindgen.rs"
 uniffi = { version = "0.33.0", features = ["cli"] }
 
 [target."cfg(unix)".dependencies]
-agent = { version = "0.3.1", path = "../../../agent" }
+agent = { version = "0.3.2",path = "../../../agent" }
 gotatun = { version = "0.11.0", features = ["device"] }
 libc = "0.2.191"
 overlay-core = { version = "0.1.0", path = "../../../core" }
@@ -27,7 +27,7 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "t
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 transport = { version = "0.1.0", path = "../../../transport" }
-wgframe = { version = "0.3.1", path = "../../../wgframe" }
+wgframe = { version = "0.3.2",path = "../../../wgframe" }
 
 [dev-dependencies]
 tempfile = "3.27.0"

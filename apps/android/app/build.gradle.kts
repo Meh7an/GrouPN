@@ -7,7 +7,7 @@ plugins {
 
 val minSdkLevel = 29
 
-val appVersion = "0.3.1"
+val appVersion = "0.3.2"
 
 val rustTargets = mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android")
 
