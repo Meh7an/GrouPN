@@ -945,7 +945,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_lan_direct_is_off_until_switched_and_kept_across_a_restart() {
+    async fn test_lan_direct_is_on_until_switched_and_kept_across_a_restart() {
         let state = tempfile::tempdir().unwrap();
         let switched = async |engine: &Engine, on: bool| {
             let mut status = engine.handle().unwrap().status();
@@ -956,13 +956,13 @@ mod tests {
                 .unwrap();
         };
         let engine = started(&state).await;
-        switched(&engine, false).await;
-        engine.set_lan_direct(true).await.unwrap();
         switched(&engine, true).await;
+        engine.set_lan_direct(false).await.unwrap();
+        switched(&engine, false).await;
         engine.shutdown().await;
 
         let engine = started(&state).await;
-        switched(&engine, true).await;
+        switched(&engine, false).await;
         engine.shutdown().await;
     }
 

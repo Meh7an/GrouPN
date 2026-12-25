@@ -64,6 +64,14 @@ To other apps the VPN is as metered as the network under it: on Wi-Fi they back 
 they do without it, and on mobile data they hold back. In the Internet and Full profiles that
 traffic goes through the hub.
 
+### Local network
+
+While you use the phone on Wi-Fi, it and your other devices on the same network reach each other
+without the hub, still encrypted ([usage.md](usage.md#local-network)). **Settings > Local network**
+turns that off. From Android 17 on it needs Android's permission for the local network. If you
+declined it, the same place offers **Allow local network access**, or **Open Android settings** once
+Android no longer asks; until then the traffic goes through the hub.
+
 ## Several hubs
 
 A phone can join up to 8 hubs and stay connected to several at once. **Hubs** in the Status menu

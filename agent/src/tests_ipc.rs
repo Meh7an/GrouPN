@@ -382,7 +382,11 @@ async fn test_bundles_previewed_phone_and_garbage_refused() {
         };
         assert_eq!(agent_error(Some(error)), expected);
     }
-    assert_eq!(place.saved(), Saved::default(), "a preview changes nothing");
+    let new_device = Saved {
+        lan_direct: Some(true),
+        ..Saved::default()
+    };
+    assert_eq!(place.saved(), new_device, "a preview changes nothing");
     served.stop().await;
 }
 
@@ -1224,13 +1228,13 @@ async fn test_restart_restores_profile_rules_and_connection() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn test_lan_direct_is_off_until_switched_shown_and_kept_across_a_restart() {
+async fn test_lan_direct_is_on_until_switched_shown_and_kept_across_a_restart() {
     let place = Place::new();
     let mut first = place.serve().await;
-    first.until(|status| status.lan_direct == Some(false)).await;
+    first.until(|status| status.lan_direct == Some(true)).await;
     let answer = first
         .client
-        .set_lan_direct(v1::SetLanDirectRequest { enabled: true })
+        .set_lan_direct(v1::SetLanDirectRequest { enabled: false })
         .await
         .unwrap()
         .into_inner();
@@ -1238,12 +1242,14 @@ async fn test_lan_direct_is_off_until_switched_shown_and_kept_across_a_restart()
         answer.result,
         Some(v1::set_lan_direct_response::Result::Done(v1::Done {}))
     );
-    first.until(|status| status.lan_direct == Some(true)).await;
-    assert_eq!(place.saved().lan_direct, Some(true));
+    first.until(|status| status.lan_direct == Some(false)).await;
+    assert_eq!(place.saved().lan_direct, Some(false));
     first.stop().await;
 
     let mut second = place.serve().await;
-    second.until(|status| status.lan_direct == Some(true)).await;
+    second
+        .until(|status| status.lan_direct == Some(false))
+        .await;
     second.stop().await;
 }
 

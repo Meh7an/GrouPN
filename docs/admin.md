@@ -101,8 +101,10 @@ sudo systemctl enable --now cdn-firewall.service
 
 ### Devices on one LAN
 
-Two devices on the same LAN can talk directly instead of through the hub, once both have it turned
-on (`groupn lan-direct on`; it is off by default). The hub names such devices to each other by
+Two devices on the same LAN talk directly instead of through the hub while both have **Use the local
+network between devices** on, in the app's settings or with `groupn lan-direct on`. It is on by
+default, except on a Linux device that updated from 0.3.1 or older, where it stays off until its user
+turns it on, because of the firewall rules named below. The hub names such devices to each other by
 default. To keep all traffic between devices on the hub, turn that off:
 
 ```sh
@@ -110,9 +112,9 @@ sudo groupn-server lan-direct off
 ```
 
 `lan-direct on` turns it back on. The running companion follows without a restart, and devices
-follow within about 20 seconds, or within 10 minutes while they cannot reach the hub. `groupn
-status` on a device then says that the hub has it turned off. A hub that does not forward between
-its devices names nobody either way.
+follow within about 20 seconds, or within 10 minutes while they cannot reach the hub. The app's
+settings and `groupn status` on a device then say that the hub has it turned off. A hub that does not
+forward between its devices names nobody either way.
 
 On the devices themselves, while this is on:
 
@@ -127,7 +129,8 @@ On the devices themselves, while this is on:
 - A Windows device keeps its traffic on the hub while it publishes subnets, or while forwarding or
   "weak host receive" is on for the `GrouPN` adapter.
 - An Android phone goes direct on Wi-Fi or Ethernet, never on mobile data, and only until a minute
-  after its screen goes off, to save battery.
+  after its screen goes off, to save battery. From Android 17 on it also needs Android's permission
+  for the local network; without it the phone does not announce itself, and its settings say so.
 
 ### Taking over a hub
 

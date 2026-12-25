@@ -129,7 +129,8 @@ pub struct Saved {
     /// M2.1); absent while there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<HubProfile>,
-    /// Whether LAN direct is on (v0.3 M3.3); absent until the user switches it.
+    /// Whether LAN direct is on (v0.3 M3.3): on from the start on a new device, and as the user
+    /// switched it since. Absent on one from before the setting until they switch it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_direct: Option<bool>,
     /// Fields a newer build wrote, kept for it.
@@ -151,10 +152,19 @@ pub enum Imported {
 }
 
 impl Saved {
-    /// Whether LAN direct is on: as the user left it, and off until they switch it, since the
-    /// apps have no switch for it yet.
+    /// The state of a device on its first run.
+    fn new_device() -> Self {
+        Self {
+            lan_direct: Some(true),
+            ..Self::default()
+        }
+    }
+
+    /// Whether LAN direct is on. A device from before the setting has it on, except on Linux:
+    /// its owner's firewall rules may name `groupn`, which do not cover the direct link, and an
+    /// update must not go past them on its own.
     pub fn lan_direct_on(&self) -> bool {
-        self.lan_direct.unwrap_or(false)
+        self.lan_direct.unwrap_or(!cfg!(target_os = "linux"))
     }
 
     /// The selected profile as a hub profile; `None` without one.
@@ -396,17 +406,25 @@ impl Store {
         &self.path
     }
 
-    /// Reads the saved state; a missing file is a first run. A file of the format before this
-    /// one is read as it is, its missing lists empty, and written in this format at the next
-    /// save. A file that cannot be read as either is moved to `agent.json.bad` and the agent
-    /// starts empty, so a damaged file never keeps the service from starting.
+    /// Reads the saved state; a missing file is a new device's first run, unless a damaged one
+    /// was set aside. A file of the format before this one is read as it is, its missing lists
+    /// empty, and written in this format at the next save. A file that cannot be read as either
+    /// is moved to `agent.json.bad` and the agent starts empty, so a damaged file never keeps
+    /// the service from starting.
     ///
     /// # Errors
     /// Returns the OS error when the file exists but cannot be read or set aside.
     pub fn load(&self) -> io::Result<Saved> {
+        let aside = self.path.with_extension("json.bad");
         let bytes = match fs::read(&self.path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Saved::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(if aside.exists() {
+                    Saved::default()
+                } else {
+                    Saved::new_device()
+                });
+            }
             Err(error) => return Err(error),
         };
         match serde_json::from_slice::<Saved>(&bytes) {
@@ -420,7 +438,6 @@ impl Store {
                     |error| error.to_string(),
                     |saved| format!("format {:?}", saved.format),
                 );
-                let aside = self.path.with_extension("json.bad");
                 error!(
                     "cannot read {} ({reason}); moved to {}, starting empty",
                     self.path.display(),
@@ -678,19 +695,81 @@ mod tests {
         assert_eq!(back, full_state_0_3());
     }
 
+    /// What a device from before the setting has until its user switches it.
+    const AFTER_AN_UPDATE: bool = !cfg!(target_os = "linux");
+
+    /// The file as 0.3.1, which does not know the setting, writes it back after reading it.
+    fn rewritten_by_0_3_1(store: &Store) {
+        let mut fields: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        let setting = fields.remove("lan_direct");
+        let mut state: Saved = serde_json::from_value(serde_json::Value::Object(fields)).unwrap();
+        assert_eq!(state.lan_direct, None);
+        if let Some(setting) = setting {
+            state.unknown.0.insert("lan_direct".to_owned(), setting);
+        }
+        store.save(&state).unwrap();
+    }
+
     #[test]
-    fn test_lan_direct_is_off_until_switched_and_then_as_saved() {
+    fn test_lan_direct_is_on_for_a_new_device_and_stays_so_through_a_rollback() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::in_dir(dir.path());
-        assert!(!store.load().unwrap().lan_direct_on());
-        for on in [true, false] {
-            let state = Saved {
-                lan_direct: Some(on),
+        let first = store.load().unwrap();
+        assert!(first.lan_direct_on());
+
+        store
+            .save(&Saved {
+                lan_direct: first.lan_direct,
                 ..saved()
-            };
-            store.save(&state).unwrap();
-            assert_eq!(store.load().unwrap(), state);
-            assert_eq!(state.lan_direct_on(), on);
+            })
+            .unwrap();
+        assert!(store.load().unwrap().lan_direct_on());
+
+        rewritten_by_0_3_1(&store);
+        let updated_again = store.load().unwrap();
+        assert_eq!(updated_again.lan_direct, Some(true));
+        assert!(updated_again.unknown.is_empty());
+    }
+
+    #[test]
+    fn test_lan_direct_after_an_update_is_the_systems_default_until_switched() {
+        for older in [STATE_0_2_5, STATE_0_3_0] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::in_dir(dir.path());
+            fs::write(store.path(), older).unwrap();
+
+            // Updated, saved, rolled back and updated again: nobody has switched it.
+            let updated = store.load().unwrap();
+            assert_eq!(updated.lan_direct_on(), AFTER_AN_UPDATE);
+            store.save(&updated).unwrap();
+            rewritten_by_0_3_1(&store);
+            let state = store.load().unwrap();
+            assert_eq!(state.lan_direct, None);
+            assert_eq!(state.lan_direct_on(), AFTER_AN_UPDATE);
+
+            for on in [true, false] {
+                let switched = Saved {
+                    lan_direct: Some(on),
+                    ..state.clone()
+                };
+                store.save(&switched).unwrap();
+                rewritten_by_0_3_1(&store);
+                assert_eq!(store.load().unwrap().lan_direct_on(), on);
+            }
+        }
+    }
+
+    #[test]
+    fn test_a_device_whose_file_was_damaged_is_not_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_dir(dir.path());
+        fs::write(store.path(), b"{ not json").unwrap();
+
+        for _ in 0..2 {
+            let state = store.load().unwrap();
+            assert_eq!(state.lan_direct, None);
+            assert_eq!(state.lan_direct_on(), AFTER_AN_UPDATE);
         }
     }
 
@@ -819,7 +898,11 @@ mod tests {
     #[test]
     fn test_load_without_a_file_is_empty() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(Store::in_dir(dir.path()).load().unwrap(), Saved::default());
+        let empty = Saved {
+            lan_direct: Some(true),
+            ..Saved::default()
+        };
+        assert_eq!(Store::in_dir(dir.path()).load().unwrap(), empty);
     }
 
     #[test]

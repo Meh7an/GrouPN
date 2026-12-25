@@ -211,9 +211,10 @@ peers.
 ### Devices on one LAN
 
 Two devices on the same LAN can send each other their traffic directly, on Linux, macOS, Windows and
-Android. Each device has one switch for this, for all its hubs, which the agent keeps in its state.
-It is off until the user turns it on (`groupn lan-direct on`); the apps do not show it yet. While it
-is off, the agent announces nothing, and all traffic between devices goes through the hub. Turning
+Android. Each device has one switch for this, for all its hubs, which the agent keeps in its state;
+the apps call it the local network. A new device starts with it on. In a state file from before the
+switch it is absent, which counts as on, and on Linux as off, since the owner's firewall rules may
+name `groupn`. While it is off, the agent announces nothing, and all traffic between devices goes through the hub. Turning
 it off withdraws what was announced and moves every direct peer back to its hub at once.
 
 While it is on, an agent tells each connected hub's companion, every 20 seconds and whenever its
@@ -251,7 +252,9 @@ Android keeps out of the VPN. The app reads every packet itself, so it hands tho
 peer's address to that link and the rest to the hub's. The interface keeps the hub path's MTU, so a
 packet over 1420 bytes for a direct peer is answered with ICMP "fragmentation needed", and the
 sender makes it smaller. A phone is direct only while it is in use: a minute after its screen goes
-off it tells the hubs that it has no LAN address and uses the hub path until the screen is on.
+off it tells the hubs that it has no LAN address and uses the hub path until the screen is on. It
+does the same from Android 17 on while the app lacks the permission for the local network, without
+which Android drops the packets and reports no error.
 
 - **Going direct.** The agent sends each peer a one-byte datagram every 2 seconds, through the
   direct link whichever way the traffic goes, and reads WireGuard's counters every second. Two

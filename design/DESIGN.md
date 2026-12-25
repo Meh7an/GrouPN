@@ -409,6 +409,7 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
   - Hub lines: "home has this turned off" / "Its devices reach each other through home."; "office needs a newer version" / "Until then its devices reach each other through office."
   - Linux without nftables: "This device can't use the local network yet" / "Install the nftables package. GrouPN tries again within 5 minutes."
   - Windows: "This device can't use the local network now" / "Windows is set to pass on traffic that isn't for this device. Traffic between devices goes through the hub."
+  - Any other cause, under the same title: "The link couldn't be opened. GrouPN tries again within 5 minutes."
   - Linux note: "Firewall rules that name groupn don't cover this link. Name groupn-d0 as well."
   - Older service: "Using the local network needs a newer GrouPN service."
   - Android 17: "Android doesn't let GrouPN use your local network" / "Until you allow it, traffic between your devices goes through the hub."; once Android no longer asks, "Allow it for GrouPN in Android's settings. Until then, traffic between your devices goes through the hub."
@@ -506,6 +507,21 @@ Fix with this work, because a second hub makes them visible:
 - Peers are keyed by name in `LanSnapshot.cs` (Windows) and `ui/PeersScreens.kt` (Android); duplicate names break them.
 - No rule form mentions ports yet, and the Windows form can't read them.
 
+### Local network: as built (v0.3 M3.3b)
+
+Paths as in the table above; models are in `windows/ViewModels`, `macos/GrouPN/Sources/GrouPNCore` and `linux/core/src`.
+
+| Part | Windows | macOS | Linux | Android |
+|---|---|---|---|---|
+| The words on Peers, a peer's page and in the tray | `Lan/LanViewModel.cs`, `Lan/TrayPeersViewModel.cs`, `PeerDetailView.xaml` | `Lan/LanModel.swift`, `LanViews.swift` | `lan/mod.rs`, `peers_view.rs` | `ui/LocalNetwork.kt`, `ui/PeersScreens.kt`; no peers in its tile |
+| The setting | `Settings/LocalNetworkViewModel.cs`, `SettingsView.xaml` | `Hubs/LocalNetworkModel.swift`, `SettingsView.swift` | `local_network.rs`, `preferences_view.rs` | `ui/LocalNetwork.kt`, `vpn/LocalNetworkPermission.kt` |
+
+- The state comes from the status as it changes; the peer list is up to 30 s old. A peer the list still has as offline shows as reached through the hub.
+- The agent words why a device can't use the local network (`LinkProblem` in `shared/src/direct.rs`), so every app says the same. It shows once, above the lines about hubs.
+- With an older service the Path row says "Through home".
+- Windows keeps its row style on a peer's page: the label beside the value, where the sheet has it above.
+- The Linux note names `groupn-d0`, the first hub's link. A second hub's is `groupn-d1`; `docs/admin.md` has the rule for all.
+
 ## Change log
 
 | Date | Change | Why | Decision IDs |
@@ -518,3 +534,4 @@ Fix with this work, because a second hub makes them visible:
 | 2026-12-23 | Several hubs: Hubs page, Hubs row on Status, Through field in rules, access per hub, tray submenu, Android section, handoff list for v0.3 M2.3 and M2.4. Linux copy casing recorded as title case, as shipped | v0.3 Phase 2; Mehran approved all screens | D030-D035 |
 | 2026-12-24 | Android updates: Updates group in Settings, permission sheet, two notifications, the store-installed look | v0.3 M2.7b; Mehran approved the page and both recommended choices | D036-D039 |
 | 2026-12-25 | Local network: words on Peers and in the tray, the Path row, the setting and its states, Android 17's permission | v0.3 M3.3a; Mehran approved all screens | D040-D043 |
+| 2026-12-25 | Local network as built: where it is in each app, and a sentence for any other cause that stops this device | v0.3 M3.3b; Mehran approved the sentence at the gate | none (two-way, no decision reopened) |

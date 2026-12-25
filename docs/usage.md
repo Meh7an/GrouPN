@@ -63,6 +63,19 @@ does not reach the network, and while GrouPN is off they say you are not connect
 sent to the network meanwhile. The service list is the exception: in the Internet profile and
 while off, it is the list saved at the last sync.
 
+## Local network
+
+Devices on the same network reach each other without the hub, which is faster; the traffic stays
+encrypted. A peer reached that way says **Local network** after **Online**, and its page shows it
+under **Path**. When the network between the two goes away, their traffic goes through the hub again
+within seconds.
+
+**Settings**, **Local network** (**Preferences** on Linux) turns this off for all hubs. Traffic between
+the devices can then pause for a few seconds. The same place says why it is not used: a hub that has it
+turned off or needs a newer version, or something on this device. It is on by default, except on a
+Linux device that updated from 0.3.1 or older. There, look at your firewall rules first: those that name
+`groupn` do not cover this link ([admin.md](admin.md#devices-on-one-lan)).
+
 ## My address and my services
 
 **Change address** moves this device to another free address on `10.66.0.0/24`. The tunnel
