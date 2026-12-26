@@ -128,6 +128,7 @@ public sealed partial class ShellViewModel : ObservableObject
                 Announced?.Invoke(this, sentence);
             }
         };
+        Lan.Announced += (_, sentence) => Announced?.Invoke(this, sentence);
         Hubs.Finished += (_, refusal) =>
         {
             if (Page != ShellPage.Hubs)

@@ -26,6 +26,14 @@ public sealed partial class PeerDetailView : UserControl, ILanHost
 
     public LanViewModel? Lan => Shell?.Lan;
 
+    private void OnCopyEntry(object sender, RoutedEventArgs args)
+    {
+        if (sender is Button { Tag: string address })
+        {
+            Shell?.Lan.CopyAddressCommand.Execute(address);
+        }
+    }
+
     private void OnCopyAddress(object sender, RoutedEventArgs args)
     {
         if (Shell?.Lan.Detail is { Address.Length: > 0 } detail)

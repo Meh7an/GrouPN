@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
-  A peer's page (design/screens/ScreenPeers.dc.html): presence, the address with Copy, the
-  subnets a node publishes, and its services; a phone gets the phone note instead. Back is the
-  title bar's back button, Alt+Left or Esc.
+  A peer's page (design/screens/ScreenAllPeers.dc.html): presence, the addresses with Copy, the
+  subnets a node publishes, and its services; a phone with the sing-box app gets a note instead.
+  Back is the title bar's back button, Alt+Left or Esc.
 -->
 <UserControl
     x:Class="GrouPN.Views.PeerDetailView"
@@ -14,10 +14,11 @@
 
     <Grid>
         <local:LanMessageView
+            Message="{x:Bind Shell.Lan.PeersMessage, Mode=OneWay}"
             Shell="{x:Bind Shell, Mode=OneWay}"
-            Visibility="{x:Bind Shell.Lan.IsMessageVisible, Mode=OneWay}" />
+            Visibility="{x:Bind Shell.Lan.IsPeersMessageVisible, Mode=OneWay}" />
 
-        <ScrollViewer Visibility="{x:Bind Shell.Lan.IsReady, Mode=OneWay}">
+        <ScrollViewer Visibility="{x:Bind Shell.Lan.IsPeersReady, Mode=OneWay}">
             <StackPanel Padding="16,12,16,16" Spacing="16">
                 <StackPanel Spacing="4">
                     <Grid ColumnSpacing="8">
@@ -45,11 +46,94 @@
                     Severity="Warning" />
                 <InfoBar
                     IsClosable="False"
-                    IsOpen="{x:Bind Shell.Lan.HasStaleError, Mode=OneWay}"
-                    Message="{x:Bind Shell.Lan.Error, Mode=OneWay}"
+                    IsOpen="{x:Bind Shell.Lan.HasStalePeersError, Mode=OneWay}"
+                    Message="{x:Bind Shell.Lan.StalePeersError, Mode=OneWay}"
                     Severity="Warning" />
 
-                <Border Style="{StaticResource GrouPNCardStyle}">
+                <!-- Where several hubs list peers: an entry per address, the subnets under them. -->
+                <Border
+                    Style="{StaticResource GrouPNCardStyle}"
+                    Visibility="{x:Bind Shell.Lan.Detail.HasEntries, Mode=OneWay}">
+                    <StackPanel>
+                        <ItemsControl
+                            IsTabStop="False"
+                            ItemsSource="{x:Bind Shell.Lan.Detail.Entries, Mode=OneWay}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="lan:AddressEntry">
+                                    <StackPanel>
+                                        <Rectangle
+                                            Height="1"
+                                            Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                            Visibility="{x:Bind local:LanFormat.Unless(IsFirst)}" />
+                                        <Grid
+                                            MinHeight="72"
+                                            Padding="0,8"
+                                            ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                <TextBlock
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Text="{x:Bind Label}"
+                                                    TextWrapping="Wrap" />
+                                                <TextBlock
+                                                    Style="{StaticResource GrouPNAddressTextStyle}"
+                                                    Text="{x:Bind Address}" />
+                                                <TextBlock
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Text="{x:Bind State}"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <Button
+                                                Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                AutomationProperties.Name="{x:Bind CopyName}"
+                                                Click="OnCopyEntry"
+                                                Content="{x:Bind vm:Strings.ActionCopy}"
+                                                Tag="{x:Bind Address}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <ItemsControl
+                            IsTabStop="False"
+                            ItemsSource="{x:Bind Shell.Lan.Detail.Subnets, Mode=OneWay}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="lan:SubnetGroup">
+                                    <StackPanel>
+                                        <Rectangle
+                                            Height="1"
+                                            Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                        <StackPanel Padding="0,8" Spacing="2">
+                                            <TextBlock
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind Label}"
+                                                TextWrapping="Wrap" />
+                                            <TextBlock
+                                                Style="{StaticResource GrouPNAddressTextStyle}"
+                                                Text="{x:Bind Lines}" />
+                                            <TextBlock
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind Hint}"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <Border
+                    Style="{StaticResource GrouPNCardStyle}"
+                    Visibility="{x:Bind local:LanFormat.Unless(Shell.Lan.Detail.HasEntries), Mode=OneWay}">
                     <StackPanel>
                         <Grid Style="{StaticResource GrouPNRowStyle}">
                             <Grid.ColumnDefinitions>
@@ -98,45 +182,57 @@
                     </StackPanel>
                 </Border>
 
-                <StackPanel
-                    Spacing="8"
-                    Visibility="{x:Bind Shell.Lan.Detail.HasSubnets, Mode=OneWay}">
-                    <TextBlock
-                        AutomationProperties.HeadingLevel="Level2"
-                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="{x:Bind Shell.Lan.Detail.SubnetsLabel, Mode=OneWay}" />
-                    <Border Style="{StaticResource GrouPNCardStyle}">
-                        <ItemsControl
-                            IsTabStop="False"
-                            ItemsSource="{x:Bind Shell.Lan.Detail.Subnets, Mode=OneWay}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="x:String">
-                                    <TextBlock
-                                        MinHeight="44"
-                                        Padding="0,12"
-                                        Style="{StaticResource GrouPNAddressTextStyle}"
-                                        Text="{x:Bind}" />
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </Border>
-                    <TextBlock
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Style="{StaticResource CaptionTextBlockStyle}"
-                        Text="{x:Bind Shell.Lan.Detail.SubnetHint, Mode=OneWay}"
-                        TextWrapping="WrapWholeWords" />
-                </StackPanel>
+                <ItemsControl
+                    IsTabStop="False"
+                    ItemsSource="{x:Bind Shell.Lan.Detail.Subnets, Mode=OneWay}"
+                    Visibility="{x:Bind Shell.Lan.Detail.IsSubnetsSectionVisible, Mode=OneWay}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="lan:SubnetGroup">
+                            <StackPanel Spacing="8">
+                                <TextBlock
+                                    AutomationProperties.HeadingLevel="Level2"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    Text="{x:Bind Label}" />
+                                <Border Style="{StaticResource GrouPNCardStyle}">
+                                    <ItemsControl IsTabStop="False" ItemsSource="{x:Bind Subnets}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="x:String">
+                                                <TextBlock
+                                                    MinHeight="44"
+                                                    Padding="0,12"
+                                                    Style="{StaticResource GrouPNAddressTextStyle}"
+                                                    Text="{x:Bind}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+                                <TextBlock
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind Hint}"
+                                    TextWrapping="WrapWholeWords" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
 
                 <StackPanel
                     Spacing="8"
-                    Visibility="{x:Bind Shell.Lan.Detail.IsServicesVisible, Mode=OneWay}">
+                    Visibility="{x:Bind Shell.Lan.Detail.IsServicesTitleVisible, Mode=OneWay}">
                     <TextBlock
                         AutomationProperties.HeadingLevel="Level2"
                         Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="{x:Bind vm:Strings.PeerServices}" />
+                        Text="{x:Bind Shell.Lan.Detail.ServicesTitle, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind Shell.Lan.Detail.ServicesNote, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords"
+                        Visibility="{x:Bind Shell.Lan.Detail.HasServicesNote, Mode=OneWay}" />
                     <Border
                         Style="{StaticResource GrouPNCardStyle}"
-                        Visibility="{x:Bind local:LanFormat.Unless(Shell.Lan.Detail.IsNoServicesVisible), Mode=OneWay}">
+                        Visibility="{x:Bind Shell.Lan.Detail.HasServices, Mode=OneWay}">
                         <ItemsControl
                             IsTabStop="False"
                             ItemsSource="{x:Bind Shell.Lan.Detail.Services, Mode=OneWay}">
@@ -159,7 +255,7 @@
                     Style="{StaticResource BodyTextBlockStyle}"
                     Text="{x:Bind vm:Strings.PhoneNote}"
                     TextWrapping="WrapWholeWords"
-                    Visibility="{x:Bind Shell.Lan.Detail.IsPhone, Mode=OneWay}" />
+                    Visibility="{x:Bind Shell.Lan.Detail.IsPhoneNoteVisible, Mode=OneWay}" />
 
                 <InfoBar
                     local:Live.Setting="Polite"

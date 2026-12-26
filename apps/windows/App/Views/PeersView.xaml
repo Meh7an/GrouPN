@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
-  The Peers view (design/screens/ScreenPeers.dc.html): search, the count, and one row per peer
-  with its presence as a word and a dot (filled online, hollow offline). A row opens its page.
+  The Peers view (design/screens/ScreenAllPeers.dc.html): search, the count, what a hub that is not
+  listed as usual needs said, and one row per device with its presence as a word and a dot (filled
+  online, dotted unknown, hollow offline) and its addresses. A row opens its page.
 -->
 <UserControl
     x:Class="GrouPN.Views.PeersView"
@@ -13,13 +14,14 @@
 
     <Grid>
         <local:LanMessageView
+            Message="{x:Bind Shell.Lan.PeersMessage, Mode=OneWay}"
             Shell="{x:Bind Shell, Mode=OneWay}"
-            Visibility="{x:Bind Shell.Lan.IsMessageVisible, Mode=OneWay}" />
+            Visibility="{x:Bind Shell.Lan.IsPeersMessageVisible, Mode=OneWay}" />
 
         <Grid
             Padding="16,12,16,0"
             RowSpacing="8"
-            Visibility="{x:Bind Shell.Lan.IsReady, Mode=OneWay}">
+            Visibility="{x:Bind Shell.Lan.IsPeersReady, Mode=OneWay}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -47,17 +49,66 @@
                 <HyperlinkButton
                     Grid.Column="1"
                     Command="{x:Bind Shell.ShowHubsCommand, Mode=OneWay}"
-                    Content="{x:Bind vm:Strings.ChangeHub}"
+                    Content="{x:Bind Shell.Lan.HubsLink, Mode=OneWay}"
                     Visibility="{x:Bind Shell.Lan.HasHubName, Mode=OneWay}" />
                 <local:RefreshButton Grid.Column="2" Shell="{x:Bind Shell, Mode=OneWay}" />
             </Grid>
 
-            <InfoBar
-                Grid.Row="2"
-                IsClosable="False"
-                IsOpen="{x:Bind Shell.Lan.HasStaleError, Mode=OneWay}"
-                Message="{x:Bind Shell.Lan.Error, Mode=OneWay}"
-                Severity="Warning" />
+            <StackPanel Grid.Row="2">
+                <InfoBar
+                    IsClosable="False"
+                    IsOpen="{x:Bind Shell.Lan.HasStalePeersError, Mode=OneWay}"
+                    Message="{x:Bind Shell.Lan.StalePeersError, Mode=OneWay}"
+                    Severity="Warning" />
+                <ItemsControl
+                    IsTabStop="False"
+                    ItemsSource="{x:Bind Shell.Lan.Peers.Notices, Mode=OneWay}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="lan:HubNotice">
+                            <Grid
+                                Padding="0,2,0,6"
+                                AutomationProperties.Name="{x:Bind Spoken}"
+                                ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    Margin="0,2,0,0"
+                                    VerticalAlignment="Top"
+                                    FontSize="16"
+                                    Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                                    Glyph="&#xE7BA;"
+                                    Visibility="{x:Bind IsWarning}" />
+                                <FontIcon
+                                    Margin="0,2,0,0"
+                                    VerticalAlignment="Top"
+                                    FontSize="16"
+                                    Glyph="&#xE946;"
+                                    Visibility="{x:Bind local:LanFormat.Unless(IsWarning)}" />
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock
+                                        Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                        Text="{x:Bind Title}"
+                                        TextWrapping="WrapWholeWords"
+                                        Visibility="{x:Bind IsWarning}" />
+                                    <TextBlock
+                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                        Text="{x:Bind Title}"
+                                        TextWrapping="WrapWholeWords"
+                                        Visibility="{x:Bind local:LanFormat.Unless(IsWarning)}" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource BodyTextBlockStyle}"
+                                        Text="{x:Bind Body}"
+                                        TextWrapping="WrapWholeWords" />
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
 
             <Grid Grid.Row="3">
                 <ListView
@@ -85,7 +136,13 @@
                                     <Ellipse
                                         Stroke="{ThemeResource TextFillColorSecondaryBrush}"
                                         StrokeThickness="1.5"
-                                        Visibility="{x:Bind local:LanFormat.Unless(IsOnline)}" />
+                                        Visibility="{x:Bind IsOffline}" />
+                                    <Ellipse
+                                        Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+                                        StrokeDashArray="0,1.9"
+                                        StrokeDashCap="Round"
+                                        StrokeThickness="1.5"
+                                        Visibility="{x:Bind IsUnknown}" />
                                 </Grid>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                     <TextBlock
@@ -97,10 +154,39 @@
                                         Text="{x:Bind Line}"
                                         TextWrapping="WrapWholeWords" />
                                 </StackPanel>
-                                <TextBlock
-                                    Grid.Column="2"
-                                    Style="{StaticResource GrouPNAddressTextStyle}"
-                                    Text="{x:Bind Address}" />
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                    <ItemsControl
+                                        IsTabStop="False"
+                                        ItemsSource="{x:Bind Addresses}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="lan:RowAddress">
+                                                <StackPanel
+                                                    HorizontalAlignment="Right"
+                                                    Orientation="Horizontal"
+                                                    Spacing="6">
+                                                    <TextBlock
+                                                        MaxWidth="88"
+                                                        VerticalAlignment="Center"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Text="{x:Bind Hub}"
+                                                        TextAlignment="Right"
+                                                        TextWrapping="Wrap"
+                                                        Visibility="{x:Bind HasHub}" />
+                                                    <TextBlock
+                                                        Style="{StaticResource GrouPNAddressTextStyle}"
+                                                        Text="{x:Bind Address}" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock
+                                        HorizontalAlignment="Right"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind More}"
+                                        Visibility="{x:Bind HasMore}" />
+                                </StackPanel>
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>

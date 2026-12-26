@@ -194,6 +194,7 @@
   <data name="PresenceOnlineSeen" xml:space="preserve"><value>Online · seen {0}</value><comment>{0}: how long ago, such as "48 s ago"</comment></data>
   <data name="PresenceLastSeen" xml:space="preserve"><value>Last seen {0}</value><comment>{0}: how long ago, or a date</comment></data>
   <data name="PresenceNeverSeen" xml:space="preserve"><value>Never seen</value></data>
+  <data name="PresenceUnknown" xml:space="preserve"><value>Unknown</value><comment>a device whose hub does not answer, and that no other hub has online</comment></data>
   <data name="PeerLocal" xml:space="preserve"><value>Local network</value><comment>after "Online": the peer is reached over the LAN now, not through the hub</comment></data>
   <data name="AgoSeconds" xml:space="preserve"><value>{0} s ago</value></data>
   <data name="AgoMinutes" xml:space="preserve"><value>{0} min ago</value></data>
@@ -248,8 +249,9 @@
   <data name="SubnetHint" xml:space="preserve"><value>Devices on {0}'s network, reached through {0}</value><comment>{0}: the peer's name</comment></data>
   <data name="PeerServices" xml:space="preserve"><value>Services</value></data>
   <data name="NoServicesAnnounced" xml:space="preserve"><value>{0} announces no services.</value><comment>{0}: the peer's name</comment></data>
-  <data name="PhoneNote" xml:space="preserve"><value>Phones run the sing-box app. They reach every device, and peers reach them while they are online. Phones don't announce services.</value></data>
+  <data name="PhoneNote" xml:space="preserve"><value>This phone runs the sing-box app. It reaches every device, and peers reach it while it is online. It doesn't announce services.</value></data>
   <data name="PeerGone" xml:space="preserve"><value>{0} is no longer on the peers list. An admin may have changed its address or removed it.</value><comment>{0}: the peer's name</comment></data>
+  <data name="PeerGoneOrHub" xml:space="preserve"><value>{0} is no longer on the peers list. Its hub may be disconnected, or an admin may have changed its address or removed it.</value><comment>PeerGone on a device with several hubs; {0}: the peer's name</comment></data>
 
   <!-- The Services view -->
   <data name="ServicesListName" xml:space="preserve"><value>Services list</value></data>
@@ -802,7 +804,7 @@
   <!-- Hubs (design/screens/ScreenHubs.dc.html); a hub's name shows as typed, without quotes -->
   <data name="HubsTitle" xml:space="preserve"><value>Hubs</value></data>
   <data name="HubsListName" xml:space="preserve"><value>Hubs, one selected</value></data>
-  <data name="HubsIntro" xml:space="preserve"><value>The selected hub sets your profile, exit route, peers and services. Other connected hubs carry their own LAN and the rules that use them.</value></data>
+  <data name="HubsIntro" xml:space="preserve"><value>The selected hub sets your profile, exit route and services. Other connected hubs carry their own LAN and the rules that use them.</value></data>
   <data name="ManageHubs" xml:space="preserve"><value>Manage hubs</value></data>
   <data name="ChangeHub" xml:space="preserve"><value>Change hub</value></data>
   <data name="AddHub" xml:space="preserve"><value>Add hub…</value></data>
@@ -889,11 +891,24 @@
   <data name="ThroughNote" xml:space="preserve"><value>If {0} can't be reached, {1} skips this rule.</value><comment>{0}: the hub; {1}: product</comment></data>
   <data name="ThroughNoteOff" xml:space="preserve"><value>{0} is off. {1} still uses it for this rule, without joining its LAN.</value><comment>{0}: the hub; {1}: product</comment></data>
   <data name="ThroughNoteRemoved" xml:space="preserve"><value>This rule does nothing until you add its hub again or pick another one here.</value></data>
-  <data name="OnHub" xml:space="preserve"><value>{0} on {1}</value><comment>{0}: "5 peers", "3 services" or "Online"; {1}: the hub</comment></data>
+  <data name="OnHub" xml:space="preserve"><value>{0} on {1}</value><comment>{0}: "5 peers", "3 services", "Online", "Services" or an address; {1}: the hub</comment></data>
+  <data name="OnHubs" xml:space="preserve"><value>{0} on {1} hubs</value><comment>{0}: "7 peers"; {1}: how many hubs, two or more</comment></data>
+  <data name="HubPeersUnknown" xml:space="preserve"><value>Its peers show as Unknown until it answers.</value></data>
+  <data name="HubPeersLater" xml:space="preserve"><value>Its peers show once it answers.</value></data>
+  <data name="HubPeersUnusedTitle" xml:space="preserve"><value>{0}'s peers aren't listed</value><comment>{0}: the hub</comment></data>
+  <data name="HubPeersUnusedBody" xml:space="preserve"><value>Your Internet profile doesn't use {0}'s LAN.</value><comment>{0}: the hub</comment></data>
+  <data name="MoreAddresses" xml:space="preserve"><value>{0} more</value><comment>{0}: how many addresses a row leaves out</comment></data>
+  <data name="MoreAddressesSpokenOne" xml:space="preserve"><value>1 more address</value></data>
+  <data name="MoreAddressesSpoken" xml:space="preserve"><value>{0} more addresses</value></data>
+  <data name="AddressOn" xml:space="preserve"><value>On {0}</value><comment>the label of a device's address; {0}: the hub</comment></data>
+  <data name="AddressOnAs" xml:space="preserve"><value>On {0}, as {1}</value><comment>{0}: the hub; {1}: the name the device has there</comment></data>
+  <data name="CopyAddressNamed" xml:space="preserve"><value>Copy {0}, {1}</value><comment>{0}: an address; {1}: its label, "On office"</comment></data>
+  <data name="ServicesOfSelected" xml:space="preserve"><value>Services show for the selected hub, {0}.</value><comment>on the page of a device that is not on it; {0}: the hub</comment></data>
+  <data name="NoServicesAnnouncedOn" xml:space="preserve"><value>{0} announces no services on {1}.</value><comment>{0}: the peer's name; {1}: the hub</comment></data>
   <data name="LevelOnlyWhileSelected" xml:space="preserve"><value>Only while {0} is selected</value></data>
   <data name="AccessOnlyWhileSelected" xml:space="preserve"><value>{0} · only while {1} is selected</value><comment>{0}: an access line; {1}: the hub</comment></data>
   <data name="AdminTitleFor" xml:space="preserve"><value>Admin for {0}</value></data>
-  <data name="AdminOtherHubNote" xml:space="preserve"><value>To manage another hub, select it first. That moves your profile, peers and services to it too.</value></data>
+  <data name="AdminOtherHubNote" xml:space="preserve"><value>To manage another hub, select it first. That moves your profile and services to it too.</value></data>
   <data name="AdminLockedHub" xml:space="preserve"><value>Admin locked when you selected another hub. Unlock it again to go on.</value></data>
 
   <!-- Add and replace a hub -->

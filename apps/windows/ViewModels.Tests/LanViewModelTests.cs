@@ -46,7 +46,7 @@ public sealed class LanViewModelTests
             model.Peers.Rows.Select(row => row.Name).ToList());
         var nas = model.Peers.Rows[2];
         Assert.AreEqual("Node · Online · 1 subnet · 3 services", Line(nas));
-        Assert.AreEqual("10.66.0.24", nas.Address);
+        Assert.AreEqual(new RowAddress("10.66.0.24", ""), nas.Addresses.Single());
         Assert.AreEqual(
             "nas-04, Node, Online, 1 subnet, 3 services, 10.66.0.24",
             nas.AccessibleName);
@@ -90,6 +90,7 @@ public sealed class LanViewModelTests
         model.Apply(Local("10.66.0.24", "10.66.0.26"));
 
         var nas = model.Peers.Rows[2];
+        model.OpenDetail(nas);
         Assert.AreEqual("Node · Online · Local network · 1 subnet · 3 services", Line(nas));
         Assert.AreEqual(
             "nas-04, Node, Online, Local network, 1 subnet, 3 services, 10.66.0.24",
@@ -110,9 +111,9 @@ public sealed class LanViewModelTests
     public void A_peer_the_list_has_as_offline_is_not_on_the_local_network()
     {
         var model = Model(Statuses.Connected());
-        model.OpenDetail(model.Peers.Rows[4]);
 
         model.Apply(Local("10.66.0.25"));
+        model.OpenDetail(model.Peers.Rows[4]);
 
         Assert.AreEqual("Phone · Last seen 2 h ago", Line(model.Peers.Rows[4]));
         Assert.AreEqual(
@@ -313,7 +314,7 @@ public sealed class LanViewModelTests
         Assert.AreEqual(2, twins.Count);
         foreach (var twin in twins)
         {
-            Assert.AreEqual(twin.Address, model.OpenDetail(twin).Address);
+            Assert.AreEqual(twin.Addresses[0].Address, model.OpenDetail(twin).Address);
         }
     }
 
@@ -326,33 +327,55 @@ public sealed class LanViewModelTests
 
         Assert.AreEqual("Node · Online · seen 48 s ago", nas.Subtitle);
         Assert.AreEqual("10.66.0.24", nas.Address);
-        CollectionAssert.AreEqual(new[] { "192.168.50.0/24" }, nas.Subnets.ToList());
-        Assert.AreEqual("Published subnet", nas.SubnetsLabel);
-        Assert.AreEqual("Devices on nas-04's network, reached through nas-04", nas.SubnetHint);
+        Assert.IsFalse(nas.HasEntries);
+        var subnets = nas.Subnets.Single();
+        Assert.IsTrue(nas.IsSubnetsSectionVisible);
+        CollectionAssert.AreEqual(new[] { "192.168.50.0/24" }, subnets.Subnets.ToList());
+        Assert.AreEqual("Published subnet", subnets.Label);
+        Assert.AreEqual("Devices on nas-04's network, reached through nas-04", subnets.Hint);
+        Assert.AreEqual("Services", nas.ServicesTitle);
         CollectionAssert.AreEqual(
             new[] { "File share", "Photos web app", "Media server" },
             nas.Services.Select(row => row.Name).ToList());
         Assert.IsTrue(nas.IsServicesVisible);
-        Assert.IsFalse(nas.IsPhone);
+        Assert.IsFalse(nas.IsPhoneNoteVisible);
 
         var laptop = Open(model, "laptop-02");
         Assert.AreEqual("Node · Online · seen 1 min ago", laptop.Subtitle);
-        Assert.IsFalse(laptop.HasSubnets);
+        Assert.IsEmpty(laptop.Subnets);
         Assert.IsTrue(laptop.IsNoServicesVisible);
         Assert.AreEqual("laptop-02 announces no services.", laptop.NoServicesText);
     }
 
     [TestMethod]
-    public void A_phones_page_has_the_phone_note_instead_of_services()
+    public void A_sing_box_phones_page_has_the_phone_note_instead_of_services()
     {
         var model = Model(Statuses.Connected());
 
         var phone = Open(model, "phone-03");
 
         Assert.AreEqual("Phone · Last seen 2 h ago", phone.Subtitle);
-        Assert.IsTrue(phone.IsPhone);
+        Assert.IsTrue(phone.IsPhoneNoteVisible);
         Assert.IsFalse(phone.IsServicesVisible);
         Assert.IsFalse(phone.IsNoServicesVisible);
+    }
+
+    [TestMethod]
+    public void A_phone_with_GrouPNs_app_has_no_note_and_only_the_services_it_announces()
+    {
+        var model = Model(Statuses.Connected());
+        var phone = Open(model, "phone-05");
+        Assert.IsFalse(phone.IsPhoneNoteVisible);
+        Assert.IsFalse(phone.IsServicesVisible);
+
+        var services = SampleLan.Services();
+        services.Services[0].Peer = "phone-05";
+        _gateway.ServicesReply = () =>
+            Task.FromResult(new ListServicesResponse { Services = services });
+        model.RefreshCommand.Execute(null);
+
+        Assert.IsTrue(phone.IsServicesVisible);
+        Assert.HasCount(1, phone.Services);
     }
 
     [TestMethod]

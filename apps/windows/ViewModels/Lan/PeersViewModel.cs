@@ -3,8 +3,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace GrouPN.ViewModels.Lan;
 
 /// <summary>
-/// The Peers view: search, "5 peers · 4 online" (or "5 peers on home · 4 online" where there are
-/// several hubs), and one row per peer.
+/// The Peers view: search, "7 peers on 2 hubs · 6 online" ("5 peers · 4 online" on a device with
+/// one hub), what a hub that is not listed as usual needs said, and one row per device.
 /// </summary>
 public sealed partial class PeersViewModel : ObservableObject
 {
@@ -17,17 +17,26 @@ public sealed partial class PeersViewModel : ObservableObject
         Render();
     }
 
-    /// <summary>The search text: a peer matches by name or address, ignoring case.</summary>
+    /// <summary>
+    /// The search text: a device matches by any of its names, ignoring case, by any address, or by
+    /// a hub.
+    /// </summary>
     [ObservableProperty]
     public partial string Query { get; set; } = "";
 
     [ObservableProperty]
     public partial IReadOnlyList<PeerRow> Rows { get; private set; } = [];
 
+    /// <summary>
+    /// What the view says about the hubs whose peers are not listed as they are now.
+    /// </summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<HubNotice> Notices { get; private set; } = [];
+
     [ObservableProperty]
     public partial string CountLine { get; private set; } = "";
 
-    /// <summary>The LAN holds no other peer yet.</summary>
+    /// <summary>No hub has another peer yet, and none has anything to say about that.</summary>
     [ObservableProperty]
     public partial bool IsEmpty { get; private set; }
 
@@ -42,25 +51,22 @@ public sealed partial class PeersViewModel : ObservableObject
 
     private void Render()
     {
-        var snapshot = _lan.Snapshot;
-        var peers = snapshot?.Peers ?? [];
-        var online = peers.Count(status => LanText.IsOnline(status.Presence));
-        CountLine = Names.Format(
-            Strings.PeersCount,
-            _lan.OnHub(LanText.Count(peers.Count, Strings.PeersOne, Strings.PeersMany)),
-            Names.Format(Strings.OnlineCount, online));
+        var shown = _lan.Shown;
         var query = Query.Trim();
-        Rows = snapshot is null
-            ? []
-            : [.. peers.Select(status => snapshot.Row(status, _lan.Text, _lan.IsLocal(status)))
-                .Where(row => Matches(row, query))];
-        IsEmpty = snapshot is not null && peers.Count == 0;
-        IsNoMatch = peers.Count > 0 && Rows.Count == 0;
+        CountLine = shown?.CountLine ?? "";
+        var rows = shown?.Rows(query) ?? [];
+        // The same rows again would drop the list's focus and scroll position.
+        if (!Rows.SequenceEqual(rows))
+        {
+            Rows = rows;
+        }
+        var notices = shown?.Notices ?? [];
+        if (!Notices.SequenceEqual(notices))
+        {
+            Notices = notices;
+        }
+        IsEmpty = shown is { All.Count: 0 } && notices.Count == 0;
+        IsNoMatch = shown?.All.Count > 0 && rows.Count == 0;
         NoMatchText = Names.Format(Strings.PeersNoMatch, query);
     }
-
-    private static bool Matches(PeerRow row, string query) =>
-        query.Length == 0
-        || row.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-        || row.Address.Contains(query, StringComparison.Ordinal);
 }

@@ -92,6 +92,11 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
             options => _client.ListPeersAsync(new ListPeersRequest(), options),
             cancellationToken);
 
+    public Task<ListDevicesResponse> ListDevicesAsync(CancellationToken cancellationToken) =>
+        Invoke(
+            options => _client.ListDevicesAsync(new ListDevicesRequest(), options),
+            cancellationToken);
+
     public Task<ListServicesResponse> ListServicesAsync(CancellationToken cancellationToken) =>
         Invoke(
             options => _client.ListServicesAsync(new ListServicesRequest(), options),

@@ -15,6 +15,7 @@
 
     <Grid>
         <local:LanMessageView
+            Message="{x:Bind Shell.Lan.ServicesMessage, Mode=OneWay}"
             Shell="{x:Bind Shell, Mode=OneWay}"
             Visibility="{x:Bind Shell.Lan.Services.IsMessageVisible, Mode=OneWay}" />
 

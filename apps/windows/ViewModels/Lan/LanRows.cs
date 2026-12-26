@@ -42,18 +42,6 @@ public enum ServiceAction
     None,
 }
 
-/// <summary>One row of the peers list.</summary>
-/// <param name="Line">
-/// "Node · Online · Local network · 1 subnet · 2 services", which wraps between its parts only.
-/// </param>
-/// <param name="AccessibleName">The row as a screen reader says it.</param>
-public sealed record PeerRow(
-    string Name,
-    string Address,
-    bool IsOnline,
-    string Line,
-    string AccessibleName);
-
 /// <summary>One announced service, in the Services view or on a peer's page.</summary>
 /// <param name="Detail">"TCP 445 · Reachable".</param>
 /// <param name="Note">"No answer at 09:02" for a service the last check did not reach.</param>

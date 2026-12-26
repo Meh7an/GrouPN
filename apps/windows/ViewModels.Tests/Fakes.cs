@@ -62,6 +62,12 @@ internal sealed class FakeGateway : IAgentGateway
     public Func<Task<ListPeersResponse>> PeersReply { get; set; } =
         () => Task.FromResult(new ListPeersResponse { Peers = SampleLan.Peers() });
 
+    /// <summary>Answers ListDevices; by default as an agent older than the call.</summary>
+    public Func<Task<ListDevicesResponse>> DevicesReply { get; set; } =
+        () => Task.FromException<ListDevicesResponse>(new AgentOutdatedException("", null));
+
+    public int DeviceReads { get; private set; }
+
     public Func<Task<ListServicesResponse>> ServicesReply { get; set; } =
         () => Task.FromResult(new ListServicesResponse { Services = SampleLan.Services() });
 
@@ -262,6 +268,12 @@ internal sealed class FakeGateway : IAgentGateway
     {
         PeerReads++;
         return PeersReply();
+    }
+
+    public Task<ListDevicesResponse> ListDevicesAsync(CancellationToken cancellationToken)
+    {
+        DeviceReads++;
+        return DevicesReply();
     }
 
     public Task<ListServicesResponse> ListServicesAsync(CancellationToken cancellationToken)
@@ -1211,9 +1223,16 @@ internal static class SampleLan
                 Peer("desk-01", DeviceKind.Node, 22, Online(At(9, 29, 48))),
                 Peer("laptop-02", DeviceKind.Node, 23, Online(At(9, 28, 50))),
                 Peer("nas-04", DeviceKind.Node, 24, Online(At(9, 29, 12)), "192.168.50.0/24"),
-                Peer("phone-05", DeviceKind.App, 26, Online(At(9, 29, 30))),
+                GroupnPhone(Peer("phone-05", DeviceKind.App, 26, Online(At(9, 29, 30)))),
             },
         };
+
+    /// <summary>The phone with GrouPN's app instead of sing-box.</summary>
+    private static PeerStatus GroupnPhone(PeerStatus phone)
+    {
+        phone.Peer.GroupnApp = true;
+        return phone;
+    }
 
     public static Reachability Reachable() =>
         new() { Reachable = new Reachability.Types.Reachable { CheckedAt = At(9, 29) } };

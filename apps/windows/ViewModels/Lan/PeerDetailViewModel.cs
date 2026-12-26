@@ -1,24 +1,25 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using GrouPN.Agent.V1;
 
 namespace GrouPN.ViewModels.Lan;
 
 /// <summary>
-/// A peer's page: its presence, address, published subnets and services. It follows each new
+/// A peer's page: its presence, addresses, published subnets and services. It follows each new
 /// read of the lists until it is closed.
 /// </summary>
 public sealed partial class PeerDetailViewModel : ObservableObject
 {
     private readonly EventHandler _onSnapshot;
-    private readonly string _address;
 
-    internal PeerDetailViewModel(LanViewModel lan, string name, string address)
+    /// <summary>
+    /// Where each hub lists the device. Its first address can change, so it is known by all.
+    /// </summary>
+    private IReadOnlyList<DeviceKey> _keys;
+
+    internal PeerDetailViewModel(LanViewModel lan, PeerRow row)
     {
         Lan = lan;
-        Name = name;
-        _address = address;
-        SubnetHint = Names.Format(Strings.SubnetHint, name);
-        NoServicesText = Names.Format(Strings.NoServicesAnnounced, name);
+        Name = row.Name;
+        _keys = [row.Key];
         _onSnapshot = (_, _) => Render();
         Lan.SnapshotChanged += _onSnapshot;
         Render();
@@ -27,85 +28,125 @@ public sealed partial class PeerDetailViewModel : ObservableObject
     /// <summary>The shared lists and their copy and open commands, for the page to bind.</summary>
     public LanViewModel Lan { get; }
 
-    public string Name { get; }
+    [ObservableProperty]
+    public partial string Name { get; private set; }
 
-    /// <summary>"Node · Online · seen 48 s ago".</summary>
+    /// <summary>
+    /// "Node · Online · seen 48 s ago"; without the time where each address has its own state.
+    /// </summary>
     [ObservableProperty]
     public partial string Subtitle { get; private set; } = "";
 
     [ObservableProperty]
     public partial string Address { get; private set; } = "";
 
-    /// <summary>"Local network, encrypted" or "Through home"; empty where no hub is named.</summary>
+    /// <summary>
+    /// "Local network, encrypted" or "Through home"; empty where no hub is named, and for a peer
+    /// whose hub does not answer.
+    /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPath))]
     public partial string Path { get; private set; } = "";
 
     public bool HasPath => Path.Length > 0;
 
+    /// <summary>
+    /// An entry per address where several hubs list peers, in place of <see cref="Address"/> and
+    /// <see cref="Path"/>.
+    /// </summary>
     [ObservableProperty]
-    public partial bool IsPhone { get; private set; }
+    [NotifyPropertyChangedFor(nameof(HasEntries), nameof(IsSubnetsSectionVisible))]
+    public partial IReadOnlyList<AddressEntry> Entries { get; private set; } = [];
+
+    public bool HasEntries => Entries.Count > 0;
 
     [ObservableProperty]
-    public partial IReadOnlyList<string> Subnets { get; private set; } = [];
+    [NotifyPropertyChangedFor(nameof(IsSubnetsSectionVisible))]
+    public partial IReadOnlyList<SubnetGroup> Subnets { get; private set; } = [];
+
+    /// <summary>With one hub the subnets have a section; else they stand under the entries.</summary>
+    public bool IsSubnetsSectionVisible => Subnets.Count > 0 && !HasEntries;
+
+    /// <summary>"Services", or "Services on home" where several hubs list peers.</summary>
+    [ObservableProperty]
+    public partial string ServicesTitle { get; private set; } = "";
 
     [ObservableProperty]
-    public partial bool HasSubnets { get; private set; }
-
-    /// <summary>"Published subnet" or "Published subnets".</summary>
-    [ObservableProperty]
-    public partial string SubnetsLabel { get; private set; } = "";
-
-    /// <summary>"Devices on nas-04's network, reached through nas-04".</summary>
-    public string SubnetHint { get; }
-
-    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasServices))]
     public partial IReadOnlyList<ServiceRow> Services { get; private set; } = [];
 
-    /// <summary>A node's services section shows; a phone gets the phone note instead.</summary>
+    public bool HasServices => Services.Count > 0;
+
+    /// <summary>
+    /// The services section shows; for a phone, only with GrouPN's app and a service announced.
+    /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsServicesTitleVisible))]
     public partial bool IsServicesVisible { get; private set; }
 
     [ObservableProperty]
     public partial bool IsNoServicesVisible { get; private set; }
 
-    public string NoServicesText { get; }
+    [ObservableProperty]
+    public partial string NoServicesText { get; private set; } = "";
 
-    /// <summary>The latest read no longer lists the peer: re-addressed or revoked.</summary>
+    /// <summary>
+    /// "Services show for the selected hub, home.", for a device that is not on it; else empty.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasServicesNote), nameof(IsServicesTitleVisible))]
+    public partial string ServicesNote { get; private set; } = "";
+
+    public bool HasServicesNote => ServicesNote.Length > 0;
+
+    public bool IsServicesTitleVisible => IsServicesVisible || HasServicesNote;
+
+    /// <summary>A phone with the sing-box app gets a note about it.</summary>
+    [ObservableProperty]
+    public partial bool IsPhoneNoteVisible { get; private set; }
+
+    /// <summary>The latest read no longer lists the peer.</summary>
     [ObservableProperty]
     public partial bool IsGone { get; private set; }
 
-    public string GoneText => Names.Format(Strings.PeerGone, Name);
+    [ObservableProperty]
+    public partial string GoneText { get; private set; } = "";
 
     /// <summary>Stops following the lists; the page was left.</summary>
     internal void Close() => Lan.SnapshotChanged -= _onSnapshot;
 
     private void Render()
     {
-        var snapshot = Lan.Snapshot;
-        if (snapshot?.Find(Name, _address) is not { } status)
+        var shown = Lan.Shown;
+        if (shown?.Find(_keys) is not { } device)
         {
             // Without a read (not connected), the page shows the LAN's own message instead.
-            IsGone = snapshot is not null;
+            IsGone = shown is not null;
+            GoneText = Names.Format(
+                Lan.HasHubName ? Strings.PeerGoneOrHub : Strings.PeerGone, Name);
             return;
         }
-        var peer = status.Peer;
+        var keys = Devices.KeysOf(device);
+        // A hub that lists it no more keeps its place, since that hub may only be off for now.
+        _keys = [.. keys, .. _keys.Where(key => keys.All(now => now.Hub != key.Hub))];
+        var page = shown.Page(device);
         IsGone = false;
-        Subtitle = string.Join(
-            Strings.LineSeparator,
-            LanText.KindName(peer.Kind),
-            Lan.Text.DetailPresenceLine(status.Presence));
-        Address = LanSnapshot.AddressOf(status);
-        Path = Lan.PathOf(status);
-        IsPhone = peer.Kind == DeviceKind.App;
-        Subnets = [.. peer.Subnets];
-        HasSubnets = Subnets.Count > 0;
-        SubnetsLabel = Subnets.Count == 1
-            ? Strings.PublishedSubnetOne
-            : Strings.PublishedSubnetMany;
-        Services = [.. snapshot.ServicesOf(Name)
-            .Select(entry => snapshot.Row(entry, Lan.Text, Lan.HubName))];
-        IsServicesVisible = !IsPhone;
-        IsNoServicesVisible = !IsPhone && Services.Count == 0;
+        Name = device.Name;
+        Subtitle = page.Subtitle;
+        Address = page.Address;
+        Path = page.Path;
+        // The same entries again would drop the focus of their Copy buttons.
+        if (!Entries.SequenceEqual(page.Entries))
+        {
+            Entries = page.Entries;
+        }
+        Subnets = page.Subnets;
+        ServicesTitle = page.ServicesTitle;
+        Services = page.Services;
+        IsServicesVisible = page.IsServicesVisible;
+        IsNoServicesVisible = page.IsServicesVisible && page.Services.Count == 0;
+        NoServicesText = page.NoServicesText;
+        ServicesNote = page.ServicesNote;
+        IsPhoneNoteVisible = page.IsPhoneNoteVisible;
     }
 }

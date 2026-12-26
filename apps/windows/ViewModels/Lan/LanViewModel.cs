@@ -9,11 +9,27 @@ using Phase = GrouPN.Agent.V1.ConnectionState.StateOneofCase;
 namespace GrouPN.ViewModels.Lan;
 
 /// <summary>
-/// The peers and services lists the Peers view, the Services view and a peer's page share. It
-/// reads them only while connected in LAN or Full, and again every
-/// <see cref="RefreshInterval"/> while one of those pages shows, or all the time while the tray
-/// menu lists the peers (<see cref="SetBackground"/>).
+/// What a LAN page shows while it has no lists: a title and a text, with the one action that
+/// helps.
 /// </summary>
+public sealed record MessagePage(
+    string Title,
+    string Body,
+    bool IsConnectVisible = false,
+    bool IsSwitchToLanVisible = false,
+    bool IsTryAgainVisible = false,
+    bool IsLoading = false);
+
+/// <summary>
+/// The peers and services lists the Peers view, the Services view and a peer's page share. It
+/// reads them again every <see cref="RefreshInterval"/> while one of those pages shows, or all the
+/// time while the tray menu lists the peers (<see cref="SetBackground"/>).
+/// </summary>
+/// <remarks>
+/// The services are the selected hub's, read only while it is connected in LAN or Full. The peers
+/// are every connected hub's. While the selected hub alone is connected, or with an agent that
+/// lists one hub, they come from that hub's own list, with its errors and its message pages.
+/// </remarks>
 public sealed partial class LanViewModel : ObservableObject
 {
     /// <summary>
@@ -41,11 +57,18 @@ public sealed partial class LanViewModel : ObservableObject
     private bool _savedMode;
     private int _fetchingSaved = -1;
     private string? _hub;
-    // The selected hub's name for a peer's path, with one hub too.
-    private string? _pathHub;
-    // The peers it reaches over the local network now, by overlay address. The status says it as
-    // it changes, and the lists are up to RefreshInterval old.
-    private HashSet<string> _local = [];
+    // The hubs as the last status has them.
+    private IReadOnlyList<ProfileStatus> _hubs = [];
+    // The peers of every connected hub; null before a read, and while the selected hub's own list
+    // is the one to show.
+    private DeviceList? _devices;
+    private string? _devicesError;
+    // The last answer came from an agent that lists the selected hub only.
+    private bool _isOlderAgent;
+    // Counts the changes of which hubs there are to list, so that an answer from before one is
+    // dropped.
+    private int _devicesGeneration;
+    private int _fetchingDevices = -1;
     private PeerList _knownPeers = new();
 
     public LanViewModel(
@@ -78,9 +101,13 @@ public sealed partial class LanViewModel : ObservableObject
     public LanSnapshot? Snapshot { get; private set; }
 
     /// <summary>
-    /// Raised when <see cref="Snapshot"/> changes, including to null, and when a peer's path does.
+    /// Raised when <see cref="Snapshot"/> or the devices of the hubs change, including to null, and
+    /// when a peer's path does.
     /// </summary>
     public event EventHandler? SnapshotChanged;
+
+    /// <summary>Raised with what a screen reader says about hubs that stopped answering.</summary>
+    public event EventHandler<string>? Announced;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsReady), nameof(IsMessageVisible))]
@@ -123,6 +150,42 @@ public sealed partial class LanViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool IsLoading { get; private set; }
+
+    /// <summary>The message the Services view shows for its state.</summary>
+    [ObservableProperty]
+    public partial MessagePage ServicesMessage { get; private set; } = new("", "");
+
+    /// <summary>
+    /// What the Peers view and a peer's page show. With one hub it is <see cref="State"/>. With
+    /// several, the page lists what there is, whichever of them answers.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPeersReady), nameof(IsPeersMessageVisible))]
+    public partial LanState PeersState { get; private set; } = LanState.NotConnected;
+
+    public bool IsPeersReady => PeersState == LanState.Ready;
+
+    public bool IsPeersMessageVisible => PeersState != LanState.Ready;
+
+    /// <summary>The message the Peers view and a peer's page show for their state.</summary>
+    [ObservableProperty]
+    public partial MessagePage PeersMessage { get; private set; } = new("", "");
+
+    /// <summary>
+    /// Why the last read of the peers failed, while the ones from an earlier read still show.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasStalePeersError))]
+    public partial string? StalePeersError { get; private set; }
+
+    public bool HasStalePeersError => StalePeersError is not null;
+
+    /// <summary>
+    /// The link beside the peers' count, to the Hubs page: "Manage hubs" while several are
+    /// connected.
+    /// </summary>
+    [ObservableProperty]
+    public partial string HubsLink { get; private set; } = Strings.ChangeHub;
 
     /// <summary>"Address copied", "Copied 10.66.0.24:445" for a moment after an action.</summary>
     [ObservableProperty]
@@ -182,8 +245,105 @@ public sealed partial class LanViewModel : ObservableObject
         {
             _ = FetchSavedAsync();
         }
+        FollowHubs([.. status.Profiles]);
         Render();
     }
+
+    // The peers of every hub
+
+    /// <summary>Whether a hub other than the selected one is connected, or on its way.</summary>
+    private static bool IsBeyondSelected(IEnumerable<ProfileStatus> hubs) =>
+        hubs.Any(hub => !hub.Selected && HubText.StateOf(hub) != HubState.Off);
+
+    /// <summary>
+    /// The peers come from every connected hub: more than the selected one is connected, and the
+    /// agent lists them.
+    /// </summary>
+    private bool ListsEveryHub => IsBeyondSelected(_hubs) && !_isOlderAgent;
+
+    private bool CanRead => _connected || IsBeyondSelected(_hubs);
+
+    /// <summary>
+    /// Takes the hubs, and reads the peers of every hub again as soon as one of them connects,
+    /// leaves or stops answering. The list before stays until then.
+    /// </summary>
+    private void FollowHubs(IReadOnlyList<ProfileStatus> hubs)
+    {
+        var before = _hubs;
+        _hubs = hubs;
+        if (!IsBeyondSelected(hubs))
+        {
+            _devices = null;
+            _devicesError = null;
+        }
+        if (!Paths(before).SequenceEqual(Paths(hubs)))
+        {
+            SnapshotChanged?.Invoke(this, EventArgs.Empty);
+        }
+        if ((IsBeyondSelected(before) || IsBeyondSelected(hubs))
+            && !Standing(before).SequenceEqual(Standing(hubs)))
+        {
+            _devicesGeneration++;
+            SnapshotChanged?.Invoke(this, EventArgs.Empty);
+            if (!UpdateLoop() && _loop is not null)
+            {
+                _ = FetchDevicesAsync();
+            }
+        }
+    }
+
+    /// <summary>What the rows and pages say of the hubs beside their lists.</summary>
+    private static IEnumerable<string> Paths(IEnumerable<ProfileStatus> hubs) =>
+        hubs.Select(hub => string.Join(
+            ' ',
+            (hub.LanDirect?.Peers ?? []).Order(StringComparer.Ordinal).Prepend(hub.Name)));
+
+    /// <summary>What the list of every hub's peers is made from.</summary>
+    private static IEnumerable<(string, HubState, bool, bool)> Standing(
+        IEnumerable<ProfileStatus> hubs) =>
+        hubs.Select(hub => (
+            hub.Id,
+            HubText.StateOf(hub),
+            hub.Selected,
+            hub.Connection?.Connected?.Selection?.Profile == Profile.Internet));
+
+    /// <summary>
+    /// The list the Peers view shows, every hub's or else the selected one's; null while it shows
+    /// a message.
+    /// </summary>
+    internal Devices? Shown
+    {
+        get
+        {
+            if (PeersStateNow() != LanState.Ready)
+            {
+                return null;
+            }
+            var list = ListsEveryHub && _devices is not null ? _devices
+                : Snapshot is { } own
+                    ? Devices.SelectedOnly(own, _hubs.FirstOrDefault(hub => hub.Selected))
+                : null;
+            return list is null ? null : new Devices(list, _hubs, Snapshot, Text);
+        }
+    }
+
+    private LanState StateNow() =>
+        _internet ? LanState.InternetProfile
+            : !_connected ? LanState.NotConnected
+            : Snapshot is not null ? LanState.Ready
+            : Error is not null ? LanState.Failed
+            : LanState.Loading;
+
+    private LanState PeersStateNow() =>
+        !ListsEveryHub ? StateNow()
+            // A hub this device is still connecting to has nothing to show yet.
+            : _devices is { } list
+                ? list.Hubs.Any(hub => hub.Listing != HubListing.Connecting)
+                    ? LanState.Ready
+                    : LanState.Loading
+            : StateNow() == LanState.Ready ? LanState.Ready
+            : _devicesError is null ? LanState.Loading
+            : LanState.Failed;
 
     /// <summary>
     /// The selected hub's name, which the pages show beside a way to change it; null with one
@@ -219,38 +379,9 @@ public sealed partial class LanViewModel : ObservableObject
             SavedNote = "";
             SetSnapshot(null);
         }
-        FollowPaths(status);
         HubName = HubText.SelectedOfSeveral(status.Profiles)?.Name;
         return isAnother;
     }
-
-    private void FollowPaths(AgentStatus status)
-    {
-        var selected = status.Profiles.FirstOrDefault(hub => hub.Selected);
-        HashSet<string> local = [.. selected?.LanDirect?.Peers ?? []];
-        if (_pathHub == selected?.Name && _local.SetEquals(local))
-        {
-            return;
-        }
-        _pathHub = selected?.Name;
-        _local = local;
-        SnapshotChanged?.Invoke(this, EventArgs.Empty);
-    }
-
-    /// <summary>
-    /// Whether a peer that the lists have as online is reached over the local network now.
-    /// </summary>
-    internal bool IsLocal(PeerStatus status) =>
-        LanText.IsOnline(status.Presence) && _local.Contains(LanSnapshot.AddressOf(status));
-
-    /// <summary>
-    /// How the traffic to a peer goes: "Local network, encrypted" or "Through home"; empty from
-    /// an agent that names no hub.
-    /// </summary>
-    internal string PathOf(PeerStatus status) =>
-        IsLocal(status) ? Strings.PeerPathLocal
-            : _pathHub is { } hub ? Names.Format(Strings.PeerPathHub, hub)
-            : "";
 
     /// <summary>
     /// Sets this device's own access level for a row's service from its menu, for the hub alone
@@ -340,12 +471,15 @@ public sealed partial class LanViewModel : ObservableObject
         _internet = false;
         SetConnected(false);
         SetSavedMode(false);
+        FollowHubs([]);
+        _isOlderAgent = false;
+        UpdateLoop();
         Render();
     }
 
     /// <summary>
-    /// Tells whether the Peers view, the Services view or a peer's page shows. While one does
-    /// and the LAN can be read, the lists are read now and every <see cref="RefreshInterval"/>.
+    /// Tells whether the Peers view, the Services view or a peer's page shows. While one does and
+    /// a hub can list its peers, the lists are read now and every <see cref="RefreshInterval"/>.
     /// </summary>
     public void SetActive(bool active)
     {
@@ -356,10 +490,10 @@ public sealed partial class LanViewModel : ObservableObject
         {
             _ = FetchSavedAsync();
         }
-        else if (shown && !started && _connected)
+        if (shown && !started && CanRead)
         {
             // The tray's reads already run the loop; a page that opens still reads now.
-            _ = FetchAsync();
+            _ = FetchListsAsync();
         }
     }
 
@@ -373,16 +507,23 @@ public sealed partial class LanViewModel : ObservableObject
         UpdateLoop();
     }
 
-    /// <summary>Opens the page of a row's peer, which its address tells from any other.</summary>
+    /// <summary>Opens the page of the device a row is about.</summary>
     public PeerDetailViewModel OpenDetail(PeerRow row)
     {
         Detail?.Close();
-        Detail = new PeerDetailViewModel(this, row.Name, row.Address);
+        Detail = new PeerDetailViewModel(this, row);
         return Detail;
     }
 
     [RelayCommand]
-    private Task RefreshAsync() => _savedMode ? FetchSavedAsync() : FetchAsync();
+    private Task RefreshAsync() =>
+        _savedMode ? Task.WhenAll(FetchSavedAsync(), FetchListsAsync()) : FetchListsAsync();
+
+    /// <summary>
+    /// Reads the peers of every hub and the selected hub's lists, both at once: the agent may wait
+    /// seconds for a slow hub.
+    /// </summary>
+    private Task FetchListsAsync() => Task.WhenAll(FetchDevicesAsync(), FetchAsync());
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task CopyAddressAsync(string address)
@@ -441,16 +582,16 @@ public sealed partial class LanViewModel : ObservableObject
         _generation++;
         Error = null;
         SetSnapshot(null);
-        UpdateLoop();
+        if (!UpdateLoop() && _loop is not null)
+        {
+            // Another hub kept the loop running; the selected one's lists are read now.
+            _ = FetchAsync();
+        }
     }
 
     private void Render()
     {
-        State = _internet ? LanState.InternetProfile
-            : !_connected ? LanState.NotConnected
-            : Snapshot is not null ? LanState.Ready
-            : Error is not null ? LanState.Failed
-            : LanState.Loading;
+        State = StateNow();
         OnPropertyChanged(nameof(HasStaleError));
         IsConnectVisible = State == LanState.NotConnected && _phase == Phase.Off;
         IsSwitchToLanVisible = State == LanState.InternetProfile;
@@ -473,12 +614,36 @@ public sealed partial class LanViewModel : ObservableObject
             LanState.Loading => ("", Strings.LanLoading),
             _ => ("", ""),
         };
+        ServicesMessage = new MessagePage(
+            MessageTitle,
+            MessageBody,
+            IsConnectVisible,
+            IsSwitchToLanVisible,
+            IsTryAgainVisible,
+            IsLoading);
+        RenderPeers();
+    }
+
+    private void RenderPeers()
+    {
+        var peersState = PeersStateNow();
+        PeersMessage = !ListsEveryHub ? ServicesMessage
+            : peersState == LanState.Failed
+                ? new MessagePage(
+                    Strings.LanFailedTitle, _devicesError ?? "", IsTryAgainVisible: true)
+            : new MessagePage("", Strings.LanLoading, IsLoading: true);
+        PeersState = peersState;
+        StalePeersError = peersState != LanState.Ready ? null
+            : ListsEveryHub ? _devicesError
+            : Error;
+        var on = _hubs.Count(hub => HubText.StateOf(hub) != HubState.Off);
+        HubsLink = on > 1 && !_isOlderAgent ? Strings.ManageHubs : Strings.ChangeHub;
     }
 
     /// <summary>Starts or stops the reading loop; true when it just started.</summary>
     private bool UpdateLoop()
     {
-        var run = (_active || _background) && _connected;
+        var run = (_active || _background) && CanRead;
         if (run == (_loop is not null))
         {
             return false;
@@ -498,7 +663,7 @@ public sealed partial class LanViewModel : ObservableObject
     {
         while (!cancellationToken.IsCancellationRequested)
         {
-            await FetchAsync();
+            await FetchListsAsync();
             try
             {
                 await _delay(RefreshInterval, cancellationToken);
@@ -510,7 +675,94 @@ public sealed partial class LanViewModel : ObservableObject
         }
     }
 
-    /// <summary>Reads both lists; one read at a time per generation.</summary>
+    private void UpdateRefreshing() =>
+        IsRefreshing = _fetching != -1 || _fetchingDevices != -1 || _fetchingSaved != -1;
+
+    /// <summary>
+    /// Reads the devices on every connected hub; one read at a time per generation.
+    /// </summary>
+    private async Task FetchDevicesAsync()
+    {
+        var generation = _devicesGeneration;
+        if (!IsBeyondSelected(_hubs) || _fetchingDevices == generation)
+        {
+            return;
+        }
+        _fetchingDevices = generation;
+        UpdateRefreshing();
+        try
+        {
+            var response = await _gateway.ListDevicesAsync(CancellationToken.None);
+            if (generation != _devicesGeneration)
+            {
+                return;
+            }
+            _isOlderAgent = false;
+            if (response.Error is { } error)
+            {
+                _devicesError = Names.For(error);
+            }
+            else
+            {
+                var list = response.Devices ?? new DeviceList();
+                AnnounceSilent(list);
+                _devicesError = null;
+                _devices = list;
+            }
+        }
+        catch (AgentOutdatedException)
+        {
+            if (generation == _devicesGeneration)
+            {
+                _isOlderAgent = true;
+                _devices = null;
+                _devicesError = null;
+            }
+        }
+        catch (AgentException)
+        {
+            if (generation == _devicesGeneration)
+            {
+                _devicesError = ProductInfo.Fill(Strings.ErrorUnavailable);
+            }
+        }
+        finally
+        {
+            if (_fetchingDevices == generation)
+            {
+                _fetchingDevices = -1;
+            }
+            UpdateRefreshing();
+            if (generation == _devicesGeneration)
+            {
+                SnapshotChanged?.Invoke(this, EventArgs.Empty);
+                Render();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Says once that a hub stopped answering. One the status has as down is announced with the
+    /// status.
+    /// </summary>
+    private void AnnounceSilent(DeviceList list)
+    {
+        if (!_active || _devices is not { } before)
+        {
+            return;
+        }
+        var silent = list.Hubs.Where(hub =>
+            hub.Listing == HubListing.LastKnown
+            && before.Hubs.Any(was => was.Id == hub.Id && was.Listing == HubListing.Current)
+            && !_hubs.Any(now =>
+                now.Id == hub.Id && HubText.StateOf(now) == HubState.Unreachable));
+        foreach (var hub in silent)
+        {
+            Announced?.Invoke(this, Names.Format(Strings.HubUnreachable, hub.Name));
+        }
+    }
+
+    /// <summary>Reads the selected hub's own lists; one read at a time per generation.</summary>
     private async Task FetchAsync()
     {
         var generation = _generation;
@@ -519,7 +771,7 @@ public sealed partial class LanViewModel : ObservableObject
             return;
         }
         _fetching = generation;
-        IsRefreshing = true;
+        UpdateRefreshing();
         try
         {
             var peers = await _gateway.ListPeersAsync(CancellationToken.None);
@@ -555,7 +807,7 @@ public sealed partial class LanViewModel : ObservableObject
             {
                 _fetching = -1;
             }
-            IsRefreshing = _fetching != -1;
+            UpdateRefreshing();
             if (generation == _generation)
             {
                 Render();
@@ -603,7 +855,7 @@ public sealed partial class LanViewModel : ObservableObject
             return;
         }
         _fetchingSaved = generation;
-        IsRefreshing = true;
+        UpdateRefreshing();
         try
         {
             var response = await _gateway.ListServicesAsync(CancellationToken.None);
@@ -630,7 +882,7 @@ public sealed partial class LanViewModel : ObservableObject
             {
                 _fetchingSaved = -1;
             }
-            IsRefreshing = _fetching != -1 || _fetchingSaved != -1;
+            UpdateRefreshing();
         }
     }
 

@@ -3,7 +3,8 @@ using GrouPN.Agent.V1;
 namespace GrouPN.ViewModels.Lan;
 
 /// <summary>
-/// One read of the peers and services lists, without this device, and the rows built from it.
+/// One read of the selected hub's peers and services lists, without this device, and the service
+/// rows built from it.
 /// </summary>
 public sealed class LanSnapshot
 {
@@ -47,47 +48,8 @@ public sealed class LanSnapshot
     public PeerStatus? Find(string name) =>
         Peers.FirstOrDefault(status => status.Peer.Name == name);
 
-    /// <summary>The peer at <paramref name="address"/>, while it is still the same one.</summary>
-    public PeerStatus? Find(string name, string address) =>
-        Peers.FirstOrDefault(status =>
-            AddressOf(status) == address && status.Peer.Name == name);
-
     public IEnumerable<ServiceEntry> ServicesOf(string peer) =>
         Services.Where(entry => entry.Peer == peer);
-
-    /// <summary>
-    /// A peer's row: "Node · Online · 1 subnet · 2 services" and its address, with "Local
-    /// network" after "Online" where <paramref name="isLocal"/>.
-    /// </summary>
-    public PeerRow Row(PeerStatus status, LanText text, bool isLocal)
-    {
-        var peer = status.Peer;
-        var parts = new List<string>
-        {
-            LanText.KindName(peer.Kind),
-            text.PresenceLine(status.Presence),
-        };
-        if (isLocal)
-        {
-            parts.Add(Strings.PeerLocal);
-        }
-        if (peer.Subnets.Count > 0)
-        {
-            parts.Add(LanText.Count(peer.Subnets.Count, Strings.SubnetsOne, Strings.SubnetsMany));
-        }
-        var services = ServicesOf(peer.Name).Count();
-        if (services > 0)
-        {
-            parts.Add(LanText.Count(services, Strings.ServicesOne, Strings.ServicesMany));
-        }
-        var address = AddressOf(status);
-        return new PeerRow(
-            peer.Name,
-            address,
-            LanText.IsOnline(status.Presence),
-            LanText.WrappingLine(parts),
-            string.Join(Strings.NameSeparator, parts.Prepend(peer.Name).Append(address)));
-    }
 
     /// <summary>
     /// A service's row, with the one action its state calls for. <paramref name="hub"/> names

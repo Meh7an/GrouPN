@@ -32,6 +32,12 @@ public interface IAgentGateway
     /// <summary>Lists every peer with its presence, read from the server now.</summary>
     Task<ListPeersResponse> ListPeersAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Lists the peers of every connected hub, one entry per device (revision 27). It waits a few
+    /// seconds at most for a slow hub.
+    /// </summary>
+    Task<ListDevicesResponse> ListDevicesAsync(CancellationToken cancellationToken);
+
     /// <summary>Lists every announced service with the server's last reachability check.</summary>
     Task<ListServicesResponse> ListServicesAsync(CancellationToken cancellationToken);
 

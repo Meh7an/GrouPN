@@ -46,6 +46,18 @@ public sealed class LanText(TimeProvider time, CultureInfo culture)
             : PresenceLine(presence);
 
     /// <summary>
+    /// <see cref="PresenceLine"/>, or "Unknown" for a device whose hub does not answer.
+    /// </summary>
+    public string DevicePresenceLine(Presence? presence) =>
+        presence is null ? Strings.PresenceUnknown : PresenceLine(presence);
+
+    /// <summary>
+    /// <see cref="DetailPresenceLine"/>, or "Unknown" for a device whose hub does not answer.
+    /// </summary>
+    public string DeviceDetailLine(Presence? presence) =>
+        presence is null ? Strings.PresenceUnknown : DetailPresenceLine(presence);
+
+    /// <summary>
     /// How long ago <paramref name="at"/> was: seconds, minutes or hours under a day, then the
     /// date in this device's time zone.
     /// </summary>

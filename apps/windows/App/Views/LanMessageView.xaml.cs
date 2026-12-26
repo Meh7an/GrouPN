@@ -1,5 +1,6 @@
 using GrouPN.Agent.V1;
 using GrouPN.ViewModels;
+using GrouPN.ViewModels.Lan;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -13,9 +14,22 @@ public sealed partial class LanMessageView : UserControl
         typeof(LanMessageView),
         new PropertyMetadata(null));
 
+    public static readonly DependencyProperty MessageProperty = DependencyProperty.Register(
+        nameof(Message),
+        typeof(MessagePage),
+        typeof(LanMessageView),
+        new PropertyMetadata(null));
+
     public LanMessageView()
     {
         InitializeComponent();
+    }
+
+    /// <summary>What to show: the Services view and the Peers view differ in it.</summary>
+    public MessagePage? Message
+    {
+        get => (MessagePage?)GetValue(MessageProperty);
+        set => SetValue(MessageProperty, value);
     }
 
     public ShellViewModel? Shell

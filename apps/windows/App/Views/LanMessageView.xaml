@@ -15,35 +15,35 @@
         <StackPanel Padding="24" VerticalAlignment="Center" Spacing="12">
             <ProgressRing
                 HorizontalAlignment="Left"
-                IsActive="{x:Bind Shell.Lan.IsLoading, Mode=OneWay}"
-                Visibility="{x:Bind Shell.Lan.IsLoading, Mode=OneWay}" />
+                IsActive="{x:Bind Message.IsLoading, Mode=OneWay}"
+                Visibility="{x:Bind Message.IsLoading, Mode=OneWay}" />
             <TextBlock
                 AutomationProperties.HeadingLevel="Level1"
                 Style="{StaticResource SubtitleTextBlockStyle}"
-                Text="{x:Bind Shell.Lan.MessageTitle, Mode=OneWay}"
+                Text="{x:Bind Message.Title, Mode=OneWay}"
                 TextWrapping="WrapWholeWords"
-                Visibility="{x:Bind local:LanFormat.IfText(Shell.Lan.MessageTitle), Mode=OneWay}" />
+                Visibility="{x:Bind local:LanFormat.IfText(Message.Title), Mode=OneWay}" />
             <TextBlock
                 local:Live.Setting="Polite"
                 Style="{StaticResource BodyTextBlockStyle}"
-                Text="{x:Bind Shell.Lan.MessageBody, Mode=OneWay}"
+                Text="{x:Bind Message.Body, Mode=OneWay}"
                 TextWrapping="WrapWholeWords" />
             <Button
                 Command="{x:Bind Shell.Status.HeroCommand, Mode=OneWay}"
                 Content="{x:Bind vm:Strings.ActionConnect}"
                 Style="{StaticResource AccentButtonStyle}"
-                Visibility="{x:Bind Shell.Lan.IsConnectVisible, Mode=OneWay}" />
+                Visibility="{x:Bind Message.IsConnectVisible, Mode=OneWay}" />
             <Button
                 Click="OnSwitchToLan"
                 Content="{x:Bind vm:Strings.SwitchToLan}"
                 IsEnabled="{x:Bind Shell.Status.CanSwitch, Mode=OneWay}"
                 Style="{StaticResource AccentButtonStyle}"
-                Visibility="{x:Bind Shell.Lan.IsSwitchToLanVisible, Mode=OneWay}" />
+                Visibility="{x:Bind Message.IsSwitchToLanVisible, Mode=OneWay}" />
             <Button
                 Command="{x:Bind Shell.Lan.RefreshCommand, Mode=OneWay}"
                 Content="{x:Bind vm:Strings.TryAgain}"
                 Style="{StaticResource AccentButtonStyle}"
-                Visibility="{x:Bind Shell.Lan.IsTryAgainVisible, Mode=OneWay}" />
+                Visibility="{x:Bind Message.IsTryAgainVisible, Mode=OneWay}" />
             <local:LocalServicesLink
                 Margin="0,12,0,0"
                 Shell="{x:Bind Shell, Mode=OneWay}"
