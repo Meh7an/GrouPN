@@ -126,7 +126,7 @@ fn ufw_enabled(host: &impl Host) -> bool {
 }
 
 /// The directory of the WireGuard config, which only root may enter.
-const WG_DIR: &str = "/etc/wireguard";
+pub(crate) const WG_DIR: &str = "/etc/wireguard";
 
 /// One `--peer NAME:node|app|android:HOST`: `app` is a sing-box phone, `android` a phone running
 /// GrouPN's Android app.

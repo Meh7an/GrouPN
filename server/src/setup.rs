@@ -394,6 +394,12 @@ impl<H: Host> Setup<'_, H> {
             self.install(install, &interface, backup)?;
             done.push(format!("installed GrouPN {}", self.plan.release.version));
         }
+        if self
+            .open_wg_dir()
+            .map_err(|error| ("opening WireGuard's folder to root", error))?
+        {
+            done.push(format!("{} set to mode 700", init::WG_DIR));
+        }
         let bundles = match &self.plan.hub {
             HubChange::Fresh(fresh) => {
                 let bundles = self.init(fresh, backup)?;
@@ -427,6 +433,22 @@ impl<H: Host> Setup<'_, H> {
         let hub = self.facts(&interface)?;
         self.record(&hub)?;
         Ok((hub, bundles))
+    }
+
+    /// Gives root back its own rights on an `/etc/wireguard` that lacks them (a host had it at
+    /// 600), and says whether it had to. The companion runs without `CAP_DAC_OVERRIDE`, so it
+    /// could not enter such a folder and would refuse every change, while this setup can.
+    fn open_wg_dir(&self) -> Result<bool, HostError> {
+        if !self.host.file_exists(Path::new(init::WG_DIR))? {
+            return Ok(false);
+        }
+        let mode = self.host.run(&["stat", "-L", "-c", "%a", init::WG_DIR])?;
+        if u32::from_str_radix(mode.trim(), 8).is_ok_and(|mode| mode & 0o700 == 0o700) {
+            return Ok(false);
+        }
+        self.host.run(&["chmod", "700", init::WG_DIR])?;
+        self.say(&format!("set {} to mode 700", init::WG_DIR));
+        Ok(true)
     }
 
     /// Writes [`SETUP_RECORD`] for the next survey: this run's release, the hub as it runs,
@@ -1204,6 +1226,37 @@ mod tests {
             manifest.reload,
             [vec!["ufw".to_owned(), "reload".to_owned()]]
         );
+    }
+
+    #[test]
+    fn test_a_wireguard_folder_root_cannot_enter_is_opened_before_the_companion_starts() {
+        let host = host(8443)
+            .with_dir(init::WG_DIR)
+            .with_run_output("stat", "600\n");
+        let (result, lines) = apply(&host, &fresh_plan(8443));
+
+        let opened = "/etc/wireguard set to mode 700".to_owned();
+        assert!(result.unwrap().done.contains(&opened));
+        assert!(lines.contains(&"set /etc/wireguard to mode 700".to_owned()));
+        let calls = host.take_calls();
+        let position = |wanted: &Call| calls.iter().position(|call| call == wanted).unwrap();
+        assert!(
+            position(&Call::Run("chmod 700 /etc/wireguard".to_owned()))
+                < position(&Call::unit(UnitAction::Start, COMPANION_UNIT))
+        );
+    }
+
+    #[test]
+    fn test_a_wireguard_folder_root_can_enter_keeps_its_mode() {
+        for mode in ["700\n", "755\n", "2750\n"] {
+            let host = host(8443)
+                .with_dir(init::WG_DIR)
+                .with_run_output("stat", mode);
+            let (result, _) = apply(&host, &fresh_plan(8443));
+            result.unwrap();
+            let runs = host.runs();
+            assert!(!runs.iter().any(|run| run.starts_with("chmod")), "{runs:?}");
+        }
     }
 
     #[test]
