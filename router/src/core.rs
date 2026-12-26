@@ -12,15 +12,16 @@ use std::{
     time::Duration,
 };
 
-use overlay_core::Route;
+use overlay_core::{Route, is_private};
 use shared::{AppId, ProfileId, Protocol};
 use tokio::{
     sync::mpsc,
     time::{Instant, sleep_until, timeout},
 };
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::{
+    app_paths::{Paths, Toward},
     direct,
     dns::{self, Answer, Query},
     exit::{DatagramReceiver, DatagramSender, Exit},
@@ -31,9 +32,10 @@ use crate::{
     owner::{self, FlowKey},
     packet::{self, Datagram},
     platform::{Platform, Wake},
+    router::Event,
     sniff::{self, QuicSniffer, STREAM_LIMIT, Sniff},
     stack::{Dispatch, flow::Ends},
-    table::{Flow, Flows, Subject, Table},
+    table::{Flow, Flows, Owner, Subject, Table},
 };
 
 /// How long a TCP flow waits for its client's first bytes before it is routed on its address.
@@ -142,6 +144,9 @@ pub struct Core<P, E: Exit> {
     pub exits: Exits<E>,
     pub flows: Arc<Flows>,
     pub counters: Counters,
+    /// The adapters that applications with an exception leave by.
+    pub paths: Paths,
+    events: mpsc::Sender<Event>,
     pool: Mutex<FakePool>,
     sessions: Mutex<HashMap<SessionKey, Session>>,
     next_session: AtomicU64,
@@ -268,12 +273,14 @@ fn is_noise(link: &Link, datagram: &Datagram<'_>) -> bool {
 }
 
 impl<P: Platform, E: Exit> Core<P, E> {
-    pub fn new(platform: P, exit: E, pool: FakePool) -> Self {
+    pub fn new(platform: P, exit: E, pool: FakePool, events: mpsc::Sender<Event>) -> Self {
         Self {
             platform,
             exits: Exits::new(exit),
             flows: Arc::default(),
             counters: Counters::default(),
+            paths: Paths::default(),
+            events,
             pool: Mutex::new(pool),
             sessions: Mutex::default(),
             next_session: AtomicU64::new(0),
@@ -312,35 +319,209 @@ impl<P: Platform, E: Exit> Core<P, E> {
             local: client,
             remote: destination,
         };
+        let owner = self.owner(&key).await;
+        let to_internet = fake || !is_private(*destination.ip());
         Some(Subject {
             protocol,
             destination,
             domain,
             fake,
-            owner: self.owner(&key).await,
+            owner: owner.app,
+            exception: owner.exception.filter(|_| to_internet),
         })
     }
 
-    /// The application a flow came from, found only while some application has a rule, and
-    /// never for a pinned address, which no rule decides. A platform whose table lags behind the
-    /// flow's first packet is asked again after a short wait, which only this flow sits out. An
-    /// owner known by other names is reported by the one that has a rule, if any.
-    async fn owner(&self, flow: &FlowKey) -> Option<AppId> {
-        let table = self.flows.table()?;
-        if !table.has_app_rules() || table.is_pinned_address(*flow.remote.ip()) {
-            return None;
+    /// The application a flow came from, found only while some application has a rule or an
+    /// adapter exception, and never for a pinned address, which neither decides. A platform whose
+    /// table lags behind the flow's first packet is asked again after a short wait, which only
+    /// this flow sits out. An owner known by other names is reported by the one that has a rule,
+    /// if any, and by the one that has an exception.
+    async fn owner(&self, flow: &FlowKey) -> Owner {
+        let named = self
+            .flows
+            .table()
+            .is_some_and(|table| table.names_apps() && !table.is_pinned_address(*flow.remote.ip()));
+        if !named {
+            return Owner::default();
         }
-        drop(table);
         let owners = self.platform.owners();
-        let owner = owner::resolve(owners, flow).await?;
-        let aliases = owners.aliases(&owner);
-        if aliases.is_empty() {
-            return Some(owner);
-        }
-        let Some(table) = self.flows.table() else {
-            return Some(owner);
+        let Some(owner) = owner::resolve(owners, flow).await else {
+            return Owner::default();
         };
-        Some(table.claim(&owner, &aliases).clone())
+        let aliases = owners.aliases(&owner);
+        match self.flows.table() {
+            Some(table) => table.claim(&owner, &aliases),
+            None => Owner {
+                app: Some(owner),
+                exception: None,
+            },
+        }
+    }
+
+    /// The adapters to dial `flow` by, one after another: each one its application prefers, then
+    /// the device-wide path. The caller dials by [`Tries::adapter`] and hands the outcome to
+    /// [`settle`](Self::settle) until that gives a result.
+    fn tries(&self, flow: &Flow, toward: Toward) -> Tries {
+        let preferred = match &flow.subject.exception {
+            Some(app) => self.paths.candidates(app, toward),
+            None => Vec::new(),
+        };
+        let mut left = preferred.into_iter();
+        Tries {
+            toward,
+            adapter: left.next(),
+            left,
+            failed: Vec::new(),
+        }
+    }
+
+    /// Takes the outcome of a dial by [`Tries::adapter`]: the flow's result, or `None` when the
+    /// caller must dial by the next one. The adapters that failed before one that worked are
+    /// passed over for a while; when none works, the target is at fault and nothing is. A target
+    /// that refuses a direct connection was reached, so no other path is tried. `proves` says
+    /// whether an opened connection shows that its path carries traffic, which a UDP socket does
+    /// not.
+    fn settle<T>(
+        &self,
+        flow: &Flow,
+        tries: &mut Tries,
+        proves: bool,
+        dialed: io::Result<T>,
+    ) -> Option<io::Result<T>> {
+        let toward = tries.toward;
+        let (Some(app), Some(adapter)) = (&flow.subject.exception, tries.adapter) else {
+            if let (Some(app), Ok(_)) = (&flow.subject.exception, &dialed) {
+                self.pass_over(app, tries);
+            }
+            return Some(dialed);
+        };
+        match dialed {
+            Ok(opened) if flow.leaves_by(adapter) => {
+                if proves && self.paths.worked(app, adapter, toward) {
+                    self.report_paths();
+                }
+                self.pass_over(app, tries);
+                return Some(Ok(opened));
+            }
+            Ok(_) => debug!(adapter, "a preferred adapter was lost while it was dialed"),
+            // Lost, not dead: it is no candidate until it is back.
+            Err(error) if error.kind() == io::ErrorKind::NetworkDown => {
+                debug!(%error, adapter, flow = %describe(flow), "a preferred adapter was lost");
+            }
+            Err(error)
+                if toward == Toward::Direct && error.kind() == io::ErrorKind::ConnectionRefused =>
+            {
+                return Some(Err(error));
+            }
+            // Its network answers but does not know the name, which another one may.
+            Err(error) if toward == Toward::Direct && error.kind() == io::ErrorKind::NotFound => {
+                debug!(%error, adapter, flow = %describe(flow), "a preferred adapter knows no name");
+            }
+            Err(error) => {
+                debug!(%error, adapter, flow = %describe(flow), "a preferred adapter failed");
+                tries.failed.push(adapter);
+            }
+        }
+        tries.adapter = tries.left.next();
+        None
+    }
+
+    fn pass_over(&self, app: &AppId, tries: &Tries) {
+        if self.paths.failed(app, &tries.failed, tries.toward) {
+            info!(
+                adapters = ?tries.failed,
+                toward = ?tries.toward,
+                "passing adapters over for an application"
+            );
+            self.report_paths();
+        }
+    }
+
+    /// Runs `dial`, which goes by `adapter`, and gives it up with `NetworkDown` as soon as that
+    /// adapter cannot carry traffic.
+    async fn unless_lost<T>(
+        &self,
+        adapter: Option<u32>,
+        dial: impl Future<Output = io::Result<T>>,
+    ) -> io::Result<T> {
+        let Some(adapter) = adapter else {
+            return dial.await;
+        };
+        tokio::select! {
+            dialed = dial => dialed,
+            () = self.flows.lost(adapter) => Err(io::ErrorKind::NetworkDown.into()),
+        }
+    }
+
+    /// Has the agent read the adapters passed over again.
+    fn report_paths(&self) {
+        let _ = self.events.try_send(Event::AppPathsChanged);
+    }
+
+    /// Dials a TCP flow's target through `profile`'s exit.
+    async fn hub_tcp(&self, flow: &Flow, profile: ProfileId) -> io::Result<E::Stream> {
+        let way = self.exits.way(profile).ok_or_else(no_exit)?;
+        let target = vpn_target(&flow.subject);
+        let mut tries = self.tries(flow, Toward::Hub(profile));
+        loop {
+            let exit = leaving_by(&way.exit, tries.adapter);
+            let dial = exit.connect_tcp(&target);
+            let dialed = self.unless_lost(tries.adapter, dial).await;
+            if let Some(result) = self.settle(flow, &mut tries, true, dialed) {
+                return result;
+            }
+        }
+    }
+
+    /// As [`hub_tcp`](Self::hub_tcp), for a UDP flow.
+    async fn hub_udp(
+        &self,
+        flow: &Flow,
+        profile: ProfileId,
+    ) -> io::Result<(E::Sender, E::Receiver)> {
+        let way = self.exits.way(profile).ok_or_else(no_exit)?;
+        let target = vpn_target(&flow.subject);
+        let mut tries = self.tries(flow, Toward::Hub(profile));
+        loop {
+            let exit = leaving_by(&way.exit, tries.adapter);
+            let dial = exit.connect_udp(&target);
+            let dialed = self.unless_lost(tries.adapter, dial).await;
+            if let Some(result) = self.settle(flow, &mut tries, true, dialed) {
+                return result;
+            }
+        }
+    }
+
+    /// Dials a TCP flow's target direct.
+    async fn direct_tcp(&self, flow: &Flow) -> io::Result<tokio::net::TcpStream> {
+        let mut tries = self.tries(flow, Toward::Direct);
+        loop {
+            let adapter = tries.adapter;
+            let dial = async {
+                let address = self.direct_address(&flow.subject, adapter).await?;
+                direct::tcp(&self.platform, adapter, address.into()).await
+            };
+            let dialed = self.unless_lost(adapter, dial).await;
+            if let Some(result) = self.settle(flow, &mut tries, true, dialed) {
+                return result;
+            }
+        }
+    }
+
+    /// Opens a UDP flow's socket to its target.
+    async fn direct_udp(&self, flow: &Flow) -> io::Result<tokio::net::UdpSocket> {
+        let mut tries = self.tries(flow, Toward::Direct);
+        loop {
+            let adapter = tries.adapter;
+            let open = async {
+                let address = self.direct_address(&flow.subject, adapter).await?;
+                direct::udp(&self.platform, adapter, address.into()).await
+            };
+            let opened = self.unless_lost(adapter, open).await;
+            if let Some(result) = self.settle(flow, &mut tries, false, opened) {
+                return result;
+            }
+        }
     }
 
     async fn tcp(&self, client: SocketAddrV4, destination: SocketAddrV4, mut ends: Ends) {
@@ -377,11 +558,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
 
     async fn carry(&self, flow: &mut Flow, ends: Ends, first: Vec<u8>) {
         while let Route::Vpn(profile) = flow.route {
-            let dialed = match self.exits.way(profile) {
-                Some(way) => way.exit.connect_tcp(&vpn_target(&flow.subject)).await,
-                None => Err(no_exit()),
-            };
-            match dialed {
+            match self.hub_tcp(flow, profile).await {
                 Ok(stream) => {
                     debug!(flow = %describe(flow), "tcp");
                     if let Err(error) = ends.carry(stream, first).await {
@@ -397,10 +574,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
         }
         debug!(flow = %describe(flow), "tcp");
         let dialed = match flow.route {
-            Route::Direct => match self.direct_address(&flow.subject).await {
-                Ok(address) => direct::tcp(&self.platform, address.into()).await,
-                Err(error) => Err(error),
-            },
+            Route::Direct => self.direct_tcp(flow).await,
             Route::Pinned => self.pinned_tcp(flow.subject.destination).await,
             Route::Vpn(_) | Route::Refuse => return ends.refuse(),
         };
@@ -450,11 +624,16 @@ impl<P: Platform, E: Exit> Core<P, E> {
         socket
     }
 
-    /// The real address of a flow sent direct; a FakeIP flow's name is resolved here.
-    async fn direct_address(&self, subject: &Subject) -> io::Result<SocketAddrV4> {
+    /// The real address of a flow sent direct by `adapter`, or on the device-wide path; a FakeIP
+    /// flow's name is resolved here, on the same path.
+    async fn direct_address(
+        &self,
+        subject: &Subject,
+        adapter: Option<u32>,
+    ) -> io::Result<SocketAddrV4> {
         match (&subject.domain, subject.fake) {
             (Some(name), true) => {
-                let address = direct::resolve(&self.platform, name).await?;
+                let address = direct::resolve(&self.platform, adapter, name).await?;
                 Ok(SocketAddrV4::new(address, subject.destination.port()))
             }
             _ => Ok(subject.destination),
@@ -481,7 +660,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
                     route = table.query_route(parsed.name(), &failed);
                 }
                 if reply.is_none() && route == Route::Direct {
-                    let forwarded = direct::forward(&self.platform, query, over_tcp).await;
+                    let forwarded = direct::forward(&self.platform, None, query, over_tcp).await;
                     reply = forwarded
                         .inspect_err(|error| debug!(%error, "a resolver did not answer"))
                         .ok();
@@ -636,11 +815,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
     /// Opens the flow's way out; `None` when it is refused.
     async fn open_udp(&self, flow: &mut Flow) -> io::Result<Option<Way<E>>> {
         while let Route::Vpn(profile) = flow.route {
-            let dialed = match self.exits.way(profile) {
-                Some(way) => way.exit.connect_udp(&vpn_target(&flow.subject)).await,
-                None => Err(no_exit()),
-            };
-            match dialed {
+            match self.hub_udp(flow, profile).await {
                 Ok((sender, receiver)) => return Ok(Some(Way::Vpn(sender, receiver))),
                 Err(error) => {
                     flow.fall_back();
@@ -650,8 +825,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
         }
         match flow.route {
             Route::Direct => {
-                let address = self.direct_address(&flow.subject).await?;
-                let socket = direct::udp(&self.platform, address.into()).await?;
+                let socket = self.direct_udp(flow).await?;
                 Ok(Some(Way::Direct(socket)))
             }
             Route::Pinned => {
@@ -708,6 +882,16 @@ impl<P: Platform, E: Exit> Core<P, E> {
     }
 }
 
+/// The adapters a flow is dialed by, one after another.
+struct Tries {
+    toward: Toward,
+    /// The one to dial by now; `None` is the device-wide path, which is tried last.
+    adapter: Option<u32>,
+    left: std::vec::IntoIter<u32>,
+    /// Those a dial failed through.
+    failed: Vec<u32>,
+}
+
 /// A UDP flow's way out.
 enum Way<E: Exit> {
     Vpn(E::Sender, E::Receiver),
@@ -737,6 +921,11 @@ async fn relay_direct(
             received = socket.recv(&mut buffer) => back(&buffer[..received?]),
         }
     }
+}
+
+/// `exit` with its dials kept on `adapter`, or as it is for the device-wide path.
+fn leaving_by<E: Exit>(exit: &E, adapter: Option<u32>) -> E {
+    adapter.map_or_else(|| exit.clone(), |adapter| exit.through(adapter))
 }
 
 /// Why a flow for a profile with no exit was not dialed: its exit counts as down.

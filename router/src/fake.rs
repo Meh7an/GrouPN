@@ -496,6 +496,12 @@ pub struct FakePlatform {
     /// How many times [`Platform::release_apps`] was asked.
     pub released: AtomicU32,
     pub path: watch::Sender<PhysicalPath>,
+    /// Each adapter a socket was kept on by [`Platform::bind_to`], failed ones included.
+    pub kept_on: Mutex<Vec<u32>>,
+    /// The adapters that are up but carry nothing.
+    pub dead: Mutex<Vec<u32>>,
+    /// The adapters named last by [`Platform::prefer_adapters`].
+    pub preferred: Mutex<Vec<u32>>,
 }
 
 impl FakePlatform {
@@ -526,6 +532,15 @@ impl FakePlatform {
 fn refusal(refuse: &AtomicBool) -> io::Result<()> {
     if refuse.load(Ordering::Relaxed) {
         Err(io::ErrorKind::PermissionDenied.into())
+    } else {
+        Ok(())
+    }
+}
+
+/// Fails as a dial through an adapter that carries nothing does.
+fn carries(dead: &Mutex<Vec<u32>>, adapter: u32) -> io::Result<()> {
+    if dead.lock().unwrap().contains(&adapter) {
+        Err(io::ErrorKind::TimedOut.into())
     } else {
         Ok(())
     }
@@ -584,6 +599,15 @@ impl Platform for Arc<FakePlatform> {
         Ok(())
     }
 
+    fn bind_to(&self, _socket: &Socket, _domain: Domain, adapter: u32) -> io::Result<()> {
+        self.kept_on.lock().unwrap().push(adapter);
+        carries(&self.dead, adapter)
+    }
+
+    fn prefer_adapters(&self, adapters: &[u32]) {
+        *self.preferred.lock().unwrap() = adapters.to_vec();
+    }
+
     fn bind_overlay(&self, _socket: &Socket, domain: Domain) -> io::Result<()> {
         assert_eq!(domain, Domain::IPV4, "pins are IPv4");
         self.overlay_binds.fetch_add(1, Ordering::Relaxed);
@@ -626,13 +650,40 @@ struct ExitState {
     tls_dials: AtomicU32,
     /// Whether the DoH server closes after each reply.
     one_shot: AtomicBool,
+    /// The adapter of each dial, `None` for the device-wide path.
+    adapters: Mutex<Vec<Option<u32>>>,
+    /// The adapters the exit does not answer through.
+    dead: Mutex<Vec<u32>>,
+    /// The adapters whose dials never end.
+    silent: Mutex<Vec<u32>>,
 }
 
-/// An exit whose targets send [`VPN`] and then echo.
+/// An exit whose targets send [`VPN`] and then echo, with the adapter its dials are kept on.
 #[derive(Debug, Clone, Default)]
-pub struct FakeExit(Arc<ExitState>);
+pub struct FakeExit(Arc<ExitState>, Option<u32>);
 
 impl FakeExit {
+    pub fn adapters(&self) -> Vec<Option<u32>> {
+        self.0.adapters.lock().unwrap().clone()
+    }
+
+    pub fn block(&self, adapters: &[u32]) {
+        *self.0.dead.lock().unwrap() = adapters.to_vec();
+    }
+
+    pub fn silence(&self, adapters: &[u32]) {
+        *self.0.silent.lock().unwrap() = adapters.to_vec();
+    }
+
+    async fn wait(&self) {
+        let silent = self
+            .1
+            .is_some_and(|adapter| self.0.silent.lock().unwrap().contains(&adapter));
+        if silent {
+            std::future::pending::<()>().await;
+        }
+    }
+
     pub fn targets(&self) -> Vec<Target> {
         self.0.targets.lock().unwrap().clone()
     }
@@ -650,6 +701,10 @@ impl FakeExit {
     }
 
     fn dial(&self) -> io::Result<()> {
+        self.0.adapters.lock().unwrap().push(self.1);
+        if let Some(adapter) = self.1 {
+            carries(&self.0.dead, adapter)?;
+        }
         if self.0.failing.load(Ordering::Relaxed) {
             Err(io::ErrorKind::ConnectionRefused.into())
         } else {
@@ -670,9 +725,14 @@ impl Exit for FakeExit {
 
     const MAX_DATAGRAM: usize = 1000;
 
+    fn through(&self, adapter: u32) -> Self {
+        Self(Arc::clone(&self.0), Some(adapter))
+    }
+
     async fn connect_tcp(&self, target: &Target) -> io::Result<DuplexStream> {
         self.record(target);
         self.dial()?;
+        self.wait().await;
         let (near, mut far) = duplex(1 << 16);
         tokio::spawn(async move {
             far.write_all(VPN).await?;

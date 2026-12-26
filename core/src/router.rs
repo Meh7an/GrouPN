@@ -33,11 +33,18 @@
 //! addresses only. An *always* one makes the TUN take all traffic in every mode and on every OS
 //! ([`RouterPlan::port_capture`]), since its traffic goes to any address. A query to port 53 is
 //! answered by the router itself before any rule, so no port rule moves DNS.
+//!
+//! Adapter exceptions (v0.3 M4.1) decide no route: they say which network adapter an application's
+//! connections leave by, which only the router can do for one application. So the router must see
+//! all of that application's flows in every mode, as for an *always* application rule, and no
+//! *never* range is left out of the capture ([`RouterPlan::excepted`]).
 
 use std::{fmt, net::Ipv4Addr, num::NonZeroU16, str::FromStr};
 
 use serde::Serialize;
-use shared::{AppPlatform, ProfileId, Protocol, RoutingRule, RuleEntry, RuleListKind, RuleLists};
+use shared::{
+    AppId, AppPlatform, ProfileId, Protocol, RoutingRule, RuleEntry, RuleListKind, RuleLists,
+};
 
 use crate::rules::{self, AppMatcher, Matcher, Verdict, cidr_text};
 
@@ -287,11 +294,14 @@ pub struct RouterPlan {
     /// The pinned services, sorted and without duplicates.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<ServicePin>,
-    /// Whether the TUN takes all traffic only because an *always* application rule needs the
-    /// router to see every flow's owner. Then every flow no pin or rule claims goes direct,
-    /// whatever the mode.
+    /// Whether the TUN takes all traffic only because an *always* application rule or an adapter
+    /// exception needs the router to see every flow's owner. Then every flow no pin or rule
+    /// claims goes direct, whatever the mode.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub app_capture: bool,
+    /// The applications with an adapter exception, whose flows must all reach the router.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub excepted: Vec<AppId>,
     /// Whether the TUN takes all traffic for an *always* port rule, whatever the mode.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub port_capture: bool,
@@ -306,8 +316,14 @@ pub struct RouterPlan {
 }
 
 impl RouterPlan {
-    /// Builds the rule set for one state.
+    /// Builds the rule set for one state, with no adapter exceptions.
     pub fn new(input: RouterInput<'_>) -> Self {
+        Self::with_exceptions(input, Vec::new())
+    }
+
+    /// Builds the rule set for one state, where the applications in `excepted` have an adapter
+    /// exception.
+    pub fn with_exceptions(input: RouterInput<'_>, excepted: Vec<AppId>) -> Self {
         let RouterInput {
             lists,
             mode,
@@ -329,7 +345,7 @@ impl RouterPlan {
         let private = Ipv4Addr::new(192, 168, 0, 1);
 
         let always_app = rules::apps(lists).any(|(_, list)| list == RuleListKind::Always);
-        let app_capture = apps_capture_all && always_app;
+        let app_capture = apps_capture_all && (always_app || !excepted.is_empty());
         let port_capture = rules::has_always_port(lists);
         let mut hubs: Vec<(Ipv4Addr, u8)> =
             hub_addresses.iter().map(|&address| (address, 32)).collect();
@@ -341,9 +357,10 @@ impl RouterPlan {
             // An *always* application rule decides before an address rule, so no *never* range
             // may leave the capture while the router has to tell applications apart. A port rule
             // decides after it, so for one alone they may.
+            let tells_apps = app_capture || !excepted.is_empty();
             let never = rules::excludable_never_networks(lists)
                 .into_iter()
-                .filter(|&network| !app_capture && !rules::holds(FAKE_IP_NETWORK, network));
+                .filter(|&network| !tells_apps && !rules::holds(FAKE_IP_NETWORK, network));
             let excluded = hubs.iter().copied().chain(never).map(cidr_text).collect();
             (SPLIT_DEFAULT.map(str::to_owned).to_vec(), excluded)
         } else {
@@ -410,6 +427,7 @@ impl RouterPlan {
             fake_ip_domains,
             pins,
             app_capture,
+            excepted,
             port_capture,
             entries,
             unmatched: policy.route([], public, up),
@@ -1091,6 +1109,65 @@ mod tests {
         }
         assert!(!app_plan(&always, Mode::Full, false).app_capture);
         assert!(!app_plan(&RuleLists::new(), Mode::Full, true).app_capture);
+    }
+
+    fn excepting(lists: &RuleLists, mode: Mode, apps_capture_all: bool) -> RouterPlan {
+        RouterPlan::with_exceptions(
+            RouterInput {
+                lists,
+                mode,
+                tunnel: TunnelState::Up,
+                when_down: WhenDown::Wait,
+                exit: Some(EXIT),
+                others_up: &[],
+                hub_addresses: &[SERVER],
+                pins: &[],
+                apps_capture_all,
+            },
+            vec!["/usr/bin/firefox".parse().unwrap()],
+        )
+    }
+
+    #[test]
+    fn test_plan_an_exception_alone_captures_everything_where_the_platform_needs_it() {
+        for mode in Mode::ALL {
+            let plan = excepting(&RuleLists::new(), mode, true);
+
+            assert!(plan.app_capture, "{mode:?}");
+            assert!(plan.captures_all());
+            assert_eq!(plan.excepted.len(), 1);
+            assert_eq!(
+                plan.unmatched,
+                app_plan(&RuleLists::new(), mode, false).unmatched,
+                "an exception decides no route"
+            );
+        }
+    }
+
+    #[test]
+    fn test_plan_an_exception_captures_nothing_where_the_platform_marks_applications() {
+        for mode in [Mode::Off, Mode::Lan] {
+            let plan = excepting(&RuleLists::new(), mode, false);
+
+            assert!(!plan.app_capture);
+            assert!(plan.tun_routes.is_empty(), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn test_plan_an_exception_keeps_never_ranges_in_the_capture_on_every_platform() {
+        let never = lists(&[], &["198.51.100.0/24"]);
+
+        for capture in [true, false] {
+            let plan = excepting(&never, Mode::Full, capture);
+
+            assert_eq!(plan.excluded_routes, ["203.0.113.10/32"], "{capture}");
+        }
+        assert!(
+            app_plan(&never, Mode::Full, false)
+                .excluded_routes
+                .contains(&"198.51.100.0/24".to_owned())
+        );
     }
 
     #[test]

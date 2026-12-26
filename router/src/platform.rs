@@ -84,14 +84,48 @@ pub enum AppGroup {
     /// The applications of the *always* rules that name this profile, or none for the selected
     /// one: their traffic must enter the TUN.
     Always(Option<ProfileId>),
+    /// One application with an adapter exception, whatever list it is on: its internet traffic
+    /// must enter the TUN, since only the router can give one application an adapter.
+    Own {
+        /// The application, by [`AppGroup::own`]'s digest of its identifier.
+        app: u64,
+        /// Whether it also has an *always* rule, so that it must not go past a missing TUN.
+        always: bool,
+    },
+}
+
+/// What a platform's marks do with the traffic of a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Marking {
+    /// It keeps to the physical network.
+    Direct,
+    /// It enters the TUN, and goes nowhere while there is none.
+    Tun,
+    /// Its internet traffic enters the TUN, and goes as if unmarked while there is none.
+    TunWhileUp,
 }
 
 impl AppGroup {
-    /// The rule list the group's rules are on.
-    pub const fn list(self) -> RuleListKind {
+    /// The group of the one application `app`, which has an adapter exception. The digest
+    /// (FNV-1a) is the same on every run, so a program placed before a restart stays in it.
+    pub fn own(app: &AppId, always: bool) -> Self {
+        const BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+        const PRIME: u64 = 0x0100_0000_01b3;
+        let digest = app.as_str().bytes().fold(BASIS, |digest, byte| {
+            (digest ^ u64::from(byte)).wrapping_mul(PRIME)
+        });
+        Self::Own {
+            app: digest,
+            always,
+        }
+    }
+
+    /// What marks do with the group's traffic.
+    pub const fn marking(self) -> Marking {
         match self {
-            Self::Never => RuleListKind::Never,
-            Self::Always(_) => RuleListKind::Always,
+            Self::Never => Marking::Direct,
+            Self::Always(_) | Self::Own { always: true, .. } => Marking::Tun,
+            Self::Own { always: false, .. } => Marking::TunWhileUp,
         }
     }
 }
@@ -106,11 +140,11 @@ impl From<Verdict> for AppGroup {
 }
 
 /// The groups whose applications' traffic a platform marks itself, each with one of its
-/// application rules.
+/// application rules, or with its own application for [`AppGroup::Own`].
 ///
 /// A flow that still reaches the TUN is attributed to its group through [`Platform::owners`],
 /// which names that rule: the router then decides it as it decides the rule's own application.
-/// Nothing is marked for a group that has no application rule.
+/// Nothing is marked for a group that has none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppMarks(BTreeMap<AppGroup, AppId>);
 
@@ -131,9 +165,9 @@ impl AppMarks {
     }
 
     /// Whether any group's traffic must enter the TUN.
-    pub fn has_always(&self) -> bool {
+    pub fn need_tun(&self) -> bool {
         self.groups()
-            .any(|group| matches!(group, AppGroup::Always(_)))
+            .any(|group| group.marking() != Marking::Direct)
     }
 
     /// Whether no group has an application rule.
@@ -256,6 +290,30 @@ pub trait Platform: Send + Sync + 'static {
     /// # Errors
     /// Returns why the OS refused.
     fn bind(&self, socket: &Socket, domain: Domain) -> io::Result<()>;
+
+    /// Keeps `socket` of family `domain` on the network adapter with interface `adapter`, which an
+    /// application with an adapter exception prefers, whatever the routes and the device-wide
+    /// adapter say.
+    ///
+    /// # Errors
+    /// Returns why the OS refused, or `Unsupported` where the platform has no such binding.
+    fn bind_to(&self, socket: &Socket, domain: Domain, adapter: u32) -> io::Result<()> {
+        let _ = (socket, domain, adapter);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    /// Names the adapters [`bind_to`](Self::bind_to) may be asked for from now on, so that the
+    /// platform has their DNS servers in memory for [`resolvers_of`](Self::resolvers_of).
+    fn prefer_adapters(&self, adapters: &[u32]) {
+        let _ = adapters;
+    }
+
+    /// The DNS servers of the network adapter with interface `adapter`, asked through it. Like
+    /// [`resolvers`](Self::resolvers), which is the default, it must answer from memory.
+    fn resolvers_of(&self, adapter: u32) -> Vec<SocketAddr> {
+        let _ = adapter;
+        self.resolvers()
+    }
 
     /// Keeps `socket` of family `domain` on the WireGuard interface, so that a pinned flow leaves
     /// with this device's overlay address, whatever the routes say. The router only asks for IPv4.

@@ -21,7 +21,7 @@ use tokio::{
 };
 
 use crate::{
-    Error, Event, Router, TUN,
+    AppFailure, AppPaths, Error, Event, Marking, Router, TUN, Toward,
     core::MAX_UDP_FLOWS,
     dns,
     fake::{Asked, DOH_ANSWER, FakeExit, FakePlatform, Host, Outcome, PROFILE, VPN},
@@ -571,7 +571,7 @@ async fn test_a_lost_tun_resets_the_platform_and_never_clears_it() {
     );
     assert!(
         matches!(asked.last(), Some(Asked::Configure(wanted))
-        if wanted.app_marks.has_always()),
+        if wanted.app_marks.need_tun()),
         "the marks are configured again: {asked:?}"
     );
     assert_eq!(rig.platform.released.load(Ordering::Relaxed), 0);
@@ -1159,6 +1159,218 @@ async fn test_rules_for_another_profile_have_a_group_of_their_own() {
     assert!(marks.groups().eq(groups));
     let own = marks.rule(AppGroup::Always(Some(OTHER))).unwrap().as_str();
     assert!(["/apps/work", "/apps/also"].contains(&own), "{own}");
+}
+
+const EXCEPTED_APP: &str = "/apps/wifi";
+const WIFI: u32 = 3;
+const USB: u32 = 4;
+
+/// A plan where [`EXCEPTED_APP`] has an adapter exception.
+fn excepting_plan(lists: &RuleLists, mode: Mode, apps_capture_all: bool) -> RouterPlan {
+    RouterPlan::with_exceptions(
+        RouterInput {
+            lists,
+            mode,
+            tunnel: TunnelState::Up,
+            when_down: WhenDown::Wait,
+            exit: Some(PROFILE),
+            others_up: &[],
+            hub_addresses: &[Ipv4Addr::new(203, 0, 113, 10)],
+            pins: &[],
+            apps_capture_all,
+        },
+        vec![EXCEPTED_APP.parse().unwrap()],
+    )
+}
+
+fn preferring(adapters: &[u32], ready: &[u32]) -> AppPaths {
+    AppPaths {
+        apps: vec![(EXCEPTED_APP.parse().unwrap(), adapters.to_vec())],
+        ready: ready.to_vec(),
+    }
+}
+
+/// A rig where [`EXCEPTED_APP`] prefers `adapters`, all of them ready.
+async fn excepting_rig(mode: Mode, adapters: &[u32]) -> Rig {
+    let rig = Rig::applied(&excepting_plan(&sample(), mode, true)).await;
+    rig.router.set_app_paths(preferring(adapters, adapters));
+    rig
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_an_excepted_apps_direct_flow_leaves_by_its_adapter_and_no_others_does() {
+    for mode in Mode::ALL {
+        let rig = excepting_rig(mode, &[WIFI]).await;
+        let mut host = rig.platform.host();
+        let name = host.address("never.example");
+
+        rig.direct(&mut host, name);
+        assert!(rig.platform.kept_on.lock().unwrap().is_empty(), "{mode:?}");
+        from_app(&rig, &mut host, Some(EXCEPTED_APP));
+        rig.direct(&mut host, name);
+
+        // One socket asks for the name and one connects, both on the preferred adapter.
+        assert_eq!(*rig.platform.kept_on.lock().unwrap(), [WIFI, WIFI]);
+        assert_eq!(*rig.platform.preferred.lock().unwrap(), [WIFI]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_an_excepted_apps_flow_through_the_hub_dials_it_by_its_adapter() {
+    let rig = excepting_rig(Mode::Full, &[WIFI]).await;
+    let mut host = rig.platform.host();
+
+    from_app(&rig, &mut host, Some(EXCEPTED_APP));
+    rig.through_exit(&mut host, PUBLIC, rig.address(PUBLIC));
+    rig.through_exit(&mut host, PUBLIC, rig.address(PUBLIC));
+
+    assert_eq!(rig.exit.adapters(), [Some(WIFI), None]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_private_address_keeps_an_excepted_app_on_the_device_wide_path() {
+    let rig = excepting_rig(Mode::Off, &[WIFI]).await;
+    let mut host = rig.platform.host();
+
+    from_app(&rig, &mut host, Some(EXCEPTED_APP));
+    rig.direct(&mut host, Ipv4Addr::LOCALHOST);
+
+    assert!(rig.platform.kept_on.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_dead_adapter_is_passed_over_once_another_way_worked() {
+    let mut rig = excepting_rig(Mode::Off, &[WIFI, USB]).await;
+    let mut host = rig.platform.host();
+    let name = host.address("never.example");
+    *rig.platform.dead.lock().unwrap() = vec![WIFI];
+
+    for _ in 0..2 {
+        from_app(&rig, &mut host, Some(EXCEPTED_APP));
+        rig.direct(&mut host, name);
+    }
+
+    // The first flow fails to ask for the name by Wi-Fi; the second does not try it.
+    assert_eq!(
+        *rig.platform.kept_on.lock().unwrap(),
+        [WIFI, USB, USB, USB, USB]
+    );
+    assert_eq!(
+        rig.router.app_failures(),
+        [AppFailure {
+            app: EXCEPTED_APP.parse().unwrap(),
+            adapter: WIFI,
+            toward: Toward::Direct,
+        }]
+    );
+    assert_eq!(rig.events.recv().await, Some(Event::AppPathsChanged));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_hub_that_is_blocked_by_one_adapter_is_dialed_on_the_device_wide_path() {
+    let rig = excepting_rig(Mode::Full, &[WIFI]).await;
+    let mut host = rig.platform.host();
+    rig.exit.block(&[WIFI]);
+
+    from_app(&rig, &mut host, Some(EXCEPTED_APP));
+    rig.through_exit(&mut host, PUBLIC, rig.address(PUBLIC));
+
+    assert_eq!(rig.exit.adapters(), [Some(WIFI), None]);
+    let failures = rig.router.app_failures();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].toward, Toward::Hub(PROFILE));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_target_no_path_reaches_passes_no_adapter_over() {
+    let rig = excepting_rig(Mode::Full, &[WIFI]).await;
+    let mut host = rig.platform.host();
+    rig.exit.block(&[WIFI]);
+    rig.exit.fail(true);
+
+    from_app(&rig, &mut host, Some(EXCEPTED_APP));
+    let target = SocketAddrV4::new(PUBLIC, rig.port);
+
+    assert_eq!(host.fetch(target, b"ping", 1), Outcome::Reset);
+    assert!(rig.router.app_failures().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_losing_the_preferred_adapter_resets_the_apps_open_flow() {
+    let rig = excepting_rig(Mode::Full, &[WIFI]).await;
+    let mut host = rig.platform.host();
+    let target = SocketAddrV4::new(PUBLIC, rig.port);
+    from_app(&rig, &mut host, Some(EXCEPTED_APP));
+    let preferred = host.connect(target);
+    let plain = host.connect(target);
+    for handle in [preferred, plain] {
+        let reply = Rig::vpn_reply(b"ping");
+        assert_eq!(
+            host.exchange(handle, b"ping", reply.len()),
+            Outcome::Data(reply)
+        );
+    }
+
+    rig.router.set_app_paths(preferring(&[], &[USB]));
+
+    assert!(host.is_reset(preferred));
+    assert!(!host.is_reset(plain));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_dial_by_an_adapter_that_is_lost_goes_on_by_the_next_way_at_once() {
+    let rig = excepting_rig(Mode::Full, &[WIFI]).await;
+    let mut host = rig.platform.host();
+    let target = SocketAddrV4::new(PUBLIC, rig.port);
+    rig.exit.silence(&[WIFI]);
+    from_app(&rig, &mut host, Some(EXCEPTED_APP));
+    let handle = host.connect(target);
+    host.until(|_| (rig.exit.adapters() == [Some(WIFI)]).then_some(()));
+
+    rig.router.set_app_paths(preferring(&[], &[USB]));
+
+    let reply = Rig::vpn_reply(b"ping");
+    assert_eq!(
+        host.exchange(handle, b"ping", reply.len()),
+        Outcome::Data(reply)
+    );
+    assert_eq!(rig.exit.adapters(), [Some(WIFI), None]);
+    assert!(rig.router.app_failures().is_empty(), "lost, not dead");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_marking_platform_gives_an_excepted_app_a_group_and_the_tun_in_every_mode() {
+    let rules = lists(&["app:/apps/always"], &["app:/apps/wifi"]);
+    for mode in Mode::ALL {
+        let rig = marking_rig().await;
+
+        rig.router
+            .apply(&excepting_plan(&rules, mode, false))
+            .await
+            .unwrap();
+
+        let app = EXCEPTED_APP.parse().unwrap();
+        let own = AppGroup::own(&app, false);
+        let marks = configured(&rig).app_marks;
+        assert_eq!(marks.rule(own), Some(&app), "{mode:?}");
+        assert_eq!(own.marking(), Marking::TunWhileUp);
+        assert_eq!(rig.router.tun_up(), Some(true));
+    }
+    let always = lists(&["app:/apps/wifi", "app:/apps/always"], &[]);
+    let rig = marking_rig().await;
+    rig.router
+        .apply(&excepting_plan(&always, Mode::Off, false))
+        .await
+        .unwrap();
+    let marks = configured(&rig).app_marks;
+    let own = AppGroup::own(&EXCEPTED_APP.parse().unwrap(), true);
+    assert!(marks.rule(own).is_some());
+    assert_eq!(own.marking(), Marking::Tun);
+    assert_eq!(
+        marks.rule(AppGroup::Always(None)),
+        Some(&ALWAYS_APP.parse().unwrap()),
+        "the list's group stands for a rule with no exception"
+    );
 }
 
 /// A hub profile that is not the selected one.

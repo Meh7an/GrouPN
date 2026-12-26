@@ -25,25 +25,32 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 const RESOLVER_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_MESSAGE: usize = 65_535;
 
+/// Connects on the network adapter with interface `adapter`, or on the device-wide path for
+/// `None`, as every function here that takes one does.
+///
 /// # Errors
 ///
 /// Socket, bind or connect errors, or a timeout.
-pub async fn tcp(platform: &impl Platform, target: SocketAddr) -> io::Result<TcpStream> {
-    let socket = socket(
-        platform,
-        target,
-        Type::STREAM,
-        Protocol::TCP,
-        Bind::Physical,
-    )?;
+pub async fn tcp(
+    platform: &impl Platform,
+    adapter: Option<u32>,
+    target: SocketAddr,
+) -> io::Result<TcpStream> {
+    let bind = Bind::leaving_by(adapter);
+    let socket = socket(platform, target, Type::STREAM, Protocol::TCP, bind)?;
     connect_tcp(socket, target).await
 }
 
 /// # Errors
 ///
 /// Socket, bind or connect errors.
-pub async fn udp(platform: &impl Platform, target: SocketAddr) -> io::Result<UdpSocket> {
-    let socket = socket(platform, target, Type::DGRAM, Protocol::UDP, Bind::Physical)?;
+pub async fn udp(
+    platform: &impl Platform,
+    adapter: Option<u32>,
+    target: SocketAddr,
+) -> io::Result<UdpSocket> {
+    let bind = Bind::leaving_by(adapter);
+    let socket = socket(platform, target, Type::DGRAM, Protocol::UDP, bind)?;
     connect_udp(socket, target).await
 }
 
@@ -102,7 +109,14 @@ pub async fn connect_udp(socket: Socket, target: SocketAddr) -> io::Result<UdpSo
 #[derive(Debug, Clone, Copy)]
 enum Bind {
     Physical,
+    Adapter(u32),
     Overlay,
+}
+
+impl Bind {
+    fn leaving_by(adapter: Option<u32>) -> Self {
+        adapter.map_or(Self::Physical, Self::Adapter)
+    }
 }
 
 fn socket(
@@ -116,25 +130,30 @@ fn socket(
     let socket = Socket::new(domain, kind, Some(protocol))?;
     match bind {
         Bind::Physical => platform.bind(&socket, domain)?,
+        Bind::Adapter(adapter) => platform.bind_to(&socket, domain, adapter)?,
         Bind::Overlay => platform.bind_overlay(&socket, domain)?,
     }
     socket.set_nonblocking(true)?;
     Ok(socket)
 }
 
-/// The name's first IPv4 address, asked of the physical network's resolvers; the system's would
-/// answer with the router's own FakeIP.
+/// The name's first IPv4 address, asked of the physical network's resolvers, or of `adapter`'s own
+/// through it; the system's would answer with the router's own FakeIP.
 ///
 /// # Errors
 ///
 /// The last resolver's error, or `NotFound` when the name has no address.
-pub async fn resolve(platform: &impl Platform, name: &str) -> io::Result<Ipv4Addr> {
+pub async fn resolve(
+    platform: &impl Platform,
+    adapter: Option<u32>,
+    name: &str,
+) -> io::Result<Ipv4Addr> {
     let id = getrandom::u32().map_err(io::Error::other)? as u16;
     let query = dns::address_query(id, name)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a name"))?;
-    let mut reply = forward(platform, &query, false).await?;
+    let mut reply = forward(platform, adapter, &query, false).await?;
     if dns::is_truncated(&reply) {
-        reply = forward(platform, &query, true).await?;
+        reply = forward(platform, adapter, &query, true).await?;
     }
     dns::addresses(&reply).first().copied().ok_or_else(|| {
         io::Error::new(
@@ -144,13 +163,15 @@ pub async fn resolve(platform: &impl Platform, name: &str) -> io::Result<Ipv4Add
     })
 }
 
-/// Asks the physical network's resolvers in turn and returns the first reply as it is.
+/// Asks the physical network's resolvers, or `adapter`'s own through it, in turn and returns the
+/// first reply as it is.
 ///
 /// # Errors
 ///
 /// The last resolver's error, or `NotFound` when there is no resolver.
 pub async fn forward(
     platform: &impl Platform,
+    adapter: Option<u32>,
     query: &[u8],
     over_tcp: bool,
 ) -> io::Result<Vec<u8>> {
@@ -158,12 +179,16 @@ pub async fn forward(
         io::ErrorKind::NotFound,
         "the physical network has no resolver",
     );
-    for resolver in platform.resolvers() {
+    let resolvers = match adapter {
+        Some(adapter) => platform.resolvers_of(adapter),
+        None => platform.resolvers(),
+    };
+    for resolver in resolvers {
         let asked = async {
             if over_tcp {
-                ask_tcp(platform, resolver, query).await
+                ask_tcp(platform, adapter, resolver, query).await
             } else {
-                ask_udp(platform, resolver, query).await
+                ask_udp(platform, adapter, resolver, query).await
             }
         };
         match timeout(RESOLVER_TIMEOUT, asked).await {
@@ -177,11 +202,12 @@ pub async fn forward(
 
 async fn ask_udp(
     platform: &impl Platform,
+    adapter: Option<u32>,
     resolver: SocketAddr,
     query: &[u8],
 ) -> io::Result<Vec<u8>> {
     let parsed = parse(query)?;
-    let socket = udp(platform, resolver).await?;
+    let socket = udp(platform, adapter, resolver).await?;
     socket.send(query).await?;
     let mut reply = vec![0; MAX_MESSAGE];
     loop {
@@ -195,11 +221,12 @@ async fn ask_udp(
 
 async fn ask_tcp(
     platform: &impl Platform,
+    adapter: Option<u32>,
     resolver: SocketAddr,
     query: &[u8],
 ) -> io::Result<Vec<u8>> {
     let parsed = parse(query)?;
-    let mut stream = tcp(platform, resolver).await?;
+    let mut stream = tcp(platform, adapter, resolver).await?;
     write_message(&mut stream, query).await?;
     let reply = read_message(&mut stream).await?;
     if parsed.is_answered_by(&reply) {

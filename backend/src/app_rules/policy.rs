@@ -1,8 +1,8 @@
-//! The `ip rule` and `ip route` commands that send a mark where its list's applications go.
+//! The `ip rule` and `ip route` commands that send a mark where its applications go.
 
 use std::net::IpAddr;
 
-use shared::RuleListKind;
+use router::Marking;
 
 use super::{mark, table};
 
@@ -11,6 +11,8 @@ use super::{mark, table};
 const NEVER_SUPPRESS_PRIORITY: u32 = 4750;
 const NEVER_PRIORITY: u32 = 4751;
 const ALWAYS_PRIORITY: u32 = 4752;
+const OWN_SUPPRESS_PRIORITY: u32 = 4753;
+const OWN_PRIORITY: u32 = 4754;
 /// The *always* table's default routes: the TUN's, and below it a blackhole that holds while the
 /// TUN is not there.
 const TUN_METRIC: u32 = 1024;
@@ -26,17 +28,17 @@ pub struct Via {
 /// The address families an `ip` command can take.
 const FAMILIES: [&str; 2] = ["-4", "-6"];
 
-/// The `ip` commands that make a list's mark take effect.
+/// The `ip` commands that make a mark take effect.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Policy {
-    /// The routes of the list's table; `route replace`, so they can be run again when the
+    /// The routes of the mark's table; `route replace`, so they can be run again when the
     /// physical path moves.
     pub routes: Vec<Vec<String>>,
     /// The rules, which are added once.
     pub rules: Vec<Vec<String>>,
 }
 
-/// The commands for `list`.
+/// The commands for `marking`.
 ///
 /// A *never* mark first looks in the main table past its default routes (those of prefix length
 /// 1 or less: the TUN's halves and the physical one), so the routes that are more specific still
@@ -44,15 +46,20 @@ pub struct Policy {
 /// router. What that finds nothing for goes to the second table, whose default is the physical
 /// way out. An *always* mark goes to a table whose default is the TUN, with a blackhole default
 /// behind it that fails closed: when the TUN is gone (the agent died, or its TUN was closed) the
-/// group's packets are dropped, never sent past the VPN. The IPv6 half is added for both, so no
-/// IPv6 flow bypasses the mark: the router rejects what enters the TUN.
-pub fn commands(list: RuleListKind, tun: &str, v4: Option<&Via>, v6: Option<&Via>) -> Policy {
+/// group's packets are dropped, never sent past the VPN. The mark of an application with only an
+/// adapter exception looks past the main table's defaults as a *never* one does, so the local
+/// network and the overlay stay where they are, and then goes to the TUN. It has no blackhole:
+/// the kernel takes the TUN's route out with the link, the table then holds nothing, and the
+/// application goes as if it had no mark. The IPv6 half is added for each, so no IPv6 flow
+/// bypasses the mark: the router rejects what enters the TUN.
+pub fn commands(marking: Marking, tun: &str, v4: Option<&Via>, v6: Option<&Via>) -> Policy {
     let mut policy = Policy::default();
-    let table_number = table(list).to_string();
-    let mark_text = format!("0x{:08x}", mark(list));
+    let table_number = table(marking).to_string();
+    let mark_text = format!("0x{:08x}", mark(marking));
+    let past_defaults = ["main", "suppress_prefixlength", "1"];
     for (family, via) in FAMILIES.into_iter().zip([v4, v6]) {
-        match list {
-            RuleListKind::Never => {
+        match marking {
+            Marking::Direct => {
                 if let Some(via) = via {
                     policy
                         .routes
@@ -61,7 +68,7 @@ pub fn commands(list: RuleListKind, tun: &str, v4: Option<&Via>, v6: Option<&Via
                 policy.rules.push(rule(
                     family,
                     &mark_text,
-                    &["main", "suppress_prefixlength", "1"],
+                    &past_defaults,
                     NEVER_SUPPRESS_PRIORITY,
                 ));
                 policy.rules.push(rule(
@@ -71,7 +78,22 @@ pub fn commands(list: RuleListKind, tun: &str, v4: Option<&Via>, v6: Option<&Via
                     NEVER_PRIORITY,
                 ));
             }
-            RuleListKind::Always => {
+            Marking::TunWhileUp => {
+                policy.routes.push(tun_route(family, tun, &table_number));
+                policy.rules.push(rule(
+                    family,
+                    &mark_text,
+                    &past_defaults,
+                    OWN_SUPPRESS_PRIORITY,
+                ));
+                policy.rules.push(rule(
+                    family,
+                    &mark_text,
+                    &[table_number.as_str()],
+                    OWN_PRIORITY,
+                ));
+            }
+            Marking::Tun => {
                 // The blackhole comes first, and the kernel takes the TUN's route out with the
                 // link, so a dead agent leaves the blackhole and no flow of the group leaks.
                 policy.routes.push(words(&[
@@ -85,18 +107,7 @@ pub fn commands(list: RuleListKind, tun: &str, v4: Option<&Via>, v6: Option<&Via
                     "table",
                     &table_number,
                 ]));
-                policy.routes.push(words(&[
-                    family,
-                    "route",
-                    "replace",
-                    "default",
-                    "dev",
-                    tun,
-                    "metric",
-                    &TUN_METRIC.to_string(),
-                    "table",
-                    &table_number,
-                ]));
+                policy.routes.push(tun_route(family, tun, &table_number));
                 policy.rules.push(rule(
                     family,
                     &mark_text,
@@ -109,14 +120,15 @@ pub fn commands(list: RuleListKind, tun: &str, v4: Option<&Via>, v6: Option<&Via
     policy
 }
 
-/// The commands that remove what [`commands`] made for `list`, each of which fails harmlessly
+/// The commands that remove what [`commands`] made for `marking`, each of which fails harmlessly
 /// when its target is already gone.
-pub fn removal(list: RuleListKind) -> Vec<Vec<String>> {
-    let priorities: &[u32] = match list {
-        RuleListKind::Never => &[NEVER_SUPPRESS_PRIORITY, NEVER_PRIORITY],
-        RuleListKind::Always => &[ALWAYS_PRIORITY],
+pub fn removal(marking: Marking) -> Vec<Vec<String>> {
+    let priorities: &[u32] = match marking {
+        Marking::Direct => &[NEVER_SUPPRESS_PRIORITY, NEVER_PRIORITY],
+        Marking::Tun => &[ALWAYS_PRIORITY],
+        Marking::TunWhileUp => &[OWN_SUPPRESS_PRIORITY, OWN_PRIORITY],
     };
-    let table_number = table(list).to_string();
+    let table_number = table(marking).to_string();
     let mut commands = Vec::new();
     for family in FAMILIES {
         for priority in priorities {
@@ -142,6 +154,21 @@ fn default_route(family: &str, via: &Via, table_number: &str) -> Vec<String> {
     route
 }
 
+fn tun_route(family: &str, tun: &str, table_number: &str) -> Vec<String> {
+    words(&[
+        family,
+        "route",
+        "replace",
+        "default",
+        "dev",
+        tun,
+        "metric",
+        &TUN_METRIC.to_string(),
+        "table",
+        table_number,
+    ])
+}
+
 fn rule(family: &str, mark_text: &str, lookup: &[&str], priority: u32) -> Vec<String> {
     let mut rule = words(&[family, "rule", "add", "fwmark", mark_text, "lookup"]);
     rule.extend(words(lookup));
@@ -158,6 +185,7 @@ mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
     use super::*;
+    use crate::app_rules::MARKINGS;
 
     fn text(commands: &[Vec<String>]) -> Vec<String> {
         commands.iter().map(|command| command.join(" ")).collect()
@@ -172,7 +200,7 @@ mod tests {
 
     #[test]
     fn test_never_goes_past_the_default_routes_then_to_the_physical_way_out() {
-        let policy = commands(RuleListKind::Never, "groupn-router", Some(&eth0()), None);
+        let policy = commands(Marking::Direct, "groupn-router", Some(&eth0()), None);
 
         assert_eq!(
             text(&policy.routes),
@@ -196,7 +224,7 @@ mod tests {
             gateway: Some(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1).into()),
         };
 
-        let policy = commands(RuleListKind::Never, "t", Some(&eth0()), Some(&v6));
+        let policy = commands(Marking::Direct, "t", Some(&eth0()), Some(&v6));
 
         assert_eq!(
             text(&policy.routes),
@@ -214,7 +242,7 @@ mod tests {
             gateway: None,
         };
 
-        let policy = commands(RuleListKind::Never, "t", Some(&via), None);
+        let policy = commands(Marking::Direct, "t", Some(&via), None);
 
         assert_eq!(
             text(&policy.routes),
@@ -224,7 +252,7 @@ mod tests {
 
     #[test]
     fn test_never_without_any_physical_path_adds_the_rules_and_no_route() {
-        let policy = commands(RuleListKind::Never, "t", None, None);
+        let policy = commands(Marking::Direct, "t", None, None);
 
         assert!(policy.routes.is_empty());
         assert_eq!(policy.rules.len(), 4);
@@ -232,7 +260,7 @@ mod tests {
 
     #[test]
     fn test_always_goes_into_the_tun_for_both_families_whatever_the_physical_path() {
-        let policy = commands(RuleListKind::Always, "groupn-router", None, None);
+        let policy = commands(Marking::Tun, "groupn-router", None, None);
 
         assert_eq!(
             text(&policy.routes),
@@ -253,9 +281,38 @@ mod tests {
     }
 
     #[test]
+    fn test_an_exceptions_mark_keeps_the_specific_routes_and_falls_through_without_the_tun() {
+        let policy = commands(Marking::TunWhileUp, "groupn-router", Some(&eth0()), None);
+
+        assert_eq!(
+            text(&policy.routes),
+            [
+                "-4 route replace default dev groupn-router metric 1024 table 4754",
+                "-6 route replace default dev groupn-router metric 1024 table 4754",
+            ],
+            "no blackhole"
+        );
+        assert_eq!(
+            text(&policy.rules)[..2],
+            [
+                "-4 rule add fwmark 0x00677270 lookup main suppress_prefixlength 1 priority 4753",
+                "-4 rule add fwmark 0x00677270 lookup 4754 priority 4754",
+            ]
+        );
+        assert_eq!(
+            text(&removal(Marking::TunWhileUp))[..3],
+            [
+                "-4 rule del priority 4753",
+                "-4 rule del priority 4754",
+                "-4 route flush table 4754",
+            ]
+        );
+    }
+
+    #[test]
     fn test_always_has_a_blackhole_below_the_tuns_route_in_each_family_and_never_has_none() {
-        let always = commands(RuleListKind::Always, "groupn-router", Some(&eth0()), None);
-        let never = commands(RuleListKind::Never, "groupn-router", Some(&eth0()), None);
+        let always = commands(Marking::Tun, "groupn-router", Some(&eth0()), None);
+        let never = commands(Marking::Direct, "groupn-router", Some(&eth0()), None);
 
         for family in ["-4", "-6"] {
             let in_family: Vec<&Vec<String>> = always
@@ -292,7 +349,7 @@ mod tests {
     #[test]
     fn test_removal_deletes_each_rule_and_flushes_the_table_for_both_families() {
         assert_eq!(
-            text(&removal(RuleListKind::Never)),
+            text(&removal(Marking::Direct)),
             [
                 "-4 rule del priority 4750",
                 "-4 rule del priority 4751",
@@ -303,7 +360,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            text(&removal(RuleListKind::Always)),
+            text(&removal(Marking::Tun)),
             [
                 "-4 rule del priority 4752",
                 "-4 route flush table 4753",
@@ -315,8 +372,8 @@ mod tests {
 
     #[test]
     fn test_the_rules_sit_between_the_local_and_the_main_table() {
-        for list in [RuleListKind::Never, RuleListKind::Always] {
-            for command in commands(list, "t", Some(&eth0()), None).rules {
+        for marking in MARKINGS {
+            for command in commands(marking, "t", Some(&eth0()), None).rules {
                 let priority: u32 = command.last().unwrap().parse().unwrap();
                 assert!((1..32766).contains(&priority), "{command:?}");
             }

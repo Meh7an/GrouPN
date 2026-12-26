@@ -35,6 +35,7 @@ use crate::{
     app_owners::{IpHelper, Owners, ProcessApi},
     nrpt,
     overlay::{OverlayInterface, OverlaySlot, unicast_if_value},
+    preferred::PreferredAdapters,
     routes::{self, Route},
 };
 
@@ -84,6 +85,8 @@ struct Shared {
     /// bound there: the physical path's may not answer from another adapter. Empty while none is
     /// chosen, before they are read, or when it has none.
     adapter_resolvers: Mutex<Vec<SocketAddr>>,
+    /// The adapters that applications prefer, with their DNS servers.
+    preferred: PreferredAdapters,
 }
 
 /// What is set in Windows now.
@@ -114,6 +117,7 @@ impl TunPlatform {
             owners: Owners::new(IpHelper::new(), ProcessApi),
             adapter: Mutex::new(None),
             adapter_resolvers: Mutex::default(),
+            preferred: PreferredAdapters::default(),
         });
         let seen = Arc::downgrade(&shared);
         let watch = Watch::start(move || {
@@ -150,13 +154,16 @@ impl TunPlatform {
         tracing::debug!(?index, "the direct sockets' adapter changed");
         lock(&self.shared.adapter_resolvers).clear();
         if index.is_some() {
-            let shared = Arc::clone(&self.shared);
-            match tokio::runtime::Handle::try_current() {
-                Ok(runtime) => {
-                    drop(runtime.spawn_blocking(move || shared.read_adapter_resolvers()))
-                }
-                Err(_) => shared.read_adapter_resolvers(),
-            }
+            self.read_resolvers();
+        }
+    }
+
+    /// Reads the DNS servers of the adapters in use, off the runtime's threads.
+    fn read_resolvers(&self) {
+        let shared = Arc::clone(&self.shared);
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(move || shared.read_adapter_resolvers())),
+            Err(_) => shared.read_adapter_resolvers(),
         }
     }
 
@@ -205,18 +212,27 @@ impl Shared {
         });
     }
 
-    /// Reads the chosen adapter's DNS servers, and keeps them while it is still the one chosen.
+    /// Reads the chosen adapter's DNS servers, and keeps them while it is still the one chosen;
+    /// then those of the adapters that applications prefer.
     fn read_adapter_resolvers(&self) {
-        let Some(index) = *lock(&self.adapter) else {
-            return;
+        let read = |index| {
+            network::dns_of_index(index, IpAddr::V4(TUN.resolver))
+                .inspect_err(
+                    |error| tracing::debug!(%error, index, "reading an adapter's DNS failed"),
+                )
+                .ok()
         };
-        match network::dns_of_index(index, IpAddr::V4(TUN.resolver)) {
-            Ok(servers) => {
-                if *lock(&self.adapter) == Some(index) {
-                    *lock(&self.adapter_resolvers) = servers;
-                }
+        let chosen = *lock(&self.adapter);
+        if let Some(index) = chosen
+            && let Some(servers) = read(index)
+            && *lock(&self.adapter) == Some(index)
+        {
+            *lock(&self.adapter_resolvers) = servers;
+        }
+        for index in self.preferred.indexes() {
+            if let Some(servers) = read(index) {
+                self.preferred.store(index, servers);
             }
-            Err(error) => tracing::debug!(%error, index, "reading the chosen adapter's DNS failed"),
         }
     }
 
@@ -600,6 +616,20 @@ impl Platform for TunPlatform {
             .index;
         drop(physical);
         bind_interface(socket, v6, index)
+    }
+
+    fn bind_to(&self, socket: &Socket, domain: Domain, adapter: u32) -> io::Result<()> {
+        bind_interface(socket, domain == Domain::IPV6, adapter)
+    }
+
+    fn prefer_adapters(&self, adapters: &[u32]) {
+        if self.shared.preferred.set(adapters) {
+            self.read_resolvers();
+        }
+    }
+
+    fn resolvers_of(&self, adapter: u32) -> Vec<SocketAddr> {
+        self.shared.preferred.resolvers(adapter)
     }
 
     fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {

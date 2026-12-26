@@ -114,6 +114,7 @@ fn plan(routes: Vec<String>) -> RouterPlan {
         fake_ip_domains: Vec::new(),
         pins: Vec::new(),
         app_capture: false,
+        excepted: Vec::new(),
         port_capture: false,
         entries: Vec::new(),
         unmatched: Route::Direct,

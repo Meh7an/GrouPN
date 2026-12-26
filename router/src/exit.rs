@@ -20,6 +20,16 @@ pub trait Exit: Clone + Send + Sync + 'static {
     /// The longest datagram the exit carries.
     const MAX_DATAGRAM: usize;
 
+    /// The same exit with its dials kept on the network adapter with interface `adapter`, for an
+    /// application that prefers it. A dial that fails there says nothing of the exit itself: the
+    /// router tries it again on the device-wide path. By default this is the exit as it is, for
+    /// one whose dials are not tied to an adapter.
+    #[must_use]
+    fn through(&self, adapter: u32) -> Self {
+        let _ = adapter;
+        self.clone()
+    }
+
     /// Opens a TCP stream to `target`.
     ///
     /// # Errors

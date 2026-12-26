@@ -41,6 +41,7 @@ use crate::{
     },
     kernel_routes::{self, Candidate, Path, Route},
     overlay::{OverlayInterface, OverlaySlot},
+    preferred::PreferredAdapters,
     resolved::{capture_commands, link_servers, resolv_conf_servers, usable},
 };
 
@@ -90,6 +91,8 @@ struct Shared {
     /// bound there: the physical path's may not answer from another adapter (a home router's
     /// private resolver). Empty while none is chosen, before they are read, or when it has none.
     adapter_resolvers: Mutex<Vec<SocketAddr>>,
+    /// The adapters that applications prefer, with their DNS servers.
+    preferred: PreferredAdapters,
     /// The cgroups, table, rules and routes of the application rules.
     apps: Arc<Mutex<AppRouting<SysCgroups, SysCommands>>>,
     /// Finds the owner of a flow that reaches the TUN; `None` where the kernel has no
@@ -160,6 +163,7 @@ impl TunPlatform {
             overlay: OverlaySlot::default(),
             adapter: Mutex::default(),
             adapter_resolvers: Mutex::default(),
+            preferred: PreferredAdapters::default(),
             apps: Arc::new(Mutex::new(AppRouting::new(
                 SysCgroups::new(),
                 SysCommands,
@@ -340,24 +344,33 @@ impl Shared {
     }
 
     /// Reads the chosen adapter's DNS servers from systemd-resolved (or `/etc/resolv.conf`), and
-    /// keeps them while it is still the one chosen.
+    /// keeps them while it is still the one chosen; then those of the adapters that applications
+    /// prefer.
     async fn read_adapter_resolvers(&self) {
-        let Some(index) = *lock(&self.adapter) else {
+        let chosen = lock(&self.adapter).map(NonZeroU32::get);
+        let preferred = self.preferred.indexes();
+        if chosen.is_none() && preferred.is_empty() {
             return;
-        };
+        }
         let names = match Netlink::connect() {
             Ok(netlink) => netlink.link_names().await,
             Err(error) => Err(error),
         };
-        let Some(link) = names.ok().and_then(|mut names| names.remove(&index.get())) else {
-            tracing::debug!(%index, "the chosen adapter's name could not be read");
-            return;
-        };
-        let servers = spawn_blocking(move || physical_resolvers(&[link]))
-            .await
+        let names = names
+            .inspect_err(|error| tracing::debug!(%error, "reading the adapters' names failed"))
             .unwrap_or_default();
-        if *lock(&self.adapter) == Some(index) {
-            *lock(&self.adapter_resolvers) = servers;
+        for index in chosen.into_iter().chain(preferred) {
+            let Some(link) = names.get(&index).cloned() else {
+                tracing::debug!(index, "an adapter has no name, so its DNS is not read");
+                continue;
+            };
+            let servers = spawn_blocking(move || physical_resolvers(&[link]))
+                .await
+                .unwrap_or_default();
+            if chosen == Some(index) && lock(&self.adapter).map(NonZeroU32::get) == chosen {
+                lock(&self.adapter_resolvers).clone_from(&servers);
+            }
+            self.preferred.store(index, servers);
         }
     }
 
@@ -808,6 +821,29 @@ impl Platform for TunPlatform {
         self.shared.bind_direct(socket, domain)
     }
 
+    fn bind_to(&self, socket: &Socket, domain: Domain, adapter: u32) -> io::Result<()> {
+        // Index 0 would take the binding away.
+        let index = NonZeroU32::new(adapter).ok_or(io::ErrorKind::InvalidInput)?;
+        if domain == Domain::IPV6 {
+            socket.bind_device_by_index_v6(Some(index))
+        } else {
+            socket.bind_device_by_index_v4(Some(index))
+        }
+    }
+
+    fn prefer_adapters(&self, adapters: &[u32]) {
+        if self.shared.preferred.set(adapters)
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let shared = Arc::clone(&self.shared);
+            runtime.spawn(async move { shared.read_adapter_resolvers().await });
+        }
+    }
+
+    fn resolvers_of(&self, adapter: u32) -> Vec<SocketAddr> {
+        self.shared.preferred.resolvers(adapter)
+    }
+
     fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
         let index = self.shared.overlay.index_for(domain)?;
         socket.bind_device_by_index_v4(Some(index))
@@ -921,6 +957,7 @@ mod tests {
             overlay: OverlaySlot::default(),
             adapter: Mutex::default(),
             adapter_resolvers: Mutex::default(),
+            preferred: PreferredAdapters::default(),
             apps: Arc::new(Mutex::new(AppRouting::new(
                 SysCgroups::new(),
                 SysCommands,

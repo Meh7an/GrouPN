@@ -29,7 +29,12 @@
 //! An *always* rule may name another hub profile than the selected one (v0.3 M2.2). When that
 //! profile's exit is down, or its dial fails, the rule is skipped and the flow goes where the
 //! next rule it matches, or the mode, sends it.
+//!
+//! An application may prefer network adapters of its own (v0.3 M4.1). That decides no route: once a
+//! flow to the internet has one, the router dials it, direct or to the hub, through the adapters
+//! [`Router::set_app_paths`] gave for its application before the device-wide path.
 
+mod app_paths;
 mod core;
 mod direct;
 mod dns;
@@ -54,13 +59,14 @@ mod tests;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+pub use app_paths::{AppFailure, AppPaths, Toward};
 pub use error::Error;
 pub use exit::{DatagramReceiver, DatagramSender, Exit};
 pub use net::{Network, Target};
 pub use owner::{FlowKey, FlowOwners, Lookup, NoOwners, resolve};
 pub use platform::{
-    AppGroup, AppMarks, Device, DnsCapture, NetworkConfig, PacketIo, PathLink, PhysicalPath,
-    Platform, TunConfig, Wake,
+    AppGroup, AppMarks, Device, DnsCapture, Marking, NetworkConfig, PacketIo, PathLink,
+    PhysicalPath, Platform, TunConfig, Wake,
 };
 pub use router::{Event, Limits, MAX_TCP_FLOWS, Router, TUN};
 pub use socket2;

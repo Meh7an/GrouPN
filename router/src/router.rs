@@ -12,7 +12,7 @@ use std::{
 };
 
 use overlay_core::{PlanEntry, ROUTER_FAKE_IP_RANGE, RouterPlan, Verdict};
-use shared::{AppPlatform, ProfileId, RoutingRule};
+use shared::{AppPlatform, ProfileId, RoutingRule, RuleListKind};
 use tokio::{
     runtime::Handle,
     sync::{mpsc, watch},
@@ -21,6 +21,7 @@ use tokio::{
 use tracing::{debug, warn};
 
 use crate::{
+    app_paths::{AppFailure, AppPaths},
     core::{Core, Dispatcher, Link},
     direct,
     error::Error,
@@ -28,7 +29,8 @@ use crate::{
     fakeip::FakePool,
     net::Network,
     platform::{
-        AppMarks, Device, DnsCapture, NetworkConfig, PhysicalPath, Platform, TunConfig, Wake,
+        AppGroup, AppMarks, Device, DnsCapture, NetworkConfig, PhysicalPath, Platform, TunConfig,
+        Wake,
     },
     stack,
     table::Table,
@@ -81,6 +83,9 @@ enum Teardown {
 pub enum Event {
     /// The TUN stopped while a plan needed it.
     TunLost,
+    /// An adapter is passed over for an application that prefers it, or no longer is
+    /// ([`Router::app_failures`]).
+    AppPathsChanged,
 }
 
 /// The agent's router: it applies plans, and owns the TUN while they need one.
@@ -153,8 +158,9 @@ impl<P: Platform, E: Exit> Router<P, E> {
     pub fn new(platform: P, exit: E, events: mpsc::Sender<Event>) -> Self {
         // The range is a constant, checked by this module's tests.
         let range = fake_range().expect("the FakeIP range is an IPv4 network");
+        let pool = FakePool::new(range.0, range.1);
         Self {
-            core: Arc::new(Core::new(platform, exit, FakePool::new(range.0, range.1))),
+            core: Arc::new(Core::new(platform, exit, pool, events.clone())),
             events,
             life: tokio::sync::Mutex::default(),
             wanted: AtomicBool::new(false),
@@ -189,8 +195,9 @@ impl<P: Platform, E: Exit> Router<P, E> {
         let table = Table::new(plan);
         self.core.exits.forget_all_but(table.up());
         self.core.flows.switch(table);
-        // An *always* application's marked traffic is routed into the TUN, whatever the routes.
-        let needs_tun = !wanted.tun_routes.is_empty() || wanted.app_marks.has_always();
+        // The marked traffic of an *always* application, or of one with an adapter exception, is
+        // routed into the TUN, whatever the routes.
+        let needs_tun = !wanted.tun_routes.is_empty() || wanted.app_marks.need_tun();
         self.wanted.store(needs_tun, Ordering::Release);
         if !needs_tun {
             let closed = self
@@ -244,12 +251,33 @@ impl<P: Platform, E: Exit> Router<P, E> {
         self.core.exits.set(exits);
     }
 
+    /// Says which adapters the applications with an exception use from now on. New flows follow
+    /// at once; one that left by an adapter that is not ready any more ends.
+    pub fn set_app_paths(&self, paths: AppPaths) {
+        let mut preferred: Vec<u32> = paths
+            .apps
+            .iter()
+            .flat_map(|(_, adapters)| adapters)
+            .copied()
+            .collect();
+        preferred.sort_unstable();
+        preferred.dedup();
+        self.core.platform.prefer_adapters(&preferred);
+        self.core.paths.set(&paths);
+        self.core.flows.set_ready(paths.ready);
+    }
+
+    /// The adapters passed over now, each for one application.
+    pub fn app_failures(&self) -> Vec<AppFailure> {
+        self.core.paths.failures()
+    }
+
     /// Resolves a name on the physical network, past the router and the exit.
     ///
     /// # Errors
     /// Returns why no resolver gave an address.
     pub async fn resolve(&self, name: &str) -> io::Result<Ipv4Addr> {
-        direct::resolve(&self.core.platform, name).await
+        direct::resolve(&self.core.platform, None, name).await
     }
 
     /// The physical path as the platform last read it.
@@ -375,18 +403,30 @@ impl<P: Platform, E: Exit> Router<P, E> {
 
 /// The groups of applications a marking platform must mark for `plan`, each with the first
 /// application rule of the plan that decides for that group. A group with none is not marked,
-/// which is also how a rule's removal frees the applications already in it.
+/// which is also how a rule's removal frees the applications already in it. An application with an
+/// adapter exception has a group of its own, and stands for its list's group only when that has no
+/// other rule: the exception would else hold for the whole group.
 fn app_marks(plan: &RouterPlan) -> AppMarks {
     let matcher = plan.app_matcher(AppPlatform::Linux);
     let mut marks = AppMarks::default();
-    for entry in plan.entries.iter().filter_map(PlanEntry::list_entry) {
-        let RoutingRule::App(app) = entry.rule else {
-            continue;
-        };
-        let verdict = Verdict::from(entry);
-        if matcher.verdict(app.id()) == Some(verdict) {
-            marks.add(verdict.into(), app.id());
-        }
+    let rules = || {
+        plan.entries
+            .iter()
+            .filter_map(PlanEntry::list_entry)
+            .filter_map(|entry| match entry.rule {
+                RoutingRule::App(app) => Some((app.id(), Verdict::from(entry))),
+                _ => None,
+            })
+            .filter(|(app, verdict)| matcher.verdict(app) == Some(*verdict))
+    };
+    let (excepted, plain): (Vec<_>, Vec<_>) =
+        rules().partition(|(app, _)| plan.excepted.contains(app));
+    for (app, verdict) in plain.into_iter().chain(excepted) {
+        marks.add(verdict.into(), app);
+    }
+    for app in &plan.excepted {
+        let always = matcher.list(app) == Some(RuleListKind::Always);
+        marks.add(AppGroup::own(app, always), app);
     }
     marks
 }

@@ -2,10 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use router::AppGroup;
-use shared::RuleListKind;
+use router::{AppGroup, Marking};
 
-use super::{LISTS, cgroup_name, mark};
+use super::{MARKINGS, cgroup_name, mark};
 
 /// The table that holds every rule of the agent's.
 pub const TABLE: &str = "groupn_apps";
@@ -36,21 +35,21 @@ pub fn ruleset(groups: &[AppGroup], tun: &str) -> String {
         text.push_str(&format!(
             "        socket cgroupv2 level 1 \"{}\" meta mark set 0x{:08x}\n",
             cgroup_name(group),
-            mark(group.list())
+            mark(group.marking())
         ));
     }
     text.push_str("    }\n");
     text.push_str("    chain post {\n");
     text.push_str("        type nat hook postrouting priority srcnat; policy accept;\n");
-    let marked = |list: &RuleListKind| wanted.iter().any(|group| group.list() == *list);
-    for list in LISTS.into_iter().filter(marked) {
-        let interface = match list {
-            RuleListKind::Never => format!("!= \"{tun}\""),
-            RuleListKind::Always => format!("\"{tun}\""),
+    let marked = |marking: &Marking| wanted.iter().any(|group| group.marking() == *marking);
+    for marking in MARKINGS.into_iter().filter(marked) {
+        let interface = match marking {
+            Marking::Direct => format!("!= \"{tun}\""),
+            Marking::Tun | Marking::TunWhileUp => format!("\"{tun}\""),
         };
         text.push_str(&format!(
             "        meta mark 0x{:08x} oifname {interface} masquerade\n",
-            mark(list)
+            mark(marking)
         ));
     }
     text.push_str("    }\n}\n");
@@ -99,6 +98,19 @@ table inet groupn_apps {
         assert!(text.contains(marked), "{text}");
         assert!(text.contains("\"groupn-always\" meta mark set 0x0067726f"));
         assert_eq!(text.matches("masquerade").count(), 1);
+    }
+
+    #[test]
+    fn test_ruleset_marks_an_application_of_its_own_by_whether_it_must_not_leak() {
+        let own = |always| AppGroup::Own { app: 0xab, always };
+
+        let text = ruleset(&[own(false)], "groupn-router");
+        let always = ruleset(&[own(true)], "groupn-router");
+
+        let cgroup = "\"groupn-app-00000000000000ab\" meta mark set";
+        assert!(text.contains(&format!("{cgroup} 0x00677270")), "{text}");
+        assert!(text.contains("meta mark 0x00677270 oifname \"groupn-router\" masquerade"));
+        assert!(always.contains(&format!("{cgroup} 0x0067726f")), "{always}");
     }
 
     #[test]

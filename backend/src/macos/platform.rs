@@ -39,6 +39,7 @@ use super::{
 use crate::{
     bsd_routes::{self, Path, Route, Via},
     overlay::{OverlayInterface, OverlaySlot},
+    preferred::PreferredAdapters,
 };
 
 /// The utun's IPv6 address (RFC 4193), so IPv6 routes can enter it; the router rejects them.
@@ -85,6 +86,8 @@ struct Shared {
     /// bound there: the physical path's may not answer from another adapter. Empty while none is
     /// chosen, before they are read, or when it has none.
     adapter_resolvers: Mutex<Vec<SocketAddr>>,
+    /// The adapters that applications prefer, with their DNS servers.
+    preferred: PreferredAdapters,
     /// Where a start's steps are reported; unset reports none.
     steps: OnceLock<Steps>,
 }
@@ -161,6 +164,7 @@ impl TunPlatform {
             owners: owners::owners(),
             adapter: Mutex::new(None),
             adapter_resolvers: Mutex::default(),
+            preferred: PreferredAdapters::default(),
             steps: OnceLock::new(),
         });
         let notices = notices::listen()?;
@@ -209,6 +213,29 @@ impl TunPlatform {
 impl Drop for TunPlatform {
     fn drop(&mut self) {
         self.watch.abort();
+    }
+}
+
+/// The DNS servers of the interface with `index`, as configd has them; `None` when they cannot be
+/// read.
+async fn resolvers_of(index: NonZeroU32) -> Option<Vec<SocketAddr>> {
+    spawn_blocking(move || {
+        let name = interface_name(index)?;
+        adapters::dns_of_interface(&name)
+    })
+    .await
+    .map_err(io::Error::other)
+    .and_then(|read| read)
+    .inspect_err(|error| tracing::debug!(%error, %index, "reading an adapter's DNS failed"))
+    .ok()
+}
+
+/// Keeps `socket` on the interface with `index`, whatever the routes say.
+fn bind_interface(socket: &Socket, domain: Domain, index: Option<NonZeroU32>) -> io::Result<()> {
+    if domain == Domain::IPV6 {
+        socket.bind_device_by_index_v6(index)
+    } else {
+        socket.bind_device_by_index_v4(index)
     }
 }
 
@@ -306,26 +333,21 @@ impl Shared {
         });
     }
 
-    /// Reads the chosen adapter's DNS servers, and keeps them while it is still the one chosen.
+    /// Reads the chosen adapter's DNS servers, and keeps them while it is still the one chosen;
+    /// then those of the adapters that applications prefer.
     async fn read_adapter_resolvers(&self) {
-        let Some(index) = *lock(&self.adapter) else {
-            return;
-        };
-        let read = spawn_blocking(move || {
-            let name = interface_name(index)?;
-            adapters::dns_of_interface(&name)
-        })
-        .await
-        .map_err(io::Error::other)
-        .and_then(|read| read);
-        match read {
-            Ok(servers) => {
-                if *lock(&self.adapter) == Some(index) {
-                    *lock(&self.adapter_resolvers) = servers;
-                }
-            }
-            Err(error) => {
-                tracing::debug!(%error, %index, "reading the chosen adapter's DNS failed")
+        let chosen = *lock(&self.adapter);
+        if let Some(index) = chosen
+            && let Some(servers) = resolvers_of(index).await
+            && *lock(&self.adapter) == Some(index)
+        {
+            *lock(&self.adapter_resolvers) = servers;
+        }
+        for index in self.preferred.indexes() {
+            if let Some(kept) = NonZeroU32::new(index)
+                && let Some(servers) = resolvers_of(kept).await
+            {
+                self.preferred.store(index, servers);
             }
         }
     }
@@ -596,16 +618,11 @@ impl Platform for TunPlatform {
     }
 
     fn bind(&self, socket: &Socket, domain: Domain) -> io::Result<()> {
-        let v6 = domain == Domain::IPV6;
         if let Some(index) = *lock(&self.shared.adapter) {
-            return if v6 {
-                socket.bind_device_by_index_v6(Some(index))
-            } else {
-                socket.bind_device_by_index_v4(Some(index))
-            };
+            return bind_interface(socket, domain, Some(index));
         }
         let physical = lock(&self.shared.physical);
-        let path = if v6 {
+        let path = if domain == Domain::IPV6 {
             physical.v6.as_ref().or(physical.v4.as_ref())
         } else {
             physical.v4.as_ref()
@@ -614,12 +631,26 @@ impl Platform for TunPlatform {
             .ok_or_else(|| io::Error::from(io::ErrorKind::NetworkUnreachable))?
             .index;
         drop(physical);
-        let index = NonZeroU32::new(index);
-        if v6 {
-            socket.bind_device_by_index_v6(index)
-        } else {
-            socket.bind_device_by_index_v4(index)
+        bind_interface(socket, domain, NonZeroU32::new(index))
+    }
+
+    fn bind_to(&self, socket: &Socket, domain: Domain, adapter: u32) -> io::Result<()> {
+        // Index 0 would take the binding away.
+        let index = NonZeroU32::new(adapter).ok_or(io::ErrorKind::InvalidInput)?;
+        bind_interface(socket, domain, Some(index))
+    }
+
+    fn prefer_adapters(&self, adapters: &[u32]) {
+        if self.shared.preferred.set(adapters)
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let shared = Arc::clone(&self.shared);
+            runtime.spawn(async move { shared.read_adapter_resolvers().await });
         }
+    }
+
+    fn resolvers_of(&self, adapter: u32) -> Vec<SocketAddr> {
+        self.shared.preferred.resolvers(adapter)
     }
 
     fn bind_overlay(&self, socket: &Socket, domain: Domain) -> io::Result<()> {

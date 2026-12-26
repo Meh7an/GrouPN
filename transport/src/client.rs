@@ -108,6 +108,9 @@ impl WebRoots {
 #[derive(Clone)]
 pub struct Client {
     inner: Arc<Inner>,
+    /// Another bind than the client's own, for the dials of a client from
+    /// [`through`](Client::through).
+    detour: Option<Bind>,
 }
 
 struct Inner {
@@ -153,6 +156,19 @@ impl Client {
                 resolve: Mutex::new(None),
                 dial_failures: AtomicU32::new(0),
             }),
+            detour: None,
+        }
+    }
+
+    /// The same client with `bind` run on its dials' sockets in place of the bind that is set: an
+    /// application may prefer another network adapter to the exit. Its streams end with the
+    /// exit's connection as any other's do. A dial that fails there says nothing of the exit
+    /// itself, so it is neither counted nor reported.
+    #[must_use]
+    pub fn through(&self, bind: Bind) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+            detour: Some(bind),
         }
     }
 
@@ -189,6 +205,7 @@ impl Client {
                 resolve: Mutex::new(None),
                 dial_failures: AtomicU32::new(0),
             }),
+            detour: None,
         }
     }
 
@@ -408,6 +425,10 @@ impl Client {
                     .filter(|_| active.exit == Exit::Cdn),
             )),
             Ok(_) => Err(Error::NotConnected),
+            Err(error) if self.detour.is_some() => {
+                debug!(%error, exit = active.exit.as_str(), "a dial by another adapter failed");
+                Err(error)
+            }
             Err(error) => {
                 warn!(%error, exit = active.exit.as_str(), "a dial failed");
                 self.inner.dial_failures.fetch_add(1, Ordering::Relaxed);
@@ -456,6 +477,9 @@ impl Client {
     }
 
     fn bind(&self) -> Option<Bind> {
+        if self.detour.is_some() {
+            return self.detour.clone();
+        }
         self.inner
             .bind
             .lock()
@@ -871,6 +895,40 @@ mod tests {
             assert_eq!(client.dial_failures(), failures);
         }
         assert_eq!(client.fresh().dial_failures(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_a_dial_by_another_adapter_uses_its_bind_and_blames_no_exit() {
+        let (port, _kept) = fake_exit(Answer::Garbage).await;
+        let (events, mut reported) = mpsc::channel(4);
+        let client = Client::new(Some(events));
+        client.set_bind(Some(Arc::new(|_, _| panic!("the client's own bind ran"))));
+        *client.active_lock() = Some(Active {
+            exit: Exit::Reality,
+            config: Arc::new(TransportConfig {
+                reality: exit_at(port),
+                cdn: None,
+            }),
+            kill: Arc::default(),
+        });
+        let target = Target::from(SocketAddr::from((Ipv4Addr::LOCALHOST, 443)));
+        let ran = Arc::new(AtomicU32::new(0));
+        let counted = Arc::clone(&ran);
+
+        let detour = client.through(Arc::new(move |_, _| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }));
+
+        assert!(detour.connect_tcp(&target).await.is_err());
+        assert_eq!(ran.load(Ordering::Relaxed), 1);
+        assert_eq!(client.dial_failures(), 0);
+        assert!(reported.try_recv().is_err());
+        client.disconnect();
+        assert!(matches!(
+            detour.connect_tcp(&target).await,
+            Err(Error::NotConnected)
+        ));
     }
 
     #[tokio::test]

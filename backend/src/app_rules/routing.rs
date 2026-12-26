@@ -7,12 +7,11 @@
 
 use std::{io, sync::Arc};
 
-use router::{AppGroup, AppMarks};
-use shared::RuleListKind;
+use router::{AppGroup, AppMarks, Marking};
 use tracing::{debug, info, warn};
 
 use super::{
-    LISTS, PROFILE_CGROUPS, cgroup_name,
+    APP_CGROUPS, MARKINGS, PROFILE_CGROUPS, cgroup_name,
     cgroups::CgroupFs,
     nft,
     owners::{Group, Groups, SharedGroups},
@@ -125,13 +124,13 @@ pub struct Want {
 }
 
 impl Want {
-    /// Whether any group of `list` is marked.
-    fn marks_list(&self, list: RuleListKind) -> bool {
-        self.marks.groups().any(|group| group.list() == list)
+    /// Whether any group is marked by `marking`.
+    fn has(&self, marking: Marking) -> bool {
+        self.marks.groups().any(|group| group.marking() == marking)
     }
 }
 
-/// What is in place for one list.
+/// What is in place for one marking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Applied {
     /// The routes last run, to run them again only when the physical path moved.
@@ -142,6 +141,8 @@ struct Applied {
 struct State {
     never: Option<Applied>,
     always: Option<Applied>,
+    /// The mark of applications with an adapter exception and no *always* rule.
+    own: Option<Applied>,
     /// The cgroup ids the loaded ruleset holds; `None` while this run has loaded none.
     loaded: Option<Vec<(AppGroup, u64)>>,
     /// What was last asked for, to load again when a cgroup is made again.
@@ -153,10 +154,11 @@ struct State {
 }
 
 impl State {
-    fn slot(&mut self, list: RuleListKind) -> &mut Option<Applied> {
-        match list {
-            RuleListKind::Never => &mut self.never,
-            RuleListKind::Always => &mut self.always,
+    fn slot(&mut self, marking: Marking) -> &mut Option<Applied> {
+        match marking {
+            Marking::Direct => &mut self.never,
+            Marking::Tun => &mut self.always,
+            Marking::TunWhileUp => &mut self.own,
         }
     }
 }
@@ -189,12 +191,15 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
     }
 
     /// Notes that the TUN is gone and will be made again: the kernel took its routes with it, so
-    /// the next [`apply`](Self::apply) puts the *always* table's routes back, the blackhole
-    /// first. It runs no command: the table, the rules and the blackhole stay as they are, so
-    /// neither group leaks and a *never* group keeps its marks while the TUN is away. Only
-    /// [`clear`](Self::clear) takes those away.
+    /// the next [`apply`](Self::apply) puts the routes into it back, the blackhole of the
+    /// *always* table first. It runs no command: the table, the rules and the blackhole stay as
+    /// they are, so neither group leaks and a *never* group keeps its marks while the TUN is
+    /// away. Only [`clear`](Self::clear) takes those away.
     pub fn tun_lost(&mut self) {
-        if let Some(applied) = &mut self.state.always {
+        for applied in [&mut self.state.always, &mut self.state.own]
+            .into_iter()
+            .flatten()
+        {
             applied.routes.clear();
         }
     }
@@ -203,8 +208,8 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
     /// differs from what is in place.
     ///
     /// The routes and rules come first and the table last: a mark does nothing until the table
-    /// loads, and by then it has somewhere to go. A list with no group wanted any more loses its
-    /// marks first and its rules after.
+    /// loads, and by then it has somewhere to go. A marking with no group wanted any more loses
+    /// its marks first and its rules after.
     ///
     /// # Errors
     /// Why a cgroup, a command or the table failed; what was done stays, and the caller
@@ -220,8 +225,8 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
             ids.push((group, self.fs.ensure(&cgroup_name(group))?));
             self.state.held = true;
         }
-        for list in LISTS.into_iter().filter(|&list| want.marks_list(list)) {
-            self.set_policy(list, want)?;
+        for marking in MARKINGS.into_iter().filter(|&marking| want.has(marking)) {
+            self.set_policy(marking, want)?;
         }
         let load = if ids.is_empty() {
             self.state.loaded.is_some() || self.state.inherited
@@ -232,8 +237,8 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
             self.load_table(&groups, &want.tun)?;
             self.state.loaded = (!ids.is_empty()).then(|| ids.clone());
         }
-        for list in LISTS.into_iter().filter(|&list| !want.marks_list(list)) {
-            self.drop_policy(list);
+        for marking in MARKINGS.into_iter().filter(|&marking| !want.has(marking)) {
+            self.drop_policy(marking);
         }
         self.release_cgroups_but(&groups);
         self.state.inherited = false;
@@ -298,8 +303,8 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
         if table_held {
             self.remove_table();
         }
-        for list in LISTS {
-            self.drop_policy(list);
+        for marking in MARKINGS {
+            self.drop_policy(marking);
         }
         self.state.held = false;
         self.release_cgroups_but(&[]);
@@ -309,14 +314,14 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
         self.groups.replace(Groups::default());
     }
 
-    /// Makes the routes and rules of `list`: the routes whenever they differ from the last run's,
-    /// the rules once.
-    fn set_policy(&mut self, list: RuleListKind, want: &Want) -> io::Result<()> {
-        let policy = policy::commands(list, &want.tun, want.v4.as_ref(), want.v6.as_ref());
-        let first = self.state.slot(list).is_none() || self.state.inherited;
+    /// Makes the routes and rules of `marking`: the routes whenever they differ from the last
+    /// run's, the rules once.
+    fn set_policy(&mut self, marking: Marking, want: &Want) -> io::Result<()> {
+        let policy = policy::commands(marking, &want.tun, want.v4.as_ref(), want.v6.as_ref());
+        let first = self.state.slot(marking).is_none() || self.state.inherited;
         let moved = self
             .state
-            .slot(list)
+            .slot(marking)
             .as_ref()
             .is_none_or(|applied| applied.routes != policy.routes);
         if moved || first {
@@ -329,18 +334,18 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
                 self.ip(rule)?;
             }
         }
-        *self.state.slot(list) = Some(Applied {
+        *self.state.slot(marking) = Some(Applied {
             routes: policy.routes,
         });
         Ok(())
     }
 
-    /// Removes the rules and routes of `list`, when any may be in place.
-    fn drop_policy(&mut self, list: RuleListKind) {
-        if self.state.slot(list).take().is_none() && !self.state.inherited {
+    /// Removes the rules and routes of `marking`, when any may be in place.
+    fn drop_policy(&mut self, marking: Marking) {
+        if self.state.slot(marking).take().is_none() && !self.state.inherited {
             return;
         }
-        for command in policy::removal(list) {
+        for command in policy::removal(marking) {
             if let Err(error) = self.run_ip(&command) {
                 debug!(%error, "removing a rule or route failed");
             }
@@ -348,14 +353,16 @@ impl<F: CgroupFs, C: Commands> AppRouting<F, C> {
     }
 
     /// Removes every cgroup of the agent's but those of `kept`, the ones an earlier run made for
-    /// a hub's profile among them.
+    /// a hub's profile or for one application among them.
     fn release_cgroups_but(&mut self, kept: &[AppGroup]) {
         let kept: Vec<String> = kept.iter().map(|&group| cgroup_name(group)).collect();
         let mut names = vec![
             cgroup_name(AppGroup::Never),
             cgroup_name(AppGroup::Always(None)),
         ];
-        names.extend(self.fs.starting_with(PROFILE_CGROUPS));
+        for prefix in [PROFILE_CGROUPS, APP_CGROUPS] {
+            names.extend(self.fs.starting_with(prefix));
+        }
         for name in names.iter().filter(|name| !kept.contains(name)) {
             self.release_cgroup(name);
         }
@@ -662,6 +669,7 @@ mod tests {
                 AppGroup::Never => "/apps/never",
                 AppGroup::Always(None) => "/apps/always",
                 AppGroup::Always(Some(_)) => "/apps/work",
+                AppGroup::Own { .. } => "/apps/wifi",
             };
             marks.add(group, &rule.parse().unwrap());
         }
@@ -744,6 +752,52 @@ mod tests {
 
         assert_eq!(rig.fs.names(), [WORK_CGROUP]);
         assert_eq!(rig.commands.take(), ["nft -f -"], "the policy stays");
+    }
+
+    #[test]
+    fn test_an_application_keeps_its_cgroup_through_a_change_of_its_rule() {
+        let mut rig = Rig::new();
+        let own = |always| AppGroup::Own { app: 0xab, always };
+        const CGROUP: &str = "groupn-app-00000000000000ab";
+
+        rig.routing.apply(&want_groups(&[own(false)])).unwrap();
+
+        assert_eq!(rig.fs.names(), [CGROUP]);
+        let id = rig.fs.id(CGROUP);
+        let calls = rig.commands.take();
+        let route = position(&calls, "-4 route replace default dev groupn-router");
+        assert!(route < position(&calls, "-4 rule add fwmark 0x00677270"));
+        assert!(calls.iter().all(|call| !call.contains("blackhole")));
+        assert_eq!(rig.groups.get().get(own(false)).map(|group| group.id), id);
+
+        rig.routing.apply(&want_groups(&[own(true)])).unwrap();
+
+        assert_eq!(rig.fs.id(CGROUP), id, "programs in it stay in it");
+        let calls = rig.commands.take();
+        assert!(position(&calls, "blackhole") < position(&calls, "nft"));
+        assert!(position(&calls, "nft") < position(&calls, "-4 rule del priority 4754"));
+
+        rig.routing.clear();
+        assert!(rig.fs.names().is_empty());
+    }
+
+    #[test]
+    fn test_a_lost_tun_gets_an_exceptions_route_back_with_the_next_apply() {
+        let mut rig = Rig::new();
+        let want = want_groups(&[AppGroup::Own {
+            app: 1,
+            always: false,
+        }]);
+        rig.routing.apply(&want).unwrap();
+        rig.commands.take();
+
+        rig.routing.tun_lost();
+        assert!(rig.commands.take().is_empty());
+        rig.routing.apply(&want).unwrap();
+
+        let calls = rig.commands.take();
+        position(&calls, "-4 route replace default dev groupn-router");
+        assert!(calls.iter().all(|call| !call.contains("rule add")));
     }
 
     #[test]
@@ -1220,7 +1274,7 @@ mod tests {
 
         let calls = rig.commands.take();
         assert_eq!(calls[0], "nft -f -");
-        assert_eq!(calls.len(), 1 + 6 + 4);
+        assert_eq!(calls.len(), 1 + 6 + 4 + 6);
     }
 
     #[test]

@@ -36,6 +36,8 @@ mod macos_adapters;
 mod nrpt;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod overlay;
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+mod preferred;
 #[cfg(any(target_os = "linux", test))]
 mod proc_net;
 #[cfg(any(target_os = "linux", test))]

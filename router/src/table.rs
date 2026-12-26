@@ -11,9 +11,9 @@ use overlay_core::{
     Verdict, is_private,
 };
 use shared::{AppId, AppPlatform, ProfileId, Protocol, RuleListKind};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
-use crate::lock;
+use crate::{app_paths::Excepted, lock};
 
 /// Stands for any public address, where a query's route is asked by name alone.
 const PUBLIC: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
@@ -29,6 +29,8 @@ pub struct Table {
     matcher: Matcher,
     /// The application rules; they decide after the pins and before `matcher`.
     apps: AppMatcher,
+    /// The applications with an adapter exception, which decides no route.
+    excepted: Excepted,
     entries: Vec<PlanEntry>,
     /// The plan's pinned services; they decide before every rule.
     pins: Vec<ServicePin>,
@@ -47,6 +49,16 @@ pub struct Subject {
     pub fake: bool,
     /// The application the flow came from; `None` while it is not known.
     pub owner: Option<AppId>,
+    /// That application as its adapter exception names it, when the exception is for this flow:
+    /// one to the internet, since a private address may be on one network only.
+    pub exception: Option<AppId>,
+}
+
+/// What a flow's owner is known as to the rules, and to the adapter exceptions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Owner {
+    pub app: Option<AppId>,
+    pub exception: Option<AppId>,
 }
 
 impl Table {
@@ -76,6 +88,7 @@ impl Table {
             captures_all: plan.captures_all(),
             matcher: plan.matcher(),
             apps: plan.app_matcher(platform),
+            excepted: Excepted::new(platform, &plan.excepted),
             entries: plan.entries.clone(),
             pins,
             pinned_addresses,
@@ -106,17 +119,20 @@ impl Table {
         self.captures_all
     }
 
-    /// The name to decide a flow by, of an owner and the other names it is known by: the one that
-    /// has an application rule, else `owner`.
-    pub fn claim<'a>(&self, owner: &'a AppId, aliases: &'a [AppId]) -> &'a AppId {
-        self.apps
-            .claim(std::iter::once(owner).chain(aliases))
-            .unwrap_or(owner)
+    /// The names to decide a flow by, of an owner and the other names it is known by: the one that
+    /// has an application rule, else `owner`; and the one that has an adapter exception, if any.
+    pub fn claim(&self, owner: &AppId, aliases: &[AppId]) -> Owner {
+        let names = || std::iter::once(owner).chain(aliases);
+        Owner {
+            app: Some(self.apps.claim(names()).unwrap_or(owner).clone()),
+            exception: self.excepted.find(names()).cloned(),
+        }
     }
 
-    /// Whether any application has a rule, so that a flow's owner is worth finding.
-    pub fn has_app_rules(&self) -> bool {
-        !self.apps.is_empty()
+    /// Whether any application has a rule or an adapter exception, so that a flow's owner is
+    /// worth finding.
+    pub fn names_apps(&self) -> bool {
+        !self.apps.is_empty() || !self.excepted.is_empty()
     }
 
     /// The profiles whose exits carry traffic.
@@ -204,6 +220,8 @@ impl Table {
 struct Live {
     subject: Subject,
     route: Route,
+    /// The preferred adapter the flow left by; `None` for one on the device-wide path.
+    adapter: Option<u32>,
     /// Ends the flow when dropped.
     _end: oneshot::Sender<()>,
 }
@@ -222,6 +240,8 @@ struct Inner {
 #[derive(Debug, Default)]
 pub struct Flows {
     inner: Mutex<Inner>,
+    /// The adapters that can carry traffic, by interface index; changed only under `inner`.
+    ready: watch::Sender<Vec<u32>>,
 }
 
 /// A live flow, taken off the list when dropped.
@@ -257,6 +277,7 @@ impl Flows {
             Live {
                 subject: subject.clone(),
                 route,
+                adapter: None,
                 _end: end,
             },
         );
@@ -287,6 +308,23 @@ impl Flows {
         inner.table = Some(Arc::new(table));
     }
 
+    /// Notes which adapters can carry traffic now, and ends the flows that left by one that no
+    /// longer can. A flow on the device-wide path is not touched.
+    pub fn set_ready(&self, ready: Vec<u32>) {
+        let mut inner = lock(&self.inner);
+        inner
+            .live
+            .retain(|_, live| live.adapter.is_none_or(|adapter| ready.contains(&adapter)));
+        self.ready.send_replace(ready);
+    }
+
+    /// Ends once `adapter` cannot carry traffic, so that a dial through it is given up at once.
+    pub async fn lost(&self, adapter: u32) {
+        let mut ready = self.ready.subscribe();
+        // The sender lives as long as the flows, so the wait ends only this way.
+        let _ = ready.wait_for(|ready| !ready.contains(&adapter)).await;
+    }
+
     pub fn open(&self) {
         lock(&self.inner).open = true;
     }
@@ -314,6 +352,22 @@ impl Flow {
         self.route = self.table.route_without(&self.subject, &self.failed);
         if let Some(live) = lock(&self.flows.inner).live.get_mut(&self.id) {
             live.route = self.route;
+        }
+    }
+
+    /// Notes that the flow left by `adapter`, one its application prefers, so that it ends when
+    /// the adapter is lost. Returns whether the adapter can still carry it.
+    pub fn leaves_by(&self, adapter: u32) -> bool {
+        let mut inner = lock(&self.flows.inner);
+        if !self.flows.ready.borrow().contains(&adapter) {
+            return false;
+        }
+        match inner.live.get_mut(&self.id) {
+            Some(live) => {
+                live.adapter = Some(adapter);
+                true
+            }
+            None => false,
         }
     }
 }
@@ -405,6 +459,7 @@ mod tests {
             domain: domain.map(str::to_owned),
             fake,
             owner: None,
+            exception: None,
         }
     }
 
@@ -478,11 +533,68 @@ mod tests {
         let owner: AppId = "/other/Some.app".parse().unwrap();
         let known = ["x.y.z".parse().unwrap(), "/apps/always".parse().unwrap()];
 
-        assert_eq!(table.claim(&owner, &known).as_str(), "/apps/always");
-        assert_eq!(table.claim(&owner, &known[..1]), &owner);
-        assert_eq!(table.claim(&owner, &[]), &owner);
+        let claimed = |owner: &AppId, known: &[AppId]| {
+            let claim = table.claim(owner, known);
+            assert_eq!(claim.exception, None);
+            claim.app.unwrap().to_string()
+        };
+        assert_eq!(claimed(&owner, &known), "/apps/always");
+        assert_eq!(claimed(&owner, &known[..1]), owner.as_str());
+        assert_eq!(claimed(&owner, &[]), owner.as_str());
         let never: AppId = "/apps/never".parse().unwrap();
-        assert_eq!(table.claim(&never, &known).as_str(), "/apps/never");
+        assert_eq!(claimed(&never, &known), "/apps/never");
+    }
+
+    #[test]
+    fn test_claim_finds_a_rule_and_an_exception_under_two_names_of_one_application() {
+        let mut lists = RuleLists::new();
+        let rule = RoutingRule::parse("app:org.some", DomainMatch::Exact).unwrap();
+        lists.add(RuleListKind::Never, rule).unwrap();
+        let plan = RouterPlan::with_exceptions(
+            RouterInput {
+                lists: &lists,
+                mode: Mode::Off,
+                tunnel: TunnelState::Up,
+                when_down: WhenDown::Wait,
+                exit: Some(PROFILE),
+                others_up: &[],
+                hub_addresses: &[],
+                pins: &[],
+                apps_capture_all: true,
+            },
+            vec!["/Applications/Some.app".parse().unwrap()],
+        );
+        let table = Table::for_platform(&plan, AppPlatform::MacOs);
+        let path: AppId = "/Applications/Some.app".parse().unwrap();
+        let bundle: AppId = "org.some".parse().unwrap();
+
+        assert!(table.names_apps());
+        assert_eq!(
+            table.claim(&path, std::slice::from_ref(&bundle)),
+            Owner {
+                app: Some(bundle),
+                exception: Some(path),
+            }
+        );
+    }
+
+    #[test]
+    fn test_losing_an_adapter_ends_only_the_flows_that_left_by_it() {
+        let flows = opened(table(&[], &[], Mode::Off, TunnelState::Up));
+        flows.set_ready(vec![2, 3]);
+        let start = || flows.start(subject([203, 0, 113, 7], None, false)).unwrap();
+        let (by_wifi, mut wifi_ended) = start();
+        let (by_usb, mut usb_ended) = start();
+        let (_plain, mut plain_ended) = start();
+        assert!(by_wifi.leaves_by(3));
+        assert!(by_usb.leaves_by(2));
+
+        flows.set_ready(vec![2]);
+
+        assert!(is_ended(&mut wifi_ended));
+        assert!(!is_ended(&mut usb_ended));
+        assert!(!is_ended(&mut plain_ended));
+        assert!(!by_usb.leaves_by(3), "the adapter went while it was dialed");
     }
 
     #[test]
@@ -673,8 +785,8 @@ mod tests {
             assert_eq!(with(&["app:/a"], false), mode.captures_all(), "{mode:?}");
             assert_eq!(with(&["a.example"], true), mode.captures_all(), "{mode:?}");
         }
-        assert!(app_table(Mode::Off, TunnelState::Up).has_app_rules());
-        assert!(!table(&["a.example"], &[], Mode::Off, TunnelState::Up).has_app_rules());
+        assert!(app_table(Mode::Off, TunnelState::Up).names_apps());
+        assert!(!table(&["a.example"], &[], Mode::Off, TunnelState::Up).names_apps());
     }
 
     #[test]
