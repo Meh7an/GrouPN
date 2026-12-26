@@ -98,6 +98,17 @@ impl AppId {
         platform == AppPlatform::MacOs && MACOS_SHARED_NETWORK.contains(&self.0.as_str())
     }
 
+    /// A digest (FNV-1a) of the identifier as it was given. It is the same on every run, so the
+    /// agent names an application's own control group by it on Linux, and the app finds the
+    /// group again.
+    pub fn digest(&self) -> u64 {
+        const BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+        const PRIME: u64 = 0x0100_0000_01b3;
+        self.0.bytes().fold(BASIS, |digest, byte| {
+            (digest ^ u64::from(byte)).wrapping_mul(PRIME)
+        })
+    }
+
     /// The text two identifiers are the same rule by.
     fn identity(&self) -> Cow<'_, str> {
         if is_windows_path(&self.0) {
@@ -208,6 +219,12 @@ mod tests {
         ] {
             assert_eq!(id(text).as_str(), text);
         }
+    }
+
+    #[test]
+    fn test_digest_is_fnv_1a_so_a_group_keeps_its_name() {
+        assert_eq!(id("a").digest(), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(id("foobar").digest(), 0x8594_4171_f739_67e8);
     }
 
     #[test]

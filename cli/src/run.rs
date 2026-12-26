@@ -34,8 +34,8 @@ pub struct RunArgs {
     /// Keeps the application's traffic off the VPN, whatever the profile says.
     #[arg(long)]
     direct: bool,
-    /// Started by the app's menu entry: with --direct the application starts even when it
-    /// cannot be placed, outside the group; anything else still fails closed.
+    /// Started by the app's menu entry: an application that cannot be placed starts outside its
+    /// group, but for one on the always list, which still fails closed.
     #[arg(long, hide = true)]
     from_desktop: bool,
     /// The application and its arguments, after `--`.
@@ -53,10 +53,26 @@ impl RunArgs {
         }
     }
 
-    /// A menu entry's never-list app: it opens even when it cannot be placed, since outside the
-    /// group it only loses "direct". An always-list app stays closed, as its group fails closed.
-    fn opens_anyway(&self) -> bool {
-        self.from_desktop && self.forced() == Some(RuleListKind::Never)
+    /// Whether a menu entry's application opens even when it cannot be placed. Outside its group
+    /// one on the never list only loses "direct", and one with nothing but adapters of its own,
+    /// whose entry has no flag, only loses those. One on the always list stays closed, as its
+    /// group fails closed: by the entry's flag, or by the rule `own` where the agent told it.
+    fn opens_anyway(&self, own: Option<RuleListKind>) -> bool {
+        self.from_desktop && self.forced().or(own) != Some(RuleListKind::Always)
+    }
+}
+
+/// Why this process was not placed.
+#[derive(Debug)]
+struct Unplaced {
+    error: anyhow::Error,
+    /// The list the application's own rule is on; `None` without one, or before the agent told it.
+    own: Option<RuleListKind>,
+}
+
+impl From<anyhow::Error> for Unplaced {
+    fn from(error: anyhow::Error) -> Self {
+        Self { error, own: None }
     }
 }
 
@@ -89,7 +105,7 @@ pub async fn run(client: &mut Client, args: RunArgs) -> Result<()> {
     }
     match place(client, &args, &around).await {
         Ok(launch) => Err(exec(&launch)),
-        Err(error) => open_anyway(&args, &around, error),
+        Err(unplaced) => open_anyway(&args, &around, unplaced),
     }
 }
 
@@ -125,18 +141,20 @@ fn in_launcher_unit(cgroup: &str) -> bool {
         })
 }
 
-/// The agent could not be reached: only a menu entry's never-list app still opens.
+/// The agent could not be reached: a menu entry's application still opens, unless the entry says
+/// that it is on the always list.
 ///
 /// # Errors
 /// `error` when the application must not open, or why it could not start.
 pub fn unreachable(args: &RunArgs, error: anyhow::Error) -> Result<()> {
-    open_anyway(args, &Surroundings::current(), error)
+    open_anyway(args, &Surroundings::current(), error.into())
 }
 
 /// Starts the application outside any group when [`RunArgs::opens_anyway`] allows it, saying
-/// why on stderr (the journal, for a menu entry); otherwise returns `error`.
-fn open_anyway(args: &RunArgs, around: &Surroundings, error: anyhow::Error) -> Result<()> {
-    if !args.opens_anyway() {
+/// why on stderr (the journal, for a menu entry); otherwise returns the error.
+fn open_anyway(args: &RunArgs, around: &Surroundings, unplaced: Unplaced) -> Result<()> {
+    let Unplaced { error, own } = unplaced;
+    if !args.opens_anyway(own) {
         return Err(error);
     }
     eprintln!("groupn: starting it outside its group: {error:#}");
@@ -168,8 +186,12 @@ impl Surroundings {
     }
 }
 
-/// Finds the application, chooses its list and has the agent place this process in it.
-async fn place(client: &mut Client, args: &RunArgs, around: &Surroundings) -> Result<Launch> {
+/// Finds the application and its rule, and has the agent place this process by them.
+async fn place(
+    client: &mut Client,
+    args: &RunArgs,
+    around: &Surroundings,
+) -> Result<Launch, Unplaced> {
     let (name, rest) = args
         .command
         .split_first()
@@ -177,6 +199,27 @@ async fn place(client: &mut Client, args: &RunArgs, around: &Surroundings) -> Re
     let program = find_program(name, around)?;
     let names = rule_names(&program)?;
     let rules = listed_rules(client).await?;
+    let launch = Launch {
+        program,
+        name: name.clone(),
+        args: rest.to_vec(),
+    };
+    match place_by(client, args, &names, &rules).await {
+        Ok(()) => Ok(launch),
+        Err(error) => Err(Unplaced {
+            error,
+            own: own_rule(&rules, &names).map(|(group, _)| group.list),
+        }),
+    }
+}
+
+/// Chooses the group of the application called `names` and has the agent place this process in it.
+async fn place_by(
+    client: &mut Client,
+    args: &RunArgs,
+    names: &[AppId],
+    rules: &RuleLists,
+) -> Result<()> {
     let profiles = if args.via.is_some() || rules.entries().any(|entry| entry.via.is_some()) {
         profiles::names(client).await?
     } else {
@@ -191,36 +234,31 @@ async fn place(client: &mut Client, args: &RunArgs, around: &Surroundings) -> Re
             })
         })
         .transpose()?;
-    let launch = Launch {
-        program,
-        name: name.clone(),
-        args: rest.to_vec(),
-    };
     let preferring = adapters::exceptions(client).await?;
-    if let Some(app) = excepted(&preferring, &rules, &names, args.forced())? {
+    if let Some(app) = excepted(&preferring, rules, names, args.forced())? {
         if args.forced().is_some() {
-            choose(&rules, &names, args.forced(), via, &profiles)?;
+            choose(rules, names, args.forced(), via, &profiles)?;
         }
         let request = v1::PlaceCallerRequest {
             app: Some(app.to_string()),
             ..v1::PlaceCallerRequest::default()
         };
         match ask(client, request).await? {
-            None => return Ok(launch),
+            None => return Ok(()),
             // The exception does not act on this device, but the application's rule may.
-            Some(PlaceRefusal::NoRule) if own_rule(&rules, &names).is_some() => {}
+            Some(PlaceRefusal::NoRule) if own_rule(rules, names).is_some() => {}
             Some(PlaceRefusal::NoRule) => {
                 bail!("the adapters {app} prefers are not enforced on this device")
             }
             Some(other) => bail!("{other}"),
         }
     }
-    let group = choose(&rules, &names, args.forced(), via, &profiles)?;
+    let group = choose(rules, names, args.forced(), via, &profiles)?;
     // A rule for a profile this device no longer has does not act, so it must not keep the
     // application's menu entry from opening either.
     if args.from_desktop && group.via.is_some_and(|id| profiles.name(id).is_none()) {
         eprintln!("groupn: starting it outside its group: its rule's profile is not on the device");
-        return Ok(launch);
+        return Ok(());
     }
     let request = v1::PlaceCallerRequest {
         list: v1::RuleList::from(group.list).into(),
@@ -228,7 +266,7 @@ async fn place(client: &mut Client, args: &RunArgs, around: &Surroundings) -> Re
         app: None,
     };
     match ask(client, request).await? {
-        None => Ok(launch),
+        None => Ok(()),
         Some(reason) => bail!("{}", refusal_text(reason, group, &names[0], &profiles)),
     }
 }
@@ -709,7 +747,7 @@ mod tests {
     }
 
     #[test]
-    fn test_only_a_menu_entrys_never_app_opens_when_it_cannot_be_placed() {
+    fn test_a_menu_entrys_app_opens_when_it_cannot_be_placed_unless_it_is_always() {
         let args = |via_vpn, direct, from_desktop| RunArgs {
             via_vpn,
             via: None,
@@ -718,20 +756,28 @@ mod tests {
             command: vec![OsString::from("/no/such/program")],
         };
 
-        assert!(args(false, true, true).opens_anyway());
-        assert!(!args(true, false, true).opens_anyway());
-        assert!(!args(false, false, true).opens_anyway());
-        assert!(!args(false, true, false).opens_anyway());
+        let (always, never) = (Some(RuleListKind::Always), Some(RuleListKind::Never));
+
+        assert!(args(false, true, true).opens_anyway(None));
+        assert!(!args(true, false, true).opens_anyway(None));
+        assert!(!args(false, true, false).opens_anyway(None));
+
+        let only_adapters = args(false, false, true);
+        assert!(only_adapters.opens_anyway(None));
+        assert!(only_adapters.opens_anyway(never));
+        assert!(
+            !only_adapters.opens_anyway(always),
+            "its rule came after the entry was written"
+        );
+        assert!(!args(false, false, false).opens_anyway(None));
 
         let refused = unreachable(&args(true, false, true), anyhow::anyhow!("agent away"));
         assert_eq!(refused.unwrap_err().to_string(), "agent away");
-        let missing = unreachable(&args(false, true, true), anyhow::anyhow!("agent away"));
-        assert!(
-            missing
-                .unwrap_err()
-                .to_string()
-                .contains("not an executable")
-        );
+        for direct in [true, false] {
+            let missing = unreachable(&args(false, direct, true), anyhow::anyhow!("agent away"));
+            let error = missing.unwrap_err().to_string();
+            assert!(error.contains("not an executable"), "{error}");
+        }
     }
 
     #[test]

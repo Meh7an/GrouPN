@@ -87,7 +87,7 @@ pub enum AppGroup {
     /// One application with an adapter exception, whatever list it is on: its internet traffic
     /// must enter the TUN, since only the router can give one application an adapter.
     Own {
-        /// The application, by [`AppGroup::own`]'s digest of its identifier.
+        /// The application, by its identifier's [`AppId::digest`].
         app: u64,
         /// Whether it also has an *always* rule, so that it must not go past a missing TUN.
         always: bool,
@@ -106,16 +106,11 @@ pub enum Marking {
 }
 
 impl AppGroup {
-    /// The group of the one application `app`, which has an adapter exception. The digest
-    /// (FNV-1a) is the same on every run, so a program placed before a restart stays in it.
+    /// The group of the one application `app`, which has an adapter exception. The digest is the
+    /// same on every run, so a program placed before a restart stays in it.
     pub fn own(app: &AppId, always: bool) -> Self {
-        const BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-        const PRIME: u64 = 0x0100_0000_01b3;
-        let digest = app.as_str().bytes().fold(BASIS, |digest, byte| {
-            (digest ^ u64::from(byte)).wrapping_mul(PRIME)
-        });
         Self::Own {
-            app: digest,
+            app: app.digest(),
             always,
         }
     }
