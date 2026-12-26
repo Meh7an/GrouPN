@@ -140,16 +140,12 @@ reload_agent() {
     launchctl bootstrap system "$daemon_plist"
 }
 
-# kickstart restarts the loaded job; a changed plist takes effect only when loaded again.
+# Never a kickstart: a job loaded at boot is tied to the binary it was loaded with, as an ad-hoc
+# signature names no team, and macOS 27 kills the new one (Launch Constraint Violation).
 restart_agent() {
     ask_handover
     rm -f "$run/ready" "$run/connected" "$run/progress"
-    if launchctl print "$label" >/dev/null 2>&1 &&
-        cmp -s "$1" "$daemon_plist"; then
-        launchctl kickstart -k "$label"
-    else
-        reload_agent
-    fi
+    reload_agent
 }
 
 # The kept files go back by rename, so a wireguard-go still running keeps its own copy.
@@ -173,8 +169,7 @@ rolled_back=false
 awaited=$(awaited_mark)
 stopping=$(agent_pid)
 # A failed restart must still reach the rollback below, not end the script.
-restart_agent "$rollback/groupn.agent.plist" ||
-    echo "postinstall: restarting the agent failed" >&2
+restart_agent || echo "postinstall: restarting the agent failed" >&2
 if ! wait_ready "$awaited" "$stopping"; then
     if [ -x "$rollback/groupn-agent" ]; then
         roll_back

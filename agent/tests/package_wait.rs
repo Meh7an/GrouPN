@@ -1,5 +1,6 @@
 //! The package scripts' wait for a new agent (M2.6), run as they ship but with shorter times and a
-//! service manager made up here. The MSI's is `start_wait.rs`, tested there.
+//! service manager made up here, and the macOS script's restart of it. The MSI's wait is
+//! `start_wait.rs`, tested there.
 
 #![cfg(unix)]
 
@@ -92,6 +93,39 @@ fn test_steps_do_not_hold_the_wait_past_its_limit() {
         assert!(said.contains("no 'connected' mark"), "{said}");
         assert!(took >= Duration::from_secs(7), "{took:?}");
     }
+}
+
+/// A job loaded at boot runs only the binary it was loaded with: launchd kills a new one that a
+/// kickstart starts. The old agent stops a second after its bootout here, and a bootstrap before
+/// that fails, as launchd's does.
+#[test]
+fn test_the_macos_restart_loads_the_job_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = format!(
+        "set -eu\nrun='{run}'\nlabel=system/groupn.agent\ndaemon_plist=$run/agent.plist\n\
+         touch $daemon_plist $run/loaded $run/ready\n\
+         agent=$(sleep 30 >/dev/null 2>&1 & echo $!)\n\
+         launchctl() {{\n\
+         case $1 in\n\
+         print) [ -e $run/loaded ] && echo \"pid = $agent\" ;;\n\
+         bootout) echo $1 >>$run/calls; rm $run/loaded\n\
+         (sleep 1; kill $agent) >/dev/null 2>&1 & ;;\n\
+         bootstrap) echo $1 >>$run/calls; ! kill -0 $agent 2>/dev/null ;;\n\
+         *) echo $1 >>$run/calls ;;\n\
+         esac\n}}\n\
+         {ask}{reload}{restart}\nrestart_agent\n",
+        run = dir.path().display(),
+        ask = function(MACOS, "ask_handover"),
+        reload = function(MACOS, "reload_agent"),
+        restart = function(MACOS, "restart_agent"),
+    );
+    let output = Command::new("sh").arg("-c").arg(text).output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    let calls = fs::read_to_string(dir.path().join("calls")).unwrap();
+    assert_eq!(calls, "bootout\nbootstrap\n", "{said}");
+    assert!(output.status.success(), "{said}");
+    assert!(dir.path().join("handover").exists());
+    assert!(!dir.path().join("ready").exists());
 }
 
 /// launchd may still list the agent that stops, whose pid the macOS script passes.

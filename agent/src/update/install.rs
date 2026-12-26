@@ -167,7 +167,7 @@ fn dnf_verb(files: &[PathBuf]) -> &'static str {
 }
 
 /// The daemon's plist sets `AbandonProcessGroup`, so launchd leaves the installer running when
-/// the postinstall kickstarts the agent.
+/// the postinstall boots the agent out.
 #[cfg(target_os = "macos")]
 fn macos(files: &[PathBuf], dir: &Path) -> io::Result<Launched> {
     use std::{fs::File, os::unix::process::CommandExt, process::Command};
