@@ -23,8 +23,15 @@ public sealed partial class AppAdaptersRowView : UserControl
         set => SetValue(RowProperty, value);
     }
 
-    /// <summary>Puts focus on the row's menu button, as after a change.</summary>
-    public void FocusMenu() => MenuButton.Focus(FocusState.Programmatic);
+    /// <summary>
+    /// Puts focus on the row's menu button, as after a change, and scrolls to the whole row, of
+    /// which focus alone shows only the button.
+    /// </summary>
+    public void FocusMenu()
+    {
+        MenuButton.Focus(FocusState.Programmatic);
+        StartBringIntoView();
+    }
 
     private async void OnChange(object sender, RoutedEventArgs args)
     {
