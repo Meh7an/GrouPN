@@ -88,7 +88,8 @@ lists them; [usage.md](usage.md#several-hubs) explains the selected hub and what
 ## Peers and services
 
 The **Peers** tab lists every device on the overlay, with search; a peer's page shows its address
-and its services. The **Services** tab lists every service with its access level, and **This
+and its services. With several hubs connected, it lists the devices of all of them, and a device on
+more than one is one entry with all its addresses ([usage.md](usage.md#peers-and-services)). The **Services** tab lists every service with its access level, and **This
 phone** announces services the phone itself offers. With several hubs, a level can hold for every
 hub or only while the selected one is. **My address** on Status copies the phone's address, and
 **Change my address** moves it to a free one.

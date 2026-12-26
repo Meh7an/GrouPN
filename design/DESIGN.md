@@ -200,7 +200,7 @@ Native components used (all states come from the toolkit): buttons (primary in t
 
 ### Peers of every hub
 
-Approved in v0.3 M3.5a; the apps get it in M3.5b. Until then they show the selected hub's peers.
+Approved in v0.3 M3.5a, built in M3.5b.
 
 - One hub connected: Peers, a peer's page and the tray look as before, with no hub beside an address.
 - The list holds the peers of every connected hub, online first, then unknown, then offline, each by name. The count line reads "7 peers on 2 hubs · 6 online", with Manage hubs.
@@ -220,6 +220,12 @@ Approved in v0.3 M3.5a; the apps get it in M3.5b. Until then they show the selec
 | Stops answering | "office can't be reached" / "Its peers show as Unknown until it answers." |
 | Has not answered since the service started | "office can't be reached" / "Its peers show once it answers." |
 | Is the selected one, in the Internet profile, while others are connected | "home's peers aren't listed" / "Your Internet profile doesn't use home's LAN." (neutral, with an info icon) |
+| Is the selected one, off, while others are connected | The others' peers, without a notice |
+| Is still connecting for the first time | Nothing until it answers |
+
+- Several hubs that don't answer have a notice each, the selected hub's first.
+- A page whose device leaves the list says so: "build-01 is no longer on the peers list. Its hub may be disconnected, or an admin may have changed its address or removed it." It fills again when the device is back.
+- The note on a phone's page is for the sing-box app only: "This phone runs the sing-box app. It reaches every device, and peers reach it while it is online. It doesn't announce services." A phone with GrouPN's app has no note, and a services part only when it announces some. Android shows no note.
 
 ### Local network
 
@@ -556,6 +562,23 @@ Paths as in the table above; models are in `windows/ViewModels`, `macos/GrouPN/S
 - Windows keeps its row style on a peer's page: the label beside the value, where the sheet has it above.
 - The Linux note names `groupn-d0`, the first hub's link. A second hub's is `groupn-d1`; `docs/admin.md` has the rule for all.
 
+### Peers of every hub: as built (v0.3 M3.5b)
+
+Paths as in the tables above. The agent merges and sorts the devices (`ListDevices`, contract revision 27); the apps only show them.
+
+| Part | Windows | macOS | Linux | Android |
+|---|---|---|---|---|
+| Names, addresses, presence and notices | `Lan/Devices.cs` | `Lan/Devices.swift` | `lan/devices.rs` | `ui/Devices.kt` |
+| When the list is read | `Lan/LanViewModel.cs` | `Lan/LanModel.swift` | `lan/mod.rs` | `ui/NetworkModel.kt` |
+| Peers and a peer's page | `PeersView.xaml`, `PeerDetailView.xaml` | `LanViews.swift` | `peers_view.rs` | `ui/PeersScreens.kt` |
+| Tray | `Lan/TrayPeersViewModel.cs` | `Lan/LanModel.swift` | `lan/mod.rs` | no peers in its tile |
+
+- The hub stands beside an address only while two or more hubs list peers, and Manage hubs shows only while two or more are on.
+- The list is read again at once when a hub connects, leaves or stops answering. The desktop apps also read it every 30 s while it shows.
+- With an older service the page shows the selected hub's peers, as before.
+- A page follows its device by the hub and name of each address, so it stays open when one address leaves.
+- Seen in the apps on 2026-12-26 in light and dark, and in high contrast on Windows and Linux. The names a screen reader gets were read on Windows, macOS and Linux, and tested on Android.
+
 ## Change log
 
 | Date | Change | Why | Decision IDs |
@@ -570,3 +593,4 @@ Paths as in the table above; models are in `windows/ViewModels`, `macos/GrouPN/S
 | 2026-12-25 | Local network: words on Peers and in the tray, the Path row, the setting and its states, Android 17's permission | v0.3 M3.3a; Mehran approved all screens | D040-D043 |
 | 2026-12-25 | Local network as built: where it is in each app, and a sentence for any other cause that stops this device | v0.3 M3.3b; Mehran approved the sentence at the gate | none (two-way, no decision reopened) |
 | 2026-12-25 | Peers of every hub: one list, one entry per device with all its addresses, Unknown presence. Peers no longer follows the selected hub | v0.3 M3.5a; Mehran's request, and he approved all screens | D044-D047 |
+| 2026-12-26 | Peers of every hub as built: where it is in each app, the four cases the sheets didn't draw, and the phone note for the sing-box app only | v0.3 M3.5b; Mehran approved them at the gate | none (two-way, no decision reopened) |

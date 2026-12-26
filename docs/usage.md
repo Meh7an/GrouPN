@@ -35,8 +35,8 @@ A device can join more than one hub. **More**, **Hubs** lists them, on Android t
 
 - **Add Hub…** takes a bundle from another hub's admin. The review says whether it adds a hub or
   replaces the keys and address of one you have.
-- **The selected hub** sets the profile, the exit route, and the peers and services you see. Pick
-  another one on the page or in the tray.
+- **The selected hub** sets the profile, the exit route and the services you see. Pick another one
+  on the page or in the tray. **Peers** lists the devices of every connected hub.
 - **Other connected hubs** carry their own LAN and the rules that name them
   ([routing.md](routing.md#rules-for-one-hub)). Connect and disconnect each on its own.
 - Two hubs on the same network range cannot be connected at once; the page says which to
@@ -52,16 +52,29 @@ With one hub, everything looks and works as it does without this page.
 **Peers** lists every device on the network, phones included, with whether it is online now,
 its address and any subnets it publishes. Choose a peer to see its details and services.
 
+With several hubs connected, the list holds the devices of all of them:
+
+- A device that is on more than one of your hubs is one entry with all its addresses, each with its
+  hub, also when the hubs call it by different names. Its page has a **Copy** for each address. This
+  needs GrouPN 0.3.3 or later on the device and on both hubs; a phone with the sing-box app stays one
+  entry per hub.
+- The first address is the one the tray copies: the selected hub's, unless the device is online on
+  another hub only.
+- When a hub stops answering, the page says so and its peers show as **Unknown** until it answers.
+  When you disconnect a hub, its peers leave the list.
+- Search finds a device by any of its names or addresses, and by a hub's name.
+
 **Services** lists what the peers offer, such as file shares or SSH, with the port, the
 protocol, whether the hub could reach it, and its level: how far it stays reachable when the
 profile changes or GrouPN is off ([routing.md](routing.md#service-levels)). Copy an address or
-open a service from there.
+open a service from there. The services are the selected hub's.
 
 Peers, changing your address, announcing your own services and admin mode ask the hub, so they
 work only while connected in the LAN or Full profile. In the Internet profile they say the profile
 does not reach the network, and while GrouPN is off they say you are not connected; nothing is
 sent to the network meanwhile. The service list is the exception: in the Internet profile and
-while off, it is the list saved at the last sync.
+while off, it is the list saved at the last sync. **Peers** still lists the devices of your other
+connected hubs then.
 
 ## Local network
 
