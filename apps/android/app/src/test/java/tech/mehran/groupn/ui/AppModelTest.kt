@@ -202,7 +202,7 @@ class AppModelTest {
         model.open()
 
         model.openTab(Tab.PEERS)
-        model.open(Screen.Peer("10.66.0.22"))
+        model.open(Screen.Peer(listOf(DeviceKey("id-home", "desk-01"))))
         assertTrue(model.back())
         assertEquals(Screen.Status, model.screen.value)
         assertEquals(Tab.PEERS, model.tab.value)

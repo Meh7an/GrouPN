@@ -12,6 +12,7 @@ import tech.mehran.groupn.vpn.AppSettings
 import tech.mehran.groupn.vpn.GroupnVpnService
 import uniffi.mobile_core.BundlePreview
 import uniffi.mobile_core.Core
+import uniffi.mobile_core.DeviceListRecord
 import uniffi.mobile_core.DiagnosticsReport
 import uniffi.mobile_core.Host
 import uniffi.mobile_core.HubImport
@@ -93,7 +94,11 @@ interface CoreGateway {
  * in unit tests. Failures are the core's `CoreException`s.
  */
 interface NetworkGateway {
+    /** The selected hub's peers; throws while its LAN is not in use. */
     fun peers(): List<PeerRecord>
+
+    /** The devices on every connected hub, each once; waits a few seconds at most for a slow hub. */
+    fun devices(): DeviceListRecord
 
     fun services(): ServiceList
 
@@ -324,6 +329,8 @@ object CoreRuntime : CoreGateway, NetworkGateway, HubsGateway {
     }
 
     override fun peers(): List<PeerRecord> = started().peers()
+
+    override fun devices(): DeviceListRecord = started().devices()
 
     override fun services(): ServiceList = started().services()
 

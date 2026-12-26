@@ -62,6 +62,22 @@ object Hubs {
 
     fun connectedCount(hubs: List<HubRecord>): Int = hubs.count { state(it) == HubState.CONNECTED }
 
+    /** Whether a hub besides the selected one is on, so that peers can come from more than one. */
+    fun isAnotherOn(hubs: List<HubRecord>): Boolean = hubs.any { !it.selected && state(it) != HubState.OFF }
+
+    /** Whether the user has two hubs or more on, reached or not. */
+    fun areSeveralOn(hubs: List<HubRecord>): Boolean = hubs.count { state(it) != HubState.OFF } > 1
+
+    /**
+     * What the list of peers is made from; it is read again when this changes. While the selected
+     * hub alone is on, that is which one it is.
+     */
+    fun standing(hubs: List<HubRecord>): List<Any?> = if (isAnotherOn(hubs)) {
+        inOrder(hubs).map { listOf(it.id, it.name, it.selected, state(it), (it.connection as? Connection.Connected)?.selection?.profile) }
+    } else {
+        listOf(hubs.firstOrNull { it.selected }?.id)
+    }
+
     /** How many rules go through the hub `id` by name. */
     fun rulesThrough(rules: List<RuleRecord>, id: String): Int =
         rules.count { it.list == RuleList.ALWAYS && it.hub == id }

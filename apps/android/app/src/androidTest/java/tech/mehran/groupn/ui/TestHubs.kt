@@ -4,7 +4,10 @@ import uniffi.mobile_core.Connection
 import uniffi.mobile_core.ExitRoute
 import uniffi.mobile_core.HubRecord
 import uniffi.mobile_core.Profile
+import uniffi.mobile_core.RouteState
+import uniffi.mobile_core.Routes
 import uniffi.mobile_core.Selection
+import uniffi.mobile_core.Status
 
 /** Three hubs for the screens' tests, each with its name as id: home selected, office on, lab off. */
 object TestHubs {
@@ -26,6 +29,21 @@ object TestHubs {
     val page = HubsPage(
         listOf(hub("home", 0, ON, selected = true), hub("office", 1, ON), hub("lab", 2, Connection.Off)),
         max = 8,
+    )
+
+    /** The status with these hubs. */
+    fun status() = Status(
+        connection = ON,
+        selection = FULL,
+        exits = listOf(ExitRoute.REALITY),
+        routes = Routes(RouteState.THROUGH, RouteState.THROUGH, null, null),
+        alwaysRules = 0u,
+        neverRules = 0u,
+        servicesKept = 0u,
+        address = "10.201.0.31",
+        tunnel = null,
+        checkedAt = null,
+        hubs = page.hubs,
     )
 
     fun actions(calls: MutableList<String>) = HubsActions(

@@ -42,8 +42,8 @@ sealed interface Screen {
 
     data object Settings : Screen
 
-    /** A peer by its address, which no other peer of the hub has. */
-    data class Peer(val address: String) : Screen
+    /** A peer by its place on each hub that lists it, so the page stays on it as they come and go. */
+    data class Peer(val keys: List<DeviceKey>) : Screen
 
     data object AddService : Screen
 

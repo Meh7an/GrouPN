@@ -32,6 +32,7 @@ import uniffi.mobile_core.BundleKind
 import uniffi.mobile_core.BundlePreview
 import uniffi.mobile_core.Connection
 import uniffi.mobile_core.ExitRoute
+import uniffi.mobile_core.HubListState
 import uniffi.mobile_core.HubPreview
 import uniffi.mobile_core.Level
 import uniffi.mobile_core.PeerKind
@@ -101,6 +102,16 @@ class AccessibilityTest {
         check {
             StatusTab(status, text, null, NetworkCard("Home Wi-Fi", "Tunnel and direct"), text.rulesLine, {}, {}, {}, {}, {}, {}, {})
         }
+    }
+
+    @Test
+    fun peersOfTwoHubs() = check {
+        PeersTab(Loaded.Ready(TestDevices.list(HubListState.LAST_KNOWN)), TestHubs.status(), "", {}, {}, {}, {})
+    }
+
+    @Test
+    fun aPeerOnTwoHubs() = check {
+        PeerDetailScreen(Devices.page(TestHubs.status(), TestDevices.list(), TestDevices.nas()), Loaded.Ready(ServiceList(emptyList(), null)), {}, {})
     }
 
     @Test

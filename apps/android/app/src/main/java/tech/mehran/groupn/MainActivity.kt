@@ -67,6 +67,7 @@ import tech.mehran.groupn.ui.DiagnosticsScreen
 import tech.mehran.groupn.ui.ExitSheet
 import tech.mehran.groupn.ui.FloatingAddButton
 import tech.mehran.groupn.ui.HubReviewScreen
+import tech.mehran.groupn.ui.Devices
 import tech.mehran.groupn.ui.Hubs
 import tech.mehran.groupn.ui.HubsActions
 import tech.mehran.groupn.ui.HubsModel
@@ -403,14 +404,15 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
         }
     }
 
-    val selectedHub = status?.hubs.orEmpty().firstOrNull { it.selected }?.id
-    LaunchedEffect(screen, tab, selectedHub) {
-        holder.network.showHub(selectedHub)
+    val hubsNow = status?.hubs.orEmpty()
+    LaunchedEffect(screen, tab, Hubs.standing(hubsNow)) {
+        holder.network.showHubs(hubsNow)
         // The Hubs page says how many rules use each hub.
         if (screen == Screen.Hubs) holder.rules.refresh()
+        if (screen is Screen.Peer) holder.network.refreshDevices()
         if (screen != Screen.Status) return@LaunchedEffect
         when (tab) {
-            Tab.PEERS -> holder.network.refreshPeers()
+            Tab.PEERS -> holder.network.refreshDevices()
             Tab.SERVICES -> { holder.network.refreshServices(); holder.network.refreshPeers() }
             Tab.RULES -> holder.rules.refresh()
             Tab.STATUS -> Unit
@@ -540,14 +542,15 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             back = { model.back() },
         )
         is Screen.Peer -> {
-            val peers by holder.network.peers.collectAsStateWithLifecycle()
+            val devices by holder.network.devices.collectAsStateWithLifecycle()
             val services by holder.network.services.collectAsStateWithLifecycle()
-            val peer = (peers as? Loaded.Ready)?.value?.firstOrNull { it.address == shown.address }
-            LaunchedEffect(shown.address) { holder.network.refreshServices() }
-            if (peer == null) {
+            val list = (devices as? Loaded.Ready)?.value
+            val device = list?.let { Devices.find(it, shown.keys) }
+            LaunchedEffect(shown) { holder.network.refreshServices() }
+            if (device == null) {
                 LaunchedEffect(Unit) { model.back() }
             } else {
-                PeerDetailScreen(peer, LocalNetwork.path(status, peer), services, back = { model.back() }, checkAgain = holder.network::refreshServices)
+                PeerDetailScreen(Devices.page(status, list, device), services, back = { model.back() }, checkAgain = holder.network::refreshServices)
             }
         }
         Screen.AddService -> AddServiceScreen(save = holder.network::addLocal, close = { model.back() })
@@ -681,18 +684,16 @@ private fun Tabs(
                 )
             }
             Tab.PEERS -> {
-                val peers by holder.network.peers.collectAsStateWithLifecycle()
+                val devices by holder.network.devices.collectAsStateWithLifecycle()
                 val query by holder.network.query.collectAsStateWithLifecycle()
                 PeersTab(
-                    peers,
-                    hub,
-                    status.address,
-                    isLocal = { LocalNetwork.isLocal(status, it) },
+                    devices,
+                    status,
                     query,
                     search = holder.network::search,
-                    changeHub = model::openHubs,
-                    open = { model.open(Screen.Peer(it.address)) },
-                    retry = holder.network::refreshPeers,
+                    openHubs = model::openHubs,
+                    open = { model.open(Screen.Peer(Devices.keys(it))) },
+                    retry = holder.network::refreshDevices,
                 )
             }
             Tab.SERVICES -> {

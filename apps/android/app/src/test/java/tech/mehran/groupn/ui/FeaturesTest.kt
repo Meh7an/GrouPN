@@ -10,6 +10,7 @@ import tech.mehran.groupn.vpn.NetworkChoice
 import tech.mehran.groupn.vpn.NetworkNow
 import tech.mehran.groupn.vpn.NetworkWatch
 import uniffi.mobile_core.CoreException
+import uniffi.mobile_core.DeviceListRecord
 import uniffi.mobile_core.DiagnosticsReport
 import uniffi.mobile_core.Level
 import uniffi.mobile_core.LocalServiceRecord
@@ -26,6 +27,9 @@ import uniffi.mobile_core.ServiceRecord
 /** The M4.3 models against a fake core; every call runs at once. */
 class FeaturesTest {
     private val now: Background = { it() }
+
+    /** The hub `name` alone, selected and on. */
+    private fun selected(name: String) = listOf(SomeHubs.hub(name, 0, SomeHubs.ON, selected = true))
 
     class FakeNetwork : NetworkGateway {
         var offline = false
@@ -47,6 +51,8 @@ class FeaturesTest {
             if (offline) throw CoreException.Offline("not connected")
             return peers
         }
+
+        override fun devices() = DeviceListRecord(emptyList(), emptyList())
 
         override fun services(): ServiceList = services
 
@@ -101,15 +107,15 @@ class FeaturesTest {
         val gateway = FakeNetwork()
         val model = NetworkModel(gateway, now)
 
-        model.refreshPeers()
-        val peers = (model.peers.value as Loaded.Ready).value
-        assertEquals(listOf("desk-01", "nas-04"), peers.map { it.name })
-        assertEquals(listOf("nas-04"), NetworkModel.visible(peers, "NAS").map { it.name })
-        assertEquals(listOf("desk-01"), NetworkModel.visible(peers, "10.66.0.22").map { it.name })
+        model.refreshDevices()
+        val list = (model.devices.value as Loaded.Ready).value
+        assertEquals(listOf("desk-01", "nas-04"), list.devices.map { it.name })
+        assertEquals(listOf("nas-04"), Devices.visible(list, "NAS").map { it.name })
+        assertEquals(listOf("desk-01"), Devices.visible(list, "10.66.0.22").map { it.name })
 
         gateway.offline = true
-        model.refreshPeers()
-        assertTrue((model.peers.value as Loaded.Failed).offline)
+        model.refreshDevices()
+        assertTrue((model.devices.value as Loaded.Failed).offline)
     }
 
     @Test
@@ -135,7 +141,7 @@ class FeaturesTest {
     fun aLevelForOneHubStaysThereUntilItIsMadeForEveryHub() {
         val gateway = FakeNetwork()
         val model = NetworkModel(gateway, now)
-        model.showHub("id-home")
+        model.showHubs(selected("home"))
         val everywhere = service("desk-01", "SSH", 22u).copy(local = Level.FULL)
         val homeOnly = everywhere.copy(localForHub = true)
         fun calls(change: () -> Unit): List<Pair<Level?, String?>> {
@@ -164,14 +170,16 @@ class FeaturesTest {
             override fun peers(): List<PeerRecord> = gateway.peers().also { duringRead() }
         }
         val model = NetworkModel(slow, now)
-        model.showHub("id-home")
+        model.showHubs(selected("home"))
         model.refreshPeers()
+        model.refreshDevices()
         assertTrue(model.peers.value is Loaded.Ready)
 
-        model.showHub("id-office")
+        model.showHubs(selected("office"))
         assertEquals(Loaded.Loading, model.peers.value)
+        assertEquals(Loaded.Loading, model.devices.value)
 
-        duringRead = { model.showHub("id-lab") }
+        duringRead = { model.showHubs(selected("lab")) }
         model.refreshPeers()
         assertEquals("office's peers are not shown as lab's", Loaded.Loading, model.peers.value)
     }

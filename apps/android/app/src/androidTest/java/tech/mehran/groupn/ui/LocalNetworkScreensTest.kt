@@ -62,12 +62,16 @@ class LocalNetworkScreensTest {
         compose.onNodeWithText("Open Android settings").assertDoesNotExist()
     }
 
+    /** Connected to home alone, which reaches nas-04 over the local network. */
+    private val status = TestHubs.status().let { status ->
+        status.copy(hubs = status.hubs.take(1).map { it.copy(directPeers = listOf(nas.address)) })
+    }
+    private val list = Devices.of(listOf(desk, nas), status.hubs.single())
+
     @Test
     fun aPeersRowNamesTheLocalNetwork() {
         compose.setContent {
-            GroupnTheme {
-                PeersTab(Loaded.Ready(listOf(desk, nas)), null, null, { it == nas }, "", {}, {}, {}, {})
-            }
+            GroupnTheme { PeersTab(Loaded.Ready(list), status, "", {}, {}, {}, {}) }
         }
 
         val local = hasText("Local", substring = true)
@@ -78,7 +82,7 @@ class LocalNetworkScreensTest {
     @Test
     fun aPeersPageSaysItsPathInOneElement() {
         compose.setContent {
-            GroupnTheme { PeerDetailScreen(nas, "Through home", Loaded.Ready(ServiceList(emptyList(), null)), {}, {}) }
+            GroupnTheme { PeerDetailScreen(Devices.page(status, list, list.devices.first()), Loaded.Ready(ServiceList(emptyList(), null)), {}, {}) }
         }
 
         compose.onNode(hasText("Path") and hasText("Through home")).assertExists()

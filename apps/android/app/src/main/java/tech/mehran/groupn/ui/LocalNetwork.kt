@@ -23,9 +23,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import tech.mehran.groupn.Strings
 import tech.mehran.groupn.core.HubsGateway
+import uniffi.mobile_core.DeviceAddressRecord
 import uniffi.mobile_core.HubRecord
 import uniffi.mobile_core.LanDirectOffer
-import uniffi.mobile_core.PeerRecord
 import uniffi.mobile_core.Status
 
 /** Whether Android lets the app use the local network, and what the user can do where it doesn't. */
@@ -44,12 +44,13 @@ data class LocalNetworkNote(val title: String, val body: String)
 
 /** Which peers are reached over the local network, and why it is not used where it is on. */
 object LocalNetwork {
-    /** Whether a peer that the list has as online is reached over the local network now. */
-    fun isLocal(status: Status?, peer: PeerRecord): Boolean = peer.online && peer.address in selected(status)?.directPeers.orEmpty()
+    /** Whether a device is reached over the local network now, on a hub that has it online there. */
+    fun isLocal(status: Status?, place: DeviceAddressRecord): Boolean =
+        place.online == true && place.address in hub(status, place)?.directPeers.orEmpty()
 
-    /** How the traffic to `peer` goes; null while no hub is known. */
-    fun path(status: Status?, peer: PeerRecord): String? =
-        if (isLocal(status, peer)) Strings.PATH_LOCAL else selected(status)?.let { Strings.pathThrough(it.name) }
+    /** How the traffic to an address goes; null while its hub is not known. */
+    fun path(status: Status?, place: DeviceAddressRecord): String? =
+        if (isLocal(status, place)) Strings.PATH_LOCAL else hub(status, place)?.let { Strings.pathThrough(it.name) }
 
     /** What stops this phone, once, then each hub that does not take part. */
     fun notes(status: Status?, access: LocalNetworkAccess): List<LocalNetworkNote> {
@@ -69,7 +70,7 @@ object LocalNetwork {
         LanDirectOffer.OFFERED, null -> null
     }
 
-    private fun selected(status: Status?): HubRecord? = status?.hubs?.firstOrNull { it.selected }
+    private fun hub(status: Status?, place: DeviceAddressRecord): HubRecord? = status?.hubs?.firstOrNull { it.id == place.hub }
 }
 
 /** The switch while the core takes a change of it. */

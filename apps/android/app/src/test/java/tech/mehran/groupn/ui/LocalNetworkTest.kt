@@ -10,11 +10,10 @@ import tech.mehran.groupn.core.HubsGateway
 import tech.mehran.groupn.ui.SomeHubs.ON
 import tech.mehran.groupn.ui.SomeHubs.hub
 import uniffi.mobile_core.CoreException
+import uniffi.mobile_core.DeviceAddressRecord
 import uniffi.mobile_core.HubImport
 import uniffi.mobile_core.HubPreview
 import uniffi.mobile_core.LanDirectOffer
-import uniffi.mobile_core.PeerKind
-import uniffi.mobile_core.PeerRecord
 import uniffi.mobile_core.Selection
 
 class LocalNetworkTest {
@@ -41,24 +40,27 @@ class LocalNetworkTest {
         }
     }
 
-    private fun peer(address: String, online: Boolean = true) = PeerRecord("nas-04", address, PeerKind.COMPUTER, online, null, emptyList())
+    private fun place(hub: String, address: String, online: Boolean? = true) =
+        DeviceAddressRecord("id-$hub", "nas-04", address, online, null, emptyList())
 
     private val home = hub("home", 0, ON, selected = true)
 
     @Test
-    fun aPeerIsLocalOnTheSelectedHubWhileTheListHasItOnline() {
+    fun anAddressIsLocalOnItsOwnHubWhileTheListHasItOnlineThere() {
         val status = SomeHubs.status(
             home.copy(directPeers = listOf("10.201.0.24")),
             hub("office", 1, ON).copy(directPeers = listOf("10.201.1.24")),
         )
 
-        assertTrue(LocalNetwork.isLocal(status, peer("10.201.0.24")))
-        assertEquals("Local network, encrypted", LocalNetwork.path(status, peer("10.201.0.24")))
-        listOf(peer("10.201.0.22"), peer("10.201.1.24"), peer("10.201.0.24", online = false)).forEach {
+        listOf(place("home", "10.201.0.24"), place("office", "10.201.1.24")).forEach {
+            assertTrue(LocalNetwork.isLocal(status, it))
+            assertEquals("Local network, encrypted", LocalNetwork.path(status, it))
+        }
+        listOf(place("home", "10.201.0.22"), place("home", "10.201.0.24", online = false), place("home", "10.201.0.24", online = null)).forEach {
             assertFalse(LocalNetwork.isLocal(status, it))
             assertEquals("Through home", LocalNetwork.path(status, it))
         }
-        assertNull(LocalNetwork.path(null, peer("10.201.0.24")))
+        assertNull(LocalNetwork.path(null, place("home", "10.201.0.24")))
     }
 
     @Test

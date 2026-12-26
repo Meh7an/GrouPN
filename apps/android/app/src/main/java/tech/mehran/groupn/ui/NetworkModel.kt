@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 import tech.mehran.groupn.Strings
 import tech.mehran.groupn.core.NetworkGateway
 import uniffi.mobile_core.CoreException
+import uniffi.mobile_core.DeviceListRecord
+import uniffi.mobile_core.HubRecord
 import uniffi.mobile_core.Level
 import uniffi.mobile_core.LocalServiceRecord
 import uniffi.mobile_core.PeerRecord
@@ -38,7 +40,14 @@ fun failure(error: Exception): Loaded.Failed = when (error) {
 /** The Peers and Services tabs and this phone's own services (the canvas's Peers board). */
 class NetworkModel(private val gateway: NetworkGateway, private val background: Background) {
     private val peersFlow = MutableStateFlow<Loaded<List<PeerRecord>>>(Loaded.Loading)
+
+    /** The selected hub's peers, whose addresses the services need. */
     val peers: StateFlow<Loaded<List<PeerRecord>>> = peersFlow
+
+    private val devicesFlow = MutableStateFlow<Loaded<DeviceListRecord>>(Loaded.Loading)
+
+    /** The Peers tab: the devices of every connected hub, or of the selected one while it is alone. */
+    val devices: StateFlow<Loaded<DeviceListRecord>> = devicesFlow
 
     private val queryFlow = MutableStateFlow("")
     val query: StateFlow<String> = queryFlow
@@ -54,26 +63,41 @@ class NetworkModel(private val gateway: NetworkGateway, private val background: 
     /** A change that failed, shown until dismissed. */
     val message: StateFlow<String?> = messageFlow
 
-    /** The selected hub, whose peers and services the lists are; null until the first is known. */
+    /** The hubs as the last status has them. */
     @Volatile
-    private var hub: String? = null
+    private var hubs: List<HubRecord> = emptyList()
+
+    /** The selected hub, whose services the list is; null until the first is known. */
+    private val hub: String? get() = hubs.firstOrNull { it.selected }?.id
 
     /** Whether a change of level is on its way; one goes at a time, as each may take two calls. */
     private val levelBusy = AtomicBoolean(false)
 
-    /** Another hub's lists go when the selected hub changes, before the new ones are read. */
-    fun showHub(id: String?) {
-        if (id == hub) return
-        val changed = hub != null
-        hub = id
-        if (!changed) return
+    /**
+     * Takes the status's hubs. Another hub's lists go when the selected hub changes, before the new
+     * ones are read; the peers of several hubs stay, since the hubs do.
+     */
+    fun showHubs(now: List<HubRecord>) {
+        val before = hub
+        hubs = now
+        if (before == null || hub == before) return
         peersFlow.value = Loaded.Loading
         servicesFlow.value = Loaded.Loading
+        if (!Hubs.isAnotherOn(now)) devicesFlow.value = Loaded.Loading
     }
 
-    fun refreshPeers() = background {
-        read(peersFlow) { gateway.peers().sortedWith(compareBy(PeerRecord::name, PeerRecord::address)) }
+    fun refreshPeers() = background { read(peersFlow, ::sortedPeers) }
+
+    /** Reads the Peers tab's list; an answer from before a hub came, left or stopped is dropped. */
+    fun refreshDevices() = background {
+        val asked = hubs
+        val answer = load {
+            if (Hubs.isAnotherOn(asked)) gateway.devices() else Devices.of(sortedPeers(), asked.firstOrNull { it.selected })
+        }
+        if (Hubs.standing(asked) == Hubs.standing(hubs)) devicesFlow.value = answer
     }
+
+    private fun sortedPeers() = gateway.peers().sortedWith(compareBy(PeerRecord::name, PeerRecord::address))
 
     /** Reads the services and this phone's own; "Check again" too, since the server probes them. */
     fun refreshServices() = background {
@@ -84,12 +108,14 @@ class NetworkModel(private val gateway: NetworkGateway, private val background: 
     /** Shows what `call` reads, unless another hub was selected meanwhile. */
     private fun <T> read(into: MutableStateFlow<Loaded<T>>, call: () -> T) {
         val asked = hub
-        val answer: Loaded<T> = try {
-            Loaded.Ready(call())
-        } catch (error: Exception) {
-            failure(error)
-        }
+        val answer = load(call)
         if (asked == hub) into.value = answer
+    }
+
+    private fun <T> load(call: () -> T): Loaded<T> = try {
+        Loaded.Ready(call())
+    } catch (error: Exception) {
+        failure(error)
     }
 
     fun search(text: String) {
@@ -166,13 +192,6 @@ class NetworkModel(private val gateway: NetworkGateway, private val background: 
     }
 
     companion object {
-        /** The peers whose name or address holds `query`, ignoring case. */
-        fun visible(peers: List<PeerRecord>, query: String): List<PeerRecord> {
-            val text = query.trim()
-            if (text.isEmpty()) return peers
-            return peers.filter { it.name.contains(text, ignoreCase = true) || it.address.contains(text) }
-        }
-
         /**
          * The address of the peer a service names; null when no peer or more than one has the
          * name, since services do not say which.

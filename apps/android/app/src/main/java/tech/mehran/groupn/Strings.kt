@@ -187,7 +187,7 @@ object Strings {
     // Several hubs. Hub names are written as typed, without quotes.
     const val HUBS = "Hubs"
     const val HUBS_INTRO =
-        "The selected hub sets your profile, exit route, peers and services. Other connected hubs carry their own LAN and the rules that use them."
+        "The selected hub sets your profile, exit route and services. Other connected hubs carry their own LAN and the rules that use them."
     const val MANAGE_HUBS = "Manage hubs"
     const val CHANGE_HUB = "Change hub"
     const val ADD_HUB = "Add hub"
@@ -345,9 +345,29 @@ object Strings {
     private val NO_BREAK = Char(0xA0).toString()
 
     /** A peer's line, which wraps between its parts and never inside one. */
-    fun peerLine(address: String, presence: String, kind: String, local: Boolean) =
-        listOfNotNull(address, presence, kind, LOCAL_NETWORK.takeIf { local })
-            .joinToString("$NO_BREAK· ") { it.replace(" ", NO_BREAK) }
+    fun peerLine(address: String?, presence: String, kind: String, local: Boolean) =
+        wrapping(listOfNotNull(address, presence, kind, LOCAL_NETWORK.takeIf { local }))
+
+    /** `parts` as one line, which wraps between two of them and never inside one. */
+    fun wrapping(parts: List<String>) = parts.joinToString("$NO_BREAK· ") { it.replace(" ", NO_BREAK) }
+
+    // The peers of several hubs
+    const val UNKNOWN_PEER = "Unknown"
+    const val ADDRESSES = "Addresses"
+    const val HUB_PEERS_UNKNOWN = "Its peers show as Unknown until it answers."
+    const val HUB_PEERS_LATER = "Its peers show once it answers."
+    fun peersOnHubs(count: Int, hubs: Int, online: Int) =
+        (if (count == 1) "1 peer" else "$count peers") + " on $hubs hubs · $online online"
+    fun hubPeersUnused(hub: String) = "$hub's peers aren't listed"
+    fun hubPeersUnusedBody(hub: String) = "Your Internet profile doesn't use $hub's LAN."
+    fun addressOnHub(address: String, hub: String) = "$address on $hub"
+    fun moreAddresses(count: Int) = "$count more"
+    fun addressOn(hub: String) = "On $hub"
+    fun addressOnAs(hub: String, name: String) = "On $hub, as $name"
+    fun copyFrom(address: String, label: String) = "Copy $address, $label"
+    fun lastSeen(ago: String) = "Last seen $ago"
+    fun servicesOfSelected(hub: String) = "Services show for the selected hub, $hub."
+    fun peerAnnouncesNoneOn(name: String, hub: String) = "$name announces no services on $hub."
     fun publishes(subnets: List<String>) = "Publishes " + subnets.joinToString(", ")
     const val BACK_TO_PEERS = "Back to Peers"
     fun peerAnnouncesNone(name: String) = "$name announces no services."
