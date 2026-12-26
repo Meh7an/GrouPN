@@ -449,7 +449,7 @@ struct ShellModelTests {
         shell.showView(.peers)
         await waitUntil { shell.lan.state == .ready }
 
-        shell.openPeer("nas-04")
+        shell.openPeer(DeviceKey(hub: "", name: "nas-04"))
         #expect(shell.page == .peerDetail)
         #expect(shell.lan.detail?.name == "nas-04")
         #expect(shell.isBackVisible)

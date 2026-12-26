@@ -48,6 +48,11 @@ final class FakeGateway: AgentGateway {
         var peersReply: Reply<Groupn_Agent_V1_ListPeersResponse> = {
             .with { $0.peers = SampleLan.peers() }
         }
+        var deviceReads = 0
+        /// Answers ListDevices; by default as an agent older than the call.
+        var devicesReply: Reply<Groupn_Agent_V1_ListDevicesResponse> = {
+            () throws(AgentCallError) in throw .unimplemented("")
+        }
         var servicesReply: Reply<Groupn_Agent_V1_ListServicesResponse> = {
             .with { $0.services = SampleLan.services() }
         }
@@ -217,6 +222,7 @@ final class FakeGateway: AgentGateway {
     var profilesSet: [Profile] { state.withLock { $0.profilesSet } }
     var exitsSet: [Exit] { state.withLock { $0.exitsSet } }
     var peerReads: Int { state.withLock { $0.peerReads } }
+    var deviceReads: Int { state.withLock { $0.deviceReads } }
     var serviceReads: Int { state.withLock { $0.serviceReads } }
     var addressesRequested: [UInt32] { state.withLock { $0.addressesRequested } }
     var localReads: Int { state.withLock { $0.localReads } }
@@ -260,6 +266,14 @@ final class FakeGateway: AgentGateway {
         let reply = state.withLock {
             $0.peerReads += 1
             return $0.peersReply
+        }
+        return try await reply()
+    }
+
+    func listDevices() async throws(AgentCallError) -> Groupn_Agent_V1_ListDevicesResponse {
+        let reply = state.withLock {
+            $0.deviceReads += 1
+            return $0.devicesReply
         }
         return try await reply()
     }
@@ -1086,9 +1100,16 @@ enum SampleLan {
                 peer("desk-01", .node, 22, online(at(9, 29, 48))),
                 peer("laptop-02", .node, 23, online(at(9, 28, 50))),
                 peer("nas-04", .node, 24, online(at(9, 29, 12)), subnets: ["192.168.50.0/24"]),
-                peer("phone-05", .app, 26, online(at(9, 29, 30))),
+                groupnPhone(peer("phone-05", .app, 26, online(at(9, 29, 30)))),
             ]
         }
+    }
+
+    /// `phone` with GrouPN's app instead of sing-box.
+    static func groupnPhone(_ phone: PeerStatus) -> PeerStatus {
+        var phone = phone
+        phone.peer.groupnApp = true
+        return phone
     }
 
     static func reachable() -> Reachability {

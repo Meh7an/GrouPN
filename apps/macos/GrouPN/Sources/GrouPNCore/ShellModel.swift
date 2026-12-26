@@ -305,9 +305,9 @@ public final class ShellModel {
     }
 
     /// Opens a peer's page from the Peers view.
-    public func openPeer(_ name: String) {
+    public func openPeer(_ key: DeviceKey) {
         guard page == .main else { return }
-        lan.openDetail(name)
+        lan.openDetail(key)
         page = .peerDetail
     }
 

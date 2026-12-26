@@ -364,12 +364,14 @@ struct HubsMenuContent: View {
     }
 }
 
-/// "Change Hub", the link beside what a page shows of the selected hub.
+/// "Change Hub", the link beside what a page shows of the selected hub, or "Manage Hubs" beside
+/// what it shows of several.
 struct ChangeHubLink: View {
+    var title = Strings.changeHub
     let action: () -> Void
 
     var body: some View {
-        Button(Strings.changeHub, action: action)
+        Button(title, action: action)
             .buttonStyle(.link)
             .font(.caption)
             .frame(minHeight: 24)

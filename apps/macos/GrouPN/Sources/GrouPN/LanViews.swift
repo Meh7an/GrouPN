@@ -1,16 +1,17 @@
 import GrouPNCore
 import SwiftUI
 
-/// The Peers view (design/screens/ScreenPeers.dc.html): search, "5 peers · 4 online", and one
-/// row per peer, which opens the peer's page.
+/// The Peers view (design/screens/ScreenAllPeers.dc.html): search, "7 peers on 2 hubs · 6
+/// online", what a hub that is not listed as usual needs said, and one row per device, which
+/// opens its page.
 struct PeersView: View {
     let shell: ShellModel
 
     private var lan: LanModel { shell.lan }
 
     var body: some View {
-        if lan.isMessageVisible {
-            LanMessageView(shell: shell)
+        if lan.peersState != .ready {
+            LanMessageView(shell: shell, message: lan.peersMessage)
         } else {
             list
         }
@@ -26,12 +27,13 @@ struct PeersView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if lan.hubName != nil {
-                        ChangeHubLink(action: shell.showHubs)
+                    if let link = lan.hubsLink {
+                        ChangeHubLink(title: link, action: shell.showHubs)
                     }
                     RefreshButton(lan: lan)
                 }
-                StaleErrorBanner(lan: lan)
+                StaleErrorBanner(error: lan.stalePeersError)
+                ForEach(peers.notices) { HubNoticeView(notice: $0) }
             }
             .padding(Layout.margin)
             ScrollView {
@@ -41,13 +43,13 @@ struct PeersView: View {
                     } else if peers.isNoMatch {
                         Text(peers.noMatchText)
                             .padding(.vertical, 8)
-                    } else {
+                    } else if !peers.rows.isEmpty {
                         Card {
                             ForEach(peers.rows) { row in
                                 if row.id != peers.rows.first?.id {
                                     Divider().padding(.leading, 36)
                                 }
-                                PeerRowButton(row: row) { shell.openPeer(row.name) }
+                                PeerRowButton(row: row) { shell.openPeer(row.id) }
                             }
                         }
                         .accessibilityElement(children: .contain)
@@ -61,15 +63,45 @@ struct PeersView: View {
     }
 }
 
-/// One peer in the list: presence by shape (filled or hollow) and words, never color alone.
+/// "office can't be reached" with what that means for its peers, under the count.
+private struct HubNoticeView: View {
+    let notice: HubNotice
+
+    private var ink: Color {
+        notice.isWarning ? Tokens.statusDownForeground : .primary
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: notice.isWarning ? "exclamationmark.triangle" : "info.circle")
+                .foregroundStyle(ink)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(notice.title)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(ink)
+                Text(notice.body)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One device in the list: presence by shape (filled, dotted or hollow) and words, never color
+/// alone, and its addresses, each after its hub's name where hubs are named.
 private struct PeerRowButton: View {
+    /// How wide a hub's name may get beside an address before it wraps.
+    private static let hubNameWidth: CGFloat = 88
+
     let row: PeerRow
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
             HStack(spacing: 12) {
-                PresenceDot(isOnline: row.isOnline)
+                PresenceDot(presence: row.presence)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.name)
                         .font(.body.weight(.semibold))
@@ -79,43 +111,73 @@ private struct PeerRowButton: View {
                         .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 8)
-                Text(row.address)
-                    .font(.body.monospaced())
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                addresses
+                    .layoutPriority(1)
                 Image(systemName: "chevron.forward")
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 12)
+            .padding(.vertical, 6)
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
+        // The button stays the element: one made in its place has no press action.
         .accessibilityLabel(row.accessibleName)
-        .accessibilityAddTraits(.isButton)
+    }
+
+    private var addresses: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            ForEach(row.addresses, id: \.address) { shown in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if let hub = shown.hub {
+                        Text(hub)
+                            .font(.caption)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: Self.hubNameWidth, alignment: .trailing)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    Text(shown.address)
+                        .font(.body.monospaced())
+                        .monospacedDigit()
+                }
+            }
+            if let more = row.more {
+                Text(more)
+                    .font(.caption)
+            }
+        }
+        .foregroundStyle(.secondary)
     }
 }
 
-/// Online is a filled dot, offline a hollow one.
+/// Online is a filled dot, unknown a dotted ring, offline a solid one.
 struct PresenceDot: View {
-    let isOnline: Bool
+    let presence: PresenceKind
+
+    private var ring: StrokeStyle {
+        presence == .unknown
+            ? StrokeStyle(lineWidth: 2, lineCap: .round, dash: [0, 3.5]) : StrokeStyle(lineWidth: 2)
+    }
 
     var body: some View {
         Circle()
-            .fill(isOnline ? Tokens.tunnelFill : Color.clear)
+            .fill(presence == .online ? Tokens.tunnelFill : Color.clear)
             .overlay(
                 Circle()
-                    .strokeBorder(isOnline ? Tokens.tunnelFill : Tokens.routeDirect, lineWidth: 2)
+                    .strokeBorder(
+                        presence == .online ? Tokens.tunnelFill : Tokens.routeDirect, style: ring
+                    )
             )
             .frame(width: 12, height: 12)
             .accessibilityHidden(true)
     }
 }
 
-/// A peer's page (design/screens/ScreenPeers.dc.html): presence, address, published subnets
-/// and services; a phone gets the phone note instead of services.
+/// A peer's page (design/screens/ScreenAllPeers.dc.html): presence, addresses, published subnets
+/// and services; a phone with the sing-box app gets a note instead of services.
 struct PeerDetailView: View {
     let shell: ShellModel
     let detail: PeerDetailModel
@@ -123,13 +185,13 @@ struct PeerDetailView: View {
     private var lan: LanModel { shell.lan }
 
     var body: some View {
-        if lan.isMessageVisible {
-            LanMessageView(shell: shell)
+        if lan.peersState != .ready {
+            LanMessageView(shell: shell, message: lan.peersMessage)
         } else {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        StaleErrorBanner(lan: lan)
+                        StaleErrorBanner(error: lan.stalePeersError)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(detail.name)
                                 .font(.title.weight(.semibold))
@@ -151,6 +213,66 @@ struct PeerDetailView: View {
     }
 
     @ViewBuilder private var details: some View {
+        if detail.entries.isEmpty {
+            oneAddress
+        } else {
+            addressPerHub
+        }
+        if detail.isPhoneNoteVisible {
+            Text(Strings.phoneNote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if detail.isServicesVisible || detail.servicesNote != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(detail.servicesTitle)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if let note = detail.servicesNote {
+                    Text(note)
+                        .foregroundStyle(.secondary)
+                } else if detail.isNoServicesVisible {
+                    Text(detail.noServicesText)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ServiceRows(lan: lan, rows: detail.services)
+                }
+            }
+        }
+    }
+
+    /// Where several hubs list peers: an entry per address, with the subnets under them.
+    private var addressPerHub: some View {
+        Card {
+            ForEach(detail.entries) { entry in
+                if entry.id != detail.entries.first?.id {
+                    Divider().padding(.leading, 12)
+                }
+                HStack(spacing: 12) {
+                    CaptionedValue(label: entry.label, value: entry.address, note: entry.state)
+                    Spacer(minLength: 0)
+                    Button(Strings.actionCopy) {
+                        Task { await lan.copyAddress(entry.address) }
+                    }
+                    .accessibilityLabel(entry.copyName)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
+            ForEach(detail.subnets) { group in
+                Divider().padding(.leading, 12)
+                CaptionedValue(
+                    label: group.label,
+                    value: group.subnets.joined(separator: "\n"),
+                    note: group.hint
+                )
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
+        }
+    }
+
+    @ViewBuilder private var oneAddress: some View {
         Card {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -181,38 +303,43 @@ struct PeerDetailView: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        if detail.hasSubnets {
+        ForEach(detail.subnets) { group in
             VStack(alignment: .leading, spacing: 4) {
-                Text(detail.subnetsLabel)
+                Text(group.label)
                     .font(.headline)
-                ForEach(detail.subnets, id: \.self) { subnet in
+                ForEach(group.subnets, id: \.self) { subnet in
                     Text(subnet)
                         .font(.body.monospaced())
                         .textSelection(.enabled)
                 }
-                Text(detail.subnetHint)
+                Text(group.hint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
-        if detail.isPhone {
-            Text(Strings.phoneNote)
+    }
+}
+
+/// A caption over a value in fixed-width digits, with a line under it, read as one element.
+private struct CaptionedValue: View {
+    let label: String
+    let value: String
+    let note: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.body.monospaced())
+                .textSelection(.enabled)
+            Text(note)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if detail.isServicesVisible {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(Strings.peerServices)
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                if detail.isNoServicesVisible {
-                    Text(detail.noServicesText)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ServiceRows(lan: lan, rows: detail.services)
-                }
-            }
-        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -225,7 +352,7 @@ struct ServicesView: View {
 
     var body: some View {
         if lan.services.isMessageVisible {
-            LanMessageView(shell: shell)
+            LanMessageView(shell: shell, message: lan.servicesMessage)
         } else {
             list
         }
@@ -256,7 +383,7 @@ struct ServicesView: View {
                         ChangeHubLink(action: shell.showHubs)
                     }
                 }
-                StaleErrorBanner(lan: lan)
+                StaleErrorBanner(error: lan.hasStaleError ? lan.error : nil)
                 if services.isSavedList {
                     Banner(text: lan.savedNote, kind: .info)
                 }
@@ -434,43 +561,42 @@ struct LocalServicesLink: View {
 /// a first read that failed, each with its way forward.
 struct LanMessageView: View {
     let shell: ShellModel
-
-    private var lan: LanModel { shell.lan }
+    let message: MessagePage
 
     var body: some View {
         VStack(spacing: 12) {
             Spacer()
-            if lan.isLoading {
+            if message.isLoading {
                 ProgressView()
             }
-            if !lan.messageTitle.isEmpty {
-                Text(lan.messageTitle)
+            if !message.title.isEmpty {
+                Text(message.title)
                     .font(.title3.weight(.semibold))
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
             }
-            Text(lan.messageBody)
+            Text(message.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            if lan.isConnectVisible {
+            if message.isConnectVisible {
                 Button(Strings.actionConnect) {
                     Task { await shell.status.performHeroAction() }
                 }
                 .prominentButton(tint: Tokens.tunnelFill)
             }
-            if lan.isSwitchToLanVisible {
+            if message.isSwitchToLanVisible {
                 Button(Strings.switchToLan) {
                     Task { await shell.status.selectProfile(.lan) }
                 }
                 .disabled(!shell.status.canSwitch)
             }
-            if lan.isTryAgainVisible {
+            if message.isTryAgainVisible {
                 Button(Strings.tryAgain) {
-                    Task { await lan.refresh() }
+                    Task { await shell.lan.refresh() }
                 }
             }
-            if lan.isConnectVisible || lan.isSwitchToLanVisible,
+            if message.isConnectVisible || message.isSwitchToLanVisible,
                 let error = shell.status.actionError
             {
                 Text(error)
@@ -508,10 +634,10 @@ struct RefreshButton: View {
 
 /// A read that failed while the lists from an earlier one still show.
 private struct StaleErrorBanner: View {
-    let lan: LanModel
+    let error: String?
 
     var body: some View {
-        if lan.hasStaleError, let error = lan.error {
+        if let error {
             Banner(text: error, kind: .warning)
         }
     }

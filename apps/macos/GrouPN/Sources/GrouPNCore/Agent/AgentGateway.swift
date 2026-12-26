@@ -51,8 +51,12 @@ public protocol AgentGateway: Sendable {
     /// Changes the exit route, the same way as `setProfile`.
     func setExit(_ exit: Exit) async throws(AgentCallError) -> Groupn_Agent_V1_SetExitResponse
 
-    /// Lists every peer with its presence, read from the server now.
+    /// Lists the selected hub's peers with their presence, read from the server now.
     func listPeers() async throws(AgentCallError) -> Groupn_Agent_V1_ListPeersResponse
+
+    /// Lists the peers of every connected hub, one entry per device (revision 27). It waits a few
+    /// seconds at most for a slow hub.
+    func listDevices() async throws(AgentCallError) -> Groupn_Agent_V1_ListDevicesResponse
 
     /// Lists every announced service with the server's last reachability check.
     func listServices() async throws(AgentCallError) -> Groupn_Agent_V1_ListServicesResponse

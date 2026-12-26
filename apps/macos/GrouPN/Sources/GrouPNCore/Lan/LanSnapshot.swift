@@ -17,19 +17,6 @@ public enum ServiceAction: Sendable, Equatable {
     case none
 }
 
-/// One row of the peers list.
-public struct PeerRow: Sendable, Equatable, Identifiable {
-    public var name: String
-    public var address: String
-    public var isOnline: Bool
-    /// "Node · Online · Local network · 1 subnet · 2 services", which wraps between its parts only.
-    public var line: String
-    /// The row as a screen reader says it.
-    public var accessibleName: String
-
-    public var id: String { name }
-}
-
 /// One announced service, in the Services view or on a peer's page.
 public struct ServiceRow: Sendable, Equatable, Identifiable {
     public var peer: String
@@ -92,7 +79,8 @@ public struct ServiceGroup: Sendable, Equatable, Identifiable {
     public var id: String { peer }
 }
 
-/// One read of the peers and services lists, without this device, and the rows built from it.
+/// One read of the selected hub's peers and services lists, without this device, and the service
+/// rows built from it.
 public struct LanSnapshot: Sendable {
     /// Every other peer: online first, then by name.
     public let peers: [PeerStatus]
@@ -138,34 +126,6 @@ public struct LanSnapshot: Sendable {
 
     public static func addressOf(_ status: PeerStatus) -> String {
         status.peer.host.address
-    }
-
-    /// A peer's row: "Node · Online · 1 subnet · 2 services" and its address, with "Local
-    /// network" after "Online" where `isLocal`.
-    func row(_ status: PeerStatus, _ text: LanText, isLocal: Bool) -> PeerRow {
-        let peer = status.peer
-        var parts = [LanText.kindName(peer.kind), text.presenceLine(status.presence)]
-        if isLocal {
-            parts.append(Strings.peerLocal)
-        }
-        if !peer.subnets.isEmpty {
-            parts.append(
-                LanText.count(peer.subnets.count, Strings.subnetsOne, Strings.subnetsMany)
-            )
-        }
-        let services = servicesOf(peer.name).count
-        if services > 0 {
-            parts.append(LanText.count(services, Strings.servicesOne, Strings.servicesMany))
-        }
-        let address = Self.addressOf(status)
-        return PeerRow(
-            name: peer.name,
-            address: address,
-            isOnline: LanText.isOnline(status.presence),
-            line: LanText.wrappingLine(parts),
-            accessibleName: ([peer.name] + parts + [address])
-                .joined(separator: Strings.nameSeparator)
-        )
     }
 
     /// A service's row, with the one action its state calls for; `hub` names the selected hub

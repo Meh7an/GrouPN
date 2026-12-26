@@ -146,8 +146,8 @@ public enum Strings {
     public static let hubsTitle = "Hubs"
     public static let hubsListName = "Hubs, one selected"
     public static let hubsIntro = """
-        The selected hub sets your profile, exit route, peers and services. Other connected hubs \
-        carry their own LAN and the rules that use them.
+        The selected hub sets your profile, exit route and services. Other connected hubs carry \
+        their own LAN and the rules that use them.
         """
     public static let manageHubs = "Manage Hubs"
     public static let changeHub = "Change Hub"
@@ -296,7 +296,34 @@ public enum Strings {
     }
 
     // Peers, services and admin with several hubs
-    static func onHub(_ count: String, _ hub: String) -> String { "\(count) on \(hub)" }
+    /// "3 services on home", "10.66.0.24 on home".
+    static func onHub(_ what: String, _ hub: String) -> String { "\(what) on \(hub)" }
+    /// "7 peers on 2 hubs".
+    static func onHubs(_ what: String, _ hubs: Int) -> String { "\(what) on \(hubs) hubs" }
+    static let hubPeersUnknown = "Its peers show as Unknown until it answers."
+    static let hubPeersLater = "Its peers show once it answers."
+    static func hubPeersUnusedTitle(_ hub: String) -> String { "\(hub)'s peers aren't listed" }
+    static func hubPeersUnusedBody(_ hub: String) -> String {
+        "Your Internet profile doesn't use \(hub)'s LAN."
+    }
+    /// A row's last line, for the addresses it leaves out.
+    static func moreAddresses(_ count: Int) -> String { "\(count) more" }
+    static func moreAddressesSpoken(_ count: Int) -> String {
+        count == 1 ? "1 more address" : "\(count) more addresses"
+    }
+    /// The label of a device's address on one hub, with the name it has there if it is another.
+    static func addressOn(_ hub: String) -> String { "On \(hub)" }
+    static func addressOn(_ hub: String, as name: String) -> String { "On \(hub), as \(name)" }
+    static func copyAddress(_ address: String, _ label: String) -> String {
+        "Copy \(address), \(label)"
+    }
+    /// On the page of a device that is not on the selected hub.
+    static func servicesOfSelected(_ hub: String) -> String {
+        "Services show for the selected hub, \(hub)."
+    }
+    static func noServicesAnnounced(_ peer: String, on hub: String) -> String {
+        "\(peer) announces no services on \(hub)."
+    }
     public static func levelOnlyWhileSelected(_ hub: String) -> String {
         "Only While \(hub) Is Selected"
     }
@@ -305,8 +332,7 @@ public enum Strings {
     }
     static func adminTitleFor(_ hub: String) -> String { "Admin for \(hub)" }
     public static let adminOtherHubNote = """
-        To manage another hub, select it first. That moves your profile, peers and services to \
-        it too.
+        To manage another hub, select it first. That moves your profile and services to it too.
         """
     static let adminLockedHub =
         "Admin locked when you selected another hub. Unlock it again to go on."
@@ -411,6 +437,8 @@ public enum Strings {
     static func presenceOnlineSeen(_ ago: String) -> String { "Online · seen \(ago)" }
     static func presenceLastSeen(_ ago: String) -> String { "Last seen \(ago)" }
     static let presenceNeverSeen = "Never seen"
+    /// A device whose hub does not answer, and that no other hub has online.
+    static let presenceUnknown = "Unknown"
     /// A peer whose traffic goes over the LAN now, and not through the hub.
     static let peerLocal = "Local network"
     static func agoSeconds(_ count: Int64) -> String { "\(count) s ago" }
@@ -430,7 +458,7 @@ public enum Strings {
     static let reachChecking = "Checking…"
     static let reachNotChecked = "Not checked"
     static func noAnswerAt(_ time: String) -> String { "No answer at \(time)" }
-    static let actionCopy = "Copy"
+    public static let actionCopy = "Copy"
     public static let actionOpen = "Open in Browser"
     static let actionCheckAgain = "Check Again"
     static func copyEndpoint(_ endpoint: String) -> String { "Copy \(endpoint)" }
@@ -465,21 +493,34 @@ public enum Strings {
     public static let peerPath = "Path"
     static let peerPathLocal = "Local network, encrypted"
     static func peerPathHub(_ hub: String) -> String { "Through \(hub)" }
-    static let publishedSubnetOne = "Published subnet"
-    static let publishedSubnetMany = "Published subnets"
+    /// A page's subnets, on `hub` where several hubs list peers.
+    static func publishedSubnets(_ count: Int, _ hub: String?) -> String {
+        if let hub {
+            onHub(count == 1 ? "Published Subnet" : "Published Subnets", hub)
+        } else {
+            count == 1 ? "Published subnet" : "Published subnets"
+        }
+    }
     static func subnetHint(_ peer: String) -> String {
         "Devices on \(peer)'s network, reached through \(peer)"
     }
     public static let peerServices = "Services"
     static func noServicesAnnounced(_ peer: String) -> String { "\(peer) announces no services." }
     public static let phoneNote = """
-        Phones run the sing-box app. They reach every device, and peers reach them while they \
-        are online. Phones don't announce services.
+        This phone runs the sing-box app. It reaches every device, and peers reach it while it \
+        is online. It doesn't announce services.
         """
     static func peerGone(_ peer: String) -> String {
         """
         \(peer) is no longer on the peers list. An admin may have changed its address or \
         removed it.
+        """
+    }
+    /// `peerGone` on a device with several hubs.
+    static func peerGoneOrHub(_ peer: String) -> String {
+        """
+        \(peer) is no longer on the peers list. Its hub may be disconnected, or an admin may \
+        have changed its address or removed it.
         """
     }
     public static let servicesListName = "Services list"

@@ -23,10 +23,23 @@ public protocol Launcher {
     func open(_ url: URL) -> Bool
 }
 
+/// What a LAN page shows while it has no lists: a title and a text, with the one action that helps.
+public struct MessagePage: Sendable, Equatable {
+    public var title: String
+    public var body: String
+    public var isConnectVisible = false
+    public var isSwitchToLanVisible = false
+    public var isTryAgainVisible = false
+    public var isLoading = false
+}
+
 /// The peers and services lists the Peers view, the Services view and a peer's page share. It
-/// reads them only while connected in LAN or Full, and again every `refreshInterval` while one
-/// of those pages shows, or all the time while the menu-bar menu lists the peers
-/// (`setBackground`).
+/// reads them again every `refreshInterval` while one of those pages shows, or all the time while
+/// the menu-bar menu lists the peers (`setBackground`).
+///
+/// The services are the selected hub's, read only while it is connected in LAN or Full. The peers
+/// are every connected hub's. While the selected hub alone is connected, or with an agent that
+/// lists one hub, they come from that hub's own list, with its errors and its message pages.
 @MainActor
 @Observable
 public final class LanModel {
@@ -54,8 +67,12 @@ public final class LanModel {
     /// The generation of the saved list's read in flight; nil without one.
     @ObservationIgnored private var readingSaved: Int?
     @ObservationIgnored private var savedMode = false
-    /// The id of the selected hub, whose lists these are.
+    /// The id of the selected hub, whose services these are.
     @ObservationIgnored private var hub: String?
+    /// Counts the changes of which hubs there are to list, so that an answer from before one is
+    /// dropped.
+    @ObservationIgnored private var devicesGeneration = 0
+    @ObservationIgnored private var fetchingDevices: Int?
 
     private var phase = Phase.none
     private var internet = false
@@ -89,11 +106,16 @@ public final class LanModel {
     /// The selected hub's name, which the pages show beside a way to change it; nil with one
     /// hub.
     public private(set) var hubName: String?
-    /// Its name for a peer's path, with one hub too.
-    private var pathHub: String?
-    /// The peers it reaches over the local network now, by overlay address. The status says it
-    /// as it changes, and the lists are up to `refreshInterval` old.
-    private var local: Set<String> = []
+    /// The hubs as the last status has them.
+    private var hubs: [HubStatus] = []
+    /// The peers of every connected hub; nil before a read, and while the selected hub's own list
+    /// is the one to show.
+    private var devices: DeviceList?
+    private var devicesError: String?
+    /// The last answer came from an agent that lists the selected hub only.
+    private var isOlderAgent = false
+    /// What VoiceOver says about hubs that stopped answering.
+    public private(set) var announcement: HubAnnouncement?
 
     public init(
         gateway: any AgentGateway,
@@ -180,8 +202,112 @@ public final class LanModel {
         }
     }
 
+    /// The message the Services view shows for its state.
+    public var servicesMessage: MessagePage {
+        MessagePage(
+            title: messageTitle,
+            body: messageBody,
+            isConnectVisible: isConnectVisible,
+            isSwitchToLanVisible: isSwitchToLanVisible,
+            isTryAgainVisible: isTryAgainVisible,
+            isLoading: isLoading
+        )
+    }
+
+    // The peers of every hub
+
+    /// Whether a hub other than the selected one is connected, or on its way.
+    private static func isBeyondSelected(_ hubs: [HubStatus]) -> Bool {
+        hubs.contains { !$0.selected && HubState($0) != .off }
+    }
+
+    /// The peers come from every connected hub: more than the selected one is connected, and the
+    /// agent lists them.
+    private var listsEveryHub: Bool {
+        Self.isBeyondSelected(hubs) && !isOlderAgent
+    }
+
+    private var canRead: Bool {
+        connected || Self.isBeyondSelected(hubs)
+    }
+
+    /// What the Peers view and a peer's page show. With one hub it is `state`. With several, the
+    /// page lists what there is, whichever of them answers.
+    public var peersState: LanState {
+        guard listsEveryHub else { return state }
+        if let devices {
+            // One this device is still connecting to has nothing to show yet.
+            return devices.hubs.contains { $0.listing != .connecting } ? .ready : .loading
+        }
+        return state == .ready ? .ready : devicesError == nil ? .loading : .failed
+    }
+
+    /// The message the Peers view and a peer's page show for their state.
+    public var peersMessage: MessagePage {
+        guard listsEveryHub else { return servicesMessage }
+        guard peersState == .failed, let devicesError else {
+            return MessagePage(title: "", body: Strings.lanLoading, isLoading: true)
+        }
+        return MessagePage(
+            title: Strings.lanFailedTitle, body: devicesError, isTryAgainVisible: true
+        )
+    }
+
+    /// Why the last read of the peers failed, while the ones from an earlier read still show.
+    public var stalePeersError: String? {
+        peersState == .ready ? (listsEveryHub ? devicesError : error) : nil
+    }
+
+    /// The link beside the peers' count, to the Hubs page; nil with one hub.
+    public var hubsLink: String? {
+        guard hubName != nil else { return nil }
+        let on = hubs.filter { HubState($0) != .off }.count
+        return on > 1 && !isOlderAgent ? Strings.manageHubs : Strings.changeHub
+    }
+
+    /// The list the Peers view shows, every hub's or else the selected one's; nil while it shows a
+    /// message.
+    var devicesShown: Devices? {
+        guard peersState == .ready else { return nil }
+        let list: DeviceList
+        if listsEveryHub, let devices {
+            list = devices
+        } else if let snapshot {
+            list = Devices.selectedOnly(snapshot, hubs.first(where: \.selected))
+        } else {
+            return nil
+        }
+        return Devices(list: list, hubs: hubs, snapshot: snapshot, text: text)
+    }
+
+    /// Reads the peers of every hub again as soon as one of them connects, leaves or stops
+    /// answering. The list before stays until then.
+    private func followHubs(from before: [HubStatus]) {
+        let isSeveral = Self.isBeyondSelected(hubs)
+        if !isSeveral {
+            devices = nil
+            devicesError = nil
+        }
+        func standing(_ hubs: [HubStatus]) -> [[String]] {
+            hubs.map { hub in
+                let isInternet = hub.connection.connected.selection.profile == .internet
+                return [hub.id, "\(HubState(hub))", "\(hub.selected)", "\(isInternet)"]
+            }
+        }
+        guard isSeveral || Self.isBeyondSelected(before), standing(before) != standing(hubs) else {
+            return
+        }
+        devicesGeneration += 1
+        if !updateLoop() && loop != nil {
+            Task { await readDevices() }
+        }
+    }
+
     /// Takes a status from the agent's stream.
     public func apply(_ status: AgentStatus) {
+        let hubsBefore = hubs
+        hubs = status.profiles
+        defer { followHubs(from: hubsBefore) }
         let selection = status.activeSelection ?? (status.hasSelection ? status.selection : nil)
         ownAddress = status.hasAddress ? status.address : nil
         phase =
@@ -196,8 +322,6 @@ public final class LanModel {
         setConnected(phase == .connected && !internet)
         setSavedMode(phase == .off || (phase == .connected && internet))
         hubName = status.namedHub
-        pathHub = status.selectedHub?.name
-        local = Set(status.selectedHub?.lanDirect.peers ?? [])
         let selected = status.selectedHub?.id
         if selected != hub {
             let isFirst = hub == nil
@@ -229,12 +353,16 @@ public final class LanModel {
     public func setUnreachable() {
         phase = .none
         internet = false
+        let hubsBefore = hubs
+        hubs = []
         setConnected(false)
         setSavedMode(false)
+        followHubs(from: hubsBefore)
+        isOlderAgent = false
     }
 
     /// Tells whether the Peers view, the Services view or a peer's page shows. While one does
-    /// and the LAN can be read, the lists are read now and every `refreshInterval`; in the
+    /// and a hub can list its peers, the lists are read now and every `refreshInterval`; in the
     /// saved-list states the saved list is read once as a page shows.
     public func setActive(_ active: Bool) {
         let shown = active && !self.active
@@ -242,9 +370,10 @@ public final class LanModel {
         let started = updateLoop()
         if shown && savedMode {
             Task { await fetchSaved() }
-        } else if shown && !started && connected {
+        }
+        if shown && !started && canRead {
             // The menu's reads already run the loop; a page that opens still reads now.
-            Task { await refresh() }
+            Task { await readLists() }
         }
     }
 
@@ -255,37 +384,14 @@ public final class LanModel {
         updateLoop()
     }
 
-    /// Whether a peer that the lists have as online is reached over the local network now.
-    fileprivate func isLocal(_ status: PeerStatus) -> Bool {
-        LanText.isOnline(status.presence) && local.contains(LanSnapshot.addressOf(status))
-    }
-
-    /// How the traffic to a peer goes: "Local network, encrypted" or "Through home"; nil from an
-    /// agent that names no hub.
-    fileprivate func path(_ status: PeerStatus) -> String? {
-        isLocal(status) ? Strings.peerPathLocal : pathHub.map(Strings.peerPathHub)
-    }
-
-    /// The menu-bar menu's peers: the first `TrayPeers.limit` in the Peers view's order (online
-    /// first, then by name), and "All 14 Peers…" when there are more.
+    /// The menu-bar menu's peers: the first `TrayPeers.limit` in the Peers view's order, and "All
+    /// 14 Peers…" when there are more.
     public var trayPeers: TrayPeers {
-        guard let snapshot else { return TrayPeers() }
-        let items = snapshot.peers.prefix(TrayPeers.limit).map { status in
-            let address = LanSnapshot.addressOf(status)
-            let parts = [
-                status.peer.name, text.presenceLine(status.presence),
-                isLocal(status) ? Strings.peerLocal : "", address,
-            ]
-            return TrayPeer(
-                name: status.peer.name,
-                address: address,
-                label: parts.filter { !$0.isEmpty }.joined(separator: Strings.lineSeparator)
-            )
-        }
-        let count = snapshot.peers.count
+        guard let shown = devicesShown else { return TrayPeers() }
+        let all = shown.list.devices
         return TrayPeers(
-            items: Array(items),
-            moreLabel: count > TrayPeers.limit ? Strings.menuAllPeers(count) : nil
+            items: all.prefix(TrayPeers.limit).compactMap(shown.trayPeer),
+            moreLabel: all.count > TrayPeers.limit ? Strings.menuAllPeers(all.count) : nil
         )
     }
 
@@ -365,29 +471,101 @@ public final class LanModel {
         }
     }
 
-    /// Opens the page of the peer named `name`.
+    /// Opens the page of the device a row is about.
     @discardableResult
-    public func openDetail(_ name: String) -> PeerDetailModel {
-        let page = PeerDetailModel(lan: self, name: name)
+    public func openDetail(_ key: DeviceKey) -> PeerDetailModel {
+        let page = PeerDetailModel(lan: self, key: key)
+        page.follow()
         detail = page
         return page
     }
 
-    /// Reads both lists now, or the saved list in its states; one read at a time per generation.
+    /// Reads the lists now, the saved one in its states.
     public func refresh() async {
         if savedMode {
             await fetchSaved()
-            return
         }
+        await readLists()
+    }
+
+    /// Reads the peers of every hub and the selected hub's lists, both at once: the agent may wait
+    /// seconds for a slow hub.
+    private func readLists() async {
+        async let everyHub: Void = readDevices()
+        await readSelected()
+        await everyHub
+    }
+
+    private func updateRefreshing() {
+        isRefreshing = fetching != nil || fetchingDevices != nil || readingSaved != nil
+    }
+
+    /// Reads the devices on every connected hub; one read at a time per generation.
+    private func readDevices() async {
+        let generation = devicesGeneration
+        guard Self.isBeyondSelected(hubs), fetchingDevices != generation else { return }
+        fetchingDevices = generation
+        updateRefreshing()
+        defer {
+            if fetchingDevices == generation {
+                fetchingDevices = nil
+            }
+            updateRefreshing()
+        }
+        let answer: Result<Groupn_Agent_V1_ListDevicesResponse, AgentCallError>
+        do {
+            answer = .success(try await gateway.listDevices())
+        } catch {
+            answer = .failure(error)
+        }
+        guard generation == devicesGeneration, !Task.isCancelled else { return }
+        switch answer {
+        case .success(let response):
+            isOlderAgent = false
+            switch response.result {
+            case .devices(let list)?:
+                announceSilent(list)
+                devicesError = nil
+                devices = list
+            case .error(let refusal)?: devicesError = Names.describe(refusal)
+            case nil: devicesError = Strings.errorRefused
+            }
+        case .failure(.unimplemented):
+            isOlderAgent = true
+            devices = nil
+            devicesError = nil
+        case .failure: devicesError = Strings.errorUnavailable
+        }
+        detail?.follow()
+    }
+
+    /// Says once that a hub stopped answering. One the status has as down is announced with the
+    /// status.
+    private func announceSilent(_ list: DeviceList) {
+        guard active, let before = devices else { return }
+        let silent = list.hubs.filter { hub in
+            hub.listing == .lastKnown
+                && before.hubs.contains { $0.id == hub.id && $0.listing == .current }
+                && !hubs.contains { $0.id == hub.id && HubState($0) == .unreachable }
+        }
+        guard !silent.isEmpty else { return }
+        announcement = HubAnnouncement(
+            number: (announcement?.number ?? 0) + 1,
+            text: silent.map { Strings.hubUnreachable($0.name) }.joined(separator: ". ")
+        )
+    }
+
+    /// Reads the selected hub's own lists; one read at a time per generation.
+    private func readSelected() async {
         let generation = self.generation
         guard connected, fetching != generation else { return }
         fetching = generation
-        isRefreshing = true
+        updateRefreshing()
         defer {
             if fetching == generation {
                 fetching = nil
             }
-            isRefreshing = fetching != nil
+            updateRefreshing()
         }
         do {
             let peers = try await gateway.listPeers()
@@ -399,6 +577,7 @@ public final class LanModel {
                 error = nil
                 knownPeers = peers
                 snapshot = LanSnapshot(peers: peers, services: services, ownAddress: ownAddress)
+                detail?.follow()
             case (.error(let refusal)?, _), (_, .error(let refusal)?):
                 error = Names.describe(refusal)
             default:
@@ -456,12 +635,12 @@ public final class LanModel {
         let generation = self.generation
         guard savedMode, readingSaved != generation else { return }
         readingSaved = generation
-        isRefreshing = true
+        updateRefreshing()
         defer {
             if readingSaved == generation {
                 readingSaved = nil
             }
-            isRefreshing = fetching != nil || readingSaved != nil
+            updateRefreshing()
         }
         guard
             let response = try? await gateway.listServices(),
@@ -481,13 +660,16 @@ public final class LanModel {
         generation += 1
         error = nil
         snapshot = nil
-        updateLoop()
+        if !updateLoop() && loop != nil {
+            // Another hub kept the loop running; the selected one's lists are read now.
+            Task { await readSelected() }
+        }
     }
 
     /// Starts or stops the reading loop; true when it just started.
     @discardableResult
     private func updateLoop() -> Bool {
-        let run = (active || background) && connected
+        let run = (active || background) && canRead
         guard run != (loop != nil) else { return false }
         if run {
             loop = Task { [weak self] in await self?.runLoop() }
@@ -500,7 +682,7 @@ public final class LanModel {
 
     private func runLoop() async {
         while !Task.isCancelled {
-            await refresh()
+            await readLists()
             do {
                 try await delay(Self.refreshInterval)
             } catch {
@@ -526,43 +708,43 @@ public final class LanModel {
     }
 }
 
-/// The Peers view: search, "5 peers · 4 online", and one row per peer.
+/// The Peers view: search, "7 peers on 2 hubs · 6 online", and one row per device.
 @MainActor
 @Observable
 public final class PeersModel {
     @ObservationIgnored weak var lan: LanModel?
 
-    /// The search text: a peer matches by name, ignoring case, or by address.
+    /// The search text: a device matches by any of its names, ignoring case, by any address, or by
+    /// a hub.
     public var query = ""
 
-    private var snapshot: LanSnapshot? {
-        lan?.snapshot
+    private var shown: Devices? {
+        lan?.devicesShown
     }
 
-    /// "5 peers · 4 online", or "5 peers on home · 4 online" where there are several hubs.
+    /// "5 peers · 4 online", "5 peers on home · 4 online" where there are several hubs, or
+    /// "7 peers on 2 hubs · 6 online" once two of them list peers.
     public var countLine: String {
-        let peers = snapshot?.peers ?? []
-        let online = peers.filter { LanText.isOnline($0.presence) }.count
-        let count = LanText.count(peers.count, Strings.peersOne, Strings.peersMany)
-        return Strings.peersCount(lan?.onHub(count) ?? count, Strings.onlineCount(online))
+        shown?.countLine ?? ""
+    }
+
+    /// What the view says about the hubs whose peers are not listed as they are now.
+    public var notices: [HubNotice] {
+        shown?.notices ?? []
     }
 
     public var rows: [PeerRow] {
-        guard let snapshot, let lan else { return [] }
-        let query = trimmedQuery
-        return snapshot.peers
-            .map { snapshot.row($0, lan.text, isLocal: lan.isLocal($0)) }
-            .filter { Self.matches($0, query) }
+        shown?.rows(trimmedQuery) ?? []
     }
 
-    /// The LAN holds no other peer yet.
+    /// No hub has another peer yet, and none has anything to say about that.
     public var isEmpty: Bool {
-        snapshot?.peers.isEmpty == true
+        shown.map { $0.list.devices.isEmpty && $0.notices.isEmpty } ?? false
     }
 
     /// Peers exist, but none matches the search.
     public var isNoMatch: Bool {
-        snapshot?.peers.isEmpty == false && rows.isEmpty
+        shown?.list.devices.isEmpty == false && rows.isEmpty
     }
 
     public var noMatchText: String {
@@ -571,12 +753,6 @@ public final class PeersModel {
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func matches(_ row: PeerRow, _ query: String) -> Bool {
-        query.isEmpty
-            || row.name.range(of: query, options: .caseInsensitive) != nil
-            || row.address.contains(query)
     }
 }
 
@@ -671,63 +847,66 @@ public final class ServicesModel {
 @Observable
 public final class PeerDetailModel {
     public unowned let lan: LanModel
-    public let name: String
+    public private(set) var name: String
+    /// Where each hub lists the device. Its first address can change, so it is known by all.
+    private var keys: [DeviceKey]
 
-    init(lan: LanModel, name: String) {
+    init(lan: LanModel, key: DeviceKey) {
         self.lan = lan
-        self.name = name
+        name = key.name
+        keys = [key]
     }
 
-    private var status: PeerStatus? {
-        lan.snapshot?.find(name)
+    /// Learns the device's name and places from the lists just read, so the page stays on it when
+    /// its first address changes.
+    func follow() {
+        guard let device = lan.devicesShown?.find(keys) else { return }
+        let now = Devices.keys(device)
+        name = device.name
+        // A hub that lists it no more keeps its place, since that hub may only be off for now.
+        keys = now + keys.filter { key in !now.contains { $0.hub == key.hub } }
     }
 
-    /// "Node · Online · seen 48 s ago".
+    private var page: PeerPage? {
+        guard let shown = lan.devicesShown else { return nil }
+        return shown.find(keys).map(shown.page)
+    }
+
+    /// "Node · Online · seen 48 s ago"; without the time where each address has its own state.
     public var subtitle: String {
-        guard let status else { return "" }
-        return [LanText.kindName(status.peer.kind), lan.text.detailPresenceLine(status.presence)]
-            .joined(separator: Strings.lineSeparator)
+        page?.subtitle ?? ""
     }
 
     public var address: String {
-        status.map(LanSnapshot.addressOf) ?? ""
+        page?.address ?? ""
     }
 
-    /// "Local network, encrypted" or "Through home".
+    /// "Local network, encrypted" or "Through home"; nil for a peer whose hub does not answer.
     public var path: String? {
-        status.flatMap(lan.path)
+        page?.path
     }
 
-    public var isPhone: Bool {
-        status?.peer.kind == .app
+    /// An entry per address where several hubs list peers, in place of `address` and `path`.
+    public var entries: [AddressEntry] {
+        page?.entries ?? []
     }
 
-    public var subnets: [String] {
-        status?.peer.subnets ?? []
+    public var subnets: [SubnetGroup] {
+        page?.subnets ?? []
     }
 
-    public var hasSubnets: Bool {
-        !subnets.isEmpty
-    }
-
-    /// "Published subnet" or "Published subnets".
-    public var subnetsLabel: String {
-        subnets.count == 1 ? Strings.publishedSubnetOne : Strings.publishedSubnetMany
-    }
-
-    /// "Devices on nas-04's network, reached through nas-04".
-    public var subnetHint: String {
-        Strings.subnetHint(name)
+    /// "Services", or "Services on home" where several hubs list peers.
+    public var servicesTitle: String {
+        page?.servicesTitle ?? ""
     }
 
     public var services: [ServiceRow] {
-        guard let snapshot = lan.snapshot else { return [] }
-        return snapshot.servicesOf(name).map { snapshot.row($0, lan.text, hub: lan.hubName) }
+        page?.services ?? []
     }
 
-    /// A node's services section shows; a phone gets the phone note instead.
+    /// The services section shows; for a phone, only with GrouPN's app and a service announced.
     public var isServicesVisible: Bool {
-        status != nil && !isPhone
+        page?.isServicesVisible ?? false
     }
 
     public var isNoServicesVisible: Bool {
@@ -735,16 +914,26 @@ public final class PeerDetailModel {
     }
 
     public var noServicesText: String {
-        Strings.noServicesAnnounced(name)
+        page?.noServicesText ?? ""
     }
 
-    /// The latest read no longer lists the peer: re-addressed or revoked. Without a read (not
-    /// connected), the page shows the LAN's own message instead.
+    /// "Services show for the selected hub, home.", for a device that is not on it.
+    public var servicesNote: String? {
+        page?.servicesNote
+    }
+
+    /// A phone with the sing-box app gets a note about it.
+    public var isPhoneNoteVisible: Bool {
+        page?.isPhoneNoteVisible ?? false
+    }
+
+    /// The latest read no longer lists the peer. Without a read (not connected), the page shows
+    /// the LAN's own message instead.
     public var isGone: Bool {
-        lan.snapshot != nil && status == nil
+        lan.devicesShown != nil && page == nil
     }
 
     public var goneText: String {
-        Strings.peerGone(name)
+        lan.hubName == nil ? Strings.peerGone(name) : Strings.peerGoneOrHub(name)
     }
 }

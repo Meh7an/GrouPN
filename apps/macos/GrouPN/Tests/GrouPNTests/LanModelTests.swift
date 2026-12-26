@@ -43,10 +43,10 @@ struct LanModelTests {
         )
         let nas = model.peers.rows[2]
         #expect(line(nas) == "Node · Online · 1 subnet · 3 services")
-        #expect(nas.address == "10.66.0.24")
+        #expect(nas.addresses.map(\.address) == ["10.66.0.24"])
         #expect(nas.accessibleName == "nas-04, Node, Online, 1 subnet, 3 services, 10.66.0.24")
         #expect(line(model.peers.rows[4]) == "Phone · Last seen 2 h ago")
-        #expect(!model.peers.rows[4].isOnline)
+        #expect(model.peers.rows[4].presence == .offline)
         #expect(line(model.peers.rows[1]) == "Node · Online")
     }
 
@@ -61,10 +61,10 @@ struct LanModelTests {
 
     @Test func aPeerOnTheLocalNetworkSaysSoEverywhereAsTheStatusChanges() async {
         let model = await model(Statuses.connected())
-        let nas = model.openDetail("nas-04")
-        #expect(nas.path == nil, "no hub is named")
+        #expect(open(model, "nas-04").path == nil, "no hub is named")
 
         model.apply(local(["10.66.0.24", "10.66.0.26"]))
+        let nas = open(model, "nas-04")
 
         let row = model.peers.rows[2]
         #expect(line(row) == "Node · Online · Local network · 1 subnet · 3 services")
@@ -91,7 +91,13 @@ struct LanModelTests {
 
         #expect(line(model.peers.rows[4]) == "Phone · Last seen 2 h ago")
         #expect(model.trayPeers.items[4].label == "phone-03 · Last seen 2 h ago · 10.66.0.25")
-        #expect(model.openDetail("phone-03").path == "Through home")
+        #expect(open(model, "phone-03").path == "Through home")
+    }
+
+    /// The page of the peer called `name`, as its row opens it.
+    private func open(_ model: LanModel, _ name: String) -> PeerDetailModel {
+        let row = model.peers.rows.first { $0.name == name }
+        return model.openDetail(row?.id ?? DeviceKey(hub: "", name: name))
     }
 
     /// A row's line with ordinary spaces.
@@ -268,40 +274,59 @@ struct LanModelTests {
     @Test func aPeersPageShowsPresenceAddressSubnetsAndServices() async {
         let model = await model(Statuses.connected())
 
-        let nas = model.openDetail("nas-04")
+        let nas = open(model, "nas-04")
 
         #expect(nas.subtitle == "Node · Online · seen 48 s ago")
         #expect(nas.address == "10.66.0.24")
-        #expect(nas.subnets == ["192.168.50.0/24"])
-        #expect(nas.subnetsLabel == "Published subnet")
-        #expect(nas.subnetHint == "Devices on nas-04's network, reached through nas-04")
+        #expect(nas.entries.isEmpty)
+        #expect(nas.subnets.map(\.subnets) == [["192.168.50.0/24"]])
+        #expect(nas.subnets.map(\.label) == ["Published subnet"])
+        #expect(
+            nas.subnets.map(\.hint) == ["Devices on nas-04's network, reached through nas-04"]
+        )
+        #expect(nas.servicesTitle == "Services")
         #expect(nas.services.map(\.name) == ["File share", "Photos web app", "Media server"])
         #expect(nas.isServicesVisible)
-        #expect(!nas.isPhone)
+        #expect(!nas.isPhoneNoteVisible)
 
-        let laptop = model.openDetail("laptop-02")
+        let laptop = open(model, "laptop-02")
         #expect(laptop.subtitle == "Node · Online · seen 1 min ago")
-        #expect(!laptop.hasSubnets)
+        #expect(laptop.subnets.isEmpty)
         #expect(laptop.isNoServicesVisible)
         #expect(laptop.noServicesText == "laptop-02 announces no services.")
         #expect(model.detail?.name == "laptop-02")
     }
 
-    @Test func aPhonesPageHasThePhoneNoteInsteadOfServices() async {
+    @Test func aSingBoxPhonesPageHasThePhoneNoteInsteadOfServices() async {
         let model = await model(Statuses.connected())
 
-        let phone = model.openDetail("phone-03")
+        let phone = open(model, "phone-03")
 
         #expect(phone.subtitle == "Phone · Last seen 2 h ago")
-        #expect(phone.isPhone)
+        #expect(phone.isPhoneNoteVisible)
         #expect(!phone.isServicesVisible)
         #expect(!phone.isNoServicesVisible)
+    }
+
+    @Test func aPhoneWithGrouPNsAppHasNoNoteAndOnlyTheServicesItAnnounces() async {
+        let model = await model(Statuses.connected())
+        let phone = open(model, "phone-05")
+        #expect(!phone.isPhoneNoteVisible)
+        #expect(!phone.isServicesVisible)
+
+        var services = SampleLan.services()
+        services.services[0].peer = "phone-05"
+        gateway.set { [services] in $0.servicesReply = { .with { $0.services = services } } }
+        await model.refresh()
+
+        #expect(phone.isServicesVisible)
+        #expect(phone.services.map(\.name) == ["File share"])
     }
 
     @Test func aPeersPageFollowsEachReadAndSaysWhenItIsGone() async {
         let model = await model(Statuses.connected(), active: false)
         await model.refresh()
-        let phone = model.openDetail("phone-03")
+        let phone = open(model, "phone-03")
         var peers = SampleLan.peers()
         peers.peers[1].presence = SampleLan.online(SampleLan.at(9, 29, 50))
         gateway.set { [peers] in $0.peersReply = { .with { $0.peers = peers } } }

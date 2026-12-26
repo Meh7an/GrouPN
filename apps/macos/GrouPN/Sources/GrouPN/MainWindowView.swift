@@ -49,13 +49,16 @@ struct MainWindowView: View {
         .frame(minHeight: Layout.windowMinHeight, maxHeight: .infinity, alignment: .top)
         .toolbar { toolbar }
         .navigationTitle(ProductInfo.name)
-        .onChange(of: shell.hubs.announcement) { _, news in
-            guard let news else { return }
-            // Low, so it waits for the state title the hero may announce at the same moment.
-            var message = AttributedString(news.text)
-            message.accessibilitySpeechAnnouncementPriority = .low
-            AccessibilityNotification.Announcement(message).post()
-        }
+        .onChange(of: shell.hubs.announcement) { _, news in say(news) }
+        .onChange(of: shell.lan.announcement) { _, news in say(news) }
+    }
+
+    private func say(_ news: HubAnnouncement?) {
+        guard let news else { return }
+        // Low, so it waits for the state title the hero may announce at the same moment.
+        var message = AttributedString(news.text)
+        message.accessibilitySpeechAnnouncementPriority = .low
+        AccessibilityNotification.Announcement(message).post()
     }
 
     @ViewBuilder private var page: some View {

@@ -72,6 +72,12 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
+    public func listDevices() async throws(AgentCallError) -> Groupn_Agent_V1_ListDevicesResponse {
+        try await unary { agent, options in
+            try await agent.listDevices(Groupn_Agent_V1_ListDevicesRequest(), options: options)
+        }
+    }
+
     public func listServices() async throws(AgentCallError)
         -> Groupn_Agent_V1_ListServicesResponse
     {

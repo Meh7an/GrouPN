@@ -59,6 +59,16 @@ public struct LanText: Sendable {
         }
     }
 
+    /// `presenceLine`, or "Unknown" for a device whose hub does not answer.
+    func presenceLine(_ presence: Presence?) -> String {
+        presence.map(presenceLine) ?? Strings.presenceUnknown
+    }
+
+    /// `detailPresenceLine`, or "Unknown" for a device whose hub does not answer.
+    func detailPresenceLine(_ presence: Presence?) -> String {
+        presence.map(detailPresenceLine) ?? Strings.presenceUnknown
+    }
+
     /// How long ago `at` was: seconds, minutes or hours under a day, then the date in this
     /// device's time zone.
     public func ago(_ at: Google_Protobuf_Timestamp) -> String {
