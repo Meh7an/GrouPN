@@ -56,7 +56,6 @@ private struct HeroButton: View {
     let compact: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
 
     private var size: CGFloat { compact ? 96 : 160 }
 
@@ -84,11 +83,13 @@ private struct HeroButton: View {
                 }
             }
             .overlay {
-                if isConnecting {
-                    // The connecting ring, which pulses unless Reduce Motion is on.
-                    Circle()
-                        .strokeBorder(Tokens.tunnelForeground, lineWidth: 3)
-                        .opacity(pulse && !reduceMotion ? 0.35 : 1)
+                // The connecting ring, which pulses unless Reduce Motion is on.
+                if isConnecting, reduceMotion {
+                    Circle().strokeBorder(Tokens.tunnelForeground, lineWidth: 3)
+                } else if isConnecting {
+                    HeroMotion(kind: .pulse, size: size)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
             .contentShape(Circle())
@@ -99,13 +100,6 @@ private struct HeroButton: View {
         .opacity(status.isReachable ? 1 : 0.5)
         // The name is the action (design, Accessibility); the title beside it holds the state.
         .accessibilityLabel(status.actionLabel)
-        .onChange(of: isConnecting, initial: true) { _, connecting in
-            pulse = false
-            guard connecting, !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) {
-                pulse = true
-            }
-        }
     }
 
     private var isConnecting: Bool {
@@ -132,36 +126,19 @@ private struct HeroWaves: View {
     let size: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var spreading = false
-
-    private static let rings = 3
-    private static let period = 3.0
 
     var body: some View {
-        ZStack {
+        Group {
             if reduceMotion {
                 Circle()
                     .fill(Tokens.tunnelFill.opacity(0.16))
                     .frame(width: size + 16, height: size + 16)
             } else {
-                ForEach(0..<Self.rings, id: \.self) { ring in
-                    Circle()
-                        .fill(Tokens.tunnelFill.opacity(0.28))
-                        .frame(width: size, height: size)
-                        .scaleEffect(spreading ? 1.3 : 1)
-                        .opacity(spreading ? 0 : 1)
-                        .animation(
-                            .easeOut(duration: Self.period)
-                                .repeatForever(autoreverses: false)
-                                .delay(Self.period / Double(Self.rings) * Double(ring)),
-                            value: spreading
-                        )
-                }
+                HeroMotion(kind: .waves, size: size)
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onAppear { spreading = true }
     }
 }
 
