@@ -39,6 +39,7 @@ pub enum DialogKind {
     TurnOffCdn,
     Preferences,
     AppPicker,
+    AppAdapters,
     BundleCode,
     RenameHub,
     RemoveHub,
@@ -104,6 +105,21 @@ pub enum Intent {
     SetAdapterRule(AdapterId, AdapterChoice),
     /// Moves a preferred adapter up (true) or down.
     MoveAdapter(AdapterId, bool),
+    /// Adapters for Apps' Add App…: the dialog at its first step.
+    ShowAppAdaptersPicker,
+    /// The dialog's Next: the adapters of the chosen app.
+    ChooseAppAdapters,
+    /// The dialog's Back: another app.
+    BackToApps,
+    /// Opens the dialog for an app, from its row or its rule.
+    EditAppAdapters(AppId),
+    AddAppAdapter(AdapterId),
+    RemoveAppAdapter(AdapterId),
+    /// Moves a chosen adapter up (true) or down.
+    MoveAppAdapter(AdapterId, bool),
+    SaveAppAdapters,
+    /// Has an app follow the device's order again.
+    ClearAppAdapters(AppId),
     /// Add Rule's App…: the app picker.
     ShowAppPicker,
     AppQuery(String),

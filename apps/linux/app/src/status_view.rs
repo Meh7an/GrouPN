@@ -71,6 +71,7 @@ pub struct StatusView {
     network_detail: gtk::Label,
     network_warning: gtk::Label,
     network_enforcement: gtk::Label,
+    network_apps: gtk::Label,
     shown_routes: RefCell<Vec<RouteLine>>,
 }
 
@@ -288,6 +289,7 @@ impl StatusView {
         let network_detail = value_label(&["dim-label", "caption"]);
         let network_warning = value_label(&["caption", "groupn-bypassed-text"]);
         let network_enforcement = value_label(&["dim-label", "caption"]);
+        let network_apps = value_label(&["caption-heading"]);
         let adapters_button = gtk::Button::builder()
             .label(strings::ADAPTERS_BUTTON)
             .valign(gtk::Align::Center)
@@ -306,6 +308,7 @@ impl StatusView {
                 &network_detail,
                 &network_warning,
                 &network_enforcement,
+                &network_apps,
             ],
             &adapters_button,
         );
@@ -388,6 +391,7 @@ impl StatusView {
             network_detail,
             network_warning,
             network_enforcement,
+            network_apps,
             shown_routes: RefCell::new(Vec::new()),
         }
     }
@@ -491,6 +495,7 @@ impl StatusView {
                 (&self.network_detail, Some(network.detail.as_str())),
                 (&self.network_warning, network.warning.as_deref()),
                 (&self.network_enforcement, network.enforcement),
+                (&self.network_apps, network.apps.as_deref()),
             ] {
                 let text = text.filter(|text| !text.is_empty());
                 label.set_visible(text.is_some());

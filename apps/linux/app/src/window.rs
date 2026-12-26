@@ -397,8 +397,8 @@ impl Window {
         self.status.render(&shell.status, &shell.adapter_names);
         self.peers.render(&shell.lan);
         self.services.render(&shell.lan, &shell.local);
-        self.rules.render(&shell.rules, &shell.apps);
-        self.adapters.render(&shell.adapters, &shell.adapter_names);
+        self.rules.render(shell);
+        self.adapters.render(shell);
         self.hubs.render(&shell.hubs, shell.rules.lists());
         self.peer.render(&shell.lan);
         self.local.render(&shell.local);

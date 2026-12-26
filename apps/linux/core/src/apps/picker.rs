@@ -1,6 +1,7 @@
 //! The Add an App Rule dialog (the M3.4 canvas, "App rules and the app picker"): the apps of
 //! the app menu and the ones running now, with a search, Browse for a program, and the list to
-//! add it to. A rule stores the program's path; a Flatpak app its exported launcher.
+//! add it to. A rule stores the program's path; a Flatpak app its exported launcher. The dialog
+//! that gives an app adapters of its own starts with the same list.
 
 use std::{
     collections::HashSet,
@@ -14,6 +15,7 @@ use super::{
     desktop::{self, DesktopEntry, Places},
     detail,
     running::Process,
+    same_program,
 };
 use crate::{rules::Through, strings};
 
@@ -27,6 +29,8 @@ pub struct AppChoice {
     /// "/usr/bin/firefox", "Running · /opt/tool/tool", "Flatpak · org.mozilla.firefox".
     pub line: String,
     pub is_running: bool,
+    /// Why it can't be chosen here, in a sentence; the line says it shorter.
+    pub refusal: Option<String>,
 }
 
 impl AppChoice {
@@ -50,6 +54,7 @@ impl AppChoice {
                 detail
             },
             is_running,
+            refusal: None,
         }
     }
 
@@ -65,6 +70,7 @@ impl AppChoice {
                 text.to_owned()
             },
             is_running,
+            refusal: None,
         })
     }
 }
@@ -156,6 +162,11 @@ pub struct AppPicker {
     chosen: Option<AppChoice>,
     list: RuleListKind,
     through: Option<Through>,
+    /// Picking for adapters of an app's own: the apps that have some already. `None` for a rule.
+    with_adapters: Option<Vec<AppId>>,
+    /// The names the other setting, the rules or the adapters, gives its apps: `groupn run`
+    /// needs one name in both.
+    named: Vec<AppId>,
     tried: bool,
     browse_error: Option<String>,
     save_error: Option<String>,
@@ -174,6 +185,8 @@ impl AppPicker {
             chosen: None,
             list,
             through,
+            with_adapters: None,
+            named: Vec::new(),
             tried: false,
             browse_error: None,
             save_error: None,
@@ -182,8 +195,54 @@ impl AppPicker {
         }
     }
 
+    /// The first step of giving an app adapters of its own: the apps in `with_adapters` have some
+    /// already and can't be chosen; `ruled` holds the ones with a rule, which can.
+    pub fn for_adapters(with_adapters: Vec<AppId>, ruled: Vec<AppId>) -> Self {
+        Self {
+            with_adapters: Some(with_adapters),
+            ..Self::new(RuleListKind::Always, None).named_as(ruled)
+        }
+    }
+
+    /// Has an app that `named` holds under another path take the name it has there.
+    pub fn named_as(self, named: Vec<AppId>) -> Self {
+        Self { named, ..self }
+    }
+
     pub fn set_choices(&mut self, choices: Vec<AppChoice>) {
+        let choices = choices
+            .into_iter()
+            .map(|choice| self.checked(choice))
+            .collect();
         self.choices = Some(choices);
+    }
+
+    /// Marks an app that can't have adapters of its own chosen here.
+    fn checked(&self, choice: AppChoice) -> AppChoice {
+        let Some(with_adapters) = &self.with_adapters else {
+            return choice;
+        };
+        let (line, refusal) = if with_adapters
+            .iter()
+            .any(|app| same_program(app, &choice.id))
+        {
+            (
+                strings::APP_ADAPTERS_TAKEN,
+                strings::app_adapters_taken(&choice.name),
+            )
+        } else if desktop::snap_name(Path::new(choice.id.as_str())).is_some() {
+            (
+                strings::APP_ADAPTERS_SNAP,
+                strings::sentence(strings::APP_ADAPTERS_SNAP),
+            )
+        } else {
+            return choice;
+        };
+        AppChoice {
+            line: line.to_owned(),
+            refusal: Some(refusal),
+            ..choice
+        }
     }
 
     /// The apps are still being found.
@@ -238,7 +297,7 @@ impl AppPicker {
             .choices
             .iter()
             .flatten()
-            .find(|choice| choice.id == *id);
+            .find(|choice| choice.id == *id && choice.refusal.is_none());
         if let Some(choice) = found {
             self.chosen = Some(choice.clone());
             self.browse_error = None;
@@ -247,6 +306,13 @@ impl AppPicker {
 
     /// Takes what Browse picked: it becomes the choice, or the error says why not.
     pub fn take_browsed(&mut self, picked: Result<AppChoice, String>) {
+        let picked = picked.and_then(|choice| {
+            let choice = self.checked(choice);
+            match choice.refusal {
+                Some(refusal) => Err(refusal),
+                None => Ok(choice),
+            }
+        });
         match picked {
             Ok(choice) => {
                 let serial = self.browsed.as_ref().map_or(0, |(serial, _)| serial + 1);
@@ -324,10 +390,24 @@ impl AppPicker {
         }
         self.tried = true;
         let chosen = self.chosen.as_ref()?;
-        Some((
-            self.list,
-            format!("{}{}", shared::APP_RULE_PREFIX, chosen.id),
-        ))
+        let app = self.named_alike(&chosen.id);
+        Some((self.list, format!("{}{app}", shared::APP_RULE_PREFIX)))
+    }
+
+    /// The app to give adapters of its own, and its name; `None` with nothing chosen, which
+    /// shows the error.
+    pub(crate) fn begin_adapters(&mut self) -> Option<(AppId, String)> {
+        self.tried = true;
+        let chosen = self.chosen.as_ref()?;
+        Some((self.named_alike(&chosen.id).clone(), chosen.name.clone()))
+    }
+
+    /// The name the other setting has for the program `app`, else `app` itself.
+    fn named_alike<'a>(&'a self, app: &'a AppId) -> &'a AppId {
+        self.named
+            .iter()
+            .find(|named| same_program(named, app))
+            .unwrap_or(app)
     }
 
     pub(crate) fn start_saving(&mut self) {
@@ -483,6 +563,66 @@ mod tests {
             picker.begin(),
             Some((RuleListKind::Never, "app:/usr/bin/firefox".to_owned()))
         );
+    }
+
+    #[test]
+    fn test_an_app_with_its_own_adapters_or_from_snap_cannot_get_adapters() {
+        let firefox: AppId = "/usr/bin/firefox".parse().unwrap();
+        let mut picker = AppPicker::for_adapters(vec![firefox.clone()], Vec::new());
+        let mut choices = sample();
+        choices.push(AppChoice::program(Path::new("/snap/bin/code"), false).unwrap());
+        picker.set_choices(choices);
+
+        let lines: Vec<(&str, &str)> = picker
+            .visible()
+            .into_iter()
+            .filter(|choice| choice.refusal.is_some())
+            .map(|choice| (choice.name.as_str(), choice.line.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("Firefox", "Has its own adapters already"),
+                ("code", "Snap apps can't have adapters of their own yet"),
+            ]
+        );
+        picker.choose(&firefox);
+        assert_eq!(picker.chosen(), None);
+        picker.take_browsed(Ok(
+            AppChoice::program(Path::new("/usr/bin/firefox"), false).unwrap()
+        ));
+        assert_eq!(
+            picker.error(),
+            Some("firefox has its own adapters already.")
+        );
+        picker.choose(&"/opt/tool/tool".parse().unwrap());
+        assert_eq!(
+            picker.begin_adapters(),
+            Some(("/opt/tool/tool".parse().unwrap(), "tool".to_owned()))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_an_app_takes_the_name_its_rule_or_its_adapters_give_it() {
+        use crate::apps::desktop::tests::{folder, program};
+
+        let root = folder();
+        let real = program(&root, "lib/firefox");
+        let link = root.join("firefox");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let named: AppId = real.to_str().unwrap().parse().unwrap();
+
+        let mut rule = AppPicker::new(RuleListKind::Never, None).named_as(vec![named.clone()]);
+        rule.take_browsed(Ok(AppChoice::program(&link, false).unwrap()));
+        let mut adapters = AppPicker::for_adapters(Vec::new(), vec![named.clone()]);
+        adapters.take_browsed(Ok(AppChoice::program(&link, false).unwrap()));
+
+        assert_eq!(
+            rule.begin(),
+            Some((RuleListKind::Never, format!("app:{named}")))
+        );
+        assert_eq!(adapters.begin_adapters().unwrap().0, named);
     }
 
     #[test]

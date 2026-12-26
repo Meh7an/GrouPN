@@ -7,7 +7,8 @@ use crate::{
     CallFailure,
     address::AddressChange,
     admin::{AdminModel, AdminRead},
-    apps::AppCatalog,
+    app_adapters::AppAdaptersModel,
+    apps::{AppCatalog, wrapper::HeldApps},
     diagnostics::DiagnosticsModel,
     first_run::{FirstRun, HubsNow, ImportKind, ImportRequest},
     hubs::HubsModel,
@@ -102,6 +103,10 @@ pub struct Shell {
     pub admin: AdminModel,
     pub diagnostics: DiagnosticsModel,
     pub adapters: AdaptersModel,
+    /// The adapters page's second part, which app rules lead to as well.
+    pub app_adapters: AppAdaptersModel,
+    /// See [`Self::take_held_apps_changed`].
+    held_apps_changed: bool,
     /// NetworkManager's names for the adapters, which Status and the adapters page show.
     pub adapter_names: AdapterNames,
     /// The menu's apps and the running programs, for app rule rows and the picker.
@@ -137,6 +142,8 @@ impl Shell {
             admin,
             diagnostics,
             adapters: AdaptersModel::default(),
+            app_adapters: AppAdaptersModel::default(),
+            held_apps_changed: false,
             adapter_names: AdapterNames::default(),
             apps: AppCatalog::default(),
             exit_picker: None,
@@ -231,6 +238,7 @@ impl Shell {
         self.admin.apply(&status);
         self.diagnostics.apply(&status);
         self.adapters.apply(&status);
+        self.held_apps_changed |= self.app_adapters.apply(&status);
         let rules_drifted = self.rules.apply(&status);
         self.status.apply(status);
         if !has_profile {
@@ -247,11 +255,27 @@ impl Shell {
         rules_drifted.then_some(Read::Rules)
     }
 
+    /// The apps whose menu entries GrouPN writes: those with a rule or adapters of their own.
+    /// `None` until the rules were read, since the entries of apps with one would go.
+    pub fn held_apps(&self) -> Option<HeldApps> {
+        self.rules.is_loaded().then(|| HeldApps {
+            rules: self.rules.lists().clone(),
+            with_adapters: self.app_adapters.app_ids(),
+        })
+    }
+
+    /// Whether other apps have adapters of their own since this was last asked, so that the menu
+    /// entries must follow.
+    pub fn take_held_apps_changed(&mut self) -> bool {
+        self.rules.is_loaded() && std::mem::take(&mut self.held_apps_changed)
+    }
+
     /// The stream ended or could not start: everything stays as it is, the dialogs included,
     /// while the app asks again, and the agent takes no action until a status comes back.
     pub fn on_stream_lost(&mut self) {
         self.status.set_lost();
         self.hubs.set_lost();
+        self.app_adapters.set_lost();
     }
 
     /// No status for the whole grace; the agent is asked again later.
@@ -263,6 +287,7 @@ impl Shell {
         self.address_change = None;
         self.local.close_editor();
         self.rules.set_unreachable();
+        self.app_adapters.set_unreachable();
         self.admin.set_unreachable();
         self.page = Page::Unreachable;
         self.update_lan_active();
@@ -478,7 +503,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use shared::{ConnectionState, Routes};
+    use shared::{AdapterExceptionStatus, ConnectionState, Routes, RuleLists};
 
     use super::*;
     use crate::{
@@ -528,6 +553,31 @@ mod tests {
         shell.on_status(ready());
         assert_eq!(shell.page(), Page::Main);
         assert!(shell.is_switcher_visible());
+    }
+
+    #[test]
+    fn test_menu_entries_follow_apps_with_adapters_once_the_rules_were_read() {
+        let mut shell = shell();
+        let mut preferring = ready();
+        preferring.adapter_exceptions = vec![AdapterExceptionStatus {
+            app: "/usr/bin/firefox".parse().unwrap(),
+            adapters: Vec::new(),
+            in_use: None,
+            not_enforceable: false,
+        }];
+
+        shell.on_status(preferring.clone());
+        assert_eq!(shell.held_apps(), None, "the rules' entries would go");
+        assert!(!shell.take_held_apps_changed());
+
+        shell.rules.begin_load();
+        shell.rules.finish_load(Ok(RuleLists::new()));
+        assert_eq!(shell.held_apps().unwrap().with_adapters.len(), 1);
+        assert!(shell.take_held_apps_changed());
+        shell.on_status(preferring);
+        assert!(!shell.take_held_apps_changed());
+        shell.on_status(ready());
+        assert!(shell.take_held_apps_changed());
     }
 
     #[test]

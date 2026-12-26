@@ -488,6 +488,16 @@ pub fn focus_named(container: &impl IsA<gtk::Widget>, key: &str) -> bool {
     }
 }
 
+/// Puts keyboard focus on the first widget under `container` that `keys` name and that is not
+/// off; false when there is none.
+pub fn focus_first(container: &impl IsA<gtk::Widget>, keys: &[String]) -> bool {
+    let target = keys
+        .iter()
+        .filter_map(|key| find_named(container.upcast_ref(), key))
+        .find(|widget| widget.is_sensitive());
+    target.is_some_and(|widget| widget.grab_focus())
+}
+
 /// The name of the widget under `container` that holds keyboard focus or contains it, among
 /// those named with `prefix`: a row's menu button, also while its menu is open. Taken before a
 /// list is drawn again, so [`focus_named`] can put focus back on the same row after.

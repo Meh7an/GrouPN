@@ -20,15 +20,16 @@ use groupn_linux_core::{
         ssh::{SshAgentClient, SshKey},
     },
     agent::{GRACE, Gateway, StatusEvent, follow_status},
+    app_adapters::AppAdaptersCall,
     first_run::ImportRequest,
     hubs::HubCall,
     rules::RuleChange,
     updates,
 };
 use shared::{
-    AccessLevel, AdapterId, AdapterRule, AdminAction, AuditOutcome, CdnPort, CdnSettings,
-    ConnectionState, DeviceKind, DomainMatch, Exit, HostNumber, Peer, Profile, Protocol,
-    RoutingRule, RuleCounts, RuleListKind, ServiceSpec,
+    AccessLevel, AdapterException, AdapterId, AdapterRule, AdminAction, AppId, AuditOutcome,
+    CdnPort, CdnSettings, ConnectionState, DeviceKind, DomainMatch, Exit, HostNumber, Peer,
+    Profile, Protocol, RoutingRule, RuleCounts, RuleListKind, ServiceSpec,
     api::{ApiError, CDN_OFF_STEP, CDN_ON_STEP},
 };
 use ssh_key::{PrivateKey, Signature, SigningKey, private::Ed25519Keypair};
@@ -349,6 +350,37 @@ async fn test_a_service_level_and_adapter_rules_reach_the_agent() {
         .await
         .unwrap();
     gateway.clear_adapter_rule(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn test_an_apps_own_adapters_reach_the_agent_unless_it_is_older() {
+    let agent = fake(Scenario::Connected, Duration::from_millis(50));
+    let (gateway, _socket) = serve(agent.clone());
+    let app: AppId = "/usr/bin/firefox".parse().unwrap();
+    let wifi: AdapterId = "wlp2s0".parse().unwrap();
+
+    assert_eq!(gateway.knows_app_adapters().await, Ok(true));
+    let exception = AdapterException::new(app.clone(), [wifi.clone()]).unwrap();
+    gateway
+        .change_app_adapters(AppAdaptersCall::Set(exception))
+        .await
+        .unwrap();
+    let shown = agent.status().adapter_exceptions;
+    assert_eq!(shown.len(), 1);
+    assert_eq!((&shown[0].app, &shown[0].adapters[0].id), (&app, &wifi));
+
+    let file = b"[app adapters]\napp:/usr/bin/vlc\nprefer 1 wlp2s0\n".to_vec();
+    let report = gateway.import_rules(file, true).await.unwrap();
+    assert_eq!((report.adapters, report.apps), (0, 1));
+
+    gateway
+        .change_app_adapters(AppAdaptersCall::Clear(app))
+        .await
+        .unwrap();
+    assert!(agent.status().adapter_exceptions.is_empty());
+
+    agent.set_has_exceptions(false);
+    assert_eq!(gateway.knows_app_adapters().await, Ok(false));
 }
 
 /// A fixed ed25519 key, made in memory for the test.
@@ -698,7 +730,8 @@ async fn test_rules_are_added_moved_removed_imported_and_exported() {
     ));
 
     let file = b"[never]\nexample.com\nnew.example.net\n".to_vec();
-    let preview = gateway.import_rules(file.clone(), true).await.unwrap();
+    let report = gateway.import_rules(file.clone(), true).await.unwrap();
+    let preview = &report.rules;
     assert_eq!(
         preview.added,
         RuleCounts {
@@ -709,13 +742,7 @@ async fn test_rules_are_added_moved_removed_imported_and_exported() {
     assert_eq!(preview.skipped.len(), 1);
     assert_eq!(gateway.list_rules().await.unwrap(), sample);
     let imported = gateway.change_rules(RuleChange::Import(file)).await;
-    assert_eq!(
-        imported.change,
-        Ok(Some(RuleCounts {
-            always: 0,
-            never: 1
-        }))
-    );
+    assert_eq!(imported.change, Ok(Some(report)));
     let lists = imported.lists.unwrap().unwrap();
     assert_eq!(
         lists.counts(),

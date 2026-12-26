@@ -11,7 +11,7 @@ use std::{
 };
 
 use contract::{
-    BundleSummary, InOverlay, RuleImport, ServiceLevelChange, ServiceView,
+    BundleSummary, InOverlay, ServiceLevelChange, ServiceView,
     v1::{self, DiagnosticsReport, agent_client::AgentClient},
 };
 use shared::{
@@ -35,11 +35,12 @@ use crate::{
         AdminAnswer, AdminDone, AdminFailure, AdminRequest,
         ssh::{self, SshAgentClient},
     },
+    app_adapters::AppAdaptersCall,
     first_run::ImportRequest,
     hubs::HubCall,
     lan::{LanAnswer, LanRead, SavedServices},
     network::AdapterChange,
-    rules::{ChangeAnswer, RuleChange},
+    rules::{ChangeAnswer, ImportReport, RuleChange},
     updates::{self, UpdatesRead},
 };
 
@@ -456,6 +457,54 @@ impl Gateway {
         }))
     }
 
+    /// Whether the agent knows adapters for apps: not before contract revision 28.
+    ///
+    /// # Errors
+    /// Why the agent did not answer.
+    pub async fn knows_app_adapters(&self) -> Result<bool, CallFailure> {
+        let mut agent = self.client().await?;
+        let call = agent.list_adapter_exceptions(v1::ListAdapterExceptionsRequest {});
+        match time::timeout(CALL_TIMEOUT, call).await {
+            Ok(Ok(_)) => Ok(true),
+            Ok(Err(status)) if status.code() == Code::Unimplemented => Ok(false),
+            Ok(Err(status)) => Err(failure_of(&status)),
+            Err(_) => Err(CallFailure::Unavailable),
+        }
+    }
+
+    /// Sends a change to an app's own adapters.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn change_app_adapters(&self, call: AppAdaptersCall) -> Result<(), CallFailure> {
+        match call {
+            AppAdaptersCall::Set(exception) => {
+                let request = v1::SetAdapterExceptionRequest {
+                    exception: Some(exception.into()),
+                };
+                let response = self
+                    .unary(|mut agent| async move { agent.set_adapter_exception(request).await })
+                    .await?;
+                answer(response.result.map(|result| match result {
+                    v1::set_adapter_exception_response::Result::Exception(_) => Ok(()),
+                    v1::set_adapter_exception_response::Result::Error(error) => Err(error),
+                }))
+            }
+            AppAdaptersCall::Clear(app) => {
+                let request = v1::ClearAdapterExceptionRequest {
+                    app: app.to_string(),
+                };
+                let response = self
+                    .unary(|mut agent| async move { agent.clear_adapter_exception(request).await })
+                    .await?;
+                answer(response.result.map(|result| match result {
+                    v1::clear_adapter_exception_response::Result::Cleared(_) => Ok(()),
+                    v1::clear_adapter_exception_response::Result::Error(error) => Err(error),
+                }))
+            }
+        }
+    }
+
     /// Reads the host numbers still free in the server's pool.
     ///
     /// # Errors
@@ -632,7 +681,7 @@ impl Gateway {
         &self,
         content: Vec<u8>,
         dry_run: bool,
-    ) -> Result<RuleImport, CallFailure> {
+    ) -> Result<ImportReport, CallFailure> {
         let request = v1::ImportRulesRequest { content, dry_run };
         let response = self
             .unary(|mut agent| async move { agent.import_rules(request).await })
@@ -666,10 +715,7 @@ impl Gateway {
                 .await
                 .map(|_| None),
             RuleChange::Remove(rule) => self.remove_rule(rule).await.map(|()| None),
-            RuleChange::Import(content) => self
-                .import_rules(content, false)
-                .await
-                .map(|report| Some(report.added)),
+            RuleChange::Import(content) => self.import_rules(content, false).await.map(Some),
         };
         let lists = match result {
             Ok(_) => Some(self.list_rules().await),

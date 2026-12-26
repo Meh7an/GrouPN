@@ -28,7 +28,7 @@ use crate::{
     intent::{self, DialogKind, Intent, Sink},
 };
 
-const WIDTH: i32 = 380;
+pub(crate) const WIDTH: i32 = 380;
 const MARGIN: i32 = 16;
 
 /// A dialog's frame: the header with Cancel and the primary button, and the content.
@@ -1267,6 +1267,9 @@ impl RuleImportDialog {
         import.connect_clicked(intent::on(sink, Intent::ConfirmImport));
         let content = content();
         content.append(&text(&preview.summary, &[]));
+        if let Some(adapters) = &preview.adapters {
+            content.append(&text(adapters, &[]));
+        }
         if let Some(skipped) = &preview.skipped_summary {
             content.append(&text(skipped, &["dim-label"]));
             let lines = adw::ExpanderRow::builder()

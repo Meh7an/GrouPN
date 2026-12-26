@@ -12,12 +12,12 @@ use std::{
 
 use adw::prelude::*;
 use groupn_linux_core::{
-    apps::AppCatalog,
-    rules::{AppRowText, RowProblem, RuleFilter, RuleRow, RulesModel},
-    shell::Read,
+    rules::{AppRowText, RuleFilter, RuleRow},
+    shell::{Read, Shell},
     strings,
 };
 use gtk::gio;
+use shared::{APP_RULE_PREFIX, AppId};
 
 use crate::{
     admin_view::name_row,
@@ -38,6 +38,8 @@ pub const GENERIC_APP_ICON: &str = "application-x-executable-symbolic";
 struct Drawn {
     row: RuleRow,
     app: Option<(AppRowText, Option<String>)>,
+    /// The app whose own adapters the row's menu opens, where it can have some.
+    adapters_of: Option<AppId>,
 }
 
 /// The Rules view.
@@ -237,7 +239,13 @@ impl RulesView {
         self.filter.set_orientation(stacked_orientation(stacked));
     }
 
-    pub fn render(&self, rules: &RulesModel, apps: &AppCatalog) {
+    /// Focuses the menu of the rule for `app`, which opened its adapters.
+    pub fn focus_app(&self, app: &AppId) {
+        lan_view::focus_named(&self.list, &format!("{MENU_PREFIX}{APP_RULE_PREFIX}{app}"));
+    }
+
+    pub fn render(&self, shell: &Shell) {
+        let (rules, apps) = (&shell.rules, &shell.apps);
         let note = rules.apps_note();
         self.apps_note.set_visible(note.is_some());
         if let Some(note) = &note {
@@ -299,14 +307,25 @@ impl RulesView {
             .map(|row| {
                 let app = row.app().map(|id| {
                     let look = apps.look(id);
+                    let prefers = shell.app_adapters.prefers(id, &shell.adapter_names);
                     let text = row.app_text(
                         &look,
-                        apps.runs_outside(id, row.list),
+                        apps.runs_outside(id, row.list, prefers.is_some()),
                         rules.is_not_enforceable(id),
+                        prefers,
                     );
                     (text, look.icon)
                 });
-                Drawn { row, app }
+                let adapters_of = row
+                    .app()
+                    .filter(|_| shell.app_adapters.is_known())
+                    .filter(|_| app.as_ref().is_some_and(|(text, _)| text.can_have_adapters))
+                    .cloned();
+                Drawn {
+                    row,
+                    app,
+                    adapters_of,
+                }
             })
             .collect();
         self.list.set_visible(!rows.is_empty());
@@ -348,17 +367,17 @@ pub fn app_icon(icon: Option<&str>) -> gtk::Image {
     image
 }
 
-/// Puts what the rule's hub does now under the row's subtitle, with an icon and, for a skipped
-/// rule, the warning color. An AdwActionRow has no place for a third line of its own, so it goes
-/// in the box that holds the subtitle, or into the subtitle should libadwaita ever build its
-/// rows another way.
-fn add_problem(widget: &adw::ActionRow, problem: &RowProblem) {
+/// Puts `text`, such as what a rule's hub does now, under the row's subtitle, with an icon and,
+/// as a warning, the warning color. An AdwActionRow has no place for a third line of its own, so
+/// it goes in the box that holds the subtitle, or into the subtitle should libadwaita ever build
+/// its rows another way.
+pub fn add_note(widget: &adw::ActionRow, text: &str, is_warning: bool) {
     let Some(texts) = subtitle_box(widget.upcast_ref()) else {
         let subtitle = widget.subtitle().unwrap_or_default();
-        widget.set_subtitle(format!("{subtitle}\n{}", problem.text).trim_start());
+        widget.set_subtitle(format!("{subtitle}\n{text}").trim_start());
         return;
     };
-    let (icon, class) = if problem.is_warning {
+    let (icon, class) = if is_warning {
         ("dialog-warning-symbolic", "groupn-bypassed-text")
     } else {
         ("dialog-information-symbolic", "dim-label")
@@ -375,7 +394,7 @@ fn add_problem(widget: &adw::ActionRow, problem: &RowProblem) {
     );
     line.append(
         &gtk::Label::builder()
-            .label(&problem.text)
+            .label(text)
             .xalign(0.0)
             .wrap(true)
             .css_classes(["caption"])
@@ -407,11 +426,15 @@ fn rule_row(drawn: &Drawn, sink: &Sink) -> adw::ActionRow {
     let (title, subtitle, name, options, remove) = match &drawn.app {
         Some((text, _)) => (
             text.title.clone(),
-            [Some(text.line.as_str()), text.note.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join("\n"),
+            [
+                Some(text.line.as_str()),
+                text.prefers.as_deref(),
+                text.note.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n"),
             text.accessible_name.clone(),
             text.options_name.clone(),
             text.remove_label.clone(),
@@ -434,7 +457,7 @@ fn rule_row(drawn: &Drawn, sink: &Sink) -> adw::ActionRow {
     }
     name_row(&widget, &name);
     if let Some(problem) = &row.problem {
-        add_problem(&widget, problem);
+        add_note(&widget, &problem.text, problem.is_warning);
     }
     let tag = gtk::Label::builder()
         .label(row.tag)
@@ -471,6 +494,12 @@ fn rule_row(drawn: &Drawn, sink: &Sink) -> adw::ActionRow {
         label: row.move_label.clone(),
         intent: Intent::MoveRule(row.rule.clone()),
     });
+    if let Some(app) = &drawn.adapters_of {
+        items.push(MenuItem {
+            label: strings::APP_ADAPTERS_OF_RULE.to_owned(),
+            intent: Intent::EditAppAdapters(app.clone()),
+        });
+    }
     items.push(MenuItem {
         label: remove,
         intent: Intent::RemoveRule(row.rule.clone()),

@@ -110,12 +110,13 @@ impl RuleRow {
 
     /// How an app rule's row reads, from how its app looks on this device. `running_outside`
     /// says a process of the app runs outside its list's group; `not_enforceable` that the agent
-    /// cannot apply the rule here at all.
+    /// cannot apply the rule here at all; `prefers` names the app's own adapters, if it has some.
     pub fn app_text(
         &self,
         look: &AppLook,
         running_outside: bool,
         not_enforceable: bool,
+        prefers: Option<String>,
     ) -> AppRowText {
         let line = strings::app_rule_line(&look.detail);
         let line = match &self.through {
@@ -140,6 +141,7 @@ impl RuleRow {
         ]
         .into_iter()
         .chain([
+            prefers.as_deref(),
             self.problem.as_ref().map(|problem| problem.text.as_str()),
             note.as_deref(),
         ])
@@ -153,7 +155,9 @@ impl RuleRow {
             start_command: self.app().and_then(|app| look.start_command(app)),
             title: look.name.clone(),
             line,
+            prefers,
             note,
+            can_have_adapters: !look.is_snap,
         }
     }
 }
@@ -185,9 +189,13 @@ pub struct AppRowText {
     pub title: String,
     /// "App · /usr/bin/firefox".
     pub line: String,
+    /// "Prefers Wi-Fi", for an app with adapters of its own.
+    pub prefers: Option<String>,
     /// "Running now. Quit it and open it again so the rule applies.", or how to start a
     /// program that has no menu entry.
     pub note: Option<String>,
+    /// Whether the app can prefer adapters of its own: a Snap app leaves GrouPN's group.
+    pub can_have_adapters: bool,
     /// The command a Copy Command item copies, for a program without a menu entry.
     pub start_command: Option<String>,
     pub accessible_name: String,

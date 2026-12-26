@@ -14,6 +14,9 @@ use super::desktop;
 /// The agent's group for each list (M3.2), as `/proc/<pid>/cgroup` names it.
 const ALWAYS_GROUP: &str = "/groupn-always";
 const NEVER_GROUP: &str = "/groupn-never";
+/// What the group of each application with adapters of its own starts with; the digest of its id
+/// follows, as 16 hex digits (v0.3 M4.1).
+const OWN_GROUPS: &str = "/groupn-app-";
 
 /// One running process of this user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,24 +31,38 @@ pub struct Process {
 impl Process {
     /// The rule list whose group the process is in.
     pub fn list(&self) -> Option<RuleListKind> {
-        let after = |group: &str| self.cgroup.strip_prefix(group);
-        let within =
-            |group| after(group).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
         // The groups of the rules that name a hub profile: "/groupn-always-0a1b2c3d4e5f6071".
-        let of_profile = after(ALWAYS_GROUP).is_some_and(|rest| rest.starts_with('-'));
-        if within(ALWAYS_GROUP) || of_profile {
+        let of_profile = self
+            .cgroup
+            .strip_prefix(ALWAYS_GROUP)
+            .is_some_and(|rest| rest.starts_with('-'));
+        if self.is_within(ALWAYS_GROUP) || of_profile {
             Some(RuleListKind::Always)
-        } else if within(NEVER_GROUP) {
+        } else if self.is_within(NEVER_GROUP) {
             Some(RuleListKind::Never)
         } else {
             None
         }
     }
 
+    /// Whether the process is in the group of `app` alone, which holds it to the adapters it
+    /// prefers and to its rule.
+    pub fn is_in_own_group(&self, app: &AppId) -> bool {
+        self.is_within(&format!("{OWN_GROUPS}{:016x}", app.digest()))
+    }
+
+    fn is_within(&self, group: &str) -> bool {
+        self.cgroup
+            .strip_prefix(group)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+
     /// An app the user started: in a desktop session's app scope or a GrouPN group, not a
     /// service of the session.
     pub fn is_app(&self) -> bool {
-        self.list().is_some() || self.cgroup.ends_with(".scope")
+        self.list().is_some()
+            || self.cgroup.starts_with(OWN_GROUPS)
+            || self.cgroup.ends_with(".scope")
     }
 
     /// Whether the process runs the program `app` names: by path, or by the scope Flatpak or
@@ -113,12 +130,28 @@ fn unified(cgroup: &str) -> Option<&str> {
     cgroup.lines().find_map(|line| line.strip_prefix("0::"))
 }
 
-/// Whether some process runs `app` outside the group of `list`: started before the rule, or not
-/// through its menu entry or `groupn run`.
-pub fn runs_outside(processes: &[Process], app: &AppId, list: RuleListKind) -> bool {
+/// Whether some process runs `app` where its rule on `list` does not hold it: started before the
+/// rule, or not through its menu entry or `groupn run`. While the app prefers adapters of its own
+/// (`has_adapters`), its rule holds in its own group too; without them that group is not marked.
+pub fn runs_outside(
+    processes: &[Process],
+    app: &AppId,
+    list: RuleListKind,
+    has_adapters: bool,
+) -> bool {
+    processes.iter().any(|process| {
+        process.list() != Some(list)
+            && !(has_adapters && process.is_in_own_group(app))
+            && process.runs(app)
+    })
+}
+
+/// Whether some process runs `app` outside its own group, so that the adapters it prefers do not
+/// hold for it.
+pub fn runs_outside_own_group(processes: &[Process], app: &AppId) -> bool {
     processes
         .iter()
-        .any(|process| process.list() != Some(list) && process.runs(app))
+        .any(|process| !process.is_in_own_group(app) && process.runs(app))
 }
 
 #[cfg(test)]
@@ -164,10 +197,37 @@ mod tests {
         )];
         let other = [process("/usr/bin/vlc", "/user.slice/x.scope")];
 
-        assert!(!runs_outside(&inside, &firefox, RuleListKind::Always));
-        assert!(runs_outside(&outside, &firefox, RuleListKind::Always));
-        assert!(runs_outside(&inside, &firefox, RuleListKind::Never));
-        assert!(!runs_outside(&other, &firefox, RuleListKind::Always));
+        let outside_list =
+            |processes: &[Process], list| runs_outside(processes, &firefox, list, false);
+
+        assert!(!outside_list(&inside, RuleListKind::Always));
+        assert!(outside_list(&outside, RuleListKind::Always));
+        assert!(outside_list(&inside, RuleListKind::Never));
+        assert!(!outside_list(&other, RuleListKind::Always));
+    }
+
+    #[test]
+    fn test_an_app_with_its_own_adapters_belongs_in_its_own_group() {
+        let firefox: AppId = "/usr/bin/firefox".parse().unwrap();
+        let vlc: AppId = "/usr/bin/vlc".parse().unwrap();
+        let group = |app: &AppId| format!("/groupn-app-{:016x}", app.digest());
+        let own = [process("/usr/bin/firefox", &group(&firefox))];
+        let of_vlc = [process("/usr/bin/firefox", &group(&vlc))];
+        let in_list = [process("/usr/bin/firefox", "/groupn-always")];
+        let list = RuleListKind::Always;
+
+        assert!(!runs_outside(&own, &firefox, list, true));
+        assert!(!runs_outside(&in_list, &firefox, list, true));
+        assert!(runs_outside(&of_vlc, &firefox, list, true));
+        assert!(
+            runs_outside(&own, &firefox, list, false),
+            "its adapters were cleared, so nothing marks its group"
+        );
+        assert!(!runs_outside_own_group(&own, &firefox));
+        assert!(runs_outside_own_group(&in_list, &firefox));
+        assert!(!runs_outside_own_group(&own, &vlc), "it does not run");
+        assert!(own[0].is_app());
+        assert_eq!(own[0].list(), None);
     }
 
     #[test]

@@ -11,11 +11,12 @@ pub mod wrapper;
 
 use std::{fs, path::Path};
 
-use shared::{AppId, RoutingRule, RuleListKind, RuleLists};
+use shared::{AppId, RuleListKind};
 
 use self::{
     desktop::{DesktopEntry, Package, Places},
     running::Process,
+    wrapper::HeldApps,
 };
 use crate::strings;
 
@@ -25,7 +26,7 @@ use crate::strings;
 pub struct AppCatalog {
     pub entries: Vec<DesktopEntry>,
     pub processes: Vec<Process>,
-    /// Rules whose entry the user's own folder holds, so no wrapper can shadow it.
+    /// The held apps whose entry the user's own folder holds, so no wrapper can shadow it.
     pub unwrappable: Vec<AppId>,
     /// Why the wrappers could not be written; `None` after a sync that worked.
     pub wrapper_error: Option<String>,
@@ -42,15 +43,21 @@ impl AppCatalog {
         look
     }
 
-    /// Whether a process of the app runs outside the group of `list`.
-    pub fn runs_outside(&self, id: &AppId, list: RuleListKind) -> bool {
-        running::runs_outside(&self.processes, id, list)
+    /// Whether a process of the app runs where its rule on `list` does not hold it;
+    /// `has_adapters` says that the app prefers adapters of its own.
+    pub fn runs_outside(&self, id: &AppId, list: RuleListKind, has_adapters: bool) -> bool {
+        running::runs_outside(&self.processes, id, list, has_adapters)
+    }
+
+    /// Whether a process of the app runs where the adapters it prefers do not hold it.
+    pub fn runs_outside_own_group(&self, id: &AppId) -> bool {
+        running::runs_outside_own_group(&self.processes, id)
     }
 }
 
-/// Reads the menu's apps and this user's running programs, and with `rules` brings the
-/// wrappers in step with them. Blocking: the app runs it off the main loop.
-pub fn read_catalog(places: &Places, proc_root: &Path, rules: Option<&RuleLists>) -> AppCatalog {
+/// Reads the menu's apps and this user's running programs, and with `held` brings the wrappers
+/// in step with the apps it names. Blocking: the app runs it off the main loop.
+pub fn read_catalog(places: &Places, proc_root: &Path, held: Option<&HeldApps>) -> AppCatalog {
     let processes = running::current_uid(proc_root)
         .map(|uid| running::scan(proc_root, uid))
         .unwrap_or_default();
@@ -59,38 +66,27 @@ pub fn read_catalog(places: &Places, proc_root: &Path, rules: Option<&RuleLists>
         processes,
         ..AppCatalog::default()
     };
-    let Some(rules) = rules else {
+    let Some(held) = held else {
         return catalog;
     };
     let wrappers = wrapper::read_wrappers(&places.user_dir);
     let Some(groupn) = desktop::find_program("groupn", &places.path) else {
         let needs_one = catalog.entries.iter().any(|entry| {
-            LISTS_ORDER.into_iter().any(|list| {
-                rules.list(list).iter().any(|rule| {
-                    matches!(rule, RoutingRule::App(app) if same_program(app.id(), &entry.rule_id))
-                })
-            })
+            held.each()
+                .any(|(app, _)| same_program(app, &entry.rule_id))
         });
         if needs_one {
             catalog.wrapper_error = Some(strings::APPS_WRAPPER_FAILED.to_owned());
         }
         return catalog;
     };
-    let plan = wrapper::plan(
-        &places.user_dir,
-        &catalog.entries,
-        &wrappers,
-        rules,
-        &groupn,
-    );
+    let plan = wrapper::plan(&places.user_dir, &catalog.entries, &wrappers, held, &groupn);
     catalog.unwrappable.clone_from(&plan.unwrappable);
     if plan.apply().is_err() {
         catalog.wrapper_error = Some(strings::APPS_WRAPPER_FAILED.to_owned());
     }
     catalog
 }
-
-const LISTS_ORDER: [RuleListKind; 2] = [RuleListKind::Always, RuleListKind::Never];
 
 /// Whether two ids name the same program: the same path, or one is a link the other resolves
 /// to, as `groupn run` matches a rule by the path it found or the one that path points to. Two
@@ -247,7 +243,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn test_reading_the_catalog_keeps_the_wrappers_in_step_with_the_rules() {
-        use shared::AppRule;
+        use shared::{AppRule, RoutingRule};
 
         use crate::apps::desktop::tests::{folder, places, program, write};
 
@@ -258,12 +254,13 @@ mod tests {
             &root.join("system/applications/firefox.desktop"),
             "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox %u\n",
         );
-        let mut rules = RuleLists::new();
-        let rule = RoutingRule::App(AppRule::new(firefox.to_str().unwrap().parse().unwrap()));
-        rules.add(RuleListKind::Always, rule.clone()).unwrap();
+        let mut held = HeldApps::default();
+        let app: AppId = firefox.to_str().unwrap().parse().unwrap();
+        let rule = RoutingRule::App(AppRule::new(app.clone()));
+        held.rules.add(RuleListKind::Always, rule.clone()).unwrap();
         let wrapper = places.user_dir.join("firefox.desktop");
 
-        let missing_tool = read_catalog(&places, &root.join("proc"), Some(&rules));
+        let missing_tool = read_catalog(&places, &root.join("proc"), Some(&held));
         assert_eq!(
             missing_tool.wrapper_error.as_deref(),
             Some(strings::APPS_WRAPPER_FAILED)
@@ -271,7 +268,7 @@ mod tests {
         assert!(!wrapper.exists());
 
         let groupn = program(&root, "bin/groupn");
-        let catalog = read_catalog(&places, &root.join("proc"), Some(&rules));
+        let catalog = read_catalog(&places, &root.join("proc"), Some(&held));
         assert_eq!(catalog.wrapper_error, None);
         assert_eq!(catalog.entries.len(), 1);
         let text = fs::read_to_string(&wrapper).unwrap();
@@ -279,15 +276,16 @@ mod tests {
             "Exec={} run --from-desktop --via-vpn -- firefox %u",
             groupn.display()
         )));
-        assert_eq!(
-            catalog
-                .look(&firefox.to_str().unwrap().parse().unwrap())
-                .name,
-            "Firefox"
-        );
+        assert_eq!(catalog.look(&app).name, "Firefox");
 
-        rules.remove(&rule).unwrap();
-        read_catalog(&places, &root.join("proc"), Some(&rules));
+        held.rules.remove(&rule).unwrap();
+        held.with_adapters.push(app);
+        read_catalog(&places, &root.join("proc"), Some(&held));
+        let text = fs::read_to_string(&wrapper).unwrap();
+        assert!(text.contains(" run --from-desktop -- firefox %u"), "{text}");
+
+        held.with_adapters.clear();
+        read_catalog(&places, &root.join("proc"), Some(&held));
         assert!(!wrapper.exists());
     }
 

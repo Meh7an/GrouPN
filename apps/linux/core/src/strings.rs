@@ -2199,3 +2199,209 @@ pub fn adapter_changed(name: &str, rule: &str) -> String {
 pub fn network_changed(value: &str) -> String {
     format!("{NETWORK_LABEL}: {value}")
 }
+
+/// An adapter whose name another one has too: "Ethernet (enp0s6)".
+pub fn adapter_with_system_name(name: &str, system: &str) -> String {
+    format!("{name} ({system})")
+}
+
+// Adapters for apps
+pub const APP_ADAPTERS_TITLE: &str = "Adapters for Apps";
+pub const APP_ADAPTERS_INTRO: &str = "An app can prefer adapters of its own, such as Wi-Fi for \
+                                      one program. Everything else keeps the device's order.";
+pub const APP_ADAPTERS_ADD: &str = "Add App…";
+pub const APP_ADAPTERS_CHANGE: &str = "Change Adapters…";
+pub const APP_ADAPTERS_OF_RULE: &str = "Adapters for This App…";
+pub const APP_ADAPTERS_CHOOSE: &str = "Choose an App";
+pub const APP_ADAPTERS_NEXT: &str = "Next";
+pub const APP_ADAPTERS_SAVE: &str = "Save Changes";
+pub const APP_ADAPTERS_ADD_ONE: &str = "Add Adapter";
+pub const APP_ADAPTERS_NONE: &str = "Choose at least one adapter.";
+pub const APP_ADAPTERS_TAKEN: &str = "Has its own adapters already";
+pub const APP_ADAPTERS_SNAP: &str = "Snap apps can't have adapters of their own yet";
+pub const APP_ADAPTERS_NOT_ENFORCEABLE: &str = "This device can't choose an adapter for this app";
+pub const APP_ADAPTERS_RUNNING_NOW: &str =
+    "Running now. Quit it and open it again so this applies.";
+pub const APP_ADAPTERS_WRAPPER_FAILED: &str = "An app menu entry couldn't be written. Open the \
+                                               app with groupn run instead.";
+pub const APP_USES_DEVICE_ORDER: &str = "Uses the device's order now";
+pub const APP_ADAPTER_NEVER: &str = "Ready. Set to never for everything else";
+pub const APP_ADAPTER_VPN: &str = "Another VPN";
+pub const APP_ADAPTER_VIRTUAL: &str = "Virtual adapter";
+pub const APP_ADAPTER_LINK_DOWN: &str = "No cable or network";
+pub const APP_ADAPTER_NO_ADDRESS: &str = "No address yet";
+pub const APP_ADAPTER_NO_ROUTE: &str = "No internet route";
+pub const APP_ADAPTER_UNUSABLE: &str = "Can't be used now";
+pub const APPS_HAVE_ADAPTERS_ONE: &str = "1 app has its own adapters";
+pub const APP_ADAPTERS_ACTIVE_ONE: &str = "1 app adapter active";
+
+/// "Prefers Wi-Fi, then Ethernet 2".
+pub fn app_prefers(adapters: &[String]) -> String {
+    format!("Prefers {}", adapters.join(", then "))
+}
+
+/// "Uses Wi-Fi now".
+pub fn app_uses(adapter: &str) -> String {
+    format!("Uses {adapter} now")
+}
+
+pub fn app_adapter_absent(adapter: &str) -> String {
+    format!("{adapter} isn't connected")
+}
+
+pub fn app_adapter_link_down(adapter: &str) -> String {
+    format!("{adapter} has no cable or network")
+}
+
+pub fn app_adapter_no_address(adapter: &str) -> String {
+    format!("{adapter} has no address yet")
+}
+
+pub fn app_adapter_no_route(adapter: &str) -> String {
+    format!("{adapter} has no internet route")
+}
+
+pub fn app_adapter_unusable(adapter: &str) -> String {
+    format!("{adapter} can't be used now")
+}
+
+pub fn app_adapter_failing(adapter: &str) -> String {
+    format!("{adapter} is passed over for now: a connection failed through it")
+}
+
+pub fn app_hub_blocked(hub: &str, adapter: &str) -> String {
+    format!(
+        "{hub} doesn't answer through {adapter}, so connections through {hub} use the next adapter"
+    )
+}
+
+/// [`app_hub_blocked`] for several hubs, `names` joining them.
+pub fn app_hubs_blocked(names: &str, adapter: &str) -> String {
+    format!(
+        "{names} don't answer through {adapter}, so connections through them use the next adapter"
+    )
+}
+
+/// The row's menu button: "More for Firefox".
+pub fn app_adapters_more(app: &str) -> String {
+    format!("More for {app}")
+}
+
+pub fn app_adapters_remove(app: &str) -> String {
+    format!("Remove {app}")
+}
+
+pub fn app_adapters_for(app: &str) -> String {
+    format!("Adapters for {app}")
+}
+
+pub fn app_adapters_order(app: &str) -> String {
+    format!("Tried in this order. While none works, {app} follows the device's order.")
+}
+
+/// The chosen adapters' list as a screen reader names it.
+pub fn app_adapters_list(app: &str) -> String {
+    format!("Adapters for {app}, first one first")
+}
+
+pub fn app_adapters_limit(count: usize) -> String {
+    format!("An app can prefer {count} adapters at most. Remove one to add another.")
+}
+
+pub fn app_adapters_restart(app: &str) -> String {
+    format!("Quit {app} and open it again so this applies.")
+}
+
+/// Browse picked an app that has its own adapters.
+pub fn app_adapters_taken(app: &str) -> String {
+    format!("{app} has its own adapters already.")
+}
+
+pub fn app_adapter_move_up(adapter: &str) -> String {
+    format!("Move {adapter} Up")
+}
+
+pub fn app_adapter_move_down(adapter: &str) -> String {
+    format!("Move {adapter} Down")
+}
+
+pub fn app_adapter_remove(adapter: &str) -> String {
+    format!("Remove {adapter}")
+}
+
+/// A chosen adapter's place, as a screen reader says it: "1 of 2".
+pub fn app_adapter_place(place: usize, count: usize) -> String {
+    format!("{place} of {count}")
+}
+
+/// Announced after a move or an addition: "Wi-Fi: 1st of 2".
+pub fn app_adapter_moved(adapter: &str, place: &str, count: usize) -> String {
+    format!("{adapter}: {place} of {count}")
+}
+
+pub fn app_adapter_removed(adapter: &str) -> String {
+    format!("{adapter} removed")
+}
+
+/// Announced once the agent kept an app's adapters: "Firefox: Prefers Wi-Fi".
+pub fn app_adapters_kept(app: &str, prefers: &str) -> String {
+    format!("{app}: {prefers}")
+}
+
+pub fn app_adapters_cleared(app: &str) -> String {
+    format!("{app} follows the device's order")
+}
+
+/// Status's Network row and the tray: "2 apps have their own adapters".
+pub fn apps_have_adapters_many(count: u32) -> String {
+    format!("{count} apps have their own adapters")
+}
+
+pub fn app_adapters_active_many(count: u32) -> String {
+    format!("{count} app adapters active")
+}
+
+/// Status's title and the tray's line while off: "Off · 2 app adapters active".
+pub fn off_with(state: &str, active: &str) -> String {
+    format!("{state} · {active}")
+}
+
+// Importing adapters
+pub const IMPORT_NO_NEW_RULES: &str = "There are no new always or never rules in this file.";
+pub const IMPORT_ADAPTERS: &str = "Import Adapters";
+pub const IMPORT_ADAPTER_WAITS: &str =
+    "An adapter this device doesn't have waits until it is connected.";
+
+/// "Rules for 2 adapters and the adapters of 1 app will be set."
+pub fn import_adapters_set(what: &str) -> String {
+    format!("{} will be set.", capitalized(what))
+}
+
+/// The notice after an import: "Set rules for 2 adapters and the adapters of 1 app."
+pub fn imported_adapters(what: &str) -> String {
+    format!("Set {what}.")
+}
+
+/// "rules for 2 adapters", "the adapters of 1 app", or both joined.
+pub fn import_adapters_what(adapters: u32, apps: u32) -> String {
+    let rules = match adapters {
+        1 => "a rule for 1 adapter".to_owned(),
+        _ => format!("rules for {adapters} adapters"),
+    };
+    let of_apps = match apps {
+        1 => "the adapters of 1 app".to_owned(),
+        _ => format!("the adapters of {apps} apps"),
+    };
+    match (adapters, apps) {
+        (_, 0) => rules,
+        (0, _) => of_apps,
+        _ => format!("{rules} and {of_apps}"),
+    }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}

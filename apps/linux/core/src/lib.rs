@@ -17,6 +17,8 @@
 //! - [`diagnostics::DiagnosticsModel`]: the Diagnostics page and its export.
 //! - [`network::AdaptersModel`]: the Network Adapters page; [`network::summarize`], Status's
 //!   Network row.
+//! - [`app_adapters::AppAdaptersModel`]: the page's second part, the apps that prefer adapters of
+//!   their own, and its dialog.
 //! - [`local_network::LocalNetwork`]: the Preferences dialog's local network switch.
 //! - [`updates::UpdatesModel`]: the Preferences dialog's automatic updates and versions.
 //! - [`agent`]: the agent's Unix socket, the calls the app makes, and the status stream with
@@ -33,6 +35,7 @@ pub mod address;
 pub mod admin;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod agent;
+pub mod app_adapters;
 pub mod apps;
 pub mod call;
 pub mod diagnostics;

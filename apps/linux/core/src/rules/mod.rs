@@ -14,13 +14,13 @@ mod through;
 pub use contract::v1::ExportedFile;
 use shared::{
     AgentStatus, AppEnforcement, AppId, ConnectionState, DomainMatch, ProfileId, ProfileStatus,
-    RouteState, RoutingRule, RuleCounts, RuleImport, RuleListKind, RuleLists, most_specific_first,
+    RouteState, RoutingRule, RuleListKind, RuleLists, most_specific_first,
 };
 
 use self::row::RowHub;
 pub use self::{
     editor::{LISTS, MATCHES, RuleEditor},
-    import::{RuleImportPreview, reason},
+    import::{ImportReport, RuleImportPreview, reason},
     row::{AppRowText, RowProblem, RuleRow},
     through::Through,
 };
@@ -105,8 +105,8 @@ pub enum RuleChange {
 /// The agent's answer to a change, and the lists read after a change it kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeAnswer {
-    /// What an import added; `None` for the other changes.
-    pub change: Result<Option<RuleCounts>, CallFailure>,
+    /// What an import did; `None` for the other changes.
+    pub change: Result<Option<ImportReport>, CallFailure>,
     /// `None` when the change was refused, so nothing was read.
     pub lists: Option<Result<RuleLists, CallFailure>>,
 }
@@ -136,6 +136,8 @@ pub struct RulesModel {
     picker: Option<AppPicker>,
     app_enforcement: AppEnforcement,
     not_enforceable: Vec<AppId>,
+    /// The apps that prefer adapters of their own.
+    with_adapters: Vec<AppId>,
     /// By slot, as every list of hubs.
     hubs: Vec<ProfileStatus>,
 }
@@ -190,11 +192,7 @@ impl RulesModel {
     }
 
     fn app_count(&self) -> usize {
-        LISTS
-            .into_iter()
-            .flat_map(|list| self.saved.list(list))
-            .filter(|rule| matches!(rule, RoutingRule::App(_)))
-            .count()
+        self.app_ids().len()
     }
 
     /// The note above the rules while any app rule exists; `None` without one.
@@ -308,6 +306,11 @@ impl RulesModel {
         self.app_enforcement = status.app_rules.enforcement;
         self.not_enforceable
             .clone_from(&status.app_rules.not_enforceable);
+        self.with_adapters = status
+            .adapter_exceptions
+            .iter()
+            .map(|exception| exception.app.clone())
+            .collect();
         self.hubs = hubs::in_order(&status.profiles);
         let selected = self.hubs.iter().find(|hub| hub.selected);
         let down = matches!(status.connection, ConnectionState::Down { .. });
@@ -340,10 +343,20 @@ impl RulesModel {
 
     /// Opens the Add an App Rule dialog, adding to the list the filter shows.
     pub fn open_picker(&mut self) {
-        self.picker = Some(AppPicker::new(
-            self.start_list(),
-            Through::new(&self.hubs, None),
-        ));
+        let picker = AppPicker::new(self.start_list(), Through::new(&self.hubs, None));
+        self.picker = Some(picker.named_as(self.with_adapters.clone()));
+    }
+
+    /// The apps the rules name.
+    pub fn app_ids(&self) -> Vec<AppId> {
+        LISTS
+            .into_iter()
+            .flat_map(|list| self.saved.list(list))
+            .filter_map(|rule| match rule {
+                RoutingRule::App(app) => Some(app.id().clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn close_picker(&mut self) {
@@ -487,14 +500,9 @@ impl RulesModel {
     pub fn finish_change(&mut self, answer: ChangeAnswer) -> bool {
         self.busy = false;
         let kept = match answer.change {
-            Ok(added) => {
-                if let Some(added) = added {
-                    let total = added.total();
-                    self.notice = Some(if total == 1 {
-                        strings::RULES_IMPORTED_ONE.to_owned()
-                    } else {
-                        strings::rules_imported_many(total)
-                    });
+            Ok(imported) => {
+                if let Some(imported) = imported {
+                    self.notice = Some(imported.notice());
                 }
                 true
             }
@@ -561,7 +569,7 @@ impl RulesModel {
         &mut self,
         file_name: &str,
         content: Vec<u8>,
-        answer: Result<RuleImport, CallFailure>,
+        answer: Result<ImportReport, CallFailure>,
     ) {
         self.busy = false;
         match answer {
@@ -655,13 +663,22 @@ impl RulesModel {
 
 #[cfg(test)]
 mod tests {
-    use shared::Routes;
+    use shared::{Routes, RuleCounts, RuleImport};
 
     use super::*;
     use crate::{
         hubs::tests::{DOWN, UP, id, rules_via, three},
         status::tests::{FULL, SINCE, status},
     };
+
+    /// The report on a file without adapters.
+    fn of_rules(rules: RuleImport) -> ImportReport {
+        ImportReport {
+            rules,
+            adapters: 0,
+            apps: 0,
+        }
+    }
 
     fn parse(value: &str) -> RoutingRule {
         RoutingRule::parse(value, DomainMatch::WithSubdomains).unwrap()
@@ -731,7 +748,7 @@ mod tests {
                 lists.remove(&rule).unwrap();
                 None
             }
-            RuleChange::Import(content) => Some(lists.import(&content).added),
+            RuleChange::Import(content) => Some(of_rules(lists.import(&content))),
         };
         ChangeAnswer {
             change: Ok(result),
@@ -1334,7 +1351,8 @@ mod tests {
             ],
         };
 
-        model.finish_preview("rules.txt", content, Ok(report));
+        let report = of_rules(report);
+        model.finish_preview("rules.txt", content, Ok(report.clone()));
 
         let preview = model.preview().unwrap();
         assert_eq!(preview.title, "Import rules from rules.txt?");
@@ -1363,10 +1381,7 @@ mod tests {
         assert_eq!(model.begin_import(), None);
 
         let kept = model.finish_change(ChangeAnswer {
-            change: Ok(Some(RuleCounts {
-                always: 6,
-                never: 3,
-            })),
+            change: Ok(Some(report)),
             lists: Some(Ok(sample())),
         });
 
@@ -1383,10 +1398,10 @@ mod tests {
         model.finish_preview(
             "rules.txt",
             content,
-            Ok(RuleImport {
+            Ok(of_rules(RuleImport {
                 added: RuleCounts::default(),
                 skipped: Vec::new(),
-            }),
+            })),
         );
 
         let preview = model.preview().unwrap();
@@ -1403,7 +1418,7 @@ mod tests {
         let content = model
             .begin_preview(Some(b"[never]\nx.example\n".to_vec()))
             .unwrap();
-        let report = agent_lists.clone().import(&content);
+        let report = of_rules(agent_lists.clone().import(&content));
 
         model.finish_preview("mine.txt", content, Ok(report));
 
@@ -1517,13 +1532,13 @@ mod tests {
         model.finish_preview(
             "rules.txt",
             content,
-            Ok(RuleImport {
+            Ok(of_rules(RuleImport {
                 added: RuleCounts {
                     always: 1,
                     never: 0,
                 },
                 skipped: Vec::new(),
-            }),
+            })),
         );
 
         model.set_unreachable();
@@ -1613,8 +1628,16 @@ mod tests {
             is_snap: false,
         };
 
-        let text = rows[0].app_text(&look, false, false);
-        let running = rows[0].app_text(&look, true, false);
+        let prefers = Some("Prefers Wi-Fi".to_owned());
+        let preferring = rows[0].app_text(&look, false, false, prefers);
+        assert_eq!(preferring.prefers.as_deref(), Some("Prefers Wi-Fi"));
+        assert!(
+            preferring
+                .accessible_name
+                .starts_with("Always via VPN, tool, App · /opt/tool/tool, Prefers Wi-Fi, ")
+        );
+        let text = rows[0].app_text(&look, false, false, None);
+        let running = rows[0].app_text(&look, true, false, None);
         let snap = rows[0].app_text(
             &crate::apps::AppLook {
                 is_snap: true,
@@ -1622,7 +1645,9 @@ mod tests {
             },
             true,
             false,
+            None,
         );
+        assert!(text.can_have_adapters && !snap.can_have_adapters);
         assert_eq!(snap.note.as_deref(), Some(strings::APP_SNAP_NOT_HELD));
         assert_eq!(snap.start_command, None);
 

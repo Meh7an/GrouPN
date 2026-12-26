@@ -20,6 +20,8 @@ mod admin_view;
 #[cfg(target_os = "linux")]
 mod app;
 #[cfg(target_os = "linux")]
+mod app_adapters_view;
+#[cfg(target_os = "linux")]
 mod app_picker;
 #[cfg(target_os = "linux")]
 mod diagnostics_view;

@@ -5,7 +5,8 @@
 //! `groupn run --from-desktop` with the rule's list, D-Bus activation is off (it would skip
 //! Exec), and `X-GrouPN-Rule` marks the file as GrouPN's. The app keeps the copies in step with
 //! the rules: it writes what is missing or stale and deletes a copy whose rule is gone, and it
-//! never touches a file without that key.
+//! never touches a file without that key. An app that only prefers adapters of its own (v0.3
+//! M4.1) gets a copy too, which names no list.
 
 use std::{
     fs, io,
@@ -89,13 +90,14 @@ pub fn read_wrappers(user_dir: &Path) -> Vec<Wrapper> {
     wrappers
 }
 
-/// The writes and deletes that bring the wrappers in `user_dir` in step with `rules`.
-/// `groupn` is the command-line tool the wrappers start.
+/// The writes and deletes that bring the wrappers in `user_dir` in step with the apps `held`:
+/// those with a rule, and those with only adapters of their own. `groupn` is the command-line
+/// tool the wrappers start.
 pub fn plan(
     user_dir: &Path,
     entries: &[DesktopEntry],
     wrappers: &[Wrapper],
-    rules: &RuleLists,
+    held: &HeldApps,
     groupn: &Path,
 ) -> WrapperPlan {
     let mut plan = WrapperPlan::default();
@@ -107,13 +109,18 @@ pub fn plan(
             .iter()
             .filter(|entry| !matches!(entry.package, Package::Snap(_)))
     };
-    for (app, list) in app_rules(rules) {
+    for (app, list) in held.each() {
         for entry in wrappable().filter(|entry| same_program(&entry.rule_id, app)) {
             if entry.path.starts_with(user_dir) {
                 plan.unwrappable.push(app.clone());
                 continue;
             }
             let path = user_dir.join(&entry.id);
+            // An app with a rule and adapters keeps the entry of its rule: `groupn run` finds
+            // the adapters itself.
+            if wanted.contains(&path) {
+                continue;
+            }
             let text = render(&entry.text, &entry.path, app, list, groupn);
             let current = wrappers.iter().find(|wrapper| wrapper.path == path);
             if current.is_none_or(|wrapper| wrapper.text != text) {
@@ -130,48 +137,60 @@ pub fn plan(
     plan
 }
 
-/// The app rules with their lists. A rule that names a hub profile needs no more here: `groupn
-/// run --via-vpn` takes the profile from the rule.
-fn app_rules(rules: &RuleLists) -> impl Iterator<Item = (&AppId, RuleListKind)> {
-    [RuleListKind::Never, RuleListKind::Always]
-        .into_iter()
-        .flat_map(move |list| {
-            rules.list(list).iter().filter_map(move |rule| match rule {
-                RoutingRule::App(app) => Some((app.id(), list)),
-                _ => None,
-            })
-        })
+/// The apps a group holds, so that they must be started through `groupn run`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeldApps {
+    pub rules: RuleLists,
+    /// The apps that prefer adapters of their own.
+    pub with_adapters: Vec<AppId>,
+}
+
+impl HeldApps {
+    /// The apps with a rule and its list, then those with adapters, which need no list. A rule
+    /// that names a hub profile needs no more here: `groupn run --via-vpn` takes the profile from
+    /// the rule.
+    pub fn each(&self) -> impl Iterator<Item = (&AppId, Option<RuleListKind>)> {
+        let ruled = [RuleListKind::Never, RuleListKind::Always]
+            .into_iter()
+            .flat_map(|list| {
+                let rules = self.rules.list(list).iter();
+                rules.filter_map(move |rule| match rule {
+                    RoutingRule::App(app) => Some((app.id(), Some(list))),
+                    _ => None,
+                })
+            });
+        ruled.chain(self.with_adapters.iter().map(|app| (app, None)))
+    }
 }
 
 /// The wrapper for an entry: the entry's text with every Exec run through `groupn run`, D-Bus
-/// activation off, and GrouPN's keys at the end of the main group.
+/// activation off, and GrouPN's keys at the end of the main group. `list` is the app's, if a rule
+/// names it.
 pub fn render(
     source: &str,
     source_path: &Path,
     app: &AppId,
-    list: RuleListKind,
+    list: Option<RuleListKind>,
     groupn: &Path,
 ) -> String {
+    let (flag, list) = match list {
+        Some(RuleListKind::Always) => (" --via-vpn", Some("always")),
+        Some(RuleListKind::Never) => (" --direct", Some("never")),
+        None => ("", None),
+    };
     let prefix = format!(
-        "{} run --from-desktop {} --",
-        exec_quote(&groupn.to_string_lossy()),
-        match list {
-            RuleListKind::Always => "--via-vpn",
-            RuleListKind::Never => "--direct",
-        }
+        "{} run --from-desktop{flag} --",
+        exec_quote(&groupn.to_string_lossy())
     );
-    let ours = [
+    let mut ours = vec![
         "DBusActivatable=false".to_owned(),
         format!("{WRAPPER_KEY}={}", escape(app.as_str())),
-        format!(
-            "{LIST_KEY}={}",
-            match list {
-                RuleListKind::Always => "always",
-                RuleListKind::Never => "never",
-            }
-        ),
-        format!("{SOURCE_KEY}={}", escape(&source_path.to_string_lossy())),
     ];
+    ours.extend(list.map(|list| format!("{LIST_KEY}={list}")));
+    ours.push(format!(
+        "{SOURCE_KEY}={}",
+        escape(&source_path.to_string_lossy())
+    ));
     let mut out = Vec::new();
     let mut group = String::new();
     let mut lines = source.lines().peekable();
@@ -264,15 +283,22 @@ mod tests {
         }
     }
 
-    fn rules(always: &[&str], never: &[&str]) -> RuleLists {
-        let mut lists = RuleLists::new();
+    fn rules(always: &[&str], never: &[&str]) -> HeldApps {
+        let mut held = HeldApps::default();
         for (list, ids) in [(RuleListKind::Always, always), (RuleListKind::Never, never)] {
             for id in ids {
                 let rule = RoutingRule::App(AppRule::new(id.parse().unwrap()));
-                lists.add(list, rule).unwrap();
+                held.rules.add(list, rule).unwrap();
             }
         }
-        lists
+        held
+    }
+
+    fn preferring(held: HeldApps, app: &str) -> HeldApps {
+        HeldApps {
+            with_adapters: vec![app.parse().unwrap()],
+            ..held
+        }
     }
 
     #[test]
@@ -283,7 +309,7 @@ mod tests {
             FIREFOX,
             Path::new("/usr/share/applications/firefox.desktop"),
             &app,
-            RuleListKind::Always,
+            Some(RuleListKind::Always),
             Path::new("/usr/bin/groupn"),
         );
 
@@ -390,6 +416,32 @@ mod tests {
         assert!(same.is_empty());
         assert_eq!(moved.write.len(), 1);
         assert!(moved.remove.is_empty());
+    }
+
+    #[test]
+    fn test_an_app_with_only_its_own_adapters_gets_an_entry_that_names_no_list() {
+        let root = folder();
+        let user = root.join("home/applications");
+        let groupn = Path::new("/usr/bin/groupn");
+        let entries = [entry(&root, "firefox.desktop", "/usr/bin/firefox")];
+        let written = |held: HeldApps| {
+            let plan = plan(&user, &entries, &[], &held, groupn);
+            assert_eq!(plan.write.len(), 1);
+            plan.write[0].1.clone()
+        };
+        let always = rules(&["/usr/bin/firefox"], &[]);
+
+        let only_adapters = written(preferring(HeldApps::default(), "/usr/bin/firefox"));
+        let ruled = written(always.clone());
+        let both = written(preferring(always, "/usr/bin/firefox"));
+
+        assert!(
+            only_adapters.contains("Exec=/usr/bin/groupn run --from-desktop -- firefox %u\n"),
+            "{only_adapters}"
+        );
+        assert!(!only_adapters.contains(LIST_KEY));
+        assert!(desktop::is_wrapper(&only_adapters));
+        assert_eq!(both, ruled);
     }
 
     #[test]

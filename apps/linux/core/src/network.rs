@@ -70,6 +70,19 @@ impl AdapterNames {
         }
     }
 
+    /// [`Self::title`], with the kernel name where another of `adapters` has the same title, for
+    /// a text that shows no kernel name beside it.
+    pub fn distinct_title(&self, adapter: &AdapterStatus, adapters: &[AdapterStatus]) -> String {
+        let title = self.title(adapter);
+        let is_shared = adapters
+            .iter()
+            .any(|other| other.id != adapter.id && self.title(other) == title);
+        match self.system_name(adapter).filter(|_| is_shared) {
+            Some(system) => strings::adapter_with_system_name(&title, &system),
+            None => title,
+        }
+    }
+
     /// The kernel name under a friendly one ("enp0s5"); `None` when the title is the kernel
     /// name already.
     pub fn system_name(&self, adapter: &AdapterStatus) -> Option<String> {
@@ -100,6 +113,8 @@ pub struct NetworkSummary {
     pub is_down: bool,
     /// How far the rules apply here; `None` where they apply exactly.
     pub enforcement: Option<&'static str>,
+    /// "2 apps have their own adapters", in every state.
+    pub apps: Option<String>,
 }
 
 impl NetworkSummary {
@@ -107,7 +122,11 @@ impl NetworkSummary {
     pub fn accessible_name(&self) -> String {
         [Some(self.name.as_str()), Some(self.detail.as_str())]
             .into_iter()
-            .chain([self.warning.as_deref(), self.enforcement])
+            .chain([
+                self.warning.as_deref(),
+                self.enforcement,
+                self.apps.as_deref(),
+            ])
             .flatten()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
@@ -120,7 +139,8 @@ impl NetworkSummary {
     }
 }
 
-/// The Network row; `None` while the agent lists no adapter, which hides it.
+/// The Network row without its line on apps; `None` while the agent lists no adapter, which hides
+/// it.
 pub fn summarize(
     adapters: &[AdapterStatus],
     enforcement: AdapterEnforcement,
@@ -143,6 +163,7 @@ pub fn summarize(
                 warning: None,
                 is_down: false,
                 enforcement: line,
+                apps: None,
             },
             None => NetworkSummary {
                 name: strings::NETWORK_NONE.to_owned(),
@@ -150,6 +171,7 @@ pub fn summarize(
                 warning: None,
                 is_down: true,
                 enforcement: line,
+                apps: None,
             },
         });
     };
@@ -169,6 +191,7 @@ pub fn summarize(
         warning: warning(adapters, names),
         is_down: false,
         enforcement: line,
+        apps: None,
     })
 }
 
@@ -646,6 +669,20 @@ mod tests {
         assert_eq!(names.title(&wifi), "Wi-Fi");
         assert_eq!(names.title(&tunnel), "tailscale0");
         assert_eq!(names.system_name(&tunnel), None);
+    }
+
+    #[test]
+    fn test_two_adapters_with_one_title_are_told_apart_by_kernel_name() {
+        let names = named(&[]);
+        let wired = |name| adapter(name, AdapterKind::Wired, AdapterRule::Automatic);
+        let wifi = adapter("wlp2s0", AdapterKind::Wireless, AdapterRule::Automatic);
+        let adapters = [wired("enp0s5"), wired("enp0s6"), wifi];
+
+        assert_eq!(
+            names.distinct_title(&adapters[1], &adapters),
+            "Ethernet (enp0s6)"
+        );
+        assert_eq!(names.distinct_title(&adapters[2], &adapters), "Wi-Fi");
     }
 
     #[test]

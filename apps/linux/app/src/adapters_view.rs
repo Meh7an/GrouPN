@@ -1,19 +1,22 @@
 //! The Network Adapters page (the M3.4 canvas, "Network row and network adapters"): the adapters
 //! in the order the agent tries them, how far their rules apply here, and a rule menu per row
 //! with Automatic, Preferred and Never, and Move Up and Move Down for a preferred adapter (also
-//! Alt+Up and Alt+Down on its row). Pushed over the views with Back.
+//! Alt+Up and Alt+Down on its row). Below them, the apps with adapters of their own. Pushed over
+//! the views with Back.
 
 use std::cell::RefCell;
 
 use adw::prelude::*;
 use groupn_linux_core::{
-    network::{AdapterChoice, AdapterNames, AdapterRow, AdaptersModel},
+    network::{AdapterChoice, AdapterRow},
+    shell::Shell,
     strings,
 };
 use gtk::gdk;
 
 use crate::{
     admin_view::{label, name_row},
+    app_adapters_view::AppAdaptersSection,
     intent::{self, Intent, Sink},
     lan_view::{self, MenuEntry, MenuItem},
     peers_view::{column, page_stack, scrolled},
@@ -25,6 +28,7 @@ pub struct AdaptersPage {
     note: gtk::Label,
     error: gtk::Label,
     list: gtk::ListBox,
+    pub apps: AppAdaptersSection,
     sink: Sink,
     shown: RefCell<Option<(Vec<AdapterRow>, bool)>>,
 }
@@ -60,6 +64,8 @@ impl AdaptersPage {
         content.append(&note);
         content.append(&error);
         content.append(&pages);
+        let apps = AppAdaptersSection::new(sink);
+        content.append(&apps.root);
 
         let view = adw::ToolbarView::new();
         view.add_top_bar(&adw::HeaderBar::new());
@@ -76,12 +82,15 @@ impl AdaptersPage {
             note,
             error,
             list,
+            apps,
             sink: sink.clone(),
             shown: RefCell::new(None),
         }
     }
 
-    pub fn render(&self, adapters: &AdaptersModel, names: &AdapterNames) {
+    pub fn render(&self, shell: &Shell) {
+        let (adapters, names) = (&shell.adapters, &shell.adapter_names);
+        self.apps.render(&shell.app_adapters, names, &shell.apps);
         self.pages
             .set_visible_child_name(if adapters.is_empty() { "empty" } else { "list" });
         self.note.set_label(&adapters.enforcement_note());

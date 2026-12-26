@@ -22,7 +22,8 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeroState {
     Off,
-    /// Off, with always rules still using the VPN.
+    /// Off but not idle: always rules or kept services still use the VPN, or apps have adapters
+    /// of their own.
     OffRules,
     Connecting,
     Connected,
@@ -275,7 +276,9 @@ impl StatusModel {
     /// nothing gets through until the agent replaces the stream.
     pub fn hero_state(&self) -> HeroState {
         match self.connection() {
-            ConnectionState::Off if self.rules().always > 0 || self.kept() > 0 => {
+            ConnectionState::Off
+                if self.rules().always > 0 || self.kept() > 0 || self.apps_with_adapters() > 0 =>
+            {
                 HeroState::OffRules
             }
             ConnectionState::Off => HeroState::Off,
@@ -328,6 +331,9 @@ impl StatusModel {
             }
         }
         match self.hero_state() {
+            HeroState::OffRules if self.apps_named_while_off().is_some() => {
+                self.off_text(strings::TITLE_OFF)
+            }
             HeroState::OffRules if rules.always == 0 => plural(
                 self.kept(),
                 strings::TITLE_OFF_KEPT_ONE,
@@ -367,10 +373,8 @@ impl StatusModel {
             ConnectionState::Down { since, .. } => {
                 strings::subtitle_down(name, &self.time.describe(since))
             }
-            ConnectionState::Off if self.hero_state() == HeroState::Off => {
-                strings::SUBTITLE_OFF.to_owned()
-            }
             ConnectionState::Off => match (self.rules().always, self.kept()) {
+                (0, 0) => strings::SUBTITLE_OFF.to_owned(),
                 (_, 0) => strings::SUBTITLE_OFF_RULES.to_owned(),
                 (0, _) => strings::SUBTITLE_OFF_KEPT.to_owned(),
                 (_, kept) => plural(
@@ -645,7 +649,18 @@ impl StatusModel {
     /// The Network row; `None` while the agent lists no adapter, or before a profile.
     pub fn network(&self, names: &AdapterNames) -> Option<NetworkSummary> {
         let status = self.status.as_ref().filter(|_| self.has_profile())?;
-        network::summarize(&status.adapters, status.adapter_enforcement, names)
+        let summary = network::summarize(&status.adapters, status.adapter_enforcement, names)?;
+        let apps = self.apps_with_adapters();
+        Some(NetworkSummary {
+            apps: (apps > 0).then(|| {
+                plural(
+                    apps,
+                    strings::APPS_HAVE_ADAPTERS_ONE,
+                    strings::apps_have_adapters_many,
+                )
+            }),
+            ..summary
+        })
     }
 
     pub fn is_network_row_visible(&self) -> bool {
@@ -928,7 +943,8 @@ impl StatusModel {
                     rules,
                     strings::SUMMARY_OFF_RULES_ONE,
                     strings::summary_off_rules_many,
-                ),
+                )
+                .or_else(|| self.apps_sentence()),
             ),
         };
         match rules_text {
@@ -939,11 +955,18 @@ impl StatusModel {
 
     /// The tooltip with several hubs: the selected one, then the others in one sentence, which
     /// leaves no room for the rules. `None` with one hub, or where the hubs change nothing: the
-    /// VPN is down, or every hub is off.
+    /// VPN is down, or every hub is off, unless apps have adapters of their own then.
     fn hub_summary(&self) -> Option<String> {
         let hub = self.selected_name()?;
         let connected = self.others(HubState::Connected);
         let unreachable = self.others(HubState::Unreachable);
+        if connected.is_empty()
+            && unreachable.is_empty()
+            && let Some(apps) = self.apps_sentence()
+        {
+            let state = strings::summary_hub(&strings::hub_now_off(hub));
+            return Some(format!("{state} {apps}"));
+        }
         let profile = self.profile().map(names::profile).unwrap_or_default();
         let state = match (self.hero_state(), self.connection()) {
             (HeroState::Connected, ConnectionState::Connected { since, .. }) => {
@@ -1075,6 +1098,47 @@ impl StatusModel {
             .map_or(0, |status| status.services_kept)
     }
 
+    /// Apps the agent holds to adapters of their own, in every state.
+    fn apps_with_adapters(&self) -> u32 {
+        self.status.as_ref().map_or(0, |status| {
+            u32::try_from(status.active_exceptions()).unwrap_or(u32::MAX)
+        })
+    }
+
+    /// How many apps the texts name while off: none while always rules or kept services say
+    /// already that GrouPN is not idle.
+    fn apps_named_while_off(&self) -> Option<u32> {
+        let is_named = self.is_off() && self.rules().always == 0 && self.kept() == 0;
+        Some(self.apps_with_adapters()).filter(|apps| is_named && *apps > 0)
+    }
+
+    /// `state` ("Off", "home is off") with the apps that have their own adapters, if they are
+    /// named: "Off · 2 app adapters active".
+    fn off_text(&self, state: &str) -> String {
+        match self.apps_named_while_off() {
+            Some(apps) => strings::off_with(
+                state,
+                &plural(
+                    apps,
+                    strings::APP_ADAPTERS_ACTIVE_ONE,
+                    strings::app_adapters_active_many,
+                ),
+            ),
+            None => state.to_owned(),
+        }
+    }
+
+    /// "2 apps have their own adapters.", the tooltip's last sentence while off.
+    fn apps_sentence(&self) -> Option<String> {
+        self.apps_named_while_off().map(|apps| {
+            strings::sentence(&plural(
+                apps,
+                strings::APPS_HAVE_ADAPTERS_ONE,
+                strings::apps_have_adapters_many,
+            ))
+        })
+    }
+
     fn tray_state(&self) -> String {
         if self.link == Link::Away {
             return strings::TRAY_UNREACHABLE.to_owned();
@@ -1089,7 +1153,7 @@ impl StatusModel {
                 HeroState::Connecting => strings::tray_hub_connecting(hub, name),
                 HeroState::Reconnecting => strings::tray_hub_reconnecting(hub, name),
                 HeroState::Down => strings::TRAY_DOWN.to_owned(),
-                HeroState::Off | HeroState::OffRules => strings::hub_now_off(hub),
+                HeroState::Off | HeroState::OffRules => self.off_text(&strings::hub_now_off(hub)),
             };
         }
         match self.hero_state() {
@@ -1097,7 +1161,7 @@ impl StatusModel {
             HeroState::Connecting => strings::tray_connecting(name),
             HeroState::Reconnecting => strings::tray_reconnecting(name),
             HeroState::Down => strings::TRAY_DOWN.to_owned(),
-            HeroState::Off | HeroState::OffRules => strings::TRAY_OFF.to_owned(),
+            HeroState::Off | HeroState::OffRules => self.off_text(strings::TRAY_OFF),
         }
     }
 
@@ -1169,7 +1233,10 @@ fn always_only(rules: RuleCounts, one: &str, many: fn(u32) -> String) -> Option<
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use shared::Routes;
+    use shared::{
+        AdapterEnforcement, AdapterExceptionStatus, AdapterKind, AdapterRule, AdapterStatus,
+        AppEnforcement, Routes,
+    };
 
     use super::*;
     use crate::hubs::tests::{DOWN, three};
@@ -1309,6 +1376,105 @@ pub(crate) mod tests {
         assert_eq!(three.title(), "Off · 3 rules active");
         assert_eq!(three.subtitle(), "Always rules still use the VPN");
         assert_eq!(three.hero_action(), HeroAction::Connect);
+    }
+
+    /// Off, with `count` apps that have adapters of their own.
+    fn off_with_apps(count: usize) -> AgentStatus {
+        let mut off = status(ConnectionState::Off, Routes::default());
+        off.app_rules.enforcement = AppEnforcement::Exact;
+        off.adapter_enforcement = AdapterEnforcement::Exact;
+        off.adapter_exceptions = (0..count)
+            .map(|app| AdapterExceptionStatus {
+                app: format!("/usr/bin/app-{app}").parse().unwrap(),
+                adapters: Vec::new(),
+                in_use: None,
+                not_enforceable: false,
+            })
+            .collect();
+        off
+    }
+
+    #[test]
+    fn test_off_with_apps_on_their_own_adapters_is_not_idle() {
+        let one = model(off_with_apps(1));
+        let two = model(off_with_apps(2));
+
+        assert_eq!(one.title(), "Off · 1 app adapter active");
+        assert_eq!(one.summary(), "GrouPN: off. 1 app has its own adapters.");
+        assert_eq!(two.hero_state(), HeroState::OffRules);
+        assert_eq!(two.title(), "Off · 2 app adapters active");
+        assert_eq!(two.subtitle(), "Nothing goes through the VPN");
+        assert_eq!(two.tray_mark(), TrayMark::OffRules);
+        assert_eq!(two.tray_line(), "GrouPN · Off · 2 app adapters active");
+        assert_eq!(
+            two.summary(),
+            "GrouPN: off. 2 apps have their own adapters."
+        );
+    }
+
+    #[test]
+    fn test_always_rules_and_kept_services_come_before_apps_while_off() {
+        let mut ruled = off_with_apps(2);
+        ruled.rules.always = 3;
+        let mut kept = off_with_apps(2);
+        kept.services_kept = 1;
+
+        let ruled = model(ruled);
+        assert_eq!(ruled.title(), "Off · 3 rules active");
+        assert_eq!(ruled.tray_line(), "GrouPN · Off");
+        assert_eq!(
+            ruled.summary(),
+            "GrouPN: off. 3 always rules still use the VPN."
+        );
+        assert_eq!(model(kept).title(), strings::TITLE_OFF_KEPT_ONE);
+    }
+
+    #[test]
+    fn test_the_tray_names_the_selected_hub_and_the_apps_while_every_hub_is_off() {
+        let mut off = off_with_apps(2);
+        off.profiles = three();
+        for hub in &mut off.profiles {
+            hub.connection = ConnectionState::Off;
+        }
+
+        let model = model(off);
+
+        assert_eq!(model.title(), "home is off");
+        assert_eq!(
+            model.tray_line(),
+            "GrouPN · home is off · 2 app adapters active"
+        );
+        assert_eq!(
+            model.summary(),
+            "GrouPN: home is off. 2 apps have their own adapters."
+        );
+    }
+
+    #[test]
+    fn test_the_network_row_counts_the_apps_the_agent_holds() {
+        let names = AdapterNames::default();
+        let mut status = off_with_apps(3);
+        status.adapter_exceptions[0].not_enforceable = true;
+        status.adapters = vec![AdapterStatus {
+            id: "eth0".parse().unwrap(),
+            name: "eth0".to_owned(),
+            kind: Some(AdapterKind::Wired),
+            present: true,
+            usable: true,
+            rule: AdapterRule::Automatic,
+            skipped: None,
+            carries_tunnel: false,
+            carries_direct: true,
+        }];
+
+        let network = model(status.clone()).network(&names).unwrap();
+        assert_eq!(
+            network.accessible_name(),
+            "Ethernet, Carries direct traffic, 2 apps have their own adapters"
+        );
+
+        status.adapter_exceptions.clear();
+        assert_eq!(model(status).network(&names).unwrap().apps, None);
     }
 
     #[test]

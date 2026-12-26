@@ -26,6 +26,7 @@ use groupn_linux_core::{
         ssh::{self, SshAgentClient},
     },
     agent::{self, Gateway, StatusEvent},
+    app_adapters::{AppAdaptersChange, AppAdaptersModel},
     apps::{
         self,
         desktop::Places,
@@ -36,7 +37,7 @@ use groupn_linux_core::{
     hubs::HubCall,
     lan::{self, LanModel, ServiceAction, ServiceFilter, ServiceLevelChange},
     local::LocalServiceEditor,
-    network::AdapterChange,
+    network::{AdapterChange, AdapterNames},
     rules::{ChangeAnswer, ExportedFile, RuleChange, RuleEditor, SaveOutcome},
     shell::{Page, Read, Shell, View},
     status::{HeroAction, StatusModel, Switch, TrayMark, TrayView},
@@ -45,9 +46,7 @@ use groupn_linux_core::{
 };
 use gtk::{gio, glib};
 use ksni::TrayMethods;
-use shared::{
-    AdminAction, LocalService, PRODUCT_NAME, ProfileId, RoutingRule, RuleLists, api::ServiceList,
-};
+use shared::{AdminAction, LocalService, PRODUCT_NAME, ProfileId, RoutingRule, api::ServiceList};
 use tokio::{
     runtime::Handle,
     sync::{Notify, mpsc, watch},
@@ -55,6 +54,7 @@ use tokio::{
 
 use crate::{
     admin_dialogs::{self, CdnDialog, SniDialog},
+    app_adapters_view::AppAdaptersDialog,
     app_picker::AppPickerDialog,
     dialogs::{
         self, AddPeerDialog, AddressDialog, ExitDialog, MoveDialog, RuleDialog, RuleImportDialog,
@@ -199,6 +199,7 @@ struct Dialogs {
     turn_off: Option<adw::AlertDialog>,
     preferences: Option<PreferencesDialog>,
     app_picker: Option<AppPickerDialog>,
+    app_adapters: Option<AppAdaptersDialog>,
     bundle_code: Option<adw::Dialog>,
     rename_hub: Option<RenameHubDialog>,
     remove_hub: Option<(ProfileId, adw::AlertDialog)>,
@@ -237,6 +238,7 @@ pub struct App {
     names_reading: Cell<bool>,
     rules_asked: Cell<bool>,
     adapter_announced: Cell<u64>,
+    app_adapters_announced: Cell<u64>,
     carrier_announced: RefCell<Option<String>>,
 }
 
@@ -291,6 +293,7 @@ impl App {
             names_reading: Cell::new(false),
             rules_asked: Cell::new(false),
             adapter_announced: Cell::new(0),
+            app_adapters_announced: Cell::new(0),
             carrier_announced: RefCell::new(None),
         });
         app.wire();
@@ -325,6 +328,10 @@ impl App {
                 let read = self.shell.borrow_mut().on_status(*status);
                 self.render();
                 self.read_adapter_names();
+                self.check_app_adapters();
+                if self.shell.borrow_mut().take_held_apps_changed() {
+                    self.read_apps(true);
+                }
                 if let Some(read) = read {
                     self.read(read);
                 } else if has_profile && !self.rules_asked.replace(true) {
@@ -407,6 +414,7 @@ impl App {
             .adapters
             .changed()
             .map(|changed| (changed.serial, changed.text.clone()));
+        let app_adapters_said = shell.app_adapters.said().clone();
         let network = shell
             .status
             .network(&shell.adapter_names)
@@ -419,6 +427,13 @@ impl App {
             self.window
                 .window
                 .announce(&text, gtk::AccessibleAnnouncementPriority::Medium);
+        }
+        let serial = app_adapters_said.serial;
+        if self.app_adapters_announced.replace(serial) != serial {
+            self.window.window.announce(
+                &app_adapters_said.text,
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
         }
         let hub_changes = {
             let mut shell = self.shell.borrow_mut();
@@ -620,6 +635,13 @@ impl App {
                 None => {
                     dialog.dialog.close();
                 }
+            }
+        }
+        if let Some(dialog) = &dialogs.app_adapters {
+            if shell.app_adapters.is_dialog_open() {
+                dialog.render(&shell.app_adapters, &shell.adapter_names);
+            } else {
+                dialog.dialog.close();
             }
         }
     }
@@ -1019,13 +1041,16 @@ impl App {
         );
     }
 
-    /// Reads the running apps again every few seconds while the Rules view shows app rules.
+    /// Reads the running apps again every few seconds while the Rules view shows app rules, or
+    /// the adapters page apps with adapters of their own.
     fn sync_apps_timer(self: &Rc<Self>) {
         let wants = {
             let shell = self.shell.borrow();
-            shell.page() == Page::Main
-                && shell.view() == View::Rules
-                && shell.rules.apps_note().is_some()
+            match shell.page() {
+                Page::Main => shell.view() == View::Rules && shell.rules.apps_note().is_some(),
+                Page::Adapters => !shell.app_adapters.is_empty(),
+                _ => false,
+            }
         };
         let running = self.apps_timer.borrow().is_some();
         if wants && !running {
@@ -1044,7 +1069,7 @@ impl App {
     }
 
     /// Reads the menu's apps and the running programs off the main loop; with `sync`, also brings
-    /// the wrapper entries in step with the rules shown.
+    /// the wrapper entries in step with the rules shown and the apps with adapters of their own.
     fn read_apps(self: &Rc<Self>, sync: bool) {
         if self.apps_reading.replace(true) {
             // A sync asked for meanwhile runs once this read is back.
@@ -1053,14 +1078,18 @@ impl App {
             }
             return;
         }
-        let rules: Option<RuleLists> = sync.then(|| self.shell.borrow().rules.lists().clone());
+        let held = if sync {
+            self.shell.borrow().held_apps()
+        } else {
+            None
+        };
         self.call(
             async move {
                 tokio::task::spawn_blocking(move || {
                     apps::read_catalog(
                         &Places::from_env(),
                         std::path::Path::new(PROC),
-                        rules.as_ref(),
+                        held.as_ref(),
                     )
                 })
                 .await
@@ -1078,7 +1107,9 @@ impl App {
                     let skip = Self::picker_skip();
                     let choices =
                         picker::choices(&shell.apps.entries, &shell.apps.processes, &skip);
-                    if let Some(picker) = shell.rules.picker_mut()
+                    let shell = &mut *shell;
+                    let open = shell.rules.picker_mut().or(shell.app_adapters.picker_mut());
+                    if let Some(picker) = open
                         && picker.is_loading()
                     {
                         picker.set_choices(choices);
@@ -1124,6 +1155,28 @@ impl App {
                 app.render();
             }
         });
+    }
+
+    /// Opens the adapters page, whose apps' rows need the running programs.
+    fn show_adapters(self: &Rc<Self>) {
+        self.shell.borrow_mut().show_adapters();
+        self.render();
+        self.read_apps(false);
+    }
+
+    /// Asks the agent once per stream whether it knows adapters for apps.
+    fn check_app_adapters(self: &Rc<Self>) {
+        if !self.shell.borrow_mut().app_adapters.begin_check() {
+            return;
+        }
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.knows_app_adapters().await },
+            |app, answer| {
+                app.shell.borrow_mut().app_adapters.finish_check(answer);
+                app.render();
+            },
+        );
     }
 
     fn copy_address(&self) {
@@ -1273,10 +1326,7 @@ impl App {
                         .set_visible_child_name(View::Services.key());
                 }
             }
-            Intent::ShowAdapters => {
-                self.shell.borrow_mut().show_adapters();
-                self.render();
-            }
+            Intent::ShowAdapters => self.show_adapters(),
             Intent::SetAdapterRule(id, choice) => {
                 let change = self.shell.borrow_mut().adapters.begin_set_rule(&id, choice);
                 self.change_adapters(change);
@@ -1348,6 +1398,58 @@ impl App {
             Intent::SetAutoUpdate(enabled) => self.set_auto_update(enabled),
             Intent::CheckForUpdates => self.check_for_updates(),
             Intent::DialogClosed(kind) => self.dialog_closed(kind),
+            other => self.act_app_adapters(other),
+        }
+    }
+
+    /// What Adapters for Apps and its dialog ask for.
+    fn act_app_adapters(self: &Rc<Self>, intent: Intent) {
+        match intent {
+            Intent::ShowAppAdaptersPicker => {
+                {
+                    let mut shell = self.shell.borrow_mut();
+                    let ruled = shell.rules.app_ids();
+                    shell.app_adapters.open_picker(ruled);
+                }
+                self.show_app_adapters_dialog();
+                self.read_apps(false);
+            }
+            Intent::EditAppAdapters(app) => {
+                {
+                    let mut shell = self.shell.borrow_mut();
+                    let name = shell.apps.look(&app).name;
+                    shell.app_adapters.open_order(&app, &name);
+                }
+                self.show_app_adapters_dialog();
+            }
+            Intent::ChooseAppAdapters => {
+                self.edit_app_adapters(|model, _| model.choose_adapters());
+            }
+            Intent::BackToApps => self.edit_app_adapters(|model, _| model.back_to_picker()),
+            Intent::AddAppAdapter(id) => {
+                self.edit_app_adapters(|model, names| model.add_adapter(&id, names));
+            }
+            Intent::RemoveAppAdapter(id) => {
+                self.edit_app_adapters(|model, names| model.remove_adapter(&id, names));
+            }
+            Intent::MoveAppAdapter(id, up) => {
+                self.edit_app_adapters(|model, names| model.move_adapter(&id, up, names));
+            }
+            Intent::SaveAppAdapters => {
+                let change = {
+                    let shell = &mut *self.shell.borrow_mut();
+                    shell.app_adapters.begin_save(&shell.adapter_names)
+                };
+                self.change_app_adapters(change);
+            }
+            Intent::ClearAppAdapters(app) => {
+                let change = {
+                    let shell = &mut *self.shell.borrow_mut();
+                    let name = shell.apps.look(&app).name;
+                    shell.app_adapters.begin_clear(&app, &name)
+                };
+                self.change_app_adapters(change);
+            }
             other => self.act_admin(other),
         }
     }
@@ -1764,6 +1866,7 @@ impl App {
         let mut dialogs = self.dialogs.borrow_mut();
         let mut shell = self.shell.borrow_mut();
         let mut hub = None;
+        let mut app = None;
         match kind {
             DialogKind::RenameHub => {
                 hub = dialogs.rename_hub.take().map(|dialog| dialog.hub);
@@ -1825,6 +1928,13 @@ impl App {
                 dialogs.app_picker = None;
                 shell.rules.close_picker();
             }
+            DialogKind::AppAdapters => {
+                app = dialogs
+                    .app_adapters
+                    .take()
+                    .and_then(|dialog| dialog.app.take());
+                shell.app_adapters.close_dialog();
+            }
             DialogKind::BundleCode => {
                 dialogs.bundle_code = None;
                 shell.admin.hide_code();
@@ -1847,6 +1957,13 @@ impl App {
         // opened it takes focus by its hub.
         if let Some(hub) = hub {
             self.window.hubs.focus_menu(hub);
+        }
+        if let Some(app) = app {
+            if self.shell.borrow().page() == Page::Adapters {
+                self.window.adapters.apps.focus_app(&app);
+            } else {
+                self.window.rules.focus_app(&app);
+            }
         }
     }
 
@@ -1918,11 +2035,56 @@ impl App {
         self.read_apps(false);
     }
 
+    /// Changes the open app picker: the rule's, or the one an app's own adapters start with.
     fn edit_picker(self: &Rc<Self>, change: impl FnOnce(&mut AppPicker)) {
-        if let Some(picker) = self.shell.borrow_mut().rules.picker_mut() {
-            change(picker);
+        {
+            let shell = &mut *self.shell.borrow_mut();
+            let open = shell.rules.picker_mut().or(shell.app_adapters.picker_mut());
+            if let Some(picker) = open {
+                change(picker);
+            }
         }
         self.render();
+    }
+
+    fn show_app_adapters_dialog(self: &Rc<Self>) {
+        let dialog = {
+            let shell = self.shell.borrow();
+            if !shell.app_adapters.is_dialog_open() {
+                return;
+            }
+            AppAdaptersDialog::new(&shell.app_adapters, &shell.adapter_names, &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().app_adapters = Some(dialog);
+    }
+
+    fn edit_app_adapters(
+        self: &Rc<Self>,
+        change: impl FnOnce(&mut AppAdaptersModel, &AdapterNames),
+    ) {
+        {
+            let shell = &mut *self.shell.borrow_mut();
+            change(&mut shell.app_adapters, &shell.adapter_names);
+        }
+        self.render();
+    }
+
+    /// Sends a change to an app's own adapters; the page follows the agent's next status.
+    fn change_app_adapters(self: &Rc<Self>, change: Option<AppAdaptersChange>) {
+        self.render();
+        let Some(change) = change else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        let call = change.call.clone();
+        self.call(
+            async move { gateway.change_app_adapters(call).await },
+            move |app, answer| {
+                app.shell.borrow_mut().app_adapters.finish(change, answer);
+                app.render();
+            },
+        );
     }
 
     /// Browse…: a program or a `.desktop` file, which becomes the choice.
@@ -2713,10 +2875,7 @@ impl App {
             app.render();
         });
         self.add_action("hubs", &[], Self::show_hubs);
-        self.add_action("adapters", &[], |app| {
-            app.shell.borrow_mut().show_adapters();
-            app.render();
-        });
+        self.add_action("adapters", &[], Self::show_adapters);
         self.add_action("preferences", &[], Self::show_preferences);
         self.add_action("import-rules", &[], Self::choose_rules_file);
         self.add_action("export-rules", &[], Self::export_rules);
