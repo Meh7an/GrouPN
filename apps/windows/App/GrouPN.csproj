@@ -89,4 +89,13 @@
     <PublishTrimmed Condition="'$(Configuration)' == 'Debug'">False</PublishTrimmed>
     <PublishTrimmed Condition="'$(Configuration)' != 'Debug'">True</PublishTrimmed>
   </PropertyGroup>
+
+  <!--
+    WinRT.Runtime finds by reflection what lets XAML follow a list's changes, so trimming cut it
+    and every published app from 0.3.0 to 0.3.3 crashed on the Hubs page, whose rows are an
+    ObservableCollection. A build that is not published is not trimmed and does not show it.
+  -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="WinRT.Runtime" />
+  </ItemGroup>
 </Project>
