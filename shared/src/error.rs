@@ -150,9 +150,9 @@ pub enum ValidationError {
     AccessLevel { input: String },
     #[error("adapter is not valid: {0}")]
     AdapterId(TextProblem),
-    #[error("{input:?} is not [always], [never] or [adapters]")]
+    #[error("{input:?} is not [always], [never], [adapters] or [app adapters]")]
     RuleListHeader { input: String },
-    #[error("the rule is not under [always], [never] or [adapters]")]
+    #[error("the rule is not under [always], [never], [adapters] or [app adapters]")]
     RuleOutsideList,
     #[error("{input:?} is not \"prefer NUMBER ADAPTER\" or \"never ADAPTER\"")]
     AdapterLine { input: String },

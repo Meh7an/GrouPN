@@ -257,12 +257,41 @@ impl Served {
             .place_caller(v1::PlaceCallerRequest {
                 list: list.into(),
                 profile: None,
+                app: None,
             })
             .await
             .unwrap()
             .into_inner()
             .result
             .expect("an answer")
+    }
+
+    async fn except(&mut self, app: &str, adapters: &[&str]) -> v1::SetAdapterExceptionResponse {
+        self.client
+            .set_adapter_exception(v1::SetAdapterExceptionRequest {
+                exception: Some(v1::AdapterException {
+                    app: app.to_owned(),
+                    adapters: adapters.iter().map(ToString::to_string).collect(),
+                }),
+            })
+            .await
+            .unwrap()
+            .into_inner()
+    }
+
+    async fn exceptions(&mut self) -> shared::AdapterExceptions {
+        let answer = self
+            .client
+            .list_adapter_exceptions(v1::ListAdapterExceptionsRequest {})
+            .await
+            .unwrap()
+            .into_inner();
+        let Some(v1::list_adapter_exceptions_response::Result::Exceptions(exceptions)) =
+            answer.result
+        else {
+            panic!("exceptions listed");
+        };
+        exceptions.try_into().unwrap()
     }
 
     async fn add_rule(&mut self, list: v1::RuleList, value: &str) -> v1::AddRuleResponse {
@@ -829,10 +858,142 @@ async fn test_a_rules_file_sets_adapter_rules_and_the_export_writes_them_after_t
         panic!("rules exported");
     };
     let text = String::from_utf8(exported.content).unwrap();
-    assert!(text.contains("(groupn-rules/4)"), "{text}");
+    assert!(text.contains("(groupn-rules/5)"), "{text}");
     assert!(
         text.ends_with("\n[adapters]\nprefer 1 {3F25}\nnever Wi-Fi #2\n"),
         "{text}"
+    );
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_adapter_exceptions_are_set_listed_cleared_and_kept_across_a_restart() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+
+    let set = served.except("/usr/bin/firefox", &["wlan0", "eth0"]).await;
+    let Some(v1::set_adapter_exception_response::Result::Exception(stored)) = set.result else {
+        panic!("{set:?}");
+    };
+    assert_eq!(stored.adapters, ["wlan0", "eth0"]);
+    served.except("/usr/bin/curl", &["wlan0"]).await;
+    served
+        .until(|status| status.adapter_exceptions.len() == 2)
+        .await;
+    served.stop().await;
+
+    let mut served = place.serve().await;
+    assert_eq!(served.exceptions().await.entries().len(), 2);
+    let mut cleared = Vec::new();
+    for _ in 0..2 {
+        let answer = served
+            .client
+            .clear_adapter_exception(v1::ClearAdapterExceptionRequest {
+                app: "/usr/bin/curl".to_owned(),
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        cleared.push(answer.result);
+    }
+    assert_eq!(
+        cleared,
+        [true, false].map(|had| Some(v1::clear_adapter_exception_response::Result::Cleared(had)))
+    );
+    assert_eq!(served.exceptions().await.entries().len(), 1);
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_an_exception_with_no_or_too_many_adapters_or_a_bad_id_is_refused() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    let request = |adapters: &[&str]| v1::SetAdapterExceptionRequest {
+        exception: Some(v1::AdapterException {
+            app: "/usr/bin/firefox".to_owned(),
+            adapters: adapters.iter().map(ToString::to_string).collect(),
+        }),
+    };
+
+    for adapters in [&[][..], &["1", "2", "3", "4", "5"]] {
+        let refused = served
+            .client
+            .set_adapter_exception(request(adapters))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+    }
+    let bad = served.except("/usr/bin/firefox", &["eth0\n"]).await;
+    assert!(matches!(
+        bad.result,
+        Some(v1::set_adapter_exception_response::Result::Error(_))
+    ));
+    assert!(served.exceptions().await.is_empty());
+    served.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_rules_file_sets_adapter_exceptions_and_a_dry_run_only_counts_them() {
+    let place = Place::new();
+    let mut served = place.serve().await;
+    let file = b"[app adapters]\napp:/usr/bin/firefox\nprefer 1 wlan0\napp:/usr/bin/none\n";
+
+    for dry_run in [true, false] {
+        let answer = served
+            .client
+            .import_rules(v1::ImportRulesRequest {
+                content: file.to_vec(),
+                dry_run,
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        let Some(v1::import_rules_response::Result::Report(report)) = answer.result else {
+            panic!("an import answers its report");
+        };
+        assert_eq!(report.exceptions_applied, 1);
+        assert_eq!(report.skipped.len(), 1);
+        assert_eq!(served.exceptions().await.is_empty(), dry_run);
+    }
+    served.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_caller_with_an_exception_is_placed_on_its_own_and_its_rule_still_counts() {
+    let place = Place::new();
+    let mut served = place.serve_placing().await;
+    served.import(node_bundle(), false).await;
+    let firefox: shared::AppId = "/usr/bin/firefox".parse().unwrap();
+    let ask = || v1::PlaceCallerRequest {
+        app: Some("/usr/bin/firefox".to_owned()),
+        ..v1::PlaceCallerRequest::default()
+    };
+
+    let without = served.client.place_caller(ask()).await.unwrap();
+    assert_eq!(
+        refused_as(without.into_inner().result.unwrap()),
+        v1::PlaceRefusal::NoRule
+    );
+    served.except("/usr/bin/firefox", &["wlan0"]).await;
+    served.client.place_caller(ask()).await.unwrap();
+    served
+        .add_rule(v1::RuleList::Always, "app:/usr/bin/firefox")
+        .await;
+    served.client.place_caller(ask()).await.unwrap();
+
+    let groups: Vec<AppGroup> = served
+        .router
+        .placed()
+        .into_iter()
+        .map(|(_, _, group)| group)
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            AppGroup::own(&firefox, false),
+            AppGroup::own(&firefox, true)
+        ]
     );
     served.stop().await;
 }
@@ -915,6 +1076,7 @@ async fn test_a_caller_is_placed_in_the_group_of_the_profile_its_rule_names() {
         .place_caller(v1::PlaceCallerRequest {
             list: v1::RuleList::Always.into(),
             profile: Some(id.to_text()),
+            app: None,
         })
         .await
         .unwrap()
@@ -1019,6 +1181,7 @@ async fn test_placing_without_a_list_is_a_malformed_call() {
         .place_caller(v1::PlaceCallerRequest {
             list: 0,
             profile: None,
+            app: None,
         })
         .await
         .unwrap_err();

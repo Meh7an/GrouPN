@@ -102,7 +102,7 @@ impl Transport for Client {
 /// `IP_BOUND_IF` on macOS, which make the kernel route the socket's traffic out of that
 /// interface alone.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn adapter_bind(index: u32) -> Bind {
+pub(crate) fn adapter_bind(index: u32) -> Bind {
     Arc::new(move |socket, address| {
         let index = NonZeroU32::new(index).ok_or(io::ErrorKind::InvalidInput)?;
         let socket = SockRef::from(socket);
@@ -117,7 +117,7 @@ fn adapter_bind(index: u32) -> Bind {
 /// Keeps a dial's socket on the adapter with interface `index`: `IP_UNICAST_IF` or
 /// `IPV6_UNICAST_IF`, which make Windows send the socket's traffic out of that interface.
 #[cfg(windows)]
-fn adapter_bind(index: u32) -> Bind {
+pub(crate) fn adapter_bind(index: u32) -> Bind {
     Arc::new(move |socket, address| {
         backend::windows::bind_interface(&SockRef::from(socket), address.is_ipv6(), index)
     })
@@ -125,7 +125,7 @@ fn adapter_bind(index: u32) -> Bind {
 
 /// Another OS reads no adapter, so nothing asks for a bind there.
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn adapter_bind(_index: u32) -> Bind {
+pub(crate) fn adapter_bind(_index: u32) -> Bind {
     Arc::new(|_, _| {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,

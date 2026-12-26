@@ -302,6 +302,7 @@ mod tests {
             app_rules: shared::AppRuleStatus::default(),
             adapters: Vec::new(),
             adapter_enforcement: shared::AdapterEnforcement::NotYet,
+            adapter_exceptions: Vec::new(),
             address: Some(Ipv4Addr::new(10, 66, 0, 202)),
             max_profiles: 8,
             lan_direct: None,

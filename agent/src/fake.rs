@@ -12,7 +12,7 @@ use std::{
 };
 
 use overlay_core::{RouterPlan, TransportConfig};
-use router::{AppGroup, PathLink, PhysicalPath};
+use router::{AppFailure, AppGroup, AppPaths, PathLink, PhysicalPath};
 use shared::{
     AgentStatus, CdnEndpoint, ClientProfile, ConnectionState, DeviceKind, DomainName, Exit,
     ExitFailure, Host, HostNumber, Overlay, Peer, PortHealth, Profile, ProfileId, ProfileStatus,
@@ -128,6 +128,7 @@ pub fn status(profiles: Vec<ProfileStatus>) -> AgentStatus {
         app_rules: Default::default(),
         adapters: Vec::new(),
         adapter_enforcement: Default::default(),
+        adapter_exceptions: Vec::new(),
         address: None,
         health: None,
         profiles,
@@ -372,6 +373,8 @@ pub struct FakeRouter {
     refused: AtomicU32,
     /// Each set of exits the agent gave, by profile.
     exits: Mutex<Vec<Exits>>,
+    app_paths: Mutex<Vec<AppPaths>>,
+    app_failures: Mutex<Vec<AppFailure>>,
 }
 
 /// One set of exits the agent gave the router, by profile.
@@ -443,6 +446,16 @@ impl FakeRouter {
     /// The adapter the direct sockets are on now.
     pub fn adapter(&self) -> Option<u32> {
         lock(&self.adapters).last().copied().flatten()
+    }
+
+    /// Each set of adapters the agent gave the applications with an exception, in order.
+    pub fn app_paths(&self) -> Vec<AppPaths> {
+        lock(&self.app_paths).clone()
+    }
+
+    /// The adapters the router says it passes over from now on.
+    pub fn fail_app_paths(&self, failures: Vec<AppFailure>) {
+        *lock(&self.app_failures) = failures;
     }
 
     /// Makes every plan fail with `reason` as its error text; `None` lets them succeed again.
@@ -521,6 +534,14 @@ impl Router for Arc<FakeRouter> {
 
     async fn set_adapter(&self, index: Option<u32>) {
         lock(&self.adapters).push(index);
+    }
+
+    fn set_app_paths(&self, paths: AppPaths) {
+        lock(&self.app_paths).push(paths);
+    }
+
+    fn app_failures(&self) -> Vec<AppFailure> {
+        lock(&self.app_failures).clone()
     }
 
     async fn place_process(&self, pid: u32, uid: u32, group: AppGroup) -> Result<(), PlaceError> {

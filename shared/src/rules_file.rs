@@ -1,5 +1,5 @@
-//! The rules file (`groupn-rules/4`): both rule lists and the adapter rules as plain UTF-8 text,
-//! for import and export.
+//! The rules file (`groupn-rules/5`): both rule lists, the adapter rules and the per-app adapter
+//! exceptions as plain UTF-8 text, for import and export.
 //!
 //! ```text
 //! [always]
@@ -16,6 +16,10 @@
 //! [adapters]
 //! prefer 1 {3F2504E0-4F89-11D3-9A0C-0305E82C3301}
 //! never aa:bb:cc:dd:ee:ff
+//! [app adapters]
+//! app:/usr/bin/firefox
+//! prefer 1 wlan0
+//! prefer 2 eth0
 //! ```
 //!
 //! A domain matches its subdomains unless `=` comes before it. `app:` before a value names an
@@ -48,12 +52,21 @@
 //! `[adapters]` section for a named profile is skipped. A version 3 file is a valid version 4
 //! file; an agent that only knows version 3 skips the port lines and the sections that name a
 //! profile.
+//!
+//! Version 5 adds the `[app adapters]` section: an `app:` line, then the adapters that application
+//! prefers as `prefer NUMBER ID` lines, lower numbers tried first and the same number in the
+//! file's order. It replaces the exception the application has. An application with no such line
+//! below it is skipped, and so is a line past the most adapters an exception takes. A version 4
+//! file is a valid version 5 file; an agent that only knows version 4 skips the section as an
+//! unknown header and its lines as outside a list.
 
 use std::num::NonZeroU16;
 
 use crate::{
     PRODUCT_NAME,
     adapter::{AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules},
+    adapter_exception::{AdapterException, AdapterExceptions, MAX_EXCEPTION_ADAPTERS},
+    app::AppId,
     error::ValidationError,
     hub_profile::{ProfileId, ProfileNames},
     rules::{
@@ -62,7 +75,10 @@ use crate::{
 };
 
 /// The format's name, written in the first line of every export.
-pub const RULES_FILE_FORMAT: &str = "groupn-rules/4";
+pub const RULES_FILE_FORMAT: &str = "groupn-rules/5";
+
+/// The format before adapter exceptions, which an import still reads.
+pub const RULES_FILE_FORMAT_V4: &str = "groupn-rules/4";
 
 /// The format before port rules and rules for a named profile, which an import still reads.
 pub const RULES_FILE_FORMAT_V3: &str = "groupn-rules/3";
@@ -80,6 +96,7 @@ const EXACT_MARK: char = '=';
 const COMMENT_MARK: char = '#';
 const PROFILE_KEY: &str = "profile";
 const ADAPTERS_SECTION: &str = "adapters";
+const EXCEPTIONS_SECTION: [&str; 2] = ["app", ADAPTERS_SECTION];
 const PREFER_WORD: &str = "prefer";
 const NEVER_WORD: &str = "never";
 const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
@@ -110,10 +127,11 @@ pub enum SkipReason {
     Invalid(ValidationError),
 }
 
-/// What an adapter-rules import applied, or would apply with a dry run.
+/// What an import of adapter rules or of adapter exceptions applied, or would apply with a dry
+/// run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AdapterImport {
-    /// How many adapters' rules the file changed.
+    /// How many adapters' rules, or applications' exceptions, the file changed.
     pub applied: u32,
     pub skipped: Vec<SkippedLine>,
 }
@@ -124,17 +142,19 @@ enum Header<'a> {
     List(RuleListKind, Option<&'a str>),
     /// `[adapters]`; `current_profile` is false for one that names a profile.
     Adapters { current_profile: bool },
+    /// `[app adapters]`.
+    Exceptions,
     /// Any other header.
     Other,
 }
 
-/// Where in the file a line is, for one of the two imports.
+/// Where in the file a line is, for one of the three imports.
 enum Section<T> {
     /// No header yet, or one that no import reads.
     Outside,
     /// A section this import reads.
     Read(T),
-    /// A section the other import reads, whose lines this one passes over.
+    /// A section another import reads, whose lines this one passes over.
     Passed,
 }
 
@@ -154,8 +174,9 @@ fn lines(content: &[u8]) -> impl Iterator<Item = (u32, String)> {
 
 impl RuleLists {
     /// Adds every rule of a rules file to the end of its list, in file order, and reports the
-    /// lines it skipped. An import never removes or moves a rule. The `[adapters]` section is
-    /// not this import's: [`AdapterRules::import`] reads it. No profile's name is known here, as
+    /// lines it skipped. An import never removes or moves a rule. The `[adapters]` and
+    /// `[app adapters]` sections are not this import's: [`AdapterRules::import`] and
+    /// [`AdapterExceptions::import`] read them. No profile's name is known here, as
     /// [`import_with`](Self::import_with) knows them.
     pub fn import(&mut self, content: &[u8]) -> RuleImport {
         self.import_with(content, &ProfileNames::default())
@@ -177,7 +198,7 @@ impl RuleLists {
                         .map_or(Section::Outside, |profile| {
                             Section::Read((RuleListKind::Always, Some(profile)))
                         }),
-                    Header::Adapters { .. } => Section::Passed,
+                    Header::Adapters { .. } | Header::Exceptions => Section::Passed,
                     Header::List(RuleListKind::Never, Some(_)) | Header::Other => Section::Outside,
                 };
                 matches!(section, Section::Outside).then(|| invalid_header(&text))
@@ -201,12 +222,22 @@ impl RuleLists {
     /// each list's rules in order. The rules that name a profile follow their list under a header
     /// that names it, by its id.
     pub fn to_rules_file(&self) -> String {
-        self.to_rules_file_with(&AdapterRules::new(), &ProfileNames::default())
+        self.to_rules_file_with(
+            &AdapterRules::new(),
+            &AdapterExceptions::new(),
+            &ProfileNames::default(),
+        )
     }
 
     /// Writes both lists as [`to_rules_file`](Self::to_rules_file) does, with the name `names` has
-    /// for a profile, and `adapters` after them under `[adapters]`, when there are any.
-    pub fn to_rules_file_with(&self, adapters: &AdapterRules, names: &ProfileNames) -> String {
+    /// for a profile, then `adapters` under `[adapters]` and `exceptions` under `[app adapters]`,
+    /// when there are any.
+    pub fn to_rules_file_with(
+        &self,
+        adapters: &AdapterRules,
+        exceptions: &AdapterExceptions,
+        names: &ProfileNames,
+    ) -> String {
         let mut file = format!(
             "{COMMENT_MARK} {PRODUCT_NAME} routing rules ({RULES_FILE_FORMAT})\n\
              {COMMENT_MARK} A domain matches its subdomains too; \"{EXACT_MARK}\" before it \
@@ -244,6 +275,7 @@ impl RuleLists {
             }
         }
         adapters.push_section(&mut file);
+        exceptions.push_section(&mut file);
         file
     }
 
@@ -286,7 +318,7 @@ impl AdapterRules {
                     Header::Adapters {
                         current_profile: false,
                     } => Section::Outside,
-                    Header::List(..) | Header::Other => Section::Passed,
+                    Header::List(..) | Header::Exceptions | Header::Other => Section::Passed,
                 };
                 matches!(section, Section::Outside).then(|| invalid_header(&text))
             } else {
@@ -334,6 +366,114 @@ impl AdapterRules {
                 }
             }
         }
+    }
+}
+
+/// An application of an `[app adapters]` section, while the lines below it are read.
+struct ReadException {
+    line: u32,
+    text: String,
+    app: AppId,
+    adapters: Vec<(NonZeroU16, AdapterId)>,
+}
+
+impl ReadException {
+    fn into_exception(mut self) -> Result<AdapterException, SkippedLine> {
+        self.adapters.sort_by_key(|(priority, _)| *priority);
+        let adapters = self.adapters.into_iter().map(|(_, id)| id);
+        AdapterException::new(self.app, adapters).ok_or_else(|| SkippedLine {
+            line: self.line,
+            reason: SkipReason::Invalid(ValidationError::AdapterLine {
+                input: self.text.clone(),
+            }),
+            text: self.text,
+        })
+    }
+}
+
+impl AdapterExceptions {
+    /// Sets the exception of every application an `[app adapters]` section of a rules file names,
+    /// in file order, and reports the lines it skipped. The other sections are not this import's,
+    /// which passes over them.
+    pub fn import(&mut self, content: &[u8]) -> AdapterImport {
+        let mut import = AdapterImport::default();
+        let mut inside = false;
+        let mut current: Option<ReadException> = None;
+        for (line, text) in lines(content) {
+            if let Some(name) = header(&text) {
+                self.finish(current.take(), &mut import);
+                inside = matches!(header_named(name), Header::Exceptions);
+                continue;
+            }
+            if !inside {
+                continue;
+            }
+            let read = match text.strip_prefix(APP_RULE_PREFIX) {
+                Some(app) => {
+                    self.finish(current.take(), &mut import);
+                    app.trim().parse().map(|app| {
+                        current = Some(ReadException {
+                            line,
+                            text: text.clone(),
+                            app,
+                            adapters: Vec::new(),
+                        });
+                    })
+                }
+                None => match &mut current {
+                    Some(exception) => read_preference(&text, &mut exception.adapters),
+                    None => Err(ValidationError::RuleOutsideList),
+                },
+            };
+            if let Err(error) = read {
+                import.skipped.push(SkippedLine {
+                    line,
+                    text,
+                    reason: SkipReason::Invalid(error),
+                });
+            }
+        }
+        self.finish(current, &mut import);
+        import.skipped.sort_by_key(|skipped| skipped.line);
+        import
+    }
+
+    fn finish(&mut self, read: Option<ReadException>, import: &mut AdapterImport) {
+        match read.map(ReadException::into_exception) {
+            Some(Ok(exception)) => import.applied += u32::from(self.set(exception)),
+            Some(Err(skipped)) => import.skipped.push(skipped),
+            None => {}
+        }
+    }
+
+    /// Writes the `[app adapters]` section, when there is an exception to write.
+    fn push_section(&self, file: &mut String) {
+        if self.is_empty() {
+            return;
+        }
+        file.push_str(&format!("\n[{}]\n", EXCEPTIONS_SECTION.join(" ")));
+        for exception in self.entries() {
+            file.push_str(&format!("{APP_RULE_PREFIX}{}\n", exception.app()));
+            for (place, id) in exception.adapters().iter().enumerate() {
+                file.push_str(&format!("{PREFER_WORD} {} {id}\n", place + 1));
+            }
+        }
+    }
+}
+
+/// Reads one `prefer NUMBER ID` line below an application of `[app adapters]`.
+fn read_preference(
+    text: &str,
+    adapters: &mut Vec<(NonZeroU16, AdapterId)>,
+) -> Result<(), ValidationError> {
+    match parse_adapter_line(text)? {
+        (AdapterRule::Prefer { priority }, id) if adapters.len() < MAX_EXCEPTION_ADAPTERS => {
+            adapters.push((priority, id));
+            Ok(())
+        }
+        _ => Err(ValidationError::AdapterLine {
+            input: text.to_owned(),
+        }),
     }
 }
 
@@ -400,10 +540,17 @@ fn header(text: &str) -> Option<&str> {
     text.strip_prefix('[')?.strip_suffix(']').map(str::trim)
 }
 
-/// What a header names: `always`, `never` or `adapters`, with the `profile=` field at most after
-/// it. The field with no name is the same as none.
+/// What a header names: `app adapters`, or `always`, `never` or `adapters`, with the `profile=`
+/// field at most after it. The field with no name is the same as none.
 fn header_named(header: &str) -> Header<'_> {
     let mut words = header.split_whitespace();
+    if words
+        .clone()
+        .map(str::to_ascii_lowercase)
+        .eq(EXCEPTIONS_SECTION)
+    {
+        return Header::Exceptions;
+    }
     let Some(name) = words.next() else {
         return Header::Other;
     };
@@ -589,7 +736,7 @@ mod tests {
             .add(RuleListKind::Never, rule("203.0.113.0/24"))
             .unwrap();
         let file = lists.to_rules_file();
-        assert!(file.starts_with("# GrouPN routing rules (groupn-rules/4)\n"));
+        assert!(file.starts_with("# GrouPN routing rules (groupn-rules/5)\n"));
         assert!(file.contains("\n[always]\nexample.com\n=intranet.example.org\n"));
         assert!(file.ends_with("\n[never]\n203.0.113.0/24\n"));
 
@@ -918,7 +1065,8 @@ mod tests {
         lists.set_via(&rule("app:/usr/bin/work"), Some(hub(7)));
         lists.set_via(&rule("x.example"), Some(hub(9)));
 
-        let file = lists.to_rules_file_with(&AdapterRules::new(), &names());
+        let file =
+            lists.to_rules_file_with(&AdapterRules::new(), &AdapterExceptions::new(), &names());
 
         assert!(file.contains("\n[always]\napp:/usr/bin/a\ntcp/443\n"));
         assert!(file.contains("\n[always profile=oracle]\napp:/usr/bin/work\n"));
@@ -1161,9 +1309,13 @@ mod tests {
         adapters.set(adapter_entry("{3F25}", prefer(1)));
         adapters.set(adapter_entry("Wi-Fi #2", AdapterRule::Never));
 
-        let file = lists.to_rules_file_with(&adapters, &ProfileNames::default());
+        let file = lists.to_rules_file_with(
+            &adapters,
+            &AdapterExceptions::new(),
+            &ProfileNames::default(),
+        );
 
-        assert!(file.contains("(groupn-rules/4)"));
+        assert!(file.contains("(groupn-rules/5)"));
         assert!(
             file.ends_with("\n[adapters]\nprefer 1 {3F25}\nnever Wi-Fi #2\n"),
             "{file}"
@@ -1187,7 +1339,11 @@ mod tests {
         let mut lists = RuleLists::new();
         lists.import(V2_FILE.as_bytes());
 
-        let file = lists.to_rules_file_with(&AdapterRules::new(), &ProfileNames::default());
+        let file = lists.to_rules_file_with(
+            &AdapterRules::new(),
+            &AdapterExceptions::new(),
+            &ProfileNames::default(),
+        );
 
         assert!(!file.contains("adapters"));
         assert_eq!(file, lists.to_rules_file());
@@ -1203,7 +1359,11 @@ mod tests {
             Some("work".to_owned()),
         ));
 
-        let file = RuleLists::new().to_rules_file_with(&adapters, &ProfileNames::default());
+        let file = RuleLists::new().to_rules_file_with(
+            &adapters,
+            &AdapterExceptions::new(),
+            &ProfileNames::default(),
+        );
 
         assert!(
             file.ends_with("\n[adapters]\nprefer 1 eth0\n\n[adapters profile=work]\nnever eth1\n")
@@ -1211,5 +1371,119 @@ mod tests {
         let mut imported = AdapterRules::new();
         imported.import(file.as_bytes());
         assert_eq!(imported.entries(), [adapter_entry("eth0", prefer(1))]);
+    }
+
+    fn exception(app: &str, adapters: &[&str]) -> AdapterException {
+        let adapters = adapters.iter().map(|id| adapter_id(id));
+        AdapterException::new(app.parse().unwrap(), adapters).unwrap()
+    }
+
+    #[test]
+    fn test_export_with_exceptions_then_import_gives_the_same_ones() {
+        let mut exceptions = AdapterExceptions::new();
+        exceptions.set(exception("/usr/bin/firefox", &["wlan0", "Ethernet #2"]));
+        exceptions.set(exception(r"C:\Apps\a # b\foo.exe", &["{3F25}"]));
+
+        let file = RuleLists::new().to_rules_file_with(
+            &AdapterRules::new(),
+            &exceptions,
+            &ProfileNames::default(),
+        );
+
+        assert!(
+            file.ends_with(
+                "\n[app adapters]\napp:/usr/bin/firefox\nprefer 1 wlan0\nprefer 2 Ethernet #2\n\
+                 app:C:\\Apps\\a # b\\foo.exe\nprefer 1 {3F25}\n"
+            ),
+            "{file}"
+        );
+        let mut imported = AdapterExceptions::new();
+        let import = imported.import(file.as_bytes());
+        assert_eq!(import.applied, 2);
+        assert!(import.skipped.is_empty(), "{:?}", import.skipped);
+        assert_eq!(imported, exceptions);
+        assert_eq!(imported.import(file.as_bytes()).applied, 0);
+    }
+
+    #[test]
+    fn test_the_other_imports_pass_over_exceptions_and_the_exceptions_import_over_theirs() {
+        let file = b"[always]\napp:/usr/bin/a\n[adapters]\nnever eth0\n\
+                     [App Adapters]\napp:/usr/bin/b\nprefer 1 wlan0\n[never]\napp:/usr/bin/c\n";
+        let mut lists = RuleLists::new();
+        let mut adapters = AdapterRules::new();
+        let mut exceptions = AdapterExceptions::new();
+
+        let import = lists.import(file);
+        let adapter_import = adapters.import(file);
+        let exception_import = exceptions.import(file);
+
+        assert!(import.skipped.is_empty(), "{:?}", import.skipped);
+        assert_eq!(
+            import.added,
+            RuleCounts {
+                always: 1,
+                never: 1
+            }
+        );
+        assert_eq!(adapter_import.applied, 1);
+        assert!(adapter_import.skipped.is_empty());
+        assert_eq!(exception_import.applied, 1);
+        assert!(exception_import.skipped.is_empty());
+        assert_eq!(exceptions.entries(), [exception("/usr/bin/b", &["wlan0"])]);
+    }
+
+    #[test]
+    fn test_exceptions_import_orders_by_number_and_says_what_it_skips() {
+        let malformed = |line, text: &str| {
+            skipped(
+                line,
+                text,
+                SkipReason::Invalid(ValidationError::AdapterLine {
+                    input: text.to_owned(),
+                }),
+            )
+        };
+        let file = b"[app adapters]\nprefer 1 eth9\napp:a\nprefer 2 eth0\nprefer 1 wlan0\n\
+                     never eth1\napp:none\napp:b\nprefer 1 1\nprefer 1 2\nprefer 1 3\n\
+                     prefer 1 4\nprefer 1 5\n";
+        let mut exceptions = AdapterExceptions::new();
+
+        let import = exceptions.import(file);
+
+        assert_eq!(
+            import.skipped,
+            [
+                skipped(
+                    2,
+                    "prefer 1 eth9",
+                    SkipReason::Invalid(ValidationError::RuleOutsideList)
+                ),
+                malformed(6, "never eth1"),
+                malformed(7, "app:none"),
+                malformed(13, "prefer 1 5"),
+            ]
+        );
+        assert_eq!(import.applied, 2);
+        assert_eq!(
+            exceptions.entries(),
+            [
+                exception("a", &["wlan0", "eth0"]),
+                exception("b", &["1", "2", "3", "4"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_a_version_4_file_imports_as_before() {
+        let file = format!("# GrouPN routing rules ({RULES_FILE_FORMAT_V4})\n[never]\ntcp/443\n");
+        let mut lists = RuleLists::new();
+        let mut exceptions = AdapterExceptions::new();
+
+        let import = lists.import(file.as_bytes());
+
+        assert_eq!(import.added.never, 1);
+        assert!(import.skipped.is_empty());
+        assert_eq!(exceptions.import(file.as_bytes()), AdapterImport::default());
+        assert_eq!(RULES_FILE_FORMAT_V4, "groupn-rules/4");
     }
 }

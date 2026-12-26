@@ -84,6 +84,18 @@ impl AdapterTable {
         }
     }
 
+    /// Why an application whose exception names `adapter` does not use it, or `None` while it
+    /// may. The exception stands in for the rule and for loop protection, but an adapter that
+    /// cannot carry traffic or is GrouPN's own tunnel is no use to it either.
+    pub fn exception_skip(&self, adapter: &Adapter) -> Option<AdapterSkip> {
+        if let Err(missing) = adapter.readiness() {
+            return Some(missing);
+        }
+        adapter
+            .protection(self.overlay)
+            .filter(|skip| *skip == AdapterSkip::GroupnTunnel)
+    }
+
     /// The adapter the OS's own routing sends traffic through: the one that can carry traffic
     /// with the lowest default-route metric, whatever the rules and loop protection say. `None`
     /// when there is none, or when two share the lowest metric and the OS's pick between them is

@@ -72,18 +72,19 @@ service Agent {
   rpc UpdateRule(UpdateRuleRequest) returns (UpdateRuleResponse);
   // Removes a rule from whichever list holds it.
   rpc RemoveRule(RemoveRuleRequest) returns (RemoveRuleResponse);
-  // Adds the rules of a rules file (groupn-rules/4: UTF-8 text with [always] and [never]
+  // Adds the rules of a rules file (groupn-rules/5: UTF-8 text with [always] and [never]
   // headers, one value per line, "=" before a domain for that domain only, "app:" before an
   // application's identifier, "tcp/" or "udp/" before a port or a range of ports, "#" comments;
   // a file of an earlier format imports as before) to the end of their lists; it never removes
   // or moves a rule. The rules under [always profile=NAME] go through that hub profile, by its
   // name or its id (revision 24); under a name this device does not have they are skipped. An
   // [adapters] section (revision 19) sets adapters' rules, "prefer NUMBER ID" or "never ID" per
-  // line, replacing the rule an adapter has. With dry_run set it changes nothing and returns the
-  // preview.
+  // line, replacing the rule an adapter has. An [app adapters] section (revision 28) sets the
+  // adapters applications prefer: an "app:" line, then a "prefer NUMBER ID" line per adapter. With
+  // dry_run set it changes nothing and returns the preview.
   rpc ImportRules(ImportRulesRequest) returns (ImportRulesResponse);
-  // Returns both lists as a rules file (groupn-rules/4), and the adapter rules after them under
-  // [adapters] when there are any.
+  // Returns both lists as a rules file (groupn-rules/5), then the adapter rules under [adapters]
+  // and the adapter exceptions under [app adapters], when there are any.
   rpc ExportRules(ExportRulesRequest) returns (ExportRulesResponse);
 
   // Reads a bundle file and describes it, without importing it.
@@ -135,6 +136,15 @@ service Agent {
   // Takes one adapter's rule away, which leaves the adapter automatic. An adapter with no rule is
   // not an error.
   rpc ClearAdapterRule(ClearAdapterRuleRequest) returns (ClearAdapterRuleResponse);
+
+  // Lists the applications that prefer adapters of their own over the device-wide order
+  // (revision 28). What becomes of each now is in AgentStatus.adapter_exceptions.
+  rpc ListAdapterExceptions(ListAdapterExceptionsRequest) returns (ListAdapterExceptionsResponse);
+  // Sets the adapters one application prefers, replacing those it had. They need not be present.
+  rpc SetAdapterException(SetAdapterExceptionRequest) returns (SetAdapterExceptionResponse);
+  // Takes one application's exception away: it follows the device-wide order again. One with no
+  // exception is no error.
+  rpc ClearAdapterException(ClearAdapterExceptionRequest) returns (ClearAdapterExceptionResponse);
 
   // Hub profiles (revision 23). A device may hold several hubs, each a profile with its own name,
   // and connect several at once; one is the selected ("global") profile, which Connect,
@@ -483,6 +493,11 @@ message AgentStatus {
   // Whether the user has LAN direct on for this device (revision 26); unset from an agent before
   // revision 26, which has no switch for it.
   optional bool lan_direct = 14;
+  // The applications that prefer an adapter, in the order they were set (revision 28). The agent
+  // holds to them as far as app_rules.enforcement and adapter_enforcement both say, the lesser of
+  // the two. They act only once a profile is imported, and then in every state: off with some is
+  // shown as "off, N app adapter exceptions active".
+  repeated AdapterExceptionStatus adapter_exceptions = 15;
 }
 
 // One hub profile (revision 23).
@@ -849,6 +864,9 @@ message RuleImport {
   // How many adapters' rules the [adapters] section of the file set or changed (revision 19).
   // Zero from an agent before revision 19.
   uint32 adapters_applied = 3;
+  // How many applications' exceptions the [app adapters] section of the file set or changed
+  // (revision 28); its skipped lines are in `skipped` too.
+  uint32 exceptions_applied = 4;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -968,6 +986,51 @@ message AdapterStatus {
   bool carries_tunnel = 8;
   // Whether the router's direct sockets leave from this adapter.
   bool carries_direct = 9;
+}
+
+// The adapters one application prefers over the device-wide order (revision 28). It says only
+// which adapter the application's internet connections leave by, those through a hub included; the
+// rules and the profile still say where they go. Connections to a hub's peers and to private
+// addresses keep to the device-wide order.
+message AdapterException {
+  // The application, as in AppRule.id.
+  string app = 1;
+  // 1 to 4 adapter ids, as in AdapterRuleEntry.id, the first tried first. While none can carry
+  // traffic, the device-wide order decides. An adapter whose rule is never is used all the same.
+  repeated string adapters = 2;
+}
+
+// Every exception, in the order they were first set; at most one per application.
+message AdapterExceptions {
+  repeated AdapterException entries = 1;
+}
+
+// One adapter an exception prefers, as the status shows it (revision 28).
+message PreferredAdapter {
+  string id = 1;
+  // The adapter's name as the OS shows it; empty when it is not present.
+  string name = 2;
+  bool present = 3;
+  // Why the application's new connections do not use it now; unset while they may, and for an
+  // adapter that is not present. ADAPTER_SKIP_FAILING means here that a direct connection of the
+  // application failed through it and then worked through another adapter, a moment ago.
+  optional AdapterSkip skipped = 4;
+  // The hubs, by ProfileStatus.id, that did not answer through it a moment ago but did through
+  // another adapter: connections through them leave by the next adapter for a while.
+  repeated string failing_hubs = 5;
+}
+
+// One exception, as the status shows it (revision 28).
+message AdapterExceptionStatus {
+  // As in AdapterException.
+  string app = 1;
+  repeated PreferredAdapter adapters = 2;
+  // The id of the one of `adapters` that new direct connections leave by; unset while the
+  // device-wide order decides.
+  optional string in_use = 3;
+  // Whether this agent cannot act on it at all: the application's traffic is made by a process
+  // that other applications share, as in AppRuleStatus.not_enforceable.
+  bool not_enforceable = 4;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -1949,6 +2012,9 @@ message PlaceCallerRequest {
   // With RULE_LIST_ALWAYS, the hub profile that the application's rule names, by its name or its
   // id; unset or empty for a rule that names none (revision 24).
   optional string profile = 2;
+  // The application's id, for one that has an adapter exception (revision 28): the caller then
+  // follows that application's own rule and exception, and `list` and `profile` are ignored.
+  optional string app = 3;
 }
 
 // Why the agent did not place the caller.
@@ -1956,8 +2022,8 @@ enum PlaceRefusal {
   PLACE_REFUSAL_UNSPECIFIED = 0;
   // This agent does not place processes: only the Linux agent does.
   PLACE_REFUSAL_NOT_SUPPORTED = 1;
-  // No application rule is in that list, so nothing marks the traffic of the group: add one
-  // first.
+  // No application rule is in that list, or the application has no exception, so nothing marks
+  // the traffic of the group: add one first.
   PLACE_REFUSAL_NO_RULE = 2;
   // The agent could not tell which process called, or the process is not the caller's: the call
   // did not come over a local socket, or the process has ended.
@@ -2024,6 +2090,48 @@ message ClearAdapterRuleRequest {
 message ClearAdapterRuleResponse {
   oneof result {
     // Whether the adapter had a rule.
+    bool cleared = 1;
+    Error error = 2;
+  }
+}
+
+// ----------------------------------------------------------------------------------------------
+// Adapter exceptions (revision 28)
+// ----------------------------------------------------------------------------------------------
+
+message ListAdapterExceptionsRequest {}
+
+message ListAdapterExceptionsResponse {
+  oneof result {
+    AdapterExceptions exceptions = 1;
+    Error error = 2;
+  }
+}
+
+message SetAdapterExceptionRequest {
+  // An invalid application or adapter id is refused with ValidationError.AppId or
+  // ValidationError.AdapterId. A repeated adapter keeps its first place. No adapter, or more than
+  // 4, is a malformed message: the gRPC status INVALID_ARGUMENT.
+  AdapterException exception = 1;
+}
+
+message SetAdapterExceptionResponse {
+  oneof result {
+    // The exception as stored.
+    AdapterException exception = 1;
+    // AgentError.AgentFailure when the OS could not apply it; the exceptions are then as before.
+    Error error = 2;
+  }
+}
+
+message ClearAdapterExceptionRequest {
+  // The application, as in AdapterException.app.
+  string app = 1;
+}
+
+message ClearAdapterExceptionResponse {
+  oneof result {
+    // Whether the application had an exception.
     bool cleared = 1;
     Error error = 2;
   }

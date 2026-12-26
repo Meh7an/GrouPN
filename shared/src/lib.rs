@@ -5,7 +5,8 @@
 //!   [`HubProfile`], one of the hubs a device has joined (v0.3), and [`tunnel`], what one of its
 //!   WireGuard links is made of.
 //! - Routing rules (decision 9): [`RoutingRule`] and [`RuleLists`], and their rules file.
-//! - Adapter rules (v0.2 M3.3): [`AdapterRules`], and [`AdapterStatus`] for the status.
+//! - Adapter rules (v0.2 M3.3): [`AdapterRules`], and [`AdapterStatus`] for the status; the
+//!   adapters one application prefers over them, [`AdapterExceptions`] (v0.3 M4.1).
 //! - The agent's status ([`AgentStatus`]), services, and admin actions with their audit log;
 //!   [`status_text`] writes the status as plain text.
 //! - [`ServerState`], the exact contents of gen.py's `out/state.json`.
@@ -25,6 +26,7 @@
 //! With the `diesel` feature, these types also map to the server's SQLite columns.
 
 mod adapter;
+mod adapter_exception;
 mod admin;
 pub mod api;
 mod app;
@@ -63,6 +65,10 @@ pub use adapter::{
     AdapterId, AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip,
     AdapterStatus, MAX_ADAPTER_ID_CHARS,
 };
+pub use adapter_exception::{
+    AdapterException, AdapterExceptionStatus, AdapterExceptions, MAX_EXCEPTION_ADAPTERS,
+    PreferredAdapter,
+};
 pub use admin::{
     AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry, AuditOutcome,
     KeyFingerprint,
@@ -92,7 +98,8 @@ pub use rules::{
 };
 pub use rules_file::{
     AdapterImport, RULES_FILE_FORMAT, RULES_FILE_FORMAT_V1, RULES_FILE_FORMAT_V2,
-    RULES_FILE_FORMAT_V3, RULES_FILE_NAME, RuleImport, SkipReason, SkippedLine,
+    RULES_FILE_FORMAT_V3, RULES_FILE_FORMAT_V4, RULES_FILE_NAME, RuleImport, SkipReason,
+    SkippedLine,
 };
 pub use secret::REDACTED;
 pub use service::{

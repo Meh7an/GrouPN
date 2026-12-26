@@ -190,17 +190,23 @@ impl TryFrom<v1::SkippedLine> for SkippedLine {
 
 impl From<RuleImport> for v1::RuleImport {
     fn from(import: RuleImport) -> Self {
-        rule_import_to_proto(import, 0)
+        rule_import_to_proto(import, 0, 0)
     }
 }
 
-/// Turns what an import did into its message: the lists' `import`, and how many adapters' rules
-/// the file's `[adapters]` section set, which has no `shared` counterpart in [`RuleImport`].
-pub fn rule_import_to_proto(import: RuleImport, adapters_applied: u32) -> v1::RuleImport {
+/// Turns what an import did into its message: the lists' `import`, how many adapters' rules the
+/// file's `[adapters]` section set, and how many applications' exceptions its `[app adapters]`
+/// section did. The two counts have no `shared` counterpart in [`RuleImport`].
+pub fn rule_import_to_proto(
+    import: RuleImport,
+    adapters_applied: u32,
+    exceptions_applied: u32,
+) -> v1::RuleImport {
     v1::RuleImport {
         added: Some(import.added.into()),
         skipped: encode_all(import.skipped),
         adapters_applied,
+        exceptions_applied,
     }
 }
 

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Ipv4Network, ProfileId, ProfileName,
     adapter::AdapterStatus,
+    adapter_exception::AdapterExceptionStatus,
     app::AppId,
     direct::HubLanDirect,
     profile::{Exit, Profile},
@@ -361,6 +362,11 @@ pub struct AgentStatus {
     /// How far the agent enforces the adapter rules; apps tell stored-only from enforced by it.
     #[serde(default)]
     pub adapter_enforcement: AdapterEnforcement,
+    /// The applications that prefer an adapter over the device-wide order, in the order they
+    /// were set. The agent holds to them as far as it does to application rules and to adapter
+    /// rules, whichever is less.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adapter_exceptions: Vec<AdapterExceptionStatus>,
     /// This device's overlay address; `None` until a profile is imported.
     pub address: Option<Ipv4Addr>,
     /// The latest health check; `None` before the first one.
@@ -377,10 +383,41 @@ pub struct AgentStatus {
     pub lan_direct: Option<bool>,
 }
 
+impl AgentStatus {
+    /// How far the agent holds an application to the adapters it prefers: as far as it can both
+    /// find the application and keep a socket on an adapter.
+    pub const fn exception_enforcement(&self) -> AdapterEnforcement {
+        match (self.app_rules.enforcement, self.adapter_enforcement) {
+            (AppEnforcement::NotYet, _) | (_, AdapterEnforcement::NotYet) => {
+                AdapterEnforcement::NotYet
+            }
+            (AppEnforcement::BestEffort, _) | (_, AdapterEnforcement::BestEffort) => {
+                AdapterEnforcement::BestEffort
+            }
+            (AppEnforcement::Exact, AdapterEnforcement::Exact) => AdapterEnforcement::Exact,
+        }
+    }
+
+    /// How many adapter exceptions the agent acts on: none without a profile, which every rule
+    /// needs, and none where it does not enforce them.
+    pub fn active_exceptions(&self) -> usize {
+        if self.selection.is_none() || !self.exception_enforcement().is_enforced() {
+            return 0;
+        }
+        self.adapter_exceptions
+            .iter()
+            .filter(|exception| !exception.not_enforceable)
+            .count()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter::{AdapterKind, AdapterRule};
+    use crate::{
+        adapter::{AdapterKind, AdapterRule},
+        adapter_exception::PreferredAdapter,
+    };
 
     fn full_over_reality() -> Selection {
         Selection {
@@ -472,6 +509,18 @@ mod tests {
                 },
             ],
             adapter_enforcement: AdapterEnforcement::Exact,
+            adapter_exceptions: vec![AdapterExceptionStatus {
+                app: "/usr/bin/firefox".parse().unwrap(),
+                adapters: vec![PreferredAdapter {
+                    id: "wlan0".parse().unwrap(),
+                    name: "wlan0".to_owned(),
+                    present: true,
+                    skipped: None,
+                    failing_hubs: Vec::new(),
+                }],
+                in_use: Some("wlan0".parse().unwrap()),
+                not_enforceable: false,
+            }],
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             profiles: Vec::new(),
             max_profiles: 0,

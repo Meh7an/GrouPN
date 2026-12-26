@@ -478,6 +478,7 @@ impl From<AgentStatus> for v1::AgentStatus {
             app_rules: Some(status.app_rules.into()),
             adapters: encode_all(status.adapters),
             adapter_enforcement: v1::AdapterEnforcement::from(status.adapter_enforcement).into(),
+            adapter_exceptions: encode_all(status.adapter_exceptions),
             profiles: encode_all(status.profiles),
             max_profiles: status.max_profiles,
             lan_direct: status.lan_direct,
@@ -570,6 +571,7 @@ impl TryFrom<v1::AgentStatus> for AgentStatus {
             app_rules: convert_optional(status.app_rules)?.unwrap_or_default(),
             adapters: convert_all(status.adapters)?,
             adapter_enforcement: adapter_enforcement(status.adapter_enforcement)?,
+            adapter_exceptions: convert_all(status.adapter_exceptions)?,
             address: status
                 .address
                 .map(|address| parse_address(&address, "AgentStatus.address"))

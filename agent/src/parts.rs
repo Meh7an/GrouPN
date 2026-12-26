@@ -4,7 +4,7 @@
 use std::{net::Ipv4Addr, time::Duration};
 
 use overlay_core::{RouterPlan, TransportConfig};
-use router::{AppGroup, PhysicalPath};
+use router::{AppFailure, AppGroup, AppPaths, PhysicalPath};
 use shared::{
     DomainName, Exit, ExitFailure, Overlay, PortHealth, ProfileId, Timestamp, WgPublicKey,
     direct::LinkProblem,
@@ -452,6 +452,17 @@ pub trait Router: Send + Sync + 'static {
         async {}
     }
 
+    /// Says which adapters the applications with an exception use from now on; a router that
+    /// tells no application apart needs nothing here.
+    fn set_app_paths(&self, paths: AppPaths) {
+        let _ = paths;
+    }
+
+    /// The adapters passed over now, each for one application whose connections failed through it.
+    fn app_failures(&self) -> Vec<AppFailure> {
+        Vec::new()
+    }
+
     /// Places the process `pid`, which is user `uid`'s, in `group`, whose applications' rules it
     /// follows for as long as it lives (Linux: a cgroup). A router whose OS marks no
     /// application's traffic refuses.
@@ -497,4 +508,6 @@ pub enum Signal {
     /// at once, where `NetworkChanged` waits for the network to settle, so the tunnel can leave a
     /// dead adapter in about a second.
     AdaptersChanged,
+    /// The router passes an adapter over for an application that prefers it, or no longer does.
+    AppPathsChanged,
 }

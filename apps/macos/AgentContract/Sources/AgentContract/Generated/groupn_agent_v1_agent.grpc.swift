@@ -479,6 +479,45 @@ public enum Groupn_Agent_V1_Agent: Sendable {
                 type: .unary
             )
         }
+        /// Namespace for "ListAdapterExceptions" metadata.
+        public enum ListAdapterExceptions: Sendable {
+            /// Request type for "ListAdapterExceptions".
+            public typealias Input = Groupn_Agent_V1_ListAdapterExceptionsRequest
+            /// Response type for "ListAdapterExceptions".
+            public typealias Output = Groupn_Agent_V1_ListAdapterExceptionsResponse
+            /// Descriptor for "ListAdapterExceptions".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "ListAdapterExceptions",
+                type: .unary
+            )
+        }
+        /// Namespace for "SetAdapterException" metadata.
+        public enum SetAdapterException: Sendable {
+            /// Request type for "SetAdapterException".
+            public typealias Input = Groupn_Agent_V1_SetAdapterExceptionRequest
+            /// Response type for "SetAdapterException".
+            public typealias Output = Groupn_Agent_V1_SetAdapterExceptionResponse
+            /// Descriptor for "SetAdapterException".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "SetAdapterException",
+                type: .unary
+            )
+        }
+        /// Namespace for "ClearAdapterException" metadata.
+        public enum ClearAdapterException: Sendable {
+            /// Request type for "ClearAdapterException".
+            public typealias Input = Groupn_Agent_V1_ClearAdapterExceptionRequest
+            /// Response type for "ClearAdapterException".
+            public typealias Output = Groupn_Agent_V1_ClearAdapterExceptionResponse
+            /// Descriptor for "ClearAdapterException".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "ClearAdapterException",
+                type: .unary
+            )
+        }
         /// Namespace for "ListProfiles" metadata.
         public enum ListProfiles: Sendable {
             /// Request type for "ListProfiles".
@@ -606,6 +645,9 @@ public enum Groupn_Agent_V1_Agent: Sendable {
             ListAdapterRules.descriptor,
             SetAdapterRule.descriptor,
             ClearAdapterRule.descriptor,
+            ListAdapterExceptions.descriptor,
+            SetAdapterException.descriptor,
+            ClearAdapterException.descriptor,
             ListProfiles.descriptor,
             ConnectProfile.descriptor,
             DisconnectProfile.descriptor,
@@ -1039,15 +1081,16 @@ extension Groupn_Agent_V1_Agent {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > Adds the rules of a rules file (groupn-rules/4: UTF-8 text with [always] and [never]
+        /// > Adds the rules of a rules file (groupn-rules/5: UTF-8 text with [always] and [never]
         /// > headers, one value per line, "=" before a domain for that domain only, "app:" before an
         /// > application's identifier, "tcp/" or "udp/" before a port or a range of ports, "#" comments;
         /// > a file of an earlier format imports as before) to the end of their lists; it never removes
         /// > or moves a rule. The rules under [always profile=NAME] go through that hub profile, by its
         /// > name or its id (revision 24); under a name this device does not have they are skipped. An
         /// > [adapters] section (revision 19) sets adapters' rules, "prefer NUMBER ID" or "never ID" per
-        /// > line, replacing the rule an adapter has. With dry_run set it changes nothing and returns the
-        /// > preview.
+        /// > line, replacing the rule an adapter has. An [app adapters] section (revision 28) sets the
+        /// > adapters applications prefer: an "app:" line, then a "prefer NUMBER ID" line per adapter. With
+        /// > dry_run set it changes nothing and returns the preview.
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Groupn_Agent_V1_ImportRulesRequest` message.
@@ -1070,8 +1113,8 @@ extension Groupn_Agent_V1_Agent {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > Returns both lists as a rules file (groupn-rules/4), and the adapter rules after them under
-        /// > [adapters] when there are any.
+        /// > Returns both lists as a rules file (groupn-rules/5), then the adapter rules under [adapters]
+        /// > and the adapter exceptions under [app adapters], when there are any.
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Groupn_Agent_V1_ExportRulesRequest` message.
@@ -1447,6 +1490,77 @@ extension Groupn_Agent_V1_Agent {
             deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ClearAdapterRuleResponse>,
             options: GRPCCore.CallOptions,
             onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ClearAdapterRuleResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "ListAdapterExceptions" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Lists the applications that prefer adapters of their own over the device-wide order
+        /// > (revision 28). What becomes of each now is in AgentStatus.adapter_exceptions.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ListAdapterExceptionsRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ListAdapterExceptionsRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ListAdapterExceptionsResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func listAdapterExceptions<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListAdapterExceptionsRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ListAdapterExceptionsRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ListAdapterExceptionsResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListAdapterExceptionsResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "SetAdapterException" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Sets the adapters one application prefers, replacing those it had. They need not be present.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_SetAdapterExceptionRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_SetAdapterExceptionRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_SetAdapterExceptionResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func setAdapterException<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_SetAdapterExceptionRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_SetAdapterExceptionRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_SetAdapterExceptionResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SetAdapterExceptionResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "ClearAdapterException" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Takes one application's exception away: it follows the device-wide order again. One with no
+        /// > exception is no error.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ClearAdapterExceptionRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ClearAdapterExceptionRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ClearAdapterExceptionResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func clearAdapterException<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ClearAdapterExceptionRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ClearAdapterExceptionRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ClearAdapterExceptionResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ClearAdapterExceptionResponse>) async throws -> Result
         ) async throws -> Result where Result: Sendable
 
         /// Call the "ListProfiles" method.
@@ -2226,15 +2340,16 @@ extension Groupn_Agent_V1_Agent {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > Adds the rules of a rules file (groupn-rules/4: UTF-8 text with [always] and [never]
+        /// > Adds the rules of a rules file (groupn-rules/5: UTF-8 text with [always] and [never]
         /// > headers, one value per line, "=" before a domain for that domain only, "app:" before an
         /// > application's identifier, "tcp/" or "udp/" before a port or a range of ports, "#" comments;
         /// > a file of an earlier format imports as before) to the end of their lists; it never removes
         /// > or moves a rule. The rules under [always profile=NAME] go through that hub profile, by its
         /// > name or its id (revision 24); under a name this device does not have they are skipped. An
         /// > [adapters] section (revision 19) sets adapters' rules, "prefer NUMBER ID" or "never ID" per
-        /// > line, replacing the rule an adapter has. With dry_run set it changes nothing and returns the
-        /// > preview.
+        /// > line, replacing the rule an adapter has. An [app adapters] section (revision 28) sets the
+        /// > adapters applications prefer: an "app:" line, then a "prefer NUMBER ID" line per adapter. With
+        /// > dry_run set it changes nothing and returns the preview.
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Groupn_Agent_V1_ImportRulesRequest` message.
@@ -2268,8 +2383,8 @@ extension Groupn_Agent_V1_Agent {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > Returns both lists as a rules file (groupn-rules/4), and the adapter rules after them under
-        /// > [adapters] when there are any.
+        /// > Returns both lists as a rules file (groupn-rules/5), then the adapter rules under [adapters]
+        /// > and the adapter exceptions under [app adapters], when there are any.
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Groupn_Agent_V1_ExportRulesRequest` message.
@@ -2816,6 +2931,110 @@ extension Groupn_Agent_V1_Agent {
             try await self.client.unary(
                 request: request,
                 descriptor: Groupn_Agent_V1_Agent.Method.ClearAdapterRule.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
+
+        /// Call the "ListAdapterExceptions" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Lists the applications that prefer adapters of their own over the device-wide order
+        /// > (revision 28). What becomes of each now is in AgentStatus.adapter_exceptions.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ListAdapterExceptionsRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ListAdapterExceptionsRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ListAdapterExceptionsResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func listAdapterExceptions<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListAdapterExceptionsRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ListAdapterExceptionsRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ListAdapterExceptionsResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListAdapterExceptionsResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.ListAdapterExceptions.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
+
+        /// Call the "SetAdapterException" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Sets the adapters one application prefers, replacing those it had. They need not be present.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_SetAdapterExceptionRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_SetAdapterExceptionRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_SetAdapterExceptionResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func setAdapterException<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_SetAdapterExceptionRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_SetAdapterExceptionRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_SetAdapterExceptionResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SetAdapterExceptionResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.SetAdapterException.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
+
+        /// Call the "ClearAdapterException" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Takes one application's exception away: it follows the device-wide order again. One with no
+        /// > exception is no error.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ClearAdapterExceptionRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ClearAdapterExceptionRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ClearAdapterExceptionResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func clearAdapterException<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ClearAdapterExceptionRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ClearAdapterExceptionRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ClearAdapterExceptionResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ClearAdapterExceptionResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.ClearAdapterException.descriptor,
                 serializer: serializer,
                 deserializer: deserializer,
                 options: options,
@@ -3575,15 +3794,16 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > Adds the rules of a rules file (groupn-rules/4: UTF-8 text with [always] and [never]
+    /// > Adds the rules of a rules file (groupn-rules/5: UTF-8 text with [always] and [never]
     /// > headers, one value per line, "=" before a domain for that domain only, "app:" before an
     /// > application's identifier, "tcp/" or "udp/" before a port or a range of ports, "#" comments;
     /// > a file of an earlier format imports as before) to the end of their lists; it never removes
     /// > or moves a rule. The rules under [always profile=NAME] go through that hub profile, by its
     /// > name or its id (revision 24); under a name this device does not have they are skipped. An
     /// > [adapters] section (revision 19) sets adapters' rules, "prefer NUMBER ID" or "never ID" per
-    /// > line, replacing the rule an adapter has. With dry_run set it changes nothing and returns the
-    /// > preview.
+    /// > line, replacing the rule an adapter has. An [app adapters] section (revision 28) sets the
+    /// > adapters applications prefer: an "app:" line, then a "prefer NUMBER ID" line per adapter. With
+    /// > dry_run set it changes nothing and returns the preview.
     ///
     /// - Parameters:
     ///   - request: A request containing a single `Groupn_Agent_V1_ImportRulesRequest` message.
@@ -3612,8 +3832,8 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > Returns both lists as a rules file (groupn-rules/4), and the adapter rules after them under
-    /// > [adapters] when there are any.
+    /// > Returns both lists as a rules file (groupn-rules/5), then the adapter rules under [adapters]
+    /// > and the adapter exceptions under [app adapters], when there are any.
     ///
     /// - Parameters:
     ///   - request: A request containing a single `Groupn_Agent_V1_ExportRulesRequest` message.
@@ -4082,6 +4302,95 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
             request: request,
             serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_ClearAdapterRuleRequest>(),
             deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_ClearAdapterRuleResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ListAdapterExceptions" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Lists the applications that prefer adapters of their own over the device-wide order
+    /// > (revision 28). What becomes of each now is in AgentStatus.adapter_exceptions.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_ListAdapterExceptionsRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func listAdapterExceptions<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListAdapterExceptionsRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListAdapterExceptionsResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.listAdapterExceptions(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_ListAdapterExceptionsRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_ListAdapterExceptionsResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "SetAdapterException" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Sets the adapters one application prefers, replacing those it had. They need not be present.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_SetAdapterExceptionRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func setAdapterException<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_SetAdapterExceptionRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SetAdapterExceptionResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.setAdapterException(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_SetAdapterExceptionRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_SetAdapterExceptionResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ClearAdapterException" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Takes one application's exception away: it follows the device-wide order again. One with no
+    /// > exception is no error.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_ClearAdapterExceptionRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func clearAdapterException<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_ClearAdapterExceptionRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ClearAdapterExceptionResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.clearAdapterException(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_ClearAdapterExceptionRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_ClearAdapterExceptionResponse>(),
             options: options,
             onResponse: handleResponse
         )
@@ -4871,15 +5180,16 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > Adds the rules of a rules file (groupn-rules/4: UTF-8 text with [always] and [never]
+    /// > Adds the rules of a rules file (groupn-rules/5: UTF-8 text with [always] and [never]
     /// > headers, one value per line, "=" before a domain for that domain only, "app:" before an
     /// > application's identifier, "tcp/" or "udp/" before a port or a range of ports, "#" comments;
     /// > a file of an earlier format imports as before) to the end of their lists; it never removes
     /// > or moves a rule. The rules under [always profile=NAME] go through that hub profile, by its
     /// > name or its id (revision 24); under a name this device does not have they are skipped. An
     /// > [adapters] section (revision 19) sets adapters' rules, "prefer NUMBER ID" or "never ID" per
-    /// > line, replacing the rule an adapter has. With dry_run set it changes nothing and returns the
-    /// > preview.
+    /// > line, replacing the rule an adapter has. An [app adapters] section (revision 28) sets the
+    /// > adapters applications prefer: an "app:" line, then a "prefer NUMBER ID" line per adapter. With
+    /// > dry_run set it changes nothing and returns the preview.
     ///
     /// - Parameters:
     ///   - message: request message to send.
@@ -4912,8 +5222,8 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > Returns both lists as a rules file (groupn-rules/4), and the adapter rules after them under
-    /// > [adapters] when there are any.
+    /// > Returns both lists as a rules file (groupn-rules/5), then the adapter rules under [adapters]
+    /// > and the adapter exceptions under [app adapters], when there are any.
     ///
     /// - Parameters:
     ///   - message: request message to send.
@@ -5445,6 +5755,107 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
             metadata: metadata
         )
         return try await self.clearAdapterRule(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ListAdapterExceptions" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Lists the applications that prefer adapters of their own over the device-wide order
+    /// > (revision 28). What becomes of each now is in AgentStatus.adapter_exceptions.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func listAdapterExceptions<Result>(
+        _ message: Groupn_Agent_V1_ListAdapterExceptionsRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListAdapterExceptionsResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_ListAdapterExceptionsRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.listAdapterExceptions(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "SetAdapterException" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Sets the adapters one application prefers, replacing those it had. They need not be present.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func setAdapterException<Result>(
+        _ message: Groupn_Agent_V1_SetAdapterExceptionRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_SetAdapterExceptionResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_SetAdapterExceptionRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.setAdapterException(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ClearAdapterException" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Takes one application's exception away: it follows the device-wide order again. One with no
+    /// > exception is no error.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func clearAdapterException<Result>(
+        _ message: Groupn_Agent_V1_ClearAdapterExceptionRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ClearAdapterExceptionResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_ClearAdapterExceptionRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.clearAdapterException(
             request: request,
             options: options,
             onResponse: handleResponse

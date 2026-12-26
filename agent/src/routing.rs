@@ -7,7 +7,7 @@ use std::{
 };
 
 use overlay_core::RouterPlan;
-use router::{AppGroup, PhysicalPath};
+use router::{AppFailure, AppGroup, AppPaths, PhysicalPath};
 use shared::{DomainName, ProfileId};
 use tokio::{
     io::{ReadHalf, WriteHalf},
@@ -19,7 +19,10 @@ use transport::{
     Client, MAX_DATAGRAM, SecureStream, Stream, Target, TargetHost, UdpReceiver, UdpSender,
 };
 
-use crate::parts::{BackendError, OverlayInterface, OverlayPlatform, PlaceError, Router, Signal};
+use crate::{
+    exit::adapter_bind,
+    parts::{BackendError, OverlayInterface, OverlayPlatform, PlaceError, Router, Signal},
+};
 
 /// The router's way through the exit that is connected.
 #[derive(Debug, Clone)]
@@ -44,6 +47,10 @@ impl router::Exit for VpnExit {
     type Receiver = VpnReceiver;
 
     const MAX_DATAGRAM: usize = MAX_DATAGRAM;
+
+    fn through(&self, adapter: u32) -> Self {
+        Self(self.0.through(adapter_bind(adapter)))
+    }
 
     async fn connect_tcp(&self, target: &router::Target) -> io::Result<Stream> {
         Ok(self.0.connect_tcp(&transport_target(target)).await?)
@@ -119,6 +126,14 @@ impl<P: OverlayPlatform, E: router::Exit> Router for router::Router<P, E> {
         router::Router::platform(self).set_adapter(index);
     }
 
+    fn set_app_paths(&self, paths: AppPaths) {
+        router::Router::set_app_paths(self, paths);
+    }
+
+    fn app_failures(&self) -> Vec<AppFailure> {
+        router::Router::app_failures(self)
+    }
+
     async fn place_process(&self, pid: u32, uid: u32, group: AppGroup) -> Result<(), PlaceError> {
         let platform = router::Router::platform(self);
         // The cgroup's file and the table are quick; a reload of the table starts a program,
@@ -168,6 +183,7 @@ pub async fn relay_router_events(
     while let Some(event) = events.recv().await {
         let signal = match event {
             router::Event::TunLost => Signal::TunLost,
+            router::Event::AppPathsChanged => Signal::AppPathsChanged,
             _ => continue,
         };
         if signals.send(signal).await.is_err() {

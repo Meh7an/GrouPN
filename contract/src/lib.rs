@@ -81,7 +81,12 @@ pub use types::{BundleHub, BundleSummary, PlaceRefusal, ServiceLevelChange, Serv
 /// `ProfileStatus.lan_direct` with `HubLanDirect` and `LanDirectOffer`.
 /// Revision 27 adds the peers of every connected hub (v0.3 M3.5): `ListDevices` with `DeviceList`,
 /// `Device`, `DeviceAddress`, `ListedHub` and `HubListing`.
-pub const CONTRACT_REVISION: u32 = 27;
+/// Revision 28 adds the adapters an application prefers (v0.3 M4.1): `ListAdapterExceptions`,
+/// `SetAdapterException` and `ClearAdapterException` with `AdapterException` and
+/// `AdapterExceptions`, `AgentStatus.adapter_exceptions` with `AdapterExceptionStatus` and
+/// `PreferredAdapter`, `RuleImport.exceptions_applied`, `PlaceCallerRequest.app`, and the rules
+/// file `groupn-rules/5`.
+pub const CONTRACT_REVISION: u32 = 28;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

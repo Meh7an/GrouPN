@@ -13,8 +13,12 @@
 //! the status says so, and the rules are only stored. Linux (`LinuxAdapters`), Windows
 //! (`WindowsAdapters`) and macOS (`MacAdapters`) have theirs; each OS's constant below says how
 //! far its agent enforces the rules.
+//!
+//! An application may prefer adapters of its own (v0.3 M4.1): [`Preferences`] says which of them
+//! can be used now, and the router dials that application's connections by them.
 
 mod adapter;
+mod exceptions;
 mod failover;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -30,6 +34,7 @@ mod windows;
 use std::time::Instant;
 
 pub use adapter::{Adapter, Owner};
+pub use exceptions::Preferences;
 pub use failover::{
     Decision, EXIT_PROBE_EVERY, EXIT_PROBE_TIMEOUT, Event, FAILING_FOR, Failover, FailoverConfig,
     MoveReason, ProbeRole, RETURN_AFTER,
@@ -38,8 +43,10 @@ pub use failover::{
 pub use linux::LinuxAdapters;
 #[cfg(target_os = "macos")]
 pub use macos::MacAdapters;
+use router::{AppFailure, AppPaths};
 use shared::{
-    AdapterEnforcement, AdapterId, AdapterRules, AdapterStatus, Overlay, direct::LanAddress,
+    AdapterEnforcement, AdapterExceptionStatus, AdapterExceptions, AdapterId, AdapterRules,
+    AdapterStatus, AppId, Overlay, direct::LanAddress,
 };
 pub use source::{AdapterSource, NoAdapters, system_source};
 pub use table::AdapterTable;
@@ -83,6 +90,7 @@ pub struct Adapters {
     source: Box<dyn AdapterSource>,
     table: AdapterTable,
     failover: Failover,
+    preferences: Preferences,
 }
 
 impl Adapters {
@@ -91,7 +99,37 @@ impl Adapters {
             source,
             table: AdapterTable::default(),
             failover: Failover::new(FailoverConfig::default()),
+            preferences: Preferences::default(),
         }
+    }
+
+    /// Replaces the adapters that applications prefer; [`app_paths`](Self::app_paths) has them.
+    pub fn set_exceptions(&mut self, exceptions: AdapterExceptions) {
+        self.preferences.set(exceptions);
+    }
+
+    /// The adapters each application of `enforced` with an exception tries before the
+    /// device-wide path.
+    pub fn app_paths(&self, enforced: impl Fn(&AppId) -> bool, now: Instant) -> AppPaths {
+        self.preferences
+            .paths(&self.table, self.failover.carrier(), enforced, now)
+    }
+
+    /// When [`app_paths`](Self::app_paths) next changes by itself, as an adapter that came back
+    /// has been ready long enough.
+    pub fn next_path_wake(&self, now: Instant) -> Option<Instant> {
+        self.preferences.next_wake(now)
+    }
+
+    /// The exceptions as the status shows them; see [`Preferences::status`].
+    pub fn exception_status(
+        &self,
+        failures: &[AppFailure],
+        cannot_enforce: impl Fn(&AppId) -> bool,
+        now: Instant,
+    ) -> Vec<AdapterExceptionStatus> {
+        self.preferences
+            .status(&self.table, failures, cannot_enforce, now)
     }
 
     /// Sets the overlay of the profile in use, whose addresses mark GrouPN's own interface. It
@@ -117,6 +155,7 @@ impl Adapters {
                     .and_then(|id| self.table.get(id))
                     .map(|adapter| (adapter.id.clone(), adapter.index, adapter.name.clone()));
                 self.table.set_adapters(adapters);
+                self.preferences.observe(&self.table, now);
                 if let Some((id, index, name)) = carrier {
                     self.follow_new_id(&id, index, &name);
                 }

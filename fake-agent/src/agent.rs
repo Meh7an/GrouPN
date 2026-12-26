@@ -8,8 +8,10 @@
 //! addresses, this device's address changes and its announced services (M5.3). The rule calls
 //! keep real lists, with the rules file of the real agent (M5.5). The profile calls hold several
 //! hubs (the `hubs` module, v0.3 M2.3): everything above is the selected one's. ListDevices answers
-//! from every connected hub's LAN (v0.3 M3.5).
+//! from every connected hub's LAN (v0.3 M3.5). The adapters applications prefer are kept, and shown
+//! over the machine's adapters (the `exceptions` module, v0.3 M4.1).
 
+pub(crate) mod exceptions;
 pub(crate) mod hubs;
 
 use std::{
@@ -22,12 +24,12 @@ use contract::{
     ServiceView, v1,
 };
 use shared::{
-    AccessLevel, AdapterEnforcement, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules,
-    AdapterSkip, AdapterStatus, AddressLease, AdminAction, AgentStatus, AppEnforcement,
-    AppPlatform, AppRuleStatus, ConnectionState, DomainMatch, Exit, HostNumber, LocalService,
-    Overlay, Peer, PeerName, Profile, ProfileId, ProfileName, RULES_FILE_NAME, RouteState, Routes,
-    RoutingRule, RuleCounts, RuleListKind, RuleLists, Selection, ServiceEntry,
-    ServiceLevelOverride, ServiceSpec, Timestamp,
+    AccessLevel, AdapterEnforcement, AdapterException, AdapterExceptions, AdapterId, AdapterRule,
+    AdapterRuleEntry, AdapterRules, AdapterSkip, AdapterStatus, AddressLease, AdminAction,
+    AgentStatus, AppEnforcement, AppId, AppPlatform, AppRuleStatus, ConnectionState, DomainMatch,
+    Exit, HostNumber, LocalService, Overlay, Peer, PeerName, Profile, ProfileId, ProfileName,
+    RULES_FILE_NAME, RouteState, Routes, RoutingRule, RuleCounts, RuleListKind, RuleLists,
+    Selection, ServiceEntry, ServiceLevelOverride, ServiceSpec, Timestamp,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
         SignedAdminAction, check_services,
@@ -42,6 +44,7 @@ use tokio::{
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
+use self::exceptions::ExceptionFault;
 use crate::{
     Scenario,
     admin::{self, Admin},
@@ -185,6 +188,15 @@ struct World {
     lan_direct: Option<bool>,
     /// Whether it has ListDevices; without it, it plays an agent from before revision 27.
     lists_devices: bool,
+    /// The adapters that applications prefer.
+    exceptions: AdapterExceptions,
+    /// What is wrong with an adapter for the applications that prefer it.
+    exception_faults: Vec<(AdapterId, ExceptionFault)>,
+    /// Whether it knows adapter exceptions; without them, it plays an agent from before
+    /// revision 28.
+    has_exceptions: bool,
+    /// Each application a caller was placed as, in order.
+    placed_apps: Vec<AppId>,
 }
 
 impl World {
@@ -251,6 +263,7 @@ impl World {
             app_rules: self.app_rules(),
             adapters: self.adapters(),
             adapter_enforcement: self.adapter_enforcement,
+            adapter_exceptions: self.adapter_exceptions(),
             address: self
                 .device
                 .as_ref()
@@ -489,6 +502,10 @@ impl FakeAgent {
             last_check: None,
             lan_direct: Some(true),
             lists_devices: true,
+            exceptions: AdapterExceptions::new(),
+            exception_faults: Vec::new(),
+            has_exceptions: true,
+            placed_apps: Vec::new(),
         };
         world.place_device();
         let (status, _) = watch::channel(world.status());
@@ -1074,8 +1091,8 @@ impl FakeAgent {
         Ok(changed)
     }
 
-    /// Imports a rules file into both the lists and the adapter rules, as the real agent does;
-    /// a dry run changes nothing.
+    /// Imports a rules file into the lists, the adapter rules and the adapter exceptions, as the
+    /// real agent does; a dry run changes nothing.
     fn import_rules_file(
         &self,
         content: &[u8],
@@ -1086,14 +1103,51 @@ impl FakeAgent {
         let mut adapter_rules = world.adapter_rules.clone();
         let mut import = rules.import_with(content, &world.names());
         let adapters = adapter_rules.import(content);
+        let mut exceptions = world.exceptions.clone();
+        let excepted = exceptions.import(content);
         import.skipped.extend(adapters.skipped);
+        import.skipped.extend(excepted.skipped);
         import.skipped.sort_by_key(|skipped| skipped.line);
         if !dry_run {
             world.rules = rules;
             world.adapter_rules = adapter_rules;
+            world.exceptions = exceptions;
             self.publish(&world);
         }
-        Ok(contract::rule_import_to_proto(import, adapters.applied))
+        Ok(contract::rule_import_to_proto(
+            import,
+            adapters.applied,
+            excepted.applied,
+        ))
+    }
+
+    /// Answers a placement of an application that has an adapter exception, as
+    /// [`place`](Self::place) does for a list.
+    fn place_app(&self, app: AppId) -> Result<Result<(), contract::PlaceRefusal>, contract::Error> {
+        let mut world = self.begin()?;
+        if !world.app_enforcement.is_enforced() {
+            return Ok(Err(contract::PlaceRefusal::NotSupported));
+        }
+        if world.device.is_none() {
+            return Err(AgentError::NoProfile.into());
+        }
+        let acts = world.adapter_enforcement.is_enforced() && world.exceptions.get(&app).is_some();
+        if !acts {
+            return Ok(Err(contract::PlaceRefusal::NoRule));
+        }
+        world.placed_apps.push(app);
+        Ok(Ok(()))
+    }
+
+    /// Answers as an agent from before revision 28 does while the console has it play one.
+    fn check_has_exceptions(&self) -> Result<(), Status> {
+        if self.world().has_exceptions {
+            Ok(())
+        } else {
+            Err(Status::unimplemented(
+                "this agent knows no adapter exceptions",
+            ))
+        }
     }
 
     /// Answers a placement as the real agent does where it enforces by placing: it needs a
@@ -1538,7 +1592,7 @@ impl v1::agent_server::Agent for FakeAgent {
             name: RULES_FILE_NAME.to_owned(),
             content: world
                 .rules
-                .to_rules_file_with(&world.adapter_rules, &world.names())
+                .to_rules_file_with(&world.adapter_rules, &world.exceptions, &world.names())
                 .into_bytes(),
         });
         self.log("ExportRules", &result);
@@ -1794,11 +1848,18 @@ impl v1::agent_server::Agent for FakeAgent {
         use v1::place_caller_response::Result as Answer;
 
         let request = request.get_ref();
-        let list = RuleListKind::try_from(request.list())?;
-        check_rule_profile(request.profile.as_deref(), list)?;
-        let placed = self
-            .named_hub(request.profile.as_deref())
-            .and_then(|via| self.place(list, via));
+        let placed = match &request.app {
+            Some(app) => app
+                .parse()
+                .map_err(contract::Error::from)
+                .and_then(|app| self.place_app(app)),
+            None => {
+                let list = RuleListKind::try_from(request.list())?;
+                check_rule_profile(request.profile.as_deref(), list)?;
+                self.named_hub(request.profile.as_deref())
+                    .and_then(|via| self.place(list, via))
+            }
+        };
         self.log("PlaceCaller", &placed);
         let answer = match placed {
             Ok(Ok(())) => Answer::Placed(v1::Done {}),
@@ -1877,6 +1938,75 @@ impl v1::agent_server::Agent for FakeAgent {
         Ok(Response::new(reply!(
             ClearAdapterRuleResponse,
             clear_adapter_rule_response,
+            Cleared,
+            result
+        )))
+    }
+
+    async fn list_adapter_exceptions(
+        &self,
+        _request: Request<v1::ListAdapterExceptionsRequest>,
+    ) -> Result<Response<v1::ListAdapterExceptionsResponse>, Status> {
+        self.check_has_exceptions()?;
+        let result = self.exceptions();
+        self.log("ListAdapterExceptions", &result);
+        Ok(Response::new(reply!(
+            ListAdapterExceptionsResponse,
+            list_adapter_exceptions_response,
+            Exceptions,
+            result
+        )))
+    }
+
+    async fn set_adapter_exception(
+        &self,
+        request: Request<v1::SetAdapterExceptionRequest>,
+    ) -> Result<Response<v1::SetAdapterExceptionResponse>, Status> {
+        self.check_has_exceptions()?;
+        let asked = request
+            .into_inner()
+            .exception
+            .ok_or(contract::MappingError::Missing {
+                field: "SetAdapterExceptionRequest.exception",
+            })?;
+        let read = || -> Result<_, contract::Error> {
+            let app: AppId = asked.app.parse()?;
+            let adapters = asked.adapters.iter().map(|id| id.parse::<AdapterId>());
+            Ok((app, adapters.collect::<Result<Vec<_>, _>>()?))
+        };
+        let result = match read() {
+            Ok((app, adapters)) => {
+                let exception = AdapterException::new(app, adapters).ok_or_else(|| {
+                    Status::invalid_argument("an application prefers 1 to 4 adapters")
+                })?;
+                self.set_exception(exception)
+            }
+            Err(error) => Err(error),
+        };
+        self.log("SetAdapterException", &result);
+        Ok(Response::new(reply!(
+            SetAdapterExceptionResponse,
+            set_adapter_exception_response,
+            Exception,
+            result
+        )))
+    }
+
+    async fn clear_adapter_exception(
+        &self,
+        request: Request<v1::ClearAdapterExceptionRequest>,
+    ) -> Result<Response<v1::ClearAdapterExceptionResponse>, Status> {
+        self.check_has_exceptions()?;
+        let result = request
+            .into_inner()
+            .app
+            .parse::<AppId>()
+            .map_err(contract::Error::from)
+            .and_then(|app| self.clear_exception(&app));
+        self.log("ClearAdapterException", &result);
+        Ok(Response::new(reply!(
+            ClearAdapterExceptionResponse,
+            clear_adapter_exception_response,
             Cleared,
             result
         )))
@@ -3021,6 +3151,7 @@ mod tests {
             .place_caller(Request::new(v1::PlaceCallerRequest {
                 list: list.into(),
                 profile: None,
+                app: None,
             }))
             .await
             .unwrap()

@@ -178,6 +178,7 @@ impl Engine {
             }),
             rules: saved.rules.clone(),
             adapter_rules: saved.adapter_rules.clone(),
+            adapter_exceptions: saved.adapter_exceptions.clone(),
             connect: false,
             left: Left::default(),
             known: saved.known(),

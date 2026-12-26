@@ -54,6 +54,18 @@ pub struct Report {
     pub text: String,
 }
 
+/// `status` with the applications of its adapter exceptions numbered: a path may hold the user's
+/// name, and which programs a device runs is not the report's to tell.
+fn unnamed(status: &AgentStatus) -> AgentStatus {
+    let mut status = status.clone();
+    for (index, exception) in status.adapter_exceptions.iter_mut().enumerate() {
+        if let Ok(numbered) = format!("application {}", index + 1).parse() {
+            exception.app = numbered;
+        }
+    }
+    status
+}
+
 /// Builds the report from `input`, passing every line through `redactor`.
 pub fn build(input: &ReportInput<'_>, redactor: &Redactor) -> Report {
     let mut head = String::new();
@@ -74,7 +86,7 @@ pub fn build(input: &ReportInput<'_>, redactor: &Redactor) -> Report {
     let _ = writeln!(head, "App         {client}");
     let _ = writeln!(head, "System      {}", input.system);
     section(&mut head, "Status and health");
-    head.push_str(&status_text::status(input.status, input.now));
+    head.push_str(&status_text::status(&unnamed(input.status), input.now));
     section(&mut head, "Network");
     let _ = writeln!(head, "physical    {}", describe_path(input.path));
     if !input.kept.is_empty() {
@@ -254,12 +266,31 @@ mod tests {
             app_rules: Default::default(),
             adapters: Vec::new(),
             adapter_enforcement: Default::default(),
+            adapter_exceptions: Vec::new(),
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
             profiles: Vec::new(),
             max_profiles: 0,
             lan_direct: None,
         }
+    }
+
+    #[test]
+    fn test_the_status_shows_adapter_exceptions_without_naming_their_applications() {
+        let mut status = off();
+        status
+            .adapter_exceptions
+            .push(shared::AdapterExceptionStatus {
+                app: "/home/mina/bin/tool".parse().unwrap(),
+                adapters: Vec::new(),
+                in_use: None,
+                not_enforceable: false,
+            });
+
+        let text = status_text::status(&unnamed(&status), at(0));
+
+        assert!(text.contains("app adapter application 1: "), "{text}");
+        assert!(!text.contains("mina"), "{text}");
     }
 
     #[test]

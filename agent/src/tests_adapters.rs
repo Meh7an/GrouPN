@@ -9,10 +9,11 @@ use std::{
     time::Duration,
 };
 
-use router::{PathLink, PhysicalPath};
+use router::{AppFailure, PathLink, PhysicalPath, Toward};
 use shared::{
-    AdapterEnforcement, AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip,
-    AgentStatus, ConnectionState, Exit, ExitFailure, Profile, RuleLists, Selection,
+    AdapterEnforcement, AdapterException, AdapterExceptions, AdapterKind, AdapterRule,
+    AdapterRuleEntry, AdapterRules, AdapterSkip, AgentStatus, ConnectionState, Exit, ExitFailure,
+    Profile, RuleLists, Selection,
 };
 use tokio::time::{Instant, sleep, timeout};
 
@@ -89,6 +90,18 @@ struct Lab {
 impl Lab {
     /// An agent that reads `adapters` and has a profile imported; it is not connected yet.
     fn start(adapters: Vec<Adapter>) -> Self {
+        Self::with(Self::settings(), adapters)
+    }
+
+    fn settings() -> Settings {
+        Settings {
+            frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            adapter_enforcement: AdapterEnforcement::Exact,
+            ..Settings::default()
+        }
+    }
+
+    fn with(settings: Settings, adapters: Vec<Adapter>) -> Self {
         let transport = Arc::new(FakeTransport::default());
         let router = Arc::new(FakeRouter::default());
         router.set_physical(path_over("eth0", [192, 168, 1, 1]));
@@ -99,11 +112,6 @@ impl Lab {
             tunnel: Arc::clone(&tunnel),
             probe: Arc::new(FakeProbe::default()),
             clock: FakeClock::default(),
-        };
-        let settings = Settings {
-            frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-            adapter_enforcement: AdapterEnforcement::Exact,
-            ..Settings::default()
         };
         let source = FakeSource::new(adapters);
         let (agent, handle) = Agent::new(parts, settings);
@@ -343,6 +351,145 @@ async fn test_a_rule_that_chooses_another_adapter_binds_all_three_socket_kinds_t
         1,
         "the hub is sent one datagram through WireGuard after the new stream"
     );
+}
+
+const FIREFOX: &str = "/usr/bin/firefox";
+
+/// Firefox preferring `adapters`.
+fn exceptions(adapters: &[&str]) -> AdapterExceptions {
+    let mut exceptions = AdapterExceptions::new();
+    let adapters = adapters.iter().map(|name| name.parse().unwrap());
+    exceptions.set(AdapterException::new(FIREFOX.parse().unwrap(), adapters).unwrap());
+    exceptions
+}
+
+/// The adapters the router was last told Firefox tries.
+fn firefox_tries(lab: &Lab) -> Vec<u32> {
+    let paths = lab.router.app_paths().pop().expect("paths were given");
+    let app = FIREFOX.parse().unwrap();
+    paths
+        .apps
+        .into_iter()
+        .find(|(named, _)| *named == app)
+        .map(|(_, adapters)| adapters)
+        .unwrap_or_default()
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_an_exception_reaches_the_router_off_and_connected_and_moves_no_other_socket() {
+    let lab = Lab::started(vec![eth0(), wlan0()]).await;
+
+    lab.handle
+        .set_adapter_exceptions(exceptions(&["wlan0"]))
+        .await
+        .unwrap();
+
+    assert_eq!(firefox_tries(&lab), [WLAN0]);
+    assert_eq!(
+        lab.router.last_plan().excepted,
+        [FIREFOX.parse().unwrap()],
+        "the plan lets the router see the application while off"
+    );
+    let status = lab.status();
+    assert_eq!(
+        status.adapter_exceptions[0].in_use,
+        Some("wlan0".parse().unwrap())
+    );
+    lab.handle.connect(None).await.unwrap();
+    lab.until(is_connected).await;
+    assert_eq!(firefox_tries(&lab), [WLAN0]);
+    assert!(lab.transport.binds().is_empty(), "the tunnel stays on eth0");
+    assert!(lab.router.adapters().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_a_preferred_adapter_that_goes_is_dropped_at_once_and_comes_back_after_the_hold() {
+    let lab = Lab::started(vec![eth0(), wlan0()]).await;
+    let preferring = exceptions(&["wlan0"]);
+    lab.handle.set_adapter_exceptions(preferring).await.unwrap();
+    let mut lost = wlan0();
+    lost.up = false;
+
+    lab.source.set(vec![eth0(), lost]);
+    lab.signal(Signal::AdaptersChanged).await;
+    let status = lab
+        .until(|status| status.adapter_exceptions[0].in_use.is_none())
+        .await;
+    assert!(firefox_tries(&lab).is_empty());
+    assert_eq!(lab.router.app_paths().pop().unwrap().ready, [ETH0]);
+    assert_eq!(
+        status.adapter_exceptions[0].adapters[0].skipped,
+        Some(AdapterSkip::LinkDown)
+    );
+
+    lab.source.set(vec![eth0(), wlan0()]);
+    let back = Instant::now();
+    lab.signal(Signal::AdaptersChanged).await;
+    lab.until(|status| status.adapter_exceptions[0].in_use.is_some())
+        .await;
+    assert!(back.elapsed() >= Duration::from_secs(10), "held while off");
+    assert_eq!(firefox_tries(&lab), [WLAN0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_an_adapter_the_router_passes_over_shows_in_the_status() {
+    let lab = Lab::started(vec![eth0(), wlan0()]).await;
+    let preferring = exceptions(&["wlan0"]);
+    lab.handle.set_adapter_exceptions(preferring).await.unwrap();
+
+    lab.router.fail_app_paths(vec![AppFailure {
+        app: FIREFOX.parse().unwrap(),
+        adapter: WLAN0,
+        toward: Toward::Direct,
+    }]);
+    lab.signal(Signal::AppPathsChanged).await;
+
+    let status = lab
+        .until(|status| status.adapter_exceptions[0].in_use.is_none())
+        .await;
+    assert_eq!(
+        status.adapter_exceptions[0].adapters[0].skipped,
+        Some(AdapterSkip::Failing)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_exceptions_the_router_refuses_leave_the_previous_ones() {
+    let lab = Lab::started(vec![eth0(), wlan0()]).await;
+    let previous = exceptions(&["wlan0"]);
+    lab.handle.set_adapter_exceptions(previous).await.unwrap();
+
+    lab.router.refuse_plans(Some("nft is not installed"));
+    let refused = lab.handle.set_adapter_exceptions(exceptions(&["eth0"]));
+
+    assert!(refused.await.is_err());
+    assert_eq!(firefox_tries(&lab), [WLAN0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_an_agent_that_binds_no_adapter_only_stores_the_exceptions() {
+    let settings = Settings {
+        adapter_enforcement: AdapterEnforcement::NotYet,
+        ..Lab::settings()
+    };
+    let lab = Lab::with(settings, vec![eth0(), wlan0()]);
+    let selection = Selection {
+        profile: Profile::Full,
+        exit: Exit::Reality,
+    };
+    lab.handle
+        .import(sample_profile(), selection)
+        .await
+        .unwrap();
+
+    lab.handle
+        .set_adapter_exceptions(exceptions(&["wlan0"]))
+        .await
+        .unwrap();
+
+    assert!(lab.router.last_plan().excepted.is_empty());
+    assert_eq!(lab.status().adapter_exceptions.len(), 1);
+    assert_eq!(lab.status().active_exceptions(), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -702,6 +849,7 @@ async fn test_a_tunnel_taken_over_from_the_run_before_is_nudged_once_its_stream_
             selection,
             rules: RuleLists::new(),
             adapter_rules: AdapterRules::new(),
+            adapter_exceptions: AdapterExceptions::new(),
             connect: true,
             left: Left {
                 tunnel: true,

@@ -20,7 +20,7 @@ pub mod transport;
 
 use std::fmt;
 
-pub use agent::{FakeAgent, Fault, Options, Phase, Timings};
+pub use agent::{FakeAgent, Fault, Options, Phase, Timings, exceptions::ExceptionFault};
 pub use console::Command;
 pub use health::HealthMode;
 pub use scenario::Scenario;

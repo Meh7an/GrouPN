@@ -4,7 +4,8 @@
 use std::fmt::Write;
 
 use crate::{
-    adapter::AdapterStatus,
+    adapter::{AdapterSkip, AdapterStatus},
+    adapter_exception::{AdapterExceptionStatus, PreferredAdapter},
     direct::LanDirectOffer,
     status::{
         AdapterEnforcement, AgentStatus, AppEnforcement, AppRuleStatus, ConnectionState,
@@ -22,12 +23,7 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
     };
     line(
         "connection",
-        connection(
-            &status.connection,
-            status.services_kept,
-            status.app_rules.active,
-            now,
-        ),
+        connection(&status.connection, &off_text(status), now),
     );
     if let Some(selection) = status.selection {
         line("selection", selection_text(selection));
@@ -66,6 +62,20 @@ pub fn status(status: &AgentStatus, now: Timestamp) -> String {
         "adapters",
         adapters_text(&status.adapters, status.adapter_enforcement),
     );
+    for exception in &status.adapter_exceptions {
+        let best_effort = match status.exception_enforcement() {
+            AdapterEnforcement::BestEffort => " (best-effort)",
+            AdapterEnforcement::Exact | AdapterEnforcement::NotYet => "",
+        };
+        line(
+            "app adapter",
+            format!(
+                "{}: {}{best_effort}",
+                exception.app,
+                exception_text(status, exception)
+            ),
+        );
+    }
     if status.services_kept > 0 && status.connection != ConnectionState::Off {
         line("services", format!("{} kept", status.services_kept));
     }
@@ -151,6 +161,54 @@ fn adapters_text(adapters: &[AdapterStatus], enforcement: AdapterEnforcement) ->
     format!("{carried} ({known} known{best_effort})")
 }
 
+/// What becomes of one of `status`'s adapter exceptions now: the preferred adapter its new
+/// connections use, or that they follow the device's order, with why each adapter before the one
+/// in use is not used, and the hubs that do not answer through one.
+pub fn exception_text(status: &AgentStatus, exception: &AdapterExceptionStatus) -> String {
+    if exception.not_enforceable {
+        return "cannot be enforced here".to_owned();
+    }
+    if !status.exception_enforcement().is_enforced() {
+        return "not enforced on this device yet".to_owned();
+    }
+    let label = |adapter: &PreferredAdapter| {
+        if adapter.name.is_empty() {
+            adapter.id.to_string()
+        } else {
+            adapter.name.clone()
+        }
+    };
+    let in_use = |adapter: &PreferredAdapter| exception.in_use.as_ref() == Some(&adapter.id);
+    let mut text = match exception.adapters.iter().find(|adapter| in_use(adapter)) {
+        Some(adapter) => format!("uses {}", label(adapter)),
+        None => "uses the device's adapter order".to_owned(),
+    };
+    for adapter in exception
+        .adapters
+        .iter()
+        .take_while(|adapter| !in_use(adapter))
+    {
+        let why = match adapter.skipped {
+            _ if !adapter.present => "not present now".to_owned(),
+            Some(AdapterSkip::Failing) => "connections failed through it".to_owned(),
+            Some(skip) => skip.to_string(),
+            None => "not ready long enough yet".to_owned(),
+        };
+        let _ = write!(text, "; {}: {why}", label(adapter));
+    }
+    for adapter in &exception.adapters {
+        for hub in &adapter.failing_hubs {
+            let name = status
+                .profiles
+                .iter()
+                .find(|profile| profile.id == *hub)
+                .map_or_else(|| hub.to_text(), |profile| profile.name.to_string());
+            let _ = write!(text, "; {name} does not answer through {}", label(adapter));
+        }
+    }
+    text
+}
+
 /// "1 service kept" or "3 services kept".
 fn kept_text(count: u32) -> String {
     let noun = if count == 1 { "service" } else { "services" };
@@ -192,26 +250,27 @@ fn enforcement_text(app_rules: &AppRuleStatus) -> String {
     }
 }
 
-/// The state while off: "off", "off, 2 services kept", "off, 1 app rule active" or both.
-fn off_text(services_kept: u32, app_rules_active: u32) -> String {
+/// The state while off: "off", and what stays active meanwhile, as in "off, 2 services kept",
+/// "off, 1 app rule active" or "off, 1 app adapter exception active".
+fn off_text(status: &AgentStatus) -> String {
     let mut text = "off".to_owned();
-    if services_kept > 0 {
-        text.push_str(&format!(", {}", kept_text(services_kept)));
+    if status.services_kept > 0 {
+        text.push_str(&format!(", {}", kept_text(status.services_kept)));
     }
-    if app_rules_active > 0 {
-        text.push_str(&format!(", {}", active_text(app_rules_active)));
+    if status.app_rules.active > 0 {
+        text.push_str(&format!(", {}", active_text(status.app_rules.active)));
+    }
+    match status.active_exceptions() {
+        0 => {}
+        1 => text.push_str(", 1 app adapter exception active"),
+        count => text.push_str(&format!(", {count} app adapter exceptions active")),
     }
     text
 }
 
-fn connection(
-    state: &ConnectionState,
-    services_kept: u32,
-    app_rules_active: u32,
-    now: Timestamp,
-) -> String {
+fn connection(state: &ConnectionState, off: &str, now: Timestamp) -> String {
     match *state {
-        ConnectionState::Off => off_text(services_kept, app_rules_active),
+        ConnectionState::Off => off.to_owned(),
         ConnectionState::Connecting { selection } => {
             format!("connecting ({})", selection_text(selection))
         }
@@ -419,6 +478,7 @@ mod tests {
             app_rules: AppRuleStatus::default(),
             adapters: Vec::new(),
             adapter_enforcement: AdapterEnforcement::NotYet,
+            adapter_exceptions: Vec::new(),
             address: Some("10.66.0.22".parse().unwrap()),
             health: None,
             profiles: Vec::new(),
@@ -457,6 +517,7 @@ mod tests {
             app_rules: AppRuleStatus::default(),
             adapters: Vec::new(),
             adapter_enforcement: AdapterEnforcement::NotYet,
+            adapter_exceptions: Vec::new(),
             address: None,
             health: None,
             profiles: Vec::new(),
@@ -483,6 +544,7 @@ mod tests {
             app_rules: AppRuleStatus::default(),
             adapters: Vec::new(),
             adapter_enforcement: AdapterEnforcement::NotYet,
+            adapter_exceptions: Vec::new(),
             address: None,
             health: None,
             profiles: Vec::new(),
@@ -644,6 +706,101 @@ mod tests {
             text.contains("adapters    the tunnel is on eth0, direct traffic on wlan0 (2 known)\n"),
             "{text}"
         );
+    }
+
+    fn preferred(name: &str, skipped: Option<AdapterSkip>) -> PreferredAdapter {
+        PreferredAdapter {
+            id: name.parse().unwrap(),
+            name: name.to_owned(),
+            present: true,
+            skipped,
+            failing_hubs: Vec::new(),
+        }
+    }
+
+    fn preferring(adapters: Vec<PreferredAdapter>, in_use: Option<&str>) -> AgentStatus {
+        AgentStatus {
+            app_rules: AppRuleStatus {
+                enforcement: AppEnforcement::Exact,
+                ..AppRuleStatus::default()
+            },
+            selection: Some(Selection {
+                profile: Profile::Lan,
+                exit: Exit::Reality,
+            }),
+            adapter_exceptions: vec![AdapterExceptionStatus {
+                app: "/usr/bin/firefox".parse().unwrap(),
+                adapters,
+                in_use: in_use.map(|id| id.parse().unwrap()),
+                not_enforceable: false,
+            }],
+            ..enforcing(vec![adapter("eth0", true)])
+        }
+    }
+
+    #[test]
+    fn test_status_names_the_adapter_an_application_uses_and_counts_it_while_off() {
+        let status = preferring(vec![preferred("wlan0", None)], Some("wlan0"));
+
+        let text = self::status(&status, at(0));
+
+        assert!(
+            text.contains("connection  off, 1 app adapter exception active\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("app adapter /usr/bin/firefox: uses wlan0\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn test_status_says_why_each_adapter_before_the_one_in_use_is_not_used() {
+        let mut gone = preferred("usb0", None);
+        gone.present = false;
+        gone.name = String::new();
+        let mut last = preferred("eth1", None);
+        last.failing_hubs = vec![hub("home", HubLanDirect::default()).id];
+        let mut status = preferring(
+            vec![
+                preferred("wlan0", Some(AdapterSkip::LinkDown)),
+                gone,
+                preferred("eth2", Some(AdapterSkip::Failing)),
+                last,
+            ],
+            Some("eth1"),
+        );
+        status.profiles = vec![hub("home", HubLanDirect::default())];
+
+        let text = exception_text(&status, &status.adapter_exceptions[0]);
+
+        assert_eq!(
+            text,
+            "uses eth1; wlan0: link is down; usb0: not present now; \
+             eth2: connections failed through it; home does not answer through eth1"
+        );
+    }
+
+    #[test]
+    fn test_status_says_when_an_exception_falls_back_or_cannot_act() {
+        let waiting = preferring(vec![preferred("wlan0", None)], None);
+        let mut shared_process = waiting.clone();
+        shared_process.adapter_exceptions[0].not_enforceable = true;
+        let mut stored = waiting.clone();
+        stored.app_rules.enforcement = AppEnforcement::NotYet;
+        let mut best = waiting.clone();
+        best.app_rules.enforcement = AppEnforcement::BestEffort;
+
+        let of = |status: &AgentStatus| exception_text(status, &status.adapter_exceptions[0]);
+
+        assert_eq!(
+            of(&waiting),
+            "uses the device's adapter order; wlan0: not ready long enough yet"
+        );
+        assert_eq!(of(&shared_process), "cannot be enforced here");
+        assert_eq!(shared_process.active_exceptions(), 0);
+        assert_eq!(of(&stored), "not enforced on this device yet");
+        assert!(self::status(&best, at(0)).contains(" (best-effort)\n"));
     }
 
     fn off_with_app_rules(

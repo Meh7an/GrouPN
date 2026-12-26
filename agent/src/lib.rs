@@ -68,8 +68,8 @@ pub mod update;
 mod windows;
 
 pub use agent::{
-    Agent, AgentHandle, Caller, HANDSHAKE_STALE_SECS, HEALTH_EVERY, PROBE_EVERY, Parts, Resumed,
-    SelectedHub, Settings, WHEN_DOWN,
+    Agent, AgentHandle, Caller, HANDSHAKE_STALE_SECS, HEALTH_EVERY, PROBE_EVERY, Parts, Place,
+    Resumed, SelectedHub, Settings, WHEN_DOWN,
 };
 pub use error::Error;
 pub use exit::{FrameUpstream, relay_events};
@@ -78,5 +78,5 @@ pub use process::{ChildError, ChildExit, ChildSpec, ProcessRunner, RunningChild,
 pub use restart::{RestartTracker, Scoped, supervise};
 pub use routes::routes;
 pub use routing::{VpnExit, VpnReceiver, VpnSender, relay_network_changes, relay_router_events};
-pub use rpc::{AgentService, Fault};
+pub use rpc::{AgentService, Fault, ImportedFile};
 pub use serve::{STOP_WAIT, ServeError, serve};

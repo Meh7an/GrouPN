@@ -391,6 +391,7 @@ mod tests {
             app_rules: shared::AppRuleStatus::default(),
             adapters: Vec::new(),
             adapter_enforcement: shared::AdapterEnforcement::NotYet,
+            adapter_exceptions: Vec::new(),
             address: Some(Ipv4Addr::new(10, 66, 0, 202)),
             health: None,
             profiles: vec![ProfileStatus {

@@ -16,12 +16,12 @@ use contract::{
 use ipc::PeerInfo;
 use router::{AppGroup, PhysicalPath};
 use shared::{
-    AccessLevel, AdapterId, AdapterRule, AdapterRuleEntry, AdapterRules, AddressLease,
-    AdminOutcome, AgentStatus, ClientProfile, ConnectionState, DeviceKind, DomainMatch, Exit,
-    HubProfile, LocalService, Overlay, Peer, PeerName, PeerStatus, Profile, ProfileConflict,
-    ProfileId, ProfileName, ProfileStatus, Protocol, RULES_FILE_NAME, RoutingRule, RuleError,
-    RuleImport, RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
-    ValidationError,
+    AccessLevel, AdapterException, AdapterExceptions, AdapterId, AdapterRule, AdapterRuleEntry,
+    AdapterRules, AddressLease, AdminOutcome, AgentStatus, AppId, ClientProfile, ConnectionState,
+    DeviceKind, DomainMatch, Exit, HubProfile, LocalService, MAX_EXCEPTION_ADAPTERS, Overlay, Peer,
+    PeerName, PeerStatus, Profile, ProfileConflict, ProfileId, ProfileName, ProfileStatus,
+    Protocol, RULES_FILE_NAME, RoutingRule, RuleError, RuleImport, RuleListKind, RuleLists,
+    Selection, ServiceLevelOverride, ServiceSpec, Timestamp, ValidationError,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, Exits, FreeAddresses, PeerList,
         ServiceList, SetServices, SignedAdminAction, check_services,
@@ -36,7 +36,7 @@ use tonic::{Request, Response, Status};
 use tracing::{error, info, warn};
 
 use crate::{
-    AgentHandle, Caller, Error, Resumed, Scoped, SelectedHub,
+    AgentHandle, Caller, Error, Place, Resumed, Scoped, SelectedHub,
     agent::mode_of,
     companion::{Companion, CompanionError},
     diagnostics::{self, DiagnosticsSources},
@@ -62,6 +62,17 @@ const STATUS_BUFFER: usize = 16;
 const CONFIRM_EVERY: Duration = Duration::from_secs(2);
 /// How many confirming calls a move makes before it gives up on them.
 const CONFIRM_TRIES: u32 = 15;
+
+/// What an import of a rules file did, or would do with a dry run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedFile {
+    /// The rules added to the lists, and the lines skipped in every section.
+    pub rules: RuleImport,
+    /// How many adapters' rules changed.
+    pub adapters_applied: u32,
+    /// How many applications' exceptions changed.
+    pub exceptions_applied: u32,
+}
 
 /// Why a call did not succeed: refused under the contract, or a fault below it.
 #[derive(Debug)]
@@ -243,6 +254,7 @@ impl AgentService {
             }),
             rules: saved.rules.clone(),
             adapter_rules: saved.adapter_rules.clone(),
+            adapter_exceptions: saved.adapter_exceptions.clone(),
             connect,
             left: start.left,
             known: saved.known(),
@@ -1282,12 +1294,14 @@ impl AgentService {
         self.saved().await.rules.clone()
     }
 
-    /// The rule lists and adapter rules as a rules file.
+    /// The rule lists, adapter rules and adapter exceptions as a rules file.
     pub async fn rules_file(&self) -> String {
         let saved = self.saved().await;
-        saved
-            .rules
-            .to_rules_file_with(&saved.adapter_rules, &saved.names())
+        saved.rules.to_rules_file_with(
+            &saved.adapter_rules,
+            &saved.adapter_exceptions,
+            &saved.names(),
+        )
     }
 
     /// Changes the rule lists with `change`, then hands the result to the agent and saves it,
@@ -1334,10 +1348,15 @@ impl AgentService {
         caller: Option<Caller>,
         request: &v1::PlaceCallerRequest,
     ) -> Result<Option<PlaceRefusal>, Fault> {
-        let list = RuleListKind::try_from(request.list())?;
-        let via = self.rule_profile(request.profile.as_deref(), list).await?;
-        let group = AppGroup::from(overlay_core::Verdict { list, via });
-        match self.handle().place(caller, group).await {
+        let place = match &request.app {
+            Some(app) => Place::App(app.parse()?),
+            None => {
+                let list = RuleListKind::try_from(request.list())?;
+                let via = self.rule_profile(request.profile.as_deref(), list).await?;
+                Place::Group(AppGroup::from(overlay_core::Verdict { list, via }))
+            }
+        };
+        match self.handle().place(caller, place).await {
             Ok(()) => Ok(None),
             Err(Error::Placement(reason)) => Ok(Some(reason)),
             Err(error) => Err(error.into()),
@@ -1402,14 +1421,18 @@ impl AgentService {
         &self,
         request: v1::ImportRulesRequest,
     ) -> Result<v1::RuleImport, Fault> {
-        let (import, adapters_applied) = self
+        let imported = self
             .import_rules_file(&request.content, request.dry_run)
             .await?;
-        Ok(contract::rule_import_to_proto(import, adapters_applied))
+        Ok(contract::rule_import_to_proto(
+            imported.rules,
+            imported.adapters_applied,
+            imported.exceptions_applied,
+        ))
     }
 
-    /// Adds a rules file's rules and adapter rules to the lists (a dry run only reports what it
-    /// would add), and returns what it took and skipped, with how many adapter rules applied.
+    /// Adds a rules file's rules, adapter rules and adapter exceptions to those kept (a dry run
+    /// only reports what it would add), and returns what it took and skipped.
     ///
     /// # Errors
     /// The agent's refusal of the new plan.
@@ -1417,13 +1440,16 @@ impl AgentService {
         &self,
         content: &[u8],
         dry_run: bool,
-    ) -> Result<(RuleImport, u32), Fault> {
+    ) -> Result<ImportedFile, Fault> {
         let mut saved = self.saved().await;
         let mut rules = saved.rules.clone();
         let mut adapter_rules = saved.adapter_rules.clone();
+        let mut exceptions = saved.adapter_exceptions.clone();
         let mut import = rules.import_with(content, &saved.names());
         let adapters = adapter_rules.import(content);
+        let excepted = exceptions.import(content);
         import.skipped.extend(adapters.skipped);
+        import.skipped.extend(excepted.skipped);
         import.skipped.sort_by_key(|skipped| skipped.line);
         if !dry_run && import.added.total() > 0 {
             self.apply_rules(&mut saved, rules).await?;
@@ -1431,7 +1457,68 @@ impl AgentService {
         if !dry_run && adapters.applied > 0 {
             self.apply_adapter_rules(&mut saved, adapter_rules).await?;
         }
-        Ok((import, adapters.applied))
+        if !dry_run && excepted.applied > 0 {
+            self.apply_exceptions(&mut saved, exceptions).await?;
+        }
+        Ok(ImportedFile {
+            rules: import,
+            adapters_applied: adapters.applied,
+            exceptions_applied: excepted.applied,
+        })
+    }
+
+    /// Hands `exceptions` to the agent, then keeps and saves them.
+    async fn apply_exceptions(
+        &self,
+        saved: &mut Saved,
+        exceptions: AdapterExceptions,
+    ) -> Result<(), Fault> {
+        self.handle()
+            .set_adapter_exceptions(exceptions.clone())
+            .await?;
+        saved.adapter_exceptions = exceptions;
+        self.save(saved);
+        Ok(())
+    }
+
+    async fn set_adapter_exception_now(
+        &self,
+        request: v1::SetAdapterExceptionRequest,
+    ) -> Result<v1::AdapterException, Fault> {
+        let asked = request.exception.ok_or(MappingError::Missing {
+            field: "SetAdapterExceptionRequest.exception",
+        })?;
+        let app: AppId = asked.app.parse()?;
+        let adapters: Vec<AdapterId> = asked
+            .adapters
+            .iter()
+            .map(|id| id.parse())
+            .collect::<Result<_, ValidationError>>()?;
+        let exception = AdapterException::new(app, adapters).ok_or_else(|| {
+            Fault::Status(Status::invalid_argument(format!(
+                "an application prefers 1 to {MAX_EXCEPTION_ADAPTERS} adapters"
+            )))
+        })?;
+        let mut saved = self.saved().await;
+        let mut exceptions = saved.adapter_exceptions.clone();
+        if exceptions.set(exception.clone()) {
+            self.apply_exceptions(&mut saved, exceptions).await?;
+        }
+        Ok(exception.into())
+    }
+
+    async fn clear_adapter_exception_now(
+        &self,
+        request: v1::ClearAdapterExceptionRequest,
+    ) -> Result<bool, Fault> {
+        let app: AppId = request.app.parse()?;
+        let mut saved = self.saved().await;
+        let mut exceptions = saved.adapter_exceptions.clone();
+        let cleared = exceptions.clear(&app);
+        if cleared {
+            self.apply_exceptions(&mut saved, exceptions).await?;
+        }
+        Ok(cleared)
     }
 
     /// Hands `rules` to the agent, then keeps and saves them.
@@ -2100,6 +2187,48 @@ impl v1::agent_server::Agent for AgentService {
             self,
             ClearAdapterRuleResponse,
             clear_adapter_rule_response,
+            Cleared,
+            result
+        )
+    }
+
+    async fn list_adapter_exceptions(
+        &self,
+        _request: Request<v1::ListAdapterExceptionsRequest>,
+    ) -> Result<Response<v1::ListAdapterExceptionsResponse>, Status> {
+        let exceptions = self.saved().await.adapter_exceptions.clone();
+        reply!(
+            self,
+            ListAdapterExceptionsResponse,
+            list_adapter_exceptions_response,
+            Exceptions,
+            Ok::<_, Fault>(exceptions.into())
+        )
+    }
+
+    async fn set_adapter_exception(
+        &self,
+        request: Request<v1::SetAdapterExceptionRequest>,
+    ) -> Result<Response<v1::SetAdapterExceptionResponse>, Status> {
+        let result = self.set_adapter_exception_now(request.into_inner()).await;
+        reply!(
+            self,
+            SetAdapterExceptionResponse,
+            set_adapter_exception_response,
+            Exception,
+            result
+        )
+    }
+
+    async fn clear_adapter_exception(
+        &self,
+        request: Request<v1::ClearAdapterExceptionRequest>,
+    ) -> Result<Response<v1::ClearAdapterExceptionResponse>, Status> {
+        let result = self.clear_adapter_exception_now(request.into_inner()).await;
+        reply!(
+            self,
+            ClearAdapterExceptionResponse,
+            clear_adapter_exception_response,
             Cleared,
             result
         )

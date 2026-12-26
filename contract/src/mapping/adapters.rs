@@ -1,12 +1,13 @@
-//! Network adapter rules, and the adapters of the status.
+//! Network adapter rules, the per-app exceptions to them, and the adapters of the status.
 
 use std::num::NonZeroU16;
 
 use shared::{
-    AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip, AdapterStatus,
+    AdapterException, AdapterExceptionStatus, AdapterExceptions, AdapterKind, AdapterRule,
+    AdapterRuleEntry, AdapterRules, AdapterSkip, AdapterStatus, PreferredAdapter, ProfileId,
 };
 
-use super::{EnumField, convert, convert_all, encode_all, number, parse, required};
+use super::{EnumField, convert, convert_all, encode_all, number, parse, parse_all, required};
 use crate::{MappingError, v1};
 
 enum_mapping!(AdapterKind <=> AdapterKind {
@@ -156,6 +157,113 @@ impl TryFrom<v1::AdapterStatus> for AdapterStatus {
                 .transpose()?,
             carries_tunnel: status.carries_tunnel,
             carries_direct: status.carries_direct,
+        })
+    }
+}
+
+impl From<AdapterException> for v1::AdapterException {
+    fn from(exception: AdapterException) -> Self {
+        Self {
+            app: exception.app().to_string(),
+            adapters: exception
+                .adapters()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+        }
+    }
+}
+
+/// Reads an exception; an adapter listed twice keeps its first place.
+impl TryFrom<v1::AdapterException> for AdapterException {
+    type Error = MappingError;
+
+    fn try_from(exception: v1::AdapterException) -> Result<Self, Self::Error> {
+        const ADAPTERS: &str = "AdapterException.adapters";
+        let app = parse(&exception.app, "AdapterException.app")?;
+        Self::new(app, parse_all(&exception.adapters, ADAPTERS)?).ok_or(MappingError::OutOfRange {
+            field: ADAPTERS,
+            value: exception.adapters.len() as u64,
+        })
+    }
+}
+
+impl From<AdapterExceptions> for v1::AdapterExceptions {
+    fn from(exceptions: AdapterExceptions) -> Self {
+        Self {
+            entries: encode_all(exceptions.entries().to_vec()),
+        }
+    }
+}
+
+/// Reads the exceptions as the agent stores them: an application that appears twice keeps its
+/// last one.
+impl TryFrom<v1::AdapterExceptions> for AdapterExceptions {
+    type Error = MappingError;
+
+    fn try_from(exceptions: v1::AdapterExceptions) -> Result<Self, Self::Error> {
+        Ok(Self::from(convert_all::<_, AdapterException>(
+            exceptions.entries,
+        )?))
+    }
+}
+
+impl From<PreferredAdapter> for v1::PreferredAdapter {
+    fn from(adapter: PreferredAdapter) -> Self {
+        Self {
+            id: adapter.id.to_string(),
+            name: adapter.name,
+            present: adapter.present,
+            skipped: adapter.skipped.map(EnumField::encode),
+            failing_hubs: adapter
+                .failing_hubs
+                .iter()
+                .map(ProfileId::to_text)
+                .collect(),
+        }
+    }
+}
+
+impl TryFrom<v1::PreferredAdapter> for PreferredAdapter {
+    type Error = MappingError;
+
+    fn try_from(adapter: v1::PreferredAdapter) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: parse(&adapter.id, "PreferredAdapter.id")?,
+            name: adapter.name,
+            present: adapter.present,
+            skipped: adapter
+                .skipped
+                .map(|skip| AdapterSkip::decode(skip, "PreferredAdapter.skipped"))
+                .transpose()?,
+            failing_hubs: parse_all(&adapter.failing_hubs, "PreferredAdapter.failing_hubs")?,
+        })
+    }
+}
+
+impl From<AdapterExceptionStatus> for v1::AdapterExceptionStatus {
+    fn from(status: AdapterExceptionStatus) -> Self {
+        Self {
+            app: status.app.to_string(),
+            adapters: encode_all(status.adapters),
+            in_use: status.in_use.map(|id| id.to_string()),
+            not_enforceable: status.not_enforceable,
+        }
+    }
+}
+
+impl TryFrom<v1::AdapterExceptionStatus> for AdapterExceptionStatus {
+    type Error = MappingError;
+
+    fn try_from(status: v1::AdapterExceptionStatus) -> Result<Self, Self::Error> {
+        Ok(Self {
+            app: parse(&status.app, "AdapterExceptionStatus.app")?,
+            adapters: convert_all(status.adapters)?,
+            in_use: status
+                .in_use
+                .map(|id| parse(&id, "AdapterExceptionStatus.in_use"))
+                .transpose()?,
+            not_enforceable: status.not_enforceable,
         })
     }
 }

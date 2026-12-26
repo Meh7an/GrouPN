@@ -37,8 +37,8 @@ use std::{
 use contract::BundleHub;
 use serde::{Deserialize, Serialize};
 use shared::{
-    AdapterRules, ClientProfile, Exit, HubProfile, LocalService, Peer, PeerName, Profile,
-    ProfileConflict, ProfileId, ProfileName, ProfileNames, Protocol, RuleLists, Selection,
+    AdapterExceptions, AdapterRules, ClientProfile, Exit, HubProfile, LocalService, Peer, PeerName,
+    Profile, ProfileConflict, ProfileId, ProfileName, ProfileNames, Protocol, RuleLists, Selection,
     ServiceEntry, ServiceLevelOverride, Timestamp, device::DeviceKey, tunnel::Slot,
 };
 use tracing::error;
@@ -108,6 +108,10 @@ pub struct Saved {
     /// in files written before them.
     #[serde(default)]
     pub adapter_rules: AdapterRules,
+    /// The adapters that applications prefer (v0.3 M4.1); absent while there are none. A build
+    /// from before them keeps the field and does nothing for it.
+    #[serde(default, skip_serializing_if = "AdapterExceptions::is_empty")]
+    pub adapter_exceptions: AdapterExceptions,
     /// Whether the user's last word was Connect, so a restart connects again.
     pub connected: bool,
     /// This device's services, announced or hidden; absent in files written before M3.4.
@@ -379,6 +383,7 @@ impl Default for Saved {
             selection: None,
             rules: RuleLists::new(),
             adapter_rules: AdapterRules::new(),
+            adapter_exceptions: AdapterExceptions::new(),
             connected: false,
             services: Vec::new(),
             service_levels: Vec::new(),
@@ -698,6 +703,31 @@ mod tests {
         .unwrap();
         let back: Saved = serde_json::from_value(written).unwrap();
         assert_eq!(back, full_state_0_3());
+    }
+
+    #[test]
+    fn test_adapter_exceptions_are_written_only_when_there_are_some_and_survive_a_rollback() {
+        const FIELD: &str = "adapter_exceptions";
+        let mut state = saved();
+        let plain = serde_json::to_value(&state).unwrap();
+        assert!(plain.get(FIELD).is_none());
+        let wifi = ["wlan0".parse().unwrap()];
+        let exception =
+            shared::AdapterException::new("/usr/bin/firefox".parse().unwrap(), wifi).unwrap();
+        state.adapter_exceptions.set(exception);
+
+        // A build from before them reads the field as unknown and writes it back.
+        let mut fields = match serde_json::to_value(&state).unwrap() {
+            serde_json::Value::Object(fields) => fields,
+            other => panic!("{other}"),
+        };
+        let kept = fields.remove(FIELD).unwrap();
+        let mut older: Saved = serde_json::from_value(serde_json::Value::Object(fields)).unwrap();
+        assert_eq!(older, saved());
+        older.unknown.0.insert(FIELD.to_owned(), kept);
+        let written = serde_json::to_value(&older).unwrap();
+
+        assert_eq!(serde_json::from_value::<Saved>(written).unwrap(), state);
     }
 
     /// What a device from before the setting has until its user switches it.

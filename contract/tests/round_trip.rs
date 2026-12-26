@@ -8,16 +8,17 @@ use contract::{
 };
 use prost::Message;
 use shared::{
-    AccessLevel, AdapterEnforcement, AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules,
-    AdapterSkip, AdapterStatus, AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef,
-    AdminOutcome, AgentStatus, AppEnforcement, AppRuleStatus, AuditEntry, AuditOutcome, CdnPort,
-    CdnSettings, ClientProfile, ConnectionState, DeviceKind, DomainMatch, DomainProblem,
-    EncodedKind, Exit, ExitFailure, ExitHealth, HealthCheck, HostNumber, LabelProblem,
-    LocalService, Overlay, Peer, PeerName, PeerStatus, PhoneApp, PortHealth, Presence,
-    ProcessEntry, ProcessHealth, Profile, ProfileId, ProfileStatus, Protocol, Reachability,
-    RealityPublicKey, RouteState, Routes, RoutingRule, RuleCounts, RuleError, RuleListKind,
-    RuleLists, Selection, ServerEndpoint, ServiceEntry, ServiceSpec, ShortId, StreamHealth,
-    TextProblem, Timestamp, TunnelHealth, ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
+    AccessLevel, AdapterEnforcement, AdapterException, AdapterExceptionStatus, AdapterExceptions,
+    AdapterKind, AdapterRule, AdapterRuleEntry, AdapterRules, AdapterSkip, AdapterStatus,
+    AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AgentStatus,
+    AppEnforcement, AppRuleStatus, AuditEntry, AuditOutcome, CdnPort, CdnSettings, ClientProfile,
+    ConnectionState, DeviceKind, DomainMatch, DomainProblem, EncodedKind, Exit, ExitFailure,
+    ExitHealth, HealthCheck, HostNumber, LabelProblem, LocalService, Overlay, Peer, PeerName,
+    PeerStatus, PhoneApp, PortHealth, PreferredAdapter, Presence, ProcessEntry, ProcessHealth,
+    Profile, ProfileId, ProfileStatus, Protocol, Reachability, RealityPublicKey, RouteState,
+    Routes, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint,
+    ServiceEntry, ServiceSpec, ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth,
+    ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
     api::{
         AddressChangeRequest, AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError,
         AuditLog, CDN_ON_STEP, FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction,
@@ -191,6 +192,29 @@ fn test_agent_status_round_trips_in_every_connection_state() {
                 adapter_status("aa:bb:cc:dd:ee:ff", None, AdapterRule::Never),
             ],
             adapter_enforcement: AdapterEnforcement::Exact,
+            adapter_exceptions: vec![AdapterExceptionStatus {
+                app: "/usr/bin/firefox".parse().unwrap(),
+                adapters: vec![
+                    PreferredAdapter {
+                        id: "wlan0".parse().unwrap(),
+                        name: "wlan0".to_owned(),
+                        present: true,
+                        skipped: Some(AdapterSkip::Failing),
+                        failing_hubs: vec![ProfileId::from_hub_key(WgPublicKey::from_bytes(
+                            [7; 32],
+                        ))],
+                    },
+                    PreferredAdapter {
+                        id: "{3F25}".parse().unwrap(),
+                        name: String::new(),
+                        present: false,
+                        skipped: None,
+                        failing_hubs: Vec::new(),
+                    },
+                ],
+                in_use: Some("{3F25}".parse().unwrap()),
+                not_enforceable: true,
+            }],
             address: Some(Ipv4Addr::new(10, 66, 0, 21)),
             health: Some(healthy_check(StreamHealth::Flowing, PortHealth::Listening)),
             profiles: vec![
@@ -297,6 +321,7 @@ fn test_agent_status_without_a_profile_round_trips() {
         app_rules: AppRuleStatus::default(),
         adapters: Vec::new(),
         adapter_enforcement: AdapterEnforcement::NotYet,
+        adapter_exceptions: Vec::new(),
         address: None,
         health: None,
         profiles: Vec::new(),
@@ -322,6 +347,7 @@ fn test_every_adapter_enforcement_round_trips_in_the_status() {
             app_rules: AppRuleStatus::default(),
             adapters: Vec::new(),
             adapter_enforcement: enforcement,
+            adapter_exceptions: Vec::new(),
             address: None,
             health: None,
             profiles: Vec::new(),
@@ -516,11 +542,37 @@ fn test_a_rule_import_carries_how_many_adapter_rules_it_set() {
         skipped: Vec::new(),
     };
 
-    let message = contract::rule_import_to_proto(import.clone(), 3);
+    let message = contract::rule_import_to_proto(import.clone(), 3, 2);
 
     assert_eq!(message.adapters_applied, 3);
+    assert_eq!(message.exceptions_applied, 2);
     assert_eq!(RuleImport::try_from(message).unwrap(), import);
     assert_eq!(v1::RuleImport::from(import).adapters_applied, 0);
+}
+
+#[test]
+fn test_adapter_exceptions_round_trip_and_a_list_of_none_or_too_many_is_refused() {
+    let firefox = || "/usr/bin/firefox".parse().unwrap();
+    let ids = |count: usize| (0..count).map(|index| format!("eth{index}").parse().unwrap());
+    let exception = AdapterException::new(firefox(), ids(4)).unwrap();
+    let mut exceptions = AdapterExceptions::new();
+    exceptions.set(exception.clone());
+
+    round_trip::<_, v1::AdapterExceptions>(exceptions);
+    let message = v1::AdapterException::from(exception);
+    for adapters in [
+        Vec::new(),
+        (0..5).map(|index| format!("eth{index}")).collect(),
+    ] {
+        let refused = v1::AdapterException {
+            adapters,
+            ..message.clone()
+        };
+        assert!(matches!(
+            AdapterException::try_from(refused),
+            Err(contract::MappingError::OutOfRange { .. })
+        ));
+    }
 }
 
 #[test]
@@ -621,6 +673,7 @@ fn test_a_place_request_carries_its_list_and_the_response_one_of_three_results()
     let request = v1::PlaceCallerRequest {
         list: v1::RuleList::Never.into(),
         profile: None,
+        app: None,
     };
     let decoded = v1::PlaceCallerRequest::decode(request.encode_to_vec().as_slice()).unwrap();
     assert_eq!(

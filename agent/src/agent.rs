@@ -19,13 +19,13 @@ use overlay_core::{
     Mode, RouterInput, RouterPlan, ServicePin, TransportConfig, TunnelState, Verdict, WhenDown,
     active_app_rules,
 };
-use router::{AppGroup, PhysicalPath, Steps};
+use router::{AppGroup, AppPaths, PhysicalPath, Steps};
 use shared::{
-    AdapterEnforcement, AdapterId, AdapterRules, AgentStatus, AppId, AppRuleStatus, CdnEndpoint,
-    ClientProfile, ConnectionState, DomainName, Exit, ExitFailure, ExitHealth, HealthCheck, Host,
-    HubProfile, PortHealth, ProcessEntry, ProcessHealth, Profile, ProfileId, ProfileName,
-    ReconnectCause as Cause, RoutingRule, RuleEntry, RuleListKind, RuleLists, Selection,
-    StreamHealth, Timestamp, TunnelHealth,
+    AdapterEnforcement, AdapterExceptions, AdapterId, AdapterRules, AgentStatus, AppId,
+    AppRuleStatus, CdnEndpoint, ClientProfile, ConnectionState, DomainName, Exit, ExitFailure,
+    ExitHealth, HealthCheck, Host, HubProfile, PortHealth, ProcessEntry, ProcessHealth, Profile,
+    ProfileId, ProfileName, ReconnectCause as Cause, RoutingRule, RuleEntry, RuleListKind,
+    RuleLists, Selection, StreamHealth, Timestamp, TunnelHealth,
     direct::LanAddress,
     method::LOCAL_FRAME_UDP_PORT,
     tunnel::{LinkSpec, Slot},
@@ -164,6 +164,7 @@ pub struct Resumed {
     pub selection: Selection,
     pub rules: RuleLists,
     pub adapter_rules: AdapterRules,
+    pub adapter_exceptions: AdapterExceptions,
     /// Whether the user left it connected: a connect follows at once, so the rules wait for it
     /// instead of taking a router pass of their own.
     pub connect: bool,
@@ -195,6 +196,10 @@ enum Command {
         rules: AdapterRules,
         reply: Reply,
     },
+    SetAdapterExceptions {
+        exceptions: AdapterExceptions,
+        reply: Reply,
+    },
     Connect {
         selection: Option<Selection>,
         reply: Reply,
@@ -216,7 +221,7 @@ enum Command {
     },
     Place {
         caller: Option<Caller>,
-        group: AppGroup,
+        place: Place,
         reply: Reply,
     },
     SetProfiles {
@@ -233,6 +238,15 @@ enum Command {
         held: bool,
         reply: Reply,
     },
+}
+
+/// Where a launcher asks for its process to be placed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// With the applications of a rule list.
+    Group(AppGroup),
+    /// On its own, as this application, which has an adapter exception.
+    App(AppId),
 }
 
 /// The process on the other end of a local connection, as the transport read it from the
@@ -317,6 +331,17 @@ impl AgentHandle {
             .await
     }
 
+    /// Replaces the adapters that applications prefer. New connections follow at once, connected
+    /// or off; the previous exceptions come back when the router refuses the plan the new ones
+    /// need.
+    ///
+    /// # Errors
+    /// As [`set_rules`](Self::set_rules).
+    pub async fn set_adapter_exceptions(&self, exceptions: AdapterExceptions) -> Result<(), Error> {
+        self.call(|reply| Command::SetAdapterExceptions { exceptions, reply })
+            .await
+    }
+
     /// Connects with `selection`, or with the stored one. An exit that does not answer leaves
     /// the agent down and probing, which is not an error.
     ///
@@ -376,19 +401,20 @@ impl AgentHandle {
         .await
     }
 
-    /// Places the calling process in `group`: its traffic, and its children's, follows the
-    /// application rules of that group for as long as it lives. A launcher asks for itself
-    /// before it starts an application, and `caller` is what the connection says it is, `None`
-    /// when the transport could not tell.
+    /// Places the calling process where `place` says: its traffic, and its children's, follows the
+    /// application rules of that group, or the rule and the exception of that application, for as
+    /// long as it lives. A launcher asks for itself before it starts an application, and `caller`
+    /// is what the connection says it is, `None` when the transport could not tell.
     ///
     /// # Errors
     /// [`Error::Placement`] when this agent places no processes, no application rule that acts is
-    /// in `group`, or `caller` is unknown or gone; [`Error::NoProfile`] before an import, since
-    /// the rules act only with a profile; [`Error::Backend`] when the OS refused.
-    pub async fn place(&self, caller: Option<Caller>, group: AppGroup) -> Result<(), Error> {
+    /// in the group, the application has no exception that acts, or `caller` is unknown or gone;
+    /// [`Error::NoProfile`] before an import, since the rules act only with a profile;
+    /// [`Error::Backend`] when the OS refused.
+    pub async fn place(&self, caller: Option<Caller>, place: Place) -> Result<(), Error> {
         self.call(|reply| Command::Place {
             caller,
-            group,
+            place,
             reply,
         })
         .await
@@ -593,6 +619,10 @@ struct State {
     exit_check: Option<Scoped>,
     /// The earliest the adapter failover is ticked again.
     adapter_floor: Option<Instant>,
+    /// The adapters that applications prefer over the device-wide order.
+    exceptions: AdapterExceptions,
+    /// What the router was last told of them.
+    app_paths: AppPaths,
     /// Whether the hub is owed a datagram through WireGuard once wgframe's replaced stream is open.
     nudge_owed: bool,
 }
@@ -681,6 +711,8 @@ impl Default for State {
             adapter_probe: None,
             exit_check: None,
             adapter_floor: None,
+            exceptions: AdapterExceptions::new(),
+            app_paths: AppPaths::default(),
             nudge_owed: false,
         }
     }
@@ -769,6 +801,7 @@ where
             },
             adapters: Vec::new(),
             adapter_enforcement: settings.adapter_enforcement,
+            adapter_exceptions: Vec::new(),
             address: None,
             health: None,
             profiles: Vec::new(),
@@ -962,6 +995,9 @@ where
                 self.set_adapter_rules(rules).await;
                 (Ok(()), reply)
             }
+            Command::SetAdapterExceptions { exceptions, reply } => {
+                (self.set_adapter_exceptions(exceptions).await, reply)
+            }
             Command::Connect { selection, reply } => {
                 let connected = self.connect(selection).await;
                 self.drop_unadopted().await;
@@ -973,9 +1009,9 @@ where
             Command::SetServices { known, reply } => (self.set_services(*known).await, reply),
             Command::Place {
                 caller,
-                group,
+                place,
                 reply,
-            } => (self.place(caller, group).await, reply),
+            } => (self.place(caller, place).await, reply),
             Command::SetProfiles { hub, others, reply } => {
                 (self.set_profiles(hub, others).await, reply)
             }
@@ -996,6 +1032,64 @@ where
         self.apply_adapter_decision(decision).await;
     }
 
+    /// Replaces the adapter exceptions, and puts the previous ones back when the router refuses
+    /// the plan the new ones need.
+    async fn set_adapter_exceptions(&mut self, exceptions: AdapterExceptions) -> Result<(), Error> {
+        let previous = std::mem::replace(&mut self.state.exceptions, exceptions);
+        let Err(cause) = self.apply_exceptions().await else {
+            return Ok(());
+        };
+        warn!(%cause, "the router refused the new exceptions; putting the previous ones back");
+        self.state.exceptions = previous;
+        let restored = self.apply_exceptions().await;
+        if let Err(error) = &restored {
+            warn!(%error, "the router refused the previous exceptions too");
+        }
+        Err(Error::not_applied(&cause, restored))
+    }
+
+    /// Hands the exceptions as they are now to the adapters and to the router, whose plan must
+    /// let it see the applications they name.
+    async fn apply_exceptions(&mut self) -> Result<(), Error> {
+        self.adapters.set_exceptions(self.state.exceptions.clone());
+        self.sync_app_paths();
+        self.apply_router().await
+    }
+
+    /// Tells the router which adapters the applications with an exception use now, when that
+    /// changed.
+    fn sync_app_paths(&mut self) {
+        let paths = self
+            .adapters
+            .app_paths(|app| self.excepts(app), Instant::now().into_std());
+        if paths != self.state.app_paths {
+            info!(paths = ?paths.apps.iter().map(|(_, adapters)| adapters).collect::<Vec<_>>(),
+                "the adapters of applications with an exception changed");
+            self.parts.router.set_app_paths(paths.clone());
+            self.state.app_paths = paths;
+        }
+    }
+
+    /// Whether this agent holds `app` to the adapters its exception prefers.
+    fn excepts(&self, app: &AppId) -> bool {
+        let apps = self.settings.apps;
+        apps.enforcement.is_enforced()
+            && self.settings.adapter_enforcement.is_enforced()
+            && !apps.cannot_enforce(app)
+    }
+
+    /// The applications with an exception that acts here.
+    fn excepted(&self) -> Vec<AppId> {
+        self.state
+            .exceptions
+            .entries()
+            .iter()
+            .map(|exception| exception.app())
+            .filter(|app| self.excepts(app))
+            .cloned()
+            .collect()
+    }
+
     /// Reads the adapters again, after a change of the network.
     async fn refresh_adapters(&mut self) {
         let decision = self.adapters.refresh(Instant::now().into_std());
@@ -1008,16 +1102,29 @@ where
         self.state.exit.target.is_some()
     }
 
-    /// When the adapter failover is ticked next, while it is active.
+    /// When the adapter failover is ticked next, while it is active, or an application's
+    /// preferred adapter that came back may be used, whichever is first.
     fn adapter_due(&self) -> Option<Instant> {
-        if !self.adapters_active() {
-            return None;
-        }
-        let due = Instant::from_std(self.adapters.next_wake()?);
-        Some(self.state.adapter_floor.map_or(due, |floor| due.max(floor)))
+        let failover = self
+            .adapters_active()
+            .then(|| self.adapters.next_wake())
+            .flatten()
+            .map(|due| {
+                let due = Instant::from_std(due);
+                self.state.adapter_floor.map_or(due, |floor| due.max(floor))
+            });
+        let returned = self
+            .adapters
+            .next_path_wake(Instant::now().into_std())
+            .map(Instant::from_std);
+        failover.into_iter().chain(returned).min()
     }
 
     async fn adapter_tick(&mut self) {
+        if !self.adapters_active() {
+            self.sync_app_paths();
+            return;
+        }
         let now = Instant::now();
         self.state.adapter_floor = Some(now + ADAPTER_TICK_FLOOR);
         let decision = self.adapters.tick(now.into_std());
@@ -1033,10 +1140,16 @@ where
         self.apply_adapter_decision(decision).await;
     }
 
-    /// Does what the failover decided: starts a probe, or follows the carrier with the sockets.
-    /// A probe that cannot be made (no exit is held) counts as answered, since the link state is
-    /// all there is to go by then.
-    async fn apply_adapter_decision(&mut self, mut decision: Decision) {
+    /// Does what the failover decided, then has the router follow with the applications that
+    /// prefer adapters of their own.
+    async fn apply_adapter_decision(&mut self, decision: Decision) {
+        self.follow_decision(decision).await;
+        self.sync_app_paths();
+    }
+
+    /// Starts a probe, or follows the carrier with the sockets. A probe that cannot be made (no
+    /// exit is held) counts as answered, since the link state is all there is to go by then.
+    async fn follow_decision(&mut self, mut decision: Decision) {
         for _ in 0..SKIPPED_PROBES {
             log_adapter_decision(&decision);
             let Decision::Probe { adapter, .. } = decision else {
@@ -1122,6 +1235,8 @@ where
 
     async fn resume(&mut self, saved: Resumed) -> Result<(), Error> {
         self.state.rules = saved.rules;
+        self.state.exceptions = saved.adapter_exceptions;
+        self.adapters.set_exceptions(self.state.exceptions.clone());
         self.set_adapter_rules(saved.adapter_rules).await;
         self.refresh_adapters().await;
         self.steps.done("adapters read");
@@ -1364,23 +1479,38 @@ where
         self.apply_router().await
     }
 
-    /// Places a launcher's process in `group`, once the agent has something to mark it for: a
-    /// profile, since the rules act only with one, and an application rule of that group that
-    /// acts.
-    async fn place(&mut self, caller: Option<Caller>, group: AppGroup) -> Result<(), Error> {
+    /// Whether some rule that acts puts applications in `group`.
+    fn has_app_rule(&self, group: AppGroup) -> bool {
+        self.enforced_rules()
+            .entries()
+            .any(|entry| entry.rule.is_app() && AppGroup::from(Verdict::from(entry)) == group)
+    }
+
+    /// The group of `app` alone, when it has an exception that acts.
+    fn own_group(&self, app: &AppId) -> Option<AppGroup> {
+        let excepted = self.excepted().into_iter().find(|named| named == app)?;
+        let always = self.enforced_rules().entries().any(|entry| {
+            entry.list == RuleListKind::Always
+                && matches!(entry.rule, RoutingRule::App(rule) if *rule.id() == excepted)
+        });
+        Some(AppGroup::own(&excepted, always))
+    }
+
+    /// Places a launcher's process where it asks, once the agent has something to mark it for: a
+    /// profile, since the rules act only with one, and an application rule of that group, or an
+    /// exception of that application, that acts.
+    async fn place(&mut self, caller: Option<Caller>, place: Place) -> Result<(), Error> {
         if !self.settings.apps.places_processes() {
             return Err(Error::Placement(PlaceRefusal::NotSupported));
         }
         if self.state.profile.is_none() {
             return Err(Error::NoProfile);
         }
-        let has_rule = self
-            .enforced_rules()
-            .entries()
-            .any(|entry| entry.rule.is_app() && AppGroup::from(Verdict::from(entry)) == group);
-        if !has_rule {
-            return Err(Error::Placement(PlaceRefusal::NoRule));
-        }
+        let group = match place {
+            Place::Group(group) => Some(group).filter(|&group| self.has_app_rule(group)),
+            Place::App(app) => self.own_group(&app),
+        };
+        let group = group.ok_or(Error::Placement(PlaceRefusal::NoRule))?;
         let Some(Caller { pid, uid }) = caller else {
             return Err(Error::Placement(PlaceRefusal::UnknownCaller));
         };
@@ -1450,6 +1580,8 @@ where
                     .get_or_insert_with(|| Instant::now() + NETWORK_SETTLE);
             }
             Signal::AdaptersChanged => self.refresh_adapters().await,
+            // The health pass after every signal publishes the status, which reads them.
+            Signal::AppPathsChanged => {}
         }
     }
 
@@ -2103,7 +2235,7 @@ where
         };
         let hub_addresses = self.hub_addresses();
         let pins = pins::plan_pins(mode, profile.overlay, self.pins(mode));
-        let plan = RouterPlan::new(RouterInput {
+        let input = RouterInput {
             lists: &self.enforced_rules(),
             mode,
             tunnel: if self.state.exit.up {
@@ -2117,7 +2249,8 @@ where
             hub_addresses: &hub_addresses,
             pins: &pins,
             apps_capture_all: self.settings.apps.captures_all(),
-        });
+        };
+        let plan = RouterPlan::with_exceptions(input, self.excepted());
         self.state.captured = None;
         if let Err(error) = self.parts.router.apply(&plan).await {
             self.router_failed(&error);
@@ -2330,7 +2463,9 @@ where
         self.state.exit.target.is_some() && !self.state.exit.up
     }
 
-    fn publish(&self) {
+    fn publish(&mut self) {
+        // The status names the adapters in use now, so the router must know them by then.
+        self.sync_app_paths();
         let state = &self.state;
         let status = AgentStatus {
             connection: state.connection,
@@ -2351,6 +2486,11 @@ where
             app_rules: self.app_rule_status(),
             adapters: self.adapters.status(),
             adapter_enforcement: self.settings.adapter_enforcement,
+            adapter_exceptions: self.adapters.exception_status(
+                &self.parts.router.app_failures(),
+                |app| self.settings.apps.cannot_enforce(app),
+                Instant::now().into_std(),
+            ),
             address: state.profile.as_ref().map(ClientProfile::address),
             health: state.health.clone(),
             profiles: self.profile_statuses(),
@@ -4354,6 +4494,7 @@ mod tests {
                 selection: selection(profile, Exit::Reality),
                 rules: RuleLists::new(),
                 adapter_rules: AdapterRules::new(),
+                adapter_exceptions: AdapterExceptions::new(),
                 connect,
                 left: Left {
                     tunnel: true,
@@ -4658,6 +4799,7 @@ mod tests {
                 selection: selection(Profile::Full, Exit::Reality),
                 rules: RuleLists::new(),
                 adapter_rules: AdapterRules::new(),
+                adapter_exceptions: AdapterExceptions::new(),
                 connect: false,
                 left: Left::default(),
                 known: known_at(shared::AccessLevel::Full),
@@ -4820,6 +4962,7 @@ mod tests {
                 selection: selection(Profile::Full, Exit::Reality),
                 rules: RuleLists::new(),
                 adapter_rules: adapter_rules(&[("eth0", shared::AdapterRule::Never)]),
+                adapter_exceptions: AdapterExceptions::new(),
                 connect: false,
                 left: Left::default(),
                 known: Known::default(),

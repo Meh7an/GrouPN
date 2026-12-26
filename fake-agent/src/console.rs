@@ -9,7 +9,7 @@ use shared::{
 };
 
 use crate::{
-    FakeAgent, Fault, HealthMode, ParseError, Phase,
+    ExceptionFault, FakeAgent, Fault, HealthMode, ParseError, Phase,
     agent::hubs::HubPart,
     lan::{NotOnLan, Probe},
 };
@@ -44,7 +44,11 @@ commands:
                                                  a Linux machine's, or none
   apps exact | best-effort | not-yet             how far app rules are enforced
   adapter-rules exact | best-effort | not-yet    how far adapter rules are enforced
-  status            print the status
+  app-adapter <adapter> down | failing | hub-blocked | ok
+                                                 what is wrong with an adapter for the apps that
+                                                 prefer it, by its name or id
+  app-adapters on | older                        apps may prefer adapters, or an agent before it
+  status           print the status
   help               print this text
   quit               stop the fake agent";
 
@@ -114,6 +118,13 @@ pub enum Command {
     Apps(AppEnforcement),
     /// Says adapter rules are enforced this far.
     AdapterRules(AdapterEnforcement),
+    /// Has something go wrong with an adapter for the apps that prefer it, or mends it.
+    AppAdapter {
+        adapter: String,
+        fault: Option<ExceptionFault>,
+    },
+    /// Knows the adapters apps prefer (`true`), or plays an agent from before them.
+    AppAdapters(bool),
     Status,
     Help,
     Quit,
@@ -201,6 +212,23 @@ impl FromStr for Command {
                 Enforcement::BestEffort => AdapterEnforcement::BestEffort,
                 Enforcement::NotYet => AdapterEnforcement::NotYet,
             }),
+            // An adapter's name may hold spaces ("Ethernet 2").
+            ["app-adapter", name @ .., state] if !name.is_empty() => Self::AppAdapter {
+                adapter: name.join(" "),
+                fault: match *state {
+                    "down" => Some(ExceptionFault::Down),
+                    "failing" => Some(ExceptionFault::Failing),
+                    "hub-blocked" => Some(ExceptionFault::HubBlocked),
+                    "ok" => None,
+                    _ => {
+                        return Err(ParseError::new(format!(
+                            "{state:?} is not down, failing, hub-blocked or ok"
+                        )));
+                    }
+                },
+            },
+            ["app-adapters", "on"] => Self::AppAdapters(true),
+            ["app-adapters", "older"] => Self::AppAdapters(false),
             ["status"] => Self::Status,
             ["help"] => Self::Help,
             ["quit" | "exit"] => Self::Quit,
@@ -455,6 +483,20 @@ pub fn apply(agent: &FakeAgent, command: Command) -> Result<String, Refusal> {
             agent.set_adapter_enforcement(enforcement);
             return Ok(format!("adapter rules {enforcement:?}"));
         }
+        Command::AppAdapter { adapter, fault } => {
+            match fault {
+                Some(fault) => agent.set_exception_fault(&adapter, fault),
+                None => agent.clear_exception_fault(&adapter),
+            }
+            return Ok(format!("{adapter} {fault:?}"));
+        }
+        Command::AppAdapters(known) => {
+            agent.set_has_exceptions(known);
+            return Ok(format!(
+                "app adapters {}",
+                if known { "on" } else { "older" }
+            ));
+        }
         Command::Help => return Ok(HELP.to_owned()),
         Command::Status | Command::Quit => {}
     }
@@ -599,6 +641,17 @@ mod tests {
         assert_eq!(
             "adapter-rules not-yet".parse(),
             Ok(Command::AdapterRules(AdapterEnforcement::NotYet))
+        );
+        assert_eq!(
+            "app-adapter Ethernet 2 hub-blocked".parse(),
+            Ok(Command::AppAdapter {
+                adapter: "Ethernet 2".to_owned(),
+                fault: Some(ExceptionFault::HubBlocked)
+            })
+        );
+        assert_eq!(
+            "app-adapters older".parse(),
+            Ok(Command::AppAdapters(false))
         );
         assert_eq!("exit".parse(), Ok(Command::Quit));
     }
