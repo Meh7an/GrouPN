@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Status, Rules and the import with adapters for apps</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 400px; height: {{t.height}}px; box-sizing: border-box; display: flex; flex-direction: column; background: {{t.win}}; border: 1px solid {{t.edge}}; border-radius: {{t.corner}}px; overflow: hidden; font-family: {{t.font}}; font-size: {{t.size}}px; color: {{t.fg}}">
+  <dc-import name="DeskHead" os="{{os}}" dark="{{dark}}" page="{{page}}" hint-size="100%,52px"></dc-import>
+  <main style="flex-grow: 1; min-height: 0; display: flex; flex-direction: column">
+    <sc-if value="{{status}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 12px; padding: {{t.heroPad}}px 16px 12px">
+        <button style="width: {{t.hero}}px; height: {{t.hero}}px; flex-shrink: 0; border: none; border-radius: 9999px; background: {{status.fill}}; color: {{status.ink}}; font: inherit; font-size: {{t.heroLabel}}px; font-weight: 600; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px"><svg aria-hidden="true" width="{{t.glyph}}" height="{{t.glyph}}" viewBox="0 0 24 24" fill="none" stroke="{{status.ink}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"></path></svg>{{status.action}}</button>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center"><span style="font-size: 28px; line-height: 35px; font-weight: {{t.titleWeight}}">{{status.title}}</span><span style="color: {{t.muted}}">{{status.subtitle}}</span></div>
+        <figure aria-label="Routes now" style="margin: 0; align-self: stretch; box-sizing: border-box; padding: 10px 14px; background: {{t.card}}; border: 1px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 17px">
+          <sc-for list="{{status.routes}}" as="r" hint-placeholder-count="1"><div style="display: flex; align-items: center; gap: 10px"><span aria-hidden="true" style="width: 10px; height: 10px; flex-shrink: 0; border-radius: 9999px; background: {{t.fg}}"></span><span aria-hidden="true" style="width: 56px; flex-shrink: 0; border-top: 3px {{r.line}} {{r.color}}"></span><span aria-hidden="true" style="width: 10px; height: 10px; flex-shrink: 0; box-sizing: border-box; border-radius: 9999px; background: {{r.node}}; border: 2px solid {{r.color}}"></span><span>{{r.label}}</span></div></sc-for>
+        </figure>
+      </div>
+      <div style="margin: 0 16px; background: {{t.card}}; border: 1px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+        <sc-for list="{{status.rows}}" as="row" hint-placeholder-count="3"><div style="display: flex; align-items: center; gap: 12px; min-height: 56px; box-sizing: border-box; padding: 6px 10px 6px 14px; border-top: {{row.divider}}"><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 12px; color: {{t.muted}}">{{row.label}}</span><span style="font-family: {{row.font}}">{{row.value}}</span><sc-if value="{{row.detail}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{row.detail}}</span></sc-if><sc-if value="{{row.apps}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; font-weight: 600">{{row.apps}}</span></sc-if></span><button style="height: {{t.btnH}}px; padding: 0 12px; flex-shrink: 0; border-radius: {{t.btnR}}px; border: 1px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">{{row.action}}</button></div></sc-for>
+      </div>
+    </sc-if>
+    <sc-if value="{{rules}}" hint-placeholder-val="{{ false }}">
+      <p role="status" style="margin: 12px 16px; padding: 10px 12px; background: {{t.sunken}}; border-radius: {{t.cardR}}px; font-size: 13px; line-height: 18px">Connected in Full. Always rules use the VPN; never rules go direct.</p>
+      <ul aria-label="Rules, most specific first" style="list-style: none; margin: 0 16px; padding: 0; background: {{t.card}}; border: 1px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+        <sc-for list="{{rules}}" as="r" hint-placeholder-count="3"><li style="display: flex; align-items: center; gap: 10px; min-height: 62px; box-sizing: border-box; padding: 6px 6px 6px 12px; border-top: {{r.divider}}"><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; box-sizing: border-box; padding: 0 8px; border-radius: 10px; border: 1px solid {{r.color}}; color: {{r.ink}}; font-size: 12px; font-weight: 600; flex-shrink: 0"><span aria-hidden="true" style="width: 14px; border-top: 2px {{r.line}} {{r.color}}"></span>{{r.tag}}</span><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">{{r.value}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{r.kind}}</span><sc-if value="{{r.adapters}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{r.adapters}}</span></sc-if></span><button aria-label="{{r.more}}" style="width: 32px; height: 32px; flex-shrink: 0; border: none; border-radius: {{t.btnR}}px; background: {{r.pressed}}; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.5" stroke-linecap="round"><path d="{{t.dots}}"></path></svg></button></li></sc-for>
+      </ul>
+      <sc-if value="{{menu}}" hint-placeholder-val="{{ true }}"><div role="menu" aria-label="More options for Firefox" style="position: absolute; right: 24px; top: {{t.menuTop}}px; width: 220px; padding: 4px; box-sizing: border-box; background: {{t.card}}; border: 1px solid {{t.fieldLine}}; border-radius: 8px; display: flex; flex-direction: column"><sc-for list="{{menu}}" as="i" hint-placeholder-count="3"><span role="menuitem" style="height: 32px; display: flex; align-items: center; padding: 0 12px">{{i}}</span></sc-for></div></sc-if>
+    </sc-if>
+  </main>
+  <sc-if value="{{mac}}" hint-placeholder-val="{{ false }}"><div style="position: absolute; left: 16px; right: 16px; bottom: 16px"><dc-import name="DeskNav" os="mac" dark="{{dark}}" current="{{page}}" hint-size="100%,62px"></dc-import></div></sc-if>
+  <sc-if value="{{linux}}" hint-placeholder-val="{{ false }}"><dc-import name="DeskNav" os="linux" dark="{{dark}}" current="{{page}}" hint-size="100%,56px"></dc-import></sc-if>
+  <sc-if value="{{d}}" hint-placeholder-val="{{ false }}">
+    <div style="position: absolute; inset: 0; box-sizing: border-box; padding: 16px; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center">
+      <div role="dialog" aria-label="{{d.title}}" style="width: 100%; box-sizing: border-box; padding: 20px; background: {{t.win}}; border: 1px solid {{t.edge}}; border-radius: {{t.dialogR}}px; display: flex; flex-direction: column; gap: 12px">
+        <h3 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 600">{{d.title}}</h3>
+        <sc-for list="{{d.lines}}" as="l" hint-placeholder-count="2"><span style="line-height: 19px">{{l}}</span></sc-for>
+        <sc-if value="{{d.warns}}" hint-placeholder-val="{{ true }}"><div role="note" style="display: flex; gap: 8px; padding: 10px 12px;background: {{t.warnBg}}; border: 1px solid {{t.warn}}; border-radius: {{t.cardR}}px; font-size: 13px; line-height: 18px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.warn}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01"></path></svg><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">This changes more than these apps</span><span>While any app has its own adapters, GrouPN handles all of this device's traffic, also while it is off or in the LAN profile. Connections can be slower, and ping and IPv6 don't work. A short connection can miss the choice.</span></span></div></sc-if>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px"><button style="height: {{t.btnH}}px; padding: 0 16px; border-radius: {{t.btnR}}px; border: 1px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">Cancel</button><button style="height: {{t.btnH}}px; padding: 0 16px; border-radius: {{t.btnR}}px; border: none; background: {{t.accent}}; color: {{t.onAccent}}; font: inherit; font-weight: 600; cursor: pointer">{{d.action}}</button></div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"os":{"editor":"enum","options":["win","mac","linux"],"default":"win"},"dark":{"editor":"boolean","default":false},"view":{"editor":"enum","options":["off","connected","rules","import","import-adapters"],"default":"off"},"$preview":{"width":400,"height":760}}'>
+class Component extends DCLogic {
+renderVals() {
+const os = this.props.os ?? 'win';
+const dark = this.props.dark ?? false;
+const view = this.props.view ?? 'off';
+const row = 'M5 12h.01M12 12h.01M19 12h.01';
+const shape = {
+  win: { height: 760, corner: 8, size: 14, hero: 112, glyph: 28, heroPad: 24, heroLabel: 14, titleWeight: 600, cardR: 6, dialogR: 8, btnH: 32, btnR: 4, menuTop: 212, dots: row, font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif', mono: '\'Cascadia Mono\', ui-monospace, Consolas, monospace' },
+  mac: { height: 860, corner: 16, size: 13, hero: 160, glyph: 38, heroPad: 12, heroLabel: 17, titleWeight: 700, cardR: 14, dialogR: 18, btnH: 30, btnR: 15, menuTop: 188, dots: row, font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif', mono: 'ui-monospace, Menlo, monospace' },
+  linux: { height: 800, corner: 15, size: 14, hero: 112, glyph: 28, heroPad: 18, heroLabel: 14, titleWeight: 800, cardR: 12, dialogR: 15, btnH: 34, btnR: 9, menuTop: 184, dots: 'M12 5h.01M12 12h.01M12 19h.01', font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif', mono: '\'Adwaita Mono\', ui-monospace, monospace' },
+};
+const looks = {
+  win: dark
+    ? { win: '#14181c', edge: '#2e353b', card: '#1d2226', cardLine: '#2e353b', inner: '#2e353b', sunken: '#2e353b', fg: '#e8ecef', muted: '#9aa4ab', ctl: '#2e353b', ctlLine: '#6b7379', fieldLine: '#6b7379', accent: '#e8ecef', onAccent: '#14181c' }
+    : { win: '#f6f7f8', edge: '#dde1e4', card: '#ffffff', cardLine: '#dde1e4', inner: '#eceef0', sunken: '#eceef0', fg: '#15191c', muted: '#545c63', ctl: '#ffffff', ctlLine: '#6b7379', fieldLine: '#6b7379', accent: '#15191c', onAccent: '#ffffff' },
+  mac: dark
+    ? { win: '#1c1e20', edge: '#3a3d40', card: '#26292c', cardLine: '#303437', inner: '#34383b', sunken: '#2f3336', fg: '#e8ecef', muted: '#9aa3aa', ctl: '#34383b', ctlLine: '#4a4f53', fieldLine: '#6f767b', accent: '#0a74e0', onAccent: '#ffffff' }
+    : { win: '#f2f3f4', edge: '#cfd3d6', card: '#ffffff', cardLine: '#e3e6e8', inner: '#eceef0', sunken: '#e6e8ea', fg: '#1d1d1f', muted: '#5c6266', ctl: '#ffffff', ctlLine: '#d3d7da', fieldLine: '#7d8489', accent: '#0a6fd6', onAccent: '#ffffff' },
+  linux: dark
+    ? { win: '#222226', edge: '#38383d', card: '#343438', cardLine: '#343438', inner: '#45454a', sunken: '#3a3a3f', fg: '#ffffff', muted: '#b6b6bb', ctl: '#4a4a4f', ctlLine: '#4a4a4f', fieldLine: '#7d7d84', accent: '#1c71d8', onAccent: '#ffffff' }
+    : { win: '#fafafb', edge: '#d5d5d9', card: '#ffffff', cardLine: '#e2e2e5', inner: '#ebebed', sunken: '#ececee', fg: '#2e2e33', muted: '#5e5e66', ctl: '#e4e4e6', ctlLine: '#e4e4e6', fieldLine: '#7d7d84', accent: '#1c71d8', onAccent: '#ffffff' },
+};
+const t = { ...shape[os], ...looks[os], tunnel: dark ? '#7bcdd9' : '#00646e', direct: dark ? '#8b949b' : '#6b7379', warn: dark ? '#f0b45a' : '#8a5300', warnBg: dark ? '#33291a' : '#fdf3e3' };
+const caps = os !== 'win';
+const dot = ' ' + String.fromCharCode(183) + ' ';
+const divider = (index) => index === 0 ? 'none' : '1px solid ' + t.inner;
+const connected = view === 'connected';
+const isStatus = view === 'off' || connected;
+const through = (label) => ({ line: 'solid', color: t.tunnel, node: t.tunnel, label });
+const direct = (label) => ({ line: 'dashed', color: t.direct, node: 'transparent', label });
+const status = {
+  fill: connected ? t.tunnel : t.fg,
+  ink: connected ? (dark ? '#001f23' : '#ffffff') : t.win,
+  action: connected ? 'Disconnect' : 'Connect',
+  title: connected ? 'Connected' : 'Off' + dot + '2 app adapters active',
+  subtitle: connected ? 'Full profile' + dot + 'since 09:14' : 'Nothing goes through the VPN',
+  routes: connected
+    ? [through('LAN' + dot + 'through the VPN'), through('Internet' + dot + 'through REALITY')]
+    : [direct('Everything' + dot + 'direct')],
+  rows: [
+    { label: 'Network', value: 'Ethernet', detail: connected ? 'Carries the tunnel and direct traffic' : 'Carries direct traffic', apps: '2 apps have their own adapters', action: 'Adapters', font: 'inherit' },
+    { label: cap(caps, 'My address'), value: '10.66.0.21', detail: connected ? '' : 'Reachable by peers once you connect', apps: '', action: caps ? 'Copy Address' : 'Copy address', font: t.mono },
+    { label: caps ? 'Exit Route' : 'Exit route', value: 'REALITY', detail: '', apps: '', action: caps ? 'Change…' : 'Change exit route', font: 'inherit' },
+  ].map((item, index) => ({ ...item, divider: divider(index) })),
+};
+const where = { win: 'C:\\...\\firefox.exe', mac: '/Applications/Firefox.app', linux: '/usr/bin/firefox' }[os];
+const rules = [
+  { tag: 'Always', value: 'Firefox', kind: 'App' + dot + where, adapters: 'Prefers Wi-Fi', open: true },
+  { tag: 'Never', value: 'media.example.com', kind: 'And subdomains' + dot + 'overrides example.com' },
+  { tag: 'Always', value: 'example.com', kind: 'And subdomains' },
+].map((rule, index) => ({
+  adapters: '', ...rule, divider: divider(index), more: 'More options for ' + rule.value, pressed: rule.open ? t.sunken : 'transparent',
+  color: rule.tag === 'Always' ? t.tunnel : t.direct, ink: rule.tag === 'Always' ? t.tunnel : t.muted, line: rule.tag === 'Always' ? 'solid' : 'dashed',
+}));
+const onlyAdapters = view === 'import-adapters';
+return {
+  os, dark, t,
+  mac: os === 'mac', linux: os === 'linux',
+  page: isStatus ? 'status' : 'rules',
+  status: isStatus ? status : null,
+  rules: isStatus ? null : rules,
+  menu: view !== 'rules' ? null : [
+    'Move to Never via VPN',
+    caps ? 'Adapters for This App…' : 'Adapters for this app…',
+    'Remove Firefox',
+  ],
+  d: view.startsWith('import') ? {
+    title: 'Import rules from rules.txt?', warns: os !== 'linux',
+    lines: onlyAdapters
+      ? ['There are no new always or never rules in this file.', 'Rules for 2 adapters and the adapters of 1 app will be set. An adapter this device doesn\'t have waits until it is connected.']
+      : ['3 new rules will be added: 2 to Always via VPN, 1 to Never via VPN.', 'The adapters of 2 apps will be set. An adapter this device doesn\'t have waits until it is connected.'],
+    action: onlyAdapters ? (caps ? 'Import Adapters' : 'Import adapters') : (caps ? 'Import 3 Rules' : 'Import 3 rules'),
+  } : null,
+};
+function cap(on, text) {
+  return on ? text.replace('address', 'Address') : text;
+}
+}
+}
+</script>
+</body>
+</html>

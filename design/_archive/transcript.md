@@ -89,3 +89,19 @@ Change mode, on local renders of the sheets; no canvas was made.
 | UI lint, `lint_ui.py` over 8 files | 0 errors, 0 warnings |
 | Render | All six sheets seen in a local render; no overflow, with four hubs and long names. Fixed after: the wide macOS list did not match its page |
 | Not run | Large text, keyboard and screen reader (M3.5b), separate evaluator, copy lint |
+
+## Adapters for apps (v0.3 M4.2a, 2026-12-26)
+
+Spec mode, on local renders of the sheets; no canvas was made. Today's Adapters page, built in v0.2, was recorded with it.
+
+| Stage | Question | Shown | Answer |
+|---|---|---|---|
+| S7, S16, S17 | Where does it live, what is it called, where is the warning, what does off say? | The M4.2 gate, with a recommendation each | "All recommended" |
+| S20 | Do you approve these screens? | Six sheets, with four choices listed to check | "Approve all" |
+
+| Check | Result |
+|---|---|
+| Contrast, `contrast.py --pairs` | 36 of 36 |
+| UI lint, `lint_ui.py` over 8 files | 0 errors, 0 warnings |
+| Render | All six sheets seen in a local render; no text cut off. Fixed before showing: the off title wrapped, a menu covered its row, and a Linux row said two things at once |
+| Not run | Large text, keyboard and screen reader (M4.2b), separate evaluator, copy lint |

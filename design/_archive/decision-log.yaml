@@ -897,3 +897,98 @@ records:
     status: active
     supersedes: null
     date: 2026-12-25
+  - id: D048
+    stage: S7
+    title: Where an app's own adapters live
+    question: "Where does a user choose the adapters that one app prefers?"
+    axis: "place"
+    options: [adapters-page.with-a-way-in-from-rules, adapters-page.only, rules-page]
+    recommended: adapters-page.with-a-way-in-from-rules
+    choice: adapters-page.with-a-way-in-from-rules
+    modules: []
+    values: ["page=a second part of Network adapters, under the adapters", "row=the app, what it prefers, what it uses now, and why when that isn't the first", "dialog=two steps, the app and then one to four adapters in order", "order=buttons and Alt+Up or Alt+Down, no dragging", "rules=an app rule's menu opens the same dialog", "older_service=nothing of it shows", "android=has none"]
+    reason: "An app that only prefers an adapter has no rule, so it has no place on Rules. On Linux the rule and the adapters must name the app alike, and the way in from Rules guarantees it."
+    decided_by: user
+    door: two-way
+    depends_on: []
+    constrains: []
+    revisit_if: "Android gets adapters for apps."
+    status: active
+    supersedes: null
+    date: 2026-12-26
+  - id: D049
+    stage: S17
+    title: The word for an app's own adapters
+    question: "What do the apps call an adapter exception?"
+    axis: null
+    options: [word.adapters-for-apps, word.app-exceptions]
+    recommended: word.adapters-for-apps
+    choice: word.adapters-for-apps
+    modules: []
+    values: ["title=Adapters for apps", "verbs=an app prefers adapters and uses one now", "device_order=the order on the page, which every other app follows"]
+    reason: "Exception is the contract's word and doesn't say what the setting does."
+    decided_by: user
+    door: two-way
+    depends_on: [D048]
+    constrains: []
+    revisit_if: null
+    status: active
+    supersedes: null
+    date: 2026-12-26
+  - id: D050
+    stage: S16
+    title: Warning before the first app
+    question: "On Windows and macOS all of the device's traffic goes through GrouPN while any app has its own adapters. Where does the user learn that?"
+    axis: null
+    options: [warning.in-the-dialog, warning.second-dialog]
+    recommended: warning.in-the-dialog
+    choice: warning.in-the-dialog
+    modules: []
+    values: ["dialog=above the main button, for the first app only", "import=in the preview, when the file brings the first app", "page=a standing note while any app is listed", "linux=none, its dialog says to quit the app and open it again"]
+    reason: "It changes the whole device, so it is said before the user commits, without one more click."
+    decided_by: user
+    door: two-way
+    depends_on: [D048]
+    constrains: []
+    revisit_if: "The agent no longer takes all of the device's traffic for it."
+    status: active
+    supersedes: null
+    date: 2026-12-26
+  - id: D051
+    stage: S16
+    title: Off with adapters for apps
+    question: "What do Status and the tray say while GrouPN is off and apps have their own adapters?"
+    axis: null
+    options: [off.in-the-title, off.network-row-only]
+    recommended: off.in-the-title
+    choice: off.in-the-title
+    modules: []
+    values: ["title=Off, 2 app adapters active; always rules and kept services come first", "subtitle=Nothing goes through the VPN", "network_row=2 apps have their own adapters, in every state", "tray=the off-with-rules icon, the first line and the tooltip"]
+    reason: "GrouPN is off but not idle, and on Windows and macOS the device can be slower. The first wording wrapped onto a second line, so it was shortened."
+    decided_by: user
+    door: two-way
+    depends_on: [D048]
+    constrains: []
+    revisit_if: null
+    status: active
+    supersedes: null
+    date: 2026-12-26
+  - id: D052
+    stage: S20
+    title: Adapters for apps, verify and approve
+    question: "Do you approve these screens?"
+    axis: null
+    options: []
+    recommended: null
+    choice: approved
+    modules: []
+    values: ["contrast=36 of 36 pairs pass (light, dark, high contrast)", "lint_ui=0 errors, 0 warnings over 8 files", "render=all six sheets seen in a local render, no text cut off", "not_run=large text, keyboard and screen reader (checked in the apps, M4.2b), copy_lint (not usable on .dc.html), separate evaluator"]
+    reason: "Mehran: Approve all."
+    decided_by: user
+    door: one-way
+    depends_on: [D048, D049, D050, D051]
+    constrains: []
+    revisit_if: "A change request reopens a stage (change mode)."
+    status: active
+    supersedes: null
+    date: 2026-12-26

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Adapters for apps: tray and menu bar while off</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1240px; height: 440px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-size: 13px">
+  <sc-for list="{{trays}}" as="m" hint-placeholder-count="3">
+    <section style="width: 360px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px">
+      <h2 style="margin: 0; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; font-size: 14px; font-weight: 600">{{m.title}}</h2>
+      <div style="display: flex; align-items: center; gap: 10px; font-family: {{m.font}}">
+        <span role="img" aria-label="{{m.tip}}" style="width: 32px; height: 32px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: {{m.bar}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="{{m.ink}}" stroke-width="1.5" stroke-linecap="round"><path d="M11.302 4.698A4.67 4.67 0 1 1 4.698 4.698" stroke-dasharray="0.75 3"></path><path d="M8 2V6.4"></path><circle cx="8" cy="8" r="1.6" fill="{{m.ink}}" stroke="none"></circle></svg></span>
+        <span style="padding: 6px 10px; font-size: 12px; line-height: 16px; background: {{m.bg}}; color: {{m.fg}}; border: 1px solid {{m.line}}; border-radius: 4px">{{m.tip}}</span>
+      </div>
+      <div role="menu" aria-label="GrouPN" style="width: 320px; box-sizing: border-box; padding: 4px; background: {{m.bg}}; border: 1px solid {{m.line}}; border-radius: {{m.r}}px; display: flex; flex-direction: column; font-family: {{m.font}}; color: {{m.fg}}">
+        <sc-for list="{{m.items}}" as="i" hint-placeholder-count="8"><div style="display: flex; flex-direction: column"><sc-if value="{{i.rule}}" hint-placeholder-val="{{ false }}"><span role="separator" style="height: 1px; margin: 4px 0; background: {{m.rule}}"></span></sc-if><span role="menuitem" aria-disabled="{{i.disabled}}" style="height: 28px; display: flex; align-items: center; padding: 0 10px 0 24px; white-space: nowrap; color: {{i.color}}"><span style="flex-grow: 1">{{i.label}}</span><sc-if value="{{i.sub}}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{i.color}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></sc-if></span></div></sc-for>
+      </div>
+    </section>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1240,"height":440}}'>
+class Component extends DCLogic {
+renderVals() {
+const dot = ' ' + String.fromCharCode(183) + ' ';
+const menu = (caps, look, line, tip, several) => {
+  const item = (label, more) => ({ label, disabled: 'false', color: look.fg, sub: false, rule: false, ...more });
+  return {
+    ...look, tip,
+    items: [
+      item('GrouPN' + dot + line, { disabled: 'true', color: look.muted }),
+      item(several ? 'Connect home' : 'Connect', { rule: true }),
+      several ? item('Hubs', { sub: true }) : null,
+      item('Profile', { sub: true }),
+      item(caps ? 'Exit Route' : 'Exit route', { sub: true }),
+      item(caps ? 'Copy My Address' : 'Copy my address', { rule: true }),
+      item('Open GrouPN'),
+      item('Quit GrouPN', { rule: true }),
+    ].filter(Boolean),
+  };
+};
+const active = '2 app adapters active';
+const tip = '2 apps have their own adapters.';
+return {
+  trays: [
+    menu(false, { title: 'Windows', font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif', bar: '#e9ebed', ink: '#15191c', bg: '#f9f9f9', line: '#c8ccd0', rule: '#dde1e4', fg: '#15191c', muted: '#636b72', r: 8 }, 'Off' + dot + active, 'GrouPN: off. ' + tip, false),
+    menu(true, { title: 'macOS, two hubs, the selected one off', font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif', bar: '#333b40', ink: '#ffffff', bg: '#333b40', line: '#4a5358', rule: '#4a5358', fg: '#e8ecef', muted: '#a9b3b9', r: 14 }, 'home is off' + dot + active, 'GrouPN: home is off. ' + tip, true),
+    menu(true, { title: 'Linux', font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif', bar: '#1b1b1e', ink: '#ffffff', bg: '#fcfcfc', line: '#c8ccd0', rule: '#dde1e4', fg: '#15191c', muted: '#636b72', r: 6 }, 'Off' + dot + active, 'GrouPN: off. ' + tip, false),
+  ],
+};
+}
+}
+</script>
+</body>
+</html>

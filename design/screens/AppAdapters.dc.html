@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Network adapters, with adapters for apps</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+input::placeholder{color:inherit;opacity:0.75}
+</style>
+</helmet>
+<div style="position: relative; width: 400px; height: {{t.height}}px; box-sizing: border-box; display: flex; flex-direction: column; background: {{t.win}}; border: {{t.edgeW}}px solid {{t.edge}}; border-radius: {{t.corner}}px; overflow: hidden; font-family: {{t.font}}; font-size: {{t.size}}px; color: {{t.fg}}">
+  <dc-import name="Head" os="{{os}}" theme="{{theme}}" page="{{headPage}}" name-of-peer="{{headTitle}}" hint-size="100%,52px"></dc-import>
+  <main style="flex-grow: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 8px 16px 16px">
+    <sc-if value="{{top}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <sc-if value="{{pageTitle}}" hint-placeholder-val="{{ true }}"><h3 style="margin: 0; font-size: 20px; line-height: 27px; font-weight: 600">{{pageTitle}}</h3></sc-if>
+        <span style="line-height: 19px; color: {{t.muted}}">GrouPN tries these in order. The first one that works carries the tunnel and direct traffic.</span>
+      </div>
+      <div style="display: flex; gap: 8px; padding: 10px 12px; background: {{t.sunken}}; border: {{t.noteLine}}; border-radius: {{t.cardR}}px; font-size: 13px; line-height: 18px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><path d="{{icons.info}}"></path></svg><span>{{enforcement}}</span></div>
+      <div role="list" aria-label="{{listName}}" style="background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+        <sc-for list="{{adapters}}" as="a" hint-placeholder-count="3">
+          <div role="listitem" style="display: flex; align-items: center; gap: 12px; min-height: 64px; box-sizing: border-box; padding: 6px 8px 6px 14px; border-top: {{a.divider}}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="{{a.ink}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="{{a.icon}}"></path></svg><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column"><span style="font-weight: 600">{{a.name}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{a.rule}}</span><span style="font-size: 12px; line-height: 16px; font-weight: {{a.weight}}; color: {{a.stateInk}}">{{a.state}}</span></span><sc-if value="{{mac}}" hint-placeholder-val="{{ false }}"><button aria-label="{{a.menuName}}" style="height: 28px; padding: 0 12px; flex-shrink: 0; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">{{a.choice}}</button></sc-if><sc-if value="{{dotted}}" hint-placeholder-val="{{ true }}"><button aria-label="{{a.menuName}}" style="width: 32px; height: 32px; flex-shrink: 0; border: none; border-radius: {{t.btnR}}px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.5" stroke-linecap="round"><path d="{{t.dots}}"></path></svg></button></sc-if></div>
+        </sc-for>
+      </div>
+    </sc-if>
+    <div style="margin-top: {{t.gapTop}}px; display: flex; flex-direction: column; gap: 4px">
+      <h4 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 600">{{sectionTitle}}</h4>
+      <span style="line-height: 19px; color: {{t.muted}}">An app can prefer adapters of its own, such as Wi-Fi for one program. Everything else keeps the device's order.</span>
+    </div>
+    <sc-if value="{{standing}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; gap: 8px; padding: 10px 12px; background: {{t.sunken}}; border: {{t.noteLine}}; border-radius: {{t.cardR}}px; font-size: 13px; line-height: 18px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><path d="{{icons.info}}"></path></svg><span>{{standing}}</span></div>
+    </sc-if>
+    <sc-if value="{{apps}}" hint-placeholder-val="{{ true }}">
+      <div role="list" aria-label="{{sectionTitle}}" style="background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+        <sc-for list="{{apps}}" as="p" hint-placeholder-count="2">
+          <div role="listitem" aria-label="{{p.spoken}}" style="display: flex; align-items: center; gap: 12px; min-height: 64px; box-sizing: border-box; padding: 8px 8px 8px 12px; border-top: {{p.divider}}"><span aria-hidden="true" style="width: 24px; height: 24px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 6px; background: {{t.sunken}}; border: {{t.noteLine}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{icons.app}}"></path></svg></span><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">{{p.name}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{p.prefers}}</span><sc-if value="{{p.uses}}" hint-placeholder-val="{{ true }}"><span style="font-size: 12px; line-height: 16px; font-weight: 600">{{p.uses}}</span></sc-if><sc-if value="{{p.why}}" hint-placeholder-val="{{ false }}"><span style="display: flex; gap: 4px; font-size: 12px; line-height: 16px; color: {{p.tone}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{p.tone}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 2px"><path d="{{p.icon}}"></path></svg><span>{{p.why}}</span></span></sc-if></span><button aria-label="{{p.more}}" style="width: 32px; height: 32px; flex-shrink: 0; border: none; border-radius: {{t.btnR}}px; background: {{p.pressed}}; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.5" stroke-linecap="round"><path d="{{t.dots}}"></path></svg></button></div>
+        </sc-for>
+      </div>
+    </sc-if>
+    <sc-if value="{{menu}}" hint-placeholder-val="{{ false }}">
+      <div role="menu" aria-label="More for Firefox" style="align-self: flex-end; width: 208px; margin-top: -8px; padding: 4px; box-sizing: border-box; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.ctlLine}}; border-radius: 8px; display: flex; flex-direction: column"><sc-for list="{{menu}}" as="i" hint-placeholder-count="2"><span role="menuitem" style="height: 32px; display: flex; align-items: center; padding: 0 12px">{{i}}</span></sc-for></div>
+    </sc-if>
+    <button style="align-self: flex-start; height: {{t.btnH}}px; padding: 0 16px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; flex-shrink: 0; cursor: pointer">{{addApp}}</button>
+  </main>
+  <sc-if value="{{dialog}}" hint-placeholder-val="{{ false }}">
+    <div style="position: absolute; inset: 0; box-sizing: border-box; padding: 16px; background: {{t.scrim}}; display: flex; align-items: center; justify-content: center">
+      <div role="dialog" aria-label="{{d.title}}" style="width: 100%; box-sizing: border-box; padding: 20px; background: {{t.win}}; border: {{t.edgeW}}px solid {{t.edge}}; border-radius: {{t.dialogR}}px; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; flex-direction: column; gap: 4px"><h3 style="margin: 0; font-size: {{t.titleSize}}px; line-height: 26px; font-weight: 600; text-align: {{t.titleAlign}}">{{d.title}}</h3><sc-if value="{{d.intro}}" hint-placeholder-val="{{ true }}"><span style="line-height: 19px; color: {{t.muted}}">{{d.intro}}</span></sc-if></div>
+        <sc-if value="{{d.pick}}" hint-placeholder-val="{{ false }}">
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px">{{d.searchLabel}}<input type="search" placeholder="{{d.searchHint}}" style="height: {{t.btnH}}px; box-sizing: border-box; padding: 0 12px; border-radius: {{t.fieldR}}px; border: {{t.edgeW}}px solid {{t.fieldLine}}; background: {{t.field}}; font: inherit; color: {{t.fg}}"></label>
+          <div role="listbox" aria-label="Apps on this device" style="background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; overflow: hidden; display: flex; flex-direction: column">
+            <sc-for list="{{d.pick}}" as="p" hint-placeholder-count="4"><div role="option" aria-selected="{{p.selected}}" aria-disabled="{{p.disabled}}" style="display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 6px 12px; border-left: 3px solid {{p.bar}}; border-top: {{p.divider}}; background: {{p.bg}}; color: {{p.ink}}"><span aria-hidden="true" style="width: 24px; height: 24px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 6px; background: {{t.sunken}}; border: {{t.noteLine}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{icons.app}}"></path></svg></span><span style="min-width: 0; display: flex; flex-direction: column"><span>{{p.name}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}; overflow-wrap: anywhere">{{p.line}}</span></span></div></sc-for>
+          </div>
+          <button style="align-self: flex-start; height: {{t.btnH}}px; padding: 0 16px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">{{d.browse}}</button>
+        </sc-if>
+        <sc-if value="{{d.chosen}}" hint-placeholder-val="{{ true }}">
+          <div role="list" aria-label="{{d.listName}}" style="background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+            <sc-for list="{{d.chosen}}" as="c" hint-placeholder-count="2"><div role="listitem" aria-label="{{c.spoken}}" style="display: flex; align-items: center; gap: 8px; min-height: 52px; box-sizing: border-box; padding: 6px 6px 6px 12px; border-top: {{c.divider}}"><span aria-hidden="true" style="width: 14px; font-weight: 600; font-variant-numeric: tabular-nums">{{c.place}}</span><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column"><span style="font-weight: 600">{{c.name}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{c.state}}</span></span><span style="display: flex; flex-shrink: 0"><sc-for list="{{c.buttons}}" as="b" hint-placeholder-count="3"><button aria-label="{{b.label}}" aria-disabled="{{b.off}}" style="width: 32px; height: 32px; border: none; border-radius: {{t.btnR}}px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; outline: {{b.focus}}; outline-offset: -2px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{b.ink}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="{{b.icon}}"></path></svg></button></sc-for></span></div></sc-for>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 6px"><button aria-haspopup="menu" aria-disabled="{{d.isFull}}" style="align-self: flex-start; height: {{t.btnH}}px; padding: 0 12px 0 16px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{d.addInk}}; font: inherit; cursor: pointer; display: flex; align-items: center; gap: 8px">{{d.addAdapter}}<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{d.addInk}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg></button><sc-if value="{{d.options}}" hint-placeholder-val="{{ false }}"><div role="menu" aria-label="{{d.addAdapter}}" style="width: 264px; padding: 4px; box-sizing: border-box; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.ctlLine}}; border-radius: 8px; display: flex; flex-direction: column"><sc-for list="{{d.options}}" as="o" hint-placeholder-count="3"><span role="menuitem" style="min-height: 44px; display: flex; flex-direction: column; justify-content: center; padding: 0 12px"><span>{{o.name}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{o.state}}</span></span></sc-for></div></sc-if><sc-if value="{{d.limit}}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; line-height: 18px; color: {{t.muted}}">{{d.limit}}</span></sc-if></div>
+        </sc-if>
+        <sc-if value="{{d.warning}}" hint-placeholder-val="{{ false }}">
+          <div role="note" style="display: flex; gap: 8px; padding: 10px 12px; background: {{t.warnBg}}; border: {{t.edgeW}}px solid {{t.warn}}; border-radius: {{t.cardR}}px; font-size: 13px; line-height: 18px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.warn}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><path d="{{icons.warn}}"></path></svg><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">{{d.warning.title}}</span><span>{{d.warning.body}}</span></span></div>
+        </sc-if>
+        <sc-if value="{{d.note}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; gap: 8px; padding: 10px 12px; background: {{t.sunken}}; border: {{t.noteLine}}; border-radius: {{t.cardR}}px; font-size: 13px; line-height: 18px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><path d="{{icons.info}}"></path></svg><span>{{d.note}}</span></div>
+        </sc-if>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px"><button style="height: {{t.btnH}}px; padding: 0 16px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">Cancel</button><button style="height: {{t.btnH}}px; padding: 0 16px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.accent}}; background: {{t.accent}}; color: {{t.onAccent}}; font: inherit; font-weight: 600; cursor: pointer">{{d.action}}</button></div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"os":{"editor":"enum","options":["win","mac","linux"],"default":"win"},"theme":{"editor":"enum","options":["light","dark","contrast"],"default":"light"},"view":{"editor":"enum","options":["none","apps","menu","problems","blocked"],"default":"apps"},"dialog":{"editor":"enum","options":["","pick","first","order","full"],"default":""},"tall":{"editor":"number","default":0},"$preview":{"width":400,"height":760}}'>
+class Component extends DCLogic {
+renderVals() {
+const os = this.props.os ?? 'win';
+const theme = this.props.theme ?? 'light';
+const view = this.props.view ?? 'apps';
+const dialog = this.props.dialog ?? '';
+const tall = Number(this.props.tall ?? 0);
+const dark = theme === 'dark';
+const row = 'M5 12h.01M12 12h.01M19 12h.01';
+const shape = {
+  win: { height: 760, corner: 8, size: 14, cardR: 6, dialogR: 8, btnH: 32, btnR: 4, fieldR: 4, titleSize: 20, titleAlign: 'left', dots: row, font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif' },
+  mac: { height: 860, corner: 16, size: 13, cardR: 14, dialogR: 18, btnH: 30, btnR: 16, fieldR: 15, titleSize: 15, titleAlign: 'left', dots: row, font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' },
+  linux: { height: 800, corner: 15, size: 14, cardR: 12, dialogR: 15, btnH: 34, btnR: 9, fieldR: 9, titleSize: 15, titleAlign: 'center', dots: 'M12 5h.01M12 12h.01M12 19h.01', font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif' },
+};
+const looks = {
+  win: dark
+    ? { win: '#14181c', edge: '#2e353b', card: '#1d2226', cardLine: '#2e353b', inner: '#2e353b', sunken: '#2e353b', fg: '#e8ecef', muted: '#9aa4ab', ctl: '#2e353b', ctlLine: '#6b7379', field: '#1d2226', fieldLine: '#6b7379', accent: '#e8ecef', onAccent: '#14181c' }
+    : { win: '#f6f7f8', edge: '#dde1e4', card: '#ffffff', cardLine: '#dde1e4', inner: '#eceef0', sunken: '#eceef0', fg: '#15191c', muted: '#545c63', ctl: '#ffffff', ctlLine: '#6b7379', field: '#ffffff', fieldLine: '#6b7379', accent: '#15191c', onAccent: '#ffffff' },
+  mac: dark
+    ? { win: '#1c1e20', edge: '#3a3d40', card: '#26292c', cardLine: '#303437', inner: '#34383b', sunken: '#2f3336', fg: '#e8ecef', muted: '#9aa3aa', ctl: '#34383b', ctlLine: '#4a4f53', field: '#26292c', fieldLine: '#6f767b', accent: '#0a74e0', onAccent: '#ffffff' }
+    : { win: '#f2f3f4', edge: '#cfd3d6', card: '#ffffff', cardLine: '#e3e6e8', inner: '#eceef0', sunken: '#e6e8ea', fg: '#1d1d1f', muted: '#5c6266', ctl: '#ffffff', ctlLine: '#d3d7da', field: '#ffffff', fieldLine: '#7d8489', accent: '#0a6fd6', onAccent: '#ffffff' },
+  linux: dark
+    ? { win: '#222226', edge: '#38383d', card: '#343438', cardLine: '#343438', inner: '#45454a', sunken: '#3a3a3f', fg: '#ffffff', muted: '#b6b6bb', ctl: '#4a4a4f', ctlLine: '#4a4a4f', field: '#343438', fieldLine: '#7d7d84', accent: '#1c71d8', onAccent: '#ffffff' }
+    : { win: '#fafafb', edge: '#d5d5d9', card: '#ffffff', cardLine: '#e2e2e5', inner: '#ebebed', sunken: '#ececee', fg: '#2e2e33', muted: '#5e5e66', ctl: '#e4e4e6', ctlLine: '#e4e4e6', field: '#ffffff', fieldLine: '#7d7d84', accent: '#1c71d8', onAccent: '#ffffff' },
+};
+const contrast = theme === 'contrast'
+  ? { win: '#ffffff', edge: '#15191c', cardLine: '#15191c', inner: '#15191c', sunken: '#ffffff', muted: '#15191c', ctlLine: '#15191c', fieldLine: '#15191c', noteLine: '2px solid #15191c', edgeW: 2, warn: '#15191c', warnBg: '#ffffff' }
+  : {};
+const t = {
+  edgeW: 1, noteLine: '0 solid transparent', scrim: 'rgba(0,0,0,0.45)',
+  warn: dark ? '#f0b45a' : '#8a5300', warnBg: dark ? '#33291a' : '#fdf3e3',
+  ...shape[os], ...looks[os], ...contrast,
+};
+if (tall) t.height = tall;
+
+const caps = os !== 'win';
+const cased = (plain, title) => caps ? title : plain;
+const divider = (index) => index === 0 ? 'none' : t.edgeW + 'px solid ' + t.inner;
+const dot = ' ' + String.fromCharCode(183) + ' ';
+const second = { win: 'Ethernet 2', mac: 'USB LAN', linux: 'USB Ethernet' }[os];
+const icons = {
+  info: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 16v-4M12 8h.01',
+  warn: 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01',
+  app: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM2 9h20M6 6.5h.01M9 6.5h.01',
+  wired: 'M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM5 16v-4h14v4M12 12V8',
+  wifi: 'M12 20h.01M2 8.82a15 15 0 0 1 20 0M5 12.859a10 10 0 0 1 14 0M8.5 16.429a5 5 0 0 1 7 0',
+};
+
+const system = (name) => name ? name + dot : '';
+const ids = { win: ['', '', ''], mac: ['en8', 'en0', 'en7'], linux: ['enp0s5', 'wlp2s0', 'enx0a1b'] }[os];
+const adapters = [
+  ['Ethernet', 'wired', system(ids[0]) + 'Automatic', 'In use: tunnel and direct traffic', true, 'Automatic'],
+  ['Wi-Fi', 'wifi', system(ids[1]) + 'Automatic', 'Ready', false, 'Automatic'],
+  [second, 'wired', system(ids[2]) + 'Never', 'Skipped: set to never', false, 'Never'],
+];
+
+const prefers = (...names) => 'Prefers ' + names.join(', then ');
+const fallback = 'Uses the device\'s order now';
+const quit = 'Running now. Quit it and open it again so this applies.';
+const views = {
+  none: [],
+  apps: [
+    { name: 'Firefox', prefers: prefers('Wi-Fi', second), uses: 'Uses Wi-Fi now' },
+    { name: 'Steam', prefers: prefers(second), uses: 'Uses ' + second + ' now' },
+  ],
+  menu: [
+    { name: 'Firefox', prefers: prefers('Wi-Fi', second), uses: 'Uses Wi-Fi now', open: true },
+  ],
+  problems: [
+    { name: 'Firefox', prefers: prefers('Wi-Fi', second), uses: 'Uses ' + second + ' now', why: 'Wi-Fi has no cable or network' },
+    { name: 'Steam', prefers: prefers(second), uses: fallback, why: second + ' isn\'t connected' },
+    { name: 'Discord', prefers: prefers('Wi-Fi'), uses: fallback, why: 'Wi-Fi is passed over for now: a connection failed through it' },
+    { name: 'Thunderbird', prefers: prefers('Wi-Fi'), uses: 'Uses Wi-Fi now', why: 'home doesn\'t answer through Wi-Fi, so connections through home use the next adapter' },
+  ],
+  blocked: os === 'mac'
+    ? [
+        { name: 'Firefox', prefers: prefers('Wi-Fi', second), uses: 'Uses Wi-Fi now' },
+        { name: 'Safari', prefers: prefers('Wi-Fi'), why: 'This Mac can\'t choose an adapter for this app', warn: true },
+      ]
+    : [
+        { name: 'Firefox', prefers: prefers('Wi-Fi', second), uses: 'Uses Wi-Fi now' },
+        { name: 'Steam', prefers: prefers(second), why: quit },
+      ],
+};
+const list = views[view] ?? views.apps;
+
+const buttons = (name, index, count, focused) => [
+  ['Move ' + name + cased(' up', ' Up'), 'm18 15-6-6-6 6', index === 0],
+  ['Move ' + name + cased(' down', ' Down'), 'm6 9 6 6 6-6', index === count - 1],
+  ['Remove ' + name, 'M18 6 6 18M6 6l12 12', false],
+].map(([label, icon, off], at) => ({
+  label, icon, off: off ? 'true' : 'false', ink: off ? (theme === 'contrast' ? '#767676' : t.fieldLine) : t.fg,
+  focus: focused && at === 1 ? '2px solid ' + t.fg : 'none',
+}));
+const chosen = (entries, focused = -1) => entries.map(([name, state], index) => ({
+  name, state, place: index + 1, divider: divider(index),
+  spoken: name + ', ' + (index + 1) + ' of ' + entries.length + ', ' + state,
+  buttons: buttons(name, index, entries.length, index === focused),
+}));
+const never = 'Ready. Set to never for everything else';
+const warning = os === 'linux' ? null : {
+  title: 'This changes more than Firefox',
+  body: 'While any app has its own adapters, GrouPN handles all of this device\'s traffic, also while it is off or in the LAN profile. Connections can be slower, and ping and IPv6 don\'t work. A short connection can miss the choice.',
+};
+const edit = {
+  title: cased('Adapters for Firefox', 'Adapters for Firefox'),
+  intro: 'Tried in this order. While none works, Firefox follows the device\'s order.',
+  listName: 'Adapters for Firefox, first one first',
+  addAdapter: cased('Add adapter', 'Add Adapter'),
+  isFull: 'false', addInk: t.fg, options: null, limit: '', warning: null, note: '', pick: null,
+};
+const paths = {
+  win: ['C:\\Program Files\\Mozilla Firefox\\firefox.exe', 'C:\\Program Files (x86)\\Steam\\steam.exe', 'C:\\Program Files\\Mozilla Thunderbird\\thunderbird.exe'],
+  mac: ['/Applications/Firefox.app', '/Applications/Steam.app', '/Applications/Thunderbird.app'],
+  linux: ['/usr/bin/firefox', '/usr/bin/steam', '/usr/bin/thunderbird'],
+}[os];
+const pick = [
+  ['Firefox', 'Running' + dot + paths[0], true, false],
+  ['Steam', 'Has its own adapters already', false, true],
+  ['Thunderbird', paths[2], false, false],
+  os === 'mac' ? ['Safari', 'This Mac can\'t choose an adapter for Safari', false, true] : null,
+].filter(Boolean).map(([name, line, selected, disabled], index) => ({
+  name, line, divider: divider(index), selected: selected ? 'true' : 'false', disabled: disabled ? 'true' : 'false',
+  bar: selected ? t.accent : 'transparent', bg: selected ? t.sunken : 'transparent', ink: disabled ? t.muted : t.fg,
+}));
+const dialogs = {
+  pick: { title: cased('Choose an app', 'Choose an App'), intro: '', pick, searchLabel: cased('App', 'Search apps'), searchHint: 'firefox', browse: cased('Browse for an app…', 'Browse…'), chosen: null, warning: null, note: '', action: 'Next' },
+  first: { ...edit, chosen: chosen([['Wi-Fi', 'Ready']]), warning, note: os === 'linux' ? 'Quit Firefox and open it again so this applies.' : '', action: 'Add Firefox' },
+  order: { ...edit, chosen: chosen([['Wi-Fi', 'Ready'], [second, never]], 0), options: [['Ethernet', 'In use: tunnel and direct traffic'], ['Tailscale', 'Another VPN']].map(([name, state]) => ({ name, state })), action: cased('Save changes', 'Save Changes') },
+  full: { ...edit, chosen: chosen([['Wi-Fi', 'Ready'], [second, never], ['Ethernet', 'In use: tunnel and direct traffic'], ['Ethernet 5', 'Not connected now']]), isFull: 'true', addInk: t.muted, limit: 'An app can prefer 4 adapters at most. Remove one to add another.', action: cased('Save changes', 'Save Changes') },
+};
+const top = view === 'none' || view === 'apps' || view === 'menu';
+t.gapTop = top ? 12 : 0;
+return {
+  os, theme, t, icons, top,
+  mac: os === 'mac', dotted: os !== 'mac',
+  headPage: os === 'linux' ? 'peer' : 'settings', headTitle: 'Network Adapters',
+  pageTitle: os === 'linux' ? '' : cased('Network adapters', 'Network Adapters'),
+  listName: 'Adapters, in the order GrouPN tries them',
+  enforcement: os === 'mac'
+    ? 'GrouPN keeps its own connections on the adapter these rules choose. The system may still send some traffic another way.'
+    : 'GrouPN keeps its traffic on the adapter these rules choose.',
+  adapters: adapters.map(([name, icon, rule, state, inUse, choice], index) => ({
+    name, rule, state, choice, icon: icons[icon], ink: t.fg, weight: inUse ? 600 : 400, stateInk: inUse ? t.fg : t.muted,
+    menuName: 'Rule for ' + name, divider: divider(index),
+  })),
+  sectionTitle: cased('Adapters for apps', 'Adapters for Apps'),
+  standing: list.length > 0 && os !== 'linux'
+    ? 'While an app is listed here, GrouPN handles all of this device\'s traffic, also while it is off. It can be slower, and ping and IPv6 don\'t work.'
+    : '',
+  apps: list.length === 0 ? null : list.map((app, index) => ({
+    uses: '', why: '', ...app, divider: divider(index),
+    tone: app.warn ? t.warn : t.muted, icon: app.warn ? icons.warn : icons.info,
+    more: 'More for ' + app.name, pressed: app.open ? t.sunken : 'transparent',
+    spoken: [app.name, app.prefers, app.uses, app.why].filter(Boolean).join(', '),
+  })),
+  menu: view === 'menu' ? [cased('Change adapters…', 'Change Adapters…'), 'Remove Firefox'] : null,
+  addApp: cased('Add app…', 'Add App…'),
+  dialog: Boolean(dialog), d: dialogs[dialog] ?? dialogs.first,
+};
+}
+}
+</script>
+</body>
+</html>
