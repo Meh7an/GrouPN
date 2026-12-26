@@ -879,6 +879,129 @@ public enum Strings {
     public static let moveUp = "Move Up"
     public static let moveDown = "Move Down"
 
+    // Adapters for apps (v0.3 M4.2), on the Network Adapters page and around it
+    public static let appAdaptersTitle = "Adapters for Apps"
+    public static let appAdaptersIntro = """
+        An app can prefer adapters of its own, such as Wi-Fi for one program. Everything else \
+        keeps the device's order.
+        """
+    static let appAdaptersStanding = """
+        While an app is listed here, \(product) handles all of this device's traffic, also while \
+        it is off. It can be slower, and ping and IPv6 don't work.
+        """
+    public static let appAdaptersAdd = "Add App…"
+    public static let appAdaptersChange = "Change Adapters…"
+    public static let appAdaptersOfRule = "Adapters for This App…"
+    public static let appAdaptersChoose = "Choose an App"
+    public static let next = "Next"
+    static let appAdaptersSave = "Save Changes"
+    public static let appAdaptersAddOne = "Add Adapter"
+    static let appAdaptersNone = "Choose at least one adapter."
+    static let appAdaptersTakenLine = "Has its own adapters already"
+    static let appAdaptersNotEnforceable = "This Mac can't choose an adapter for this app"
+    static func appAdaptersTaken(_ app: String) -> String { "\(app) has its own adapters already." }
+    static func appAdaptersBlocked(_ app: String) -> String {
+        "This Mac can't choose an adapter for \(app)"
+    }
+    static let appUsesDeviceOrder = "Uses the device's order now"
+    static let appAdapterNever = "Ready. Set to never for everything else"
+    static let appAdapterVpn = "Another VPN"
+    static let appAdapterVirtual = "Virtual adapter"
+    static let appAdapterLinkDown = "No cable or network"
+    static let appAdapterNoAddress = "No address yet"
+    static let appAdapterNoRoute = "No internet route"
+    static let appAdapterUnusable = "Can't be used now"
+    static func appPrefers(_ adapters: [String]) -> String {
+        "Prefers \(adapters.joined(separator: ", then "))"
+    }
+    static func appUses(_ adapter: String) -> String { "Uses \(adapter) now" }
+    static func appAdapterIsAbsent(_ adapter: String) -> String { "\(adapter) isn't connected" }
+    static func appAdapterIsDown(_ adapter: String) -> String {
+        "\(adapter) has no cable or network"
+    }
+    static func appAdapterHasNoAddress(_ adapter: String) -> String {
+        "\(adapter) has no address yet"
+    }
+    static func appAdapterHasNoRoute(_ adapter: String) -> String {
+        "\(adapter) has no internet route"
+    }
+    static func appAdapterIsUnusable(_ adapter: String) -> String {
+        "\(adapter) can't be used now"
+    }
+    static func appAdapterIsFailing(_ adapter: String) -> String {
+        "\(adapter) is passed over for now: a connection failed through it"
+    }
+    static func appHubsBlocked(_ hubs: [String], _ adapter: String) -> String {
+        let names = joinNames(hubs)
+        let (verb, them) = hubs.count == 1 ? ("doesn't", names) : ("don't", "them")
+        return """
+            \(names) \(verb) answer through \(adapter), so connections through \(them) use the \
+            next adapter
+            """
+    }
+    static func appAdaptersMore(_ app: String) -> String { "More for \(app)" }
+    static func appAdaptersRemove(_ app: String) -> String { "Remove \(app)" }
+    static func appAdaptersFor(_ app: String) -> String { "Adapters for \(app)" }
+    static func appAdaptersOrder(_ app: String) -> String {
+        "Tried in this order. While none works, \(app) follows the device's order."
+    }
+    static func appAdaptersList(_ app: String) -> String {
+        "Adapters for \(app), first one first"
+    }
+    static func appAdaptersLimit(_ count: Int) -> String {
+        "An app can prefer \(count) adapters at most. Remove one to add another."
+    }
+    static func appAdapterMoveUp(_ adapter: String) -> String { "Move \(adapter) Up" }
+    static func appAdapterMoveDown(_ adapter: String) -> String { "Move \(adapter) Down" }
+    static func appAdapterRemove(_ adapter: String) -> String { "Remove \(adapter)" }
+    static func appAdapterPlace(_ place: Int, _ count: Int) -> String { "\(place) of \(count)" }
+    static func appAdapterMoved(_ adapter: String, _ place: String, _ count: Int) -> String {
+        "\(adapter): \(place) of \(count)"
+    }
+    static func appAdapterRemoved(_ adapter: String) -> String { "\(adapter) removed" }
+    static func appAdaptersKept(_ app: String, _ prefers: String) -> String {
+        "\(app): \(prefers)"
+    }
+    static func appAdaptersCleared(_ app: String) -> String { "\(app) follows the device's order" }
+    static func appAdaptersWarningTitle(_ app: String) -> String {
+        "This changes more than \(app)"
+    }
+    static let appAdaptersWarningTitleImport = "This changes more than these apps"
+    static let appAdaptersWarning = """
+        While any app has its own adapters, \(product) handles all of this device's traffic, also \
+        while it is off or in the LAN profile. Connections can be slower, and ping and IPv6 don't \
+        work. A short connection can miss the choice.
+        """
+    static let appsHaveAdaptersOne = "1 app has its own adapters"
+    static func appsHaveAdaptersMany(_ count: UInt32) -> String {
+        "\(count) apps have their own adapters"
+    }
+    static let appAdaptersActiveOne = "1 app adapter active"
+    static func appAdaptersActiveMany(_ count: UInt32) -> String {
+        "\(count) app adapters active"
+    }
+    /// Status's title and the menu's line while off: "Off · 2 app adapters active".
+    static func offWith(_ state: String, _ active: String) -> String { "\(state) · \(active)" }
+
+    // Importing adapters
+    static let importNoNewRules = "There are no new always or never rules in this file."
+    static let importAdapters = "Import Adapters"
+    static let importAdapterWaits =
+        "An adapter this device doesn't have waits until it is connected."
+    static func importAdaptersSet(_ what: String) -> String {
+        "\(what.prefix(1).uppercased())\(what.dropFirst()) will be set."
+    }
+    static func importedAdapters(_ what: String) -> String { "Set \(what)." }
+    /// "rules for 2 adapters", "the adapters of 1 app", or both joined.
+    static func importAdaptersWhat(_ adapters: UInt32, _ apps: UInt32) -> String {
+        let rules = adapters == 1 ? "a rule for 1 adapter" : "rules for \(adapters) adapters"
+        let ofApps = apps == 1 ? "the adapters of 1 app" : "the adapters of \(apps) apps"
+        if apps == 0 {
+            return rules
+        }
+        return adapters == 0 ? ofApps : "\(rules) and \(ofApps)"
+    }
+
     // Diagnostics (technical terms allowed, D018)
     public static let diagnosticsTitle = "Diagnostics"
     static let diagConnection = "Connection"

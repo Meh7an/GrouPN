@@ -13,10 +13,12 @@ public struct NetworkSummary: Sendable, Equatable {
     public var isDown: Bool
     /// How far the rules apply here; nil where they apply exactly.
     public var enforcement: String?
+    /// "2 apps have their own adapters", in every state.
+    public var apps: String?
 
     /// The row's value as VoiceOver says it, after the row's "Network" caption.
     public var accessibleName: String {
-        ([name, detail] + [warning, enforcement].compactMap { $0 })
+        ([name, detail] + [warning, enforcement, apps].compactMap { $0 })
             .filter { !$0.isEmpty }
             .joined(separator: Strings.nameSeparator)
     }
@@ -64,7 +66,8 @@ public final class AdapterNames {
 /// `AdapterText`, plus macOS's friendly names.
 @MainActor
 public enum AdapterText {
-    /// The Network row; nil while the agent lists no adapter, which hides it.
+    /// The Network row without its line on apps; nil while the agent lists no adapter, which hides
+    /// it.
     public static func summarize(
         _ adapters: [AdapterStatus],
         _ enforcement: AdapterEnforcement,

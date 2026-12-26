@@ -117,7 +117,7 @@ public struct TrayMenu: Sendable, Equatable {
             case .connecting: Strings.trayHubConnecting(hub, name)
             case .reconnecting: Strings.trayHubReconnecting(hub, name)
             case .down: Strings.trayDown
-            case .off, .offRules: Strings.hubNowOff(hub)
+            case .off, .offRules: status.offText(Strings.hubNowOff(hub))
             }
         }
         switch status.heroState {
@@ -125,7 +125,7 @@ public struct TrayMenu: Sendable, Equatable {
         case .connecting: return Strings.trayConnecting(name)
         case .reconnecting: return Strings.trayReconnecting(name)
         case .down: return Strings.trayDown
-        case .off, .offRules: return Strings.trayOff
+        case .off, .offRules: return status.offText(Strings.trayOff)
         }
     }
 }

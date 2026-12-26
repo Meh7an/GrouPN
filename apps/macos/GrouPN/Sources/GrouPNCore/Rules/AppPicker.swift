@@ -53,12 +53,15 @@ public struct NoAppCatalog: AppCatalog {
     public func browse() async -> AppInfo? { nil }
 }
 
-/// The Add an App Rule sheet: search, the apps on this Mac with Browse…, the list to add to.
+/// The Add an App Rule sheet: search, the apps on this Mac with Browse…, the list to add to. The
+/// sheet for an app's own adapters starts with the same apps.
 @MainActor
 @Observable
 public final class AppPickerModel: Identifiable {
     @ObservationIgnored private let catalog: any AppCatalog
     @ObservationIgnored private let existing: [String: RuleList]
+    /// Picking for adapters of an app's own: the apps that have some already. Nil for a rule.
+    @ObservationIgnored private let withAdapters: Set<String>?
 
     public var query = ""
     public var chosen: AppInfo?
@@ -81,7 +84,18 @@ public final class AppPickerModel: Identifiable {
         self.catalog = catalog
         self.list = list
         self.existing = existing
+        withAdapters = nil
         hub = through
+    }
+
+    /// The first step of giving an app adapters of its own. An app with a rule can be chosen; one
+    /// that has adapters already, or that the agent can't tell apart, can't.
+    init(catalog: any AppCatalog, withAdapters: Set<String>) {
+        self.catalog = catalog
+        list = .always
+        existing = [:]
+        self.withAdapters = withAdapters
+        hub = nil
     }
 
     /// The Through field, as in `RuleEditor`.
@@ -98,6 +112,12 @@ public final class AppPickerModel: Identifiable {
         }
         isLoading = false
         isLoaded = true
+    }
+
+    /// Reads the apps the first time the list shows; coming back to it keeps what Browse… added.
+    public func loadOnce() async {
+        guard !isLoaded, !isLoading else { return }
+        await load()
     }
 
     /// Browse…: the picked app joins the list, chosen, and the search clears so it shows.
@@ -143,16 +163,26 @@ public final class AppPickerModel: Identifiable {
         if let list = existing[app.id] {
             return Strings.appInList(RuleText.listName(list))
         }
-        if app.isNotEnforceable {
+        if let withAdapters {
+            if withAdapters.contains(app.id) {
+                return Strings.appAdaptersTakenLine
+            }
+            if app.isNotEnforceable {
+                return Strings.appAdaptersBlocked(app.name)
+            }
+        } else if app.isNotEnforceable {
             return Strings.appSafariNote
         }
         let path = app.path ?? app.id
         return app.isRunning ? Strings.appRunningLine(path) : path
     }
 
-    /// An app already in a list is shown, but can't be added again.
+    /// An app already in a list, or with adapters of its own, is shown but can't be added again.
     public func isTaken(_ app: AppInfo) -> Bool {
-        existing[app.id] != nil
+        if let withAdapters {
+            return withAdapters.contains(app.id) || app.isNotEnforceable
+        }
+        return existing[app.id] != nil
     }
 
     public var addLabel: String {
@@ -167,6 +197,11 @@ public final class AppPickerModel: Identifiable {
     /// in a list can't be added.
     public var hint: String? {
         guard let chosen else { return Strings.appNoneChosen }
+        if let withAdapters, isTaken(chosen) {
+            return withAdapters.contains(chosen.id)
+                ? Strings.appAdaptersTaken(chosen.name)
+                : Strings.sentence(Strings.appAdaptersBlocked(chosen.name))
+        }
         return existing[chosen.id].map { taken in
             taken == list
                 ? Strings.ruleAlreadyInSame(chosen.name, RuleText.listName(taken))

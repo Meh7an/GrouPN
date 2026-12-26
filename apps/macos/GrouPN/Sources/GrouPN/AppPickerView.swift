@@ -156,23 +156,7 @@ struct AppPickerSheet: View {
             if let error = picker.saveError {
                 Banner(text: error, kind: .error)
             }
-            GlassSearchField(prompt: Strings.appSearchLabel, text: $picker.query)
-            list
-            HStack {
-                Button(Strings.appBrowse) {
-                    Task {
-                        if let chosen = await picker.browse() {
-                            AccessibilityNotification.Announcement(chosen).post()
-                        }
-                    }
-                }
-                Spacer()
-            }
-            if let hint = picker.hint {
-                Text(hint)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            AppChooser(picker: picker)
             VStack(alignment: .leading, spacing: 4) {
                 Text(Strings.ruleListLabel)
                     .font(.headline)
@@ -201,7 +185,43 @@ struct AppPickerSheet: View {
         .padding(20)
         .frame(width: Layout.sheetWidth)
         .interactiveDismissDisabled(picker.isSaving)
-        .task { await picker.load() }
+    }
+
+    private func submit() {
+        Task {
+            if await save() {
+                dismiss()
+            }
+        }
+    }
+}
+
+/// Search, the apps on this Mac and Browse…, with the hint under them: what the sheets for an app
+/// rule and for an app's own adapters start with.
+struct AppChooser: View {
+    @Bindable var picker: AppPickerModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            GlassSearchField(prompt: Strings.appSearchLabel, text: $picker.query)
+            list
+            HStack {
+                Button(Strings.appBrowse) {
+                    Task {
+                        if let chosen = await picker.browse() {
+                            AccessibilityNotification.Announcement(chosen).post()
+                        }
+                    }
+                }
+                Spacer()
+            }
+            if let hint = picker.hint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task { await picker.loadOnce() }
     }
 
     @ViewBuilder private var list: some View {
@@ -244,14 +264,6 @@ struct AppPickerSheet: View {
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .announced(title)
-    }
-
-    private func submit() {
-        Task {
-            if await save() {
-                dismiss()
-            }
-        }
     }
 }
 

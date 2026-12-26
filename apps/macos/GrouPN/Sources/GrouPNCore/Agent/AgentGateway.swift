@@ -27,6 +27,10 @@ public typealias AdapterRule = Groupn_Agent_V1_AdapterRule
 public typealias AdapterRuleKind = Groupn_Agent_V1_AdapterRuleKind
 public typealias AdapterSkip = Groupn_Agent_V1_AdapterSkip
 public typealias AdapterEnforcement = Groupn_Agent_V1_AdapterEnforcement
+/// One app's own adapters, and how the status shows them (the contract's word is exception).
+public typealias AppAdapters = Groupn_Agent_V1_AdapterException
+public typealias AppAdaptersStatus = Groupn_Agent_V1_AdapterExceptionStatus
+public typealias PreferredAdapter = Groupn_Agent_V1_PreferredAdapter
 /// The typed error a unary response carries instead of its result.
 public typealias ResponseError = Groupn_Agent_V1_Error
 
@@ -204,6 +208,18 @@ public protocol AgentGateway: Sendable {
     /// Makes an adapter automatic again (revision 19).
     func clearAdapterRule(id: String) async throws(AgentCallError)
         -> Groupn_Agent_V1_ClearAdapterRuleResponse
+
+    /// Every app's own adapters; an older agent answers that it does not know them (revision 28).
+    func listAppAdapters() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListAdapterExceptionsResponse
+
+    /// Gives an app its own adapters, replacing the ones it has (revision 28).
+    func setAppAdapters(_ wanted: AppAdapters) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetAdapterExceptionResponse
+
+    /// Has an app follow the device's order again (revision 28).
+    func clearAppAdapters(app: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ClearAdapterExceptionResponse
 }
 
 /// A call that failed below the contract.

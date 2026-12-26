@@ -244,6 +244,11 @@ private struct NetworkRow: View {
                 if let enforcement = network.enforcement {
                     caption(enforcement)
                 }
+                if let apps = network.apps {
+                    Text(apps)
+                        .font(.caption.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(network.accessibleName)

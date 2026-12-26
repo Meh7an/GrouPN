@@ -23,13 +23,15 @@ public final class RulesModel {
     @ObservationIgnored private let gateway: any AgentGateway
     @ObservationIgnored private let picker: any FilePicker
     @ObservationIgnored private let saver: any FileSaver
-    @ObservationIgnored private let apps: any AppCatalog
+    @ObservationIgnored let apps: any AppCatalog
 
     private var saved = RuleLists()
     /// By slot, as every list of hubs.
     private var hubs: [HubStatus] = []
     private var appEnforcement = AppEnforcement.unspecified
     private var notEnforceable: Set<String> = []
+    /// Some app has adapters of its own, which an import's warning asks.
+    private var hasAppAdapters = false
 
     public var filter = RuleFilter.all
     /// What the rules do in the current state, as the line on top says it.
@@ -200,6 +202,7 @@ public final class RulesModel {
         isBypassed = (status.routes.hasAlways && status.routes.always == .bypassed) || down
         appEnforcement = status.appRules.enforcement
         notEnforceable = Set(status.appRules.notEnforceable)
+        hasAppAdapters = !status.adapterExceptions.isEmpty
         hubs = status.hubs
         stateLine =
             switch connection {
@@ -308,7 +311,12 @@ public final class RulesModel {
         do {
             switch try await gateway.importRules(bytes, dryRun: true).result {
             case .report(let report):
-                return RuleImportPreview(fileName: file.name, content: bytes, report: report)
+                return RuleImportPreview(
+                    fileName: file.name,
+                    content: bytes,
+                    report: report,
+                    hasAppAdapters: hasAppAdapters
+                )
             case .error(let refusal):
                 error = Names.describe(refusal)
             case nil:
@@ -323,11 +331,11 @@ public final class RulesModel {
     /// Imports the previewed file; returns true once the agent added its rules.
     public func importRules(_ preview: RuleImportPreview) async -> Bool {
         let gateway = gateway
-        var added: UInt32?
+        var done: String?
         let refusal = await change { () throws(AgentCallError) in
             switch try await gateway.importRules(preview.content, dryRun: false).result {
             case .report(let report):
-                added = report.added.always + report.added.never
+                done = RuleImportPreview.notice(report)
                 return nil
             case .error(let refusal):
                 return refusal
@@ -335,8 +343,8 @@ public final class RulesModel {
                 return nil
             }
         }
-        guard refusal == nil, let added else { return false }
-        notice = added == 1 ? Strings.rulesImportedOne : Strings.rulesImportedMany(added)
+        guard refusal == nil, let done else { return false }
+        notice = done
         return true
     }
 

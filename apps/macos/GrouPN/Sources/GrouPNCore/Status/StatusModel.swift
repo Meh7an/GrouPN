@@ -125,8 +125,14 @@ public final class StatusModel {
         case .connected: isStreamStale ? .reconnecting : .connected
         case .reconnecting: .reconnecting
         case .down: .down
-        case .off, nil: status.rules.always > 0 || kept > 0 ? .offRules : .off
+        case .off, nil: isBusyWhileOff ? .offRules : .off
         }
+    }
+
+    /// Off but not idle: always rules or kept services still use the VPN, or apps have adapters
+    /// of their own.
+    private var isBusyWhileOff: Bool {
+        status.rules.always > 0 || kept > 0 || status.activeAppAdapters > 0
     }
 
     /// Peer services the tunnel carries by pin where the profile would not route them.
@@ -164,6 +170,8 @@ public final class StatusModel {
             }
         }
         switch heroState {
+        case .offRules where appsNamedWhileOff != nil:
+            return offText(Strings.titleOff)
         case .offRules where rules.always == 0:
             return plural(kept, Strings.titleOffKeptOne, Strings.titleOffKeptMany)
         case .offRules:
@@ -193,7 +201,7 @@ public final class StatusModel {
         case .down(let down):
             return Strings.subtitleDown(name, when(down.since, down.hasSince))
         case .off, nil:
-            if heroState == .off {
+            if status.rules.always == 0 && kept == 0 {
                 return Strings.subtitleOff
             }
             if kept == 0 {
@@ -439,7 +447,40 @@ public final class StatusModel {
     /// The Network row; nil while the agent lists no adapter, or before a profile.
     public var network: NetworkSummary? {
         guard hasProfile else { return nil }
-        return AdapterText.summarize(status.adapters, status.adapterEnforcement, names: adapterNames)
+        var summary = AdapterText.summarize(
+            status.adapters,
+            status.adapterEnforcement,
+            names: adapterNames
+        )
+        let apps = status.activeAppAdapters
+        if apps > 0 {
+            summary?.apps = appsText(apps)
+        }
+        return summary
+    }
+
+    private func appsText(_ apps: UInt32) -> String {
+        plural(apps, Strings.appsHaveAdaptersOne, Strings.appsHaveAdaptersMany)
+    }
+
+    /// How many apps with adapters of their own the texts name while off: none while always rules
+    /// or kept services say already that GrouPN is not idle.
+    private var appsNamedWhileOff: UInt32? {
+        let apps = status.activeAppAdapters
+        return isOff && status.rules.always == 0 && kept == 0 && apps > 0 ? apps : nil
+    }
+
+    /// `state` ("Off", "home is off") with the apps that have their own adapters, if they are
+    /// named: "Off · 2 app adapters active".
+    func offText(_ state: String) -> String {
+        guard let apps = appsNamedWhileOff else { return state }
+        let active = plural(apps, Strings.appAdaptersActiveOne, Strings.appAdaptersActiveMany)
+        return Strings.offWith(state, active)
+    }
+
+    /// "2 apps have their own adapters.", the menu-bar item's last sentence while off.
+    private var appsSentence: String? {
+        appsNamedWhileOff.map { Strings.sentence(appsText($0)) }
     }
 
     /// Whether any of the hubs, address, exit route, rules and network rows shows.
@@ -573,7 +614,9 @@ public final class StatusModel {
             rulesText = alwaysOnly(rules, Strings.summaryDownRulesOne, Strings.summaryDownRulesMany)
         case .off, nil:
             state = Strings.summaryOff
-            rulesText = alwaysOnly(rules, Strings.summaryOffRulesOne, Strings.summaryOffRulesMany)
+            rulesText =
+                alwaysOnly(rules, Strings.summaryOffRulesOne, Strings.summaryOffRulesMany)
+                ?? appsSentence
         }
         return sentences([state, rulesText])
     }
@@ -586,7 +629,7 @@ public final class StatusModel {
 
     /// The summary with several hubs: the selected one, then the others in one sentence, which
     /// leaves no room for the rules. Nil with one hub, or where the hubs change nothing: the VPN
-    /// is down, or every hub is off.
+    /// is down, or every hub is off, unless apps have adapters of their own then.
     private var hubSentences: [String]? {
         guard let hub = status.namedHub else { return nil }
         let connected = otherHubs(.connected)
@@ -604,8 +647,10 @@ public final class StatusModel {
         case .connecting: state = Strings.summaryHub(Strings.trayHubConnecting(hub, name))
         case .reconnecting: state = Strings.summaryHub(Strings.trayHubReconnecting(hub, name))
         case .off, .offRules:
-            guard !connected.isEmpty || !unreachable.isEmpty else { return nil }
             state = Strings.summaryHub(Strings.hubNowOff(hub))
+            if connected.isEmpty && unreachable.isEmpty {
+                return appsSentence.map { [state, $0] }
+            }
         case .down: return nil
         }
         let others =

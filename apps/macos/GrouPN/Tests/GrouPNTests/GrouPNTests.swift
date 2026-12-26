@@ -156,6 +156,13 @@ final class FakeGateway: AgentGateway {
         var adapterRefusal: ResponseError?
         /// While set, the adapter rule calls fail with it, such as UNIMPLEMENTED.
         var adapterFault: AgentCallError?
+        /// Each change to an app's own adapters as "org.mozilla.firefox en0 en7", or
+        /// "clear org.mozilla.firefox".
+        var appAdapterChanges: [String] = []
+        var appAdapterRefusal: ResponseError?
+        var appAdapterReads = 0
+        /// While set, ListAdapterExceptions fails with it, such as UNIMPLEMENTED.
+        var appAdapterFault: AgentCallError?
     }
 
     typealias Reply<Response> = @Sendable () async throws(AgentCallError) -> Response
@@ -237,6 +244,8 @@ final class FakeGateway: AgentGateway {
     var updatesReads: Int { state.withLock { $0.updatesReads } }
     var autoUpdatesSet: [Bool] { state.withLock { $0.autoUpdatesSet } }
     var lanDirectSet: [Bool] { state.withLock { $0.lanDirectSet } }
+    var appAdapterChanges: [String] { state.withLock { $0.appAdapterChanges } }
+    var appAdapterReads: Int { state.withLock { $0.appAdapterReads } }
     var updateChecks: Int { state.withLock { $0.updateChecks } }
 
     /// Changes the fake's state, such as a reply, under its lock.
@@ -682,6 +691,41 @@ final class FakeGateway: AgentGateway {
             return .with { $0.error = refusal }
         }
         return .with { $0.cleared = true }
+    }
+
+    func listAppAdapters() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListAdapterExceptionsResponse
+    {
+        let fault = state.withLock {
+            $0.appAdapterReads += 1
+            return $0.appAdapterFault
+        }
+        if let fault {
+            throw fault
+        }
+        return .with { $0.exceptions = Groupn_Agent_V1_AdapterExceptions() }
+    }
+
+    func setAppAdapters(_ wanted: AppAdapters) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetAdapterExceptionResponse
+    {
+        let refusal = state.withLock {
+            $0.appAdapterChanges.append(([wanted.app] + wanted.adapters).joined(separator: " "))
+            return $0.appAdapterRefusal
+        }
+        return refusal.map { refusal in .with { $0.error = refusal } }
+            ?? .with { $0.exception = wanted }
+    }
+
+    func clearAppAdapters(app: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ClearAdapterExceptionResponse
+    {
+        let refusal = state.withLock {
+            $0.appAdapterChanges.append("clear \(app)")
+            return $0.appAdapterRefusal
+        }
+        return refusal.map { refusal in .with { $0.error = refusal } }
+            ?? .with { $0.cleared = true }
     }
 }
 

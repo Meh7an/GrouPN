@@ -9,10 +9,12 @@ extension RuleEditor: Identifiable {}
 /// in More Rule Options.
 struct RulesView: View {
     let rules: RulesModel
+    let appAdapters: AppAdaptersModel
 
     @State private var editing: RuleEditor?
     @State private var preview: RuleImportPreview?
     @State private var picking: AppPickerModel?
+    @State private var ordering: AppAdaptersRequest?
 
     var body: some View {
         ScrollView {
@@ -45,6 +47,13 @@ struct RulesView: View {
             AppPickerSheet(picker: picker) {
                 await rules.addApp(picker)
             }
+        }
+        .sheet(item: $ordering) { request in
+            AppAdaptersSheet(page: appAdapters, request: request)
+        }
+        .onChange(of: appAdapters.changed) { _, change in
+            guard let change else { return }
+            AccessibilityNotification.Announcement(change.text).post()
         }
     }
 
@@ -135,7 +144,8 @@ struct RulesView: View {
     }
 
     private func rowView(_ row: RuleRow) -> some View {
-        HStack(spacing: 10) {
+        let prefers = row.appId.flatMap(appAdapters.prefers)
+        return HStack(spacing: 10) {
             RuleTag(isAlways: row.isAlways, isInactive: row.isInactive, word: row.tag)
             if row.isApp {
                 AppIcon(path: row.appPath)
@@ -149,25 +159,18 @@ struct RulesView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
                     .truncationMode(.middle)
+                if let prefers {
+                    Text(prefers)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let problem = row.problem {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Image(
-                            systemName: problem.isWarning
-                                ? "exclamationmark.triangle.fill" : "info.circle"
-                        )
-                        Text(problem.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.caption)
-                    .foregroundStyle(
-                        problem.isWarning
-                            ? AnyShapeStyle(Tokens.statusBypassedForeground)
-                            : AnyShapeStyle(.secondary)
-                    )
+                    ProblemLine(problem: problem)
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(row.accessibleName)
+            .accessibilityLabel(row.accessibleName(prefers: prefers))
             Spacer(minLength: 8)
             IconMenu(name: row.optionsName) {
                 rowActions(row)
@@ -192,6 +195,13 @@ struct RulesView: View {
             Task { await rules.move(row) }
         }
         .disabled(!rules.canEdit)
+        if let app = row.appId, appAdapters.canEdit(app) {
+            Button(Strings.appAdaptersOfRule) {
+                let editor = appAdapters.makeEditor(app: app, name: row.title)
+                ordering = AppAdaptersRequest(picker: nil, editor: editor)
+            }
+            .disabled(appAdapters.isBusy)
+        }
         Divider()
         Button(row.removeLabel) {
             Task { await rules.remove(row) }
@@ -393,6 +403,13 @@ private struct RuleImportSheet: View {
             SheetTitle(text: preview.title)
             Text(preview.summary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let adapters = preview.adapters {
+                Text(adapters)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let warning = preview.warning {
+                TrafficWarningNote(warning: warning)
+            }
             if let skipped = preview.skippedSummary {
                 Text(skipped)
                     .font(.callout)

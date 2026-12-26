@@ -88,7 +88,7 @@ struct MainWindowView: View {
                 )
             case .peers: PeersView(shell: shell)
             case .services: ServicesView(shell: shell)
-            case .rules: RulesView(rules: shell.rules)
+            case .rules: RulesView(rules: shell.rules, appAdapters: shell.appAdapters)
             }
         case .hubs:
             HubsView(shell: shell)
@@ -103,7 +103,7 @@ struct MainWindowView: View {
         case .diagnostics:
             DiagnosticsView(diagnostics: shell.diagnostics)
         case .adapters:
-            AdaptersView(adapters: shell.adapters)
+            AdaptersView(adapters: shell.adapters, appAdapters: shell.appAdapters)
         }
     }
 

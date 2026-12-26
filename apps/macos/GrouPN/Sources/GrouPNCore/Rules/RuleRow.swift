@@ -86,6 +86,17 @@ public struct RuleRow: Sendable, Equatable, Identifiable {
         RuleText.isApp(rule)
     }
 
+    /// The app of an app rule, by its bundle id or path; nil for any other rule.
+    public var appId: String? {
+        if case .app(let app)? = rule.rule { app.id } else { nil }
+    }
+
+    /// The row as a screen reader says it, with "Prefers Wi-Fi" for an app that has adapters of
+    /// its own.
+    public func accessibleName(prefers: String?) -> String {
+        [accessibleName, prefers].compactMap { $0 }.joined(separator: Strings.nameSeparator)
+    }
+
     /// The row for a rule; `overrides` is the rule of the other list it wins over, if any. An
     /// app rule shows its app's name, found by `apps`, and where the app is.
     @MainActor

@@ -429,6 +429,37 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
+    public func listAppAdapters() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListAdapterExceptionsResponse
+    {
+        try await unary { agent, options in
+            try await agent.listAdapterExceptions(
+                Groupn_Agent_V1_ListAdapterExceptionsRequest(),
+                options: options
+            )
+        }
+    }
+
+    public func setAppAdapters(_ wanted: AppAdapters) async throws(AgentCallError)
+        -> Groupn_Agent_V1_SetAdapterExceptionResponse
+    {
+        var request = Groupn_Agent_V1_SetAdapterExceptionRequest()
+        request.exception = wanted
+        return try await unary { [request] agent, options in
+            try await agent.setAdapterException(request, options: options)
+        }
+    }
+
+    public func clearAppAdapters(app: String) async throws(AgentCallError)
+        -> Groupn_Agent_V1_ClearAdapterExceptionResponse
+    {
+        var request = Groupn_Agent_V1_ClearAdapterExceptionRequest()
+        request.app = app
+        return try await unary { [request] agent, options in
+            try await agent.clearAdapterException(request, options: options)
+        }
+    }
+
     private typealias Agent = Groupn_Agent_V1_Agent.Client<HTTP2ClientTransport.Posix>
 
     private func unary<Response: Sendable>(

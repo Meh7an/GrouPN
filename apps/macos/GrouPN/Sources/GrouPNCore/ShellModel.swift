@@ -67,6 +67,8 @@ public final class ShellModel {
     public let admin: AdminModel
     public let diagnostics: DiagnosticsModel
     public let adapters: AdaptersModel
+    /// The adapters page's second part, which app rules lead to as well.
+    public let appAdapters: AppAdaptersModel
     public let localNetwork: LocalNetworkModel
 
     public private(set) var page = ShellPage.starting {
@@ -102,6 +104,11 @@ public final class ShellModel {
         self.diagnostics = diagnostics
         local = LocalServicesModel(gateway: gateway)
         adapters = AdaptersModel(gateway: gateway, names: status.adapterNames)
+        appAdapters = AppAdaptersModel(
+            gateway: gateway,
+            names: status.adapterNames,
+            catalog: rules.apps
+        )
         hubs = HubsModel(gateway: gateway)
         localNetwork = LocalNetworkModel(gateway: gateway)
         firstRun.hubsNow = { [weak self] in
@@ -199,6 +206,7 @@ public final class ShellModel {
             if Task.isCancelled {
                 return
             }
+            appAdapters.setLost()
             if wasUp {
                 graceLeft = Self.graceWaits
             }
@@ -364,6 +372,8 @@ public final class ShellModel {
         localNetwork.apply(status)
         rules.apply(status)
         adapters.apply(status)
+        appAdapters.apply(status)
+        Task { await appAdapters.check() }
         admin.apply(status)
         diagnostics.apply(status)
         if !status.hasSelection {

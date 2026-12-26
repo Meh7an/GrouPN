@@ -4,8 +4,10 @@ import SwiftUI
 /// The Network Adapters page (canvas "GrouPN desktop routing screens"): how far adapter rules
 /// apply here, then the adapters in the order the agent tries them, each with its rule menu.
 /// Preferred adapters move with Move Up and Move Down in the menu, or Option-Up and Option-Down.
+/// Below them, the apps with adapters of their own.
 struct AdaptersView: View {
     let adapters: AdaptersModel
+    let appAdapters: AppAdaptersModel
 
     /// The menu of the row that changed gets the focus back after its call, as the list is
     /// drawn again.
@@ -37,6 +39,10 @@ struct AdaptersView: View {
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel(Strings.adapterListName)
+                }
+                if appAdapters.isKnown {
+                    AppAdaptersSection(page: appAdapters)
+                        .padding(.top, 8)
                 }
             }
             .padding(Layout.margin)
