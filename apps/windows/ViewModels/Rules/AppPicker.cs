@@ -7,7 +7,12 @@ namespace GrouPN.ViewModels.Rules;
 /// <summary>One application in the picker's list.</summary>
 /// <param name="Line">"Running · C:\…\Discord.exe", or the Store app note.</param>
 /// <param name="AccessibleName">The row as a screen reader says it.</param>
-public sealed record AppChoice(AppCandidate App, string Line, string AccessibleName)
+/// <param name="CanChoose">False for an app that can't be chosen here; its line says why.</param>
+public sealed record AppChoice(
+    AppCandidate App,
+    string Line,
+    string AccessibleName,
+    bool CanChoose = true)
 {
     public string Name => App.Name;
 
@@ -17,7 +22,8 @@ public sealed record AppChoice(AppCandidate App, string Line, string AccessibleN
 /// <summary>
 /// The Add an app rule dialog: the Start menu's apps and the running ones in one list with a
 /// search, Browse for an app…, and the list to add the rule to. Nothing chosen is said when Add
-/// is pressed, not before; an app either list holds already is refused with where it is.
+/// is pressed, not before; an app either list holds already is refused with where it is. The
+/// dialog for an app's own adapters starts with the same apps.
 /// </summary>
 public sealed partial class AppPicker : ObservableObject
 {
@@ -27,8 +33,11 @@ public sealed partial class AppPicker : ObservableObject
 
     private readonly IAppCatalog _catalog;
     private readonly IReadOnlyList<(RoutingRule Rule, RuleList List)> _existing;
+    // The apps with adapters of their own, when one is picked for that.
+    private readonly IReadOnlyList<string> _withAdapters = [];
     private IReadOnlyList<AppCandidate> _all = [];
     private bool _failed;
+    private bool _loaded;
 
     internal AppPicker(
         IAppCatalog catalog,
@@ -41,6 +50,13 @@ public sealed partial class AppPicker : ObservableObject
         _existing = existing;
         ListIndex = startList == RuleList.Never ? NeverIndex : AlwaysIndex;
     }
+
+    /// <summary>
+    /// The first step of giving an app adapters of its own. An app with a rule can be chosen;
+    /// one in <paramref name="withAdapters"/> has some already and can't be.
+    /// </summary>
+    internal AppPicker(IAppCatalog catalog, IReadOnlyList<string> withAdapters)
+        : this(catalog, [], RuleList.Always, null) => _withAdapters = withAdapters;
 
     public IReadOnlyList<string> ListNames { get; } =
         [ProductInfo.Fill(Strings.RuleAddToAlways), Strings.RuleAddToNever];
@@ -134,6 +150,11 @@ public sealed partial class AppPicker : ObservableObject
     [RelayCommand]
     private async Task LoadAsync()
     {
+        if (_loaded)
+        {
+            return;
+        }
+        _loaded = true;
         IsLoading = true;
         try
         {
@@ -210,6 +231,21 @@ public sealed partial class AppPicker : ObservableObject
         return RuleText.AppPrefix + chosen.Path;
     }
 
+    /// <summary>
+    /// The app to give adapters of its own; null, with the reason shown, when none is chosen or
+    /// the one Browse found has some.
+    /// </summary>
+    internal AppCandidate? BuildApp()
+    {
+        ChoiceError = Chosen switch
+        {
+            null => Strings.AppNoneChosen,
+            { CanChoose: false } taken => Names.Format(Strings.AppAdaptersTaken, taken.Name),
+            _ => null,
+        };
+        return ChoiceError is null ? Chosen?.App : null;
+    }
+
     private void Filter()
     {
         var search = Search.Trim();
@@ -246,6 +282,15 @@ public sealed partial class AppPicker : ObservableObject
         {
             line = string.Join(Strings.LineSeparator, inList, line);
         }
-        return new AppChoice(app, line, string.Join(Strings.NameSeparator, app.Name, line));
+        var taken = _withAdapters.Any(known => RuleText.SameApp(known, app.Path));
+        if (taken)
+        {
+            line = Strings.AppAdaptersTakenLine;
+        }
+        return new AppChoice(
+            app,
+            line,
+            string.Join(Strings.NameSeparator, app.Name, line),
+            CanChoose: !taken);
     }
 }

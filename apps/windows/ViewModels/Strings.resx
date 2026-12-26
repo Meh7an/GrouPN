@@ -766,6 +766,72 @@
   <data name="MoveDown" xml:space="preserve"><value>Move down</value></data>
   <data name="MoveUpKeys" xml:space="preserve"><value>Alt+Up</value><comment>Move up's shortcut, as its menu item shows it</comment></data>
   <data name="MoveDownKeys" xml:space="preserve"><value>Alt+Down</value><comment>Move down's shortcut, as its menu item shows it</comment></data>
+  <data name="AppAdaptersTitle" xml:space="preserve"><value>Adapters for apps</value></data>
+  <data name="AppAdaptersIntro" xml:space="preserve"><value>An app can prefer adapters of its own, such as Wi-Fi for one program. Everything else keeps the device's order.</value></data>
+  <data name="AppAdaptersStanding" xml:space="preserve"><value>While an app is listed here, {0} handles all of this device's traffic, also while it is off. It can be slower, and ping and IPv6 don't work.</value><comment>product</comment></data>
+  <data name="AppAdaptersAdd" xml:space="preserve"><value>Add app…</value></data>
+  <data name="AppAdaptersAddShort" xml:space="preserve"><value>Add app</value><comment>the dialog's button for an app whose name doesn't fit on it</comment></data>
+  <data name="AppAdaptersChange" xml:space="preserve"><value>Change adapters…</value></data>
+  <data name="AppAdaptersOfRule" xml:space="preserve"><value>Adapters for this app…</value></data>
+  <data name="AppAdaptersChoose" xml:space="preserve"><value>Choose an app</value></data>
+  <data name="AppAdaptersNext" xml:space="preserve"><value>Next</value></data>
+  <data name="AppAdaptersSave" xml:space="preserve"><value>Save changes</value></data>
+  <data name="AppAdaptersAddOne" xml:space="preserve"><value>Add adapter</value></data>
+  <data name="AppAdaptersNone" xml:space="preserve"><value>Choose at least one adapter.</value></data>
+  <data name="AppAdaptersTakenLine" xml:space="preserve"><value>Has its own adapters already</value></data>
+  <data name="AppAdaptersTaken" xml:space="preserve"><value>{0} has its own adapters already.</value><comment>{0}: the app's name</comment></data>
+  <data name="AppAdaptersNotEnforceable" xml:space="preserve"><value>This device can't choose an adapter for this app</value></data>
+  <data name="AppPrefers" xml:space="preserve"><value>Prefers {0}</value><comment>{0}: one adapter's name, or several joined with AppPrefersThen</comment></data>
+  <data name="AppPrefersThen" xml:space="preserve"><value>, then </value><comment>between the adapters an app prefers, first one first</comment></data>
+  <data name="AppUses" xml:space="preserve"><value>Uses {0} now</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AppUsesDeviceOrder" xml:space="preserve"><value>Uses the device's order now</value></data>
+  <data name="AppAdapterNotHere" xml:space="preserve"><value>an adapter not on this device</value><comment>in a sentence, for an adapter that has no name here: "Prefers an adapter not on this device"</comment></data>
+  <data name="AppAdapterMissing" xml:space="preserve"><value>An adapter it prefers isn't connected</value></data>
+  <data name="AppAdapterIsAbsent" xml:space="preserve"><value>{0} isn't connected</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AppAdapterIsDown" xml:space="preserve"><value>{0} has no cable or network</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AppAdapterHasNoAddress" xml:space="preserve"><value>{0} has no address yet</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AppAdapterHasNoRoute" xml:space="preserve"><value>{0} has no internet route</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AppAdapterIsUnusable" xml:space="preserve"><value>{0} can't be used now</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AppAdapterIsFailing" xml:space="preserve"><value>{0} is passed over for now: a connection failed through it</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AppHubBlocked" xml:space="preserve"><value>{0} doesn't answer through {1}, so connections through {0} use the next adapter</value><comment>{0}: a hub's name; {1}: an adapter's name</comment></data>
+  <data name="AppHubsBlocked" xml:space="preserve"><value>{0} don't answer through {1}, so connections through them use the next adapter</value><comment>{0}: "home and office"; {1}: an adapter's name</comment></data>
+  <data name="AppAdapterNever" xml:space="preserve"><value>Ready. Set to never for everything else</value></data>
+  <data name="AppAdapterVpn" xml:space="preserve"><value>Another VPN</value></data>
+  <data name="AppAdapterVirtual" xml:space="preserve"><value>Virtual adapter</value></data>
+  <data name="AppAdapterLinkDown" xml:space="preserve"><value>No cable or network</value></data>
+  <data name="AppAdapterNoAddress" xml:space="preserve"><value>No address yet</value></data>
+  <data name="AppAdapterNoRoute" xml:space="preserve"><value>No internet route</value></data>
+  <data name="AppAdapterUnusable" xml:space="preserve"><value>Can't be used now</value></data>
+  <data name="AppAdaptersMore" xml:space="preserve"><value>More for {0}</value><comment>{0}: the app's name</comment></data>
+  <data name="AppAdaptersRemove" xml:space="preserve"><value>Remove {0}</value><comment>{0}: the app's name</comment></data>
+  <data name="AppAdaptersFor" xml:space="preserve"><value>Adapters for {0}</value><comment>{0}: the app's name</comment></data>
+  <data name="AppAdaptersOrder" xml:space="preserve"><value>Tried in this order. While none works, {0} follows the device's order.</value><comment>{0}: the app's name</comment></data>
+  <data name="AppAdaptersList" xml:space="preserve"><value>Adapters for {0}, first one first</value><comment>{0}: the app's name</comment></data>
+  <data name="AppAdaptersLimit" xml:space="preserve"><value>An app can prefer {0} adapters at most. Remove one to add another.</value></data>
+  <data name="AppAdapterMoveUp" xml:space="preserve"><value>Move {0} up</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AppAdapterMoveDown" xml:space="preserve"><value>Move {0} down</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AppAdapterRemove" xml:space="preserve"><value>Remove {0}</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AppAdapterPlace" xml:space="preserve"><value>{0} of {1}</value><comment>a chosen adapter's place, as "1 of 2"</comment></data>
+  <data name="AppAdapterMoved" xml:space="preserve"><value>{0}: {1} of {2}</value><comment>said after a move or an addition, as "Wi-Fi: 1st of 2"</comment></data>
+  <data name="AppAdapterRemoved" xml:space="preserve"><value>{0} removed</value><comment>{0}: an adapter's name</comment></data>
+  <data name="AppAdaptersKept" xml:space="preserve"><value>{0}: {1}</value><comment>said after a save. {0}: the app's name; {1}: "Prefers Wi-Fi"</comment></data>
+  <data name="AppAdaptersCleared" xml:space="preserve"><value>{0} follows the device's order</value><comment>{0}: the app's name</comment></data>
+  <data name="AppAdaptersWarningTitle" xml:space="preserve"><value>This changes more than {0}</value><comment>{0}: the app's name</comment></data>
+  <data name="AppAdaptersWarningTitleImport" xml:space="preserve"><value>This changes more than these apps</value></data>
+  <data name="AppAdaptersWarning" xml:space="preserve"><value>While any app has its own adapters, {0} handles all of this device's traffic, also while it is off or in the LAN profile. Connections can be slower, and ping and IPv6 don't work. A short connection can miss the choice.</value><comment>product</comment></data>
+  <data name="AppsHaveAdaptersOne" xml:space="preserve"><value>1 app has its own adapters</value></data>
+  <data name="AppsHaveAdaptersMany" xml:space="preserve"><value>{0} apps have their own adapters</value></data>
+  <data name="AppAdaptersActiveOne" xml:space="preserve"><value>1 app adapter active</value></data>
+  <data name="AppAdaptersActiveMany" xml:space="preserve"><value>{0} app adapters active</value></data>
+  <data name="ImportNoNewRules" xml:space="preserve"><value>There are no new always or never rules in this file.</value></data>
+  <data name="ImportAdapters" xml:space="preserve"><value>Import adapters</value></data>
+  <data name="ImportAdapterWaits" xml:space="preserve"><value>An adapter this device doesn't have waits until it is connected.</value></data>
+  <data name="ImportAdaptersSet" xml:space="preserve"><value>{0} will be set. {1}</value><comment>{0}: "Rules for 2 adapters"; {1}: ImportAdapterWaits</comment></data>
+  <data name="ImportedAdapters" xml:space="preserve"><value>Set {0}.</value><comment>{0}: "rules for 2 adapters and the adapters of 1 app"</comment></data>
+  <data name="ImportAdapterRulesOne" xml:space="preserve"><value>a rule for 1 adapter</value></data>
+  <data name="ImportAdapterRulesMany" xml:space="preserve"><value>rules for {0} adapters</value></data>
+  <data name="ImportAppAdaptersOne" xml:space="preserve"><value>the adapters of 1 app</value></data>
+  <data name="ImportAppAdaptersMany" xml:space="preserve"><value>the adapters of {0} apps</value></data>
   <data name="TitleOffKeptOne" xml:space="preserve"><value>Off · 1 service kept</value></data>
   <data name="TitleOffKeptMany" xml:space="preserve"><value>Off · {0} services kept</value></data>
   <data name="SubtitleOffKept" xml:space="preserve"><value>Kept services still use the VPN</value></data>

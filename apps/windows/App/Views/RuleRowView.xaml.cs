@@ -11,6 +11,9 @@ public interface IRulesHost
 
     /// <summary>Opens the edit dialog for <paramref name="row"/>; null opens Add rule.</summary>
     Task EditAsync(RuleRow? row);
+
+    /// <summary>Opens the dialog for the own adapters of the app <paramref name="row"/> names.</summary>
+    Task ShowAppAdaptersAsync(RuleRow row);
 }
 
 public sealed partial class RuleRowView : UserControl
@@ -54,6 +57,14 @@ public sealed partial class RuleRowView : UserControl
         if (Row is { } row && Host()?.Rules is { } rules)
         {
             rules.MoveCommand.Execute(row);
+        }
+    }
+
+    private async void OnAppAdapters(object sender, RoutedEventArgs args)
+    {
+        if (Row is { } row && Host() is { } host)
+        {
+            await host.ShowAppAdaptersAsync(row);
         }
     }
 

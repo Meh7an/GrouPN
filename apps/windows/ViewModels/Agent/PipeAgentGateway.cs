@@ -177,6 +177,34 @@ public sealed class PipeAgentGateway : IAgentGateway, IDisposable
             cancellationToken);
     }
 
+    public Task<ListAdapterExceptionsResponse> ListAppAdaptersAsync(
+        CancellationToken cancellationToken) =>
+        Invoke(
+            options => _client.ListAdapterExceptionsAsync(
+                new ListAdapterExceptionsRequest(),
+                options),
+            cancellationToken);
+
+    public Task<SetAdapterExceptionResponse> SetAppAdaptersAsync(
+        AdapterException wanted,
+        CancellationToken cancellationToken)
+    {
+        var request = new SetAdapterExceptionRequest { Exception = wanted };
+        return Invoke(
+            options => _client.SetAdapterExceptionAsync(request, options),
+            cancellationToken);
+    }
+
+    public Task<ClearAdapterExceptionResponse> ClearAppAdaptersAsync(
+        string app,
+        CancellationToken cancellationToken)
+    {
+        var request = new ClearAdapterExceptionRequest { App = app };
+        return Invoke(
+            options => _client.ClearAdapterExceptionAsync(request, options),
+            cancellationToken);
+    }
+
     public Task<ListRulesResponse> ListRulesAsync(CancellationToken cancellationToken) =>
         Invoke(
             options => _client.ListRulesAsync(new ListRulesRequest(), options),

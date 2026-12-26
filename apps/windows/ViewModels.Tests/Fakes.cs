@@ -118,6 +118,18 @@ internal sealed class FakeGateway : IAgentGateway
 
     public int AdapterRefuseAfter { get; set; }
 
+    /// <summary>
+    /// Each change to an app's own adapters as "C:\a.exe wifi eth", or "clear C:\a.exe".
+    /// </summary>
+    public List<string> AppAdapterChanges { get; } = [];
+
+    public Error? AppAdapterRefusal { get; set; }
+
+    public int AppAdapterReads { get; private set; }
+
+    /// <summary>While set, the list of apps' adapters fails with it, as an older agent.</summary>
+    public AgentException? AppAdapterFault { get; set; }
+
     /// <summary>The lists ListRules answers; the rule calls change them as the agent would.</summary>
     public RuleLists Rules { get; set; } = SampleRules.Lists();
 
@@ -350,6 +362,38 @@ internal sealed class FakeGateway : IAgentGateway
         return Task.FromResult(AdapterRefusal is { } refusal && AdapterChanges.Count > AdapterRefuseAfter
             ? new ClearAdapterRuleResponse { Error = refusal }
             : new ClearAdapterRuleResponse { Cleared = true });
+    }
+
+    public Task<ListAdapterExceptionsResponse> ListAppAdaptersAsync(
+        CancellationToken cancellationToken)
+    {
+        AppAdapterReads++;
+        return AppAdapterFault is { } fault
+            ? Task.FromException<ListAdapterExceptionsResponse>(fault)
+            : Task.FromResult(new ListAdapterExceptionsResponse
+            {
+                Exceptions = new AdapterExceptions(),
+            });
+    }
+
+    public Task<SetAdapterExceptionResponse> SetAppAdaptersAsync(
+        AdapterException wanted,
+        CancellationToken cancellationToken)
+    {
+        AppAdapterChanges.Add(string.Join(' ', [wanted.App, .. wanted.Adapters]));
+        return Task.FromResult(AppAdapterRefusal is { } refusal
+            ? new SetAdapterExceptionResponse { Error = refusal }
+            : new SetAdapterExceptionResponse { Exception = wanted.Clone() });
+    }
+
+    public Task<ClearAdapterExceptionResponse> ClearAppAdaptersAsync(
+        string app,
+        CancellationToken cancellationToken)
+    {
+        AppAdapterChanges.Add($"clear {app}");
+        return Task.FromResult(AppAdapterRefusal is { } refusal
+            ? new ClearAdapterExceptionResponse { Error = refusal }
+            : new ClearAdapterExceptionResponse { Cleared = true });
     }
 
     public Task<ListRulesResponse> ListRulesAsync(CancellationToken cancellationToken)

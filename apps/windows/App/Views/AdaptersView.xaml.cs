@@ -13,6 +13,12 @@ public sealed partial class AdaptersView : UserControl
         typeof(AdaptersView),
         new PropertyMetadata(null, OnAdaptersChanged));
 
+    public static readonly DependencyProperty AppsProperty = DependencyProperty.Register(
+        nameof(Apps),
+        typeof(AppAdaptersViewModel),
+        typeof(AdaptersView),
+        new PropertyMetadata(null));
+
     private string? _followId;
     private bool _rebuilt;
 
@@ -25,6 +31,13 @@ public sealed partial class AdaptersView : UserControl
     {
         get => (AdaptersViewModel?)GetValue(AdaptersProperty);
         set => SetValue(AdaptersProperty, value);
+    }
+
+    /// <summary>The page's second part.</summary>
+    public AppAdaptersViewModel? Apps
+    {
+        get => (AppAdaptersViewModel?)GetValue(AppsProperty);
+        set => SetValue(AppsProperty, value);
     }
 
     public static InfoBarSeverity NoteSeverity(bool notApplied) =>

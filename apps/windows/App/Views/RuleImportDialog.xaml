@@ -7,6 +7,7 @@
     x:Class="GrouPN.Views.RuleImportDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:rules="using:GrouPN.ViewModels.Rules"
     xmlns:vm="using:GrouPN.ViewModels"
     Title="{x:Bind Preview.Title}"
     CloseButtonText="{x:Bind vm:Strings.Cancel}"
@@ -21,6 +22,17 @@
             Style="{StaticResource BodyTextBlockStyle}"
             Text="{x:Bind Preview.Summary}"
             TextWrapping="WrapWholeWords" />
+        <TextBlock
+            Style="{StaticResource BodyTextBlockStyle}"
+            Text="{x:Bind Preview.Adapters}"
+            TextWrapping="WrapWholeWords"
+            Visibility="{x:Bind Preview.HasAdapters}" />
+        <InfoBar
+            Title="{x:Bind vm:Strings.AppAdaptersWarningTitleImport}"
+            IsClosable="False"
+            IsOpen="{x:Bind Preview.HasWarning}"
+            Message="{x:Bind rules:RuleImportPreview.Warning}"
+            Severity="Warning" />
         <TextBlock
             Style="{StaticResource BodyTextBlockStyle}"
             Text="{x:Bind Preview.SkippedSummary}"

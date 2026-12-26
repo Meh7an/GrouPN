@@ -87,6 +87,21 @@ public interface IAgentGateway
         string id,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Every app's own adapters; an agent before contract revision 28 does not have the call.
+    /// </summary>
+    Task<ListAdapterExceptionsResponse> ListAppAdaptersAsync(CancellationToken cancellationToken);
+
+    /// <summary>Gives an app its own adapters, replacing the ones it has.</summary>
+    Task<SetAdapterExceptionResponse> SetAppAdaptersAsync(
+        AdapterException wanted,
+        CancellationToken cancellationToken);
+
+    /// <summary>Has an app follow the device's order again.</summary>
+    Task<ClearAdapterExceptionResponse> ClearAppAdaptersAsync(
+        string app,
+        CancellationToken cancellationToken);
+
     /// <summary>Returns both rule lists, each in the order its rules were added.</summary>
     Task<ListRulesResponse> ListRulesAsync(CancellationToken cancellationToken);
 

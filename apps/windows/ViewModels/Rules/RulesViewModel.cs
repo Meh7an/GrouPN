@@ -34,6 +34,9 @@ public sealed partial class RulesViewModel : ObservableObject
     private Dictionary<RoutingRule, string> _via = [];
     private IReadOnlyList<ProfileStatus> _hubs = [];
     private AppRuleStatus _appStatus = new();
+    // The apps with adapters of their own, each with "Prefers Wi-Fi".
+    private IReadOnlyList<(string App, string Prefers)> _preferences = [];
+    private bool _knowsAppAdapters;
 
     public RulesViewModel(
         IAgentGateway gateway,
@@ -47,6 +50,9 @@ public sealed partial class RulesViewModel : ObservableObject
         _apps = apps ?? new NoApps();
         Render();
     }
+
+    /// <summary>This device's applications, which their own adapters are picked from too.</summary>
+    internal IAppCatalog Apps => _apps;
 
     /// <summary>"Apps · 2".</summary>
     [ObservableProperty]
@@ -187,6 +193,20 @@ public sealed partial class RulesViewModel : ObservableObject
         {
             LoadCommand.Execute(null);
         }
+    }
+
+    /// <summary>
+    /// Takes the apps with adapters of their own, which their rules name;
+    /// <paramref name="known"/> says whether the agent knows such adapters, so that an app's rule
+    /// leads to them.
+    /// </summary>
+    public void SetAppAdapters(
+        IReadOnlyList<(string App, string Prefers)> preferences,
+        bool known)
+    {
+        _preferences = preferences;
+        _knowsAppAdapters = known;
+        Render();
     }
 
     private static string ConnectedLine(string profile, ProfileStatus? hub) =>
@@ -353,7 +373,11 @@ public sealed partial class RulesViewModel : ObservableObject
                 Error = Names.For(error);
                 return null;
             }
-            return new RuleImportPreview(file.Name, content, response.Report);
+            return new RuleImportPreview(
+                file.Name,
+                content,
+                response.Report,
+                hasAppAdapters: _preferences.Count > 0);
         }
         catch (AgentException)
         {
@@ -384,10 +408,7 @@ public sealed partial class RulesViewModel : ObservableObject
         {
             return false;
         }
-        var added = (report.Added?.Always ?? 0) + (report.Added?.Never ?? 0);
-        Notice = added == 1
-            ? Strings.RulesImportedOne
-            : Names.Format(Strings.RulesImportedMany, added);
+        Notice = RuleImportPreview.Notice(report);
         return true;
     }
 
@@ -528,7 +549,10 @@ public sealed partial class RulesViewModel : ObservableObject
                         _apps.Describe(entry.Rule.App.Id),
                         _appStatus.NotEnforceable.Any(id =>
                             RuleText.SameApp(id, entry.Rule.App.Id)),
-                        HubOf(entry.Rule, entry.List))
+                        HubOf(entry.Rule, entry.List),
+                        _preferences.FirstOrDefault(known =>
+                            RuleText.SameApp(known.App, entry.Rule.App.Id)).Prefers,
+                        _knowsAppAdapters)
                     : RuleRow.From(
                         entry.Rule,
                         entry.List,

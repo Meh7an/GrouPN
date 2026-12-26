@@ -66,6 +66,8 @@ public readonly record struct RowHub(
 /// <param name="AppPath">An application rule's executable, for its icon; null otherwise.</param>
 /// <param name="IsAppFound">Whether an application rule's executable is on this device.</param>
 /// <param name="Hub">What the row says of the hub an always rule goes through.</param>
+/// <param name="Prefers">"Prefers Wi-Fi", for an app with adapters of its own.</param>
+/// <param name="CanHaveAdapters">Whether the row's menu leads to the app's own adapters.</param>
 public sealed record RuleRow(
     RoutingRule Rule,
     RuleList List,
@@ -79,8 +81,12 @@ public sealed record RuleRow(
     string RemoveLabel,
     string? AppPath = null,
     bool IsAppFound = false,
-    RowHub Hub = default)
+    RowHub Hub = default,
+    string? Prefers = null,
+    bool CanHaveAdapters = false)
 {
+    public bool HasPrefers => Prefers is not null;
+
     public bool IsAlways => List == RuleList.Always;
 
     public bool IsNever => List == RuleList.Never;
@@ -123,14 +129,17 @@ public sealed record RuleRow(
     /// <summary>
     /// The row for an application rule: its name from <paramref name="found"/>, or the file name
     /// when the executable is not on this device; <paramref name="unenforceable"/> marks a rule
-    /// this device's agent can never apply.
+    /// this device's agent can never apply. <paramref name="prefers"/> names the app's own
+    /// adapters, if it has some.
     /// </summary>
     public static RuleRow ForApp(
         RoutingRule rule,
         RuleList list,
         AppCandidate? found,
         bool unenforceable,
-        RowHub hub = default)
+        RowHub hub = default,
+        string? prefers = null,
+        bool canHaveAdapters = false)
     {
         var path = rule.App.Id;
         var display = found?.Name ?? FileName(path);
@@ -147,7 +156,11 @@ public sealed record RuleRow(
             detail,
             path,
             found is not null,
-            hub);
+            hub,
+            prefers) with
+        {
+            CanHaveAdapters = canHaveAdapters,
+        };
     }
 
     private static string JoinLine(params string?[] parts) =>
@@ -168,7 +181,8 @@ public sealed record RuleRow(
         string detail,
         string? appPath,
         bool found,
-        RowHub hub) =>
+        RowHub hub,
+        string? prefers = null) =>
         new(
             rule,
             list,
@@ -178,12 +192,13 @@ public sealed record RuleRow(
             detail,
             string.Join(
                 Strings.NameSeparator,
-                new[] { RuleText.ListName(list), display, detail, hub.Problem }
+                new[] { RuleText.ListName(list), display, detail, prefers, hub.Problem }
                     .Where(part => part is not null)),
             Names.Format(Strings.RuleOptions, display),
             Names.Format(Strings.RuleMoveTo, RuleText.ListName(RuleText.Other(list))),
             Names.Format(Strings.RuleRemove, display),
             appPath,
             found,
-            hub);
+            hub,
+            prefers);
 }

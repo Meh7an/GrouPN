@@ -1,6 +1,4 @@
-using System.ComponentModel;
 using GrouPN.ViewModels.Rules;
-using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace GrouPN.Views;
@@ -15,38 +13,12 @@ public sealed partial class AppPickerDialog : ContentDialog
         _save = save;
         Picker = picker;
         InitializeComponent();
-        picker.Announced += OnAnnounced;
-        picker.PropertyChanged += OnPickerChanged;
     }
 
     public AppPicker Picker { get; }
 
-    private void OnAnnounced(object? sender, string text) =>
-        Live.Announce(Search, text, "GrouPNApps", important: false);
-
-    private void OnPickerChanged(object? sender, PropertyChangedEventArgs args)
-    {
-        if (args.PropertyName == nameof(AppPicker.Chosen) && Picker.Chosen is { } chosen)
-        {
-            AppList.ScrollIntoView(chosen);
-        }
-    }
-
-    private async void OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
-    {
-        Search.Focus(FocusState.Programmatic);
-        await Picker.LoadCommand.ExecuteAsync(null);
-    }
-
-    private void OnChosen(object sender, SelectionChangedEventArgs args)
-    {
-        // A new list from a search clears the selection; the picker drops a choice it no
-        // longer shows on its own.
-        if (sender is ListView { SelectedItem: AppChoice choice })
-        {
-            Picker.Chosen = choice;
-        }
-    }
+    private async void OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args) =>
+        await Chooser.StartAsync();
 
     private async void OnSaveClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {

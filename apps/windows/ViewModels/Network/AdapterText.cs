@@ -151,6 +151,75 @@ public static class AdapterText
             _ => Strings.SkippedOther,
         };
 
+    /// <summary>
+    /// Why an app's new connections do not leave by <paramref name="adapter"/>; null while they
+    /// may.
+    /// </summary>
+    internal static string? Reason(PreferredAdapter adapter, string name)
+    {
+        if (!adapter.Present)
+        {
+            return name == Strings.AppAdapterNotHere
+                ? Strings.AppAdapterMissing
+                : Names.Format(Strings.AppAdapterIsAbsent, name);
+        }
+        if (!adapter.HasSkipped)
+        {
+            return null;
+        }
+        return Names.Format(
+            adapter.Skipped switch
+            {
+                AdapterSkip.LinkDown => Strings.AppAdapterIsDown,
+                AdapterSkip.NoAddress => Strings.AppAdapterHasNoAddress,
+                AdapterSkip.NoDefaultRoute => Strings.AppAdapterHasNoRoute,
+                AdapterSkip.Failing => Strings.AppAdapterIsFailing,
+                _ => Strings.AppAdapterIsUnusable,
+            },
+            name);
+    }
+
+    /// <summary>
+    /// What an adapter does now, as the dialog for an app's own adapters says it. A rule that
+    /// keeps everything else off it does not keep an app off it.
+    /// </summary>
+    internal static string ChoiceState(AdapterStatus adapter)
+    {
+        if (!adapter.Present)
+        {
+            return Strings.AdapterAbsent;
+        }
+        if (adapter.Usable && KindOf(adapter) == AdapterRuleKind.Never)
+        {
+            return Strings.AppAdapterNever;
+        }
+        return !adapter.HasSkipped ? StateLine(adapter) : adapter.Skipped switch
+        {
+            AdapterSkip.LinkDown => Strings.AppAdapterLinkDown,
+            AdapterSkip.NoAddress => Strings.AppAdapterNoAddress,
+            AdapterSkip.NoDefaultRoute => Strings.AppAdapterNoRoute,
+            AdapterSkip.Tailscale or AdapterSkip.Vpn => Strings.AppAdapterVpn,
+            AdapterSkip.Virtual => Strings.AppAdapterVirtual,
+            AdapterSkip.Failing => Strings.SkippedFailing,
+            _ => Strings.AppAdapterUnusable,
+        };
+    }
+
+    /// <summary>
+    /// How many apps the agent holds to adapters of their own: none without a profile, which
+    /// every rule needs, and none where it does not enforce them.
+    /// </summary>
+    internal static uint ActiveApps(AgentStatus status)
+    {
+        var findsApps =
+            status.AppRules?.Enforcement is AppEnforcement.Exact or AppEnforcement.BestEffort;
+        var bindsAdapters =
+            status.AdapterEnforcement is AdapterEnforcement.Exact or AdapterEnforcement.BestEffort;
+        return status.Selection is not null && findsApps && bindsAdapters
+            ? (uint)status.AdapterExceptions.Count(entry => !entry.NotEnforceable)
+            : 0;
+    }
+
     /// <summary>"1st", "2nd", "3rd", "4th", "11th", "21st".</summary>
     public static string Ordinal(int place)
     {

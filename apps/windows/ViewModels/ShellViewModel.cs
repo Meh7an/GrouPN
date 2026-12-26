@@ -102,6 +102,9 @@ public sealed partial class ShellViewModel : ObservableObject
         Settings = settings;
         Local = new LocalServicesViewModel(gateway);
         Adapters = new AdaptersViewModel(gateway);
+        AppAdapters = new AppAdaptersViewModel(gateway, rules.Apps);
+        AppAdapters.PreferencesChanged += (_, _) =>
+            Rules.SetAppAdapters(AppAdapters.Preferences, AppAdapters.IsKnown);
         LocalNetwork = new LocalNetworkViewModel(gateway);
         FirstRun.Now = () => new HubsNow(Hubs.All, Hubs.Max, Status.ProfileInUse);
         FirstRun.Imported += (_, done) => OnImported(done);
@@ -179,6 +182,9 @@ public sealed partial class ShellViewModel : ObservableObject
     public SettingsViewModel Settings { get; }
 
     public AdaptersViewModel Adapters { get; }
+
+    /// <summary>The adapters page's second part, which app rules lead to as well.</summary>
+    public AppAdaptersViewModel AppAdapters { get; }
 
     /// <summary>Settings' Local network group.</summary>
     public LocalNetworkViewModel LocalNetwork { get; }
@@ -391,6 +397,7 @@ public sealed partial class ShellViewModel : ObservableObject
         {
             // The app is closing; the loop checks.
         }
+        AppAdapters.SetLost();
         return received;
     }
 
@@ -573,6 +580,8 @@ public sealed partial class ShellViewModel : ObservableObject
         LocalNetwork.Apply(status);
         Rules.Apply(status);
         Adapters.Apply(status);
+        AppAdapters.Apply(status);
+        _ = AppAdapters.CheckAsync();
         Admin.Apply(status);
         Diagnostics.Apply(status);
         if (status.Selection is null)

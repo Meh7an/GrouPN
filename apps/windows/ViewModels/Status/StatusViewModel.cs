@@ -185,6 +185,13 @@ public sealed partial class StatusViewModel : ObservableObject
 
     public bool HasNetworkEnforcement => NetworkEnforcement is not null;
 
+    /// <summary>"2 apps have their own adapters", in every state; null without one.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNetworkApps))]
+    public partial string? NetworkApps { get; private set; }
+
+    public bool HasNetworkApps => NetworkApps is not null;
+
     /// <summary>The label over the profile picker while off: "Connect home with".</summary>
     [ObservableProperty]
     public partial string ConnectWithLabel { get; private set; } = "";
@@ -446,7 +453,11 @@ public sealed partial class StatusViewModel : ObservableObject
         var profile = selection?.Profile;
         var kept = status.ServicesKept;
         var hubs = new StatusHubs(status.Profiles);
-        var hero = Hero(connection.StateCase, rules, kept);
+        var activeApps = AdapterText.ActiveApps(status);
+        var hero = Hero(connection.StateCase, rules, kept, activeApps);
+        // Always rules and kept services say already that GrouPN is not idle while off.
+        var isNamed = hero == HeroState.OffRules && rules.Always == 0 && kept == 0;
+        var namedApps = isNamed ? activeApps : 0;
         // While the app asks the agent again, the tray keeps showing the last status.
         var away = !_reachable && !_reconnecting;
         var crashLoop = status.Health?.Processes.Any(
@@ -480,7 +491,7 @@ public sealed partial class StatusViewModel : ObservableObject
             : ActionLabel;
         var off = hero is HeroState.Off or HeroState.OffRules;
         var othersUp = hubs.Others(HubState.Connected);
-        Title = HubTitle(hero, hubs.Selected) ?? HeroTitle(hero, rules, kept);
+        Title = HubTitle(hero, hubs.Selected) ?? HeroTitle(hero, rules, kept, namedApps);
         Subtitle = StaleSince(connection, status.Health) is { } since
             ? Names.Format(Strings.SubtitleNoReply, When(since))
             : off && othersUp.Count > 0
@@ -536,6 +547,9 @@ public sealed partial class StatusViewModel : ObservableObject
         IsNetworkDown = network?.IsDown == true;
         NetworkWarning = network?.Warning;
         NetworkEnforcement = network?.Enforcement;
+        NetworkApps = activeApps > 0
+            ? Plural(activeApps, Strings.AppsHaveAdaptersOne, Strings.AppsHaveAdaptersMany)
+            : null;
         IsHubsRowVisible = hubs.AreSeveral;
         HubsSummary = Names.Format(Strings.HubsConnected, hubs.Connected, hubs.Count);
         HubsProblem = hubs.Others(HubState.Unreachable) is { Count: > 0 } lost
@@ -555,8 +569,8 @@ public sealed partial class StatusViewModel : ObservableObject
         TrayLine = Names.Format(
             Strings.TrayLine,
             ProductInfo.Name,
-            TrayState(hero, profile, away, hubs.Selected));
-        Tooltip = TooltipText(hero, connection, profile, rules, away, crashLoop);
+            TrayState(hero, profile, away, hubs.Selected, namedApps));
+        Tooltip = TooltipText(hero, connection, profile, rules, namedApps, away, crashLoop);
         QuitLabel = ProductInfo.Fill(
             !away && (!off || hubs.IsAnyOn) ? Strings.QuitVpnStaysOn : Strings.Quit);
         CopyAddressMenuLabel = Address is null
@@ -578,16 +592,35 @@ public sealed partial class StatusViewModel : ObservableObject
             _ => null,
         };
 
-    /// <summary>Off with always rules or kept services is the off state that uses the VPN.</summary>
-    private static HeroState Hero(State state, RuleCounts rules, uint kept) =>
+    /// <summary>
+    /// Off with always rules or kept services is the off state that uses the VPN; with apps on
+    /// adapters of their own it is not idle either.
+    /// </summary>
+    private static HeroState Hero(State state, RuleCounts rules, uint kept, uint apps) =>
         state switch
         {
             State.Connecting => HeroState.Connecting,
             State.Connected => HeroState.Connected,
             State.Reconnecting => HeroState.Reconnecting,
             State.Down => HeroState.Down,
-            _ => rules.Always > 0 || kept > 0 ? HeroState.OffRules : HeroState.Off,
+            _ => rules.Always > 0 || kept > 0 || apps > 0 ? HeroState.OffRules : HeroState.Off,
         };
+
+    /// <summary>
+    /// <paramref name="state"/> ("Off", "home is off") with the apps that have their own
+    /// adapters, if they are named: "Off · 2 app adapters active".
+    /// </summary>
+    private static string OffText(string state, uint namedApps) =>
+        namedApps == 0 ? state : string.Join(
+            Strings.LineSeparator,
+            state,
+            Plural(namedApps, Strings.AppAdaptersActiveOne, Strings.AppAdaptersActiveMany));
+
+    /// <summary>"2 apps have their own adapters.", the tooltip's last sentence while off.</summary>
+    private static string? AppsSentence(uint namedApps) =>
+        namedApps == 0 ? null : Names.Format(
+            Strings.Sentence,
+            Plural(namedApps, Strings.AppsHaveAdaptersOne, Strings.AppsHaveAdaptersMany));
 
     private static TrayMark Mark(HeroState hero) =>
         hero switch
@@ -608,9 +641,14 @@ public sealed partial class StatusViewModel : ObservableObject
             _ => null,
         };
 
-    private static string HeroTitle(HeroState hero, RuleCounts rules, uint kept) =>
+    private static string HeroTitle(
+        HeroState hero,
+        RuleCounts rules,
+        uint kept,
+        uint namedApps) =>
         hero switch
         {
+            HeroState.OffRules when namedApps > 0 => OffText(Strings.TitleOff, namedApps),
             HeroState.OffRules when rules.Always == 0 => Plural(
                 kept,
                 Strings.TitleOffKeptOne,
@@ -637,6 +675,8 @@ public sealed partial class StatusViewModel : ObservableObject
         return hero switch
         {
             HeroState.Off => Strings.SubtitleOff,
+            // Only apps on adapters of their own keep it from being idle.
+            HeroState.OffRules when kept == 0 && rules.Always == 0 => Strings.SubtitleOff,
             HeroState.OffRules when kept == 0 => Strings.SubtitleOffRules,
             HeroState.OffRules when rules.Always == 0 => Strings.SubtitleOffKept,
             HeroState.OffRules => Plural(
@@ -827,7 +867,12 @@ public sealed partial class StatusViewModel : ObservableObject
         };
     }
 
-    private string TrayState(HeroState hero, Profile? profile, bool away, string? hub)
+    private string TrayState(
+        HeroState hero,
+        Profile? profile,
+        bool away,
+        string? hub,
+        uint namedApps)
     {
         if (away)
         {
@@ -840,7 +885,7 @@ public sealed partial class StatusViewModel : ObservableObject
         var name = profile is { } known ? Names.For(known) : "";
         if (hub is not null && hero != HeroState.Down)
         {
-            return HubLine(hero, hub, name);
+            return OffText(HubLine(hero, hub, name), namedApps);
         }
         return hero switch
         {
@@ -848,7 +893,7 @@ public sealed partial class StatusViewModel : ObservableObject
             HeroState.Connecting => Names.Format(Strings.TrayConnecting, name),
             HeroState.Reconnecting => Names.Format(Strings.TrayReconnecting, name),
             HeroState.Down => Strings.TrayDown,
-            _ => Strings.TrayOff,
+            _ => OffText(Strings.TrayOff, namedApps),
         };
     }
 
@@ -865,24 +910,29 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary>
     /// The tooltip with several hubs: the selected one, then the others in one sentence, which
     /// leaves no room for the rules. Null with one hub, or where the hubs change nothing: the
-    /// VPN is down, or every hub is off.
+    /// VPN is down, or every hub is off, unless apps have adapters of their own then.
     /// </summary>
     private string? HubsTooltip(
         StatusHubs hubs,
         HeroState hero,
         ConnectionState connection,
-        string profile)
+        string profile,
+        uint namedApps)
     {
         var connected = hubs.Others(HubState.Connected);
         var unreachable = hubs.Others(HubState.Unreachable);
         var off = hero is HeroState.Off or HeroState.OffRules;
-        if (hubs.Selected is not { } hub
-            || hero == HeroState.Down
-            || (off && connected.Count == 0 && unreachable.Count == 0))
+        if (hubs.Selected is not { } hub || hero == HeroState.Down)
         {
             return null;
         }
         var line = HubLine(hero, hub, profile);
+        if (off && connected.Count == 0 && unreachable.Count == 0)
+        {
+            return AppsSentence(namedApps) is { } apps
+                ? $"{Names.Format(Strings.TooltipHub, ProductInfo.Name, line)} {apps}"
+                : null;
+        }
         var state = hero == HeroState.Connected && unreachable.Count == 0
             ? Names.Format(
                 Strings.TooltipHubSince,
@@ -906,6 +956,7 @@ public sealed partial class StatusViewModel : ObservableObject
         HeroState hero,
         ConnectionState connection,
         string profile,
+        uint namedApps,
         bool crashLoop)
     {
         string? text = null;
@@ -915,7 +966,8 @@ public sealed partial class StatusViewModel : ObservableObject
                 new StatusHubs(_status?.Profiles ?? [], length),
                 hero,
                 connection,
-                profile);
+                profile,
+                namedApps);
             if (text is null)
             {
                 return null;
@@ -934,6 +986,7 @@ public sealed partial class StatusViewModel : ObservableObject
         ConnectionState connection,
         Profile? profile,
         RuleCounts rules,
+        uint namedApps,
         bool away,
         bool crashLoop)
     {
@@ -947,7 +1000,7 @@ public sealed partial class StatusViewModel : ObservableObject
             return Clip(Names.Format(Strings.TooltipNotSetUp, product));
         }
         var name = profile is { } known ? Names.For(known) : "";
-        if (FittedHubsTooltip(hero, connection, name, crashLoop) is { } hubsText)
+        if (FittedHubsTooltip(hero, connection, name, namedApps, crashLoop) is { } hubsText)
         {
             return Clip(hubsText);
         }
@@ -971,7 +1024,8 @@ public sealed partial class StatusViewModel : ObservableObject
                 AlwaysOnly(rules, Strings.TooltipDownRulesOne, Strings.TooltipDownRulesMany)),
             _ => (
                 Names.Format(Strings.TooltipOff, product),
-                AlwaysOnly(rules, Strings.TooltipOffRulesOne, Strings.TooltipOffRulesMany)),
+                AlwaysOnly(rules, Strings.TooltipOffRulesOne, Strings.TooltipOffRulesMany)
+                    ?? AppsSentence(namedApps)),
         };
         if (!crashLoop)
         {

@@ -137,6 +137,7 @@
                     Shell="{x:Bind Shell}"
                     Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 2), Mode=OneWay}" />
                 <views:RulesView
+                    AppAdapters="{x:Bind Shell.AppAdapters}"
                     Rules="{x:Bind Shell.Rules}"
                     Visibility="{x:Bind local:MainPage.IsView(Shell.Page, Shell.View, 3), Mode=OneWay}" />
                 <views:PeerDetailView
@@ -158,6 +159,7 @@
                     Visibility="{x:Bind local:MainPage.Is(Shell.Page, 9), Mode=OneWay}" />
                 <views:AdaptersView
                     Adapters="{x:Bind Shell.Adapters}"
+                    Apps="{x:Bind Shell.AppAdapters}"
                     Visibility="{x:Bind local:MainPage.Is(Shell.Page, 10), Mode=OneWay}" />
                 <views:HubsView
                     AddHub="{x:Bind Shell.ShowAddHubCommand}"

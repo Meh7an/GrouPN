@@ -31,6 +31,10 @@
                     Text="{x:Bind vm:Strings.RuleEdit}"
                     Visibility="{x:Bind Row.CanEditValue, Mode=OneWay}" />
                 <MenuFlyoutItem Click="OnMove" Text="{x:Bind Row.MoveLabel, Mode=OneWay}" />
+                <MenuFlyoutItem
+                    Click="OnAppAdapters"
+                    Text="{x:Bind vm:Strings.AppAdaptersOfRule}"
+                    Visibility="{x:Bind Row.CanHaveAdapters, Mode=OneWay}" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutItem Click="OnRemove" Text="{x:Bind Row.RemoveLabel, Mode=OneWay}" />
             </MenuFlyout>
@@ -143,6 +147,12 @@
                     TextTrimming="CharacterEllipsis"
                     TextWrapping="Wrap"
                     ToolTipService.ToolTip="{x:Bind Row.Detail, Mode=OneWay}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind Row.Prefers, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Row.HasPrefers, Mode=OneWay}" />
                 <Grid ColumnSpacing="4" Visibility="{x:Bind Row.HasProblemWarning, Mode=OneWay}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -200,6 +210,10 @@
                         Text="{x:Bind vm:Strings.RuleEdit}"
                         Visibility="{x:Bind Row.CanEditValue, Mode=OneWay}" />
                     <MenuFlyoutItem Click="OnMove" Text="{x:Bind Row.MoveLabel, Mode=OneWay}" />
+                    <MenuFlyoutItem
+                        Click="OnAppAdapters"
+                        Text="{x:Bind vm:Strings.AppAdaptersOfRule}"
+                        Visibility="{x:Bind Row.CanHaveAdapters, Mode=OneWay}" />
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem
                         Click="OnRemove"

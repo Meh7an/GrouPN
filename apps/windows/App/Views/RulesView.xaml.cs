@@ -1,4 +1,5 @@
 using GrouPN.ViewModels;
+using GrouPN.ViewModels.Network;
 using GrouPN.ViewModels.Rules;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -13,6 +14,12 @@ public sealed partial class RulesView : UserControl, IRulesHost
         typeof(RulesViewModel),
         typeof(RulesView),
         new PropertyMetadata(null));
+
+    public static readonly DependencyProperty AppAdaptersProperty = DependencyProperty.Register(
+        nameof(AppAdapters),
+        typeof(AppAdaptersViewModel),
+        typeof(RulesView),
+        new PropertyMetadata(null, OnAppAdaptersSet));
 
     private readonly UISettings _settings = new();
 
@@ -56,6 +63,45 @@ public sealed partial class RulesView : UserControl, IRulesHost
     {
         get => (RulesViewModel?)GetValue(RulesProperty);
         set => SetValue(RulesProperty, value);
+    }
+
+    /// <summary>The apps' own adapters, which an app rule's menu leads to.</summary>
+    public AppAdaptersViewModel? AppAdapters
+    {
+        get => (AppAdaptersViewModel?)GetValue(AppAdaptersProperty);
+        set => SetValue(AppAdaptersProperty, value);
+    }
+
+    private static void OnAppAdaptersSet(
+        DependencyObject owner,
+        DependencyPropertyChangedEventArgs args)
+    {
+        var view = (RulesView)owner;
+        if (args.OldValue is AppAdaptersViewModel old)
+        {
+            old.Changed -= view.OnAppAdaptersChanged;
+        }
+        if (args.NewValue is AppAdaptersViewModel apps)
+        {
+            apps.Changed += view.OnAppAdaptersChanged;
+        }
+    }
+
+    private void OnAppAdaptersChanged(object? sender, (string App, string Text) changed)
+    {
+        if (Live.IsShown(this))
+        {
+            Live.Announce(RuleItems, changed.Text, "GrouPNAppAdapters", important: false);
+        }
+    }
+
+    public async Task ShowAppAdaptersAsync(RuleRow row)
+    {
+        if (AppAdapters is { IsBusy: false } apps && row.AppPath is { } app)
+        {
+            var model = apps.CreateDialog(app, row.Display);
+            await new AppAdaptersDialog(model) { XamlRoot = XamlRoot }.ShowAsync();
+        }
     }
 
     public static string EmptyBody => ProductInfo.Fill(Strings.RulesEmptyBody);

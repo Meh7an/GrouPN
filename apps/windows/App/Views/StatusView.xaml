@@ -297,6 +297,12 @@
                                 Text="{x:Bind ViewModel.NetworkEnforcement, Mode=OneWay}"
                                 TextWrapping="WrapWholeWords"
                                 Visibility="{x:Bind ViewModel.HasNetworkEnforcement, Mode=OneWay}" />
+                            <TextBlock
+                                FontWeight="SemiBold"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.NetworkApps, Mode=OneWay}"
+                                TextWrapping="WrapWholeWords"
+                                Visibility="{x:Bind ViewModel.HasNetworkApps, Mode=OneWay}" />
                         </StackPanel>
                         <HyperlinkButton
                             x:Name="NetworkLink"

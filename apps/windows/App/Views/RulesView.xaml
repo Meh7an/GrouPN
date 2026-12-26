@@ -171,6 +171,7 @@
                 Style="{StaticResource GrouPNCardStyle}"
                 Visibility="{x:Bind Rules.HasRows, Mode=OneWay}">
                 <ItemsControl
+                    x:Name="RuleItems"
                     AutomationProperties.Name="{x:Bind vm:Strings.ViewRules}"
                     IsEnabled="{x:Bind Rules.CanEdit, Mode=OneWay}"
                     IsTabStop="False"

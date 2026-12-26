@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
   Network adapters (design canvas "GrouPN desktop routing screens"), a secondary page with Back:
-  how far adapter rules apply here, then the adapters in the order GrouPN tries them.
+  how far adapter rules apply here, then the adapters in the order GrouPN tries them, then the
+  apps with adapters of their own.
 -->
 <UserControl
     x:Class="GrouPN.Views.AdaptersView"
@@ -66,6 +67,8 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </Border>
+
+            <local:AppAdaptersSection Apps="{x:Bind Apps, Mode=OneWay}" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>
