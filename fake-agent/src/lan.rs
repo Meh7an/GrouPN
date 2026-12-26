@@ -5,7 +5,8 @@ use std::{fmt, net::Ipv4Addr, num::NonZeroU16};
 
 use shared::{
     AccessLevel, AdminAction, DeviceKind, HostNumber, LocalService, Overlay, Peer, PeerName,
-    PeerStatus, Presence, ProfileId, Protocol, Reachability, ServiceEntry, ServiceSpec, Timestamp,
+    PeerStatus, PhoneApp, Presence, ProfileId, Protocol, Reachability, ServiceEntry, ServiceSpec,
+    Timestamp,
     api::{ApiError, PeerList, ServiceList},
     device::DeviceKey,
     device_list::{DeviceAddress, ProvenPeer},
@@ -100,7 +101,9 @@ impl Lan {
                     last_seen: Some(seconds_before(now, LAST_SEEN_SECONDS_AGO)),
                 },
             ),
-            fake_peer("phone-05", DeviceKind::App, 26, &[], online(30)).proving(PHONE),
+            fake_peer("phone-05", DeviceKind::App, 26, &[], online(30))
+                .with_groupn_app()
+                .proving(PHONE),
         ];
         let checked_at = seconds_before(now, CHECKED_SECONDS_AGO);
         let services = vec![
@@ -177,7 +180,9 @@ impl Lan {
                 fake_peer("desk-01", DeviceKind::Node, 22, &[], online),
                 fake_peer("laptop-02", DeviceKind::Node, 41, &[], online).proving(LAPTOP),
                 fake_peer("nas-04", DeviceKind::Node, 40, &[], online).proving(NAS),
-                fake_peer("work-phone", DeviceKind::App, 42, &[], online).proving(PHONE),
+                fake_peer("work-phone", DeviceKind::App, 42, &[], online)
+                    .with_groupn_app()
+                    .proving(PHONE),
             ],
             services: vec![entry(
                 "build-01",
@@ -500,6 +505,14 @@ impl FakePeer {
     fn proving(self, seed: u8) -> Self {
         Self {
             device: Some(seed),
+            ..self
+        }
+    }
+
+    /// The same phone with GrouPN's app, which can prove itself; sing-box can't.
+    fn with_groupn_app(self) -> Self {
+        Self {
+            peer: self.peer.with_phone_app(PhoneApp::Groupn),
             ..self
         }
     }

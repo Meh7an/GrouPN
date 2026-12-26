@@ -1,10 +1,16 @@
 //! The peers and services lists that the Peers view, the Services view and a peer's page share
-//! (design/screens/ScreenPeers.dc.html, ScreenServices.dc.html). They are read only while
-//! connected in LAN or Full, and again every [`REFRESH_INTERVAL`] while one of those pages
-//! shows or the tray menu lists the peers; the app runs the timer and makes the calls. While off or in the Internet profile the
-//! Services view shows the list the agent saved at its last sync instead, with each service's
-//! level saying whether it is reachable now.
+//! (design/screens/ScreenAllPeers.dc.html, ScreenServices.dc.html). They are read again every
+//! [`REFRESH_INTERVAL`] while one of those pages shows or the tray menu lists the peers; the app
+//! runs the timer and makes the calls.
+//!
+//! The services are the selected hub's, read only while it is connected in LAN or Full. The peers
+//! are every connected hub's. While the selected hub alone is connected, or with an agent that
+//! lists one hub, they come from that hub's own list, with its errors and its message pages.
+//!
+//! While off or in the Internet profile the Services view shows the list the agent saved at its
+//! last sync instead, with each service's level saying whether it is reachable now.
 
+pub mod devices;
 pub mod levels;
 pub mod rows;
 pub mod text;
@@ -14,13 +20,18 @@ use std::{net::Ipv4Addr, time::Duration};
 pub use contract::ServiceLevelChange;
 use contract::ServiceView;
 use shared::{
-    AccessLevel, AgentStatus, ConnectionState, DeviceKind, PeerStatus, Profile, ProfileId,
-    Timestamp, api::PeerList,
+    AccessLevel, AgentStatus, ConnectionState, Profile, ProfileId, ProfileStatus, Timestamp,
+    api::PeerList,
+    device_list::{DeviceList, HubListing, ListedHub},
 };
 
+use self::devices::{Devices, HubNow, SelectedServices};
 pub use self::{
+    devices::{
+        AddressEntry, DeviceKey, Dot, HubNotice, PeerDetail, PeerRow, RowAddress, SubnetGroup,
+    },
     levels::LevelChoice,
-    rows::{LanSnapshot, PeerRow, ServiceAction, ServiceGroup, ServiceRow},
+    rows::{LanSnapshot, ServiceAction, ServiceGroup, ServiceRow},
     text::{LanText, Reach},
 };
 use crate::{CallFailure, names, status::TimeText, strings};
@@ -71,10 +82,42 @@ pub enum ServiceFilter {
     Reachable,
 }
 
+/// What a page shows while it has no lists: a title and a text, with the one action that helps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessagePage {
+    pub title: &'static str,
+    pub body: String,
+    pub is_connect_visible: bool,
+    pub is_switch_to_lan_visible: bool,
+    pub is_try_again_visible: bool,
+    pub is_loading: bool,
+}
+
 /// A read the app makes for [`LanModel::begin_refresh`]; its answer goes back with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LanRead {
     generation: u64,
+    /// The peers of every connected hub are wanted.
+    pub devices: bool,
+    /// The selected hub's own lists are wanted: its LAN can be read.
+    pub selected: bool,
+}
+
+/// The answer to a [`LanRead`]; a part it did not want is `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LanAnswer {
+    /// Also `None` from an agent that lists one hub only.
+    pub devices: Option<Result<DeviceList, CallFailure>>,
+    pub selected: Option<Result<(PeerList, Vec<ServiceView>), CallFailure>>,
+}
+
+impl From<Result<(PeerList, Vec<ServiceView>), CallFailure>> for LanAnswer {
+    fn from(selected: Result<(PeerList, Vec<ServiceView>), CallFailure>) -> Self {
+        Self {
+            devices: None,
+            selected: Some(selected),
+        }
+    }
 }
 
 /// A read of the saved services list for [`LanModel::begin_saved_read`].
@@ -101,19 +144,35 @@ enum Phase {
     Down,
 }
 
+impl Phase {
+    const fn of(connection: &ConnectionState) -> Self {
+        match connection {
+            ConnectionState::Off => Self::Off,
+            ConnectionState::Connecting { .. } => Self::Connecting,
+            ConnectionState::Connected { .. } => Self::Connected,
+            ConnectionState::Reconnecting { .. } => Self::Reconnecting,
+            ConnectionState::Down { .. } => Self::Down,
+        }
+    }
+}
+
+/// The device whose page is open. Its first address can change, so it is known by all of them.
+#[derive(Debug, Clone)]
+struct OpenPeer {
+    name: String,
+    keys: Vec<DeviceKey>,
+}
+
 /// The lists and what the LAN pages show around them.
 pub struct LanModel {
     time: Box<dyn TimeText>,
     own: Option<Ipv4Addr>,
-    /// The selected hub, whose lists these are.
+    /// The hubs this device has joined, on or off.
+    hubs: Vec<HubNow>,
+    /// The selected hub, whose services these are.
     hub: Option<ProfileId>,
     /// Its name, which the pages show where there are several hubs.
     hub_name: Option<String>,
-    /// Its name for a peer's path, with one hub too.
-    path_hub: Option<String>,
-    /// The peers it reaches over the local network now, by overlay address. The status says it
-    /// as it changes, and the lists are up to [`REFRESH_INTERVAL`] old.
-    local: Vec<Ipv4Addr>,
     phase: Phase,
     internet: bool,
     connected: bool,
@@ -125,7 +184,14 @@ pub struct LanModel {
     fetching: Option<u64>,
     snapshot: Option<LanSnapshot>,
     error: Option<String>,
-    detail: Option<String>,
+    /// The peers of every connected hub; `None` before a read, and while the selected hub's own
+    /// list is the one to show.
+    devices: Option<DeviceList>,
+    devices_error: Option<String>,
+    /// The last answer came from an agent that lists the selected hub only.
+    is_older_agent: bool,
+    announcements: Vec<String>,
+    open: Option<OpenPeer>,
     /// The peers of the last live read, for the saved list's addresses.
     known_peers: Option<PeerList>,
     saved_generation: u64,
@@ -162,10 +228,9 @@ impl LanModel {
         Self {
             time,
             own: None,
+            hubs: Vec::new(),
             hub: None,
             hub_name: None,
-            path_hub: None,
-            local: Vec::new(),
             phase: Phase::None,
             internet: false,
             connected: false,
@@ -176,7 +241,11 @@ impl LanModel {
             fetching: None,
             snapshot: None,
             error: None,
-            detail: None,
+            devices: None,
+            devices_error: None,
+            is_older_agent: false,
+            announcements: Vec::new(),
+            open: None,
             known_peers: None,
             saved_generation: 0,
             saved_reading: None,
@@ -283,18 +352,126 @@ impl LanModel {
         }
     }
 
+    /// The message the Services view shows for its state.
+    pub fn services_message(&self) -> MessagePage {
+        MessagePage {
+            title: self.message_title(),
+            body: self.message_body(),
+            is_connect_visible: self.is_connect_visible(),
+            is_switch_to_lan_visible: self.is_switch_to_lan_visible(),
+            is_try_again_visible: self.is_try_again_visible(),
+            is_loading: self.is_loading(),
+        }
+    }
+
+    // The peers of every hub
+
+    /// The peers come from every connected hub: more than the selected one is connected, and the
+    /// agent lists them.
+    fn lists_every_hub(&self) -> bool {
+        self.is_beyond_selected() && !self.is_older_agent
+    }
+
+    /// Whether a hub other than the selected one is connected, or on its way.
+    fn is_beyond_selected(&self) -> bool {
+        self.hubs
+            .iter()
+            .any(|hub| !hub.is_selected && hub.phase != Phase::Off)
+    }
+
+    /// What the Peers view and a peer's page show. With one hub it is [`Self::state`]. With
+    /// several, the page lists what there is, whichever of them answers.
+    pub fn peers_state(&self) -> LanState {
+        if !self.lists_every_hub() {
+            return self.state();
+        }
+        match &self.devices {
+            Some(list) if list.hubs.iter().any(is_answered) => LanState::Ready,
+            Some(_) => LanState::Loading,
+            None if self.state() == LanState::Ready => LanState::Ready,
+            None if self.devices_error.is_some() => LanState::Failed,
+            None => LanState::Loading,
+        }
+    }
+
+    /// Whether the Peers view and a peer's page show a message instead of the peers.
+    pub fn is_peers_message_visible(&self) -> bool {
+        self.peers_state() != LanState::Ready
+    }
+
+    /// The message the Peers view and a peer's page show for their state.
+    pub fn peers_message(&self) -> MessagePage {
+        if !self.lists_every_hub() {
+            return self.services_message();
+        }
+        let is_failed = self.peers_state() == LanState::Failed;
+        MessagePage {
+            title: if is_failed {
+                strings::LAN_FAILED_TITLE
+            } else {
+                ""
+            },
+            body: match &self.devices_error {
+                Some(error) if is_failed => error.clone(),
+                _ => strings::LAN_LOADING.to_owned(),
+            },
+            is_connect_visible: false,
+            is_switch_to_lan_visible: false,
+            is_try_again_visible: is_failed,
+            is_loading: !is_failed,
+        }
+    }
+
+    /// Why the last read of the peers failed, while the ones from an earlier read still show.
+    pub fn stale_peers_error(&self) -> Option<&str> {
+        let error = if self.lists_every_hub() {
+            self.devices_error.as_deref()
+        } else {
+            self.error()
+        };
+        error.filter(|_| self.peers_state() == LanState::Ready)
+    }
+
+    /// What to say about hubs that stopped answering since the last call.
+    pub fn take_announcements(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.announcements)
+    }
+
+    /// Hands the list the Peers view shows to `read`: every hub's, else the selected one's.
+    fn with_devices<T>(&self, read: impl FnOnce(Devices<'_>) -> T) -> Option<T> {
+        if self.peers_state() != LanState::Ready {
+            return None;
+        }
+        let selected_only;
+        let list = match self.devices.as_ref().filter(|_| self.lists_every_hub()) {
+            Some(list) => list,
+            None => {
+                let selected = self.hubs.iter().find(|hub| hub.is_selected);
+                selected_only = devices::selected_only(self.snapshot.as_ref()?, selected);
+                &selected_only
+            }
+        };
+        Some(read(Devices {
+            list,
+            hubs: &self.hubs,
+            services: self.snapshot.as_ref().map(|snapshot| SelectedServices {
+                snapshot,
+                hub: self.hub_name(),
+            }),
+            text: self.text(),
+        }))
+    }
+
     /// Takes a status from the agent's stream.
     pub fn apply(&mut self, status: &AgentStatus) {
         let selection = status.connection.selection().or(status.selection);
         let saved_before = self.saved_mode();
+        let hubs_before = std::mem::replace(
+            &mut self.hubs,
+            status.profiles.iter().map(hub_now).collect(),
+        );
         self.own = status.address;
-        self.phase = match status.connection {
-            ConnectionState::Off => Phase::Off,
-            ConnectionState::Connecting { .. } => Phase::Connecting,
-            ConnectionState::Connected { .. } => Phase::Connected,
-            ConnectionState::Reconnecting { .. } => Phase::Reconnecting,
-            ConnectionState::Down { .. } => Phase::Down,
-        };
+        self.phase = Phase::of(&status.connection);
         self.internet = selection.is_some_and(|selection| selection.profile == Profile::Internet);
         self.set_connected(self.phase == Phase::Connected && !self.internet);
         if self.saved_mode() != saved_before {
@@ -304,14 +481,35 @@ impl LanModel {
         self.hub_name = selected
             .filter(|_| status.profiles.len() > 1)
             .map(|hub| hub.name.to_string());
-        self.path_hub = selected.map(|hub| hub.name.to_string());
-        self.local = selected.map_or_else(Vec::new, |hub| hub.lan_direct.peers.clone());
         let hub = selected.map(|hub| hub.id);
         if hub != self.hub {
             if self.hub.is_some() {
                 self.start_over();
             }
             self.hub = hub;
+        }
+        self.follow_hubs(&hubs_before);
+    }
+
+    /// Reads the peers of every hub again as soon as one of them connects, leaves or stops
+    /// answering. The list before stays until then.
+    fn follow_hubs(&mut self, before: &[HubNow]) {
+        let is_several = self.is_beyond_selected();
+        if !is_several {
+            self.devices = None;
+            self.devices_error = None;
+        }
+        let was_several = before
+            .iter()
+            .any(|hub| !hub.is_selected && hub.phase != Phase::Off);
+        let standing = |hubs: &[HubNow]| {
+            hubs.iter()
+                .map(|hub| (hub.id, hub.phase, hub.is_selected, hub.is_internet))
+                .collect::<Vec<_>>()
+        };
+        if (is_several || was_several) && standing(before) != standing(&self.hubs) {
+            self.generation += 1;
+            self.read_now = self.wants_reads();
         }
     }
 
@@ -338,6 +536,9 @@ impl LanModel {
         self.internet = false;
         self.set_connected(false);
         self.drop_saved();
+        let hubs_before = std::mem::take(&mut self.hubs);
+        self.follow_hubs(&hubs_before);
+        self.is_older_agent = false;
     }
 
     // The saved list, while off or in the Internet profile
@@ -531,7 +732,7 @@ impl LanModel {
 
     /// Tells whether the Peers view, the Services view or a peer's page shows.
     pub fn set_active(&mut self, active: bool) {
-        if active && !self.active && self.background && self.connected {
+        if active && !self.active && self.background && self.can_read() {
             self.read_now = true;
         }
         self.active = active;
@@ -544,9 +745,13 @@ impl LanModel {
     }
 
     /// Whether the app should read the lists now and every [`REFRESH_INTERVAL`]: a LAN page
-    /// shows or the tray lists the peers, and the LAN can be read.
+    /// shows or the tray lists the peers, and a hub can list them.
     pub fn wants_reads(&self) -> bool {
-        (self.active || self.background) && self.connected
+        (self.active || self.background) && self.can_read()
+    }
+
+    fn can_read(&self) -> bool {
+        self.connected || self.is_beyond_selected()
     }
 
     /// Whether a page just opened while the reads were already running, so the app reads now.
@@ -556,66 +761,116 @@ impl LanModel {
 
     /// The tray menu's peers, empty until a read since connecting worked.
     pub fn tray_peers(&self) -> TrayPeers {
-        let Some(snapshot) = &self.snapshot else {
-            return TrayPeers::default();
-        };
-        let items = snapshot
-            .peers
-            .iter()
-            .take(TRAY_PEER_LIMIT)
-            .map(|status| {
-                let address = status.peer.address(snapshot.overlay).to_string();
-                let mut parts = vec![
-                    status.peer.name().as_str().to_owned(),
-                    self.text().presence_line(status.presence),
-                ];
-                if self.is_local(snapshot, status) {
-                    parts.push(strings::PEER_LOCAL.to_owned());
-                }
-                parts.push(address.clone());
-                let label = parts.join(strings::LINE_SEPARATOR);
-                TrayPeer { label, address }
-            })
-            .collect();
-        let count = snapshot.peers.len();
-        TrayPeers {
-            items,
-            more: (count > TRAY_PEER_LIMIT).then(|| strings::menu_all_peers(count)),
-        }
+        self.with_devices(|devices| {
+            let all = &devices.list.devices;
+            TrayPeers {
+                items: all
+                    .iter()
+                    .take(TRAY_PEER_LIMIT)
+                    .filter_map(|device| devices.tray_peer(device))
+                    .collect(),
+                more: (all.len() > TRAY_PEER_LIMIT).then(|| strings::menu_all_peers(all.len())),
+            }
+        })
+        .unwrap_or_default()
     }
 
-    /// Starts a read of both lists: returns it for the app to make, or `None` while the LAN
-    /// cannot be read or a read of this connection is already on its way.
+    /// Starts a read of the lists: returns it for the app to make, or `None` while no hub can
+    /// list its peers or a read of these connections is already on its way.
     pub fn begin_refresh(&mut self) -> Option<LanRead> {
-        if !self.connected || self.fetching == Some(self.generation) {
+        if !self.can_read() || self.fetching == Some(self.generation) {
             return None;
         }
         self.fetching = Some(self.generation);
         Some(LanRead {
             generation: self.generation,
+            devices: self.is_beyond_selected(),
+            selected: self.connected,
         })
     }
 
-    /// Takes the answer to a read. An answer from before a disconnect is dropped.
-    pub fn finish_refresh(
-        &mut self,
-        read: LanRead,
-        answer: Result<(PeerList, Vec<ServiceView>), CallFailure>,
-    ) {
+    /// Takes the answer to a read. An answer from before a hub connected or left is dropped.
+    pub fn finish_refresh(&mut self, read: LanRead, answer: impl Into<LanAnswer>) {
         if self.fetching == Some(read.generation) {
             self.fetching = None;
         }
         if read.generation != self.generation {
             return;
         }
-        match answer {
-            Ok((peers, services)) => {
+        let answer = answer.into();
+        match answer.selected {
+            Some(Ok((peers, services))) => {
                 self.error = None;
                 self.known_peers = Some(peers.clone());
                 self.snapshot = Some(LanSnapshot::new(peers, services, self.own));
             }
-            Err(failure) => self.error = Some(names::describe(&failure)),
+            Some(Err(failure)) => self.error = Some(names::describe(&failure)),
+            None => {}
         }
+        self.is_older_agent = read.devices && answer.devices.is_none();
+        match answer.devices {
+            Some(Ok(list)) => {
+                self.announce_silent(&list);
+                self.devices_error = None;
+                self.devices = Some(list);
+            }
+            Some(Err(failure)) => self.devices_error = Some(names::describe(&failure)),
+            None => {
+                self.devices = None;
+                self.devices_error = None;
+            }
+        }
+        self.follow_open_peer();
+    }
+
+    /// Says once that a hub stopped answering. One the status has as down is announced with the
+    /// status.
+    fn announce_silent(&mut self, list: &DeviceList) {
+        if !self.active {
+            return;
+        }
+        let was_answering = |id: ProfileId| {
+            self.devices.as_ref().is_some_and(|before| {
+                before
+                    .hubs
+                    .iter()
+                    .any(|hub| hub.id == id && hub.listing == HubListing::Current)
+            })
+        };
+        let silent = list.hubs.iter().filter(|hub| {
+            let is_down = self
+                .hubs
+                .iter()
+                .any(|now| now.id == hub.id && now.phase == Phase::Down);
+            hub.listing == HubListing::LastKnown && was_answering(hub.id) && !is_down
+        });
+        let texts: Vec<String> = silent
+            .map(|hub| strings::hub_unreachable(hub.name.as_str()))
+            .collect();
+        self.announcements.extend(texts);
+    }
+
+    /// Learns the open peer's name and addresses from the lists just read, so its page stays on
+    /// it when its first address changes.
+    fn follow_open_peer(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let known = open.keys.clone();
+        let found = self.with_devices(|devices| {
+            devices::find(devices.list, &known)
+                .map(|device| (device.name.to_string(), devices::keys(device)))
+        });
+        let Some((name, mut keys)) = found.flatten() else {
+            return;
+        };
+        // Where it was on a hub that lists it no more, since that hub may only be off for now.
+        let before = known
+            .into_iter()
+            .filter(|key| keys.iter().all(|now| now.hub != key.hub))
+            .collect::<Vec<_>>();
+        keys.extend(before);
+        self.open = Some(OpenPeer { name, keys });
     }
 
     /// Leaving or reaching a readable LAN starts a new generation: older lists are dropped, so
@@ -630,39 +885,39 @@ impl LanModel {
         self.snapshot = None;
     }
 
-    /// Whether a peer that is online in `snapshot` is reached over the local network now.
-    fn is_local(&self, snapshot: &LanSnapshot, status: &PeerStatus) -> bool {
-        text::is_online(status.presence)
-            && self.local.contains(&status.peer.address(snapshot.overlay))
-    }
-
     // The Peers view
 
     pub fn peer_rows(&self) -> Vec<PeerRow> {
-        let Some(snapshot) = &self.snapshot else {
-            return Vec::new();
-        };
-        let query = self.query.trim();
-        snapshot
-            .peers
-            .iter()
-            .map(|status| snapshot.peer_row(status, self.text(), self.is_local(snapshot, status)))
-            .filter(|row| matches(row, query))
-            .collect()
+        self.with_devices(|devices| devices.rows(self.query.trim()))
+            .unwrap_or_default()
     }
 
-    /// "5 peers · 4 online", or "5 peers on home · 4 online" where there are several hubs.
+    /// "5 peers · 4 online", "5 peers on home · 4 online" where there are several hubs, or
+    /// "7 peers on 2 hubs · 6 online" once two of them list peers.
     pub fn peers_count_line(&self) -> String {
-        let peers = self
-            .snapshot
-            .as_ref()
-            .map_or(&[][..], |snapshot| snapshot.peers.as_slice());
-        let online = peers
+        self.with_devices(|devices| devices.count_line())
+            .unwrap_or_default()
+    }
+
+    /// What the view says about the hubs whose peers are not listed as they are now.
+    pub fn hub_notices(&self) -> Vec<HubNotice> {
+        self.with_devices(|devices| devices.notices())
+            .unwrap_or_default()
+    }
+
+    /// The link beside the count, to the Hubs page; `None` with one hub.
+    pub fn hubs_link(&self) -> Option<&'static str> {
+        self.hub_name()?;
+        let connected = self
+            .hubs
             .iter()
-            .filter(|status| text::is_online(status.presence))
+            .filter(|hub| hub.phase != Phase::Off)
             .count();
-        let count = text::count(peers.len(), strings::PEERS_ONE, strings::peers_many);
-        strings::peers_count(&self.on_hub(count), &strings::online_count(online))
+        Some(if connected > 1 && !self.is_older_agent {
+            strings::MANAGE_HUBS
+        } else {
+            strings::CHANGE_HUB
+        })
     }
 
     /// "3 services on home", over the Services view's lists; `None` with one hub.
@@ -683,19 +938,18 @@ impl LanModel {
         }
     }
 
-    /// The LAN holds no other peer yet.
+    /// No hub has another peer yet, and none has anything to say about that.
     pub fn is_peers_empty(&self) -> bool {
-        self.snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.peers.is_empty())
+        self.with_devices(|devices| devices.list.devices.is_empty() && devices.notices().is_empty())
+            .unwrap_or_default()
     }
 
     /// Peers exist, but none matches the search.
     pub fn is_no_match(&self) -> bool {
-        self.snapshot
-            .as_ref()
-            .is_some_and(|snapshot| !snapshot.peers.is_empty())
-            && self.peer_rows().is_empty()
+        self.with_devices(|devices| {
+            !devices.list.devices.is_empty() && devices.rows(self.query.trim()).is_empty()
+        })
+        .unwrap_or_default()
     }
 
     pub fn no_match_text(&self) -> String {
@@ -800,87 +1054,35 @@ impl LanModel {
 
     // A peer's page
 
-    /// Opens the page of the peer named `name`.
-    pub fn open_detail(&mut self, name: &str) {
-        self.detail = Some(name.to_owned());
+    /// Opens the page of the device a row is about.
+    pub fn open_detail(&mut self, key: &DeviceKey) {
+        self.open = Some(OpenPeer {
+            name: key.name.to_string(),
+            keys: vec![key.clone()],
+        });
+        self.follow_open_peer();
     }
 
     /// The page of the peer last opened, from the latest read; `None` before one was opened.
     pub fn detail(&self) -> Option<PeerDetail> {
-        let name = self.detail.as_deref()?;
-        let status = self.snapshot.as_ref().and_then(|lan| lan.find(name));
-        let text = self.text();
-        let Some(status) = status else {
-            return Some(PeerDetail {
-                name: name.to_owned(),
-                is_gone: self.snapshot.is_some(),
-                gone_text: strings::peer_gone(name),
+        let open = self.open.as_ref()?;
+        let found = self.with_devices(|devices| {
+            devices::find(devices.list, &open.keys).map(|device| devices.detail(device))
+        });
+        Some(match found {
+            Some(Some(detail)) => detail,
+            missing => PeerDetail {
+                name: open.name.clone(),
+                is_gone: missing.is_some(),
+                gone_text: if self.hub_name.is_some() {
+                    strings::peer_gone_or_hub(&open.name)
+                } else {
+                    strings::peer_gone(&open.name)
+                },
                 ..PeerDetail::default()
-            });
-        };
-        let snapshot = self.snapshot.as_ref()?;
-        let peer = &status.peer;
-        let is_phone = peer.kind() == DeviceKind::App;
-        let subnets: Vec<String> = peer.subnets().iter().map(ToString::to_string).collect();
-        let services: Vec<ServiceRow> = snapshot
-            .services_of(name)
-            .map(|view| snapshot.service_row(view, text, self.hub_name()))
-            .collect();
-        Some(PeerDetail {
-            name: name.to_owned(),
-            subtitle: [
-                text::kind_name(peer.kind()).to_owned(),
-                text.detail_presence_line(status.presence),
-            ]
-            .join(strings::LINE_SEPARATOR),
-            address: peer.address(snapshot.overlay).to_string(),
-            path: if self.is_local(snapshot, status) {
-                Some(strings::PEER_PATH_LOCAL.to_owned())
-            } else {
-                self.path_hub.as_deref().map(strings::peer_path_hub)
             },
-            is_phone,
-            subnets_label: if subnets.len() == 1 {
-                strings::PUBLISHED_SUBNET_ONE
-            } else {
-                strings::PUBLISHED_SUBNET_MANY
-            },
-            subnet_hint: strings::subnet_hint(name),
-            subnets,
-            is_services_visible: !is_phone,
-            is_no_services_visible: !is_phone && services.is_empty(),
-            no_services_text: strings::no_services_announced(name),
-            services,
-            is_gone: false,
-            gone_text: strings::peer_gone(name),
         })
     }
-}
-
-/// A peer's page: its presence, address, published subnets and services.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct PeerDetail {
-    pub name: String,
-    /// "Node · Online · seen 48 s ago".
-    pub subtitle: String,
-    pub address: String,
-    /// "Local network, encrypted" or "Through home"; `None` from an agent that names no hub.
-    pub path: Option<String>,
-    pub is_phone: bool,
-    pub subnets: Vec<String>,
-    /// "Published Subnet" or "Published Subnets".
-    pub subnets_label: &'static str,
-    /// "Devices on nas-04's network, reached through nas-04".
-    pub subnet_hint: String,
-    pub services: Vec<ServiceRow>,
-    /// A node's services section shows; a phone gets the phone note instead.
-    pub is_services_visible: bool,
-    pub is_no_services_visible: bool,
-    pub no_services_text: String,
-    /// The latest read no longer lists the peer: re-addressed or revoked. Without a read (not
-    /// connected), the page shows the LAN's own message instead.
-    pub is_gone: bool,
-    pub gone_text: String,
 }
 
 /// The change that sets, or with `None` clears, this device's level of a row's service for every
@@ -895,10 +1097,23 @@ fn level_for_all(row: &ServiceRow, level: Option<AccessLevel>) -> Option<Service
     })
 }
 
-fn matches(row: &PeerRow, query: &str) -> bool {
-    query.is_empty()
-        || row.name.to_lowercase().contains(&query.to_lowercase())
-        || row.address.contains(query)
+fn hub_now(hub: &ProfileStatus) -> HubNow {
+    HubNow {
+        id: hub.id,
+        name: hub.name.to_string(),
+        is_selected: hub.selected,
+        phase: Phase::of(&hub.connection),
+        is_internet: hub
+            .connection
+            .selection()
+            .is_some_and(|selection| selection.profile == Profile::Internet),
+        local: hub.lan_direct.peers.clone(),
+    }
+}
+
+/// Whether the page has peers of the hub or something to say about it.
+fn is_answered(hub: &ListedHub) -> bool {
+    hub.listing != HubListing::Connecting
 }
 
 #[cfg(test)]
@@ -906,8 +1121,8 @@ mod tests {
     use contract::{AgentError, Error};
     use fake_agent::lan::Lan;
     use shared::{
-        ConnectionState, Exit, HostNumber, Peer, PeerStatus, Presence, Reachability, Routes,
-        Selection, ServiceSpec, Timestamp, api::ServiceList,
+        ConnectionState, DeviceKind, Exit, HostNumber, Overlay, Peer, PeerStatus, Presence,
+        Reachability, Routes, Selection, ServiceSpec, Timestamp, api::ServiceList,
     };
 
     use super::*;
@@ -999,6 +1214,13 @@ mod tests {
             .unwrap()
     }
 
+    /// Opens the page of the first row called `name`.
+    fn open(model: &mut LanModel, name: &str) {
+        let rows = model.peer_rows();
+        let row = rows.iter().find(|row| row.name == name).unwrap();
+        model.open_detail(&row.key);
+    }
+
     fn names(rows: &[PeerRow]) -> Vec<&str> {
         rows.iter().map(|row| row.name.as_str()).collect()
     }
@@ -1036,13 +1258,19 @@ mod tests {
             ["desk-01", "laptop-02", "nas-04", "phone-05", "phone-03"]
         );
         assert_eq!(line(&rows[2]), "Node · Online · 1 subnet · 3 services");
-        assert_eq!(rows[2].address, "10.66.0.24");
+        assert_eq!(
+            rows[2].addresses,
+            [RowAddress {
+                address: "10.66.0.24".to_owned(),
+                hub: None,
+            }]
+        );
         assert_eq!(
             rows[2].accessible_name,
             "nas-04, Node, Online, 1 subnet, 3 services, 10.66.0.24"
         );
         assert_eq!(line(&rows[4]), "Phone · Last seen 2 h ago");
-        assert!(!rows[4].is_online);
+        assert_eq!(rows[4].dot, Dot::Offline);
         assert_eq!(line(&rows[1]), "Node · Online · 1 service");
     }
 
@@ -1059,10 +1287,11 @@ mod tests {
     #[test]
     fn test_a_peer_on_the_local_network_says_so_everywhere_as_the_status_changes() {
         let mut model = read(Ok(sample()));
-        model.open_detail("nas-04");
+        open(&mut model, "nas-04");
         assert_eq!(model.detail().unwrap().path, None, "no hub is named");
 
         model.apply(&with_local(&["10.66.0.24", "10.66.0.26"]));
+        open(&mut model, "nas-04");
 
         let rows = model.peer_rows();
         assert_eq!(
@@ -1094,9 +1323,9 @@ mod tests {
     #[test]
     fn test_a_peer_the_list_has_as_offline_is_not_on_the_local_network() {
         let mut model = read(Ok(sample()));
-        model.open_detail("phone-03");
 
         model.apply(&with_local(&["10.66.0.25"]));
+        open(&mut model, "phone-03");
 
         assert_eq!(line(&model.peer_rows()[4]), "Phone · Last seen 2 h ago");
         assert_eq!(
@@ -1284,29 +1513,32 @@ mod tests {
     fn test_a_peers_page_shows_presence_address_subnets_and_services() {
         let mut model = read(Ok(sample()));
 
-        model.open_detail("nas-04");
+        open(&mut model, "nas-04");
         let nas = model.detail().unwrap();
 
         assert_eq!(nas.subtitle, "Node · Online · seen 48 s ago");
         assert_eq!(nas.address, "10.66.0.24");
-        assert_eq!(nas.subnets, ["192.168.50.0/24"]);
-        assert_eq!(nas.subnets_label, "Published Subnet");
+        assert_eq!(nas.entries, []);
+        assert_eq!(nas.subnets.len(), 1);
+        assert_eq!(nas.subnets[0].subnets, ["192.168.50.0/24"]);
+        assert_eq!(nas.subnets[0].label, "Published Subnet");
         assert_eq!(
-            nas.subnet_hint,
+            nas.subnets[0].hint,
             "Devices on nas-04's network, reached through nas-04"
         );
+        assert_eq!(nas.services_title, "Services");
         let services: Vec<&str> = nas.services.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(services, ["File share", "Photos web app", "Media server"]);
         assert!(nas.is_services_visible);
-        assert!(!nas.is_phone);
+        assert!(!nas.is_phone_note_visible);
 
-        model.open_detail("desk-01");
+        open(&mut model, "desk-01");
         let desk = model.detail().unwrap();
         assert_eq!(desk.subtitle, "Node · Online · seen 12 s ago");
         assert!(desk.subnets.is_empty());
         assert!(!desk.is_no_services_visible);
 
-        model.open_detail("laptop-02");
+        open(&mut model, "laptop-02");
         assert_eq!(
             model.detail().unwrap().subtitle,
             "Node · Online · seen 1 min ago"
@@ -1321,7 +1553,7 @@ mod tests {
             .retain(|entry| entry.peer.as_str() != "laptop-02");
         let mut model = read(Ok((peers, services)));
 
-        model.open_detail("laptop-02");
+        open(&mut model, "laptop-02");
         let laptop = model.detail().unwrap();
 
         assert!(laptop.is_no_services_visible);
@@ -1329,22 +1561,40 @@ mod tests {
     }
 
     #[test]
-    fn test_a_phones_page_has_the_phone_note_instead_of_services() {
+    fn test_a_sing_box_phones_page_has_the_phone_note_instead_of_services() {
         let mut model = read(Ok(sample()));
 
-        model.open_detail("phone-03");
+        open(&mut model, "phone-03");
         let phone = model.detail().unwrap();
 
         assert_eq!(phone.subtitle, "Phone · Last seen 2 h ago");
-        assert!(phone.is_phone);
+        assert!(phone.is_phone_note_visible);
         assert!(!phone.is_services_visible);
         assert!(!phone.is_no_services_visible);
     }
 
     #[test]
+    fn test_a_phone_with_groupns_app_has_no_note_and_only_the_services_it_announces() {
+        let mut model = read(Ok(sample()));
+        open(&mut model, "phone-05");
+        let phone = model.detail().unwrap();
+        assert!(!phone.is_phone_note_visible);
+        assert!(!phone.is_services_visible);
+
+        let (peers, mut services) = sample();
+        services.services[0].peer = "phone-05".parse().unwrap();
+        let read = model.begin_refresh().unwrap();
+        model.finish_refresh(read, Ok(live((peers, services))));
+
+        let phone = model.detail().unwrap();
+        assert!(phone.is_services_visible);
+        assert_eq!(phone.services.len(), 1);
+    }
+
+    #[test]
     fn test_a_peers_page_follows_each_read_and_says_when_it_is_gone() {
         let mut model = read(Ok(sample()));
-        model.open_detail("phone-03");
+        open(&mut model, "phone-03");
         let (mut peers, services) = sample();
         for status in &mut peers.peers {
             if status.peer.name().as_str() == "phone-03" {
@@ -1820,6 +2070,389 @@ mod tests {
             model.state(),
             LanState::Loading,
             "home's late answer is not office's list"
+        );
+    }
+
+    /// home's sample LAN and office's, as an agent that has read both lists them. `change` plays
+    /// what happened to one of them, and `listings` how each stands.
+    fn devices(listings: [HubListing; 2], change: impl FnOnce(&mut Lan, &mut Lan)) -> DeviceList {
+        let own = Peer::new(
+            "laptop-07".parse().unwrap(),
+            DeviceKind::Node,
+            HostNumber::new(21).unwrap(),
+            Vec::new(),
+        )
+        .unwrap();
+        let mut home = Lan::sample(NOW);
+        let mut office = Lan::office(&own);
+        change(&mut home, &mut office);
+        let mut peers = Vec::new();
+        let mut hubs = Vec::new();
+        for (slot, (lan, listing)) in [home, office].iter().zip(listings).enumerate() {
+            let slot = u8::try_from(slot).unwrap();
+            let hub = hub(slot, ["home", "office"][usize::from(slot)], UP);
+            hubs.push(ListedHub {
+                id: hub.id,
+                name: hub.name.clone(),
+                listing,
+            });
+            if !matches!(listing, HubListing::Current | HubListing::LastKnown) {
+                continue;
+            }
+            let overlay = Overlay::containing(hub.address);
+            for mut peer in lan.proven(hub.id, overlay, own.host(), NOW) {
+                if listing == HubListing::LastKnown {
+                    peer.place.presence = None;
+                }
+                peers.push(peer);
+            }
+        }
+        DeviceList {
+            hubs,
+            devices: shared::device_list::merge(peers),
+        }
+    }
+
+    const BOTH: [HubListing; 2] = [HubListing::Current; 2];
+
+    fn answer(list: DeviceList) -> LanAnswer {
+        LanAnswer {
+            devices: Some(Ok(list)),
+            selected: Some(Ok(live(sample()))),
+        }
+    }
+
+    /// home selected and office connected, both read.
+    fn both(list: DeviceList) -> LanModel {
+        let mut model = model(&with_hubs(0));
+        model.set_active(true);
+        refresh(&mut model, answer(list));
+        model
+    }
+
+    fn refresh(model: &mut LanModel, answer: LanAnswer) {
+        let read = model.begin_refresh().unwrap();
+        model.finish_refresh(read, answer);
+    }
+
+    /// home selected, with home and office each in a state of its own.
+    fn with_states(home: ConnectionState, office: ConnectionState) -> AgentStatus {
+        let mut status = with_hubs(0);
+        status.connection = home;
+        status.profiles[0].connection = home;
+        status.profiles[1].connection = office;
+        status
+    }
+
+    #[test]
+    fn test_two_hubs_list_every_device_once_with_its_addresses() {
+        let model = both(devices(BOTH, |_, _| {}));
+        let rows = model.peer_rows();
+
+        assert_eq!(
+            names(&rows),
+            [
+                "build-01",
+                "desk-01",
+                "desk-01",
+                "laptop-02",
+                "nas-04",
+                "phone-05",
+                "phone-03"
+            ]
+        );
+        assert_eq!(model.peers_count_line(), "7 peers on 2 hubs · 6 online");
+        assert_eq!(model.hubs_link(), Some("Manage Hubs"));
+        assert_eq!(model.hub_notices(), []);
+        assert_eq!(
+            rows[4].accessible_name,
+            "nas-04, Node, Online, 1 subnet, 3 services, 10.66.0.24 on home, 10.67.0.40 on office"
+        );
+        assert_ne!(rows[1].key, rows[2].key, "one name on two devices");
+        assert_eq!(line(&rows[1]), "Node · Online · 2 services");
+        assert_eq!(
+            line(&rows[2]),
+            "Node · Online",
+            "home's desk-01 has the services"
+        );
+        assert_eq!(
+            model.tray_peers().items[4].label,
+            "nas-04 · Online · 10.66.0.24 on home"
+        );
+    }
+
+    #[test]
+    fn test_a_row_shows_two_addresses_and_counts_the_rest() {
+        let mut list = devices(BOTH, |_, _| {});
+        let nas = list
+            .devices
+            .iter_mut()
+            .find(|device| device.name.as_str() == "nas-04")
+            .unwrap();
+        let mut third = nas.addresses[1].clone();
+        third.address = "10.68.0.40".parse().unwrap();
+        nas.addresses.push(third);
+
+        let row = both(list).peer_rows().swap_remove(4);
+
+        assert_eq!(row.addresses.len(), 2);
+        assert_eq!(row.more.as_deref(), Some("1 more"));
+        assert!(row.accessible_name.ends_with(", 1 more address"));
+    }
+
+    #[test]
+    fn test_search_finds_every_name_address_and_hub() {
+        let mut model = both(devices(BOTH, |_, _| {}));
+
+        model.query = "work".to_owned();
+        assert_eq!(names(&model.peer_rows()), ["phone-05"]);
+        model.query = "10.67.0.4".to_owned();
+        assert_eq!(
+            names(&model.peer_rows()),
+            ["laptop-02", "nas-04", "phone-05"]
+        );
+        model.query = "Office".to_owned();
+        assert_eq!(model.peer_rows().len(), 5);
+    }
+
+    #[test]
+    fn test_a_device_on_two_hubs_has_an_entry_per_address() {
+        let mut status = with_hubs(0);
+        status.profiles[0].lan_direct.peers = vec!["10.66.0.24".parse().unwrap()];
+        let mut model = both(devices(BOTH, |_, _| {}));
+        model.apply(&status);
+
+        open(&mut model, "nas-04");
+        let nas = model.detail().unwrap();
+
+        assert_eq!(nas.subtitle, "Node · Online");
+        let shown: Vec<[&str; 4]> = nas
+            .entries
+            .iter()
+            .map(|entry| {
+                [&entry.label, &entry.address, &entry.state, &entry.copy_name].map(String::as_str)
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                [
+                    "On home",
+                    "10.66.0.24",
+                    "Online · Local network, encrypted",
+                    "Copy 10.66.0.24, On home"
+                ],
+                [
+                    "On office",
+                    "10.67.0.40",
+                    "Online · Through office",
+                    "Copy 10.67.0.40, On office"
+                ],
+            ]
+        );
+        assert_eq!(nas.subnets[0].label, "Published Subnet on home");
+        assert_eq!(nas.services_title, "Services on home");
+        assert_eq!(nas.services.len(), 3);
+
+        open(&mut model, "phone-05");
+        let phone = model.detail().unwrap();
+        assert_eq!(phone.entries[1].label, "On office, as work-phone");
+        assert!(!phone.is_phone_note_visible);
+        assert_eq!(phone.services_note, None);
+
+        open(&mut model, "build-01");
+        let build = model.detail().unwrap();
+        assert_eq!(build.services_title, "Services");
+        assert_eq!(
+            build.services_note.as_deref(),
+            Some("Services show for the selected hub, home.")
+        );
+        assert!(!build.is_services_visible);
+    }
+
+    #[test]
+    fn test_an_open_page_follows_its_device_when_the_first_address_changes() {
+        let mut model = both(devices(BOTH, |_, _| {}));
+        open(&mut model, "phone-05");
+        assert_eq!(model.detail().unwrap().entries[0].address, "10.66.0.26");
+
+        refresh(
+            &mut model,
+            answer(devices(BOTH, |home, _| {
+                home.set_online("phone-05", false, NOW).unwrap();
+            })),
+        );
+
+        let phone = model.detail().unwrap();
+        assert!(!phone.is_gone);
+        assert_eq!(phone.entries[0].address, "10.67.0.42");
+        assert_eq!(phone.subtitle, "Phone · Online");
+        assert_eq!(phone.entries[1].state, "Last seen 30 s ago");
+        let tray = model.tray_peers();
+        assert_eq!(tray.items[5].address, "10.67.0.42");
+    }
+
+    #[test]
+    fn test_a_hub_that_stops_answering_leaves_its_peers_unknown() {
+        let mut model = both(devices(BOTH, |_, _| {}));
+        let listings = [HubListing::Current, HubListing::LastKnown];
+        let down = answer(devices(listings, |_, _| {}));
+
+        refresh(&mut model, down.clone());
+
+        let rows = model.peer_rows();
+        let build = rows.iter().find(|row| row.name == "build-01").unwrap();
+        assert_eq!(build.dot, Dot::Unknown);
+        assert_eq!(line(build), "Node · Unknown");
+        assert_eq!(model.peers_count_line(), "7 peers on 2 hubs · 4 online");
+        assert_eq!(
+            model.hub_notices(),
+            [HubNotice {
+                title: "office can't be reached".to_owned(),
+                body: "Its peers show as Unknown until it answers.".to_owned(),
+                is_warning: true,
+            }]
+        );
+        open(&mut model, "nas-04");
+        assert_eq!(
+            model.detail().unwrap().entries[1].state,
+            "Unknown · office can't be reached"
+        );
+        assert_eq!(model.take_announcements(), ["office can't be reached"]);
+        refresh(&mut model, down);
+        assert_eq!(model.take_announcements(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_a_hub_that_never_answered_leaves_the_other_one_unnamed_beside_addresses() {
+        let listings = [HubListing::Current, HubListing::Unanswered];
+        let model = both(devices(listings, |_, _| {}));
+
+        assert_eq!(model.peers_count_line(), "5 peers on home · 4 online");
+        assert_eq!(model.peer_rows()[0].addresses[0].hub, None);
+        assert_eq!(
+            model.hub_notices()[0].body,
+            "Its peers show once it answers."
+        );
+    }
+
+    #[test]
+    fn test_the_selected_hub_in_the_internet_profile_leaves_the_others_listed() {
+        let mut status = with_profile(with_hubs(0), Profile::Internet);
+        status.profiles[0].connection = status.connection;
+        let mut model = model(&status);
+        model.set_active(true);
+
+        let read = model.begin_refresh().unwrap();
+        assert!(read.devices && !read.selected);
+        let listings = [HubListing::Unused, HubListing::Current];
+        model.finish_refresh(
+            read,
+            LanAnswer {
+                devices: Some(Ok(devices(listings, |_, _| {}))),
+                selected: None,
+            },
+        );
+
+        assert_eq!(model.peers_state(), LanState::Ready);
+        assert_eq!(model.state(), LanState::InternetProfile);
+        assert_eq!(model.peers_count_line(), "5 peers on office · 5 online");
+        assert_eq!(
+            model.hub_notices(),
+            [HubNotice {
+                title: "home's peers aren't listed".to_owned(),
+                body: "Your Internet profile doesn't use home's LAN.".to_owned(),
+                is_warning: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn test_disconnecting_the_other_hub_leaves_the_selected_ones_peers() {
+        let mut model = both(devices(BOTH, |_, _| {}));
+        open(&mut model, "build-01");
+
+        model.apply(&with_states(UP, ConnectionState::Off));
+
+        assert!(model.take_read_now());
+        assert_eq!(model.peers_count_line(), "5 peers on home · 4 online");
+        assert_eq!(model.hubs_link(), Some("Change Hub"));
+        let gone = model.detail().unwrap();
+        assert!(gone.is_gone);
+        assert_eq!(
+            gone.gone_text,
+            "build-01 is no longer on the peers list. Its hub may be disconnected, or an admin \
+             may have changed its address or removed it."
+        );
+        assert!(!model.begin_refresh().unwrap().devices);
+    }
+
+    #[test]
+    fn test_the_other_hubs_peers_show_while_the_selected_one_is_off() {
+        let mut model = both(devices(BOTH, |_, _| {}));
+
+        model.apply(&with_states(ConnectionState::Off, UP));
+
+        assert!(model.wants_reads());
+        let read = model.begin_refresh().unwrap();
+        assert!(!read.selected);
+        let mut office = devices(BOTH, |home, _| *home = Lan::alone());
+        office.hubs.remove(0);
+        model.finish_refresh(
+            read,
+            LanAnswer {
+                devices: Some(Ok(office)),
+                selected: None,
+            },
+        );
+        assert_eq!(model.peers_count_line(), "5 peers on office · 5 online");
+        assert_eq!(model.hub_notices(), []);
+        assert_eq!(model.state(), LanState::NotConnected);
+    }
+
+    #[test]
+    fn test_a_late_answer_does_not_bring_back_a_hub_that_left() {
+        let mut model = both(devices(BOTH, |_, _| {}));
+        let late = model.begin_refresh().unwrap();
+
+        model.apply(&with_states(UP, ConnectionState::Off));
+        model.finish_refresh(late, answer(devices(BOTH, |_, _| {})));
+
+        assert_eq!(model.peer_rows().len(), 5);
+    }
+
+    #[test]
+    fn test_an_older_agent_shows_the_selected_hubs_list() {
+        let mut model = model(&with_hubs(0));
+        model.set_active(true);
+        let read = model.begin_refresh().unwrap();
+        assert!(read.devices);
+
+        model.finish_refresh(read, Ok(live(sample())));
+
+        assert_eq!(model.peers_state(), LanState::Ready);
+        assert_eq!(model.peers_count_line(), "5 peers on home · 4 online");
+        assert_eq!(model.peer_rows()[0].addresses[0].hub, None);
+        assert_eq!(model.hubs_link(), Some("Change Hub"));
+        assert!(model.begin_refresh().unwrap().devices, "it may be updated");
+    }
+
+    #[test]
+    fn test_a_failed_read_of_every_hub_keeps_the_list_under_a_banner() {
+        let mut model = both(devices(BOTH, |_, _| {}));
+
+        refresh(
+            &mut model,
+            LanAnswer {
+                devices: Some(Err(CallFailure::Unavailable)),
+                selected: Some(Err(CallFailure::Unavailable)),
+            },
+        );
+
+        assert_eq!(model.peer_rows().len(), 7);
+        assert_eq!(
+            model.stale_peers_error(),
+            Some("Can't reach the GrouPN service.")
         );
     }
 

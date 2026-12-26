@@ -1,4 +1,5 @@
-//! One read of the peers and services lists, without this device, and the rows built from it.
+//! One read of the selected hub's peers and services lists, without this device, and the service
+//! rows built from it.
 
 use std::net::Ipv4Addr;
 
@@ -23,18 +24,6 @@ pub enum ServiceAction {
     /// No button: from the saved list, a service not reachable now, or one whose peer's
     /// address is not known.
     None,
-}
-
-/// One row of the peers list.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PeerRow {
-    pub name: String,
-    pub address: String,
-    pub is_online: bool,
-    /// "Node · Online · Local network · 1 subnet · 2 services", as [`text::wrapping_line`] has it.
-    pub line: String,
-    /// The row as a screen reader says it.
-    pub accessible_name: String,
 }
 
 /// One announced service, in the Services view or on a peer's page.
@@ -154,46 +143,6 @@ impl LanSnapshot {
         self.services
             .iter()
             .filter(move |view| view.entry.peer.as_str() == peer)
-    }
-
-    /// A peer's row: "Node · Online · 1 subnet · 2 services" and its address, with "Local
-    /// network" after "Online" where `is_local`.
-    pub fn peer_row(&self, status: &PeerStatus, text: LanText<'_>, is_local: bool) -> PeerRow {
-        let peer = &status.peer;
-        let name = peer.name().as_str();
-        let mut parts = vec![
-            text::kind_name(peer.kind()).to_owned(),
-            text.presence_line(status.presence),
-        ];
-        if is_local {
-            parts.push(strings::PEER_LOCAL.to_owned());
-        }
-        if !peer.subnets().is_empty() {
-            parts.push(text::count(
-                peer.subnets().len(),
-                strings::SUBNETS_ONE,
-                strings::subnets_many,
-            ));
-        }
-        let services = self.services_of(name).count();
-        if services > 0 {
-            parts.push(text::count(
-                services,
-                strings::SERVICES_ONE,
-                strings::services_many,
-            ));
-        }
-        let address = peer.address(self.overlay).to_string();
-        let mut spoken = vec![name.to_owned()];
-        spoken.extend(parts.iter().cloned());
-        spoken.push(address.clone());
-        PeerRow {
-            name: name.to_owned(),
-            address,
-            is_online: text::is_online(status.presence),
-            line: text::wrapping_line(&parts),
-            accessible_name: spoken.join(strings::NAME_SEPARATOR),
-        }
     }
 
     /// A service's row, with the one action its state calls for. `hub` names the selected hub

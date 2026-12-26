@@ -3,7 +3,7 @@
 
 use adw::prelude::*;
 use groupn_linux_core::{
-    lan::{LanModel, LevelChoice, ServiceAction, ServiceRow},
+    lan::{Dot, LevelChoice, MessagePage, ServiceAction, ServiceRow},
     shell::Read,
     status::Switch,
     strings,
@@ -69,15 +69,14 @@ impl LanMessage {
         }
     }
 
-    pub fn render(&self, lan: &LanModel) {
-        let loading = lan.is_loading();
-        self.root.set_title(lan.message_title());
-        self.root.set_description(Some(&lan.message_body()));
-        self.connect.set_visible(lan.is_connect_visible());
+    pub fn render(&self, message: &MessagePage) {
+        self.root.set_title(message.title);
+        self.root.set_description(Some(&message.body));
+        self.connect.set_visible(message.is_connect_visible);
         self.switch_to_lan
-            .set_visible(lan.is_switch_to_lan_visible());
-        self.try_again.set_visible(lan.is_try_again_visible());
-        self.spinner.set_visible(loading);
+            .set_visible(message.is_switch_to_lan_visible);
+        self.try_again.set_visible(message.is_try_again_visible);
+        self.spinner.set_visible(message.is_loading);
     }
 }
 
@@ -124,11 +123,17 @@ pub fn count_line(count: &gtk::Label, sink: &Sink) -> (gtk::Box, gtk::Button) {
     (line, change)
 }
 
-/// A filled dot for online, a hollow one for offline; the row's text says it too.
-pub fn presence_dot(online: bool) -> gtk::Box {
+/// A filled dot for online, a dotted ring for unknown, a solid one for offline; the row's text
+/// says it too.
+pub fn presence_dot(dot: Dot) -> gtk::Box {
+    let class = match dot {
+        Dot::Online => "online",
+        Dot::Unknown => "unknown",
+        Dot::Offline => "offline",
+    };
     gtk::Box::builder()
         .valign(gtk::Align::Center)
-        .css_classes(["groupn-dot", if online { "online" } else { "offline" }])
+        .css_classes(["groupn-dot", class])
         .accessible_role(gtk::AccessibleRole::Presentation)
         .build()
 }

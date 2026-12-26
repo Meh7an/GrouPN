@@ -5,7 +5,7 @@
 use groupn_linux_core::{
     admin::Section,
     hubs::HubCall,
-    lan::{LevelChoice, ServiceRow},
+    lan::{DeviceKey, LevelChoice, ServiceRow},
     network::AdapterChoice,
     rules::RuleFilter,
     shell::Read,
@@ -76,7 +76,7 @@ pub enum Intent {
     Read(Read),
     PeerQuery(String),
     ShowAllServices(bool),
-    OpenPeer(String),
+    OpenPeer(DeviceKey),
     /// Copies a peer's address.
     CopyAddress(String),
     ServiceAction(ServiceRow),

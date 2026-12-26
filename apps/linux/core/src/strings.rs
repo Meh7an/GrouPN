@@ -372,6 +372,8 @@ pub const KIND_PHONE: &str = "Phone";
 pub const KIND_ANDROID_PHONE: &str = "Android phone";
 pub const PRESENCE_ONLINE: &str = "Online";
 pub const PRESENCE_NEVER_SEEN: &str = "Never seen";
+/// A device whose hub does not answer, and that no other hub has online.
+pub const PRESENCE_UNKNOWN: &str = "Unknown";
 /// A peer whose traffic goes over the LAN now, and not through the hub.
 pub const PEER_LOCAL: &str = "Local network";
 pub const SUBNETS_ONE: &str = "1 subnet";
@@ -404,8 +406,8 @@ pub const PEER_PATH_LOCAL: &str = "Local network, encrypted";
 pub const PUBLISHED_SUBNET_ONE: &str = "Published Subnet";
 pub const PUBLISHED_SUBNET_MANY: &str = "Published Subnets";
 pub const PEER_SERVICES: &str = "Services";
-pub const PHONE_NOTE: &str = "Phones run the sing-box app. They reach every device, and peers \
-    reach them while they are online. Phones don't announce services.";
+pub const PHONE_NOTE: &str = "This phone runs the sing-box app. It reaches every device, and \
+    peers reach it while it is online. It doesn't announce services.";
 pub const SERVICES_LIST_NAME: &str = "Services list";
 pub const SERVICES_FILTER_NAME: &str = "Show";
 pub const SERVICES_EMPTY_TITLE: &str = "No Services Yet";
@@ -517,6 +519,14 @@ pub fn peer_gone(peer: &str) -> String {
     )
 }
 
+/// [`peer_gone`] on a device with several hubs.
+pub fn peer_gone_or_hub(peer: &str) -> String {
+    format!(
+        "{peer} is no longer on the peers list. Its hub may be disconnected, or an admin may have \
+         changed its address or removed it."
+    )
+}
+
 pub fn filter_all(count: usize) -> String {
     format!("All · {count}")
 }
@@ -591,8 +601,7 @@ pub fn services_full(count: usize) -> String {
 // Several hubs. Hub names are written as typed, without quotes.
 pub const HUBS_TITLE: &str = "Hubs";
 pub const HUBS_LIST_NAME: &str = "Hubs, one selected";
-pub const HUBS_INTRO: &str = "The selected hub sets your profile, exit route, peers and services. \
-    Other connected hubs carry their own LAN and the rules that use them.";
+pub const HUBS_INTRO: &str = "The selected hub sets your profile, exit route and services. Other connected hubs carry their own LAN and the rules that use them.";
 pub const MANAGE_HUBS: &str = "Manage Hubs";
 pub const CHANGE_HUB: &str = "Change Hub";
 pub const ADD_HUB: &str = "Add Hub…";
@@ -629,7 +638,7 @@ pub const RULE_REMOVED_HUB: &str = "A removed hub";
 pub const RULE_REMOVED_HUB_NOTE: &str = "This rule does nothing until you add its hub again or \
     pick another one here.";
 pub const ADMIN_OTHER_HUB_NOTE: &str = "To manage another hub, select it first. That moves your \
-    profile, peers and services to it too.";
+    profile and services to it too.";
 pub const ADMIN_LOCKED_HUB: &str = "Admin locked when you selected another hub. Unlock it again \
     to go on.";
 
@@ -874,8 +883,61 @@ pub fn through_note_off(hub: &str) -> String {
 }
 
 // Peers, services and admin with several hubs
-pub fn on_hub(count: &str, hub: &str) -> String {
-    format!("{count} on {hub}")
+pub const HUB_PEERS_UNKNOWN: &str = "Its peers show as Unknown until it answers.";
+pub const HUB_PEERS_LATER: &str = "Its peers show once it answers.";
+
+/// "3 services on home", "10.66.0.24 on home".
+pub fn on_hub(what: &str, hub: &str) -> String {
+    format!("{what} on {hub}")
+}
+
+/// "7 peers on 2 hubs".
+pub fn on_hubs(what: &str, hubs: usize) -> String {
+    format!("{what} on {hubs} hubs")
+}
+
+pub fn hub_peers_unused_title(hub: &str) -> String {
+    format!("{hub}'s peers aren't listed")
+}
+
+pub fn hub_peers_unused_body(hub: &str) -> String {
+    format!("Your Internet profile doesn't use {hub}'s LAN.")
+}
+
+/// A row's last line, for the addresses it leaves out.
+pub fn more_addresses(count: usize) -> String {
+    format!("{count} more")
+}
+
+pub fn more_addresses_spoken(count: usize) -> String {
+    if count == 1 {
+        "1 more address".to_owned()
+    } else {
+        format!("{count} more addresses")
+    }
+}
+
+/// The label of a device's address on one hub.
+pub fn address_on(hub: &str) -> String {
+    format!("On {hub}")
+}
+
+/// [`address_on`] for a hub that calls the device something else.
+pub fn address_on_as(hub: &str, name: &str) -> String {
+    format!("On {hub}, as {name}")
+}
+
+pub fn copy_address_named(address: &str, label: &str) -> String {
+    format!("Copy {address}, {label}")
+}
+
+/// On the page of a device that is not on the selected hub.
+pub fn services_of_selected(hub: &str) -> String {
+    format!("Services show for the selected hub, {hub}.")
+}
+
+pub fn no_services_announced_on(peer: &str, hub: &str) -> String {
+    format!("{peer} announces no services on {hub}.")
 }
 
 pub fn level_only_while_selected(hub: &str) -> String {

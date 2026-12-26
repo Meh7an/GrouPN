@@ -180,8 +180,8 @@ impl ServicesView {
     }
 
     pub fn render(&self, lan: &LanModel, local: &LocalServices) {
-        self.message.render(lan);
-        render_stale(&self.stale, lan);
+        self.message.render(&lan.services_message());
+        render_stale(&self.stale, lan.error().filter(|_| lan.has_stale_error()));
         let page = if lan.is_services_message_visible() {
             "message"
         } else if lan.is_services_empty() {

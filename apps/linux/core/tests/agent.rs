@@ -203,6 +203,19 @@ async fn test_lan_lists_need_a_connected_lan() {
 }
 
 #[tokio::test]
+async fn test_devices_of_every_hub_are_listed_unless_the_agent_is_older() {
+    let agent = fake(Scenario::Hubs, Duration::from_millis(50));
+    let (gateway, _socket) = serve(agent.clone());
+
+    let list = gateway.list_devices().await.unwrap().unwrap();
+    assert_eq!(list.hubs.len(), 2);
+    assert_eq!(list.devices.len(), 7);
+
+    agent.set_lists_devices(false);
+    assert_eq!(gateway.list_devices().await, Ok(None));
+}
+
+#[tokio::test]
 async fn test_hub_changes_reach_the_agent() {
     let (gateway, _socket) = start(Scenario::Hubs, Duration::from_millis(50));
     let mut events = follow(gateway.clone(), Default::default());

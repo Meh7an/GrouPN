@@ -420,7 +420,12 @@ impl App {
                 .window
                 .announce(&text, gtk::AccessibleAnnouncementPriority::Medium);
         }
-        let hub_changes = self.shell.borrow_mut().hubs.take_announcements();
+        let hub_changes = {
+            let mut shell = self.shell.borrow_mut();
+            let mut texts = shell.hubs.take_announcements();
+            texts.extend(shell.lan.take_announcements());
+            texts
+        };
         for text in hub_changes {
             self.window
                 .window
@@ -789,8 +794,10 @@ impl App {
                 };
                 self.render();
                 self.call(
-                    async move { gateway.list_lan().await },
+                    async move { Ok(gateway.read_lan(token).await) },
                     move |app, answer| {
+                        // The read itself never fails, so this is one that never ran.
+                        let answer = answer.unwrap_or_else(|failure| Err(failure).into());
                         app.shell.borrow_mut().lan.finish_refresh(token, answer);
                         app.render();
                     },
@@ -1202,8 +1209,8 @@ impl App {
                 };
                 self.render();
             }
-            Intent::OpenPeer(name) => {
-                self.shell.borrow_mut().open_peer(&name);
+            Intent::OpenPeer(key) => {
+                self.shell.borrow_mut().open_peer(&key);
                 self.render();
             }
             Intent::CopyAddress(address) => self.copy(&address, strings::ADDRESS_COPIED),

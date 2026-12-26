@@ -11,7 +11,7 @@ use crate::{
     diagnostics::DiagnosticsModel,
     first_run::{FirstRun, HubsNow, ImportKind, ImportRequest},
     hubs::HubsModel,
-    lan::LanModel,
+    lan::{DeviceKey, LanModel},
     local::LocalServices,
     local_network::LocalNetwork,
     network::{AdapterNames, AdaptersModel},
@@ -410,9 +410,9 @@ impl Shell {
     }
 
     /// Opens a peer's page from the Peers view.
-    pub fn open_peer(&mut self, name: &str) {
+    pub fn open_peer(&mut self, key: &DeviceKey) {
         if self.page == Page::Main {
-            self.lan.open_detail(name);
+            self.lan.open_detail(key);
             self.page = Page::PeerDetail;
             self.update_lan_active();
         }
@@ -495,6 +495,13 @@ mod tests {
         )
     }
 
+    fn nas() -> DeviceKey {
+        DeviceKey {
+            hub: crate::hubs::tests::id(0),
+            name: "nas-04".parse().unwrap(),
+        }
+    }
+
     fn ready() -> AgentStatus {
         status(ConnectionState::Off, Routes::default())
     }
@@ -568,7 +575,7 @@ mod tests {
         let mut shell = shell();
         shell.on_status(connected());
         shell.show_view(View::Peers);
-        shell.open_peer("nas-04");
+        shell.open_peer(&nas());
         shell.exit_picker = Some(shell.status.exit_picker());
 
         shell.on_stream_lost();
@@ -699,7 +706,7 @@ mod tests {
         shell.on_status(connected());
         shell.show_view(View::Peers);
 
-        shell.open_peer("nas-04");
+        shell.open_peer(&nas());
 
         assert_eq!(shell.page(), Page::PeerDetail);
         assert!(shell.is_back_visible());

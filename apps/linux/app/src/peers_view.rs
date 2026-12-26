@@ -1,11 +1,12 @@
-//! The Peers view and a peer's page (design/screens/ScreenPeers.dc.html): search, the count,
-//! one row per peer; the page shows presence, the address, published subnets and services.
+//! The Peers view and a peer's page (design/screens/ScreenAllPeers.dc.html): search, the count,
+//! what a hub that is not listed as usual needs said, one row per peer; the page shows presence,
+//! the addresses, published subnets and services.
 
 use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
 use groupn_linux_core::{
-    lan::{LanModel, PeerDetail, PeerRow},
+    lan::{AddressEntry, HubNotice, LanModel, PeerDetail, PeerRow, SubnetGroup},
     strings,
 };
 use gtk::glib;
@@ -27,11 +28,13 @@ pub struct PeersView {
     stale: adw::Banner,
     pages: gtk::Stack,
     count: gtk::Label,
-    change_hub: gtk::Button,
+    hubs_link: gtk::Button,
+    notices: gtk::Box,
     list: gtk::ListBox,
     no_match: gtk::Label,
     sink: Sink,
     shown: RefCell<Vec<PeerRow>>,
+    shown_notices: RefCell<Vec<HubNotice>>,
 }
 
 impl PeersView {
@@ -69,8 +72,14 @@ impl PeersView {
 
         let content = column();
         content.append(&top);
-        let (count_line, change_hub) = lan_view::count_line(&count, sink);
+        let (count_line, hubs_link) = lan_view::count_line(&count, sink);
         content.append(&count_line);
+        let notices = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(8)
+            .visible(false)
+            .build();
+        content.append(&notices);
         content.append(&list);
         content.append(&no_match);
         let empty = adw::StatusPage::builder()
@@ -96,18 +105,20 @@ impl PeersView {
             stale,
             pages,
             count,
-            change_hub,
+            hubs_link,
+            notices,
             list,
             no_match,
             sink: sink.clone(),
             shown: RefCell::new(Vec::new()),
+            shown_notices: RefCell::new(Vec::new()),
         }
     }
 
     pub fn render(&self, lan: &LanModel) {
-        self.message.render(lan);
-        render_stale(&self.stale, lan);
-        let page = if lan.is_message_visible() {
+        self.message.render(&lan.peers_message());
+        render_stale(&self.stale, lan.stale_peers_error());
+        let page = if lan.is_peers_message_visible() {
             "message"
         } else if lan.is_peers_empty() {
             "empty"
@@ -116,7 +127,10 @@ impl PeersView {
         };
         self.pages.set_visible_child_name(page);
         self.count.set_label(&lan.peers_count_line());
-        self.change_hub.set_visible(lan.hub_name().is_some());
+        self.hubs_link.set_visible(lan.hubs_link().is_some());
+        self.hubs_link
+            .set_label(lan.hubs_link().unwrap_or_default());
+        self.render_notices(lan.hub_notices());
         let appears = lan.is_no_match() && !self.no_match.is_visible();
         self.no_match.set_visible(lan.is_no_match());
         self.no_match.set_label(&lan.no_match_text());
@@ -136,6 +150,57 @@ impl PeersView {
         }
         *self.shown.borrow_mut() = rows;
     }
+
+    fn render_notices(&self, notices: Vec<HubNotice>) {
+        if *self.shown_notices.borrow() == notices {
+            return;
+        }
+        lan_view::clear(&self.notices);
+        for notice in &notices {
+            self.notices.append(&hub_notice(notice));
+        }
+        self.notices.set_visible(!notices.is_empty());
+        *self.shown_notices.borrow_mut() = notices;
+    }
+}
+
+/// "office can't be reached" with what that means for its peers, under the count.
+fn hub_notice(notice: &HubNotice) -> gtk::Box {
+    // The "i" in a circle; GNOME draws `dialog-information-symbolic` as a light bulb.
+    let (icon, title_classes): (_, &[&str]) = if notice.is_warning {
+        ("dialog-warning-symbolic", &["heading", "groupn-error"])
+    } else {
+        ("help-about-symbolic", &["heading"])
+    };
+    let image = gtk::Image::builder()
+        .icon_name(icon)
+        .valign(gtk::Align::Start)
+        .margin_top(2)
+        .accessible_role(gtk::AccessibleRole::Presentation)
+        .build();
+    if notice.is_warning {
+        image.add_css_class("groupn-error");
+    }
+    let text = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .build();
+    text.append(&wrapped(&notice.title, title_classes));
+    text.append(&wrapped(&notice.body, &["dim-label"]));
+    let row = gtk::Box::builder().spacing(8).build();
+    row.append(&image);
+    row.append(&text);
+    row
+}
+
+fn wrapped(text: &str, classes: &[&str]) -> gtk::Label {
+    gtk::Label::builder()
+        .label(text)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .css_classes(classes.to_vec())
+        .build()
 }
 
 /// A peer's page, pushed over the views with Back.
@@ -147,14 +212,18 @@ pub struct PeerPage {
     gone: adw::StatusPage,
     name: gtk::Label,
     subtitle: gtk::Label,
+    /// Holds `address` and `path`, or an entry per address with the subnets under them.
+    addresses: adw::PreferencesGroup,
     address: adw::ActionRow,
     path: adw::ActionRow,
     subnets: adw::PreferencesGroup,
     services: adw::PreferencesGroup,
+    services_note: gtk::Label,
     phone_note: gtk::Label,
     sink: Sink,
     shown: RefCell<Option<(PeerDetail, bool, Option<String>)>>,
     address_text: Rc<RefCell<String>>,
+    entry_rows: RefCell<Vec<gtk::Widget>>,
     subnet_rows: RefCell<Vec<gtk::Widget>>,
     service_rows: RefCell<Vec<gtk::Widget>>,
 }
@@ -201,14 +270,13 @@ impl PeerPage {
             .title(strings::PEER_PATH)
             .css_classes(["property"])
             .build();
-        let address_group = adw::PreferencesGroup::new();
-        address_group.add(&address);
-        address_group.add(&path);
+        let addresses = adw::PreferencesGroup::new();
+        addresses.add(&address);
+        addresses.add(&path);
 
         let subnets = adw::PreferencesGroup::new();
-        let services = adw::PreferencesGroup::builder()
-            .title(strings::PEER_SERVICES)
-            .build();
+        let services = adw::PreferencesGroup::new();
+        let services_note = wrapped("", &["dim-label"]);
         let phone_note = gtk::Label::builder()
             .label(strings::PHONE_NOTE)
             .xalign(0.0)
@@ -219,9 +287,10 @@ impl PeerPage {
         let content = column();
         content.append(&name);
         content.append(&subtitle);
-        content.append(&address_group);
+        content.append(&addresses);
         content.append(&subnets);
         content.append(&services);
+        content.append(&services_note);
         content.append(&phone_note);
 
         let pages = page_stack();
@@ -251,25 +320,28 @@ impl PeerPage {
             gone,
             name,
             subtitle,
+            addresses,
             address,
             path,
             subnets,
             services,
+            services_note,
             phone_note,
             sink: sink.clone(),
             shown: RefCell::new(None),
             address_text,
+            entry_rows: RefCell::new(Vec::new()),
             subnet_rows: RefCell::new(Vec::new()),
             service_rows: RefCell::new(Vec::new()),
         }
     }
 
     pub fn render(&self, lan: &LanModel) {
-        self.message.render(lan);
-        render_stale(&self.stale, lan);
+        self.message.render(&lan.peers_message());
+        render_stale(&self.stale, lan.stale_peers_error());
         let detail = lan.detail();
         let page = match &detail {
-            _ if lan.is_message_visible() => "message",
+            _ if lan.is_peers_message_visible() => "message",
             Some(detail) if detail.is_gone => "gone",
             Some(_) | None => "detail",
         };
@@ -291,28 +363,12 @@ impl PeerPage {
         self.gone.set_description(Some(&detail.gone_text));
         self.name.set_label(&detail.name);
         self.subtitle.set_label(&detail.subtitle);
-        self.address.set_subtitle(&detail.address);
-        name_titled(&self.address);
-        self.address_text.replace(detail.address.clone());
-        self.path.set_visible(detail.path.is_some());
-        self.path
-            .set_subtitle(detail.path.as_deref().unwrap_or_default());
-        name_titled(&self.path);
-
-        for row in self.subnet_rows.borrow_mut().drain(..) {
-            self.subnets.remove(&row);
-        }
-        self.subnets.set_visible(!detail.subnets.is_empty());
-        self.subnets.set_title(detail.subnets_label);
-        self.subnets.set_description(Some(&detail.subnet_hint));
-        for subnet in &detail.subnets {
-            let row = adw::ActionRow::builder()
-                .title(subnet)
-                .css_classes(["monospace"])
-                .build();
-            self.subnets.add(&row);
-            self.subnet_rows.borrow_mut().push(row.upcast());
-        }
+        self.show_addresses(detail);
+        self.services.set_title(&detail.services_title);
+        self.services_note
+            .set_visible(detail.services_note.is_some());
+        self.services_note
+            .set_label(detail.services_note.as_deref().unwrap_or_default());
 
         // Drawing the services again (a level change, a refresh) would drop focus: it goes back
         // to the same row's menu button.
@@ -337,9 +393,172 @@ impl PeerPage {
         if let Some(key) = focused {
             lan_view::focus_named(&self.services, &key);
         }
-        self.phone_note.set_visible(detail.is_phone);
+        self.phone_note.set_visible(detail.is_phone_note_visible);
+    }
+
+    /// With one hub, Address and Path with the subnets in a group of their own; with several, an
+    /// entry per address with the subnets under them.
+    fn show_addresses(&self, detail: &PeerDetail) {
+        let is_single = detail.entries.is_empty();
+        self.address.set_visible(is_single);
+        self.address.set_subtitle(&detail.address);
+        name_titled(&self.address);
+        self.address_text.replace(detail.address.clone());
+        self.path.set_visible(is_single && detail.path.is_some());
+        self.path
+            .set_subtitle(detail.path.as_deref().unwrap_or_default());
+        name_titled(&self.path);
+
+        // Drawing the entries again would drop focus: it goes back to the same Copy button.
+        let focused = lan_view::focused_key(&self.addresses, COPY_PREFIX);
+        for row in self.entry_rows.borrow_mut().drain(..) {
+            self.addresses.remove(&row);
+        }
+        for row in self.subnet_rows.borrow_mut().drain(..) {
+            self.subnets.remove(&row);
+        }
+        self.subnets
+            .set_visible(is_single && !detail.subnets.is_empty());
+        if is_single {
+            for group in &detail.subnets {
+                self.subnets.set_title(&group.label);
+                self.subnets.set_description(Some(&group.hint));
+                for subnet in &group.subnets {
+                    let row = adw::ActionRow::builder()
+                        .title(subnet)
+                        .css_classes(["monospace"])
+                        .build();
+                    self.subnets.add(&row);
+                    self.subnet_rows.borrow_mut().push(row.upcast());
+                }
+            }
+            return;
+        }
+        let entries = detail
+            .entries
+            .iter()
+            .map(|entry| address_entry(entry, &self.sink));
+        let subnets = detail.subnets.iter().map(subnet_entry);
+        for row in entries.chain(subnets) {
+            self.addresses.add(&row);
+            self.entry_rows.borrow_mut().push(row.upcast());
+        }
+        if let Some(key) = focused {
+            lan_view::focus_named(&self.addresses, &key);
+        }
     }
 }
+
+/// What the Copy button of every address entry is named with, before the address.
+const COPY_PREFIX: &str = "copy-";
+
+/// "On office", the address there and how it is reached, with Copy.
+fn address_entry(entry: &AddressEntry, sink: &Sink) -> adw::PreferencesRow {
+    let copy = gtk::Button::builder()
+        .label(strings::ACTION_COPY)
+        .valign(gtk::Align::Center)
+        .build();
+    // Its own label names a button before the property does.
+    copy.reset_relation(gtk::AccessibleRelation::LabelledBy);
+    copy.update_property(&[gtk::accessible::Property::Label(&entry.copy_name)]);
+    copy.set_widget_name(&format!("{COPY_PREFIX}{}", entry.address));
+    copy.connect_clicked(intent::on(sink, Intent::CopyAddress(entry.address.clone())));
+    labelled_row(&entry.label, &entry.address, &entry.state, Some(&copy))
+}
+
+fn subnet_entry(group: &SubnetGroup) -> adw::PreferencesRow {
+    labelled_row(&group.label, &group.subnets.join("\n"), &group.hint, None)
+}
+
+/// A row with a caption over a value in fixed-width digits and a line under it.
+fn labelled_row(
+    label: &str,
+    value: &str,
+    note: &str,
+    action: Option<&gtk::Button>,
+) -> adw::PreferencesRow {
+    let text = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(2)
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .build();
+    text.append(&wrapped(label, &["dim-label", "caption"]));
+    let shown = wrapped(value, &["monospace"]);
+    shown.set_selectable(true);
+    text.append(&shown);
+    text.append(&wrapped(note, &["dim-label", "caption"]));
+    let content = gtk::Box::builder()
+        .spacing(12)
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    content.append(&text);
+    if let Some(action) = action {
+        content.append(action);
+    }
+    let row = adw::PreferencesRow::builder()
+        .activatable(false)
+        .child(&content)
+        .build();
+    row.update_property(&[gtk::accessible::Property::Label(
+        &[label, value, note].join(strings::NAME_SEPARATOR),
+    )]);
+    row
+}
+
+/// A row's addresses, each after its hub's name where hubs are named, and "2 more".
+fn row_addresses(row: &PeerRow) -> gtk::Box {
+    let column = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(2)
+        .valign(gtk::Align::Center)
+        .build();
+    for shown in &row.addresses {
+        let line = gtk::Box::builder()
+            .spacing(6)
+            .halign(gtk::Align::End)
+            .build();
+        if let Some(hub) = &shown.hub {
+            // Without a width of its own, a long row squeezes a short name until it breaks.
+            let chars = i32::try_from(hub.chars().count())
+                .map_or(HUB_NAME_CHARS, |count| count.min(HUB_NAME_CHARS));
+            line.append(
+                &gtk::Label::builder()
+                    .label(hub)
+                    .xalign(1.0)
+                    .wrap(true)
+                    .wrap_mode(gtk::pango::WrapMode::WordChar)
+                    .width_chars(chars)
+                    .max_width_chars(HUB_NAME_CHARS)
+                    .css_classes(["dim-label", "caption"])
+                    .build(),
+            );
+        }
+        line.append(
+            &gtk::Label::builder()
+                .label(&shown.address)
+                .css_classes(["dim-label", "monospace", "numeric"])
+                .build(),
+        );
+        column.append(&line);
+    }
+    if let Some(more) = &row.more {
+        column.append(
+            &gtk::Label::builder()
+                .label(more)
+                .halign(gtk::Align::End)
+                .css_classes(["dim-label", "caption"])
+                .build(),
+        );
+    }
+    column
+}
+
+/// How wide a hub's name may get beside an address before it wraps.
+const HUB_NAME_CHARS: i32 = 12;
 
 fn peer_row(row: &PeerRow, sink: &Sink) -> adw::ActionRow {
     let widget = adw::ActionRow::builder()
@@ -349,27 +568,22 @@ fn peer_row(row: &PeerRow, sink: &Sink) -> adw::ActionRow {
         .use_markup(false)
         .build();
     name_row(&widget, &row.accessible_name);
-    widget.add_prefix(&lan_view::presence_dot(row.is_online));
-    widget.add_suffix(
-        &gtk::Label::builder()
-            .label(&row.address)
-            .css_classes(["dim-label", "monospace", "numeric"])
-            .build(),
-    );
+    widget.add_prefix(&lan_view::presence_dot(row.dot));
+    widget.add_suffix(&row_addresses(row));
     widget.add_suffix(
         &gtk::Image::builder()
             .icon_name("go-next-symbolic")
             .accessible_role(gtk::AccessibleRole::Presentation)
             .build(),
     );
-    widget.connect_activated(intent::on(sink, Intent::OpenPeer(row.name.clone())));
+    widget.connect_activated(intent::on(sink, Intent::OpenPeer(row.key.clone())));
     widget
 }
 
 /// A failed read while older lists still show: a banner above them.
-pub fn render_stale(banner: &adw::Banner, lan: &LanModel) {
-    reveal(banner, lan.has_stale_error());
-    if let Some(error) = lan.error() {
+pub fn render_stale(banner: &adw::Banner, error: Option<&str>) {
+    reveal(banner, error.is_some());
+    if let Some(error) = error {
         banner.set_title(error);
     }
 }

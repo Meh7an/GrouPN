@@ -21,6 +21,7 @@ use shared::{
         AdminChallenge, AdminChallengeRequest, AdminSettings, AuditLog, FreeAddresses, Nonce,
         PeerList, SignedAdminAction, SshSignature,
     },
+    device_list::DeviceList,
 };
 use tokio::{
     sync::Notify,
@@ -36,7 +37,7 @@ use crate::{
     },
     first_run::ImportRequest,
     hubs::HubCall,
-    lan::SavedServices,
+    lan::{LanAnswer, LanRead, SavedServices},
     network::AdapterChange,
     rules::{ChangeAnswer, RuleChange},
     updates::{self, UpdatesRead},
@@ -292,6 +293,47 @@ impl Gateway {
             v1::set_exit_response::Result::Done(_) => Ok(()),
             v1::set_exit_response::Result::Error(error) => Err(error),
         }))
+    }
+
+    /// Makes the calls `read` wants, both at once: the agent may wait seconds for a slow hub.
+    pub async fn read_lan(&self, read: LanRead) -> LanAnswer {
+        let devices = async {
+            if read.devices {
+                self.list_devices().await.transpose()
+            } else {
+                None
+            }
+        };
+        let selected = async {
+            if read.selected {
+                Some(self.list_lan().await)
+            } else {
+                None
+            }
+        };
+        let (devices, selected) = tokio::join!(devices, selected);
+        LanAnswer { devices, selected }
+    }
+
+    /// Reads the peers of every connected hub, one entry per device; `None` from an agent before
+    /// contract revision 27, which lists the selected hub's only.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn list_devices(&self) -> Result<Option<DeviceList>, CallFailure> {
+        let mut agent = self.client().await?;
+        let call = agent.list_devices(v1::ListDevicesRequest {});
+        let response = match time::timeout(CALL_TIMEOUT, call).await {
+            Ok(Ok(response)) => response.into_inner(),
+            Ok(Err(status)) if status.code() == Code::Unimplemented => return Ok(None),
+            Ok(Err(status)) => return Err(failure_of(&status)),
+            Err(_) => return Err(CallFailure::Unavailable),
+        };
+        mapped(response.result.map(|result| match result {
+            v1::list_devices_response::Result::Devices(devices) => Ok(devices),
+            v1::list_devices_response::Result::Error(error) => Err(error),
+        }))
+        .map(Some)
     }
 
     /// Reads every peer with its presence, then every announced service with this device's

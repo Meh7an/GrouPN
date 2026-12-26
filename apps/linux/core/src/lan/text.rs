@@ -81,6 +81,22 @@ impl<'a> LanText<'a> {
         }
     }
 
+    /// [`Self::presence_line`], or "Unknown" for a device whose hub does not answer.
+    pub fn device_presence_line(&self, presence: Option<Presence>) -> String {
+        presence.map_or_else(
+            || strings::PRESENCE_UNKNOWN.to_owned(),
+            |presence| self.presence_line(presence),
+        )
+    }
+
+    /// [`Self::detail_presence_line`], or "Unknown" for a device whose hub does not answer.
+    pub fn device_detail_line(&self, presence: Option<Presence>) -> String {
+        presence.map_or_else(
+            || strings::PRESENCE_UNKNOWN.to_owned(),
+            |presence| self.detail_presence_line(presence),
+        )
+    }
+
     /// How long ago `at` was: seconds, minutes or hours under a day, then the date in this
     /// device's time zone.
     pub fn ago(&self, at: Timestamp) -> String {

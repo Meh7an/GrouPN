@@ -77,6 +77,10 @@ const STYLESHEET: &str = "
 .groupn-dot.offline {
   border-color: var(--groupn-route-direct);
 }
+.groupn-dot.unknown {
+  border-color: var(--groupn-route-direct);
+  border-style: dotted;
+}
 .groupn-state-line.bypassed {
   color: var(--groupn-status-bypassed-fg);
   border-left: 3px dashed var(--groupn-status-bypassed-fg);
