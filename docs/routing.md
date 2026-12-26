@@ -225,10 +225,11 @@ What to know:
   app writes, updates and removes these copies as the rules change, each time it reads them (at
   start and after every change), and never touches a file without that key. Only the user who
   runs the app gets them. With `--from-desktop`, an *always* app that cannot be placed (the
-  agent is stopped, or its rule is gone) does not open, and a *never* app opens outside the
-  group; the reason goes to the journal (`journalctl --user`). It also waits up to half a
-  second for the desktop to move the new process into its own unit (GNOME Shell does that just
-  after a start), so the agent's placement comes last.
+  agent is stopped, or its rule is gone) does not open, and a *never* app, or one with only
+  [adapters of its own](#adapters-for-one-application), opens outside the group; the reason goes
+  to the journal (`journalctl --user`). It also waits up to half a second for the desktop to move
+  the new process into its own unit (GNOME Shell does that just after a start), so the agent's
+  placement comes last.
 - A program with no app menu entry shows "Start it with groupn run -- NAME" in the picker, with
   a button to copy the command.
 - A program started some other way (a shortcut file of its own, another program) is in no group
@@ -537,6 +538,16 @@ An application can prefer adapters of its own: Ethernet carries everything, say,
 uses Wi-Fi while Wi-Fi is up. It lists one to four adapters, tried in that order; while none of
 them works, the application follows the device's own order, like everything else.
 
+**In the app:** **Network adapters** has a second part, **Adapters for apps**. **Add app…** asks
+for the application, then for its adapters, which are put in order with the buttons on each row
+(also Alt+Up and Alt+Down, Option on macOS). The list shows what each application prefers, which
+adapter it uses now, and why when that is not the first one. An application rule's menu leads to
+the same place with **Adapters for this app…**. On Windows and macOS the app says what the first
+one changes for the whole device before it is added, and while any is listed. An agent older than
+the feature shows none of this.
+
+**On the command line:**
+
 ```text
 $ groupn adapters app set app:/usr/bin/firefox Wi-Fi
 $ groupn adapters app list
@@ -581,9 +592,13 @@ that names it, and so is another VPN or a virtual adapter. GrouPN's own tunnel i
 
 **On each system:**
 
-- **Linux.** Start the application with `groupn run -- APP`, and quit it first if it is running. It
-  has a control group of its own (`/sys/fs/cgroup/groupn-app-` and 16 hex digits), and its own rule,
-  if it has one, still applies there. Name the application the same way in both. All of its internet
+- **Linux.** Quit the application if it is running, then open it from the app menu, whose entry the
+  GrouPN app writes as it does for an [application rule](#on-linux-start-the-application-with-groupn-run),
+  or start it with `groupn run -- APP`. The entry of an application with no rule opens it also
+  while the agent is stopped, without its preference; one on the *always* list stays closed. A Snap
+  app cannot have adapters of its own yet. The application has a control group of its own
+  (`/sys/fs/cgroup/groupn-app-` and 16 hex digits), and its own rule, if it has one, still applies
+  there. Name the application the same way in both; the app does so by itself. All of its internet
   traffic passes the agent's router, also when it is on the *never* list or GrouPN is off, which
   costs it some speed; other programs are not affected. If the agent dies, the application goes on
   without its preference, unless it is on the *always* list, which stays blocked as always. The
@@ -626,8 +641,9 @@ prefer 2 aa:bb:cc:dd:ee:01
 `=` before a domain makes it exact. `app:` before a value makes it an application. `#` starts a
 comment, and blank lines are ignored. An application line has no comment at its end, because a
 path may hold `#`; put a comment on a line of its own. An import adds new rules to the end of
-their lists and shows the lines it skips, each with its reason. A CRLF line end and a byte-order
-mark are accepted.
+their lists, sets the adapter rules and the adapters of applications that the file names, and
+shows the lines it skips, each with its reason. A file that holds only adapter lines can be
+imported too. A CRLF line end and a byte-order mark are accepted.
 
 `groupn-rules/2` is `groupn-rules/1` with the `app:` lines added, so a version 1 file imports as
 it always did, and an import reads all versions alike. A device that only knows version 1 skips the

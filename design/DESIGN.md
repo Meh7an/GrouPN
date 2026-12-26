@@ -260,7 +260,7 @@ Which adapter GrouPN uses, and which ones an app prefers. The first part was bui
 - First part: a note on how far the rules apply here, then every adapter in the order GrouPN tries them. A row has the kind's icon, the name, the rule ("Preferred, 1st") and what it carries or why it is skipped.
 - A row's menu sets Automatic, Preferred or Never. Preferred adapters move with Move up and Move down, also with Alt+Up and Alt+Down (Option on macOS).
 - Second part, "Adapters for apps": the apps that prefer adapters of their own, and Add app…. A row has the app's icon and name, "Prefers Wi-Fi, then Ethernet 2", the adapter it uses now, and a reason when that isn't the first one. Its menu has Change adapters… and Remove.
-- Add app… is one dialog in two steps: the app, then its adapters. An app that already has a rule can be chosen. One that already has its own adapters can't be, and says so.
+- Add app… is one dialog in two steps: the app, then its adapters, with Back between them. An app that already has a rule can be chosen. One that already has its own adapters can't be, and says so; nor can Safari on macOS or a Snap app on Linux. The last button names the app ("Add Firefox"); on Windows, where a name over 8 letters doesn't fit beside Back, it says "Add app".
 - The adapters step: one to four, in order, with Move up, Move down and Remove buttons on each row and the same keys. There is no dragging. An adapter that isn't connected can stay. GrouPN's own tunnel isn't offered. With none chosen, the main button is disabled and a line says to choose one.
 - Rules: an app rule's menu has "Adapters for this app…", which opens the second step, and its row says "Prefers Wi-Fi".
 - With an older service none of this shows: no second part, no menu item on Rules, no words on Status or in the tray.
@@ -275,11 +275,17 @@ Which adapter GrouPN uses, and which ones an app prefers. The first part was bui
 | A hub doesn't answer through it | "home doesn't answer through Wi-Fi, so connections through home use the next adapter" |
 | macOS can't do it for this app (Safari) | "This Mac can't choose an adapter for this app", as a warning |
 | Linux, the app was running before | "Running now. Quit it and open it again so this applies.", without a line on the adapter it uses |
+| Linux, the app has no menu entry | "Start it with groupn run -- …", where nothing else needs saying; its menu has Copy Command |
+| Linux, a Snap app (set on the command line) | "Snap apps can't have adapters of their own yet", as a warning |
+
+- An adapter that isn't here has no name. macOS and Linux show its id. On Windows that is a GUID, so the row says "Prefers an adapter not on this device" and "An adapter it prefers isn't connected", and the dialog shows "Adapter not on this device" with the id below.
+- Linux: two adapters with the same name get the system's name after it, "Ethernet (enp0s6)".
+- A removal asks nothing. After a change the focus goes to the app's menu, and a screen reader hears "Firefox: Prefers Wi-Fi" or "Firefox follows the device's order". In the dialog it hears "Wi-Fi: 1st of 2" and "Wi-Fi removed".
 
 - On Windows and macOS GrouPN handles all of the device's traffic while any app is listed. The dialog says so before the first app is added, and so does the import preview when a file brings the first one. After that a note stays on the page. Linux has none of this; its dialog says to quit the app and open it again.
 - While off: the title counts the apps, unless always rules or kept services do so already. "Nothing goes through the VPN" stays, since it is true. The tray shows the off-with-rules icon, and its first line and tooltip name the apps.
 - The Network row says "2 apps have their own adapters" in every state.
-- Import: the preview counts adapter rules and apps, and a file with only those can be imported.
+- Import: the preview counts adapter rules and apps, and a file with only those can be imported. Afterwards: "Added 3 rules. Set the adapters of 2 apps."
 
 ### Key screens
 
