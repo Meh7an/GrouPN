@@ -78,9 +78,7 @@ struct AdminServicesView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.accessibleName)
-        .accessibilityAddTraits(.isButton)
     }
 
     @ViewBuilder private var peerPage: some View {

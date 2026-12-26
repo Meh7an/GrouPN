@@ -126,9 +126,7 @@ struct AdminView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title), \(detail)")
-        .accessibilityAddTraits(.isButton)
     }
 }
 
