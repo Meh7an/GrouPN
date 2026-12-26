@@ -6,13 +6,13 @@ use anyhow::{Context, Result};
 use contract::{BundleSummary, ServiceView, v1};
 pub use shared::status_text::status;
 use shared::{
-    AdapterEnforcement, AdapterId, AdapterRule, AdapterStatus, AppEnforcement, AppRule,
-    AppRuleStatus, AuditOutcome, DeviceKind, LocalService, Overlay, Peer, Presence, ProfileId,
-    ProfileNames, Protocol, Reachability, RoutingRule, RuleImport, RuleListKind, RuleLists,
-    SkipReason, Timestamp,
+    AdapterEnforcement, AdapterException, AdapterId, AdapterRule, AdapterStatus, AgentStatus,
+    AppEnforcement, AppPlatform, AppRule, AppRuleStatus, AuditOutcome, DeviceKind, LocalService,
+    Overlay, Peer, Presence, ProfileId, ProfileNames, Protocol, Reachability, RoutingRule,
+    RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
     api::{AuditLog, PeerList},
     device_list::{DeviceList, HubListing},
-    status_text::ago,
+    status_text::{ago, exception_text},
 };
 
 /// A rule as the lists show it and as `rules update` and `rules remove` take it.
@@ -187,22 +187,109 @@ pub fn adapter_rule_stored(
     }
 }
 
+/// The applications that prefer adapters of their own, one per line: the application, the
+/// adapters in the order they are tried, and what comes of it now.
+pub fn exceptions(status: &AgentStatus) -> String {
+    if status.adapter_exceptions.is_empty() {
+        return "no application prefers an adapter\n".to_owned();
+    }
+    let mut text = match status.exception_enforcement() {
+        AdapterEnforcement::Exact => String::new(),
+        AdapterEnforcement::BestEffort => {
+            "best-effort on this device: some connections use the device's adapter order\n"
+                .to_owned()
+        }
+        AdapterEnforcement::NotYet => "stored, not enforced on this device yet\n".to_owned(),
+    };
+    for exception in &status.adapter_exceptions {
+        let _ = writeln!(
+            text,
+            "{}  prefers {}  ({})",
+            exception.app,
+            preferred(status, exception.adapters.iter().map(|adapter| &adapter.id)),
+            exception_text(status, exception)
+        );
+    }
+    text
+}
+
+/// The names of the adapters `ids`, in order, as in "Wi-Fi, then eth0".
+fn preferred<'a>(status: &AgentStatus, ids: impl Iterator<Item = &'a AdapterId>) -> String {
+    let names: Vec<String> = ids.map(|id| adapter_label(&status.adapters, id)).collect();
+    names.join(", then ")
+}
+
+/// What `adapters app set` prints once the agent has stored `exception`, with what the user has
+/// to know on `platform`: how the application must be started, or what the agent takes for it.
+pub fn exception_stored(
+    status: &AgentStatus,
+    exception: &AdapterException,
+    platform: AppPlatform,
+) -> String {
+    let app = exception.app();
+    let mut text = format!(
+        "stored: {app} prefers {}\n",
+        preferred(status, exception.adapters().iter())
+    );
+    let absent: Vec<&str> = exception
+        .adapters()
+        .iter()
+        .filter(|id| {
+            !status
+                .adapters
+                .iter()
+                .any(|adapter| adapter.present && adapter.id == **id)
+        })
+        .map(AdapterId::as_str)
+        .collect();
+    if !absent.is_empty() {
+        let _ = writeln!(text, "not present now: {}", absent.join(", "));
+    }
+    match platform {
+        _ if app.not_enforceable(platform) => {
+            text.push_str("it cannot be enforced here: other applications share its traffic\n");
+        }
+        AppPlatform::Linux => {
+            let _ = writeln!(
+                text,
+                "start it with `groupn run -- {app}`; if it is running, quit it first"
+            );
+        }
+        AppPlatform::Windows | AppPlatform::MacOs => text.push_str(
+            "while an application prefers an adapter, GrouPN takes all of this device's traffic, \
+             also while off\n",
+        ),
+    }
+    text
+}
+
 /// What a rules-file import added, or would add, and each line it skipped with the reason.
-/// `adapters_applied` is how many adapters' rules the file's `[adapters]` section set.
-pub fn rule_import(report: &RuleImport, adapters_applied: u32, dry_run: bool) -> String {
+/// `adapters_applied` is how many adapters' rules the file's `[adapters]` section set, and
+/// `exceptions_applied` how many applications' preferences its `[app adapters]` section did.
+pub fn rule_import(
+    report: &RuleImport,
+    adapters_applied: u32,
+    exceptions_applied: u32,
+    dry_run: bool,
+) -> String {
     let verb = if dry_run { "would add" } else { "added" };
     let mut text = format!(
         "{verb} {} always and {} never\n",
         report.added.always, report.added.never
     );
-    if adapters_applied > 0 {
-        let noun = if adapters_applied == 1 {
-            "rule"
-        } else {
-            "rules"
-        };
-        let verb = if dry_run { "would set" } else { "set" };
-        let _ = writeln!(text, "{verb} {adapters_applied} adapter {noun}");
+    for (count, one, several) in [
+        (adapters_applied, "adapter rule", "adapter rules"),
+        (
+            exceptions_applied,
+            "app adapter exception",
+            "app adapter exceptions",
+        ),
+    ] {
+        if count > 0 {
+            let noun = if count == 1 { one } else { several };
+            let verb = if dry_run { "would set" } else { "set" };
+            let _ = writeln!(text, "{verb} {count} {noun}");
+        }
     }
     for skipped in &report.skipped {
         let reason = match &skipped.reason {
@@ -754,12 +841,12 @@ mod tests {
         let mut lists = RuleLists::new();
         let report = lists.import(b"[always]\nexample.com\nexample.com\n[never]\n300.1.1.1\n");
         assert_eq!(
-            rule_import(&report, 0, true),
+            rule_import(&report, 0, 0, true),
             "would add 1 always and 0 never\n\
              skipped line 3: example.com, already in always via VPN\n\
              skipped line 5: 300.1.1.1, \"300.1.1.1\" is not a valid address\n"
         );
-        assert!(rule_import(&report, 0, false).starts_with("added 1 always"));
+        assert!(rule_import(&report, 0, 0, false).starts_with("added 1 always"));
     }
 
     #[test]
@@ -768,14 +855,44 @@ mod tests {
         let report = lists.import(b"[always]\nexample.com\n");
 
         assert_eq!(
-            rule_import(&report, 1, false),
-            "added 1 always and 0 never\nset 1 adapter rule\n"
+            rule_import(&report, 1, 2, false),
+            "added 1 always and 0 never\nset 1 adapter rule\nset 2 app adapter exceptions\n"
         );
         assert_eq!(
-            rule_import(&report, 2, true),
-            "would add 1 always and 0 never\nwould set 2 adapter rules\n"
+            rule_import(&report, 2, 1, true),
+            "would add 1 always and 0 never\nwould set 2 adapter rules\n\
+             would set 1 app adapter exception\n"
         );
-        assert!(!rule_import(&report, 0, false).contains("adapter"));
+        assert!(!rule_import(&report, 0, 0, false).contains("adapter"));
+    }
+
+    #[test]
+    fn test_a_stored_exception_says_what_the_user_has_to_know_on_each_system() {
+        let status = AgentStatus {
+            adapters: vec![adapter("{1}", "Wi-Fi", AdapterRule::Automatic)],
+            ..shared::AgentStatus::try_from(v1::AgentStatus {
+                connection: Some(shared::ConnectionState::Off.into()),
+                routes: Some(shared::Routes::default().into()),
+                rules: Some(shared::RuleCounts::default().into()),
+                ..v1::AgentStatus::default()
+            })
+            .unwrap()
+        };
+        let stored = |app: &str, platform| {
+            let adapters = ["{1}", "usb0"].map(|id| id.parse().unwrap());
+            let exception = AdapterException::new(app.parse().unwrap(), adapters).unwrap();
+            exception_stored(&status, &exception, platform)
+        };
+
+        assert_eq!(
+            stored("/usr/bin/x", AppPlatform::Linux),
+            "stored: /usr/bin/x prefers Wi-Fi, then usb0\nnot present now: usb0\n\
+             start it with `groupn run -- /usr/bin/x`; if it is running, quit it first\n"
+        );
+        let mac = stored("org.x", AppPlatform::MacOs);
+        assert!(mac.contains("GrouPN takes all of this device's traffic"));
+        let safari = stored("com.apple.Safari", AppPlatform::MacOs);
+        assert!(safari.contains("cannot be enforced here"), "{safari}");
     }
 
     fn adapter(id: &str, name: &str, rule: AdapterRule) -> AdapterStatus {

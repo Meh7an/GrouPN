@@ -92,7 +92,7 @@ enum Command {
     #[command(subcommand)]
     Rules(RulesCommand),
     /// The network adapters and the rule for each: prefer one by number, never use one, or leave
-    /// it to the OS's metric.
+    /// it to the OS's metric; and the applications that prefer adapters of their own.
     #[command(subcommand)]
     Adapters(adapters::AdaptersCommand),
     /// Every peer of the connected hubs with its presence, phones included. A device on several
@@ -199,16 +199,17 @@ enum RulesCommand {
     },
     /// Removes a rule from whichever list holds it.
     Remove { rule: String },
-    /// Adds the rules of a rules file (groupn-rules/1 to 4) to the end of their lists, and
-    /// sets the adapter rules of its `[adapters]` section.
+    /// Adds the rules of a rules file (groupn-rules/1 to 5) to the end of their lists, and
+    /// sets the adapter rules of its `[adapters]` section and the adapters applications prefer
+    /// of its `[app adapters]` section.
     Import {
         file: PathBuf,
         /// Shows what the import would do and changes nothing.
         #[arg(long)]
         dry_run: bool,
     },
-    /// Writes both lists, and the adapter rules, as a rules file, to FILE (never over one that
-    /// exists) or to stdout.
+    /// Writes both lists, the adapter rules and the adapters applications prefer, as a rules
+    /// file, to FILE (never over one that exists) or to stdout.
     Export { file: Option<PathBuf> },
 }
 
@@ -632,10 +633,14 @@ async fn rules(client: &mut Client, command: RulesCommand) -> Result<()> {
             let answer = client.import_rules(request).await?;
             match answer.into_inner().result {
                 Some(v1::import_rules_response::Result::Report(report)) => {
-                    let adapters_applied = report.adapters_applied;
+                    let adapters = report.adapters_applied;
+                    let exceptions = report.exceptions_applied;
                     let report = contract::RuleImport::try_from(report)
                         .context("the agent sent a report this build cannot read")?;
-                    print!("{}", show::rule_import(&report, adapters_applied, dry_run));
+                    print!(
+                        "{}",
+                        show::rule_import(&report, adapters, exceptions, dry_run)
+                    );
                     Ok(())
                 }
                 Some(v1::import_rules_response::Result::Error(error)) => Err(refused(error)),

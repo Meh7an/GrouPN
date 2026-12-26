@@ -147,12 +147,15 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn rules add always\|never VALUE [--exact] [--via HUB]` | Adds a rule; `app:PATH` adds an application, `tcp/443` ports; `--via` sends an always rule through one hub |
 | `groupn rules update RULE [--to VALUE] [--list L] [--exact] [--via HUB\|--via-selected]` | Changes a rule's value, list or hub |
 | `groupn rules remove RULE` | Removes a rule |
-| `groupn rules import FILE [--dry-run]` | Adds the rules from a rules file, and sets its adapter rules |
-| `groupn rules export [FILE]` | Writes both lists, and the adapter rules, as a rules file |
+| `groupn rules import FILE [--dry-run]` | Adds the rules from a rules file, and sets its adapter rules and the adapters applications prefer |
+| `groupn rules export [FILE]` | Writes both lists, the adapter rules and the adapters applications prefer, as a rules file |
 | `groupn adapters list [--json]` | The adapters with each one's rule and state, and whether this device enforces the rules |
 | `groupn adapters prefer ADAPTER N` | Tries the adapter first, lower N before higher |
 | `groupn adapters never ADAPTER` | Never uses the adapter for the tunnel or direct traffic |
 | `groupn adapters auto ADAPTER` | Takes the adapter's rule away |
+| `groupn adapters app list` | The applications that prefer adapters of their own, and which one each uses now |
+| `groupn adapters app set app:NAME ADAPTER...` | Has one application use the first of these adapters that works ([routing.md](routing.md#adapters-for-one-application)) |
+| `groupn adapters app clear app:NAME` | Has the application follow the device's order again |
 | `groupn run [--via-vpn\|--via HUB\|--direct] -- APP [ARGS]` | Linux: starts an application in the group of its application rule's list, or of the flag's |
 | `groupn lan-direct on\|off` | Lets this device and others on the same local network reach each other without the hub, or not; `status` shows who is direct. See [admin.md](admin.md#devices-on-one-lan) for firewall rules |
 | `groupn update [on\|off\|check]` | How automatic updates stand; turns them on or off; checks now |

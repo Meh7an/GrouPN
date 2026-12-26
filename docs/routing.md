@@ -15,7 +15,8 @@ On a device that has joined several hubs, an *always* rule may name the hub it g
 ([below](#rules-for-one-hub)); that changes where its traffic leaves, not the order above.
 
 **Adapter rules** then decide which network adapter the result leaves by, the tunnel's included
-([below](#network-adapters)).
+([below](#network-adapters)). One application may prefer adapters of its own over them
+([below](#adapters-for-one-application)).
 
 ## What each OS does
 
@@ -28,6 +29,7 @@ extension on macOS). Where a setting is best-effort, the app says so next to it,
 | Service levels | Exact | Exact | Exact |
 | Application rules | Exact, for programs started through `groupn run` or the app menu | Best-effort: some short or send-and-forget connections miss their rule | Best-effort, as Windows; Safari and other web views cannot have a rule of their own |
 | Adapter rules | Enforced | Enforced | Best-effort: another VPN set to take all traffic can override them |
+| Adapters for one application | Exact, for programs started through `groupn run` or the app menu | Best-effort: a connection that application rules would miss uses the device's order | Best-effort, as Windows; not for Safari and other web views |
 
 Where an agent cannot act on a setting at all, it keeps the setting and says so: `groupn status`
 shows "app rules 2 stored, not enforced on this device yet", and the app shows "App rules are
@@ -529,13 +531,78 @@ How the agent follows the adapters:
 - With no adapter that can carry the tunnel, the agent behaves as it did before adapter rules
   existed, and the status says so.
 
+## Adapters for one application
+
+An application can prefer adapters of its own: Ethernet carries everything, say, but one program
+uses Wi-Fi while Wi-Fi is up. It lists one to four adapters, tried in that order; while none of
+them works, the application follows the device's own order, like everything else.
+
+```text
+$ groupn adapters app set app:/usr/bin/firefox Wi-Fi
+$ groupn adapters app list
+/usr/bin/firefox  prefers Wi-Fi  (uses Wi-Fi)
+$ groupn adapters app clear app:/usr/bin/firefox
+```
+
+The application is written as in an [application rule](#application-rules), and an adapter by its
+name or its ID. `groupn status` has a line for each application. This works in every profile and
+while GrouPN is off, once a hub's bundle is imported.
+
+**What it changes.** Only the adapter that the application's internet connections leave by. Where
+they go is still up to the rules and the profile:
+
+- A connection that goes direct leaves by the preferred adapter.
+- A connection that goes through a hub is made to that hub by the preferred adapter. The tunnel
+  itself, and every other application, stay where they are.
+- Connections to a hub's devices and services, and to private addresses such as a printer's, keep
+  to the device's order. They may exist on one network only.
+- The application's name lookups are made by the system, on the device's own network. A name on the
+  rule lists is the exception: the router looks it up through the preferred adapter.
+- It uses IPv4 only, as in the Internet and Full profiles.
+
+**It comes before the adapter rules.** An adapter set to *never* is still used by an application
+that names it, and so is another VPN or a virtual adapter. GrouPN's own tunnel is never used.
+
+**When an adapter stops working:**
+
+- When it loses its link, new connections use the next adapter at once, and the application's open
+  connections on it are closed, so that it connects again instead of waiting.
+- An adapter can be up and carry nothing. GrouPN sends no probes to find out. A connection that
+  fails through the adapter is tried again by the next one, and if that works, the adapter is
+  passed over for this application for 10 seconds, then longer each time, up to 5 minutes. So the
+  first connection can take up to 5 seconds longer. An application that only sends UDP does not
+  show that its adapter is dead.
+- A network that blocks a hub may still reach the rest of the internet. GrouPN keeps the two apart,
+  and the status says which hub does not answer.
+- An adapter that comes back is used for new connections after it has been ready for 10 seconds.
+  Open connections stay where they are until they end.
+- When the tunnel moves to another adapter or reconnects, the application's connections through that
+  hub are closed too, as every application's are.
+
+**On each system:**
+
+- **Linux.** Start the application with `groupn run -- APP`, and quit it first if it is running. It
+  has a control group of its own (`/sys/fs/cgroup/groupn-app-` and 16 hex digits), and its own rule,
+  if it has one, still applies there. Name the application the same way in both. All of its internet
+  traffic passes the agent's router, also when it is on the *never* list or GrouPN is off, which
+  costs it some speed; other programs are not affected. If the agent dies, the application goes on
+  without its preference, unless it is on the *always* list, which stays blocked as always. The
+  agent uses `ip` rules 4753 and 4754 and table 4754 for this.
+- **Windows and macOS.** Best-effort. The agent finds the program behind each connection as it does
+  for an application rule, with the same misses, and a connection it cannot place uses the device's
+  order. While any application prefers an adapter, the agent takes **all of the device's traffic**
+  into its router, also while GrouPN is off or in the LAN profile. That costs speed, and `ping` and
+  IPv6 do not work meanwhile, as with an *always* application rule. On macOS it cannot be done for
+  Safari and other web views, and the list says so.
+- **Android** has no adapter rules, and no adapters for one application either.
+
 ## Rules files
 
 Rules can be exported to a file and imported on another device, from the menu on Rules or with
 `groupn rules export` and `groupn rules import`. The file is plain text:
 
 ```text
-# GrouPN routing rules (groupn-rules/4)
+# GrouPN routing rules (groupn-rules/5)
 [always]
 example.com
 =intranet.example.org
@@ -550,6 +617,10 @@ app:C:\Program Files\Foo\foo.exe
 [adapters]
 prefer 1 {3F2504E0-4F89-11D3-9A0C-0305E82C3301}
 never aa:bb:cc:dd:ee:ff
+[app adapters]
+app:/usr/bin/firefox
+prefer 1 wlp2s0
+prefer 2 aa:bb:cc:dd:ee:01
 ```
 
 `=` before a domain makes it exact. `app:` before a value makes it an application. `#` starts a
@@ -578,3 +649,9 @@ of a hub this device no longer has. An import takes any ID, and the rule waits f
 section with a name this device does not know is skipped, and so are `[never]` and `[adapters]`
 sections that name one. A version 3 file is a valid version 4 file. A device that only knows
 version 3 skips the port lines and the sections that name a hub, and imports the rest.
+
+`groupn-rules/5` adds the `[app adapters]` section: an `app:` line, then one `prefer NUMBER ID` line
+for each adapter that application prefers, lower numbers first. It replaces what the application
+preferred before. An application with no adapter below it is skipped, and so is a fifth adapter.
+A version 4 file is a valid version 5 file. A device that only knows version 4 skips the section
+and imports the rest.

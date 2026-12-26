@@ -1,12 +1,17 @@
-//! `groupn adapters`: the network adapters the agent knows and the rule each has (M3.3). An
-//! adapter is given by its id, or by its name when no other adapter has it.
+//! `groupn adapters`: the network adapters the agent knows and the rule each has (M3.3), and the
+//! applications that prefer adapters of their own (v0.3 M4.1). An adapter is given by its id, or
+//! by its name when no other adapter has it.
 
 use std::num::NonZeroU16;
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use contract::v1;
-use shared::{AdapterId, AdapterRule, AdapterStatus, AgentStatus};
+use shared::{
+    APP_RULE_PREFIX, AdapterException, AdapterExceptions, AdapterId, AdapterRule, AdapterStatus,
+    AgentStatus, AppId, AppPlatform, MAX_EXCEPTION_ADAPTERS,
+};
+use tonic::Code;
 
 use crate::{Client, refused, show};
 
@@ -38,6 +43,29 @@ pub enum AdaptersCommand {
         /// The adapter's id or name.
         adapter: String,
     },
+    /// The applications that prefer adapters of their own over the order above.
+    #[command(subcommand)]
+    App(AppCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AppCommand {
+    /// The applications, the adapters each prefers, and which one each uses now.
+    List,
+    /// Has an application's internet connections, those through a hub too, leave by the first
+    /// of these adapters that works, and by the device's own order while none does.
+    Set {
+        /// The application as a rule names it, such as app:/usr/bin/firefox.
+        app: String,
+        /// The adapters' ids or names, the first tried first.
+        #[arg(required = true, num_args = 1..=MAX_EXCEPTION_ADAPTERS)]
+        adapters: Vec<String>,
+    },
+    /// Has an application follow the device's own order again.
+    Clear {
+        /// The application as a rule names it.
+        app: String,
+    },
 }
 
 /// Runs one of the adapter commands.
@@ -53,6 +81,92 @@ pub async fn run(client: &mut Client, command: AdaptersCommand) -> Result<()> {
         }
         AdaptersCommand::Never { adapter } => set(client, &adapter, AdapterRule::Never).await,
         AdaptersCommand::Auto { adapter } => clear(client, &adapter).await,
+        AdaptersCommand::App(AppCommand::List) => {
+            print!("{}", show::exceptions(&current(client).await?));
+            Ok(())
+        }
+        AdaptersCommand::App(AppCommand::Set { app, adapters }) => {
+            set_exception(client, &app, &adapters).await
+        }
+        AdaptersCommand::App(AppCommand::Clear { app }) => clear_exception(client, &app).await,
+    }
+}
+
+/// An application as the user names it, with or without the `app:` a rule has.
+fn application(text: &str) -> Result<AppId> {
+    text.strip_prefix(APP_RULE_PREFIX)
+        .unwrap_or(text)
+        .parse()
+        .with_context(|| format!("{text:?} names no application"))
+}
+
+async fn set_exception(client: &mut Client, app: &str, wanted: &[String]) -> Result<()> {
+    let status = current(client).await?;
+    let adapters = wanted
+        .iter()
+        .map(|adapter| resolve(&status.adapters, adapter))
+        .collect::<Result<Vec<_>>>()?;
+    let exception = AdapterException::new(application(app)?, adapters)
+        .with_context(|| format!("name 1 to {MAX_EXCEPTION_ADAPTERS} adapters"))?;
+    let request = v1::SetAdapterExceptionRequest {
+        exception: Some(exception.clone().into()),
+    };
+    let answer = client.set_adapter_exception(request).await?;
+    match answer.into_inner().result {
+        Some(v1::set_adapter_exception_response::Result::Exception(_)) => {
+            print!(
+                "{}",
+                show::exception_stored(&status, &exception, AppPlatform::current())
+            );
+            Ok(())
+        }
+        Some(v1::set_adapter_exception_response::Result::Error(error)) => Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    }
+}
+
+async fn clear_exception(client: &mut Client, app: &str) -> Result<()> {
+    let app = application(app)?;
+    let request = v1::ClearAdapterExceptionRequest {
+        app: app.to_string(),
+    };
+    let answer = client.clear_adapter_exception(request).await?;
+    match answer.into_inner().result {
+        Some(v1::clear_adapter_exception_response::Result::Cleared(cleared)) => {
+            if cleared {
+                println!("stored: {app} follows the device's adapter order");
+            } else {
+                println!("{app} preferred no adapter");
+            }
+            Ok(())
+        }
+        Some(v1::clear_adapter_exception_response::Result::Error(error)) => Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    }
+}
+
+/// The adapters each application prefers; none from an agent before contract revision 28.
+///
+/// # Errors
+/// A refusal, or an answer this build cannot read.
+pub async fn exceptions(client: &mut Client) -> Result<AdapterExceptions> {
+    let answer = match client
+        .list_adapter_exceptions(v1::ListAdapterExceptionsRequest {})
+        .await
+    {
+        Ok(answer) => answer.into_inner(),
+        Err(status) if status.code() == Code::Unimplemented => {
+            return Ok(AdapterExceptions::new());
+        }
+        Err(status) => return Err(status.into()),
+    };
+    match answer.result {
+        Some(v1::list_adapter_exceptions_response::Result::Exceptions(exceptions)) => {
+            AdapterExceptions::try_from(exceptions)
+                .context("the agent sent exceptions this build cannot read")
+        }
+        Some(v1::list_adapter_exceptions_response::Result::Error(error)) => Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
     }
 }
 
@@ -65,6 +179,9 @@ async fn list(client: &mut Client, json: bool) -> Result<()> {
             "{}",
             show::adapters(&status.adapters, status.adapter_enforcement)
         );
+        if !status.adapter_exceptions.is_empty() {
+            print!("\n{}", show::exceptions(&status));
+        }
     }
     Ok(())
 }

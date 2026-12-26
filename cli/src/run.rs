@@ -16,9 +16,11 @@ use std::{
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use contract::{PlaceRefusal, v1};
-use shared::{AppId, ProfileId, ProfileNames, RoutingRule, RuleListKind, RuleLists};
+use shared::{
+    AdapterExceptions, AppId, ProfileId, ProfileNames, RoutingRule, RuleListKind, RuleLists,
+};
 
-use super::{Client, profiles, refused};
+use super::{Client, adapters, profiles, refused};
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
@@ -189,34 +191,91 @@ async fn place(client: &mut Client, args: &RunArgs, around: &Surroundings) -> Re
             })
         })
         .transpose()?;
-    let group = choose(&rules, &names, args.forced(), via, &profiles)?;
     let launch = Launch {
         program,
         name: name.clone(),
         args: rest.to_vec(),
     };
+    let preferring = adapters::exceptions(client).await?;
+    if let Some(app) = excepted(&preferring, &rules, &names, args.forced())? {
+        if args.forced().is_some() {
+            choose(&rules, &names, args.forced(), via, &profiles)?;
+        }
+        let request = v1::PlaceCallerRequest {
+            app: Some(app.to_string()),
+            ..v1::PlaceCallerRequest::default()
+        };
+        match ask(client, request).await? {
+            None => return Ok(launch),
+            // The exception does not act on this device, but the application's rule may.
+            Some(PlaceRefusal::NoRule) if own_rule(&rules, &names).is_some() => {}
+            Some(PlaceRefusal::NoRule) => {
+                bail!("the adapters {app} prefers are not enforced on this device")
+            }
+            Some(other) => bail!("{other}"),
+        }
+    }
+    let group = choose(&rules, &names, args.forced(), via, &profiles)?;
     // A rule for a profile this device no longer has does not act, so it must not keep the
     // application's menu entry from opening either.
     if args.from_desktop && group.via.is_some_and(|id| profiles.name(id).is_none()) {
         eprintln!("groupn: starting it outside its group: its rule's profile is not on the device");
         return Ok(launch);
     }
-    let answer = client
-        .place_caller(v1::PlaceCallerRequest {
-            list: v1::RuleList::from(group.list).into(),
-            profile: group.via.map(|profile| profile.to_text()),
-        })
-        .await?
-        .into_inner();
-    match answer.result {
-        Some(v1::place_caller_response::Result::Placed(_)) => Ok(launch),
+    let request = v1::PlaceCallerRequest {
+        list: v1::RuleList::from(group.list).into(),
+        profile: group.via.map(|profile| profile.to_text()),
+        app: None,
+    };
+    match ask(client, request).await? {
+        None => Ok(launch),
+        Some(reason) => bail!("{}", refusal_text(reason, group, &names[0], &profiles)),
+    }
+}
+
+/// Has the agent place this process; returns why it did not, if it did not.
+async fn ask(client: &mut Client, request: v1::PlaceCallerRequest) -> Result<Option<PlaceRefusal>> {
+    match client.place_caller(request).await?.into_inner().result {
+        Some(v1::place_caller_response::Result::Placed(_)) => Ok(None),
         Some(v1::place_caller_response::Result::Refused(refusal)) => {
-            let reason = PlaceRefusal::try_from(refusal.reason())
-                .context("the agent refused for a reason this build cannot read")?;
-            bail!("{}", refusal_text(reason, group, &names[0], &profiles))
+            PlaceRefusal::try_from(refusal.reason())
+                .map(Some)
+                .context("the agent refused for a reason this build cannot read")
         }
         Some(v1::place_caller_response::Result::Error(error)) => Err(refused(error)),
         None => bail!("the agent sent an empty answer"),
+    }
+}
+
+/// The application's name in its adapter exception, when it is to be placed by that. A flag for an
+/// application with no rule of its own names a list's group, which holds no exception, so the flag
+/// wins there.
+///
+/// # Errors
+/// The application's rule and its exception give it two names, which the agent would take for two
+/// applications.
+fn excepted(
+    exceptions: &AdapterExceptions,
+    rules: &RuleLists,
+    names: &[AppId],
+    forced: Option<RuleListKind>,
+) -> Result<Option<AppId>> {
+    let Some(app) = names.iter().find(|name| exceptions.get(name).is_some()) else {
+        return Ok(None);
+    };
+    match own_rule(rules, names) {
+        Some((_, rule)) if rule != app => bail!(
+            "its rule names it app:{rule} and its preferred adapters app:{app}; use one name for \
+             both, as in `groupn adapters app clear app:{app}` and `groupn adapters app set \
+             app:{rule} ADAPTER`"
+        ),
+        None if forced.is_some() => {
+            eprintln!(
+                "groupn: with this flag its preferred adapters do not act: add a rule for it"
+            );
+            Ok(None)
+        }
+        _ => Ok(Some(app.clone())),
     }
 }
 
@@ -329,17 +388,9 @@ fn rule_names(program: &Path) -> Result<Vec<AppId>> {
     Ok(names)
 }
 
-/// The group to place the application in: the one the flags choose, else the one of its rule. A
-/// flag that contradicts the application's own rule is refused, so the rules stay the one place
-/// that says where an application goes; `--via-vpn` names no profile, so it takes the rule's.
-fn choose(
-    rules: &RuleLists,
-    names: &[AppId],
-    forced: Option<RuleListKind>,
-    via: Option<ProfileId>,
-    profiles: &ProfileNames,
-) -> Result<Group> {
-    // The name the rule gives the application, which `rules update` must be told.
+/// The application's own rule: its group, and the name the rule gives the application, which
+/// `rules update` must be told. A rule in both lists is decided by *never*, as the router does.
+fn own_rule<'a>(rules: &'a RuleLists, names: &[AppId]) -> Option<(Group, &'a AppId)> {
     let holder = |kind| {
         rules
             .entries()
@@ -355,10 +406,21 @@ fn choose(
                 _ => None,
             })
     };
+    holder(RuleListKind::Never).or_else(|| holder(RuleListKind::Always))
+}
+
+/// The group to place the application in: the one the flags choose, else the one of its rule. A
+/// flag that contradicts the application's own rule is refused, so the rules stay the one place
+/// that says where an application goes; `--via-vpn` names no profile, so it takes the rule's.
+fn choose(
+    rules: &RuleLists,
+    names: &[AppId],
+    forced: Option<RuleListKind>,
+    via: Option<ProfileId>,
+    profiles: &ProfileNames,
+) -> Result<Group> {
     let app = &names[0];
-    // A rule in both lists is decided by *never*, as the router does.
-    let own = holder(RuleListKind::Never).or_else(|| holder(RuleListKind::Always));
-    match (forced, own) {
+    match (forced, own_rule(rules, names)) {
         (Some(wanted), Some((own, rule))) if wanted != own.list => bail!(
             "app:{rule} is on the {} list, which this contradicts; change the rule first, \
              as in `groupn rules update app:{rule} --list {}`",
@@ -445,6 +507,26 @@ mod tests {
             choose(&lists, &names(&["/usr/bin/curl"]), None).unwrap(),
             RuleListKind::Never
         );
+    }
+
+    #[test]
+    fn test_an_application_with_an_exception_is_placed_by_it_unless_only_a_flag_names_a_list() {
+        let mut exceptions = AdapterExceptions::new();
+        let app: AppId = "/usr/bin/firefox".parse().unwrap();
+        let wifi = ["wlan0".parse().unwrap()];
+        exceptions.set(shared::AdapterException::new(app.clone(), wifi).unwrap());
+        let found = names(&["/usr/lib/firefox/firefox", "/usr/bin/firefox"]);
+        let with = |lists: &RuleLists, forced| excepted(&exceptions, lists, &found, forced);
+        let always = Some(RuleListKind::Always);
+
+        assert_eq!(with(&rules(&[], &[]), None).unwrap(), Some(app.clone()));
+        assert_eq!(with(&rules(&[], &[]), always).unwrap(), None);
+        let ruled = rules(&["app:/usr/bin/firefox"], &[]);
+        assert_eq!(with(&ruled, always).unwrap(), Some(app));
+        let other = names(&["/usr/bin/vlc"]);
+        assert_eq!(excepted(&exceptions, &ruled, &other, None).unwrap(), None);
+        let two_names = with(&rules(&["app:/usr/lib/firefox/firefox"], &[]), None);
+        assert!(two_names.unwrap_err().to_string().contains("use one name"));
     }
 
     #[test]

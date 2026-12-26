@@ -9,7 +9,7 @@ use std::{
 };
 
 use fake_agent::{
-    FakeAgent, Options, Scenario, Timings,
+    ExceptionFault, FakeAgent, Options, Scenario, Timings,
     transport::{self, Endpoint},
 };
 use tempfile::TempDir;
@@ -167,7 +167,7 @@ async fn test_application_rules_are_added_listed_exported_imported_and_removed()
 
     let exported = fake.groupn(&["rules", "export"]);
     let file = stdout(&exported);
-    assert!(file.contains("(groupn-rules/4)"), "{file}");
+    assert!(file.contains("(groupn-rules/5)"), "{file}");
     assert!(
         file.contains("\n[always]\napp:/usr/bin/firefox\n"),
         "{file}"
@@ -830,11 +830,59 @@ async fn test_a_rules_file_with_adapters_is_imported_and_exported_by_the_cli() {
     let text = stdout(&import);
     assert!(text.contains("\nset 2 adapter rules\n"), "{text}");
     assert!(text.contains("skipped line 4: prefer x eth1"), "{text}");
-    assert!(exported.contains("(groupn-rules/4)"), "{exported}");
+    assert!(exported.contains("(groupn-rules/5)"), "{exported}");
     assert!(
         exported.ends_with("\n[adapters]\nprefer 1 {3F25}\nnever eth0\n"),
         "{exported}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_an_application_is_given_adapters_by_name_listed_exported_and_cleared() {
+    let agent = Fake::agent(Scenario::Ready);
+    agent.set_app_enforcement(shared::AppEnforcement::BestEffort);
+    agent.set_adapter_enforcement(shared::AdapterEnforcement::Exact);
+    agent.set_adapters(vec![
+        machine_adapter("aa:bb:cc:dd:ee:01", "eth0", true),
+        machine_adapter("wlan0", "wlan0", false),
+    ]);
+    let fake = Fake::serve(agent.clone());
+
+    let set = fake.groupn(&["adapters", "app", "set", "app:/bin/x", "WLAN0", "eth0"]);
+    let text = stdout(&set);
+    assert!(
+        text.starts_with("stored: /bin/x prefers wlan0, then eth0\n"),
+        "{text}{}",
+        stderr(&set)
+    );
+    let list = stdout(&fake.groupn(&["adapters", "app", "list"]));
+    assert!(list.starts_with("best-effort on this device"), "{list}");
+    let line = "/bin/x  prefers wlan0, then eth0  (uses wlan0)\n";
+    assert!(list.ends_with(line), "{list}");
+    assert!(stdout(&fake.groupn(&["adapters", "list"])).ends_with(line));
+
+    agent.set_exception_fault("wlan0", ExceptionFault::Failing);
+    let status = stdout(&fake.groupn(&["status"]));
+    assert!(
+        status.contains("/bin/x: uses eth0; wlan0: connections failed through it"),
+        "{status}"
+    );
+    let exported = stdout(&fake.groupn(&["rules", "export"]));
+    assert!(
+        exported.ends_with(
+            "\n[app adapters]\napp:/bin/x\nprefer 1 wlan0\nprefer 2 aa:bb:cc:dd:ee:01\n"
+        ),
+        "{exported}"
+    );
+
+    let clear = || stdout(&fake.groupn(&["adapters", "app", "clear", "/bin/x"]));
+    assert_eq!(
+        clear(),
+        "stored: /bin/x follows the device's adapter order\n"
+    );
+    assert_eq!(clear(), "/bin/x preferred no adapter\n");
+    let none = fake.groupn(&["adapters", "app", "set", "/bin/x"]);
+    assert!(!none.status.success(), "an exception names an adapter");
 }
 
 /// A fake agent that places callers, as the Linux agent does, and the handle to see whom it
@@ -882,6 +930,22 @@ async fn test_run_without_a_flag_follows_the_applications_own_rule() {
     assert!(run.status.success(), "{}", stderr(&run));
     assert_eq!(stdout(&run), "through\n");
     assert_eq!(agent.placed(), [shared::RuleListKind::Always]);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_run_places_an_application_that_prefers_an_adapter_on_its_own() {
+    let (fake, agent) = placing_fake();
+    agent.set_adapter_enforcement(shared::AdapterEnforcement::Exact);
+    let set = fake.groupn(&["adapters", "app", "set", "/bin/echo", "wlan0"]);
+    assert!(set.status.success(), "{}", stderr(&set));
+
+    let run = fake.groupn(&["run", "--", "/bin/echo", "by wlan0"]);
+
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "by wlan0\n");
+    assert!(agent.placed().is_empty(), "in no list's group");
+    assert_eq!(agent.placed_apps(), ["/bin/echo".parse().unwrap()]);
 }
 
 #[cfg(unix)]

@@ -177,4 +177,4 @@ the switch.
 ## Not on the phone
 
 - Admin mode: admin keys stay on computers.
-- Adapter rules and their priorities: Android picks the network.
+- Adapter rules, their priorities, and adapters for one app: Android picks the network.

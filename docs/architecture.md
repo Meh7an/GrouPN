@@ -137,6 +137,15 @@ where it leaves.
   one adapter there is nowhere to move, so nothing is probed); an adapter that returns takes
   over again after 10 seconds and a probe of its own. GrouPN's own tunnels and other VPN or virtual
   adapters are never chosen automatically.
+- **Adapters for one application.** An application's exception lists adapters that come before the
+  device-wide one, for its connections to public addresses only. The agent tells the router which of
+  them can be used now, and the router makes that application's direct connections, and its
+  connections to a hub (each is a connection of its own; only the overlay shares one stream), on
+  sockets bound to them. No probe is sent: a connection that fails through one adapter and then
+  works through the next has the first passed over for that application, apart for direct traffic and
+  for each hub. To see the application's flows in every profile, the TUN takes all traffic on
+  Windows and macOS, as for an *always* application rule. On Linux the application has a cgroup and a
+  mark of its own, whose table leads into the TUN and has no blackhole.
 
 ## The agent
 
@@ -150,8 +159,8 @@ parts with backoff, detects crash loops, and keeps rotated logs. Its health chec
 device, the frame port, the WireGuard handshake age, failed exit handshakes, and a stream that
 sends but receives nothing, which it replaces. It reconnects after network changes and sleep.
 
-The agent saves the imported profile, the selection, the rules, the adapter rules, this device's
-service levels and its own services, the peers and services last read from the hub, and whether
+The agent saves the imported profile, the selection, the rules, the adapter rules, the adapters
+applications prefer, this device's service levels and its own services, the peers and services last read from the hub, and whether
 it was connected, and connects again at start if it was. It keeps fields of that file that a
 newer version wrote and it does not know.
 
