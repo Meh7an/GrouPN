@@ -406,13 +406,18 @@ async fn test_admin_names_are_set_listed_and_removed() {
         let args = ["admin", "--key", &key, "names", "nas-04"];
         fake.groupn(&[&args[..], names].concat())
     };
-    let done = set(&["bank", "files"]);
+    // Other peers have names set by hand from the start, and nas-04 has bank and files.
+    let by_hand = |listed: &str, name: &str| {
+        listed
+            .lines()
+            .any(|line| line.starts_with(name) && line.ends_with(", set by hand"))
+    };
+    let done = set(&["bank", "cloud"]);
     assert!(done.status.success(), "{}", stderr(&done));
     let listed = stdout(&fake.groupn(&["names"]));
-    let by_hand = listed
-        .lines()
-        .filter(|line| line.ends_with(", set by hand"));
-    assert_eq!(by_hand.count(), 2, "{listed}");
+    assert!(by_hand(&listed, "bank"), "{listed}");
+    assert!(by_hand(&listed, "cloud"), "{listed}");
+    assert!(!by_hand(&listed, "files"), "{listed}");
 
     let taken = set(&["laptop-02"]);
     assert!(
@@ -424,7 +429,8 @@ async fn test_admin_names_are_set_listed_and_removed() {
 
     assert!(set(&[]).status.success());
     let listed = stdout(&fake.groupn(&["names"]));
-    assert!(!listed.contains("set by hand"), "{listed}");
+    assert!(!by_hand(&listed, "bank"), "{listed}");
+    assert!(!by_hand(&listed, "cloud"), "{listed}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
