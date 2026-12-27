@@ -7,13 +7,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import tech.mehran.groupn.Strings
 import tech.mehran.groupn.core.HubsGateway
+import tech.mehran.groupn.ui.SomeHubs.AGAIN
+import tech.mehran.groupn.ui.SomeHubs.DOWN
 import tech.mehran.groupn.ui.SomeHubs.ON
+import tech.mehran.groupn.ui.SomeHubs.STARTING
 import tech.mehran.groupn.ui.SomeHubs.hub
+import uniffi.mobile_core.Connection
 import uniffi.mobile_core.CoreException
 import uniffi.mobile_core.DeviceAddressRecord
+import uniffi.mobile_core.ExitRoute
 import uniffi.mobile_core.HubImport
 import uniffi.mobile_core.HubPreview
+import uniffi.mobile_core.HubRecord
 import uniffi.mobile_core.LanDirectOffer
+import uniffi.mobile_core.Profile
 import uniffi.mobile_core.Selection
 
 class LocalNetworkTest {
@@ -87,8 +94,9 @@ class LocalNetworkTest {
                 LocalNetworkNote("home has this turned off", "Its devices reach each other through home."),
                 LocalNetworkNote("office needs a newer version", "Until then its devices reach each other through office."),
             ),
-            LocalNetwork.notes(status, LocalNetworkAccess.ALLOWED),
+            LocalNetwork.notes(status, LocalNetworkAccess.ALLOWED, on = true),
         )
+        assertEquals("the switch is off", emptyList<LocalNetworkNote>(), LocalNetwork.notes(status, LocalNetworkAccess.ALLOWED, on = false))
     }
 
     @Test
@@ -97,14 +105,56 @@ class LocalNetworkTest {
 
         assertEquals(
             listOf(LocalNetworkNote("This device can't use the local network now", "Because.")),
-            LocalNetwork.notes(blocked, LocalNetworkAccess.ALLOWED),
+            LocalNetwork.notes(blocked, LocalNetworkAccess.ALLOWED, on = true),
         )
-        val refused = "Android doesn't let GrouPN use your local network"
+        assertEquals(emptyList<LocalNetworkNote>(), LocalNetwork.notes(blocked, LocalNetworkAccess.ALLOWED, on = false))
+    }
+
+    @Test
+    fun settingsNamesWhatIsMissingWithoutThePermissionWhereverTheSwitchIs() {
+        val status = SomeHubs.status(home.copy(lanDirect = LanDirectOffer.TURNED_OFF))
+        fun said(access: LocalNetworkAccess, on: Boolean) = LocalNetwork.notes(status, access, on).first().also { assertEquals(REFUSED, it.title) }.body
+
         assertEquals(
-            listOf(LocalNetworkNote(refused, "Until you allow it, traffic between your devices goes through the hub.")),
-            LocalNetwork.notes(blocked, LocalNetworkAccess.ASK),
+            "Until you allow it, this phone gets no peers, services or names, and traffic between your devices goes through the hub.",
+            said(LocalNetworkAccess.ASK, on = true),
         )
-        assertEquals(refused, LocalNetwork.notes(blocked, LocalNetworkAccess.SETTINGS).single().title)
+        assertEquals("Until you allow it, this phone gets no peers, services or names.", said(LocalNetworkAccess.ASK, on = false))
+        assertEquals(
+            "Allow it for GrouPN in Android's settings. Until then, this phone gets no peers, services or names, and traffic " +
+                "between your devices goes through the hub.",
+            said(LocalNetworkAccess.SETTINGS, on = true),
+        )
+        assertEquals("home's own line stays", 2, LocalNetwork.notes(status, LocalNetworkAccess.ASK, on = true).size)
+        assertEquals(1, LocalNetwork.notes(status, LocalNetworkAccess.ASK, on = false).size)
+    }
+
+    @Test
+    fun aMissingPermissionStandsInPlaceOfThePeersOnlyWhileAHubsLanIsUsed() {
+        val internet = Connection.Connected(Selection(Profile.INTERNET, ExitRoute.REALITY), 1_800_000_000)
+        fun peers(vararg hubs: HubRecord) = LocalNetwork.inPlaceOfPeers(hubs.toList(), LocalNetworkAccess.ASK)
+        val office = hub("office", 1, ON)
+
+        assertEquals(
+            LocalNetworkNote(
+                REFUSED,
+                "Your hub's address counts as local too. Until you allow access, this phone gets no peers, services or names. " +
+                    "The VPN itself works.",
+            ),
+            peers(home, hub("office", 1)),
+        )
+        assertEquals(
+            "Your hubs' addresses count as local too. Allow access for GrouPN in Android's settings. Until then, this phone " +
+                "gets no peers, services or names. The VPN itself works.",
+            LocalNetwork.inPlaceOfPeers(listOf(home, office), LocalNetworkAccess.SETTINGS)?.body,
+        )
+        assertNull(LocalNetwork.inPlaceOfPeers(listOf(home, office), LocalNetworkAccess.ALLOWED))
+        listOf(Connection.Off, STARTING, AGAIN, DOWN, internet).forEach { assertNull(peers(home.copy(connection = it))) }
+
+        val away = home.copy(connection = internet)
+        assertEquals(REFUSED, peers(away, office)?.title)
+        assertNull("the services are home's", LocalNetwork.inPlaceOfServices(listOf(away, office), LocalNetworkAccess.ASK))
+        assertEquals(REFUSED, LocalNetwork.inPlaceOfServices(listOf(home, office), LocalNetworkAccess.ASK)?.title)
     }
 
     @Test
@@ -124,5 +174,9 @@ class LocalNetworkTest {
         assertEquals("no", model.error.value)
         model.set(false)
         assertNull(model.error.value)
+    }
+
+    private companion object {
+        const val REFUSED = "Android doesn't let GrouPN use your local network"
     }
 }

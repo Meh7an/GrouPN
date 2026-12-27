@@ -1,8 +1,11 @@
 package tech.mehran.groupn.ui
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
@@ -16,6 +19,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import tech.mehran.groupn.ui.theme.GroupnTheme
+import uniffi.mobile_core.HubListState
 import uniffi.mobile_core.PeerKind
 import uniffi.mobile_core.PeerRecord
 import uniffi.mobile_core.ServiceList
@@ -59,7 +63,65 @@ class LocalNetworkScreensTest {
         assertEquals(listOf("dialog", "settings"), opened)
 
         on = false
+        compose.onNodeWithText("Open Android settings").assertExists()
+        access = LocalNetworkAccess.ALLOWED
         compose.onNodeWithText("Open Android settings").assertDoesNotExist()
+    }
+
+    /** The page as Peers and Services show it with `hubs`, for each way to the permission. */
+    private fun page(access: LocalNetworkAccess, opened: MutableList<String>): @Composable () -> Unit = {
+        LocalNetworkPage(
+            LocalNetwork.inPlaceOfPeers(TestHubs.page.hubs, access)!!,
+            LocalNetworkPermit(access, { opened += "dialog" }, { opened += "settings" }),
+        )
+    }
+
+    private val reason = hasText("Android doesn't let GrouPN use your local network") and
+        hasText("Your hubs' addresses count as local too.", substring = true) and
+        SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
+
+    @Test
+    fun aMissingPermissionTakesThePlaceOfThePeersAndTheirNotices() {
+        val opened = mutableListOf<String>()
+        val unanswered = Loaded.Ready(TestDevices.list(HubListState.UNANSWERED))
+        compose.setContent {
+            GroupnTheme { PeersTab(unanswered, TestHubs.status(), "", {}, {}, {}, {}, instead = page(LocalNetworkAccess.ASK, opened)) }
+        }
+
+        compose.onNode(reason).assertExists()
+        compose.onNodeWithText("office can't be reached").assertDoesNotExist()
+        compose.onNodeWithText("Manage hubs").assertDoesNotExist()
+        compose.onNodeWithText("Allow local network access").performClick()
+        assertEquals(listOf("dialog"), opened)
+    }
+
+    @Test
+    fun aMissingPermissionLeavesThisPhonesServices() {
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            GroupnTheme {
+                ServicesTab(
+                    Loaded.Failed("Connect in LAN or Full to reach your server.", offline = true),
+                    emptyList(),
+                    emptyList(),
+                    hub = "home",
+                    changeHub = {},
+                    setLevel = { _, _ -> },
+                    setHubOnly = { _, _ -> },
+                    addService = {},
+                    removeLocal = {},
+                    announce = { _, _ -> },
+                    retry = {},
+                    instead = page(LocalNetworkAccess.SETTINGS, opened),
+                )
+            }
+        }
+
+        compose.onNode(reason).assertExists()
+        compose.onNodeWithText("Connect in LAN or Full to reach your server.").assertDoesNotExist()
+        compose.onNodeWithText("Add a service").assertExists()
+        compose.onNodeWithText("Open Android settings").performClick()
+        assertEquals(listOf("settings"), opened)
     }
 
     /** Connected to home alone, which reaches nas-04 over the local network. */

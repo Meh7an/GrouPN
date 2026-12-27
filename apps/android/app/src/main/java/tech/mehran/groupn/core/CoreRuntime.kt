@@ -21,6 +21,7 @@ import uniffi.mobile_core.HubsLeftOn
 import uniffi.mobile_core.Level
 import uniffi.mobile_core.LocalServiceRecord
 import uniffi.mobile_core.LogLevel
+import uniffi.mobile_core.PeerNameList
 import uniffi.mobile_core.PeerRecord
 import uniffi.mobile_core.PhysicalNetwork
 import uniffi.mobile_core.RuleList
@@ -99,6 +100,9 @@ interface NetworkGateway {
 
     /** The devices on every connected hub, each once; waits a few seconds at most for a slow hub. */
     fun devices(): DeviceListRecord
+
+    /** The names this phone and its hubs' peers are reached by now; asks no hub. */
+    fun peerNames(): PeerNameList
 
     fun services(): ServiceList
 
@@ -331,6 +335,8 @@ object CoreRuntime : CoreGateway, NetworkGateway, HubsGateway {
     override fun peers(): List<PeerRecord> = started().peers()
 
     override fun devices(): DeviceListRecord = started().devices()
+
+    override fun peerNames(): PeerNameList = started().peerNames()
 
     override fun services(): ServiceList = started().services()
 

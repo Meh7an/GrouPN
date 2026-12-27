@@ -7,8 +7,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -16,8 +19,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,16 +59,33 @@ object LocalNetwork {
     fun path(status: Status?, place: DeviceAddressRecord): String? =
         if (isLocal(status, place)) Strings.PATH_LOCAL else hub(status, place)?.let { Strings.pathThrough(it.name) }
 
-    /** What stops this phone, once, then each hub that does not take part. */
-    fun notes(status: Status?, access: LocalNetworkAccess): List<LocalNetworkNote> {
+    /**
+     * What stops this phone, once, then each hub that does not take part. Without Android's
+     * permission the phone reaches no hub's companion either, so that shows while the switch is
+     * off too.
+     */
+    fun notes(status: Status?, access: LocalNetworkAccess, on: Boolean): List<LocalNetworkNote> {
         val hubs = Hubs.inOrder(status?.hubs.orEmpty())
-        val device = when (access) {
-            LocalNetworkAccess.ASK -> LocalNetworkNote(Strings.LOCAL_NETWORK_REFUSED, Strings.LOCAL_NETWORK_UNTIL_ALLOWED)
-            LocalNetworkAccess.SETTINGS -> LocalNetworkNote(Strings.LOCAL_NETWORK_REFUSED, Strings.LOCAL_NETWORK_IN_SETTINGS)
-            LocalNetworkAccess.ALLOWED ->
-                hubs.firstNotNullOfOrNull { it.lanDirectProblem }?.let { LocalNetworkNote(Strings.LOCAL_NETWORK_BLOCKED, it) }
+        val device = if (access == LocalNetworkAccess.ALLOWED) {
+            hubs.firstNotNullOfOrNull { it.lanDirectProblem }?.takeIf { on }?.let { LocalNetworkNote(Strings.LOCAL_NETWORK_BLOCKED, it) }
+        } else {
+            LocalNetworkNote(Strings.LOCAL_NETWORK_REFUSED, Strings.localNetworkMissing(access == LocalNetworkAccess.ASK, on))
         }
-        return listOfNotNull(device) + hubs.mapNotNull(::note)
+        return listOfNotNull(device) + if (on) hubs.mapNotNull(::note) else emptyList()
+    }
+
+    /** What stands in place of the peers; null where a missing permission is not why there are none. */
+    fun inPlaceOfPeers(hubs: List<HubRecord>, access: LocalNetworkAccess): LocalNetworkNote? =
+        needed(hubs, access).takeIf { hubs.any(Hubs::usesLan) }
+
+    /** The same for the services, which are the selected hub's. */
+    fun inPlaceOfServices(hubs: List<HubRecord>, access: LocalNetworkAccess): LocalNetworkNote? =
+        needed(hubs, access).takeIf { hubs.any { it.selected && Hubs.usesLan(it) } }
+
+    private fun needed(hubs: List<HubRecord>, access: LocalNetworkAccess): LocalNetworkNote? {
+        if (access == LocalNetworkAccess.ALLOWED) return null
+        val body = Strings.localNetworkNeeded(access == LocalNetworkAccess.ASK, Hubs.areSeveralOn(hubs))
+        return LocalNetworkNote(Strings.LOCAL_NETWORK_REFUSED, body)
     }
 
     private fun note(hub: HubRecord): LocalNetworkNote? = when (hub.lanDirect) {
@@ -100,6 +124,34 @@ class LocalNetworkModel(private val gateway: HubsGateway, private val background
     }
 }
 
+/** Whether Android gave its permission, and the two ways to it: its dialog, and the app's page in its settings. */
+class LocalNetworkPermit(val access: LocalNetworkAccess, val allow: () -> Unit, val openAppSettings: () -> Unit)
+
+/** What stands on Peers and Services in place of the list: why there is none, and the way to change it. */
+@Composable
+fun LocalNetworkPage(note: LocalNetworkNote, permit: LocalNetworkPermit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        Modifier.fillMaxWidth().padding(start = 12.dp, top = 56.dp, end = 12.dp, bottom = 40.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(GroupnIcons.Info, null, Modifier.size(40.dp), tint = muted)
+        Column(
+            Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(note.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+            Text(note.body, style = MaterialTheme.typography.bodyLarge, color = muted, textAlign = TextAlign.Center)
+        }
+        val asks = permit.access == LocalNetworkAccess.ASK
+        FilledTonalButton(if (asks) permit.allow else permit.openAppSettings, Modifier.padding(top = 8.dp).heightIn(min = 48.dp)) {
+            Text(if (asks) Strings.ALLOW_LOCAL_NETWORK else Strings.OPEN_ANDROID_SETTINGS)
+        }
+    }
+}
+
 /** Settings' Local network: the switch, a row for each reason it is not used, and what to do. */
 @Composable
 fun LocalNetworkSection(
@@ -111,7 +163,7 @@ fun LocalNetworkSection(
     allow: () -> Unit,
     openAppSettings: () -> Unit,
 ) {
-    val asks = on && access != LocalNetworkAccess.ALLOWED
+    val asks = access != LocalNetworkAccess.ALLOWED
     val count = 1 + notes.size + if (asks) 1 else 0
     Column {
         SectionTitle(Strings.LOCAL_NETWORK)

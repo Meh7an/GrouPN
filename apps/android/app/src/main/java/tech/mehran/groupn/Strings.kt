@@ -50,7 +50,7 @@ object Strings {
     const val OPEN_VPN_SETTINGS = "Open VPN settings"
     const val LOCAL_NETWORK_TITLE = "Let GrouPN reach your local network"
     const val LOCAL_NETWORK_BODY =
-        "Without it, GrouPN can't reach a hub on your Wi-Fi or your peers' addresses. Android asks you next."
+        "To Android, your hub's address counts as local too. Without access, GrouPN can't show peers, services or names, and can't reach a hub on your Wi-Fi. Android asks you next."
     const val CONTINUE = "Continue"
     const val CONNECT_WITHOUT_IT = "Connect without it"
     const val NOTIFICATIONS_TITLE = "Know when the VPN goes down"
@@ -298,9 +298,21 @@ object Strings {
     const val LOCAL_NETWORK_PAUSE = "Turning this off can pause traffic between them for a few seconds."
     const val LOCAL_NETWORK_BLOCKED = "This device can't use the local network now"
     const val LOCAL_NETWORK_REFUSED = "Android doesn't let GrouPN use your local network"
-    const val LOCAL_NETWORK_UNTIL_ALLOWED = "Until you allow it, traffic between your devices goes through the hub."
-    const val LOCAL_NETWORK_IN_SETTINGS =
-        "Allow it for GrouPN in Android's settings. Until then, traffic between your devices goes through the hub."
+    private const val LOCAL_NETWORK_COST = "this phone gets no peers, services or names"
+
+    /** In Settings: `asks` while Android still shows its dialog, `on` while the switch is. */
+    fun localNetworkMissing(asks: Boolean, on: Boolean): String {
+        val until = if (asks) "Until you allow it" else "Allow it for GrouPN in Android's settings. Until then"
+        val traffic = if (on) ", and traffic between your devices goes through the hub" else ""
+        return "$until, $LOCAL_NETWORK_COST$traffic."
+    }
+
+    /** On Peers and Services, in place of the list. */
+    fun localNetworkNeeded(asks: Boolean, severalHubs: Boolean): String {
+        val local = if (severalHubs) "Your hubs' addresses count as local too." else "Your hub's address counts as local too."
+        val until = if (asks) "Until you allow access" else "Allow access for GrouPN in Android's settings. Until then"
+        return "$local $until, $LOCAL_NETWORK_COST. The VPN itself works."
+    }
     const val ALLOW_LOCAL_NETWORK = "Allow local network access"
     const val OPEN_ANDROID_SETTINGS = "Open Android settings"
     fun hubLocalNetworkOff(hub: String) = "$hub has this turned off"
@@ -351,11 +363,39 @@ object Strings {
     /** `parts` as one line, which wraps between two of them and never inside one. */
     fun wrapping(parts: List<String>) = parts.joinToString("$NO_BREAK· ") { it.replace(" ", NO_BREAK) }
 
+    /** `lines`, made by [wrapping] or not, as a screen reader takes them. */
+    fun spoken(lines: List<String>) = lines.joinToString(", ").replace("$NO_BREAK· ", ", ").replace(NO_BREAK, " ")
+
+    // Peer names
+    const val PEER_NAMES = "Names"
+    const val PEER_NAMES_USE = "Use them wherever you would type the address."
+    const val PEER_NAME_OWN = "Its own name"
+    const val PEER_NAME_BY_HAND = "Set by hand"
+    const val PEER_NAMES_OFF_TITLE = "Names don't work on this phone now"
+    const val PEER_NAMES_OFF_BODY =
+        "Private DNS is set to one provider, so Android doesn't ask GrouPN for names. Set it to Automatic, or use the address."
+    const val OPEN_NETWORK_SETTINGS = "Open network settings"
+
+    /** The line of a device with names set by hand: "Also cache, docs, 6 more". */
+    fun peerAlso(names: List<String>, more: Int) =
+        "Also " + (names + listOfNotNull("$more more".takeIf { more > 0 })).joinToString(", ")
+
+    /** [PEER_NAMES_USE] on the page of a device with several addresses. */
+    fun peerNamesLeadTo(address: String) = "$PEER_NAMES_USE They lead to $address."
+    fun peerNameOn(hub: String) = "Its name on $hub"
+
+    /** Under a name whose short form leads to a peer of that name on another hub. */
+    fun peerNameShortElsewhere(peer: String, hub: String) = "Its full name. The short one leads to $peer on $hub"
+
+    /** [peerNameShortElsewhere] where that peer has another name of its own. */
+    fun peerNameShortAnother(hub: String) = "Its full name. The short one leads to another device on $hub"
+
     // The peers of several hubs
     const val UNKNOWN_PEER = "Unknown"
     const val ADDRESSES = "Addresses"
     const val HUB_PEERS_UNKNOWN = "Its peers show as Unknown until it answers."
     const val HUB_PEERS_LATER = "Its peers show once it answers."
+    fun hubPeersLater(hub: String) = "${hubUnreachable(hub)}. $HUB_PEERS_LATER"
     fun peersOnHubs(count: Int, hubs: Int, online: Int) =
         (if (count == 1) "1 peer" else "$count peers") + " on $hubs hubs · $online online"
     fun hubPeersUnused(hub: String) = "$hub's peers aren't listed"

@@ -5,17 +5,23 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tech.mehran.groupn.core.NetworkGateway
+import tech.mehran.groupn.ui.SomeHubs.AGAIN
 import tech.mehran.groupn.ui.SomeHubs.DOWN
 import tech.mehran.groupn.ui.SomeHubs.ON
+import tech.mehran.groupn.ui.SomeHubs.STARTING
 import tech.mehran.groupn.ui.SomeHubs.three
 import uniffi.mobile_core.Connection
 import uniffi.mobile_core.DeviceAddressRecord
 import uniffi.mobile_core.DeviceListRecord
 import uniffi.mobile_core.DeviceRecord
+import uniffi.mobile_core.ExitRoute
 import uniffi.mobile_core.HubListState
+import uniffi.mobile_core.HubRecord
 import uniffi.mobile_core.ListedHubRecord
 import uniffi.mobile_core.PeerKind
 import uniffi.mobile_core.PeerRecord
+import uniffi.mobile_core.Profile
+import uniffi.mobile_core.Selection
 
 /** The Peers tab's list of every hub's devices, with home (10.201.0) selected and office (10.201.1) on. */
 class DevicesTest {
@@ -183,6 +189,32 @@ class DevicesTest {
         model.refreshDevices()
 
         assertEquals(Loaded.Loading, model.devices.value)
+    }
+
+    @Test
+    fun anUnreadListOfTheHubAloneSaysWhyByHowTheHubStands() {
+        val internet = Connection.Connected(Selection(Profile.INTERNET, ExitRoute.REALITY), 1_800_000_000)
+        fun said(home: Connection) = Devices.unread(three(home, office = Connection.Off))
+
+        listOf(Connection.Off, internet).forEach { assertEquals("Connect in LAN or Full to see your peers.", said(it)) }
+        assertNull("still connecting", said(STARTING))
+        listOf(ON, AGAIN, DOWN).forEach { assertEquals("home can't be reached. Its peers show once it answers.", said(it)) }
+        assertEquals("Connect in LAN or Full to see your peers.", Devices.unread(null))
+    }
+
+    @Test
+    fun theNamesAreReadAgainWhenAHubsNameStateOrProfileChanges() {
+        val before = three().hubs
+        val lan = Connection.Connected(Selection(Profile.LAN, ExitRoute.REALITY), 1_800_000_000)
+        fun changed(change: (HubRecord) -> HubRecord) = Hubs.naming(before.map { if (it.name == "home") change(it) else it })
+
+        assertEquals(Hubs.naming(before), changed { it.copy(exitUp = true) })
+        listOf<(HubRecord) -> HubRecord>(
+            { it.copy(name = "work") },
+            { it.copy(address = "10.201.0.32") },
+            { it.copy(connection = DOWN) },
+            { it.copy(connection = lan) },
+        ).forEach { change -> assertTrue(Hubs.naming(before) != changed(change)) }
     }
 
     @Test

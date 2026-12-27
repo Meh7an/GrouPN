@@ -8,6 +8,7 @@ import tech.mehran.groupn.Strings
 import tech.mehran.groupn.core.HubsGateway
 import uniffi.mobile_core.Connection
 import uniffi.mobile_core.HubRecord
+import uniffi.mobile_core.Profile
 import uniffi.mobile_core.RuleList
 import uniffi.mobile_core.RuleRecord
 import uniffi.mobile_core.Status
@@ -77,6 +78,25 @@ object Hubs {
     } else {
         listOf(hubs.firstOrNull { it.selected }?.id)
     }
+
+    /** What the peers' names are made from; they are read again when this changes. */
+    fun naming(hubs: List<HubRecord>): List<Any?> =
+        inOrder(hubs).map { listOf(it.id, it.name, it.address, it.selected, state(it), profile(it)) }
+
+    /** The profile the user has the hub on with; null while it is off. */
+    private fun profile(hub: HubRecord): Profile? = when (val now = hub.connection) {
+        Connection.Off -> null
+        is Connection.Connecting -> now.selection.profile
+        is Connection.Connected -> now.selection.profile
+        is Connection.Reconnecting -> now.selection.profile
+        is Connection.Down -> now.selection.profile
+    }
+
+    /** Whether the hub is on with a profile that uses its LAN, reached or not. */
+    fun wantsLan(hub: HubRecord): Boolean = profile(hub).let { it != null && it != Profile.INTERNET }
+
+    /** Whether the phone is connected to the hub's LAN, where its peers and services are read. */
+    fun usesLan(hub: HubRecord): Boolean = state(hub) == HubState.CONNECTED && wantsLan(hub)
 
     /** How many rules go through the hub `id` by name. */
     fun rulesThrough(rules: List<RuleRecord>, id: String): Int =

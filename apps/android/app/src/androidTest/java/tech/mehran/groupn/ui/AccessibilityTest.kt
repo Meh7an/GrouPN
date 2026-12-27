@@ -106,12 +106,29 @@ class AccessibilityTest {
 
     @Test
     fun peersOfTwoHubs() = check {
-        PeersTab(Loaded.Ready(TestDevices.list(HubListState.LAST_KNOWN)), TestHubs.status(), "", {}, {}, {}, {})
+        PeersTab(Loaded.Ready(TestDevices.list(HubListState.LAST_KNOWN)), TestHubs.status(), "", {}, {}, {}, {}, TestDevices.names())
+    }
+
+    @Composable
+    private fun NasPage(hasDnsProvider: Boolean) {
+        val page = Devices.page(TestHubs.status(), TestDevices.list(), TestDevices.nas(), TestDevices.names(hasDnsProvider))
+        PeerDetailScreen(page, Loaded.Ready(ServiceList(emptyList(), null)), {}, {})
     }
 
     @Test
-    fun aPeerOnTwoHubs() = check {
-        PeerDetailScreen(Devices.page(TestHubs.status(), TestDevices.list(), TestDevices.nas()), Loaded.Ready(ServiceList(emptyList(), null)), {}, {})
+    fun aPeerOnTwoHubs() = check { NasPage(hasDnsProvider = false) }
+
+    @Test
+    fun aPeerWithoutNamesThatWork() = check { NasPage(hasDnsProvider = true) }
+
+    @Test
+    fun aMissingLocalNetworkPermissionAtTheLargestFont() = check {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+            val access = LocalNetworkAccess.SETTINGS
+            PeersTab(Loaded.Loading, TestHubs.status(), "", {}, {}, {}, {}, instead = {
+                LocalNetworkPage(LocalNetwork.inPlaceOfPeers(TestHubs.page.hubs, access)!!, LocalNetworkPermit(access, {}, {}))
+            })
+        }
     }
 
     @Test

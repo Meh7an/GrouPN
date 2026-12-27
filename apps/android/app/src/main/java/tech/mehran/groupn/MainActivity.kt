@@ -78,6 +78,8 @@ import tech.mehran.groupn.ui.Loaded
 import tech.mehran.groupn.ui.LocalNetwork
 import tech.mehran.groupn.ui.LocalNetworkAccess
 import tech.mehran.groupn.ui.LocalNetworkModel
+import tech.mehran.groupn.ui.LocalNetworkPage
+import tech.mehran.groupn.ui.LocalNetworkPermit
 import tech.mehran.groupn.ui.LocalNetworkSection
 import tech.mehran.groupn.ui.NOTICES
 import tech.mehran.groupn.ui.MainScreen
@@ -85,6 +87,7 @@ import tech.mehran.groupn.ui.ModeSwitchDialog
 import tech.mehran.groupn.ui.NetworkModel
 import tech.mehran.groupn.ui.NetworkScreen
 import tech.mehran.groupn.ui.PeerDetailScreen
+import tech.mehran.groupn.ui.PeerNames
 import tech.mehran.groupn.ui.PeersTab
 import tech.mehran.groupn.ui.PermissionSheet
 import tech.mehran.groupn.ui.Permissions
@@ -117,6 +120,7 @@ import tech.mehran.groupn.vpn.GroupnVpnService
 import tech.mehran.groupn.vpn.LocalNetworkPermission
 import tech.mehran.groupn.vpn.NetworkWatch
 import tech.mehran.groupn.vpn.Notifications
+import tech.mehran.groupn.vpn.PrivateDns
 import tech.mehran.groupn.vpn.VpnRestart
 import uniffi.mobile_core.Status
 
@@ -167,6 +171,7 @@ class ModelHolder(application: Application) : AndroidViewModel(application) {
     init {
         CoreRuntime.start(application)
         NetworkWatch.start(application)
+        PrivateDns.start(application)
         model = AppModel(CoreRuntime, CoreRuntime, permissions, background)
         hubs = HubsModel(CoreRuntime, background)
         network = NetworkModel(CoreRuntime, background)
@@ -328,10 +333,24 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
         readLocalNetwork()
         model.localNetworkDone()
     }
-    // Asked again from Settings, where nothing connects after it.
+    // Asked again from Settings, Peers or Services, where nothing connects after it.
     val localNetworkAgain = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         readLocalNetwork()
     }
+    val localNetworkPermit = LocalNetworkPermit(
+        localNetworkAccess,
+        allow = {
+            holder.permissions.localNetworkAsked()
+            localNetworkAgain.launch(LocalNetworkPermission.NAME)
+        },
+        openAppSettings = {
+            val app = Uri.fromParts("package", context.packageName, null)
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))
+        },
+    )
+    val nameList by holder.network.names.collectAsStateWithLifecycle()
+    val hasDnsProvider by PrivateDns.hasProvider.collectAsStateWithLifecycle()
+    val names = PeerNames(nameList, hasDnsProvider)
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         model.requestDone()
     }
@@ -405,15 +424,33 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
     }
 
     val hubsNow = status?.hubs.orEmpty()
-    LaunchedEffect(screen, tab, Hubs.standing(hubsNow)) {
+    LaunchedEffect(Hubs.naming(hubsNow)) { holder.network.refreshNames() }
+    val shownNow = listOf(screen, tab, Hubs.standing(hubsNow))
+    val canRead = localNetworkAccess == LocalNetworkAccess.ALLOWED && hubsNow.any(Hubs::usesLan)
+    var lastShown by remember { mutableStateOf<List<Any?>?>(null) }
+    LaunchedEffect(shownNow, canRead) {
+        // The same lists again: only once they can be read, as after connecting or the permission.
+        if (shownNow == lastShown) {
+            if (!canRead) return@LaunchedEffect
+            holder.network.forgetFailures()
+        }
+        lastShown = shownNow
         holder.network.showHubs(hubsNow)
         // The Hubs page says how many rules use each hub.
         if (screen == Screen.Hubs) holder.rules.refresh()
         if (screen is Screen.Peer) holder.network.refreshDevices()
         if (screen != Screen.Status) return@LaunchedEffect
         when (tab) {
-            Tab.PEERS -> holder.network.refreshDevices()
-            Tab.SERVICES -> { holder.network.refreshServices(); holder.network.refreshPeers() }
+            // Without Android's permission a hub isn't asked: the call would hang, and a read after
+            // the permission is given would wait for it.
+            Tab.PEERS -> if (LocalNetwork.inPlaceOfPeers(hubsNow, localNetworkAccess) == null) holder.network.refreshDevices()
+            Tab.SERVICES -> {
+                holder.network.refreshLocalServices()
+                if (LocalNetwork.inPlaceOfServices(hubsNow, localNetworkAccess) == null) {
+                    holder.network.refreshServices()
+                    holder.network.refreshPeers()
+                }
+            }
             Tab.RULES -> holder.rules.refresh()
             Tab.STATUS -> Unit
         }
@@ -491,18 +528,12 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
                 val on = pending ?: (status?.lanDirect == true)
                 LocalNetworkSection(
                     on,
-                    if (on) LocalNetwork.notes(status, localNetworkAccess) else emptyList(),
+                    LocalNetwork.notes(status, localNetworkAccess, on),
                     localNetworkAccess,
                     failed,
                     change = holder.localNetwork::set,
-                    allow = {
-                        holder.permissions.localNetworkAsked()
-                        localNetworkAgain.launch(LocalNetworkPermission.NAME)
-                    },
-                    openAppSettings = {
-                        val app = Uri.fromParts("package", context.packageName, null)
-                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))
-                    },
+                    allow = localNetworkPermit.allow,
+                    openAppSettings = localNetworkPermit.openAppSettings,
                 )
             },
             updates = { AppUpdates.Section() },
@@ -550,7 +581,13 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             if (device == null) {
                 LaunchedEffect(Unit) { model.back() }
             } else {
-                PeerDetailScreen(Devices.page(status, list, device), services, back = { model.back() }, checkAgain = holder.network::refreshServices)
+                PeerDetailScreen(
+                    Devices.page(status, list, device, names),
+                    services,
+                    back = { model.back() },
+                    checkAgain = holder.network::refreshServices,
+                    openNetworkSettings = { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) },
+                )
             }
         }
         Screen.AddService -> AddServiceScreen(save = holder.network::addLocal, close = { model.back() })
@@ -578,7 +615,7 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             )
         }
         Screen.Status -> status?.let { now ->
-            Tabs(holder, now, tab, paused, networkNow, choice, error, snackbar, say,
+            Tabs(holder, now, tab, paused, networkNow, choice, names, localNetworkPermit, error, snackbar, say,
                 openExit = { exitSheet = true },
                 openAddress = {
                     now.address?.let { address ->
@@ -630,6 +667,8 @@ private fun Tabs(
     paused: Boolean,
     networkNow: tech.mehran.groupn.vpn.NetworkNow,
     choice: tech.mehran.groupn.vpn.NetworkChoice,
+    names: PeerNames,
+    localNetwork: LocalNetworkPermit,
     error: String?,
     snackbar: SnackbarHostState,
     say: (String) -> Unit,
@@ -694,6 +733,10 @@ private fun Tabs(
                     openHubs = model::openHubs,
                     open = { model.open(Screen.Peer(Devices.keys(it))) },
                     retry = holder.network::refreshDevices,
+                    names = names,
+                    instead = LocalNetwork.inPlaceOfPeers(status.hubs, localNetwork.access)?.let { note ->
+                        { LocalNetworkPage(note, localNetwork) }
+                    },
                 )
             }
             Tab.SERVICES -> {
@@ -712,6 +755,9 @@ private fun Tabs(
                     removeLocal = holder.network::removeLocal,
                     announce = holder.network::setAnnounced,
                     retry = holder.network::refreshServices,
+                    instead = LocalNetwork.inPlaceOfServices(status.hubs, localNetwork.access)?.let { note ->
+                        { LocalNetworkPage(note, localNetwork) }
+                    },
                 )
             }
             Tab.RULES -> {

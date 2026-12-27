@@ -42,6 +42,7 @@ use crate::{
         ServiceRecord, parse_rule,
     },
     logging,
+    names::PeerNameList,
     platform::{AndroidPlatform, Inside, Physical, Protector},
     transport::{AndroidProbe, ProtectedTransport},
     tun::{AppLists, Tun},
@@ -517,6 +518,11 @@ impl Engine {
     /// The other devices on every connected hub, a device on several of them once.
     pub async fn devices(&self) -> Result<DeviceListRecord, CoreError> {
         Ok(self.service()?.devices().await.into())
+    }
+
+    /// The names this phone and its hubs' peers are reached by.
+    pub fn peer_names(&self) -> Result<PeerNameList, CoreError> {
+        Ok(self.service()?.peer_names().into())
     }
 
     /// The other peers' services; this phone's own come from [`Engine::local_services`].

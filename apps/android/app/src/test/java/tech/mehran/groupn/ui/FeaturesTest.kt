@@ -14,7 +14,9 @@ import uniffi.mobile_core.DeviceListRecord
 import uniffi.mobile_core.DiagnosticsReport
 import uniffi.mobile_core.Level
 import uniffi.mobile_core.LocalServiceRecord
+import uniffi.mobile_core.NameSupport
 import uniffi.mobile_core.PeerKind
+import uniffi.mobile_core.PeerNameList
 import uniffi.mobile_core.PeerRecord
 import uniffi.mobile_core.RuleList
 import uniffi.mobile_core.RuleRecord
@@ -53,6 +55,8 @@ class FeaturesTest {
         }
 
         override fun devices() = DeviceListRecord(emptyList(), emptyList())
+
+        override fun peerNames() = PeerNameList(NameSupport.SHORT, "groupn.internal", emptyList())
 
         override fun services(): ServiceList = services
 
@@ -116,6 +120,37 @@ class FeaturesTest {
         gateway.offline = true
         model.refreshDevices()
         assertTrue((model.devices.value as Loaded.Failed).offline)
+    }
+
+    @Test
+    fun onlyFailuresGoBeforeTheListsAreReadAgain() {
+        val gateway = FakeNetwork().apply { offline = true }
+        val model = NetworkModel(gateway, now)
+        model.refreshDevices()
+        model.refreshPeers()
+        model.refreshServices()
+
+        model.forgetFailures()
+
+        assertEquals(Loaded.Loading, model.devices.value)
+        assertEquals(Loaded.Loading, model.peers.value)
+        assertEquals(gateway.services, (model.services.value as Loaded.Ready).value)
+    }
+
+    @Test
+    fun anAnswerThatALaterReadOvertookIsDropped() {
+        val waiting = mutableListOf<() -> Unit>()
+        val gateway = FakeNetwork().apply { offline = true }
+        val model = NetworkModel(gateway) { waiting += it }
+        model.refreshDevices()
+        model.refreshDevices()
+
+        gateway.offline = false
+        waiting[1]()
+        gateway.offline = true
+        waiting[0]()
+
+        assertTrue(model.devices.value is Loaded.Ready)
     }
 
     @Test
@@ -191,6 +226,17 @@ class FeaturesTest {
         assertNull(NetworkModel.addressOf(twins, "desk-01"))
         assertEquals("10.66.0.24", NetworkModel.addressOf(twins, "nas-04"))
         assertEquals("desk-01 or 10.201.0.22", tech.mehran.groupn.Strings.peerSearchHint("10.201.0.31"))
+    }
+
+    @Test
+    fun thisPhonesServicesAreReadWithoutAskingAHub() {
+        val files = LocalServiceRecord("Files", ServiceProtocol.TCP, 8080u, Level.LAN, true)
+        val model = NetworkModel(FakeNetwork().apply { local = listOf(files) }, now)
+
+        model.refreshLocalServices()
+
+        assertEquals(listOf(files), model.local.value)
+        assertEquals(Loaded.Loading, model.services.value)
     }
 
     @Test

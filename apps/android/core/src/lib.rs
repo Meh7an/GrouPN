@@ -15,6 +15,7 @@ mod directory;
 mod engine;
 mod flows;
 mod logging;
+mod names;
 mod platform;
 mod status;
 mod transport;
@@ -44,6 +45,7 @@ pub use crate::{
         Level, LocalServiceRecord, PeerKind, PeerRecord, RuleList, RuleRecord, ServiceList,
         ServiceProtocol, ServiceReach, ServiceRecord,
     },
+    names::{NameSupport, PeerNameList, PeerNameRecord},
     status::{
         Connection, ExitRoute, HubRecord, LanDirectOffer, Profile, ReconnectCause, RouteState,
         Routes, Selection, Status, TunnelStatus,
@@ -482,6 +484,15 @@ impl Core {
     /// [`CoreError::Failed`] once the core was shut down.
     pub fn devices(&self) -> Result<DeviceListRecord, CoreError> {
         self.runtime.block_on(self.engine.devices())
+    }
+
+    /// The names this phone and its hubs' peers are reached by, as they answer now. It asks no
+    /// hub.
+    ///
+    /// # Errors
+    /// [`CoreError::Failed`] once the core was shut down.
+    pub fn peer_names(&self) -> Result<PeerNameList, CoreError> {
+        self.engine.peer_names()
     }
 
     /// The peers' services with this phone's levels: read now while connected in LAN or Full,

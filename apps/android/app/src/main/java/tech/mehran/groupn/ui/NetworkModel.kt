@@ -1,8 +1,10 @@
 package tech.mehran.groupn.ui
 
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import tech.mehran.groupn.Strings
 import tech.mehran.groupn.core.NetworkGateway
 import uniffi.mobile_core.CoreException
@@ -10,6 +12,7 @@ import uniffi.mobile_core.DeviceListRecord
 import uniffi.mobile_core.HubRecord
 import uniffi.mobile_core.Level
 import uniffi.mobile_core.LocalServiceRecord
+import uniffi.mobile_core.PeerNameList
 import uniffi.mobile_core.PeerRecord
 import uniffi.mobile_core.ServiceList
 import uniffi.mobile_core.ServiceRecord
@@ -48,6 +51,14 @@ class NetworkModel(private val gateway: NetworkGateway, private val background: 
 
     /** The Peers tab: the devices of every connected hub, or of the selected one while it is alone. */
     val devices: StateFlow<Loaded<DeviceListRecord>> = devicesFlow
+
+    /** How many reads of [devices] were asked for. */
+    private val devicesRead = AtomicInteger()
+
+    private val namesFlow = MutableStateFlow<PeerNameList?>(null)
+
+    /** The names the devices are reached by; null until they were read. */
+    val names: StateFlow<PeerNameList?> = namesFlow
 
     private val queryFlow = MutableStateFlow("")
     val query: StateFlow<String> = queryFlow
@@ -88,20 +99,46 @@ class NetworkModel(private val gateway: NetworkGateway, private val background: 
 
     fun refreshPeers() = background { read(peersFlow, ::sortedPeers) }
 
-    /** Reads the Peers tab's list; an answer from before a hub came, left or stopped is dropped. */
-    fun refreshDevices() = background {
-        val asked = hubs
-        val answer = load {
-            if (Hubs.isAnotherOn(asked)) gateway.devices() else Devices.of(sortedPeers(), asked.firstOrNull { it.selected })
+    /**
+     * Reads the Peers tab's list, then the names, which the core learns with it. An answer from
+     * before a hub came, left or stopped is dropped, and so is one that a later read overtook.
+     */
+    fun refreshDevices() {
+        val read = devicesRead.incrementAndGet()
+        background {
+            val asked = hubs
+            val answer = load {
+                if (Hubs.isAnotherOn(asked)) gateway.devices() else Devices.of(sortedPeers(), asked.firstOrNull { it.selected })
+            }
+            if (read == devicesRead.get() && Hubs.standing(asked) == Hubs.standing(hubs)) devicesFlow.value = answer
+            readNames()
         }
-        if (Hubs.standing(asked) == Hubs.standing(hubs)) devicesFlow.value = answer
     }
+
+    fun refreshNames() = background(::readNames)
+
+    /** One read at a time, so that the last one shown is the last one made. A failed one keeps the names. */
+    @Synchronized
+    private fun readNames() {
+        runCatching { gateway.peerNames() }.onSuccess { namesFlow.value = it }
+    }
+
+    /** Before the lists are read again because they can be now: a failure from before says nothing. */
+    fun forgetFailures() {
+        forgetFailure(peersFlow)
+        forgetFailure(devicesFlow)
+        forgetFailure(servicesFlow)
+    }
+
+    private fun <T> forgetFailure(flow: MutableStateFlow<Loaded<T>>) = flow.update { if (it is Loaded.Failed) Loaded.Loading else it }
 
     private fun sortedPeers() = gateway.peers().sortedWith(compareBy(PeerRecord::name, PeerRecord::address))
 
-    /** Reads the services and this phone's own; "Check again" too, since the server probes them. */
-    fun refreshServices() = background {
-        read(servicesFlow, gateway::services)
+    /** Reads the peers' services; "Check again" too, since the server probes them. */
+    fun refreshServices() = background { read(servicesFlow, gateway::services) }
+
+    /** Reads this phone's own services, which need no hub. */
+    fun refreshLocalServices() = background {
         localFlow.value = runCatching { gateway.localServices() }.getOrDefault(localFlow.value)
     }
 

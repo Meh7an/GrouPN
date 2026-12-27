@@ -186,7 +186,8 @@ private fun HubNoticeLine(notice: HubNotice) {
 
 /**
  * The Peers tab: search, then what a hub that is not listed as usual needs said, then each device
- * with its addresses and state.
+ * with its addresses, state and other names. `instead` stands in place of all that where no hub's
+ * list can be read.
  */
 @Composable
 fun PeersTab(
@@ -197,7 +198,13 @@ fun PeersTab(
     openHubs: () -> Unit,
     open: (DeviceRecord) -> Unit,
     retry: () -> Unit,
+    names: PeerNames = PeerNames.UNREAD,
+    instead: (@Composable () -> Unit)? = null,
 ) {
+    if (instead != null) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) { instead() }
+        return
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         SearchField(query, Strings.peerSearchHint(status?.address), Strings.SEARCH_PEERS, search)
         val list = (devices as? Loaded.Ready)?.value
@@ -210,16 +217,18 @@ fun PeersTab(
         }
         val notices = list?.let(Devices::notices).orEmpty()
         notices.forEach { HubNoticeLine(it) }
+        val problem = (devices as? Loaded.Failed)?.let { if (it.offline) Devices.unread(status) else it.message }
         when {
-            devices is Loaded.Failed -> Placeholder(if (devices.offline) Strings.PEERS_OFFLINE else devices.message, Strings.TRY_AGAIN, retry)
+            problem != null -> Placeholder(problem, Strings.TRY_AGAIN, retry)
             list == null || Devices.isWaiting(list) -> Placeholder(Strings.LOADING)
             else -> {
-                val shown = Devices.visible(list, query)
+                val shown = Devices.visible(list, query, names)
                 when {
                     shown.isNotEmpty() -> LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         itemsIndexed(shown, key = { _, device -> device.addresses.first().let { "${it.hub} ${it.address}" } }) { index, device ->
                             val isLocal = LocalNetwork.isLocal(status, device.addresses.first())
-                            PeerRow(device, Devices.addressLine(list, device), isLocal, groupShape(index, shown.size)) { open(device) }
+                            val also = names.also(device, query)
+                            PeerRow(device, Devices.addressLine(list, device), also, isLocal, groupShape(index, shown.size)) { open(device) }
                         }
                     }
                     list.devices.isNotEmpty() -> Placeholder(Strings.NO_MATCH)
@@ -231,26 +240,36 @@ fun PeersTab(
     }
 }
 
-/** A device's row; `addresses` is its line of addresses with their hubs, null where hubs go unnamed. */
+/**
+ * A device's row; `addresses` is its line of addresses with their hubs, null where hubs go unnamed,
+ * and `also` its other names, which a screen reader takes right after the first.
+ */
 @Composable
-private fun PeerRow(device: DeviceRecord, addresses: String?, local: Boolean, shape: RoundedCornerShape, open: () -> Unit) {
+private fun PeerRow(device: DeviceRecord, addresses: String?, also: String?, local: Boolean, shape: RoundedCornerShape, open: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val kind = Devices.kindName(device.kind)
-    Surface(onClick = open, color = MaterialTheme.colorScheme.surfaceContainerLow, shape = shape, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)) {
+    val state = if (addresses == null) {
+        Strings.peerLine(device.addresses.first().address, Devices.presence(device.online, device.lastSeen), kind, local)
+    } else {
+        Strings.peerLine(null, Devices.presenceFirst(device), kind, local)
+    }
+    val subnets = device.addresses.flatMap { it.subnets }.distinct().takeIf { it.isNotEmpty() }?.let(Strings::publishes)
+    val spoken = also?.let { Strings.spoken(listOfNotNull(device.name, it, addresses, state, subnets)) }
+    Surface(
+        onClick = open,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = shape,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).semantics { spoken?.let { contentDescription = it } },
+    ) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             PresenceDot(device.online)
             Spacer(Modifier.width(16.dp))
             Column {
                 Text(device.name, style = MaterialTheme.typography.titleMedium)
-                if (addresses == null) {
-                    val presence = Devices.presence(device.online, device.lastSeen)
-                    Text(Strings.peerLine(device.addresses.first().address, presence, kind, local), color = muted)
-                } else {
-                    Text(addresses)
-                    Text(Strings.peerLine(null, Devices.presenceFirst(device), kind, local), color = muted)
-                }
-                val subnets = device.addresses.flatMap { it.subnets }.distinct()
-                if (subnets.isNotEmpty()) Text(Strings.publishes(subnets), color = muted)
+                addresses?.let { Text(it) }
+                Text(state, color = muted)
+                also?.let { Text(it) }
+                subnets?.let { Text(it, color = muted) }
             }
         }
     }
@@ -275,13 +294,56 @@ private fun AddressRow(entry: AddressEntry, shape: RoundedCornerShape) {
     }
 }
 
+/** The names that lead to a peer, each with Copy, or why none does on this phone. */
+@Composable
+private fun PeerNamesPart(names: DeviceNames, openNetworkSettings: () -> Unit) {
+    if (names == DeviceNames.None) return
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        SectionTitle(Strings.PEER_NAMES)
+        when (names) {
+            DeviceNames.None -> Unit
+            DeviceNames.Unsupported -> {
+                SettingRow(Strings.PEER_NAMES_OFF_TITLE, Strings.PEER_NAMES_OFF_BODY, groupShape(0, 2), Modifier.semantics(mergeDescendants = true) {})
+                ActionRow(Strings.OPEN_NETWORK_SETTINGS, openNetworkSettings, external = true)
+            }
+            is DeviceNames.Shown -> {
+                Text(names.intro, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                names.rows.forEachIndexed { index, row -> NameRow(row, groupShape(index, names.rows.size)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NameRow(row: PeerNameRow, shape: RoundedCornerShape) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = shape, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(start = 20.dp, end = 8.dp).heightIn(min = 64.dp).padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                Text(row.name, style = MaterialTheme.typography.titleMedium)
+                Text(row.note, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            CopyButton(row.name, Strings.copyThis(row.name))
+        }
+    }
+}
+
 /**
- * A peer: its addresses with Copy, the path its traffic takes, and its services on the selected
- * hub, each with Copy or Check again.
+ * A peer: its addresses with Copy, the path its traffic takes, its names, and its services on the
+ * selected hub, each with Copy or Check again.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PeerDetailScreen(peer: PeerPage, services: Loaded<ServiceList>, back: () -> Unit, checkAgain: () -> Unit) {
+fun PeerDetailScreen(
+    peer: PeerPage,
+    services: Loaded<ServiceList>,
+    back: () -> Unit,
+    checkAgain: () -> Unit,
+    openNetworkSettings: () -> Unit = {},
+) {
     Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { IconButton(back) { Icon(GroupnIcons.Back, Strings.BACK_TO_PEERS) } }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.padding(horizontal = 8.dp)) {
@@ -308,6 +370,7 @@ fun PeerDetailScreen(peer: PeerPage, services: Loaded<ServiceList>, back: () -> 
                     }
                 }
             }
+            PeerNamesPart(peer.names, openNetworkSettings)
             PeerServices(peer, services, checkAgain)
         }
     }
@@ -382,7 +445,8 @@ fun protocolName(protocol: ServiceProtocol) = when (protocol) {
 
 /**
  * The Services tab: each peer's services with this phone's access level, then this phone's own.
- * `hub` is the selected hub's name where there are several.
+ * `hub` is the selected hub's name where there are several; `instead` stands in place of the peers'
+ * services where they can't be read.
  */
 @Composable
 fun ServicesTab(
@@ -397,29 +461,13 @@ fun ServicesTab(
     removeLocal: (LocalServiceRecord) -> Unit,
     announce: (LocalServiceRecord, Boolean) -> Unit,
     retry: () -> Unit,
+    instead: (@Composable () -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-        hub?.let {
-            val count = (services as? Loaded.Ready)?.value?.services?.size
-            HubLine(if (count == null) Strings.servicesOf(it) else Strings.servicesOn(count, it), Strings.CHANGE_HUB, changeHub)
-        }
-        when (services) {
-            Loaded.Loading -> Placeholder(Strings.LOADING)
-            is Loaded.Failed -> Placeholder(services.message, Strings.TRY_AGAIN, retry)
-            is Loaded.Ready -> {
-                services.value.asOf?.let { Text(Strings.savedListAsOf(it), Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                val groups = NetworkModel.byPeer(services.value)
-                if (groups.isEmpty()) Placeholder(Strings.NO_SERVICES)
-                groups.forEach { (peer, list) ->
-                    val address = NetworkModel.addressOf(peers, peer)
-                    SectionTitle(if (address != null) "$peer · $address" else peer)
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        list.forEachIndexed { index, service ->
-                            ServiceRow(service, address, hub, groupShape(index, list.size), setLevel, setHubOnly)
-                        }
-                    }
-                }
-            }
+        if (instead == null) {
+            PeersServices(services, peers, hub, changeHub, setLevel, setHubOnly, retry)
+        } else {
+            instead()
         }
         SectionTitle(Strings.THIS_PHONE, Modifier.padding(top = 8.dp))
         if (local.isEmpty()) {
@@ -447,6 +495,41 @@ fun ServicesTab(
             TextButton(addService, Modifier.padding(top = 4.dp)) { Text(Strings.ADD_A_SERVICE) }
         }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** The peers' services on the selected hub, peer by peer. */
+@Composable
+private fun PeersServices(
+    services: Loaded<ServiceList>,
+    peers: List<PeerRecord>,
+    hub: String?,
+    changeHub: () -> Unit,
+    setLevel: (ServiceRecord, Level?) -> Unit,
+    setHubOnly: (ServiceRecord, Boolean) -> Unit,
+    retry: () -> Unit,
+) {
+    hub?.let {
+        val count = (services as? Loaded.Ready)?.value?.services?.size
+        HubLine(if (count == null) Strings.servicesOf(it) else Strings.servicesOn(count, it), Strings.CHANGE_HUB, changeHub)
+    }
+    when (services) {
+        Loaded.Loading -> Placeholder(Strings.LOADING)
+        is Loaded.Failed -> Placeholder(services.message, Strings.TRY_AGAIN, retry)
+        is Loaded.Ready -> {
+            services.value.asOf?.let { Text(Strings.savedListAsOf(it), Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            val groups = NetworkModel.byPeer(services.value)
+            if (groups.isEmpty()) Placeholder(Strings.NO_SERVICES)
+            groups.forEach { (peer, list) ->
+                val address = NetworkModel.addressOf(peers, peer)
+                SectionTitle(if (address != null) "$peer · $address" else peer)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    list.forEachIndexed { index, service ->
+                        ServiceRow(service, address, hub, groupShape(index, list.size), setLevel, setHubOnly)
+                    }
+                }
+            }
+        }
     }
 }
 

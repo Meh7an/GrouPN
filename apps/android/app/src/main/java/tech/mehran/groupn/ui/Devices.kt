@@ -41,6 +41,7 @@ data class PeerPage(
     val entries: List<AddressEntry>,
     /** "Through home" in a row of its own with one hub; null where each address says it. */
     val path: String?,
+    val names: DeviceNames,
     /** The device on the selected hub, whose services show; null when it is not there. */
     val onSelected: DeviceAddressRecord?,
     /** The selected hub's name where the page names hubs. */
@@ -108,13 +109,26 @@ object Devices {
         }
     }
 
+    /**
+     * What the tab says when the selected hub's own list could not be read; null while the phone is
+     * still connecting, after which it is read again.
+     */
+    fun unread(status: Status?): String? {
+        val hub = status?.hubs?.firstOrNull { it.selected }
+        return when {
+            hub == null || !Hubs.wantsLan(hub) -> Strings.PEERS_OFFLINE
+            Hubs.state(hub) == HubState.CONNECTING -> null
+            else -> Strings.hubPeersLater(hub.name)
+        }
+    }
+
     /** The devices with `query` in any name or address, or in a hub's name where hubs are named. */
-    fun visible(list: DeviceListRecord, query: String): List<DeviceRecord> {
+    fun visible(list: DeviceListRecord, query: String, names: PeerNames = PeerNames.UNREAD): List<DeviceRecord> {
         val text = query.trim()
         if (text.isEmpty()) return list.devices
         val namesHubs = namesHubs(list)
         return list.devices.filter { device ->
-            device.name.contains(text, ignoreCase = true) || device.addresses.any { place ->
+            device.name.contains(text, ignoreCase = true) || names.matches(device, text) || device.addresses.any { place ->
                 place.name.contains(text, ignoreCase = true) ||
                     place.address.contains(text) ||
                     (namesHubs && hubName(list, place.hub).contains(text, ignoreCase = true))
@@ -130,7 +144,7 @@ object Devices {
         return Strings.wrapping(shown + listOfNotNull(Strings.moreAddresses(leftOut).takeIf { leftOut > 0 }))
     }
 
-    fun page(status: Status?, list: DeviceListRecord, device: DeviceRecord): PeerPage {
+    fun page(status: Status?, list: DeviceListRecord, device: DeviceRecord, names: PeerNames = PeerNames.UNREAD): PeerPage {
         val namesHubs = namesHubs(list)
         val first = device.addresses.first()
         val selected = status?.hubs?.firstOrNull { it.selected }
@@ -146,6 +160,7 @@ object Devices {
                 listOf(AddressEntry(Strings.ADDRESS, first.address, null, Strings.copyThis(first.address)))
             },
             path = if (namesHubs || first.online == null) null else LocalNetwork.path(status, first),
+            names = names.page(device),
             onSelected = onSelected,
             servicesHub = selected?.name?.takeIf { namesHubs },
             note = selected?.name?.takeIf { onSelected == null }?.let(Strings::servicesOfSelected),
