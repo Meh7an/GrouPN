@@ -1,13 +1,14 @@
-//! The NRPT rules, as keys under `HKEY_LOCAL_MACHINE`.
+//! The NRPT rules, and the DNS suffix search list, under `HKEY_LOCAL_MACHINE`.
 
 use std::{io, net::Ipv4Addr, ptr};
 
 use windows_sys::Win32::{
-    Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS},
+    Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS},
     System::Registry::{
         HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_DWORD, REG_MULTI_SZ,
         REG_OPTION_NON_VOLATILE, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
-        RegCreateKeyExW, RegDeleteKeyW, RegEnumKeyExW, RegOpenKeyExW, RegSetValueExW,
+        RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegEnumKeyExW, RegOpenKeyExW,
+        RegQueryValueExW, RegSetValueExW,
     },
 };
 
@@ -20,6 +21,11 @@ use crate::nrpt::{self, Rule};
 const POLICY: &str = r"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig";
 /// Group Policy's rules: when Windows finds any it ignores [`POLICY`].
 const GROUP_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig";
+/// Where the search list is, and this computer's own suffix.
+const TCPIP: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters";
+const SEARCH_LIST: &str = "SearchList";
+/// Group Policy's settings of the DNS client, a search list among them.
+const CLIENT_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient";
 const RULE_VERSION: u32 = 1;
 /// `ConfigOptions` bit: send the rule's names to `GenericDNSServers`.
 const OVERRIDE_SERVERS: u32 = 0x8;
@@ -62,6 +68,44 @@ pub fn group_policy_rules() -> bool {
     RegKey::open(GROUP_POLICY, KEY_READ)
         .and_then(|key| key.subkeys())
         .is_ok_and(|keys| !keys.is_empty())
+}
+
+/// Windows' DNS suffix search list, its entries between commas; empty for none.
+///
+/// # Errors
+/// Returns why the registry could not be read.
+pub fn search_list() -> io::Result<String> {
+    RegKey::open(TCPIP, KEY_READ)?.string(SEARCH_LIST)
+}
+
+/// Makes `list` Windows' search list, or takes it away for an empty one.
+///
+/// # Errors
+/// Returns why the registry refused.
+pub fn set_search_list(list: &str) -> io::Result<()> {
+    let key = RegKey::open(TCPIP, KEY_WRITE)?;
+    if list.is_empty() {
+        key.remove(SEARCH_LIST)?;
+    } else {
+        key.set_string(SEARCH_LIST, list)?;
+    }
+    service::refresh_dns_client()
+}
+
+/// This computer's own DNS suffix, which Windows completes a bare name with first; empty outside
+/// a domain.
+///
+/// # Errors
+/// Returns why the registry could not be read.
+pub fn primary_suffix() -> io::Result<String> {
+    RegKey::open(TCPIP, KEY_READ)?.string("Domain")
+}
+
+/// Whether Group Policy has a search list, which makes Windows ignore ours.
+pub fn group_policy_search_list() -> bool {
+    RegKey::open(CLIENT_POLICY, KEY_READ)
+        .and_then(|key| key.string(SEARCH_LIST))
+        .is_ok_and(|list| !list.is_empty())
 }
 
 /// The key names of our rules.
@@ -152,6 +196,58 @@ impl RegKey {
             }
         }
         Ok(names)
+    }
+
+    /// The text of the value `name`; empty when there is none, or when it is no text.
+    fn string(&self, name: &str) -> io::Result<String> {
+        let name = wide(name);
+        loop {
+            let (mut kind, mut len) = (0, 0u32);
+            // SAFETY: `name` is NUL-terminated and the out pointers are valid; no data is asked.
+            let code = unsafe {
+                RegQueryValueExW(
+                    self.0,
+                    name.as_ptr(),
+                    ptr::null(),
+                    &mut kind,
+                    ptr::null_mut(),
+                    &mut len,
+                )
+            };
+            if code == ERROR_FILE_NOT_FOUND || (code == ERROR_SUCCESS && kind != REG_SZ) {
+                return Ok(String::new());
+            }
+            check(code)?;
+            let mut units = vec![0u16; (len as usize).div_ceil(2)];
+            // SAFETY: as above, and `units` holds `len` bytes.
+            let code = unsafe {
+                RegQueryValueExW(
+                    self.0,
+                    name.as_ptr(),
+                    ptr::null(),
+                    ptr::null_mut(),
+                    units.as_mut_ptr().cast(),
+                    &mut len,
+                )
+            };
+            if code == ERROR_MORE_DATA {
+                // It grew between the two calls.
+                continue;
+            }
+            check(code)?;
+            let text = units.split(|&unit| unit == 0).next().unwrap_or_default();
+            return Ok(String::from_utf16_lossy(text));
+        }
+    }
+
+    /// Removes the value `name`; one that is gone already is no error.
+    fn remove(&self, name: &str) -> io::Result<()> {
+        let name = wide(name);
+        // SAFETY: `name` is NUL-terminated.
+        match unsafe { RegDeleteValueW(self.0, name.as_ptr()) } {
+            ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
+            code => Err(win32_error(code)),
+        }
     }
 
     fn set(&self, name: &str, kind: REG_VALUE_TYPE, data: &[u8]) -> io::Result<()> {

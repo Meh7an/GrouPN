@@ -38,6 +38,7 @@ use crate::{
     overlay::{OverlayInterface, OverlaySlot, unicast_if_value},
     preferred::PreferredAdapters,
     routes::{self, Route},
+    search_list::{self, Record},
 };
 
 /// The TUN's IPv6 address (RFC 4193), so IPv6 routes can enter the TUN; the router rejects them.
@@ -98,8 +99,6 @@ struct Applied {
     wanted: Option<NetworkConfig>,
     routes: Vec<Route>,
     dns: bool,
-    /// Whether the TUN's DNS suffix is the peers' zone; `None` while this run has not set it.
-    searches: Option<bool>,
 }
 
 impl TunPlatform {
@@ -260,6 +259,12 @@ impl Shared {
             }
         };
         let mut applied = lock(&self.network);
+        // An adapter's suffix may change where nothing else does.
+        if applied.wanted.as_ref().is_some_and(|now| now.peer_names)
+            && let Err(error) = self.search_zone(true)
+        {
+            tracing::warn!(%error, "following the network's DNS suffix failed");
+        }
         if *lock(&self.physical) == found {
             return;
         }
@@ -318,17 +323,57 @@ impl Shared {
             applied.dns = true;
             registry::set_rules(&rules, TUN.resolver)?;
         }
-        if let Some(tun) = applied.tun
-            && applied.searches != Some(wanted.peer_names)
-        {
-            let suffix = wanted.peer_names.then_some(PEER_ZONE);
-            match network::prefer_suffix(tun, suffix) {
-                Ok(()) => applied.searches = Some(wanted.peer_names),
-                // The names still work with the zone behind them.
-                Err(error) => tracing::warn!(%error, "setting the TUN's DNS suffix failed"),
-            }
+        // Without it the names still work with the zone behind them.
+        if let Err(error) = self.search_zone(wanted.peer_names) {
+            tracing::warn!(%error, "setting Windows' DNS search list failed");
         }
         Ok(())
+    }
+
+    /// Puts the zone of the peers' names first in Windows' search list, with the suffixes of the
+    /// adapters as they are now behind it, or gives the user's own list back. Called with the
+    /// network's lock held.
+    fn search_zone(&self, wanted: bool) -> io::Result<()> {
+        let current = registry::search_list()?;
+        let record = self.search_record()?;
+        let users = search_list::users_list(PEER_ZONE, &current, record.as_ref());
+        if !wanted {
+            if users != current {
+                registry::set_search_list(&users)?;
+            }
+            return remove_file(&self.search_file());
+        }
+        let suffixes = network::suffixes(registry::primary_suffix()?)?;
+        let set = search_list::with_zone(PEER_ZONE, &users, &suffixes);
+        let record = Some(Record {
+            users,
+            set: set.clone(),
+        })
+        .filter(|new| Some(new) != record.as_ref());
+        // Windows must not hold a list whose file does not say what was there before.
+        if let Some(record) = record {
+            fs::write(self.search_file(), record.to_text())?;
+        }
+        if set != current {
+            if registry::group_policy_search_list() {
+                tracing::warn!("Group Policy has a DNS search list, so Windows ignores ours");
+            }
+            registry::set_search_list(&set)?;
+        }
+        Ok(())
+    }
+
+    /// Where the user's own search list is kept while the zone is in Windows'.
+    fn search_file(&self) -> PathBuf {
+        self.settings.state_file.with_file_name("search-list")
+    }
+
+    fn search_record(&self) -> io::Result<Option<Record>> {
+        match fs::read_to_string(self.search_file()) {
+            Ok(text) => Ok(Record::parse(&text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// Makes the routes what `wanted` needs on the physical paths of now.
@@ -393,6 +438,9 @@ impl Shared {
             failure = Some(error);
         } else {
             applied.dns = false;
+        }
+        if let Err(error) = self.search_zone(false) {
+            failure = Some(error);
         }
         // A handed-over adapter this run never opened; an open one goes when its TUN closes.
         if lock(&self.claimed).take().is_some()
@@ -471,6 +519,7 @@ impl Shared {
         if registry::clear_rules()? {
             tracing::info!("swept the name resolution rules");
         }
+        self.search_zone(false)?;
         self.release()?;
         self.remove_state()
     }
@@ -496,11 +545,7 @@ impl Shared {
     }
 
     fn remove_state(&self) -> io::Result<()> {
-        match fs::remove_file(&self.settings.state_file) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-        }
+        remove_file(&self.settings.state_file)
     }
 
     /// Opens the TUN: the adapter the last run handed over as it is, else a new one, from the
@@ -536,12 +581,19 @@ impl Shared {
         }
         let mut applied = lock(&self.network);
         applied.tun = Some(luid);
-        applied.searches = None;
         Ok(TunDevice {
             device,
             event: Arc::new(InterruptEvent::new()?),
             _release: release,
         })
+    }
+}
+
+/// Removes the file at `path`; one that is gone already is no error.
+fn remove_file(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 

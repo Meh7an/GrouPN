@@ -154,6 +154,8 @@ checksums, the signature and the attestation before installing
   it. While no name answers (off with no kept service and no other hub), the system looks a peer's name
   up like any other, also one that ends in `.groupn.internal`. A program that does its own DNS asks
   whom it likes ([usage.md](usage.md#reaching-a-peer-by-its-name)).
+- On Windows, `groupn.internal` stays in the system's DNS search list if the agent crashes, until it
+  starts again. Peers' names then go to the network's DNS server.
 - Every program and user of the device can look peers' names up, as with any DNS name.
 - A computer cloned with its `agent.json`, then joined to another hub, looks like the original to
   devices on both hubs. Two entries of one hub with the same device key are never merged with

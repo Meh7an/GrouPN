@@ -44,6 +44,8 @@ mod proc_net;
 mod resolved;
 #[cfg(any(windows, test))]
 mod routes;
+#[cfg(any(windows, test))]
+mod search_list;
 #[cfg(any(windows, target_os = "macos", test))]
 mod sockets;
 #[cfg(any(target_os = "macos", test))]

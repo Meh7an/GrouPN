@@ -112,7 +112,7 @@ unsafe fn narrow(text: PCSTR) -> String {
 
 /// # Safety
 /// `text` must be null or a NUL-terminated UTF-16 string.
-unsafe fn wide(text: PCWSTR) -> String {
+pub(super) unsafe fn wide(text: PCWSTR) -> String {
     if text.is_null() {
         return String::new();
     }

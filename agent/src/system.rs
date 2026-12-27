@@ -167,7 +167,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
     let left = run_dir.take_left();
     let steps = run_dir.steps();
     steps.done("hand-over read");
-    let (hook, peer_naming) = agent::resolved_hook::open();
+    let (hook, peer_naming) = agent::resolved_hook::open().await;
     let platform = TunPlatform::new(Settings {
         state_file: run.join("routes"),
         peer_naming,

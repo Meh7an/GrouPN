@@ -19,18 +19,17 @@ use windows_sys::Win32::{
     NetworkManagement::{
         IpHelper::{
             CancelMibChangeNotify2, ConvertInterfaceIndexToLuid, ConvertInterfaceLuidToAlias,
-            ConvertInterfaceLuidToGuid, ConvertInterfaceLuidToIndex, CreateIpForwardEntry2,
-            CreateUnicastIpAddressEntry, DNS_INTERFACE_SETTINGS, DNS_INTERFACE_SETTINGS_VERSION1,
-            DNS_SETTING_DOMAIN, DeleteIpForwardEntry2, FreeMibTable, GAA_FLAG_SKIP_ANYCAST,
+            ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
+            DeleteIpForwardEntry2, FreeMibTable, GAA_FLAG_SKIP_ANYCAST,
             GAA_FLAG_SKIP_FRIENDLY_NAME, GAA_FLAG_SKIP_MULTICAST, GAA_FLAG_SKIP_UNICAST,
             GetAdaptersAddresses, GetIpForwardTable2, GetIpInterfaceEntry,
             GetUnicastIpAddressTable, IP_ADAPTER_ADDRESSES_LH, InitializeIpForwardEntry,
             InitializeIpInterfaceEntry, InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2,
             MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
             MIB_UNICASTIPADDRESS_ROW, MIB_UNICASTIPADDRESS_TABLE, NotifyIpInterfaceChange,
-            NotifyRouteChange2, SetInterfaceDnsSettings, SetIpInterfaceEntry,
+            NotifyRouteChange2, SetIpInterfaceEntry,
         },
-        Ndis::NET_LUID_LH,
+        Ndis::{IfOperStatusUp, NET_LUID_LH},
     },
     Networking::WinSock::{
         AF_INET, AF_INET6, AF_UNSPEC, IpDadStatePreferred, MIB_IPPROTO_NETMGMT, NlroManual,
@@ -38,7 +37,10 @@ use windows_sys::Win32::{
     },
 };
 
-use super::sys::{address, check, is, sockaddr, wide};
+use super::{
+    adapters,
+    sys::{address, check, is, sockaddr},
+};
 use crate::routes::{Candidate, Path, Route, physical};
 
 /// Longest interface alias (`IF_MAX_STRING_SIZE`) plus its NUL.
@@ -50,8 +52,6 @@ const POLL: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_millis(300);
 /// How long an adapter just made may take to get its IP interface.
 const INTERFACE_WAIT: Duration = Duration::from_secs(5);
-/// The metric of an interface before every other.
-const PREFERRED_METRIC: u32 = 1;
 
 /// The physical network as it is now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -160,6 +160,35 @@ fn adapter_dns() -> io::Result<Vec<(u64, Vec<SocketAddr>)>> {
     let buffer = adapter_addresses(AF_UNSPEC, flags)?;
     // SAFETY: the buffer holds the linked list the call wrote, whose links stay inside it.
     Ok(unsafe { adapter_list(buffer.as_ptr().cast()) })
+}
+
+/// The DNS suffixes Windows completes a bare name with, in its order: `primary`, this computer's
+/// own, then those of the adapters that are up, by their metric. Empty ones are among them.
+///
+/// # Errors
+/// Returns why the adapters could not be read.
+pub fn suffixes(primary: String) -> io::Result<Vec<String>> {
+    let flags = GAA_FLAG_SKIP_UNICAST
+        | GAA_FLAG_SKIP_ANYCAST
+        | GAA_FLAG_SKIP_MULTICAST
+        | GAA_FLAG_SKIP_FRIENDLY_NAME;
+    let buffer = adapter_addresses(AF_UNSPEC, flags)?;
+    let mut adapter: *const IP_ADAPTER_ADDRESSES_LH = buffer.as_ptr().cast();
+    let mut found = Vec::new();
+    while !adapter.is_null() {
+        // SAFETY: the buffer holds the linked list the call wrote, whose links and strings stay
+        // inside it.
+        unsafe {
+            let entry = &*adapter;
+            if entry.OperStatus == IfOperStatusUp {
+                found.push((entry.Ipv4Metric, adapters::wide(entry.DnsSuffix)));
+            }
+            adapter = entry.Next;
+        }
+    }
+    found.sort_by_key(|(metric, _)| *metric);
+    let own = found.into_iter().map(|(_, suffix)| suffix);
+    Ok(std::iter::once(primary).chain(own).collect())
 }
 
 /// The DNS servers of the adapter with interface `index`, in the order Windows has them, without
@@ -384,38 +413,6 @@ pub fn set_up_interface(setup: AdapterSetup) -> io::Result<()> {
     }
     if let Some(mtu) = setup.mtu {
         row.NlMtu = mtu;
-    }
-    // SAFETY: `row` was filled in by Windows and changed in valid fields only.
-    check(unsafe { SetIpInterfaceEntry(&mut row) })
-}
-
-/// Makes `suffix` the interface's own DNS suffix, and the interface the one Windows prefers, so
-/// that a bare name is tried with this suffix and no other network's; `None` takes both back.
-/// Windows picks the suffix by the interface's metric (measured on Windows 11), which moves no
-/// traffic: the routes into the TUN are more specific than any default route.
-///
-/// # Errors
-/// Returns why Windows refused.
-pub fn prefer_suffix(luid: u64, suffix: Option<&str>) -> io::Result<()> {
-    let luid = NET_LUID_LH { Value: luid };
-    let mut guid = windows_sys::core::GUID::default();
-    // SAFETY: `luid` and `guid` are valid for the call.
-    check(unsafe { ConvertInterfaceLuidToGuid(&luid, &mut guid) })?;
-    let mut domain = wide(suffix.unwrap_or_default());
-    let settings = DNS_INTERFACE_SETTINGS {
-        Version: DNS_INTERFACE_SETTINGS_VERSION1,
-        Flags: u64::from(DNS_SETTING_DOMAIN),
-        Domain: domain.as_mut_ptr(),
-        ..Default::default()
-    };
-    // SAFETY: `settings` and the NUL-terminated `domain` it points to outlive the call, which
-    // reads only the fields its flags name.
-    check(unsafe { SetInterfaceDnsSettings(guid, &settings) })?;
-    let mut row = interface(luid, AF_INET)?;
-    row.SitePrefixLength = 0;
-    row.UseAutomaticMetric = suffix.is_none();
-    if suffix.is_some() {
-        row.Metric = PREFERRED_METRIC;
     }
     // SAFETY: `row` was filled in by Windows and changed in valid fields only.
     check(unsafe { SetIpInterfaceEntry(&mut row) })

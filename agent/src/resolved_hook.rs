@@ -27,8 +27,8 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
     sync::watch,
-    task::JoinSet,
-    time::interval,
+    task::{JoinSet, spawn_blocking},
+    time::{interval, sleep},
 };
 use tracing::{debug, info, warn};
 
@@ -42,6 +42,12 @@ const FIRST_VERSION: u32 = 259;
 
 /// How often the socket is looked for, in case something emptied [`HOOK_DIR`].
 const CHECK_EVERY: Duration = Duration::from_secs(30);
+/// How long resolved may take to come to a new hook, which it does before any DNS server.
+const FIRST_CALL: Duration = Duration::from_secs(3);
+/// The hook's SELinux label. Fedora's policy lets resolved connect to the sockets of a user's
+/// programs and of a few system services, but not to an ordinary service's (measured on Fedora
+/// 45). Only this socket gets it, and its group still decides who may connect.
+const SOCKET_LABEL: &str = "system_u:system_r:unconfined_t:s0";
 /// The longest message taken; resolved's own are a few hundred bytes.
 const MAX_MESSAGE: usize = 64 * 1024;
 
@@ -61,10 +67,15 @@ pub struct Hook {
     group: u32,
     listener: UnixListener,
     inode: u64,
+    /// What the connections answer from; `None` until the agent has names.
+    names: watch::Sender<Option<PeerNames>>,
+    clients: JoinSet<()>,
 }
 
-/// Opens the hook where this system's resolved asks one, and says how the peers' names work.
-pub fn open() -> (Option<Hook>, PeerNaming) {
+/// Opens the hook where this system's resolved asks one, and says how the peers' names work. The
+/// hook counts only once resolved has come to it: a security policy may keep it away, and then
+/// peers' names would go to the physical network unnoticed.
+pub async fn open() -> (Option<Hook>, PeerNaming) {
     let Ok(resolved) = fs::metadata(RESOLVED_DIR) else {
         info!("systemd-resolved does not run, so peers have no names here");
         return (None, PeerNaming::Unsupported);
@@ -78,12 +89,28 @@ pub fn open() -> (Option<Hook>, PeerNaming) {
         return (None, PeerNaming::RouterFullOnly);
     }
     match Hook::bind(Path::new(HOOK_DIR), resolved.gid()) {
-        Ok(hook) => (Some(hook), PeerNaming::Direct),
+        Ok(mut hook) => {
+            if hook.is_asked(look_up_zone()).await {
+                return (Some(hook), PeerNaming::Direct);
+            }
+            warn!("systemd-resolved does not come to the hook, so peers have full names only");
+        }
         Err(error) => {
             warn!(%error, "systemd-resolved's hook failed, so peers have full names only");
-            (None, PeerNaming::RouterFullOnly)
         }
     }
+    (None, PeerNaming::RouterFullOnly)
+}
+
+/// Has resolved look the zone's own name up, which takes it to every hook first.
+async fn look_up_zone() {
+    let lookup = spawn_blocking(|| {
+        Command::new("resolvectl")
+            .args(["query", "--cache=no", "--type=A", PEER_ZONE])
+            .output()
+    });
+    // Whether the name was found does not matter, only whether the hook was asked.
+    let _ = lookup.await;
 }
 
 fn resolved_version() -> Option<u32> {
@@ -108,10 +135,29 @@ fn listen(path: &Path, group: u32) -> io::Result<(UnixListener, u64)> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    let listener = UnixListener::bind(path)?;
+    // No await between the two, so the label is taken back on the thread it was set on.
+    let labelled = set_socket_label(SOCKET_LABEL);
+    let listener = UnixListener::bind(path);
+    if labelled && !set_socket_label("\n") {
+        warn!("the SELinux label for new sockets could not be taken back");
+    }
+    let listener = listener?;
     chown(path, None, Some(group))?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
     Ok((listener, fs::metadata(path)?.ino()))
+}
+
+/// Gives the sockets this thread makes from now on the SELinux label `label`, or a service's own
+/// again for a line feed. Returns `false` without SELinux, or where its policy does not have the
+/// label or refuses it.
+fn set_socket_label(label: &str) -> bool {
+    match fs::write("/proc/thread-self/attr/sockcreate", label) {
+        Ok(()) => true,
+        Err(error) => {
+            debug!(%error, "no SELinux label was set for the hook's socket");
+            false
+        }
+    }
 }
 
 impl Hook {
@@ -123,29 +169,60 @@ impl Hook {
             group,
             listener,
             inode,
+            names: watch::Sender::new(None),
+            clients: JoinSet::new(),
         })
+    }
+
+    /// Whether resolved comes to the hook while it does `lookup`. Its connection is kept: it has
+    /// asked for the names to pass on, and is told of them once there are any.
+    async fn is_asked(&mut self, lookup: impl Future<Output = ()>) -> bool {
+        let done = async {
+            lookup.await;
+            // A connection made just before the end may still wait to be accepted.
+            sleep(Duration::from_millis(100)).await;
+        };
+        tokio::select! {
+            biased;
+            accepted = self.listener.accept() => match accepted {
+                Ok((stream, _)) => {
+                    self.answer(stream);
+                    true
+                }
+                Err(_) => false,
+            },
+            () = done => false,
+            () = sleep(FIRST_CALL) => false,
+        }
+    }
+
+    fn answer(&mut self, stream: UnixStream) {
+        let names = self.names.subscribe();
+        self.clients.spawn(serve_client(stream, names));
     }
 
     /// Answers resolved from `names` until its other end is dropped.
     pub async fn serve(mut self, mut names: watch::Receiver<PeerNames>) {
-        let mut clients = JoinSet::new();
         let mut check = interval(CHECK_EVERY);
         loop {
-            tokio::select! {
-                accepted = self.listener.accept() => match accepted {
-                    Ok((stream, _)) => {
-                        clients.spawn(serve_client(stream, names.clone()));
-                    }
-                    Err(error) => {
-                        warn!(%error, "systemd-resolved's hook stopped");
-                        return;
-                    }
-                },
-                _ = check.tick() => self.come_back(),
-                Some(_) = clients.join_next() => {}
-                changed = names.changed() => if changed.is_err() {
-                    return;
-                },
+            self.names
+                .send_replace(Some(names.borrow_and_update().clone()));
+            loop {
+                tokio::select! {
+                    accepted = self.listener.accept() => match accepted {
+                        Ok((stream, _)) => self.answer(stream),
+                        Err(error) => {
+                            warn!(%error, "systemd-resolved's hook stopped");
+                            return;
+                        }
+                    },
+                    _ = check.tick() => self.come_back(),
+                    Some(_) = self.clients.join_next() => {}
+                    changed = names.changed() => match changed {
+                        Ok(()) => break,
+                        Err(_) => return,
+                    },
+                }
             }
         }
     }
@@ -180,7 +257,7 @@ impl Drop for Hook {
 }
 
 /// Answers one connection of resolved's until it ends.
-async fn serve_client(stream: UnixStream, names: watch::Receiver<PeerNames>) {
+async fn serve_client(stream: UnixStream, names: watch::Receiver<Option<PeerNames>>) {
     if let Err(error) = answer_calls(stream, names).await {
         debug!(%error, "a connection of systemd-resolved's ended");
     }
@@ -188,7 +265,7 @@ async fn serve_client(stream: UnixStream, names: watch::Receiver<PeerNames>) {
 
 async fn answer_calls(
     mut stream: UnixStream,
-    mut names: watch::Receiver<PeerNames>,
+    mut names: watch::Receiver<Option<PeerNames>>,
 ) -> io::Result<()> {
     let mut buffer = Vec::new();
     let mut observed = false;
@@ -199,10 +276,15 @@ async fn answer_calls(
             let reply = match method {
                 FILTER_METHOD => {
                     observed = call["more"].as_bool() == Some(true);
-                    filter_reply(&names.borrow_and_update(), observed)
+                    filter_reply(names.borrow_and_update().as_ref(), observed)
                 }
                 RESOLVE_METHOD => {
-                    json!({"parameters": resolve(&names.borrow(), &call["parameters"]["question"])})
+                    let question = &call["parameters"]["question"];
+                    let answer = match names.borrow().as_ref() {
+                        Some(names) => resolve(names, question),
+                        None => resolve(&PeerNames::default(), question),
+                    };
+                    json!({"parameters": answer})
                 }
                 _ => json!({
                     "error": "org.varlink.service.MethodNotFound",
@@ -222,7 +304,7 @@ async fn answer_calls(
                 if changed.is_err() {
                     return Ok(());
                 }
-                let filter = filter_reply(&names.borrow_and_update(), true);
+                let filter = filter_reply(names.borrow_and_update().as_ref(), true);
                 send(&mut stream, &filter).await?;
             }
         }
@@ -245,10 +327,12 @@ async fn send(stream: &mut UnixStream, reply: &Value) -> io::Result<()> {
 }
 
 /// The names resolved is to pass on. An empty list passes none, so while no peer is reached every
-/// lookup goes as if the agent were not there.
-fn filter_reply(names: &PeerNames, continues: bool) -> Value {
-    let zone = names.is_active().then_some(PEER_ZONE);
-    let short = names.short_names().map(|name| name.as_str());
+/// lookup goes as if the agent were not there. Before the agent has names it is the zone, so that
+/// the lookup that tries the hook goes no further.
+fn filter_reply(names: Option<&PeerNames>, continues: bool) -> Value {
+    let zone = names.is_none_or(PeerNames::is_active).then_some(PEER_ZONE);
+    let short = names.into_iter().flat_map(PeerNames::short_names);
+    let short = short.map(|name| name.as_str());
     let domains: Vec<&str> = zone.into_iter().chain(short).collect();
     json!({"parameters": {"filterDomains": domains}, "continues": continues})
 }
@@ -397,9 +481,14 @@ mod tests {
     #[test]
     fn test_filter_names_the_reached_peers_and_nothing_while_there_are_none() {
         let domains = |names: &PeerNames| {
-            let reply = filter_reply(names, true);
+            let reply = filter_reply(Some(names), true);
             reply["parameters"]["filterDomains"].clone()
         };
+        let first = filter_reply(None, true);
+        assert_eq!(
+            first["parameters"]["filterDomains"],
+            json!(["groupn.internal"])
+        );
 
         let some = names(&[("royalmac", true), ("nas", false)]);
         assert_eq!(domains(&some), json!(["groupn.internal", "royalmac"]));
@@ -470,6 +559,39 @@ mod tests {
         drop(sender);
         serving.await.unwrap();
         assert!(!path.exists(), "the socket goes with the agent");
+    }
+
+    #[tokio::test]
+    async fn test_the_hook_counts_only_once_it_was_asked_and_keeps_that_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = fs::metadata(dir.path()).unwrap().gid();
+        let mut hook = Hook::bind(dir.path(), group).unwrap();
+        let path = dir.path().join(SOCKET_NAME);
+        assert!(!hook.is_asked(async {}).await, "a lookup that came by");
+
+        let (kept, observer) = tokio::sync::oneshot::channel();
+        // Nothing awaits in it: the wait ends as soon as the hook is asked.
+        let asked = hook.is_asked(async {
+            let mut stream = std::os::unix::net::UnixStream::connect(&path).unwrap();
+            let call = json!({"method": FILTER_METHOD, "more": true});
+            std::io::Write::write_all(&mut stream, format!("{call}\0").as_bytes()).unwrap();
+            stream.set_nonblocking(true).unwrap();
+            kept.send(UnixStream::from_std(stream).unwrap()).unwrap();
+        });
+        assert!(asked.await);
+
+        let mut observer = observer.await.unwrap();
+        let first = receive(&mut observer).await;
+        assert_eq!(
+            first["parameters"]["filterDomains"],
+            json!(["groupn.internal"])
+        );
+        let (_sender, receiver) = watch::channel(names(&[("royalmac", true)]));
+        let _serving = tokio::spawn(hook.serve(receiver));
+        assert_eq!(
+            receive(&mut observer).await["parameters"]["filterDomains"],
+            json!(["groupn.internal", "royalmac"])
+        );
     }
 
     #[tokio::test]

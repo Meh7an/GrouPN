@@ -93,12 +93,18 @@ listed, which it saves, under the private zone `groupn.internal`; the router ans
 that zone, and for a known peer's bare name, before any rule and any resolver. How the OS is made to
 ask differs:
 
-- **Windows:** a name resolution (NRPT) rule for the zone, and the zone as the DNS suffix of the TUN's
-  adapter, whose metric is 1: Windows completes a bare name with the suffix of the adapter it prefers.
+- **Windows:** a name resolution (NRPT) rule for the zone, and the zone first in Windows' DNS suffix
+  search list, before the suffixes of the adapters or the user's own list. That is a setting for all of
+  Windows; the agent keeps what was there in `search-list` beside its other state, and puts it back when
+  names stop. A suffix on the TUN's adapter alone does not do: it counts only with a DNS server there,
+  and Windows then asks the physical network as well.
 - **Linux:** a hook that systemd-resolved (259 or later) asks before any DNS server, on
   `/run/systemd/resolve.hook/tech.mehran.groupn`, which only resolved's group may open. It needs no TUN.
-  A search domain on the TUN's link would not do: resolved asks every link at once and takes the first
-  answer. An older resolved gets a routing domain for the zone, so only full names work.
+  Fedora's SELinux policy keeps resolved from an ordinary service's socket, so the agent gives this one
+  the label of a user's program, which the policy allows; the policy itself is not changed. At its start
+  the agent checks that resolved comes to the hook. Where it does not, or with an older resolved, a
+  routing domain on the TUN's link takes the zone, so only full names work. A search domain there would
+  not do: resolved asks every link at once and takes the first answer.
 - **macOS:** a DNS entry of its own in the dynamic store whose match domain is also searched, after
   the search domains of the network the Mac is on.
 - **Android:** the zone as the VPN's search domain.
