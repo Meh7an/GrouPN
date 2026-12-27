@@ -34,6 +34,7 @@ use shared::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, FreeAddresses, PeerList,
         SignedAdminAction, check_services,
     },
+    peer_names::NameSupport,
     tunnel::Slot,
 };
 use tokio::{
@@ -188,6 +189,10 @@ struct World {
     lan_direct: Option<bool>,
     /// Whether it has ListDevices; without it, it plays an agent from before revision 27.
     lists_devices: bool,
+    /// Which names of peers work here; `None` plays an agent from before them (revision 29).
+    names: Option<NameSupport>,
+    /// Whether the selected hub answers an admin's change.
+    admin_answers: bool,
     /// The adapters that applications prefer.
     exceptions: AdapterExceptions,
     /// What is wrong with an adapter for the applications that prefer it.
@@ -502,6 +507,8 @@ impl FakeAgent {
             last_check: None,
             lan_direct: Some(true),
             lists_devices: true,
+            names: Some(NameSupport::Short),
+            admin_answers: true,
             exceptions: AdapterExceptions::new(),
             exception_faults: Vec::new(),
             has_exceptions: true,
@@ -1139,6 +1146,30 @@ impl FakeAgent {
         Ok(Ok(()))
     }
 
+    /// Checks an admin's change as the agent and the server do before the challenge. A hub from
+    /// before names set by hand is refused by the agent itself, in the real one's words.
+    fn check_admin(&self, action: &AdminAction) -> Result<(), contract::Error> {
+        let world = self.world();
+        if !world.admin_answers {
+            return Err(AgentError::ServerUnreachable.into());
+        }
+        if matches!(action, AdminAction::SetPeerNames { .. }) && !world.lan.takes_names() {
+            let hub = world
+                .hub
+                .as_ref()
+                .map_or_else(|| "this hub".to_owned(), |hub| hub.name.to_string());
+            return Err(AgentError::ApplyFailed {
+                detail: format!(
+                    "{hub} is too old for names set by hand; update groupn-server on the hub first"
+                ),
+            }
+            .into());
+        }
+        world.lan.check_admin(action)?;
+        drop(world);
+        Ok(self.admin().check(action)?)
+    }
+
     /// Answers as an agent from before revision 28 does while the console has it play one.
     fn check_has_exceptions(&self) -> Result<(), Status> {
         if self.world().has_exceptions {
@@ -1390,7 +1421,12 @@ impl v1::agent_server::Agent for FakeAgent {
         &self,
         _request: Request<v1::ListPeerNamesRequest>,
     ) -> Result<Response<v1::ListPeerNamesResponse>, Status> {
-        let result = self.begin().map(|world| world.peer_names(Timestamp::now()));
+        let Some(support) = self.world().names else {
+            return Err(Status::unimplemented("this agent knows no names of peers"));
+        };
+        let result = self
+            .begin()
+            .map(|world| world.peer_names(support, Timestamp::now()));
         self.log("ListPeerNames", &result);
         let result = result.map(v1::PeerNameList::from);
         Ok(Response::new(reply!(
@@ -1667,11 +1703,7 @@ impl v1::agent_server::Agent for FakeAgent {
         request: Request<v1::CreateAdminChallengeRequest>,
     ) -> Result<Response<v1::CreateAdminChallengeResponse>, Status> {
         let request = AdminChallengeRequest::try_from(request.into_inner())?;
-        let checked = self
-            .world()
-            .lan
-            .check_admin(&request.action)
-            .and_then(|()| self.admin().check(&request.action));
+        let checked = self.check_admin(&request.action);
         let overlay = self.overlay();
         let result = checked
             .map(|()| InOverlay::new(self.admin().challenge(request.action), overlay).into());

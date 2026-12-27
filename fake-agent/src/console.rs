@@ -5,7 +5,8 @@ use std::{fmt, str::FromStr};
 use contract::AgentError;
 use shared::{
     AdapterEnforcement, AdapterKind, AdapterRule, AdapterSkip, AdapterStatus, AgentStatus,
-    AppEnforcement, ConnectionState, ProfileStatus, RuleCounts, Selection, tunnel::Slot,
+    AppEnforcement, ConnectionState, PeerName, ProfileStatus, RuleCounts, Selection,
+    peer_names::NameSupport, tunnel::Slot,
 };
 
 use crate::{
@@ -25,11 +26,16 @@ commands:
   hubs <count>       hold that many hubs, 1 to 8: the selected one and samples beside it
   hub <name> up | down                           whether a hub answers, on or off
   hub <name> silent | listed                     a hub that never listed its peers, or did
+  hub <name> old-names | names                   a hub from before names set by hand, or not
+  peer <name> called [names...]                  give a peer names, as another admin would
   peer <name> online | offline                   change a peer's presence
   peer <name> direct | through-hub               put a peer on this device's LAN, or take it off
   peer <name> unproven                           a peer that does not say which device it is
                                                  (office/nas-04 names a peer of another hub)
   devices on | older                             list every hub's peers, or an agent before it
+  names short | full-only | none | older         which names of peers work here, or an agent
+                                                 before them
+  admin answers | silent                         whether the hub answers an admin's change
   lan-direct on | off | older                    the LAN direct switch, or an agent before it
   lan-direct <hub> offered | off | too-old | blocked
                                                  a hub's part in it; blocked: no nftables here
@@ -83,6 +89,20 @@ pub enum Command {
     },
     /// Lists the devices of every hub (`true`), or plays an agent from before it.
     Devices(bool),
+    /// Says which names of peers work here; `None` plays an agent from before them.
+    Names(Option<NameSupport>),
+    /// Makes a hub one that knows names set by hand (`true`), or one from before them.
+    HubNames {
+        name: String,
+        takes_names: bool,
+    },
+    /// Gives a peer these names by hand.
+    Call {
+        peer: String,
+        names: Vec<PeerName>,
+    },
+    /// Has the hub answer an admin's change (`true`), or say nothing.
+    AdminAnswers(bool),
     /// Brings a peer online (`true`) or takes it offline.
     Presence {
         peer: String,
@@ -170,6 +190,26 @@ impl FromStr for Command {
             },
             ["devices", "on"] => Self::Devices(true),
             ["devices", "older"] => Self::Devices(false),
+            ["names", "short"] => Self::Names(Some(NameSupport::Short)),
+            ["names", "full-only"] => Self::Names(Some(NameSupport::FullOnly)),
+            ["names", "none"] => Self::Names(Some(NameSupport::Unsupported)),
+            ["names", "older"] => Self::Names(None),
+            ["admin", "answers"] => Self::AdminAnswers(true),
+            ["admin", "silent"] => Self::AdminAnswers(false),
+            ["hub", name, state @ ("names" | "old-names")] => Self::HubNames {
+                name: (*name).to_owned(),
+                takes_names: *state == "names",
+            },
+            ["peer", peer, "called", names @ ..] => Self::Call {
+                peer: (*peer).to_owned(),
+                names: names
+                    .iter()
+                    .map(|name| {
+                        name.parse()
+                            .map_err(|error| ParseError::new(format!("{name:?}: {error}")))
+                    })
+                    .collect::<Result<_, _>>()?,
+            },
             ["peer", peer, state @ ("online" | "offline")] => Self::Presence {
                 peer: (*peer).to_owned(),
                 online: *state == "online",
@@ -445,6 +485,28 @@ pub fn apply(agent: &FakeAgent, command: Command) -> Result<String, Refusal> {
             agent.set_lists_devices(lists);
             return Ok(format!("devices {}", if lists { "on" } else { "older" }));
         }
+        Command::Names(support) => {
+            agent.set_names(support);
+            return Ok(format!("names {support:?}"));
+        }
+        Command::HubNames { name, takes_names } => {
+            agent.set_hub_takes_names(&name, takes_names)?;
+            return Ok(format!(
+                "{name} {}",
+                if takes_names { "names" } else { "old-names" }
+            ));
+        }
+        Command::Call { peer, names } => {
+            agent.call_peer(&peer, &names)?;
+            return Ok(format!("{peer} has {} names by hand", names.len()));
+        }
+        Command::AdminAnswers(answers) => {
+            agent.set_admin_answers(answers);
+            return Ok(format!(
+                "admin {}",
+                if answers { "answers" } else { "silent" }
+            ));
+        }
         Command::Presence { peer, online } => {
             agent.set_online(&peer, online)?;
             return Ok(format!(
@@ -612,6 +674,27 @@ mod tests {
             })
         );
         assert_eq!("devices older".parse(), Ok(Command::Devices(false)));
+        assert_eq!(
+            "names full-only".parse(),
+            Ok(Command::Names(Some(NameSupport::FullOnly)))
+        );
+        assert_eq!("names older".parse(), Ok(Command::Names(None)));
+        assert_eq!("admin silent".parse(), Ok(Command::AdminAnswers(false)));
+        assert_eq!(
+            "hub home old-names".parse(),
+            Ok(Command::HubNames {
+                name: "home".to_owned(),
+                takes_names: false
+            })
+        );
+        assert_eq!(
+            "peer office/build-01 called cloud web".parse(),
+            Ok(Command::Call {
+                peer: "office/build-01".to_owned(),
+                names: vec!["cloud".parse().unwrap(), "web".parse().unwrap()]
+            })
+        );
+        assert!("peer nas-04 called two_words".parse::<Command>().is_err());
         assert_eq!("lan-direct older".parse(), Ok(Command::LanDirect(None)));
         assert_eq!(
             "lan-direct office too-old".parse(),

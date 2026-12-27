@@ -3,8 +3,8 @@
 
 use contract::{AgentError, BundleHub, BundleSummary};
 use shared::{
-    ConnectionState, Exit, HostNumber, Overlay, Presence, Profile, ProfileId, ProfileName,
-    ProfileNames, ProfileStatus, RuleListKind, Selection, Timestamp, WgPublicKey,
+    ConnectionState, Exit, HostNumber, Overlay, PeerName, Presence, Profile, ProfileId,
+    ProfileName, ProfileNames, ProfileStatus, RuleListKind, Selection, Timestamp, WgPublicKey,
     device_list::{self, DeviceAddress, DeviceList, HubListing, ListedHub, ProvenPeer},
     direct::{HubLanDirect, LanDirectOffer, LinkProblem},
     peer_names::{NameList, NameSupport, NamedHub, NamedPeer, PeerNames},
@@ -381,7 +381,7 @@ impl World {
 
     /// The names of this device and every hub's peers, as the real agent lists them. No kept
     /// service gives a name an answer here.
-    pub(super) fn peer_names(&self, now: Timestamp) -> NameList {
+    pub(super) fn peer_names(&self, support: NameSupport, now: Timestamp) -> NameList {
         let lans = std::iter::once(&self.lan).chain(self.others.iter().map(|other| &other.lan));
         let devices = self
             .device
@@ -420,7 +420,7 @@ impl World {
             })
             .collect();
         NameList {
-            support: NameSupport::Short,
+            support,
             entries: PeerNames::new(&hubs).entries().to_vec(),
         }
     }
@@ -680,6 +680,42 @@ impl FakeAgent {
     /// Plays an agent that lists the devices of every hub, or one from before it.
     pub fn set_lists_devices(&self, lists: bool) {
         self.world().lists_devices = lists;
+    }
+
+    /// Says which names of peers work here; `None` plays an agent from before them.
+    pub fn set_names(&self, support: Option<NameSupport>) {
+        self.world().names = support;
+    }
+
+    /// Has the selected hub answer an admin's change, or say nothing.
+    pub fn set_admin_answers(&self, answers: bool) {
+        self.world().admin_answers = answers;
+    }
+
+    /// Makes a hub one that knows names set by hand, or one from before them.
+    ///
+    /// # Errors
+    /// [`AgentError::ProfileNotFound`] for a hub this device does not have.
+    pub fn set_hub_takes_names(&self, key: &str, takes_names: bool) -> Result<(), AgentError> {
+        let mut world = self.world();
+        let id = world.find_hub(key)?;
+        if let Some(other) = world.other(id) {
+            other.lan.set_takes_names(takes_names);
+        } else {
+            world.lan.set_takes_names(takes_names);
+        }
+        Ok(())
+    }
+
+    /// Gives a peer these names by hand, as another admin would; `office/nas-04` names one of
+    /// another hub.
+    ///
+    /// # Errors
+    /// [`NotOnLan`] for a peer the hub does not hold.
+    pub fn call_peer(&self, peer: &str, names: &[PeerName]) -> Result<(), NotOnLan> {
+        let mut world = self.world();
+        let (lan, name) = world.place(peer)?;
+        lan.call(name, names)
     }
 
     /// Sets what a hub does with LAN direct.
@@ -988,6 +1024,46 @@ mod tests {
         assert!(listed.contains(&"laptop-02 10.67.0.41 10.66.0.23".to_owned()));
         assert!(listed.contains(&"nas-04 10.67.0.40".to_owned()));
         assert!(agent.forget_proof("nowhere/nas-04").is_err());
+    }
+
+    /// The forms that show for a peer: a short name as `bank`, one that leads elsewhere with its
+    /// hub.
+    fn shown_names(agent: &FakeAgent, peer: &str) -> Vec<String> {
+        let list = agent
+            .world()
+            .peer_names(NameSupport::Short, Timestamp::now());
+        let entries = list.entries.iter().filter(|entry| entry.active);
+        entries
+            .filter(|entry| entry.peer.as_str() == peer)
+            .map(|entry| match entry.short {
+                true => entry.name.to_string(),
+                false => entry.full_name(),
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn test_names_cover_another_hubs_desk_and_a_hub_from_before_names_set_by_hand() {
+        let agent = agent(Scenario::Hubs);
+        assert_eq!(
+            shown_names(&agent, "nas-04"),
+            ["nas-04", "bank", "files", "nas-04"]
+        );
+        let desks = shown_names(&agent, "desk-01");
+        assert_eq!(desks.len(), 11);
+        assert_eq!(
+            desks[9..],
+            ["desk-01.office.groupn.internal", "workshop"].map(str::to_owned)
+        );
+
+        agent.set_hub_takes_names("home", false).unwrap();
+        assert_eq!(shown_names(&agent, "nas-04"), ["nas-04", "nas-04"]);
+        assert_eq!(shown_names(&agent, "desk-01").len(), 3);
+        assert!(agent.set_hub_takes_names("nowhere", true).is_err());
+
+        let cloud = "cloud".parse().unwrap();
+        agent.call_peer("office/build-01", &[cloud]).unwrap();
+        assert_eq!(shown_names(&agent, "build-01"), ["build-01", "cloud"]);
     }
 
     #[tokio::test]

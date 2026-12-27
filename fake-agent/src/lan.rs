@@ -7,7 +7,7 @@ use shared::{
     AccessLevel, AdminAction, DeviceKind, HostNumber, LocalService, Overlay, Peer, PeerName,
     PeerStatus, PhoneApp, Presence, ProfileId, Protocol, Reachability, ServiceEntry, ServiceSpec,
     Timestamp,
-    api::{ApiError, ListedNames, PeerList, ServiceList, check_manual_names},
+    api::{ApiError, ListedNames, MAX_MANUAL_NAMES, PeerList, ServiceList, check_manual_names},
     device::DeviceKey,
     device_list::{DeviceAddress, ProvenPeer},
 };
@@ -43,6 +43,18 @@ const NAS: u8 = 1;
 const PHONE: u8 = 2;
 const LAPTOP: u8 = 3;
 
+/// As many names as a peer can have besides its own, one of them long.
+const EIGHT_NAMES: [&str; MAX_MANUAL_NAMES] = [
+    "cache",
+    "docs",
+    "photos",
+    "media",
+    "backup",
+    "print",
+    "git",
+    "visitor-registration-terminal",
+];
+
 /// A reachability set from the console: [`Lan::set_reachability`] stamps it with a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
@@ -75,6 +87,8 @@ impl NotOnLan {
 pub struct Lan {
     peers: Vec<FakePeer>,
     services: Vec<ServiceEntry>,
+    /// Whether the hub knows names set by hand; one from before them lists none.
+    takes_names: bool,
 }
 
 impl Lan {
@@ -84,8 +98,10 @@ impl Lan {
         let online = |seconds_ago| Seen::Online { seconds_ago };
         let peers = vec![
             fake_peer("laptop-07", DeviceKind::Node, 21, &[], online(5)),
-            fake_peer("desk-01", DeviceKind::Node, 22, &[], online(12)),
-            fake_peer("laptop-02", DeviceKind::Node, 23, &[], online(70)).proving(LAPTOP),
+            fake_peer("desk-01", DeviceKind::Node, 22, &[], online(12)).called(&EIGHT_NAMES),
+            fake_peer("laptop-02", DeviceKind::Node, 23, &[], online(70))
+                .proving(LAPTOP)
+                .called(&["reception"]),
             fake_peer(
                 "nas-04",
                 DeviceKind::Node,
@@ -93,7 +109,8 @@ impl Lan {
                 &["192.168.50.0/24"],
                 online(48),
             )
-            .proving(NAS),
+            .proving(NAS)
+            .called(&["bank", "files"]),
             fake_peer(
                 "phone-03",
                 DeviceKind::App,
@@ -152,7 +169,11 @@ impl Lan {
                 Reachability::Checking,
             ),
         ];
-        Self { peers, services }
+        Self {
+            peers,
+            services,
+            takes_names: true,
+        }
     }
 
     /// Only this device, and no services: the views' empty pages.
@@ -168,6 +189,7 @@ impl Lan {
         Self {
             peers: Vec::new(),
             services: Vec::new(),
+            takes_names: true,
         }
     }
 
@@ -179,7 +201,7 @@ impl Lan {
         let mut lan = Self {
             peers: vec![
                 fake_peer("build-01", DeviceKind::Node, 15, &[], online),
-                fake_peer("desk-01", DeviceKind::Node, 22, &[], online),
+                fake_peer("desk-01", DeviceKind::Node, 22, &[], online).called(&["workshop"]),
                 fake_peer("laptop-02", DeviceKind::Node, 41, &[], online).proving(LAPTOP),
                 fake_peer("nas-04", DeviceKind::Node, 40, &[], online).proving(NAS),
                 fake_peer("work-phone", DeviceKind::App, 42, &[], online)
@@ -193,6 +215,7 @@ impl Lan {
                 8080,
                 Reachability::NotChecked,
             )],
+            takes_names: true,
         };
         lan.place(device, &[]);
         lan
@@ -216,7 +239,7 @@ impl Lan {
         PeerList {
             peers,
             devices: Vec::new(),
-            names: Some(names.collect()),
+            names: self.takes_names.then(|| names.collect()),
         }
     }
 
@@ -225,8 +248,42 @@ impl Lan {
         let mut peers = self.peers.iter();
         peers
             .find(|fake| fake.peer.host() == host)
-            .map(|fake| fake.names.clone())
+            .map(|fake| self.listed_names(fake))
             .unwrap_or_default()
+    }
+
+    fn listed_names(&self, fake: &FakePeer) -> Vec<PeerName> {
+        if self.takes_names {
+            fake.names.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Whether the hub knows names set by hand.
+    pub const fn takes_names(&self) -> bool {
+        self.takes_names
+    }
+
+    /// Makes the hub one that knows names set by hand, or one from before them.
+    pub const fn set_takes_names(&mut self, takes_names: bool) {
+        self.takes_names = takes_names;
+    }
+
+    /// Gives a peer these names and takes them from any other, as another admin could meanwhile.
+    ///
+    /// # Errors
+    /// [`NotOnLan`] for a name the LAN does not hold.
+    pub fn call(&mut self, name: &str, names: &[PeerName]) -> Result<(), NotOnLan> {
+        self.named(name)?;
+        for fake in &mut self.peers {
+            if fake.peer.name().as_str() == name {
+                fake.names = names.to_vec();
+            } else {
+                fake.names.retain(|held| !names.contains(held));
+            }
+        }
+        Ok(())
     }
 
     /// Every peer but `own`, as the hub `hub` on `overlay` shows it in the list of devices.
@@ -250,7 +307,7 @@ impl Lan {
                 device: fake
                     .device
                     .map(|seed| DeviceKey::from_bytes([seed; 32]).id()),
-                names: fake.names.clone(),
+                names: self.listed_names(fake),
             })
             .collect()
     }
@@ -557,6 +614,18 @@ impl FakePeer {
         }
     }
 
+    /// The same peer with the names an admin gave it.
+    fn called(self, names: &[&str]) -> Self {
+        // As in `fake_peer`: fixed samples, checked by the tests.
+        let names = names
+            .iter()
+            .map(|name| name.parse().expect("a sample name is a DNS label"));
+        Self {
+            names: names.collect(),
+            ..self
+        }
+    }
+
     /// The same phone with GrouPN's app, which can prove itself; sing-box can't.
     fn with_groupn_app(self) -> Self {
         Self {
@@ -809,28 +878,65 @@ mod tests {
             name: name(peer),
             names: names.iter().map(|text| name(text)).collect(),
         };
-        lan.apply_admin(&set("desk-01", &["bank", "files"]))
-            .unwrap();
-        lan.apply_admin(&set("desk-01", &["bank"])).unwrap();
+        lan.apply_admin(&set("desk-01", &["cloud", "web"])).unwrap();
+        lan.apply_admin(&set("desk-01", &["cloud"])).unwrap();
 
-        let listed = lan.peers(NOW).names.unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].names, [name("bank")]);
+        assert_eq!(lan.names_of(host(22)), [name("cloud")]);
         let taken = |wanted: &str| Err(ApiError::NameTaken { name: name(wanted) });
-        assert_eq!(lan.check_admin(&set("nas-04", &["bank"])), taken("bank"));
+        assert_eq!(lan.check_admin(&set("nas-04", &["cloud"])), taken("cloud"));
         assert_eq!(
             lan.check_admin(&set("nas-04", &["desk-01"])),
             taken("desk-01")
         );
         let add = AdminAction::AddPeer {
-            peer: new_node("bank", 40),
+            peer: new_node("cloud", 40),
         };
-        assert_eq!(lan.check_admin(&add), taken("bank"));
+        assert_eq!(lan.check_admin(&add), taken("cloud"));
         lan.apply_admin(&AdminAction::RevokePeer {
             name: name("desk-01"),
         })
         .unwrap();
         assert_eq!(lan.check_admin(&add), Ok(()));
+    }
+
+    #[test]
+    fn test_sample_names_are_ones_a_hub_takes() {
+        for lan in [Lan::sample(NOW), Lan::office(&new_node("laptop-07", 12))] {
+            let listed = lan.peers(NOW).names.unwrap();
+            assert!(!listed.is_empty());
+            for given in listed {
+                let peers = lan.peers(NOW).peers;
+                let owner = peers
+                    .iter()
+                    .find(|status| status.peer.host() == given.host)
+                    .unwrap();
+                let same = AdminAction::SetPeerNames {
+                    name: owner.peer.name().clone(),
+                    names: given.names,
+                };
+                assert_eq!(lan.check_admin(&same), Ok(()));
+            }
+        }
+        assert_eq!(Lan::sample(NOW).names_of(host(22)).len(), MAX_MANUAL_NAMES);
+    }
+
+    #[test]
+    fn test_a_hub_from_before_names_lists_none_and_has_them_back_once_updated() {
+        let mut lan = Lan::sample(NOW);
+        lan.set_takes_names(false);
+        assert_eq!(lan.peers(NOW).names, None);
+        assert!(lan.names_of(host(24)).is_empty());
+        lan.set_takes_names(true);
+        assert_eq!(lan.names_of(host(24)), [name("bank"), name("files")]);
+    }
+
+    #[test]
+    fn test_call_moves_a_name_to_the_peer_as_another_admin_would() {
+        let mut lan = Lan::sample(NOW);
+        lan.call("phone-05", &[name("bank")]).unwrap();
+        assert_eq!(lan.names_of(host(24)), [name("files")]);
+        assert_eq!(lan.names_of(host(26)), [name("bank")]);
+        assert!(lan.call("nobody", &[]).is_err());
     }
 
     #[test]
