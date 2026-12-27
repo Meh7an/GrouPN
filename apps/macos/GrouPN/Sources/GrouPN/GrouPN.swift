@@ -101,6 +101,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
+
+    // Opened again from Applications or Spotlight while it runs. SwiftUI opens nothing then, as
+    // the window's launch behavior is suppressed.
+    func applicationShouldHandleReopen(
+        _ sender: NSApplication, hasVisibleWindows: Bool
+    ) -> Bool {
+        WindowFronting.shared.show()
+        return false
+    }
 }
 
 /// The general pasteboard, as the models' clipboard.
