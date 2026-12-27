@@ -264,6 +264,16 @@
   }
 }
 
+/* Added by hand from tokens.hc.dark.json. Dark high contrast, for macOS. */
+@media (prefers-contrast: more) {
+  [data-theme="dark"] {
+    --color-tunnel-fg: #a9e6ef;
+    --color-route-direct: #c5cbd0;
+    --color-status-down-fg: #ffd2cc;
+    --color-status-bypassed-fg: #ffd694;
+  }
+}
+
 /* Added by hand: S15 reduced-motion mapping (D016). No pulse, instant state swap. */
 @media (prefers-reduced-motion: reduce) {
   :root {

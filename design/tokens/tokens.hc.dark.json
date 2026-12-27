@@ -1,0 +1,19 @@
+{
+  "$description": "GrouPN high-contrast overrides (dark), same paths as tokens.json, over tokens.dark.json. For macOS with Increase Contrast, which lightens the cards to about #565c64 in dark: on them the dark values fall below 4.5:1 for text and 3:1 for lines. Checked on that ground: 4.90 to 4.93 for the texts, 4.12 for the direct line.",
+  "color": {
+    "tunnel": {
+      "fg": {"$type": "color", "$value": "#a9e6ef"}
+    },
+    "route": {
+      "direct": {"$type": "color", "$value": "#c5cbd0"}
+    },
+    "status": {
+      "down": {
+        "fg": {"$type": "color", "$value": "#ffd2cc"}
+      },
+      "bypassed": {
+        "fg": {"$type": "color", "$value": "#ffd694"}
+      }
+    }
+  }
+}
