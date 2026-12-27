@@ -37,6 +37,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    peer_names (id) {
+        id -> Integer,
+        peer_id -> Integer,
+        name -> Text,
+    }
+}
+
+diesel::table! {
     peer_subnets (id) {
         id -> Integer,
         peer_id -> Integer,
@@ -108,6 +116,7 @@ diesel::table! {
     }
 }
 
+diesel::joinable!(peer_names -> peers (peer_id));
 diesel::joinable!(peer_subnets -> peers (peer_id));
 diesel::joinable!(services -> peers (peer_id));
 
@@ -115,6 +124,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     admin_keys,
     admin_nonces,
     audit_log,
+    peer_names,
     peer_subnets,
     peers,
     server_secrets,

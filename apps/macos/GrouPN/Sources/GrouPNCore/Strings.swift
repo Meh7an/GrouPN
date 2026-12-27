@@ -1406,6 +1406,8 @@ public enum Strings {
         "Changed the services of \(name)"
     }
     static func auditServicesChange(_ name: String) -> String { "Change the services of \(name)" }
+    static func auditNamesChanged(_ name: String) -> String { "Changed the names of \(name)" }
+    static func auditNamesChange(_ name: String) -> String { "Change the names of \(name)" }
     static let auditAppGroupn = "GrouPN"
     static let auditAppSingBox = "the sing-box app"
     static func auditAppSwitched(_ name: String, _ app: String) -> String {

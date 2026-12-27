@@ -7,14 +7,15 @@ use diesel::{
 use shared::{
     HostNumber, Ipv4Network, Peer, PeerName, PhoneApp, Protocol, Reachability, ServiceSpec,
     Timestamp, VlessUuid, WgPrivateKey, WgPublicKey,
+    api::ListedNames,
     device::{DeviceId, DeviceProof, DeviceSignature, ListedDevice},
 };
 
 use super::corrupt;
 use crate::db::{
     DbError,
-    models::{NewPeer, NewPeerSubnet, NewService, PeerRow, PeerSubnetRow, ServiceRow},
-    schema::{peer_subnets, peers, services},
+    models::{NewPeer, NewPeerName, NewPeerSubnet, NewService, PeerRow, PeerSubnetRow, ServiceRow},
+    schema::{peer_names, peer_subnets, peers, services},
 };
 
 /// A peer's credentials as the server keeps them.
@@ -172,9 +173,74 @@ pub fn set_device_proof(
     Ok(changed == 1)
 }
 
+/// Returns the names set by hand of every active peer that has any, by peer in the order they were
+/// added.
+///
+/// # Errors
+/// [`DbError::Query`].
+pub fn manual_names(conn: &mut SqliteConnection) -> Result<Vec<ListedNames>, DbError> {
+    let rows: Vec<(HostNumber, PeerName)> = peer_names::table
+        .inner_join(peers::table)
+        .filter(peers::revoked_at.is_null())
+        .order((peers::id, peer_names::id))
+        .select((peers::host, peer_names::name))
+        .load(conn)?;
+    let mut listed: Vec<ListedNames> = Vec::new();
+    for (host, name) in rows {
+        match listed.last_mut().filter(|last| last.host == host) {
+            Some(last) => last.names.push(name),
+            None => listed.push(ListedNames {
+                host,
+                names: vec![name],
+            }),
+        }
+    }
+    Ok(listed)
+}
+
+/// Returns the name of the active peer that `name` was given to by hand.
+///
+/// # Errors
+/// [`DbError::Query`].
+pub fn manual_name_holder(
+    conn: &mut SqliteConnection,
+    name: &PeerName,
+) -> Result<Option<PeerName>, DbError> {
+    Ok(peer_names::table
+        .inner_join(peers::table)
+        .filter(peer_names::name.eq(name).and(peers::revoked_at.is_null()))
+        .select(peers::name)
+        .first(conn)
+        .optional()?)
+}
+
+/// Replaces the names set by hand of the active peer with this name, keeping their order. Returns
+/// whether the peer existed.
+///
+/// # Errors
+/// [`DbError::Query`], including a unique violation when another peer was given one of `names`.
+pub fn replace_manual_names(
+    conn: &mut SqliteConnection,
+    name: &PeerName,
+    names: &[PeerName],
+) -> Result<bool, DbError> {
+    conn.transaction(|conn| {
+        let Some(peer_id) = active_peer_id(conn, name)? else {
+            return Ok(false);
+        };
+        diesel::delete(peer_names::table.filter(peer_names::peer_id.eq(peer_id))).execute(conn)?;
+        for name in names {
+            diesel::insert_into(peer_names::table)
+                .values(&NewPeerName { peer_id, name })
+                .execute(conn)?;
+        }
+        Ok(true)
+    })
+}
+
 /// Revokes the active peer with this name: wipes its WireGuard private key and its device proof,
-/// and drops its subnets and services, which frees its name, host and subnets. Returns whether it
-/// existed.
+/// and drops its subnets, services and names set by hand, which frees its names, host and subnets.
+/// Returns whether it existed.
 ///
 /// # Errors
 /// [`DbError::Query`].
@@ -198,6 +264,7 @@ pub fn revoke_peer(
         diesel::delete(peer_subnets::table.filter(peer_subnets::peer_id.eq(peer_id)))
             .execute(conn)?;
         diesel::delete(services::table.filter(services::peer_id.eq(peer_id))).execute(conn)?;
+        diesel::delete(peer_names::table.filter(peer_names::peer_id.eq(peer_id))).execute(conn)?;
         Ok(true)
     })
 }

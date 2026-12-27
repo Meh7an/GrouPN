@@ -422,6 +422,13 @@ struct AdminTests {
         #expect(AuditText.describe(switched, done: true) == "Switched phone-03 to GrouPN")
         let back = AdminAction.with { $0.setPhoneApp.name = "phone-03" }
         #expect(AuditText.describe(back, done: false) == "Switch phone-03 to the sing-box app")
+        let named = AdminAction.with {
+            $0.setPeerNames.name = "nas-04"
+            $0.setPeerNames.names = ["bank"]
+        }
+        #expect(AuditText.describe(named, done: true) == "Changed the names of nas-04")
+        #expect(
+            AuditText.describe(nil, done: true) == "An admin change this app doesn't know")
         #expect(AuditText.when(nil, clock: clock) == "Time unknown")
     }
 }

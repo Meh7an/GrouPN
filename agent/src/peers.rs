@@ -49,8 +49,19 @@ struct Hub {
 
 #[derive(Debug)]
 struct Answer {
+    /// Every peer the hub listed, this device among them.
     peers: Vec<ProvenPeer>,
+    /// This device's address there.
+    own: Ipv4Addr,
     at: Instant,
+}
+
+impl Answer {
+    /// The peers but for this device.
+    fn others(&self) -> impl Iterator<Item = &ProvenPeer> {
+        let peers = self.peers.iter();
+        peers.filter(|peer| peer.place.address != self.own)
+    }
 }
 
 impl HubPeers {
@@ -76,13 +87,13 @@ impl HubPeers {
             .filter(|(id, _)| Some(**id) != selected)
             .filter_map(|(id, hub)| {
                 let answer = hub.answer.as_ref()?;
-                let peers = answer.peers.iter().map(|peer| peer.place.peer.clone());
+                let peers = answer.others().map(|peer| peer.place.peer.clone());
                 (answer.at.elapsed() < CURRENT_FOR).then(|| (*id, (hub.overlay, peers.collect())))
             })
             .collect()
     }
 
-    /// What each hub that answered lately lists.
+    /// What each hub that answered lately lists, this device included.
     pub(crate) fn current(&self) -> BTreeMap<ProfileId, Vec<ProvenPeer>> {
         self.hubs()
             .iter()
@@ -144,7 +155,8 @@ impl HubPeers {
     ) {
         let answer = match outcome {
             Ok(list) => Some(Answer {
-                peers: proven(id, overlay, own, list),
+                peers: proven(id, overlay, list),
+                own,
                 at: Instant::now(),
             }),
             Err(CompanionError::Refused(refusal)) if refusal != ApiError::Internal => None,
@@ -181,7 +193,7 @@ impl HubPeers {
                 HubListing::Current | HubListing::LastKnown => answer,
                 HubListing::Unanswered | HubListing::Connecting | HubListing::Unused => None,
             };
-            for mut peer in shown.into_iter().flat_map(|answer| answer.peers.clone()) {
+            for mut peer in shown.into_iter().flat_map(Answer::others).cloned() {
                 if listing == HubListing::LastKnown {
                     peer.place.presence = None;
                 }
@@ -214,22 +226,25 @@ fn listing(hub: &ProfileStatus, answer: Option<&Answer>) -> Option<HubListing> {
     })
 }
 
-/// The other peers `hub` lists, each with the device its proof holds for.
-pub(crate) fn proven(
-    hub: ProfileId,
-    overlay: Overlay,
-    own: Ipv4Addr,
-    list: PeerList,
-) -> Vec<ProvenPeer> {
+/// The peers `hub` lists, each with the device its proof holds for and the names it was given by
+/// hand. This device is among them, since it can have such names too.
+pub(crate) fn proven(hub: ProfileId, overlay: Overlay, list: PeerList) -> Vec<ProvenPeer> {
     let devices: BTreeMap<_, _> = list
         .devices
         .iter()
         .filter_map(|listed| Some((listed.host.get(), listed.device(hub)?)))
         .collect();
+    let mut names: BTreeMap<_, _> = list
+        .names
+        .into_iter()
+        .flatten()
+        .map(|given| (given.host.get(), given.names))
+        .collect();
     list.peers
         .into_iter()
         .map(|status| ProvenPeer {
             device: devices.get(&status.peer.host().get()).copied(),
+            names: names.remove(&status.peer.host().get()).unwrap_or_default(),
             place: DeviceAddress {
                 hub,
                 address: status.peer.address(overlay),
@@ -237,7 +252,6 @@ pub(crate) fn proven(
                 presence: Some(status.presence),
             },
         })
-        .filter(|peer| peer.place.address != own)
         .collect()
 }
 
@@ -306,7 +320,7 @@ mod tests {
         assert!(key > 0);
         PeerList {
             peers,
-            devices: Vec::new(),
+            ..PeerList::default()
         }
     }
 

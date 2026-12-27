@@ -46,6 +46,30 @@ pub enum AdminAction {
     SetCdn { cdn: Option<CdnSettings> },
     /// Switches a phone between the sing-box app and GrouPN's app; its keys and address stay.
     SetPhoneApp { name: PeerName, app: PhoneApp },
+    /// Replaces the names a peer has besides its own (v0.3 M5.1); none takes them all away.
+    SetPeerNames {
+        name: PeerName,
+        names: Vec<PeerName>,
+    },
+}
+
+impl AdminAction {
+    /// Whether every released agent can read this action in an audit log. Those up to 0.3.4 lose
+    /// the whole log over one they do not know, so a hub leaves it out of what it answers them.
+    pub const fn is_read_by_every_agent(&self) -> bool {
+        match self {
+            Self::Unlock
+            | Self::AddPeer { .. }
+            | Self::RevokePeer { .. }
+            | Self::ReaddressPeer { .. }
+            | Self::ExportBundle { .. }
+            | Self::SetPeerServices { .. }
+            | Self::SetRealitySni { .. }
+            | Self::SetCdn { .. }
+            | Self::SetPhoneApp { .. } => true,
+            Self::SetPeerNames { .. } => false,
+        }
+    }
 }
 
 /// What an admin action did, as the server answers it.
@@ -71,6 +95,9 @@ pub enum AdminOutcome {
     PhoneAppSet {
         name: PeerName,
         app: PhoneApp,
+    },
+    PeerNamesSet {
+        name: PeerName,
     },
     SettingsChanged {
         /// The root step the hub needs next, from [`cdn_root_step`](crate::api::cdn_root_step).
@@ -178,6 +205,31 @@ pub struct AuditEntry {
     pub outcome: AuditOutcome,
 }
 
+/// A line of the audit log as a device reads it. A hub newer than the device may log an action,
+/// or a reason to refuse one, that this build does not know; the other lines must not go with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LoggedEntry {
+    Known(AuditEntry),
+    Newer(NewerEntry),
+}
+
+/// What can still be told of an audit log line this build does not know.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewerEntry {
+    pub at: Timestamp,
+    pub signer: Option<AdminKeyRef>,
+    pub outcome: NewerOutcome,
+}
+
+/// How an action ended, without the reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum NewerOutcome {
+    Done,
+    Refused,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +299,56 @@ mod tests {
             json.contains(r#""outcome":{"result":"refused","reason":{"code":"key_not_admin"}}"#)
         );
         assert_eq!(serde_json::from_str::<AuditEntry>(&json).unwrap(), entry);
+        assert_eq!(
+            serde_json::from_str::<LoggedEntry>(&json).unwrap(),
+            LoggedEntry::Known(entry)
+        );
+    }
+
+    #[test]
+    fn test_set_peer_names_serde_is_tagged() {
+        let action = AdminAction::SetPeerNames {
+            name: "nas-04".parse().unwrap(),
+            names: vec!["bank".parse().unwrap(), "files".parse().unwrap()],
+        };
+        let json = serde_json::to_string(&action).unwrap();
+        assert_eq!(
+            json,
+            r#"{"action":"set_peer_names","name":"nas-04","names":["bank","files"]}"#
+        );
+        assert_eq!(serde_json::from_str::<AdminAction>(&json).unwrap(), action);
+        assert!(!action.is_read_by_every_agent());
+        assert!(AdminAction::Unlock.is_read_by_every_agent());
+    }
+
+    #[test]
+    fn test_logged_entry_from_a_newer_hub_keeps_what_can_be_read() {
+        let signer = serde_json::json!({
+            "fingerprint": fingerprint_text(),
+            "algorithm": "ssh-ed25519",
+            "comment": "you@laptop-07",
+        });
+        let unknown_action = serde_json::json!({
+            "at": 5,
+            "action": {"action": "added_later", "name": "nas-04"},
+            "signer": signer,
+            "outcome": {"result": "done"},
+        });
+        let unknown_reason = serde_json::json!({
+            "at": 6,
+            "action": {"action": "unlock"},
+            "signer": null,
+            "outcome": {"result": "refused", "reason": {"code": "added_later"}},
+        });
+        let read = |line| match serde_json::from_value(line).unwrap() {
+            LoggedEntry::Newer(entry) => entry,
+            LoggedEntry::Known(entry) => panic!("{entry:?}"),
+        };
+
+        let action = read(unknown_action);
+        assert_eq!(action.at, Timestamp::from_unix_seconds(5));
+        assert_eq!(action.signer.unwrap().comment, "you@laptop-07");
+        assert_eq!(action.outcome, NewerOutcome::Done);
+        assert_eq!(read(unknown_reason).outcome, NewerOutcome::Refused);
     }
 }

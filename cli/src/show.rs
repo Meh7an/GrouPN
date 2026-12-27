@@ -8,8 +8,8 @@ pub use shared::status_text::status;
 use shared::{
     AdapterEnforcement, AdapterException, AdapterId, AdapterRule, AdapterStatus, AgentStatus,
     AppEnforcement, AppPlatform, AppRule, AppRuleStatus, AuditOutcome, DeviceKind, LocalService,
-    Overlay, Peer, Presence, ProfileId, ProfileNames, Protocol, Reachability, RoutingRule,
-    RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
+    LoggedEntry, NewerOutcome, Overlay, Peer, Presence, ProfileId, ProfileNames, Protocol,
+    Reachability, RoutingRule, RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
     api::{AuditLog, PeerList},
     device_list::{DeviceList, HubListing},
     peer_names::{NameEntry, NameList, NameSupport, PEER_ZONE},
@@ -355,20 +355,29 @@ pub fn audit(log: &AuditLog, now: Timestamp) -> Result<String> {
         text.push_str("(no entries)\n");
     }
     for entry in &log.entries {
-        let signer = entry
-            .signer
+        let (at, action, signer, outcome) = match entry {
+            LoggedEntry::Known(entry) => {
+                let outcome = match &entry.outcome {
+                    AuditOutcome::Done => "done".to_owned(),
+                    AuditOutcome::Refused { reason } => format!("refused: {reason}"),
+                };
+                let action = serde_json::to_string(&entry.action)?;
+                (entry.at, action, &entry.signer, outcome)
+            }
+            LoggedEntry::Newer(entry) => {
+                let outcome = match entry.outcome {
+                    NewerOutcome::Done => "done",
+                    NewerOutcome::Refused => "refused",
+                };
+                let action = "(a change this version does not know; update GrouPN)".to_owned();
+                (entry.at, action, &entry.signer, outcome.to_owned())
+            }
+        };
+        let signer = signer
             .as_ref()
             .map_or("no admin key", |signer| signer.comment.as_str());
-        let outcome = match &entry.outcome {
-            AuditOutcome::Done => "done".to_owned(),
-            AuditOutcome::Refused { reason } => format!("refused: {reason}"),
-        };
-        let _ = writeln!(
-            text,
-            "{:>8} ago  {}  {signer}  {outcome}",
-            ago(entry.at, now),
-            serde_json::to_string(&entry.action)?
-        );
+        let ago = ago(at, now);
+        let _ = writeln!(text, "{ago:>8} ago  {action}  {signer}  {outcome}");
     }
     Ok(text)
 }
@@ -453,7 +462,9 @@ pub fn devices(list: &DeviceList, now: Timestamp) -> String {
     text
 }
 
-/// Each name on a line: the shortest that leads to the peer, its address, and its full name.
+/// Each device's names, one per line: the shortest that leads to it, the address it leads to, and
+/// the full name. A device on two hubs shows a name both know once, beside its first address; the
+/// line of the other hub then has the full name alone, with the address there.
 pub fn names(list: &NameList) -> String {
     let mut text = String::new();
     if list.entries.is_empty() {
@@ -468,15 +479,47 @@ pub fn names(list: &NameList) -> String {
     };
     let width = list.entries.iter().map(|entry| shortest(entry).len()).max();
     let width = width.unwrap_or(0) + 2;
+    let mut devices: Vec<Vec<&NameEntry>> = Vec::new();
     for entry in &list.entries {
-        let name = shortest(entry);
-        let address = entry.address.to_string();
-        let _ = write!(text, "{name:<width$}{address:<17}");
-        let _ = if entry.active {
-            writeln!(text, "{}", entry.full_name())
-        } else {
-            writeln!(text, "not reached now ({} is off)", entry.hub_name)
-        };
+        let known = devices
+            .iter_mut()
+            .find(|device| device[0].device_address == entry.device_address);
+        match known {
+            Some(device) => device.push(entry),
+            None => devices.push(vec![entry]),
+        }
+    }
+    for device in &mut devices {
+        device.sort_by_key(|entry| entry.address != entry.device_address);
+        let mut shown = Vec::new();
+        for entry in device {
+            let mut name = shortest(entry);
+            let leads_to = if entry.short {
+                entry.device_address
+            } else {
+                entry.address
+            };
+            let mut address = leads_to.to_string();
+            if shown.contains(&name) {
+                (name, address) = (String::new(), String::new());
+            } else {
+                shown.push(name.clone());
+            }
+            let _ = write!(text, "{name:<width$}{address:<17}");
+            if entry.active {
+                text.push_str(&entry.full_name());
+            } else {
+                let _ = write!(text, "not reached now ({} is off)", entry.hub_name);
+            }
+            if entry.address != leads_to {
+                let _ = write!(text, " at {}", entry.address);
+            }
+            text.push_str(if entry.is_manual() {
+                ", set by hand\n"
+            } else {
+                "\n"
+            });
+        }
     }
     match list.support {
         NameSupport::Short => {}
@@ -501,6 +544,9 @@ pub fn names_json(list: &NameList) -> serde_json::Value {
                 "name": entry.name,
                 "full_name": entry.full_name(),
                 "address": entry.address,
+                "device_address": entry.device_address,
+                "peer": entry.peer,
+                "manual": entry.is_manual(),
                 "hub": entry.hub_name,
                 "active": entry.active,
                 "short": entry.short && list.support == NameSupport::Short,
@@ -676,14 +722,69 @@ mod tests {
 
     fn named(name: &str, hub: (&str, u8), host: u8, active: bool, short: bool) -> NameEntry {
         let (hub_name, key) = hub;
+        let address = std::net::Ipv4Addr::new(10, 200 + key, 0, host);
         NameEntry {
             name: name.parse().unwrap(),
+            peer: name.parse().unwrap(),
             hub: ProfileId::from_hub_key(shared::WgPublicKey::from_bytes([key; 32])),
             hub_name: hub_name.parse().unwrap(),
-            address: std::net::Ipv4Addr::new(10, 200 + key, 0, host),
+            address,
+            device_address: address,
             active,
             short,
         }
+    }
+
+    #[test]
+    fn test_names_shows_a_device_on_two_hubs_once_beside_its_first_address() {
+        let home = named("royal-pc", ("home", 1), 11, true, true);
+        let tv = named("tv", ("home", 1), 9, true, true);
+        let office = NameEntry {
+            address: std::net::Ipv4Addr::new(10, 202, 0, 6),
+            device_address: std::net::Ipv4Addr::new(10, 202, 0, 6),
+            ..named("royal-pc", ("office", 2), 6, true, true)
+        };
+        let bank = NameEntry {
+            name: "bank".parse().unwrap(),
+            ..home.clone()
+        };
+        let on_office = |entry: NameEntry| NameEntry {
+            device_address: office.address,
+            ..entry
+        };
+        let list = NameList {
+            support: NameSupport::Short,
+            entries: vec![on_office(home), on_office(bank), tv, office.clone()],
+        };
+
+        assert_eq!(
+            names(&list).lines().collect::<Vec<_>>(),
+            [
+                "royal-pc  10.202.0.6       royal-pc.office.groupn.internal",
+                "                           royal-pc.home.groupn.internal at 10.201.0.11",
+                "bank      10.202.0.6       bank.home.groupn.internal at 10.201.0.11, set by hand",
+                "tv        10.201.0.9       tv.home.groupn.internal",
+            ]
+        );
+        let json = names_json(&list);
+        assert_eq!(json["names"][1]["manual"], true);
+        assert_eq!(json["names"][1]["peer"], "royal-pc");
+        assert_eq!(json["names"][1]["device_address"], "10.202.0.6");
+    }
+
+    #[test]
+    fn test_audit_shows_a_line_a_newer_hub_wrote() {
+        let entry = shared::NewerEntry {
+            at: Timestamp::from_unix_seconds(0),
+            signer: None,
+            outcome: NewerOutcome::Refused,
+        };
+        let log = AuditLog {
+            entries: vec![LoggedEntry::Newer(entry)],
+        };
+        let text = audit(&log, Timestamp::from_unix_seconds(60)).unwrap();
+        assert!(text.contains("does not know"), "{text}");
+        assert!(text.ends_with("no admin key  refused\n"), "{text}");
     }
 
     #[test]

@@ -13,7 +13,7 @@ use axum::{
 };
 use diesel::SqliteConnection;
 use shared::{
-    AdminOutcome, AuditEntry, AuditOutcome, HostNumber, Timestamp,
+    AdminOutcome, AuditEntry, AuditOutcome, HostNumber, LoggedEntry, Timestamp,
     api::{
         AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError, AuditLog, AuditQuery,
         SignedAdminAction,
@@ -120,7 +120,9 @@ pub(super) async fn action<H: Host + Send + 'static>(
     Ok(Json(outcome))
 }
 
-/// Answers the newest audit entries to a caller that unlocked admin in the last 15 minutes.
+/// Answers the newest audit entries to a caller that unlocked admin in the last 15 minutes. One
+/// that does not say it copes with newer entries gets those of them it can read, which may be
+/// fewer than it asked for (Mehran, 2026-12-27).
 pub(super) async fn audit<H: Host + Send + 'static>(
     State(state): State<AppState<H>>,
     ConnectInfo(source): Source,
@@ -139,6 +141,8 @@ pub(super) async fn audit<H: Host + Send + 'static>(
             Ok(repo::audit_log(conn, i64::from(limit))?
                 .into_iter()
                 .map(|stored| stored.entry)
+                .filter(|entry| query.newer || entry.action.is_read_by_every_agent())
+                .map(LoggedEntry::Known)
                 .collect())
         })
         .await?;

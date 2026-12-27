@@ -397,6 +397,37 @@ async fn test_admin_bundle_is_written_once_into_the_folder() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_admin_names_are_set_listed_and_removed() {
+    let Some((fake, keys)) = admin_fake() else {
+        return;
+    };
+    let key = key_arg(&keys, "admin");
+    let set = |names: &[&str]| {
+        let args = ["admin", "--key", &key, "names", "nas-04"];
+        fake.groupn(&[&args[..], names].concat())
+    };
+    let done = set(&["bank", "files"]);
+    assert!(done.status.success(), "{}", stderr(&done));
+    let listed = stdout(&fake.groupn(&["names"]));
+    let by_hand = listed
+        .lines()
+        .filter(|line| line.ends_with(", set by hand"));
+    assert_eq!(by_hand.count(), 2, "{listed}");
+
+    let taken = set(&["laptop-02"]);
+    assert!(
+        stderr(&taken).contains("the peer name laptop-02 is taken"),
+        "{}",
+        stderr(&taken)
+    );
+    assert!(!set(&["Bank"]).status.success());
+
+    assert!(set(&[]).status.success());
+    let listed = stdout(&fake.groupn(&["names"]));
+    assert!(!listed.contains("set by hand"), "{listed}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_admin_revoke_asks_first_and_needs_a_key() {
     let Some((fake, keys)) = admin_fake() else {
         return;

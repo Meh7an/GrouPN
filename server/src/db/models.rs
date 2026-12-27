@@ -14,7 +14,8 @@ use shared::{
 };
 
 use super::schema::{
-    admin_keys, admin_nonces, audit_log, peer_subnets, peers, server_secrets, services, settings,
+    admin_keys, admin_nonces, audit_log, peer_names, peer_subnets, peers, server_secrets, services,
+    settings,
 };
 
 /// The `id` of the one row in `server_secrets` and in `settings`.
@@ -120,6 +121,13 @@ pub struct PeerSubnetRow {
 pub struct NewPeerSubnet<'a> {
     pub peer_id: i32,
     pub network: &'a Ipv4Network,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = peer_names, check_for_backend(Sqlite))]
+pub struct NewPeerName<'a> {
+    pub peer_id: i32,
+    pub name: &'a PeerName,
 }
 
 #[derive(Debug, Queryable, Selectable)]

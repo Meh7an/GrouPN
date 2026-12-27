@@ -7,7 +7,7 @@
 use contract::v1;
 use shared::{
     AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry,
-    AuditOutcome, DeviceKind, KeyFingerprint, Overlay, PeerName, Timestamp,
+    AuditOutcome, DeviceKind, KeyFingerprint, LoggedEntry, Overlay, PeerName, Timestamp,
     api::{
         ADMIN_SIGNATURE_NAMESPACE, AdminChallenge, AdminSettings, ApiError, AuditLog, Nonce,
         SignedAdminAction, cdn_root_step, check_cdn,
@@ -144,7 +144,13 @@ impl Admin {
     /// The audit log, newest first.
     pub(crate) fn log(&self) -> AuditLog {
         AuditLog {
-            entries: self.log.iter().rev().cloned().collect(),
+            entries: self
+                .log
+                .iter()
+                .rev()
+                .cloned()
+                .map(LoggedEntry::Known)
+                .collect(),
         }
     }
 
@@ -198,6 +204,7 @@ pub(crate) fn outcome_of(action: &AdminAction, kind: Option<DeviceKind>) -> v1::
         AdminAction::ExportBundle { name } => return bundle_of(&name, kind),
         AdminAction::SetPeerServices { name, .. } => AdminOutcome::PeerServicesSet { name },
         AdminAction::SetPhoneApp { name, app } => AdminOutcome::PhoneAppSet { name, app },
+        AdminAction::SetPeerNames { name, .. } => AdminOutcome::PeerNamesSet { name },
         AdminAction::SetRealitySni { .. } | AdminAction::SetCdn { .. } => {
             AdminOutcome::SettingsChanged { root_step: None }
         }

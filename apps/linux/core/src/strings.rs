@@ -1627,6 +1627,15 @@ pub fn audit_services_change(name: &str) -> String {
     format!("Change the services of {name}")
 }
 
+pub fn audit_names_changed(name: &str) -> String {
+    format!("Changed the names of {name}")
+}
+
+pub fn audit_names_change(name: &str) -> String {
+    format!("Change the names of {name}")
+}
+
+pub const AUDIT_UNKNOWN_ACTION: &str = "An admin change this app doesn't know";
 pub const AUDIT_APP_GROUPN: &str = "GrouPN";
 pub const AUDIT_APP_SING_BOX: &str = "the sing-box app";
 

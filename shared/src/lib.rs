@@ -73,7 +73,7 @@ pub use adapter_exception::{
 };
 pub use admin::{
     AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry, AuditOutcome,
-    KeyFingerprint,
+    KeyFingerprint, LoggedEntry, NewerEntry, NewerOutcome,
 };
 pub use app::{AppId, AppPlatform, AppRule, MAX_APP_ID_CHARS};
 pub use encoding::encode_std_base64;

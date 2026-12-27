@@ -28,8 +28,8 @@ use groupn_linux_core::{
 };
 use shared::{
     AccessLevel, AdapterException, AdapterId, AdapterRule, AdminAction, AppId, AuditOutcome,
-    CdnPort, CdnSettings, ConnectionState, DeviceKind, DomainMatch, Exit, HostNumber, Peer,
-    Profile, Protocol, RoutingRule, RuleCounts, RuleListKind, ServiceSpec,
+    CdnPort, CdnSettings, ConnectionState, DeviceKind, DomainMatch, Exit, HostNumber, LoggedEntry,
+    Peer, Profile, Protocol, RoutingRule, RuleCounts, RuleListKind, ServiceSpec,
     api::{ApiError, CDN_OFF_STEP, CDN_ON_STEP},
 };
 use ssh_key::{PrivateKey, Signature, SigningKey, private::Ed25519Keypair};
@@ -508,12 +508,17 @@ async fn test_admin_actions_are_signed_by_the_ssh_agent_and_verified() {
 
     let log = gateway.get_audit_log(200).await.unwrap();
     assert_eq!(log.entries.len(), 4);
-    assert!(matches!(
-        log.entries[0].action,
-        AdminAction::RevokePeer { .. }
-    ));
+    let entries: Vec<_> = log
+        .entries
+        .iter()
+        .map(|entry| match entry {
+            LoggedEntry::Known(entry) => entry,
+            LoggedEntry::Newer(entry) => panic!("{entry:?}"),
+        })
+        .collect();
+    assert!(matches!(entries[0].action, AdminAction::RevokePeer { .. }));
     assert!(
-        log.entries
+        entries
             .iter()
             .all(|entry| entry.outcome == AuditOutcome::Done)
     );

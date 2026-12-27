@@ -88,7 +88,10 @@ pub use types::{BundleHub, BundleSummary, PlaceRefusal, ServiceLevelChange, Serv
 /// file `groupn-rules/5`.
 /// Revision 29 adds the names peers are reached by (v0.3 M5.1): `ListPeerNames` with
 /// `PeerNameList`, `PeerNameEntry` and `NameSupport`.
-pub const CONTRACT_REVISION: u32 = 29;
+/// Revision 30 adds names set by hand (v0.3 M5.1): `AdminAction.SetPeerNames` and
+/// `AdminOutcome.PeerNamesSet`, `PeerStatus.manual_names`, `PeerList.takes_manual_names`,
+/// `PeerNameEntry.peer` and `device_address`; and audit log lines without an action or a reason.
+pub const CONTRACT_REVISION: u32 = 30;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

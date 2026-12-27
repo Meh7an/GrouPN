@@ -6,7 +6,8 @@
 
 use diesel::{Connection, SqliteConnection};
 use shared::{
-    AddressLease, DeviceKind, HostNumber, Peer, PeerName, PhoneApp, Timestamp, api::ApiError,
+    AddressLease, DeviceKind, HostNumber, Peer, PeerName, PhoneApp, Timestamp,
+    api::{ApiError, check_manual_names},
 };
 
 use crate::{
@@ -210,7 +211,9 @@ pub fn check_new_peer(conn: &mut SqliteConnection, peer: &Peer) -> Result<(), Er
     let overlay = repo::load_overlay(conn)?;
     let active = repo::active_peers(conn)?;
     let others = active.iter().map(|stored| &stored.peer);
-    if others.clone().any(|other| other.name() == peer.name()) {
+    if others.clone().any(|other| other.name() == peer.name())
+        || repo::manual_name_holder(conn, peer.name())?.is_some()
+    {
         return Err(Error::Refused(ApiError::NameTaken {
             name: peer.name().clone(),
         }));
@@ -276,6 +279,51 @@ pub fn set_phone_app(
     }
     apply(conn, host, &[RouteChange::Set(peer.host(), app)])?;
     Ok(())
+}
+
+/// Checks that the active peer `name` can have `names` besides its own: whoever has a name on this
+/// hub keeps it, whether it is a peer's own or was set by hand (Mehran, 2026-12-27).
+///
+/// # Errors
+/// [`ApiError::PeerNotFound`], [`ApiError::NameTaken`] or [`ApiError::Invalid`] (a list
+/// [`check_manual_names`] refuses) as [`Error::Refused`]; otherwise [`Error::Db`].
+pub fn check_names(
+    conn: &mut SqliteConnection,
+    name: &PeerName,
+    names: &[PeerName],
+) -> Result<(), Error> {
+    find(conn, name)?;
+    check_manual_names(names)?;
+    for wanted in names {
+        let holder = repo::manual_name_holder(conn, wanted)?;
+        if holder.is_some_and(|holder| holder != *name)
+            || repo::find_active_peer(conn, wanted)?.is_some()
+        {
+            return Err(Error::Refused(ApiError::NameTaken {
+                name: wanted.clone(),
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// Replaces the names the peer `name` has besides its own. Only the database changes: the hub's
+/// files hold no such name, and the devices read them with the peers.
+///
+/// # Errors
+/// As [`check_names`].
+pub fn set_names(
+    conn: &mut SqliteConnection,
+    name: &PeerName,
+    names: &[PeerName],
+) -> Result<(), Error> {
+    conn.transaction(|conn| {
+        check_names(conn, name, names)?;
+        if !repo::replace_manual_names(conn, name, names)? {
+            return Err(not_found(name));
+        }
+        Ok(())
+    })
 }
 
 /// Returns the active peer `name`.

@@ -80,7 +80,8 @@ connected hubs then.
 
 A peer answers to the name **Peers** shows for it, wherever you would type its address:
 `ssh royalmac`, `http://nas:8080` or `\\nas\files`. This device's own name works too. The admin sets
-the names on the hub; there is nothing to set up here.
+the names on the hub, and can give a peer more names than its own
+([admin.md](admin.md#what-an-admin-can-do)); there is nothing to set up here.
 
 | Name | Leads to |
 | --- | --- |
@@ -109,7 +110,7 @@ What each system does with a short name:
 A program that does its own DNS, such as a browser with secure DNS set to one provider, may not ask
 the system and then finds no peer.
 
-`groupn names` lists every name with its address.
+`groupn names` lists every device's names with the address they lead to, and marks those set by hand.
 
 ## Local network
 

@@ -22,7 +22,7 @@ use crate::parts::{BackendError, Clock, Router, SystemProbe, Transport, TunnelBa
 /// some more.
 const PRESENCE_FOR: std::time::Duration = std::time::Duration::from_secs(150);
 
-/// What a hub last listed.
+/// What a hub last listed, this device included.
 #[derive(Debug)]
 pub(super) struct Listed {
     peers: Vec<ProvenPeer>,
@@ -88,13 +88,17 @@ where
             .and_then(|listed| listed.at)
             .is_some_and(|at| at.elapsed() < PRESENCE_FOR)
             && matches!(status.connection, ConnectionState::Connected { .. });
-        let own = self.own_place(&status).map(|peer| NamedPeer {
-            peer,
-            reached: carried,
+        let listed = || listed.into_iter().flat_map(|listed| &listed.peers);
+        let own = self.own_place(&status).map(|mut peer| {
+            if let Some(own) = listed().find(|own| own.place.address == status.address) {
+                peer.names.clone_from(&own.names);
+            }
+            NamedPeer {
+                peer,
+                reached: carried,
+            }
         });
-        let peers = listed
-            .into_iter()
-            .flat_map(|listed| &listed.peers)
+        let peers = listed()
             .filter(|peer| peer.place.address != status.address)
             .map(|peer| {
                 let mut peer = peer.clone();
@@ -131,6 +135,7 @@ where
                 }),
             },
             device: None,
+            names: Vec::new(),
         })
     }
 

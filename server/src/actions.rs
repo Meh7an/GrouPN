@@ -52,6 +52,7 @@ pub fn check(
             check_cdn(settings::current(conn)?.cdn.as_ref(), cdn.as_ref())?;
         }
         AdminAction::SetPhoneApp { name, .. } => peers::check_phone_app(conn, name)?,
+        AdminAction::SetPeerNames { name, names } => peers::check_names(conn, name, names)?,
     }
     Ok(())
 }
@@ -114,6 +115,10 @@ pub fn run(
         AdminAction::SetPhoneApp { name, app } => {
             peers::set_phone_app(conn, host, &name, app)?;
             done(AdminOutcome::PhoneAppSet { name, app })
+        }
+        AdminAction::SetPeerNames { name, names } => {
+            peers::set_names(conn, &name, &names)?;
+            done(AdminOutcome::PeerNamesSet { name })
         }
     })
 }

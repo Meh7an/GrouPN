@@ -1,6 +1,9 @@
 //! The names peers are reached by.
 
-use shared::peer_names::{NameEntry, NameList, NameSupport, PEER_ZONE};
+use shared::{
+    PeerName,
+    peer_names::{NameEntry, NameList, NameSupport, PEER_ZONE},
+};
 
 use super::{EnumField, convert_all, encode_all, parse, parse_address};
 use crate::{MappingError, v1};
@@ -20,6 +23,8 @@ impl From<NameEntry> for v1::PeerNameEntry {
             address: entry.address.to_string(),
             active: entry.active,
             short: entry.short,
+            peer: entry.peer.to_string(),
+            device_address: entry.device_address.to_string(),
         }
     }
 }
@@ -27,12 +32,25 @@ impl From<NameEntry> for v1::PeerNameEntry {
 impl TryFrom<v1::PeerNameEntry> for NameEntry {
     type Error = MappingError;
 
+    /// An agent before revision 30 has peers' own names only, each at the peer's address.
     fn try_from(entry: v1::PeerNameEntry) -> Result<Self, Self::Error> {
+        let name: PeerName = parse(&entry.name, "PeerNameEntry.name")?;
+        let address = parse_address(&entry.address, "PeerNameEntry.address")?;
         Ok(Self {
-            name: parse(&entry.name, "PeerNameEntry.name")?,
+            peer: if entry.peer.is_empty() {
+                name.clone()
+            } else {
+                parse(&entry.peer, "PeerNameEntry.peer")?
+            },
+            device_address: if entry.device_address.is_empty() {
+                address
+            } else {
+                parse_address(&entry.device_address, "PeerNameEntry.device_address")?
+            },
+            name,
             hub: parse(&entry.hub, "PeerNameEntry.hub")?,
             hub_name: parse(&entry.hub_name, "PeerNameEntry.hub_name")?,
-            address: parse_address(&entry.address, "PeerNameEntry.address")?,
+            address,
             active: entry.active,
             short: entry.short,
         })

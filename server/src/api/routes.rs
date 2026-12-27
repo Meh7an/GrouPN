@@ -34,6 +34,7 @@ pub(super) async fn peers<H: Host + Send + 'static>(
             Ok(PeerList {
                 peers: presence::peer_statuses(conn, host, Timestamp::now())?,
                 devices: repo::device_proofs(conn)?,
+                names: Some(repo::manual_names(conn)?),
             })
         })
         .await?;

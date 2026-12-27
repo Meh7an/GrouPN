@@ -4300,6 +4300,7 @@ mod tests {
                 presence: None,
             },
             device: None,
+            names: Vec::new(),
         }
     }
 

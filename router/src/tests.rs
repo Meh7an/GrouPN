@@ -941,6 +941,7 @@ fn peer_names() -> (PeerNames, Ipv4Addr) {
                 presence: None,
             },
             device: None,
+            names: Vec::new(),
         },
         reached,
     };

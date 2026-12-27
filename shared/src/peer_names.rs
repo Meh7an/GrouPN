@@ -1,6 +1,7 @@
 //! The names a device reaches its peers by (v0.3 M5.1), all under one private zone,
 //! [`PEER_ZONE`]. A peer's hub already holds its [`PeerName`], one label and unique on that hub,
-//! so nothing has to be named twice:
+//! so nothing has to be named twice. The hub's admin can give a peer more names, unique among all
+//! the names of that hub, and they work as its own does:
 //!
 //! - `royalmac`, and `royalmac.groupn.internal`, which the OS makes of it: the first connected
 //!   hub in order that has the name says which device it is, and the device's address is the one
@@ -10,7 +11,11 @@
 //! [`PeerNames::lookup`] answers for every name in the zone and for every peer's bare name, so
 //! that whoever asks it never has to pass one on to another DNS server.
 
-use std::{collections::BTreeMap, net::Ipv4Addr};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    iter,
+    net::Ipv4Addr,
+};
 
 use crate::{
     PeerName, ProfileId, ProfileName,
@@ -41,6 +46,13 @@ pub struct NamedPeer {
     pub reached: bool,
 }
 
+impl NamedPeer {
+    /// Every name of the peer on its hub, its own first.
+    fn names(&self) -> impl Iterator<Item = &PeerName> {
+        iter::once(self.peer.place.peer.name()).chain(&self.peer.names)
+    }
+}
+
 /// A hub and its peers, this device among them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedHub {
@@ -52,10 +64,15 @@ pub struct NamedHub {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameEntry {
     pub name: PeerName,
+    /// The peer's own name on this hub, which `name` is unless an admin gave it.
+    pub peer: PeerName,
     pub hub: ProfileId,
     pub hub_name: ProfileName,
     /// The peer's address on this hub.
     pub address: Ipv4Addr,
+    /// The first address of the peer's device, where its short names lead. It is the same in every
+    /// entry of one device; the peer's own while no name of it answers.
+    pub device_address: Ipv4Addr,
     /// Whether the names answer: a connected link carries traffic to the peer.
     pub active: bool,
     /// Whether the short name leads to this device.
@@ -63,6 +80,11 @@ pub struct NameEntry {
 }
 
 impl NameEntry {
+    /// Whether an admin gave the peer this name.
+    pub fn is_manual(&self) -> bool {
+        self.name != self.peer
+    }
+
     /// The name that holds whatever other hubs call their peers.
     pub fn full_name(&self) -> String {
         format!("{}.{}.{PEER_ZONE}", self.name, self.hub_name)
@@ -116,43 +138,44 @@ impl PeerNames {
             .filter(|(_, named)| named.reached)
             .map(|(_, named)| named.peer.clone())
             .collect();
-        let devices = device_list::merge(reached.clone());
-        let mut short: BTreeMap<PeerName, Option<Ipv4Addr>> = BTreeMap::new();
-        let mut led_to = Vec::new();
-        for ProvenPeer { place, .. } in reached {
-            let name = place.peer.name();
-            if is_reserved(name) || short.contains_key(name) {
-                continue;
-            }
-            let device = devices.iter().find(|device| {
-                let mut places = device.addresses.iter();
-                places.any(|other| (other.hub, other.address) == (place.hub, place.address))
-            });
-            let Some(device) = device else { continue };
+        let mut firsts = BTreeMap::new();
+        for device in device_list::merge(reached) {
+            let places = device.addresses.iter();
             let first = device.addresses.first().map(|place| place.address);
-            short.insert(name.clone(), first);
-            led_to.extend(
-                device
-                    .addresses
-                    .iter()
-                    .filter(|other| other.peer.name() == name)
-                    .map(|other| (other.hub, other.address)),
-            );
+            firsts.extend(places.filter_map(|place| Some(((place.hub, place.address), first?))));
+        }
+        let first_of = |named: &NamedPeer| {
+            let place = &named.peer.place;
+            firsts.get(&(place.hub, place.address)).copied()
+        };
+        let mut short: BTreeMap<PeerName, Option<Ipv4Addr>> = BTreeMap::new();
+        for (_, named) in peers() {
+            for name in named.names().filter(|name| !is_reserved(name)) {
+                match short.entry(name.clone()) {
+                    Entry::Vacant(free) => {
+                        free.insert(first_of(named));
+                    }
+                    Entry::Occupied(mut taken) if taken.get().is_none() => {
+                        taken.insert(first_of(named));
+                    }
+                    Entry::Occupied(_) => {}
+                }
+            }
         }
         let entries = peers()
-            .map(|(hub, NamedPeer { peer, reached })| {
-                let place = &peer.place;
-                let name = place.peer.name();
-                if !is_reserved(name) {
-                    short.entry(name.clone()).or_insert(None);
-                }
+            .flat_map(|(hub, named)| named.names().map(move |name| (hub, named, name)))
+            .map(|(hub, named, name)| {
+                let place = &named.peer.place;
+                let first = first_of(named);
                 NameEntry {
                     name: name.clone(),
+                    peer: place.peer.name().clone(),
                     hub: place.hub,
                     hub_name: hub.name.clone(),
                     address: place.address,
-                    active: *reached,
-                    short: led_to.contains(&(place.hub, place.address)),
+                    device_address: first.unwrap_or(place.address),
+                    active: named.reached,
+                    short: first.is_some() && short.get(name).copied().flatten() == first,
                 }
             })
             .collect();
@@ -267,9 +290,16 @@ mod tests {
                     presence,
                 },
                 device,
+                names: Vec::new(),
             },
             reached: true,
         }
+    }
+
+    /// `peer` with the names an admin gave it.
+    fn called(mut peer: NamedPeer, names: &[&str]) -> NamedPeer {
+        peer.peer.names = names.iter().map(|name| name.parse().unwrap()).collect();
+        peer
     }
 
     fn away(mut peer: NamedPeer) -> NamedPeer {
@@ -410,6 +440,83 @@ mod tests {
             names.lookup("work-phone.office.groupn.internal"),
             at(OFFICE, 30)
         );
+    }
+
+    #[test]
+    fn test_lookup_a_manual_name_works_in_all_three_forms_as_the_peers_own() {
+        let nas = called(
+            peer(HOME, ("nas-04", 24), online(), None),
+            &["bank", "files"],
+        );
+        let names = names(vec![nas], vec![]);
+
+        for name in ["nas-04", "bank", "files"] {
+            for form in [
+                name.to_owned(),
+                format!("{name}.groupn.internal"),
+                format!("{name}.home.groupn.internal"),
+            ] {
+                assert_eq!(names.lookup(&form), at(HOME, 24), "{form}");
+            }
+        }
+        let entries: Vec<(&str, bool)> = names
+            .entries()
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.is_manual()))
+            .collect();
+        assert_eq!(
+            entries,
+            [("nas-04", false), ("bank", true), ("files", true)]
+        );
+    }
+
+    #[test]
+    fn test_lookup_a_manual_name_of_a_peer_not_reached_never_goes_to_others() {
+        let nas = called(peer(HOME, ("nas-04", 24), online(), None), &["bank"]);
+        let names = names(vec![away(nas)], vec![]);
+
+        assert_eq!(names.lookup("bank"), NOBODY);
+        assert!(!names.entries()[1].short);
+    }
+
+    #[test]
+    fn test_lookup_a_manual_name_on_one_hub_and_a_device_on_the_next_is_the_first_hubs() {
+        let given = called(peer(HOME, ("nas-04", 24), offline(), None), &["bank"]);
+        let own = peer(OFFICE, ("bank", 40), online(), None);
+        let first = names(vec![given.clone()], vec![own.clone()]);
+        assert_eq!(first.lookup("bank"), at(HOME, 24));
+        assert_eq!(first.lookup("bank.office.groupn.internal"), at(OFFICE, 40));
+
+        let away_first = names(vec![away(given)], vec![own]);
+        assert_eq!(away_first.lookup("bank"), at(OFFICE, 40));
+    }
+
+    #[test]
+    fn test_lookup_a_manual_name_leads_to_the_devices_first_address() {
+        let names = names(
+            vec![peer(HOME, ("laptop", 23), online(), device(1))],
+            vec![called(
+                peer(OFFICE, ("laptop", 40), online(), device(1)),
+                &["work"],
+            )],
+        );
+
+        assert_eq!(names.lookup("work"), at(HOME, 23));
+        assert_eq!(names.lookup("work.office.groupn.internal"), at(OFFICE, 40));
+        for entry in names.entries() {
+            assert_eq!(entry.device_address, Ipv4Addr::new(10, HOME, 0, 23));
+            assert!(entry.short);
+        }
+    }
+
+    #[test]
+    fn test_lookup_reserved_manual_name_from_a_hub_has_no_short_form() {
+        let nas = called(peer(HOME, ("nas-04", 24), online(), None), &["wpad"]);
+        let names = names(vec![nas], vec![]);
+
+        assert_eq!(names.lookup("wpad"), None);
+        assert_eq!(names.lookup("wpad.groupn.internal"), NOBODY);
+        assert!(!names.entries()[1].short);
     }
 
     #[test]

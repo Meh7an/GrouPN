@@ -180,15 +180,16 @@ impl Companion {
             .await
     }
 
-    /// Reads the newest `limit` audit entries, or the companion's default number.
+    /// Reads the newest `limit` audit entries, or the companion's default number, those this build
+    /// does not know included ([`AuditQuery::newer`](shared::api::AuditQuery::newer)).
     ///
     /// # Errors
     /// [`CompanionError`].
     pub async fn audit_log(&self, limit: Option<u32>) -> Result<AuditLog, CompanionError> {
-        let path = match limit {
-            Some(limit) => format!("{}?limit={limit}", paths::AUDIT_LOG),
-            None => paths::AUDIT_LOG.to_owned(),
-        };
+        let mut path = format!("{}?newer=true", paths::AUDIT_LOG);
+        if let Some(limit) = limit {
+            path.push_str(&format!("&limit={limit}"));
+        }
         self.get(&path).await
     }
 
@@ -509,7 +510,7 @@ mod tests {
         ));
         assert_eq!(
             stub.seen.lock().unwrap()[0].line,
-            "GET /v1/admin/audit?limit=5 HTTP/1.1"
+            "GET /v1/admin/audit?newer=true&limit=5 HTTP/1.1"
         );
     }
 
@@ -561,7 +562,7 @@ mod tests {
         ));
         assert_eq!(
             stub.seen.lock().unwrap()[0].line,
-            "GET /v1/admin/audit?limit=5 HTTP/1.1"
+            "GET /v1/admin/audit?newer=true&limit=5 HTTP/1.1"
         );
     }
 

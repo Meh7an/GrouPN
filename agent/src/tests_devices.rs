@@ -21,8 +21,8 @@ use server::{
     host::fake::FakeHost,
 };
 use shared::{
-    ClientProfile, DeviceKind, HostNumber, Overlay, Peer, Profile, ProfileId, Timestamp, VlessUuid,
-    WgPublicKey,
+    AdminAction, ClientProfile, DeviceKind, HostNumber, Overlay, Peer, Profile, ProfileId,
+    Timestamp, VlessUuid, WgPublicKey,
     device::{DeviceKey, ListedDevice},
     device_list::{DeviceList, HubListing},
     peer_names::{NameAnswer, NameList, NameSupport},
@@ -146,6 +146,16 @@ impl Hub {
         let key = add_peer(&mut conn, name, host, &[]);
         let proof = DeviceKey::from_bytes([seed; 32]).prove(self.id, key);
         assert!(repo::set_device_proof(&mut conn, &name.parse().unwrap(), Some(&proof)).unwrap());
+    }
+
+    /// Has an admin give the peer `name` the names `names`.
+    fn set_names(&self, name: &str, names: &[&str]) {
+        let action = AdminAction::SetPeerNames {
+            name: name.parse().unwrap(),
+            names: names.iter().map(|name| name.parse().unwrap()).collect(),
+        };
+        let mut conn = self.pool.get().unwrap();
+        server::actions::run(&mut conn, &FakeHost::default(), action, Timestamp::now()).unwrap();
     }
 
     /// The proof this hub lists for this device.
@@ -514,6 +524,66 @@ async fn test_names_follow_the_hubs_that_are_on_and_are_known_again_after_a_rest
     );
     lab.service.remove_profile("office").await.unwrap();
     assert_eq!(lab.saved().listed_peers().len(), 1);
+}
+
+#[tokio::test]
+async fn test_a_name_set_by_hand_reaches_the_device_and_outlasts_its_hub() {
+    let lab = Lab::new().await;
+    lab.home.add_device("nas-04", 60, 1);
+    lab.home.set_names("nas-04", &["bank", "files"]);
+    lab.home.set_names("this-device", &["me"]);
+    let sync = lab.service.spawn_sync();
+    until("the names set by hand", || {
+        lab.lookup("bank") == "10.66.0.60" && lab.lookup("me") == "10.66.0.50"
+    })
+    .await;
+    assert_eq!(lab.lookup("files.home.groupn.internal"), "10.66.0.60");
+    assert_eq!(lab.lookup("files.office.groupn.internal"), "none");
+    let list = lab.names().await;
+    let manual: Vec<_> = list
+        .entries
+        .iter()
+        .filter(|entry| entry.is_manual())
+        .map(|entry| (entry.name.as_str(), entry.peer.as_str()))
+        .collect();
+    assert_eq!(
+        manual,
+        [
+            ("me", "this-device"),
+            ("bank", "nas-04"),
+            ("files", "nas-04")
+        ]
+    );
+    let devices = lab.devices().await;
+    assert!(
+        devices
+            .devices
+            .iter()
+            .all(|device| device
+                .addresses
+                .iter()
+                .all(|place| place.peer.name().as_str() != "this-device")),
+        "this device is still not among the others"
+    );
+
+    lab.home.set_names("nas-04", &["files"]);
+    lab.devices().await;
+    until("the removed name going", || {
+        lab.lookup("bank") == "not ours"
+    })
+    .await;
+    until("the names being saved", || {
+        let listed = lab.saved().listed_peers();
+        let names = listed.values().flatten().map(|peer| peer.names.len());
+        names.sum::<usize>() == 2
+    })
+    .await;
+    drop(sync);
+    lab.service.disconnect_now().await.unwrap();
+    until("the names stopping with their hub", || {
+        lab.lookup("files") == "none"
+    })
+    .await;
 }
 
 #[tokio::test]

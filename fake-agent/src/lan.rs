@@ -7,7 +7,7 @@ use shared::{
     AccessLevel, AdminAction, DeviceKind, HostNumber, LocalService, Overlay, Peer, PeerName,
     PeerStatus, PhoneApp, Presence, ProfileId, Protocol, Reachability, ServiceEntry, ServiceSpec,
     Timestamp,
-    api::{ApiError, PeerList, ServiceList},
+    api::{ApiError, ListedNames, PeerList, ServiceList, check_manual_names},
     device::DeviceKey,
     device_list::{DeviceAddress, ProvenPeer},
 };
@@ -34,6 +34,8 @@ struct FakePeer {
     direct: bool,
     /// What its key is made from when it proves which device it is: the same on every hub.
     device: Option<u8>,
+    /// The names an admin gave it besides its own.
+    names: Vec<PeerName>,
 }
 
 /// The sample devices that are on two hubs.
@@ -206,10 +208,25 @@ impl Lan {
                 presence: fake.seen.presence(now),
             })
             .collect();
+        let named = self.peers.iter().filter(|fake| !fake.names.is_empty());
+        let names = named.map(|fake| ListedNames {
+            host: fake.peer.host(),
+            names: fake.names.clone(),
+        });
         PeerList {
             peers,
             devices: Vec::new(),
+            names: Some(names.collect()),
         }
+    }
+
+    /// The names an admin gave the peer at `host`.
+    pub fn names_of(&self, host: HostNumber) -> Vec<PeerName> {
+        let mut peers = self.peers.iter();
+        peers
+            .find(|fake| fake.peer.host() == host)
+            .map(|fake| fake.names.clone())
+            .unwrap_or_default()
     }
 
     /// Every peer but `own`, as the hub `hub` on `overlay` shows it in the list of devices.
@@ -233,6 +250,7 @@ impl Lan {
                 device: fake
                     .device
                     .map(|seed| DeviceKey::from_bytes([seed; 32]).id()),
+                names: fake.names.clone(),
             })
             .collect()
     }
@@ -327,6 +345,7 @@ impl Lan {
                     seen: Seen::Online { seconds_ago: 0 },
                     direct: false,
                     device: None,
+                    names: Vec::new(),
                 },
             ),
         }
@@ -359,12 +378,15 @@ impl Lan {
     pub fn check_admin(&self, action: &AdminAction) -> Result<(), ApiError> {
         match action {
             AdminAction::AddPeer { peer } => {
-                if self.peer(peer.name()).is_ok() {
-                    return Err(ApiError::NameTaken {
-                        name: peer.name().clone(),
-                    });
-                }
+                self.check_name_free(peer.name(), None)?;
                 self.check_free(peer.host(), peer.name())
+            }
+            AdminAction::SetPeerNames { name, names } => {
+                self.peer(name)?;
+                check_manual_names(names)?;
+                names
+                    .iter()
+                    .try_for_each(|wanted| self.check_name_free(wanted, Some(name)))
             }
             AdminAction::ReaddressPeer { name, host } => {
                 self.peer(name)?;
@@ -393,7 +415,13 @@ impl Lan {
                 seen: Seen::Offline { last_seen: None },
                 direct: false,
                 device: None,
+                names: Vec::new(),
             }),
+            AdminAction::SetPeerNames { name, names } => {
+                if let Some(fake) = self.peers.iter_mut().find(|fake| fake.peer.name() == name) {
+                    fake.names.clone_from(names);
+                }
+            }
             AdminAction::RevokePeer { name } => {
                 self.peers.retain(|fake| fake.peer.name() != name);
                 self.services.retain(|entry| &entry.peer != name);
@@ -426,6 +454,25 @@ impl Lan {
             | AdminAction::ExportBundle { .. }
             | AdminAction::SetRealitySni { .. }
             | AdminAction::SetCdn { .. } => {}
+        }
+        Ok(())
+    }
+
+    /// Refuses `wanted` while a peer has it, as its own or set by hand; `holder` may keep the
+    /// latter.
+    fn check_name_free(
+        &self,
+        wanted: &PeerName,
+        holder: Option<&PeerName>,
+    ) -> Result<(), ApiError> {
+        let taken = self.peers.iter().any(|fake| {
+            let name = fake.peer.name();
+            name == wanted || (Some(name) != holder && fake.names.contains(wanted))
+        });
+        if taken {
+            return Err(ApiError::NameTaken {
+                name: wanted.clone(),
+            });
         }
         Ok(())
     }
@@ -497,6 +544,7 @@ fn fake_peer(name: &str, kind: DeviceKind, host: u8, subnets: &[&str], seen: See
         seen,
         direct: false,
         device: None,
+        names: Vec::new(),
     }
 }
 
@@ -752,6 +800,37 @@ mod tests {
             .collect();
         assert_eq!(desk.len(), 1);
         assert_eq!(desk[0].reachability, Reachability::NotChecked);
+    }
+
+    #[test]
+    fn test_admin_set_peer_names_lists_them_and_keeps_them_from_others() {
+        let mut lan = Lan::sample(NOW);
+        let set = |peer: &str, names: &[&str]| AdminAction::SetPeerNames {
+            name: name(peer),
+            names: names.iter().map(|text| name(text)).collect(),
+        };
+        lan.apply_admin(&set("desk-01", &["bank", "files"]))
+            .unwrap();
+        lan.apply_admin(&set("desk-01", &["bank"])).unwrap();
+
+        let listed = lan.peers(NOW).names.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].names, [name("bank")]);
+        let taken = |wanted: &str| Err(ApiError::NameTaken { name: name(wanted) });
+        assert_eq!(lan.check_admin(&set("nas-04", &["bank"])), taken("bank"));
+        assert_eq!(
+            lan.check_admin(&set("nas-04", &["desk-01"])),
+            taken("desk-01")
+        );
+        let add = AdminAction::AddPeer {
+            peer: new_node("bank", 40),
+        };
+        assert_eq!(lan.check_admin(&add), taken("bank"));
+        lan.apply_admin(&AdminAction::RevokePeer {
+            name: name("desk-01"),
+        })
+        .unwrap();
+        assert_eq!(lan.check_admin(&add), Ok(()));
     }
 
     #[test]

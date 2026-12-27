@@ -90,8 +90,9 @@ Switching profile or exit route reconfigures the agent in place.
 
 **Peers' names** are answered on the device. The agent makes them from what each hub's companion last
 listed, which it saves, under the private zone `groupn.internal`; the router answers every query for
-that zone, and for a known peer's bare name, before any rule and any resolver. How the OS is made to
-ask differs:
+that zone, and for a known peer's bare name, before any rule and any resolver. A peer has its own name
+and those an admin gave it by hand, which the companion keeps apart and lists with the peers. How the
+OS is made to ask differs:
 
 - **Windows:** a name resolution (NRPT) rule for the zone, and the zone first in Windows' DNS suffix
   search list, before the suffixes of the adapters or the user's own list. That is a setting for all of

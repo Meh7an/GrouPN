@@ -94,6 +94,8 @@ public enum AuditText {
             done
                 ? Strings.auditServicesChanged(services.name)
                 : Strings.auditServicesChange(services.name)
+        case .setPeerNames(let set):
+            done ? Strings.auditNamesChanged(set.name) : Strings.auditNamesChange(set.name)
         case .setPhoneApp(let set):
             done
                 ? Strings.auditAppSwitched(set.name, appText(set.groupnApp))

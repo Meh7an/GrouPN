@@ -13,16 +13,17 @@ use shared::{
     AddressLease, AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AgentStatus,
     AppEnforcement, AppRuleStatus, AuditEntry, AuditOutcome, CdnPort, CdnSettings, ClientProfile,
     ConnectionState, DeviceKind, DomainMatch, DomainProblem, EncodedKind, Exit, ExitFailure,
-    ExitHealth, HealthCheck, HostNumber, LabelProblem, LocalService, Overlay, Peer, PeerName,
-    PeerStatus, PhoneApp, PortHealth, PreferredAdapter, Presence, ProcessEntry, ProcessHealth,
-    Profile, ProfileId, ProfileStatus, Protocol, Reachability, RealityPublicKey, RouteState,
-    Routes, RoutingRule, RuleCounts, RuleError, RuleListKind, RuleLists, Selection, ServerEndpoint,
-    ServiceEntry, ServiceSpec, ShortId, StreamHealth, TextProblem, Timestamp, TunnelHealth,
-    ValidationError, VlessUuid, WgPrivateKey, WgPublicKey,
+    ExitHealth, HealthCheck, HostNumber, LabelProblem, LocalService, LoggedEntry, NewerEntry,
+    NewerOutcome, Overlay, Peer, PeerName, PeerStatus, PhoneApp, PortHealth, PreferredAdapter,
+    Presence, ProcessEntry, ProcessHealth, Profile, ProfileId, ProfileStatus, Protocol,
+    Reachability, RealityPublicKey, RouteState, Routes, RoutingRule, RuleCounts, RuleError,
+    RuleListKind, RuleLists, Selection, ServerEndpoint, ServiceEntry, ServiceSpec, ShortId,
+    StreamHealth, TextProblem, Timestamp, TunnelHealth, ValidationError, VlessUuid, WgPrivateKey,
+    WgPublicKey,
     api::{
         AddressChangeRequest, AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError,
-        AuditLog, CDN_ON_STEP, FreeAddresses, Nonce, PeerList, ServiceList, SignedAdminAction,
-        SshSignature,
+        AuditLog, CDN_ON_STEP, FreeAddresses, ListedNames, Nonce, PeerList, ServiceList,
+        SignedAdminAction, SshSignature,
     },
     device_list::{Device, DeviceAddress, DeviceList, HubListing, ListedHub},
     direct::{HubLanDirect, LanDirectOffer},
@@ -804,7 +805,7 @@ fn test_health_check_from_revision_2_reads_without_the_new_fields() {
 
 #[test]
 fn test_peer_list_round_trips_with_presence() {
-    round_trip_in::<_, v1::PeerList>(PeerList {
+    let list = PeerList {
         peers: vec![
             PeerStatus {
                 peer: node(),
@@ -824,7 +825,21 @@ fn test_peer_list_round_trips_with_presence() {
             },
         ],
         devices: Vec::new(),
-    });
+        names: None,
+    };
+    round_trip_in::<_, v1::PeerList>(list.clone());
+    for names in [
+        Vec::new(),
+        vec![ListedNames {
+            host: host(22),
+            names: vec![name("bank"), name("files")],
+        }],
+    ] {
+        round_trip_in::<_, v1::PeerList>(PeerList {
+            names: Some(names),
+            ..list.clone()
+        });
+    }
 }
 
 #[test]
@@ -904,6 +919,8 @@ fn test_peer_names_round_trip() {
         address: Ipv4Addr::new(10, 66, 0, host),
         active,
         short: active,
+        peer: name("nas-04"),
+        device_address: Ipv4Addr::new(10, 67, 0, host),
     };
     for support in [
         NameSupport::Unsupported,
@@ -922,6 +939,12 @@ fn test_peer_names_round_trip() {
     };
     let mut broken = v1::PeerNameList::from(list);
     assert_eq!(broken.zone, "groupn.internal");
+    let mut older = broken.clone();
+    older.entries[0].peer.clear();
+    older.entries[0].device_address.clear();
+    let read = NameList::try_from(older).unwrap().entries.remove(0);
+    assert!(!read.is_manual());
+    assert_eq!(read.device_address, read.address);
     broken.entries[0].address = "nowhere".to_owned();
     assert!(matches!(
         NameList::try_from(broken),
@@ -1312,6 +1335,14 @@ fn test_every_admin_action_round_trips() {
             name: name("phone-05"),
             app: PhoneApp::SingBox,
         },
+        AdminAction::SetPeerNames {
+            name: name("nas-04"),
+            names: vec![name("bank"), name("files")],
+        },
+        AdminAction::SetPeerNames {
+            name: name("nas-04"),
+            names: Vec::new(),
+        },
     ];
     for action in actions {
         round_trip_in::<_, v1::AdminAction>(action.clone());
@@ -1399,7 +1430,35 @@ fn test_audit_log_round_trips_with_every_refusal() {
             reason: ApiError::KeyNotAdmin,
         },
     });
+    let entries = entries.into_iter().map(LoggedEntry::Known).collect();
     round_trip_in::<_, v1::AuditLog>(AuditLog { entries });
+}
+
+#[test]
+fn test_audit_log_round_trips_lines_a_newer_hub_wrote() {
+    let newer = |outcome| {
+        LoggedEntry::Newer(NewerEntry {
+            at: at(1_764_200_000),
+            signer: None,
+            outcome,
+        })
+    };
+    let entries = vec![newer(NewerOutcome::Done), newer(NewerOutcome::Refused)];
+    round_trip_in::<_, v1::AuditLog>(AuditLog { entries });
+
+    let known = LoggedEntry::Known(AuditEntry {
+        at: at(1_764_200_000),
+        action: AdminAction::Unlock,
+        signer: None,
+        outcome: AuditOutcome::Done,
+    });
+    let mut unread = v1::AuditEntry::from(InOverlay::new(known, Overlay::DEFAULT));
+    unread.action = Some(v1::AdminAction { action: None });
+    assert_eq!(
+        LoggedEntry::try_from(unread).unwrap(),
+        newer(NewerOutcome::Done),
+        "a case this build does not know reads as unset"
+    );
 }
 
 #[test]

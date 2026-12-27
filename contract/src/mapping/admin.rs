@@ -2,7 +2,7 @@
 
 use shared::{
     AdminAction, AdminKeyAlgorithm, AdminKeyRef, AdminOutcome, AuditEntry, AuditOutcome,
-    CdnSettings, ClientProfile, Overlay, PhoneApp,
+    CdnSettings, ClientProfile, LoggedEntry, NewerEntry, NewerOutcome, Overlay, PhoneApp,
     api::{
         AdminChallenge, AdminChallengeRequest, AdminSettings, ApiError, AuditLog, SignedAdminAction,
     },
@@ -10,7 +10,7 @@ use shared::{
 
 use super::{
     EnumField, InOverlay, convert, convert_all, convert_optional, encode_all, number, parse,
-    required, required_timestamp, timestamp,
+    parse_all, required, required_timestamp, timestamp,
 };
 use crate::{
     MappingError,
@@ -58,8 +58,8 @@ impl TryFrom<v1::CdnSettings> for CdnSettings {
 impl From<InOverlay<AdminAction>> for v1::AdminAction {
     fn from(action: InOverlay<AdminAction>) -> Self {
         use admin_action::{
-            Action, AddPeer, ExportBundle, ReaddressPeer, RevokePeer, SetCdn, SetPeerServices,
-            SetPhoneApp, SetRealitySni, Unlock,
+            Action, AddPeer, ExportBundle, ReaddressPeer, RevokePeer, SetCdn, SetPeerNames,
+            SetPeerServices, SetPhoneApp, SetRealitySni, Unlock,
         };
 
         let overlay = action.overlay;
@@ -93,6 +93,10 @@ impl From<InOverlay<AdminAction>> for v1::AdminAction {
             AdminAction::SetPhoneApp { name, app } => Action::SetPhoneApp(SetPhoneApp {
                 name: name.to_string(),
                 groupn_app: app == PhoneApp::Groupn,
+            }),
+            AdminAction::SetPeerNames { name, names } => Action::SetPeerNames(SetPeerNames {
+                name: name.to_string(),
+                names: names.iter().map(ToString::to_string).collect(),
             }),
         };
         Self {
@@ -140,6 +144,10 @@ impl TryFrom<v1::AdminAction> for AdminAction {
                 } else {
                     PhoneApp::SingBox
                 },
+            },
+            Action::SetPeerNames(set) => Self::SetPeerNames {
+                name: parse(&set.name, NAME)?,
+                names: parse_all(&set.names, "AdminAction.SetPeerNames.names")?,
             },
         })
     }
@@ -231,8 +239,8 @@ pub fn admin_outcome_to_proto(
     export: impl FnOnce(ClientProfile) -> Vec<v1::ExportedFile>,
 ) -> v1::AdminOutcome {
     use admin_outcome::{
-        BundleExported, Outcome, PeerAdded, PeerReaddressed, PeerRevoked, PeerServicesSet,
-        PhoneAppSet, SettingsChanged, Unlocked,
+        BundleExported, Outcome, PeerAdded, PeerNamesSet, PeerReaddressed, PeerRevoked,
+        PeerServicesSet, PhoneAppSet, SettingsChanged, Unlocked,
     };
 
     let outcome = match outcome {
@@ -267,6 +275,9 @@ pub fn admin_outcome_to_proto(
         AdminOutcome::PhoneAppSet { name, app } => Outcome::PhoneAppSet(PhoneAppSet {
             name: name.to_string(),
             groupn_app: app == PhoneApp::Groupn,
+        }),
+        AdminOutcome::PeerNamesSet { name } => Outcome::PeerNamesSet(PeerNamesSet {
+            name: name.to_string(),
         }),
     };
     v1::AdminOutcome {
@@ -351,6 +362,58 @@ impl TryFrom<v1::AuditEntry> for AuditEntry {
             signer: convert_optional(entry.signer)?,
             outcome: convert(entry.outcome, "AuditEntry.outcome")?,
         })
+    }
+}
+
+impl From<InOverlay<LoggedEntry>> for v1::AuditEntry {
+    fn from(entry: InOverlay<LoggedEntry>) -> Self {
+        use audit_outcome::{Refused, Result as Case};
+
+        let overlay = entry.overlay;
+        match entry.value {
+            LoggedEntry::Known(entry) => InOverlay::new(entry, overlay).into(),
+            LoggedEntry::Newer(entry) => Self {
+                at: Some(timestamp(entry.at)),
+                action: None,
+                signer: entry.signer.map(Into::into),
+                outcome: Some(v1::AuditOutcome {
+                    result: Some(match entry.outcome {
+                        NewerOutcome::Done => Case::Done(v1::Done {}),
+                        NewerOutcome::Refused => Case::Refused(Refused { reason: None }),
+                    }),
+                }),
+            },
+        }
+    }
+}
+
+impl TryFrom<v1::AuditEntry> for LoggedEntry {
+    type Error = MappingError;
+
+    /// An action or a reason that is unset, or that a newer agent sent and this build does not
+    /// know, leaves the rest of the line.
+    fn try_from(entry: v1::AuditEntry) -> Result<Self, Self::Error> {
+        use audit_outcome::Result as Case;
+
+        let action = entry.action.as_ref();
+        let knows_action = action.is_some_and(|action| action.action.is_some());
+        let result = entry.outcome.as_ref().and_then(|o| o.result.as_ref());
+        let (outcome, knows_reason) = match required(result, "AuditOutcome.result")? {
+            Case::Done(_) => (NewerOutcome::Done, true),
+            Case::Refused(refused) => {
+                let reason = refused.reason.as_ref();
+                let known = reason.is_some_and(|reason| reason.code.is_some());
+                (NewerOutcome::Refused, known)
+            }
+        };
+        if knows_action && knows_reason {
+            return Ok(Self::Known(entry.try_into()?));
+        }
+        Ok(Self::Newer(NewerEntry {
+            at: required_timestamp(entry.at, "AuditEntry.at")?,
+            signer: convert_optional(entry.signer)?,
+            outcome,
+        }))
     }
 }
 

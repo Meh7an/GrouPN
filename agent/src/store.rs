@@ -92,6 +92,9 @@ pub struct ListedPeer {
     pub peer: Peer,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<DeviceId>,
+    /// The names the hub's admin gave it besides its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<PeerName>,
 }
 
 /// The fields of the file that this build does not know, written by a newer one. `Debug` shows
@@ -269,6 +272,7 @@ impl Saved {
                         .map(|proven| ListedPeer {
                             peer: proven.place.peer.clone(),
                             device: proven.device,
+                            names: proven.names.clone(),
                         })
                         .collect(),
                 }),
@@ -287,7 +291,7 @@ impl Saved {
             .into_iter()
             .map(|hub| {
                 let (id, overlay) = (hub.id(), hub.profile.overlay);
-                let place = |peer: &Peer, device| ProvenPeer {
+                let place = |peer: &Peer, device, names| ProvenPeer {
                     place: DeviceAddress {
                         hub: id,
                         address: peer.address(overlay),
@@ -295,17 +299,18 @@ impl Saved {
                         presence: None,
                     },
                     device,
+                    names,
                 };
                 let kept = self.hub_peers.iter().find(|list| list.hub == id);
                 let peers = match kept {
                     Some(list) => list
                         .peers
                         .iter()
-                        .map(|listed| place(&listed.peer, listed.device))
+                        .map(|listed| place(&listed.peer, listed.device, listed.names.clone()))
                         .collect(),
                     None if Some(id) == selected => {
                         let peers = self.directory.peers.iter();
-                        peers.map(|peer| place(peer, None)).collect()
+                        peers.map(|peer| place(peer, None, Vec::new())).collect()
                     }
                     None => Vec::new(),
                 };

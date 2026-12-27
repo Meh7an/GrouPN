@@ -408,6 +408,7 @@ impl World {
                         }),
                     },
                     device: None,
+                    names: lan.names_of(own),
                 };
                 Some(NamedHub {
                     name: status.name,

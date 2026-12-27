@@ -80,6 +80,8 @@ Changes to anyone else, or to the hub, need an admin signature:
 - Admin keys are added and removed only on the hub, as root, with `groupn-server admin-key`.
 - Each change gets its own signature; unlocking alone changes nothing. Admin locks after 15
   minutes.
+- Names set by hand need an admin signature too: a device that could name itself could take `bank` for
+  everyone.
 - The hub writes every admin action to an audit log, including actions by keys removed later.
 
 ## Secrets

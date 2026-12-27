@@ -9,12 +9,13 @@ use std::{collections::HashSet, fmt, net::SocketAddrV4, str::FromStr};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    admin::{AdminAction, AuditEntry},
+    admin::{AdminAction, LoggedEntry},
     device::ListedDevice,
     encoding::{self, serde_via_text},
     error::{EncodedKind, ValidationError},
     net::{DomainName, HostNumber, Overlay},
     peer::{PeerName, PeerStatus},
+    peer_names::is_reserved,
     profile::{CdnEndpoint, CdnSettings, ServerEndpoint},
     service::{ServiceEntry, ServiceSpec},
     time::Timestamp,
@@ -73,6 +74,48 @@ pub struct PeerList {
     /// too (v0.3 M3.5). None from an older hub.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<ListedDevice>,
+    /// The peers with names an admin gave them, the caller among them (v0.3 M5.1); `None` from an
+    /// older hub, which takes no such names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<ListedNames>>,
+}
+
+/// The names an admin gave a peer besides its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedNames {
+    /// The peer's host number, which names it in the same list.
+    pub host: HostNumber,
+    pub names: Vec<PeerName>,
+}
+
+/// The most names an admin may give one peer.
+pub const MAX_MANUAL_NAMES: usize = 8;
+
+/// Refuses more than [`MAX_MANUAL_NAMES`] names, one listed twice, or one that programs look up by
+/// themselves.
+///
+/// # Errors
+/// [`ApiError::Invalid`], as the companion answers a list it refuses.
+pub fn check_manual_names(names: &[PeerName]) -> Result<(), ApiError> {
+    if names.len() > MAX_MANUAL_NAMES {
+        return Err(ApiError::Invalid {
+            message: format!("a peer can have at most {MAX_MANUAL_NAMES} names set by hand"),
+        });
+    }
+    let mut seen = HashSet::new();
+    for name in names {
+        if is_reserved(name) {
+            return Err(ApiError::Invalid {
+                message: format!("{name} is a name programs look up by themselves"),
+            });
+        }
+        if !seen.insert(name) {
+            return Err(ApiError::Invalid {
+                message: format!("the name {name} is listed twice"),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Every announced service, with reachability.
@@ -165,7 +208,7 @@ pub struct SignedAdminAction {
 /// The audit log, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditLog {
-    pub entries: Vec<AuditEntry>,
+    pub entries: Vec<LoggedEntry>,
 }
 
 /// The server settings an admin changes, as they are now.
@@ -218,6 +261,11 @@ pub fn cdn_root_step(was_on: bool, is_on: bool) -> Option<&'static str> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditQuery {
     pub limit: Option<u32>,
+    /// Whether the caller copes with entries it does not know, as every agent does since v0.3
+    /// M5.1. The hub leaves out of its answer to any other what
+    /// [`AdminAction::is_read_by_every_agent`] says it could not read.
+    #[serde(default)]
+    pub newer: bool,
 }
 
 /// A challenge's nonce: 32 random bytes as 64 lowercase hex digits.
@@ -356,6 +404,63 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<ErrorBody>(&json).unwrap(), body);
         assert_eq!(error.to_string(), "host 22 is used by desk-01");
+    }
+
+    #[test]
+    fn test_check_manual_names_refuses_too_many_twice_and_reserved() {
+        let names = |texts: &[&str]| -> Vec<PeerName> {
+            texts.iter().map(|text| text.parse().unwrap()).collect()
+        };
+        let numbered: Vec<String> = (0..=MAX_MANUAL_NAMES).map(|n| format!("nas-{n}")).collect();
+        let numbered: Vec<&str> = numbered.iter().map(String::as_str).collect();
+
+        assert_eq!(check_manual_names(&[]), Ok(()));
+        assert_eq!(
+            check_manual_names(&names(&numbered[..MAX_MANUAL_NAMES])),
+            Ok(())
+        );
+        for refused in [
+            &numbered[..],
+            &["bank", "files", "bank"],
+            &["localhost"],
+            &["bank", "wpad"],
+            &["isatap"],
+        ] {
+            assert!(
+                matches!(
+                    check_manual_names(&names(refused)),
+                    Err(ApiError::Invalid { .. })
+                ),
+                "{refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_peer_list_reads_with_and_without_names() {
+        let older: PeerList = serde_json::from_str(r#"{"peers":[]}"#).unwrap();
+        assert_eq!(older.names, None, "an older hub takes no names");
+        assert_eq!(serde_json::to_string(&older).unwrap(), r#"{"peers":[]}"#);
+
+        let newer = r#"{"peers":[],"names":[{"host":24,"names":["bank","files"]}]}"#;
+        let list: PeerList = serde_json::from_str(newer).unwrap();
+        assert_eq!(list.names.as_ref().unwrap()[0].names.len(), 2);
+        assert_eq!(serde_json::to_string(&list).unwrap(), newer);
+
+        let none_set = PeerList {
+            names: Some(Vec::new()),
+            ..PeerList::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&none_set).unwrap(),
+            r#"{"peers":[],"names":[]}"#
+        );
+    }
+
+    #[test]
+    fn test_audit_query_without_newer_is_an_older_agents() {
+        let query: AuditQuery = serde_json::from_str(r#"{"limit":5}"#).unwrap();
+        assert!(!query.newer);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use shared::{
     AddressLease, DeviceKind, HostNumber, Overlay, Peer, PeerStatus, PhoneApp, Presence,
-    api::{AddressChangeRequest, FreeAddresses, PeerList},
+    api::{AddressChangeRequest, FreeAddresses, ListedNames, PeerList},
 };
 
 use super::{
@@ -148,6 +148,7 @@ impl From<InOverlay<PeerStatus>> for v1::PeerStatus {
         Self {
             peer: Some(InOverlay::new(status.peer, overlay).into()),
             presence: Some(status.presence.into()),
+            manual_names: Vec::new(),
         }
     }
 }
@@ -164,15 +165,22 @@ impl TryFrom<v1::PeerStatus> for PeerStatus {
 }
 
 impl From<InOverlay<PeerList>> for v1::PeerList {
+    /// The hub lists the names set by hand apart from the peers; here each peer has its own.
     fn from(list: InOverlay<PeerList>) -> Self {
         let overlay = list.overlay;
+        let names = list.value.names;
+        let named = |status: PeerStatus| {
+            let host = status.peer.host();
+            let given = names.iter().flatten().find(|given| given.host == host);
+            let manual_names = given.map(|given| given.names.iter().map(ToString::to_string));
+            v1::PeerStatus {
+                manual_names: manual_names.into_iter().flatten().collect(),
+                ..InOverlay::new(status, overlay).into()
+            }
+        };
         Self {
-            peers: list
-                .value
-                .peers
-                .into_iter()
-                .map(|status| InOverlay::new(status, overlay).into())
-                .collect(),
+            peers: list.value.peers.into_iter().map(named).collect(),
+            takes_manual_names: names.is_some(),
         }
     }
 }
@@ -182,9 +190,22 @@ impl TryFrom<v1::PeerList> for PeerList {
 
     /// The agent checks the peers' device proofs itself and does not pass them on.
     fn try_from(list: v1::PeerList) -> Result<Self, Self::Error> {
+        let mut names = Vec::new();
+        for status in &list.peers {
+            if let (Some(host), false) = (
+                status.peer.as_ref().and_then(|peer| peer.host.as_ref()),
+                status.manual_names.is_empty(),
+            ) {
+                names.push(ListedNames {
+                    host: host_number(host.number, "OverlayHost.number")?,
+                    names: parse_all(&status.manual_names, "PeerStatus.manual_names")?,
+                });
+            }
+        }
         Ok(Self {
             peers: convert_all(list.peers)?,
             devices: Vec::new(),
+            names: list.takes_manual_names.then_some(names),
         })
     }
 }

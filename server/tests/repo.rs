@@ -20,7 +20,7 @@ use shared::{
     CdnPort, CdnSettings, DeviceKind, Host, HostNumber, KeyFingerprint, Overlay, Peer, PeerName,
     ProfileId, Protocol, Reachability, ServerSettings, ServerState, ServiceSpec, Timestamp,
     VlessUuid, WgPrivateKey, WgPublicKey,
-    api::{ApiError, Nonce},
+    api::{ApiError, ListedNames, Nonce},
     device::{DeviceKey, ListedDevice},
 };
 use tempfile::TempDir;
@@ -318,6 +318,56 @@ fn test_peer_when_revoked_wipes_its_key_and_frees_its_name_host_and_subnets() {
     let stored = repo::active_peers(&mut conn).unwrap();
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].keys, keys(0x33));
+}
+
+#[test]
+fn test_manual_names_are_replaced_in_order_and_go_with_a_revoked_peer() {
+    let (_dir, mut conn) = open_temp();
+    let nas = peer("nas-04", DeviceKind::Node, 24, &[]);
+    repo::insert_peer(&mut conn, &nas, &keys(0x11), at(0)).unwrap();
+    let phone = peer("phone-03", DeviceKind::App, 3, &[]);
+    repo::insert_peer(&mut conn, &phone, &keys(0x22), at(0)).unwrap();
+    assert!(repo::manual_names(&mut conn).unwrap().is_empty());
+
+    let set = |conn: &mut SqliteConnection, peer: &str, names: &[&str]| {
+        let names: Vec<PeerName> = names.iter().map(|text| name(text)).collect();
+        repo::replace_manual_names(conn, &name(peer), &names)
+    };
+    assert!(set(&mut conn, "phone-03", &["pocket"]).unwrap());
+    assert!(set(&mut conn, "nas-04", &["files", "bank"]).unwrap());
+    assert!(set(&mut conn, "nas-04", &["photos", "bank"]).unwrap());
+    assert!(!set(&mut conn, "laptop-02", &["work"]).unwrap());
+    let listed = |number, names: &[&str]| ListedNames {
+        host: host(number),
+        names: names.iter().map(|text| name(text)).collect(),
+    };
+    assert_eq!(
+        repo::manual_names(&mut conn).unwrap(),
+        [listed(24, &["photos", "bank"]), listed(3, &["pocket"])]
+    );
+    assert_eq!(
+        repo::manual_name_holder(&mut conn, &name("bank")).unwrap(),
+        Some(name("nas-04"))
+    );
+    assert_eq!(
+        repo::manual_name_holder(&mut conn, &name("files")).unwrap(),
+        None
+    );
+
+    let taken = set(&mut conn, "phone-03", &["handy", "bank"]);
+    assert!(is_unique_violation(taken.map(drop)));
+    assert_eq!(
+        repo::manual_names(&mut conn).unwrap()[1],
+        listed(3, &["pocket"]),
+        "a refused list leaves the old one"
+    );
+
+    assert!(repo::revoke_peer(&mut conn, &name("nas-04"), at(1)).unwrap());
+    assert_eq!(
+        repo::manual_names(&mut conn).unwrap(),
+        [listed(3, &["pocket"])]
+    );
+    assert!(set(&mut conn, "phone-03", &["bank"]).unwrap());
 }
 
 #[test]

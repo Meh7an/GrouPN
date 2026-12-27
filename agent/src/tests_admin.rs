@@ -174,6 +174,90 @@ async fn test_unreachable_server_is_server_unreachable() {
     );
 }
 
+fn set_names() -> v1::CreateAdminChallengeRequest {
+    let action = v1::admin_action::SetPeerNames {
+        name: "nas-04".to_owned(),
+        names: vec!["bank".to_owned()],
+    };
+    v1::CreateAdminChallengeRequest {
+        action: Some(v1::AdminAction {
+            action: Some(v1::admin_action::Action::SetPeerNames(action)),
+        }),
+    }
+}
+
+#[tokio::test]
+async fn test_names_for_a_hub_that_is_too_old_are_refused_before_a_challenge() {
+    let older = json!({"peers": []}).to_string();
+    let stub = stub::serve(vec![("200 OK", older)]).await;
+    let (service, _state) = service(Companion::new(stub.address)).await;
+    let response = service
+        .create_admin_challenge(Request::new(set_names()))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::create_admin_challenge_response::Result::Error(error)) = response.result else {
+        panic!("expected a refusal: {response:?}");
+    };
+    let contract::Error::Agent(AgentError::ApplyFailed { detail }) =
+        contract::Error::try_from(error).unwrap()
+    else {
+        panic!("expected a sentence");
+    };
+    assert!(detail.contains("too old for names set by hand"), "{detail}");
+    let seen = stub.seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].line, "GET /v1/peers HTTP/1.1");
+}
+
+#[tokio::test]
+async fn test_names_for_a_hub_that_takes_them_get_their_challenge() {
+    let newer = json!({"peers": [], "names": []}).to_string();
+    let action = json!({"action": "set_peer_names", "name": "nas-04", "names": ["bank"]});
+    let answer = json!({"nonce": "0f".repeat(32), "action": action,
+        "issued_at": 1, "expires_at": 61, "message": "text\n"});
+    let stub = stub::serve(vec![("200 OK", newer), ("200 OK", answer.to_string())]).await;
+    let (service, _state) = service(Companion::new(stub.address)).await;
+    let response = service
+        .create_admin_challenge(Request::new(set_names()))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(matches!(
+        response.result,
+        Some(v1::create_admin_challenge_response::Result::Challenge(_))
+    ));
+    let seen = stub.seen.lock().unwrap();
+    assert_eq!(seen[1].body, json!({"action": action}).to_string());
+}
+
+#[tokio::test]
+async fn test_audit_log_of_a_newer_hub_is_read_but_for_what_is_unknown() {
+    let log = json!({"entries": [
+        {"at": 6, "action": {"action": "added_later", "name": "nas-04"},
+            "signer": null, "outcome": {"result": "done"}},
+        {"at": 5, "action": {"action": "unlock"},
+            "signer": null, "outcome": {"result": "done"}},
+    ]});
+    let stub = stub::serve(vec![("200 OK", log.to_string())]).await;
+    let (service, _state) = service(Companion::new(stub.address)).await;
+    let response = service
+        .get_audit_log(Request::new(v1::GetAuditLogRequest { limit: 0 }))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(v1::get_audit_log_response::Result::Log(log)) = response.result else {
+        panic!("expected the log: {response:?}");
+    };
+    assert_eq!(log.entries.len(), 2);
+    assert!(log.entries[0].action.is_none());
+    assert!(log.entries[1].action.is_some());
+    assert_eq!(
+        stub.seen.lock().unwrap()[0].line,
+        "GET /v1/admin/audit?newer=true HTTP/1.1"
+    );
+}
+
 #[tokio::test]
 async fn test_malformed_signature_never_reaches_the_server() {
     let (service, _state) = service(Companion::new(UNUSED)).await;

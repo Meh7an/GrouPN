@@ -611,10 +611,15 @@ message Presence {
 message PeerStatus {
   Peer peer = 1;
   Presence presence = 2;
+  // The names the hub's admin gave it besides its own, in the admin's order (revision 30).
+  repeated string manual_names = 3;
 }
 
 message PeerList {
   repeated PeerStatus peers = 1;
+  // Whether the hub takes names set by hand (AdminAction.SetPeerNames). False from one that is
+  // too old: offer no way to set them then (revision 30).
+  bool takes_manual_names = 2;
 }
 
 // How a hub's part of a device list stands (revision 27).
@@ -702,6 +707,12 @@ message PeerNameEntry {
   // Whether the name without the hub's leads to this device. It leads to another when a hub
   // before this one has a peer of the same name.
   bool short = 6;
+  // The peer's own name on this hub (revision 30). `name` is another one when the hub's admin gave
+  // it by hand; both work the same. Empty from an older agent: the same as `name`.
+  string peer = 7;
+  // The first address of the peer's device, as in Device.addresses (revision 30): short names lead
+  // there. Entries with the same one are one device. Empty from an older agent.
+  string device_address = 8;
 }
 
 // The names of this device and its hubs' peers (revision 29).
@@ -709,7 +720,8 @@ message PeerNameList {
   // What the full names end in: "groupn.internal".
   string zone = 1;
   NameSupport support = 2;
-  // Hub by hub, the selected one first; on each, this device comes first.
+  // Hub by hub, the selected one first; on each, this device comes first. A peer's names set by
+  // hand follow its own.
   repeated PeerNameEntry entries = 3;
 }
 
@@ -1164,6 +1176,12 @@ message AdminAction {
     string name = 1;
     bool groupn_app = 2;
   }
+  // Replaces the names a peer has besides its own, at most 8; none takes them all away. A name is
+  // refused as taken while any peer of the hub has it, as its own or set by hand (revision 30).
+  message SetPeerNames {
+    string name = 1;
+    repeated string names = 2;
+  }
 
   oneof action {
     Unlock unlock = 1;
@@ -1175,6 +1193,7 @@ message AdminAction {
     SetRealitySni set_reality_sni = 7;
     SetCdn set_cdn = 8;
     SetPhoneApp set_phone_app = 9;
+    SetPeerNames set_peer_names = 10;
   }
 }
 
@@ -1222,6 +1241,10 @@ message AdminOutcome {
     string name = 1;
     bool groupn_app = 2;
   }
+  // Revision 30.
+  message PeerNamesSet {
+    string name = 1;
+  }
   message SettingsChanged {
     // The root command the hub needs next, set when the CDN fallback turned on or off
     // (revision 6). Until it runs, the server refuses further changes to the hub.
@@ -1237,6 +1260,7 @@ message AdminOutcome {
     PeerServicesSet peer_services_set = 6;
     SettingsChanged settings_changed = 7;
     PhoneAppSet phone_app_set = 8;
+    PeerNamesSet peer_names_set = 9;
   }
 }
 
@@ -1270,7 +1294,8 @@ message AuditOutcome {
   }
 }
 
-// One line of the audit log.
+// One line of the audit log. Since revision 30, an agent older than the hub leaves `action`, or a
+// refusal's `reason`, unset when it does not know it, instead of failing the whole log.
 message AuditEntry {
   google.protobuf.Timestamp at = 1;
   AdminAction action = 2;

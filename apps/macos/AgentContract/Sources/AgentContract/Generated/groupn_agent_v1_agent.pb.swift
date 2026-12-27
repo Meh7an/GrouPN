@@ -2668,6 +2668,9 @@ public nonisolated struct Groupn_Agent_V1_PeerStatus: Sendable {
   /// Clears the value of `presence`. Subsequent reads from it will return its default value.
   public mutating func clearPresence() {self._presence = nil}
 
+  /// The names the hub's admin gave it besides its own, in the admin's order (revision 30).
+  public var manualNames: [String] = []
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2682,6 +2685,10 @@ public nonisolated struct Groupn_Agent_V1_PeerList: Sendable {
   // methods supported on all messages.
 
   public var peers: [Groupn_Agent_V1_PeerStatus] = []
+
+  /// Whether the hub takes names set by hand (AdminAction.SetPeerNames). False from one that is
+  /// too old: offer no way to set them then (revision 30).
+  public var takesManualNames: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2821,6 +2828,14 @@ public nonisolated struct Groupn_Agent_V1_PeerNameEntry: Sendable {
   /// before this one has a peer of the same name.
   public var short: Bool = false
 
+  /// The peer's own name on this hub (revision 30). `name` is another one when the hub's admin gave
+  /// it by hand; both work the same. Empty from an older agent: the same as `name`.
+  public var peer: String = String()
+
+  /// The first address of the peer's device, as in Device.addresses (revision 30): short names lead
+  /// there. Entries with the same one are one device. Empty from an older agent.
+  public var deviceAddress: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2837,7 +2852,8 @@ public nonisolated struct Groupn_Agent_V1_PeerNameList: Sendable {
 
   public var support: Groupn_Agent_V1_NameSupport = .unspecified
 
-  /// Hub by hub, the selected one first; on each, this device comes first.
+  /// Hub by hub, the selected one first; on each, this device comes first. A peer's names set by
+  /// hand follow its own.
   public var entries: [Groupn_Agent_V1_PeerNameEntry] = []
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3809,6 +3825,14 @@ public nonisolated struct Groupn_Agent_V1_AdminAction: Sendable {
     set {action = .setPhoneApp(newValue)}
   }
 
+  public var setPeerNames: Groupn_Agent_V1_AdminAction.SetPeerNames {
+    get {
+      if case .setPeerNames(let v)? = action {return v}
+      return Groupn_Agent_V1_AdminAction.SetPeerNames()
+    }
+    set {action = .setPeerNames(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Action: Equatable, Sendable {
@@ -3821,6 +3845,7 @@ public nonisolated struct Groupn_Agent_V1_AdminAction: Sendable {
     case setRealitySni(Groupn_Agent_V1_AdminAction.SetRealitySni)
     case setCdn(Groupn_Agent_V1_AdminAction.SetCdn)
     case setPhoneApp(Groupn_Agent_V1_AdminAction.SetPhoneApp)
+    case setPeerNames(Groupn_Agent_V1_AdminAction.SetPeerNames)
 
   }
 
@@ -3973,6 +3998,22 @@ public nonisolated struct Groupn_Agent_V1_AdminAction: Sendable {
     public init() {}
   }
 
+  /// Replaces the names a peer has besides its own, at most 8; none takes them all away. A name is
+  /// refused as taken while any peer of the hub has it, as its own or set by hand (revision 30).
+  public nonisolated struct SetPeerNames: Sendable {
+    // SwiftProtobuf.Message conformance is added in an extension below. See the
+    // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+    // methods supported on all messages.
+
+    public var name: String = String()
+
+    public var names: [String] = []
+
+    public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+    public init() {}
+  }
+
   public init() {}
 }
 
@@ -4097,6 +4138,14 @@ public nonisolated struct Groupn_Agent_V1_AdminOutcome: Sendable {
     set {outcome = .phoneAppSet(newValue)}
   }
 
+  public var peerNamesSet: Groupn_Agent_V1_AdminOutcome.PeerNamesSet {
+    get {
+      if case .peerNamesSet(let v)? = outcome {return v}
+      return Groupn_Agent_V1_AdminOutcome.PeerNamesSet()
+    }
+    set {outcome = .peerNamesSet(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Outcome: Equatable, Sendable {
@@ -4108,6 +4157,7 @@ public nonisolated struct Groupn_Agent_V1_AdminOutcome: Sendable {
     case peerServicesSet(Groupn_Agent_V1_AdminOutcome.PeerServicesSet)
     case settingsChanged(Groupn_Agent_V1_AdminOutcome.SettingsChanged)
     case phoneAppSet(Groupn_Agent_V1_AdminOutcome.PhoneAppSet)
+    case peerNamesSet(Groupn_Agent_V1_AdminOutcome.PeerNamesSet)
 
   }
 
@@ -4242,6 +4292,19 @@ public nonisolated struct Groupn_Agent_V1_AdminOutcome: Sendable {
     public init() {}
   }
 
+  /// Revision 30.
+  public nonisolated struct PeerNamesSet: Sendable {
+    // SwiftProtobuf.Message conformance is added in an extension below. See the
+    // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+    // methods supported on all messages.
+
+    public var name: String = String()
+
+    public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+    public init() {}
+  }
+
   public nonisolated struct SettingsChanged: Sendable {
     // SwiftProtobuf.Message conformance is added in an extension below. See the
     // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -4343,7 +4406,8 @@ public nonisolated struct Groupn_Agent_V1_AuditOutcome: Sendable {
   public init() {}
 }
 
-/// One line of the audit log.
+/// One line of the audit log. Since revision 30, an agent older than the hub leaves `action`, or a
+/// refusal's `reason`, unset when it does not know it, instead of failing the whole log.
 public nonisolated struct Groupn_Agent_V1_AuditEntry: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -10006,7 +10070,7 @@ nonisolated extension Groupn_Agent_V1_Presence.Offline: SwiftProtobuf.Message, S
 
 nonisolated extension Groupn_Agent_V1_PeerStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PeerStatus"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}peer\0\u{1}presence\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}peer\0\u{1}presence\0\u{3}manual_names\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -10016,6 +10080,7 @@ nonisolated extension Groupn_Agent_V1_PeerStatus: SwiftProtobuf.Message, SwiftPr
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularMessageField(value: &self._peer) }()
       case 2: try { try decoder.decodeSingularMessageField(value: &self._presence) }()
+      case 3: try { try decoder.decodeRepeatedStringField(value: &self.manualNames) }()
       default: break
       }
     }
@@ -10032,12 +10097,16 @@ nonisolated extension Groupn_Agent_V1_PeerStatus: SwiftProtobuf.Message, SwiftPr
     try { if let v = self._presence {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
     } }()
+    if !self.manualNames.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.manualNames, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Groupn_Agent_V1_PeerStatus, rhs: Groupn_Agent_V1_PeerStatus) -> Bool {
     if lhs._peer != rhs._peer {return false}
     if lhs._presence != rhs._presence {return false}
+    if lhs.manualNames != rhs.manualNames {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -10045,7 +10114,7 @@ nonisolated extension Groupn_Agent_V1_PeerStatus: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Groupn_Agent_V1_PeerList: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PeerList"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}peers\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}peers\0\u{3}takes_manual_names\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -10054,6 +10123,7 @@ nonisolated extension Groupn_Agent_V1_PeerList: SwiftProtobuf.Message, SwiftProt
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeRepeatedMessageField(value: &self.peers) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.takesManualNames) }()
       default: break
       }
     }
@@ -10063,11 +10133,15 @@ nonisolated extension Groupn_Agent_V1_PeerList: SwiftProtobuf.Message, SwiftProt
     if !self.peers.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.peers, fieldNumber: 1)
     }
+    if self.takesManualNames != false {
+      try visitor.visitSingularBoolField(value: self.takesManualNames, fieldNumber: 2)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Groupn_Agent_V1_PeerList, rhs: Groupn_Agent_V1_PeerList) -> Bool {
     if lhs.peers != rhs.peers {return false}
+    if lhs.takesManualNames != rhs.takesManualNames {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -10243,7 +10317,7 @@ nonisolated extension Groupn_Agent_V1_DeviceList: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Groupn_Agent_V1_PeerNameEntry: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PeerNameEntry"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{1}hub\0\u{3}hub_name\0\u{1}address\0\u{1}active\0\u{1}short\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{1}hub\0\u{3}hub_name\0\u{1}address\0\u{1}active\0\u{1}short\0\u{1}peer\0\u{3}device_address\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -10257,6 +10331,8 @@ nonisolated extension Groupn_Agent_V1_PeerNameEntry: SwiftProtobuf.Message, Swif
       case 4: try { try decoder.decodeSingularStringField(value: &self.address) }()
       case 5: try { try decoder.decodeSingularBoolField(value: &self.active) }()
       case 6: try { try decoder.decodeSingularBoolField(value: &self.short) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.peer) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.deviceAddress) }()
       default: break
       }
     }
@@ -10281,6 +10357,12 @@ nonisolated extension Groupn_Agent_V1_PeerNameEntry: SwiftProtobuf.Message, Swif
     if self.short != false {
       try visitor.visitSingularBoolField(value: self.short, fieldNumber: 6)
     }
+    if !self.peer.isEmpty {
+      try visitor.visitSingularStringField(value: self.peer, fieldNumber: 7)
+    }
+    if !self.deviceAddress.isEmpty {
+      try visitor.visitSingularStringField(value: self.deviceAddress, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -10291,6 +10373,8 @@ nonisolated extension Groupn_Agent_V1_PeerNameEntry: SwiftProtobuf.Message, Swif
     if lhs.address != rhs.address {return false}
     if lhs.active != rhs.active {return false}
     if lhs.short != rhs.short {return false}
+    if lhs.peer != rhs.peer {return false}
+    if lhs.deviceAddress != rhs.deviceAddress {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -11669,7 +11753,7 @@ nonisolated extension Groupn_Agent_V1_ServerSettings: SwiftProtobuf.Message, Swi
 
 nonisolated extension Groupn_Agent_V1_AdminAction: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AdminAction"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}unlock\0\u{3}add_peer\0\u{3}revoke_peer\0\u{3}readdress_peer\0\u{3}export_bundle\0\u{3}set_peer_services\0\u{3}set_reality_sni\0\u{3}set_cdn\0\u{3}set_phone_app\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}unlock\0\u{3}add_peer\0\u{3}revoke_peer\0\u{3}readdress_peer\0\u{3}export_bundle\0\u{3}set_peer_services\0\u{3}set_reality_sni\0\u{3}set_cdn\0\u{3}set_phone_app\0\u{3}set_peer_names\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -11794,6 +11878,19 @@ nonisolated extension Groupn_Agent_V1_AdminAction: SwiftProtobuf.Message, SwiftP
           self.action = .setPhoneApp(v)
         }
       }()
+      case 10: try {
+        var v: Groupn_Agent_V1_AdminAction.SetPeerNames?
+        var hadOneofValue = false
+        if let current = self.action {
+          hadOneofValue = true
+          if case .setPeerNames(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.action = .setPeerNames(v)
+        }
+      }()
       default: break
       }
     }
@@ -11840,6 +11937,10 @@ nonisolated extension Groupn_Agent_V1_AdminAction: SwiftProtobuf.Message, SwiftP
     case .setPhoneApp?: try {
       guard case .setPhoneApp(let v)? = self.action else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+    }()
+    case .setPeerNames?: try {
+      guard case .setPeerNames(let v)? = self.action else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
     }()
     case nil: break
     }
@@ -12139,6 +12240,41 @@ nonisolated extension Groupn_Agent_V1_AdminAction.SetPhoneApp: SwiftProtobuf.Mes
   }
 }
 
+nonisolated extension Groupn_Agent_V1_AdminAction.SetPeerNames: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = Groupn_Agent_V1_AdminAction.protoMessageName + ".SetPeerNames"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{1}names\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 2: try { try decoder.decodeRepeatedStringField(value: &self.names) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 1)
+    }
+    if !self.names.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.names, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_AdminAction.SetPeerNames, rhs: Groupn_Agent_V1_AdminAction.SetPeerNames) -> Bool {
+    if lhs.name != rhs.name {return false}
+    if lhs.names != rhs.names {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 nonisolated extension Groupn_Agent_V1_AdminChallenge: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AdminChallenge"
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}nonce\0\u{1}action\0\u{3}issued_at\0\u{3}expires_at\0\u{1}message\0")
@@ -12195,7 +12331,7 @@ nonisolated extension Groupn_Agent_V1_AdminChallenge: SwiftProtobuf.Message, Swi
 
 nonisolated extension Groupn_Agent_V1_AdminOutcome: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AdminOutcome"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}unlocked\0\u{3}peer_added\0\u{3}peer_revoked\0\u{3}peer_readdressed\0\u{3}bundle_exported\0\u{3}peer_services_set\0\u{3}settings_changed\0\u{3}phone_app_set\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}unlocked\0\u{3}peer_added\0\u{3}peer_revoked\0\u{3}peer_readdressed\0\u{3}bundle_exported\0\u{3}peer_services_set\0\u{3}settings_changed\0\u{3}phone_app_set\0\u{3}peer_names_set\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -12307,6 +12443,19 @@ nonisolated extension Groupn_Agent_V1_AdminOutcome: SwiftProtobuf.Message, Swift
           self.outcome = .phoneAppSet(v)
         }
       }()
+      case 9: try {
+        var v: Groupn_Agent_V1_AdminOutcome.PeerNamesSet?
+        var hadOneofValue = false
+        if let current = self.outcome {
+          hadOneofValue = true
+          if case .peerNamesSet(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.outcome = .peerNamesSet(v)
+        }
+      }()
       default: break
       }
     }
@@ -12349,6 +12498,10 @@ nonisolated extension Groupn_Agent_V1_AdminOutcome: SwiftProtobuf.Message, Swift
     case .phoneAppSet?: try {
       guard case .phoneAppSet(let v)? = self.outcome else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
+    }()
+    case .peerNamesSet?: try {
+      guard case .peerNamesSet(let v)? = self.outcome else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
     }()
     case nil: break
     }
@@ -12583,6 +12736,36 @@ nonisolated extension Groupn_Agent_V1_AdminOutcome.PhoneAppSet: SwiftProtobuf.Me
   public static func ==(lhs: Groupn_Agent_V1_AdminOutcome.PhoneAppSet, rhs: Groupn_Agent_V1_AdminOutcome.PhoneAppSet) -> Bool {
     if lhs.name != rhs.name {return false}
     if lhs.groupnApp != rhs.groupnApp {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Groupn_Agent_V1_AdminOutcome.PeerNamesSet: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = Groupn_Agent_V1_AdminOutcome.protoMessageName + ".PeerNamesSet"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Groupn_Agent_V1_AdminOutcome.PeerNamesSet, rhs: Groupn_Agent_V1_AdminOutcome.PeerNamesSet) -> Bool {
+    if lhs.name != rhs.name {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

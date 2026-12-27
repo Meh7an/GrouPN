@@ -7,10 +7,11 @@ use diesel_migrations::MigrationHarness;
 use server::db::{MIGRATIONS, open};
 use tempfile::TempDir;
 
-const TABLES: [&str; 8] = [
+const TABLES: [&str; 9] = [
     "admin_keys",
     "admin_nonces",
     "audit_log",
+    "peer_names",
     "peer_subnets",
     "peers",
     "server_secrets",
@@ -184,6 +185,51 @@ fn test_phone_app_migration_makes_existing_peers_sing_box_and_refuses_other_apps
     );
     conn.run_next_migration(MIGRATIONS).unwrap();
     assert_eq!(apps(&mut conn), [sing_box("desk-01"), sing_box("phone-03")]);
+}
+
+#[test]
+fn test_peer_names_migration_keeps_the_peers_down_and_up_and_refuses_a_name_twice() {
+    let dir = TempDir::new().unwrap();
+    let mut conn =
+        SqliteConnection::establish(dir.path().join("groupn.db").to_str().unwrap()).unwrap();
+    // The nine migrations before the one that adds peer_names.
+    for _ in 0..9 {
+        conn.run_next_migration(MIGRATIONS).unwrap();
+    }
+    sql_query(
+        "INSERT INTO peers (id, name, kind, host, vless_uuid, wg_public_key, created_at) \
+         VALUES (1, 'desk-01', 'node', 2, zeroblob(16), zeroblob(32), 0), \
+                (2, 'phone-03', 'app', 3, randomblob(16), randomblob(32), 0)",
+    )
+    .execute(&mut conn)
+    .unwrap();
+    let peers = |conn: &mut SqliteConnection| -> Vec<String> {
+        sql_query("SELECT name || ' ' || host || ' ' || phone_app AS object FROM peers ORDER BY id")
+            .load::<SchemaObject>(conn)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.object)
+            .collect()
+    };
+    let before = peers(&mut conn);
+    let add = |conn: &mut SqliteConnection, peer: u8, name: &str| {
+        sql_query(format!(
+            "INSERT INTO peer_names (peer_id, name) VALUES ({peer}, '{name}')"
+        ))
+        .execute(conn)
+    };
+    assert!(add(&mut conn, 1, "bank").is_err(), "there is no table yet");
+
+    conn.run_next_migration(MIGRATIONS).unwrap();
+    assert_eq!(peers(&mut conn), before);
+    add(&mut conn, 1, "bank").unwrap();
+    assert!(add(&mut conn, 2, "bank").is_err());
+
+    conn.revert_last_migration(MIGRATIONS).unwrap();
+    assert_eq!(peers(&mut conn), before);
+    conn.run_next_migration(MIGRATIONS).unwrap();
+    assert_eq!(peers(&mut conn), before);
+    add(&mut conn, 2, "bank").unwrap();
 }
 
 #[test]

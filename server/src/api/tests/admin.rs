@@ -481,6 +481,107 @@ async fn test_audit_log_needs_a_recent_unlock_by_a_listed_key() {
     assert_eq!(admin.audit_log(DESK).await.code(), "admin_only");
 }
 
+fn set_names(peer: &str, names: &[&str]) -> Value {
+    json!({"action": "set_peer_names", "name": peer, "names": names})
+}
+
+#[tokio::test]
+async fn test_names_set_by_hand_are_listed_with_the_peers_and_leave_the_hub_alone() {
+    let admin = admin_api("base");
+    let before = admin.api.get(paths::PEERS, PHONE).await;
+    assert_eq!(before.body["names"], json!([]), "this hub takes names");
+
+    let reply = admin
+        .signed(set_names("laptop-02", &["bank", "files"]))
+        .await;
+    assert_eq!(
+        reply.body,
+        json!({"outcome": "peer_names_set", "name": "laptop-02"})
+    );
+    assert!(admin.api.state.host().take_calls().is_empty());
+    let laptop = repo::find_active_peer(&mut admin.api.conn(), &"laptop-02".parse().unwrap())
+        .unwrap()
+        .unwrap();
+    let listed = admin.api.get(paths::PEERS, PHONE).await;
+    assert_eq!(
+        listed.body["names"],
+        json!([{"host": laptop.peer.host().get(), "names": ["bank", "files"]}])
+    );
+
+    admin.signed(set_names("laptop-02", &[])).await;
+    let after = admin.api.get(paths::PEERS, PHONE).await;
+    assert_eq!(after.body["names"], json!([]));
+}
+
+#[tokio::test]
+async fn test_a_name_stays_with_whoever_has_it_until_it_is_freed() {
+    let admin = admin_api("base");
+    admin.signed(set_names("laptop-02", &["bank"])).await;
+
+    let add = json!({"action": "add_peer",
+        "peer": {"name": "bank", "kind": "node", "host": 40, "subnets": []}});
+    for taken in [
+        add.clone(),
+        set_names("phone-03", &["bank"]),
+        set_names("phone-03", &["laptop-02"]),
+        set_names("laptop-02", &["laptop-02"]),
+    ] {
+        let reply = admin.challenge(taken.clone(), DESK).await;
+        assert_eq!(reply.code(), "name_taken", "{taken}");
+    }
+    for refused in [
+        set_names("phone-03", &["wpad"]),
+        set_names("phone-03", &["handy", "handy"]),
+        set_names(
+            "phone-03",
+            &["a", "b", "c", "d", "e", "f", "g", "h", "too-many"],
+        ),
+        set_names("phone-03", &["Bank"]),
+    ] {
+        let reply = admin.challenge(refused.clone(), DESK).await;
+        assert_eq!(reply.code(), "invalid", "{refused}");
+    }
+    let nobody = admin.challenge(set_names("nobody-09", &[]), DESK).await;
+    assert_eq!(nobody.code(), "peer_not_found");
+
+    let kept = admin
+        .signed(set_names("laptop-02", &["files", "bank"]))
+        .await;
+    assert_eq!(kept.status, StatusCode::OK, "its own names do not clash");
+    admin
+        .signed(json!({"action": "revoke_peer", "name": "laptop-02"}))
+        .await;
+    assert_eq!(admin.signed(add).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_audit_log_leaves_out_what_an_older_agent_cannot_read() {
+    let admin = admin_api("base");
+    admin.signed(unlock()).await;
+    admin.signed(set_names("laptop-02", &["bank"])).await;
+
+    let older = admin.audit_log(DESK).await;
+    let entries = older.body["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["action"], unlock());
+
+    let path = format!("{}?limit=5&newer=true", paths::AUDIT_LOG);
+    let newer = admin.api.get(&path, DESK).await;
+    assert_eq!(newer.status, StatusCode::OK, "{:?}", newer.body);
+    let entries = newer.body["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["action"], set_names("laptop-02", &["bank"]));
+    assert_eq!(admin.api.audit().len(), 2, "the hub keeps every entry");
+
+    let later = format!("{}?limit=5&added_later=1", paths::AUDIT_LOG);
+    let reply = admin.api.get(&later, DESK).await;
+    assert_eq!(
+        reply.status,
+        StatusCode::OK,
+        "a query field a hub does not know is ignored, as `newer` is by older hubs"
+    );
+}
+
 #[tokio::test]
 async fn test_settings_need_a_recent_unlock_and_show_the_cdn() {
     let admin = admin_api("cdn-edge-subnets");

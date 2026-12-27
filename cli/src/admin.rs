@@ -69,6 +69,9 @@ enum AdminCommand {
     /// Replaces the services a peer announces, as `tcp/22=SSH` or `tcp/22=SSH@full` (the level
     /// peers get by default: lan, internet or full); none withdraws them all.
     Services { name: String, services: Vec<String> },
+    /// Replaces the names a peer has besides its own, at most 8; none removes them all. Peers are
+    /// reached by them as by their own: `groupn names` lists both.
+    Names { name: String, names: Vec<String> },
     /// Changes the site REALITY borrows; every device needs its new profile.
     Sni { domain: String },
     /// Sets up, changes or removes the CDN fallback.
@@ -165,6 +168,16 @@ pub async fn run(client: &mut Client, args: AdminArgs) -> Result<()> {
                     .iter()
                     .map(|text| parse_service(text))
                     .collect::<Result<_>>()?,
+            },
+            None,
+        ),
+        AdminCommand::Names { name, names } => (
+            AdminAction::SetPeerNames {
+                name: name.parse()?,
+                names: names
+                    .iter()
+                    .map(|name| name.parse())
+                    .collect::<Result<_, _>>()?,
             },
             None,
         ),
@@ -396,6 +409,10 @@ fn report(outcome: v1::AdminOutcome, overlay: Overlay, out: Option<&Path>) -> Re
             }
         }
         Outcome::PeerServicesSet(set) => println!("set the services of {}", set.name),
+        Outcome::PeerNamesSet(set) => println!(
+            "set the names of {}; every device learns them within a minute or so",
+            set.name
+        ),
         Outcome::PhoneAppSet(set) if set.groupn_app => println!(
             "{} now runs GrouPN; show its code with `groupn admin bundle {} --qr`",
             set.name, set.name

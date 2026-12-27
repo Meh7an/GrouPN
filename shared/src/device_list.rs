@@ -71,6 +71,8 @@ pub struct DeviceList {
 pub struct ProvenPeer {
     pub place: DeviceAddress,
     pub device: Option<DeviceId>,
+    /// The names the hub's admin gave it besides its own (v0.3 M5.1).
+    pub names: Vec<PeerName>,
 }
 
 /// Makes one entry of each device among `peers`, which come in the hubs' order. They are sorted
@@ -82,7 +84,7 @@ pub fn merge(peers: Vec<ProvenPeer>) -> Vec<Device> {
     let ambiguous = listed_twice(&peers);
     let mut places: Vec<Vec<DeviceAddress>> = Vec::new();
     let mut known: BTreeMap<DeviceId, usize> = BTreeMap::new();
-    for ProvenPeer { place, device } in peers {
+    for ProvenPeer { place, device, .. } in peers {
         match device.filter(|device| !ambiguous.contains(device)) {
             Some(device) => {
                 let index = *known.entry(device).or_insert(places.len());
@@ -206,6 +208,7 @@ mod tests {
                 presence,
             },
             device,
+            names: Vec::new(),
         }
     }
 

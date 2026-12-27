@@ -388,5 +388,13 @@ public sealed class AdminTests
         };
         Assert.AreEqual(
             "Switch phone-03 to the sing-box app", AuditText.Action(back, done: false));
+
+        var named = new AdminAction
+        {
+            SetPeerNames = new AdminAction.Types.SetPeerNames { Name = "nas-04", Names = { "bank" } },
+        };
+        Assert.AreEqual("Changed the names of nas-04", AuditText.Action(named, done: true));
+        Assert.AreEqual(
+            "An admin change this app doesn't know", AuditText.Action(null, done: true));
     }
 }

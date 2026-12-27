@@ -17,11 +17,12 @@ use ipc::PeerInfo;
 use router::{AppGroup, PeerNaming, PhysicalPath};
 use shared::{
     AccessLevel, AdapterException, AdapterExceptions, AdapterId, AdapterRule, AdapterRuleEntry,
-    AdapterRules, AddressLease, AdminOutcome, AgentStatus, AppId, ClientProfile, ConnectionState,
-    DeviceKind, DomainMatch, Exit, HubProfile, LocalService, MAX_EXCEPTION_ADAPTERS, Overlay, Peer,
-    PeerName, PeerStatus, Profile, ProfileConflict, ProfileId, ProfileName, ProfileStatus,
-    Protocol, RULES_FILE_NAME, RoutingRule, RuleError, RuleImport, RuleListKind, RuleLists,
-    Selection, ServiceLevelOverride, ServiceSpec, Timestamp, ValidationError,
+    AdapterRules, AddressLease, AdminAction, AdminOutcome, AgentStatus, AppId, ClientProfile,
+    ConnectionState, DeviceKind, DomainMatch, Exit, HubProfile, LocalService,
+    MAX_EXCEPTION_ADAPTERS, Overlay, Peer, PeerName, PeerStatus, Profile, ProfileConflict,
+    ProfileId, ProfileName, ProfileStatus, Protocol, RULES_FILE_NAME, RoutingRule, RuleError,
+    RuleImport, RuleListKind, RuleLists, Selection, ServiceLevelOverride, ServiceSpec, Timestamp,
+    ValidationError,
     api::{
         AddressChangeRequest, AdminChallengeRequest, ApiError, Exits, FreeAddresses, PeerList,
         ServiceList, SetServices, SignedAdminAction, check_services,
@@ -500,7 +501,7 @@ impl AgentService {
         if now.as_ref().map(place) != Some((id, own)) {
             return;
         }
-        let peers = peers::proven(id, Overlay::containing(own), own, list);
+        let peers = peers::proven(id, Overlay::containing(own), list);
         self.keep_names(BTreeMap::from([(id, peers)])).await;
     }
 
@@ -653,8 +654,27 @@ impl AgentService {
     ) -> Result<v1::AdminChallenge, Fault> {
         let request = AdminChallengeRequest::try_from(request)?;
         self.check_overlay()?;
+        if matches!(request.action, AdminAction::SetPeerNames { .. }) {
+            self.check_hub_takes_names().await?;
+        }
         let challenge = self.companion().admin_challenge(&request).await?;
         Ok(InOverlay::new(challenge, self.overlay()).into())
+    }
+
+    /// Refuses names set by hand on a hub from before them, whose own answer to the action is a
+    /// parser's message.
+    async fn check_hub_takes_names(&self) -> Result<(), Fault> {
+        if self.companion().peers().await?.names.is_some() {
+            return Ok(());
+        }
+        let hub = self.selected_hub_now();
+        let hub = hub.map_or_else(|| "this hub".to_owned(), |hub| hub.name.to_string());
+        Err(AgentError::ApplyFailed {
+            detail: format!(
+                "{hub} is too old for names set by hand; update groupn-server on the hub first"
+            ),
+        }
+        .into())
     }
 
     async fn run_admin_now(
@@ -664,6 +684,10 @@ impl AgentService {
         let signed = SignedAdminAction::try_from(request)?;
         self.check_overlay()?;
         let outcome = self.companion().run_admin_action(&signed).await?;
+        if matches!(outcome, AdminOutcome::PeerNamesSet { .. }) {
+            // The next round reads the peers again, so the new names answer here at once.
+            self.inner.wake.notify_one();
+        }
         let (files, qr) = match &outcome {
             AdminOutcome::BundleExported { profile } => {
                 (exported_files(profile)?, exported_qr(profile)?)

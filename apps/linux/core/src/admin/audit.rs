@@ -1,7 +1,10 @@
 //! The audit log's wording (design/screens/ScreenAdmin.dc.html): every admin change, who signed
 //! it, and the result, newest first.
 
-use shared::{AdminAction, AuditEntry, AuditOutcome, Overlay, PhoneApp, Timestamp, api::ApiError};
+use shared::{
+    AdminAction, AdminKeyRef, AuditOutcome, LoggedEntry, NewerOutcome, Overlay, PhoneApp,
+    Timestamp, api::ApiError,
+};
 
 use crate::strings;
 
@@ -32,18 +35,42 @@ pub struct AuditRow {
 }
 
 impl AuditRow {
-    /// The line of `entry`, its addresses in the hub's `overlay`.
-    pub fn from_entry(entry: &AuditEntry, overlay: Overlay, clock: &dyn AdminClock) -> Self {
-        let reason = match &entry.outcome {
-            AuditOutcome::Done => None,
-            AuditOutcome::Refused { reason } => Some(reason),
-        };
-        let title = match reason {
-            None => describe(&entry.action, overlay, true),
-            Some(_) => strings::audit_refused(&describe(&entry.action, overlay, false)),
-        };
-        let mut parts = vec![when(entry.at, clock)];
-        if let Some(signer) = &entry.signer {
+    /// The line of `entry`, its addresses in the hub's `overlay`. One a newer hub wrote says so and
+    /// keeps what can be read of it.
+    pub fn from_entry(entry: &LoggedEntry, overlay: Overlay, clock: &dyn AdminClock) -> Self {
+        match entry {
+            LoggedEntry::Known(entry) => {
+                let describe = |done| describe(&entry.action, overlay, done);
+                let (title, reason) = match &entry.outcome {
+                    AuditOutcome::Done => (describe(true), None),
+                    AuditOutcome::Refused { reason } => {
+                        let title = strings::audit_refused(&describe(false));
+                        (title, Some(refusal(reason)))
+                    }
+                };
+                Self::new(title, entry.at, entry.signer.as_ref(), reason, clock)
+            }
+            LoggedEntry::Newer(entry) => {
+                let reason = match entry.outcome {
+                    NewerOutcome::Done => None,
+                    NewerOutcome::Refused => Some(strings::AUDIT_REASON_OTHER),
+                };
+                let title = strings::AUDIT_UNKNOWN_ACTION.to_owned();
+                Self::new(title, entry.at, entry.signer.as_ref(), reason, clock)
+            }
+        }
+    }
+
+    /// A line with `title`, refused when there is a `reason`.
+    fn new(
+        title: String,
+        at: Timestamp,
+        signer: Option<&AdminKeyRef>,
+        reason: Option<&str>,
+        clock: &dyn AdminClock,
+    ) -> Self {
+        let mut parts = vec![when(at, clock)];
+        if let Some(signer) = signer {
             let name = if signer.comment.is_empty() {
                 signer.fingerprint.to_string()
             } else {
@@ -52,7 +79,7 @@ impl AuditRow {
             parts.push(strings::audit_signed_by(&name));
         }
         if let Some(reason) = reason {
-            parts.push(refusal(reason).to_owned());
+            parts.push(reason.to_owned());
         }
         parts.push(
             if reason.is_some() {
@@ -120,6 +147,10 @@ pub fn describe(action: &AdminAction, overlay: Overlay, done: bool) -> String {
             strings::audit_services_changed(name.as_str()),
             strings::audit_services_change(name.as_str()),
         ),
+        AdminAction::SetPeerNames { name, .. } => pick(
+            strings::audit_names_changed(name.as_str()),
+            strings::audit_names_change(name.as_str()),
+        ),
         AdminAction::SetPhoneApp { name, app } => {
             let app = match app {
                 PhoneApp::Groupn => strings::AUDIT_APP_GROUPN,
@@ -166,7 +197,7 @@ pub fn refusal(reason: &ApiError) -> &'static str {
 pub(crate) mod tests {
     use std::{cell::Cell, rc::Rc};
 
-    use shared::{AdminKeyAlgorithm, AdminKeyRef, HostNumber};
+    use shared::{AdminKeyAlgorithm, AuditEntry, HostNumber, NewerEntry};
 
     use super::*;
 
@@ -222,6 +253,7 @@ pub(crate) mod tests {
             }),
             outcome: AuditOutcome::Done,
         };
+        let revoked = LoggedEntry::Known(revoked);
         let row = AuditRow::from_entry(&revoked, Overlay::DEFAULT, &clock);
         assert_eq!(row.title, "Revoked laptop-02");
         assert_eq!(row.detail, "Today 09:50 · signed by you@laptop-07 · done");
@@ -235,6 +267,7 @@ pub(crate) mod tests {
                 reason: ApiError::KeyNotAdmin,
             },
         };
+        let refused = LoggedEntry::Known(refused);
         let row = AuditRow::from_entry(&refused, Overlay::DEFAULT, &clock);
         assert_eq!(row.title, "Unlock refused");
         assert_eq!(
@@ -279,6 +312,23 @@ pub(crate) mod tests {
             describe(&back, Overlay::DEFAULT, false),
             "Switch phone-03 to the sing-box app"
         );
+        let named = AdminAction::SetPeerNames {
+            name: "nas-04".parse().unwrap(),
+            names: vec!["bank".parse().unwrap()],
+        };
+        assert_eq!(
+            describe(&named, Overlay::DEFAULT, true),
+            "Changed the names of nas-04"
+        );
+        let newer = LoggedEntry::Newer(NewerEntry {
+            at: Timestamp::from_unix_seconds(NOW - 600),
+            signer: None,
+            outcome: NewerOutcome::Refused,
+        });
+        let row = AuditRow::from_entry(&newer, Overlay::DEFAULT, &clock);
+        assert_eq!(row.title, "An admin change this app doesn't know");
+        assert_eq!(row.detail, "Today 09:50 · refused by the server · refused");
+        assert!(row.refused);
         assert_eq!(
             when(Timestamp::from_unix_seconds(NOW - 3 * DAY), &clock),
             "12/1/26, 09:00"
