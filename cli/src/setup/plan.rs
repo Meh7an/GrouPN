@@ -113,6 +113,11 @@ pub enum Refusal {
         version: String,
         file: String,
     },
+    /// The hub runs a newer release than the one to install.
+    Older {
+        installed: String,
+        wanted: String,
+    },
     NoAddress,
     NoPeer,
     PortTaken(u16),
@@ -160,6 +165,13 @@ impl fmt::Display for Refusal {
             Self::MissingFile { version, file } => {
                 write!(f, "the release {version} has no {file}")
             }
+            Self::Older { installed, wanted } => write!(
+                f,
+                "the hub runs GrouPN {installed}, and {wanted} is older: it may not read what \
+                 {installed} saved. Update GrouPN on this computer, or name a newer release with \
+                 --release. To go back to what the hub ran before, use --rollback, which puts the \
+                 database of that time back too"
+            ),
             Self::NoAddress => f.write_str(
                 "the SSH destination gives no IPv4 address for the hub; give its public address \
                  with --address",
@@ -241,6 +253,12 @@ pub fn plan(report: &SurveyReport, wanted: &Wanted) -> Result<SetupPlan, Refusal
     let arch = arch(report)?;
     let installed = report.groupn.as_ref();
     let record = installed.and_then(|groupn| groupn.setup.as_ref());
+    if let Some(newer) = newer_installed(report, &wanted.release.version) {
+        return Err(Refusal::Older {
+            installed: newer,
+            wanted: wanted.release.version.clone(),
+        });
+    }
     let mut notes = Vec::new();
     let method = method(report)?;
     let install = if needs_install(report, &wanted.release.version) {
@@ -436,6 +454,32 @@ fn needs_install(report: &SurveyReport, version: &str) -> bool {
         .as_deref()
         .is_some_and(|found| found != version);
     installed != Some(version) || binary_differs
+}
+
+/// The release the host runs when it is newer than `version`: the newest of the setup's record
+/// and the hub binary's own, since either may be behind. The package's version counts only
+/// without them, for the reason [`needs_install`] gives.
+fn newer_installed(report: &SurveyReport, version: &str) -> Option<String> {
+    let groupn = report.groupn.as_ref()?;
+    let wanted = numbers(version)?;
+    let record = groupn.setup.as_ref().map(|record| record.version.as_str());
+    let known = record
+        .into_iter()
+        .chain(groupn.hub_version.as_deref())
+        .filter_map(numbers)
+        .max();
+    let running = known.or_else(|| groupn.server_version.as_deref().and_then(numbers))?;
+    (running > wanted).then(|| running.map(|number| number.to_string()).join("."))
+}
+
+/// `X.Y.Z`, or a package's `X.Y.Z-1`, as numbers that compare.
+fn numbers(version: &str) -> Option<[u32; 3]> {
+    let release = version.split('-').next()?;
+    let parts: Vec<u32> = release
+        .split('.')
+        .map(|part| part.parse().ok())
+        .collect::<Option<_>>()?;
+    parts.try_into().ok()
 }
 
 /// A kept hub's REALITY port and interface: the setup's record, else what the survey saw.
@@ -1040,6 +1084,48 @@ mod tests {
         let mut report = hub_026();
         let groupn = report.groupn.as_mut().unwrap();
         groupn.server_version = Some(format!("{VERSION}-1"));
+        let plan = plan(&report, &wanted()).unwrap();
+        assert!(matches!(plan.install, Some(Install::Deb { .. })));
+    }
+
+    #[test]
+    fn test_a_hub_on_a_newer_release_is_refused_whichever_source_names_it() {
+        let older = |installed: &str| Refusal::Older {
+            installed: installed.to_owned(),
+            wanted: VERSION.to_owned(),
+        };
+        let mut by_binary = hub_026();
+        by_binary.groupn.as_mut().unwrap().hub_version = Some("0.2.10".to_owned());
+        assert_eq!(plan_err(&by_binary, &wanted()), older("0.2.10"));
+
+        let mut by_record = hub_026();
+        by_record.groupn.as_mut().unwrap().setup = Some(SetupRecord {
+            version: "0.3.0".to_owned(),
+            interface: "wg0".to_owned(),
+            overlay: Overlay::DEFAULT,
+            reality_port: 443,
+            firewall: Vec::new(),
+            forwarding: true,
+            front: None,
+        });
+        assert_eq!(plan_err(&by_record, &wanted()), older("0.3.0"));
+
+        let mut by_package = hub_026();
+        let groupn = by_package.groupn.as_mut().unwrap();
+        groupn.hub_version = None;
+        groupn.server_version = Some("0.2.8-1".to_owned());
+        assert_eq!(plan_err(&by_package, &wanted()), older("0.2.8"));
+        let said = older("0.2.8").to_string();
+        assert!(
+            said.contains("0.2.8") && said.contains("--rollback"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn test_a_package_newer_than_its_rolled_back_files_is_not_a_newer_hub() {
+        let mut report = hub_026();
+        report.groupn.as_mut().unwrap().server_version = Some("0.3.0-1".to_owned());
         let plan = plan(&report, &wanted()).unwrap();
         assert!(matches!(plan.install, Some(Install::Deb { .. })));
     }
