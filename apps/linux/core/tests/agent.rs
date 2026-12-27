@@ -581,6 +581,43 @@ async fn test_a_peers_services_are_replaced_by_a_signed_whole_list() {
 }
 
 #[tokio::test]
+async fn test_a_peers_names_are_replaced_by_a_signed_whole_list_and_an_older_hub_says_so() {
+    let admin = private_key(7, "you@laptop-07");
+    let agent = fake(Scenario::Hubs, Duration::from_millis(50))
+        .with_admin_key(&admin.public_key().to_openssh().unwrap())
+        .unwrap();
+    let (gateway, _socket) = serve(agent.clone());
+    let (ssh, _ssh_socket) = start_ssh_agent(admin);
+    let set = || AdminAction::SetPeerNames {
+        name: "nas-04".parse().unwrap(),
+        names: vec!["cloud".parse().unwrap()],
+    };
+    let names = async || {
+        let list = gateway.list_peer_names().await.unwrap().unwrap();
+        let home = list
+            .entries
+            .into_iter()
+            .filter(|entry| entry.peer.as_str() == "nas-04" && entry.hub_name.as_str() == "home");
+        home.map(|entry| entry.name.to_string()).collect::<Vec<_>>()
+    };
+
+    assert_eq!(names().await, ["nas-04", "bank", "files"]);
+    let answer = run_admin(&gateway, &ssh, set()).await;
+    assert_eq!(answer, Ok(AdminDone::Done));
+    assert_eq!(names().await, ["nas-04", "cloud"]);
+
+    agent.set_hub_takes_names("home", false).unwrap();
+    assert_eq!(gateway.list_peers().await.unwrap().names, None);
+    let Err(AdminFailure::Call(old)) = run_admin(&gateway, &ssh, set()).await else {
+        panic!("an older hub takes no names");
+    };
+    assert!(groupn_linux_core::names::describe(&old).starts_with("home is too old"));
+
+    agent.set_names(None);
+    assert_eq!(gateway.list_peer_names().await, Ok(None));
+}
+
+#[tokio::test]
 async fn test_server_settings_are_read_and_a_cdn_change_returns_its_root_step() {
     let (gateway, ssh, _sockets) = admin_fixture();
     let settings = gateway.get_server_settings().await.unwrap();

@@ -34,7 +34,11 @@ struct PeersShown {
     bundles: bool,
     rows: Vec<AdminPeerRow>,
     can_change: bool,
+    can_name: bool,
 }
+
+/// What the menu button of every peer is named with, before the peer's name.
+const PEER_MENU_PREFIX: &str = "peer-menu-";
 
 pub struct AdminPage {
     pub page: adw::NavigationPage,
@@ -65,6 +69,8 @@ pub struct AdminPage {
     add: gtk::Button,
     peers: adw::PreferencesGroup,
     peers_empty: gtk::Label,
+    old_hub: gtk::Box,
+    old_hub_text: gtk::Label,
     signs_note: gtk::Label,
     audit_error: gtk::Label,
     audit: adw::PreferencesGroup,
@@ -206,6 +212,18 @@ impl AdminPage {
         add.connect_clicked(intent::on(sink, Intent::AdminAddPeer));
         let peers = adw::PreferencesGroup::new();
         let peers_empty = label(strings::ADMIN_PEERS_EMPTY, &["dim-label"]);
+        let old_hub_text = label("", &[]);
+        old_hub_text.set_hexpand(true);
+        let old_hub = gtk::Box::builder().spacing(8).visible(false).build();
+        old_hub.append(
+            &gtk::Image::builder()
+                .icon_name("help-about-symbolic")
+                .valign(gtk::Align::Start)
+                .margin_top(2)
+                .accessible_role(gtk::AccessibleRole::Presentation)
+                .build(),
+        );
+        old_hub.append(&old_hub_text);
         let signs_note = label(strings::ADMIN_SIGNS_NOTE, &["dim-label", "caption"]);
         let peers_page = column();
         for widget in [
@@ -216,6 +234,7 @@ impl AdminPage {
             add.upcast_ref(),
             peers.upcast_ref(),
             peers_empty.upcast_ref(),
+            old_hub.upcast_ref(),
             signs_note.upcast_ref(),
         ] {
             peers_page.append(widget);
@@ -269,6 +288,8 @@ impl AdminPage {
             add,
             peers,
             peers_empty,
+            old_hub,
+            old_hub_text,
             signs_note,
             audit_error,
             audit,
@@ -283,7 +304,9 @@ impl AdminPage {
         }
     }
 
-    pub fn render(&self, admin: &AdminModel) {
+    /// `knows_names` says whether the agent knows names of peers; where it does, a hub that takes
+    /// none by hand is an older one.
+    pub fn render(&self, admin: &AdminModel, knows_names: bool) {
         let section = admin.section();
         self.sections.set_visible_child_name(match section {
             Section::Unavailable => "unavailable",
@@ -328,6 +351,11 @@ impl AdminPage {
             });
         }
         self.render_peers(admin, section == Section::Bundles);
+        let old_hub = admin
+            .old_names_hub(knows_names)
+            .filter(|_| section == Section::Peers);
+        self.old_hub.set_visible(old_hub.is_some());
+        self.old_hub_text.set_label(&old_hub.unwrap_or_default());
         self.services.render(admin);
         self.settings.render(admin);
         self.render_audit(admin);
@@ -426,31 +454,46 @@ impl AdminPage {
             bundles,
             rows: admin.peers().to_vec(),
             can_change: admin.can_change(),
+            can_name: admin.can_name_peers(),
         };
         if self.shown_peers.borrow().as_ref() == Some(&shown) {
             return;
         }
+        // Drawing the peers again would drop focus: it goes back to the same peer's menu.
+        let focused = lan_view::focused_key(&self.peers, PEER_MENU_PREFIX);
         for row in self.peer_rows.borrow_mut().drain(..) {
             self.peers.remove(&row);
         }
         self.peers.set_visible(!shown.rows.is_empty());
         for peer in &shown.rows {
-            let row = self.peer_row(peer, bundles, shown.can_change);
+            let row = self.peer_row(peer, &shown);
             self.peers.add(&row);
             self.peer_rows.borrow_mut().push(row.upcast());
         }
         *self.shown_peers.borrow_mut() = Some(shown);
+        if let Some(key) = focused {
+            lan_view::focus_first(&self.peers, &[key]);
+        }
     }
 
-    fn peer_row(&self, peer: &AdminPeerRow, bundles: bool, can_change: bool) -> adw::ActionRow {
+    /// Puts the focus on the peer's menu, which opened the dialog that closed.
+    pub fn focus_peer(&self, peer: &str) {
+        lan_view::focus_first(&self.peers, &[format!("{PEER_MENU_PREFIX}{peer}")]);
+    }
+
+    fn peer_row(&self, peer: &AdminPeerRow, shown: &PeersShown) -> adw::ActionRow {
+        let can_change = shown.can_change;
         let row = adw::ActionRow::builder()
             .title(format!("{} · {}", peer.name, peer.kind_label()))
             .subtitle(peer.detail())
             .subtitle_selectable(true)
             .build();
+        if let Some(also) = peer.also() {
+            lan_view::add_line(&row, &also, &["caption"]);
+        }
         name_row(&row, &peer.accessible_name());
         let suffix = gtk::Box::builder().spacing(6).build();
-        if bundles {
+        if shown.bundles {
             if peer.groupn_app {
                 let show = gtk::Button::builder()
                     .label(strings::ADMIN_SHOW_CODE)
@@ -475,22 +518,22 @@ impl AdminPage {
             suffix.append(&save);
         } else {
             let options = strings::admin_peer_options(&peer.name);
-            lan_view::attach_menu(
-                &row,
-                &suffix,
-                &options,
-                vec![
-                    MenuItem {
-                        label: strings::ADMIN_MOVE.to_owned(),
-                        intent: Intent::AdminMovePeer(peer.name.clone()),
-                    },
-                    MenuItem {
-                        label: strings::ADMIN_REVOKE.to_owned(),
-                        intent: Intent::AdminAskRevoke(peer.name.clone()),
-                    },
-                ],
-                &self.sink,
-            );
+            let names = shown.can_name.then(|| MenuItem {
+                label: strings::ADMIN_NAMES.to_owned(),
+                intent: Intent::AdminShowNames(peer.name.clone()),
+            });
+            let items = names.into_iter().chain([
+                MenuItem {
+                    label: strings::ADMIN_MOVE.to_owned(),
+                    intent: Intent::AdminMovePeer(peer.name.clone()),
+                },
+                MenuItem {
+                    label: strings::ADMIN_REVOKE.to_owned(),
+                    intent: Intent::AdminAskRevoke(peer.name.clone()),
+                },
+            ]);
+            let menu = lan_view::attach_menu(&row, &suffix, &options, items.collect(), &self.sink);
+            menu.set_widget_name(&format!("{PEER_MENU_PREFIX}{}", peer.name));
             suffix.set_sensitive(can_change);
         }
         row.add_suffix(&suffix);

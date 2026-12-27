@@ -7,10 +7,12 @@ use std::net::Ipv4Addr;
 use shared::{
     DeviceKind, Ipv4Network, PeerName, Presence, ProfileId, WgPublicKey,
     device_list::{Device, DeviceAddress, DeviceList, HubListing, ListedHub},
+    peer_names::NameList,
 };
 
 use super::{
-    Phase, TrayPeer,
+    Phase, TrayName, TrayPeer,
+    peer_names::{DeviceNames, Names, also_line},
     rows::{LanSnapshot, ServiceRow},
     text::{self, LanText},
 };
@@ -80,6 +82,8 @@ pub struct PeerRow {
     pub dot: Dot,
     /// "Node · Online · Local network · 1 subnet · 2 services", as [`text::wrapping_line`] has it.
     pub line: String,
+    /// "Also bank, files", for a device with names set by hand.
+    pub also: Option<String>,
     /// The row as a screen reader says it.
     pub accessible_name: String,
 }
@@ -127,6 +131,7 @@ pub struct PeerDetail {
     pub path: Option<String>,
     /// An entry per address where several hubs list peers, in place of `address` and `path`.
     pub entries: Vec<AddressEntry>,
+    pub names: DeviceNames,
     pub subnets: Vec<SubnetGroup>,
     /// "Services", or "Services on home" where several hubs list peers.
     pub services_title: String,
@@ -172,6 +177,8 @@ pub(super) struct Devices<'a> {
     pub list: &'a DeviceList,
     pub hubs: &'a [HubNow],
     pub services: Option<SelectedServices<'a>>,
+    /// The names of every hub's peers; `None` from an agent before there were any.
+    pub names: Option<&'a NameList>,
     pub text: LanText<'a>,
 }
 
@@ -326,17 +333,23 @@ impl<'a> Devices<'a> {
     }
 
     pub fn rows(&self, query: &str) -> Vec<PeerRow> {
+        let query = query.to_lowercase();
         self.list
             .devices
             .iter()
-            .filter(|device| self.matches(device, query))
-            .filter_map(|device| self.row(device))
+            .filter(|device| self.matches(device, &query))
+            .filter_map(|device| self.row(device, &query))
             .collect()
     }
 
-    /// By any name, ignoring case, by any address, and by a hub where hubs are named.
+    /// The names that work with this system.
+    fn working_names(&self) -> Option<Names<'a>> {
+        self.names.and_then(Names::of)
+    }
+
+    /// By any name, ignoring case, by any address, and by a hub where hubs are named. `query` is
+    /// in lower case.
     fn matches(&self, device: &Device, query: &str) -> bool {
-        let query = query.to_lowercase();
         let names = device
             .addresses
             .iter()
@@ -345,14 +358,17 @@ impl<'a> Devices<'a> {
         query.is_empty()
             || std::iter::once(device.name.as_str())
                 .chain(names)
-                .any(|name| name.to_lowercase().contains(&query))
+                .any(|name| name.to_lowercase().contains(query))
             || device
                 .addresses
                 .iter()
-                .any(|place| place.address.to_string().contains(&query))
+                .any(|place| place.address.to_string().contains(query))
+            || self
+                .working_names()
+                .is_some_and(|names| names.matches(device, query))
     }
 
-    fn row(&self, device: &Device) -> Option<PeerRow> {
+    fn row(&self, device: &Device, query: &str) -> Option<PeerRow> {
         let first = device.addresses.first()?;
         let mut parts = vec![
             text::kind_name(device.kind).to_owned(),
@@ -388,7 +404,11 @@ impl<'a> Devices<'a> {
             .collect();
         let left_out = device.addresses.len() - addresses.len();
         let name = device.name.to_string();
+        let also = self
+            .working_names()
+            .and_then(|names| also_line(&names.also(device, query)));
         let mut spoken = vec![name.clone()];
+        spoken.extend(also.clone());
         spoken.extend(parts.iter().cloned());
         spoken.extend(addresses.iter().map(|shown| match &shown.hub {
             Some(hub) => strings::on_hub(&shown.address, hub),
@@ -402,6 +422,7 @@ impl<'a> Devices<'a> {
             more: (left_out > 0).then(|| strings::more_addresses(left_out)),
             dot: Dot::of(device.presence),
             line: text::wrapping_line(&parts),
+            also,
             accessible_name: spoken.join(strings::NAME_SEPARATOR),
         })
     }
@@ -450,6 +471,16 @@ impl<'a> Devices<'a> {
         })
     }
 
+    /// "nas-04 · Online", which copies the name; `None` for a device without one that answers.
+    pub fn tray_name(&self, device: &Device) -> Option<TrayName> {
+        let name = self.working_names()?.first(device)?;
+        let presence = self.text.device_presence_line(device.presence);
+        Some(TrayName {
+            label: [name.as_str(), &presence].join(strings::LINE_SEPARATOR),
+            name,
+        })
+    }
+
     // A peer's page
 
     pub fn detail(&self, device: &Device) -> PeerDetail {
@@ -489,6 +520,11 @@ impl<'a> Devices<'a> {
                     .collect()
             } else {
                 Vec::new()
+            },
+            names: match (self.names, self.working_names()) {
+                (_, Some(names)) => names.page(device),
+                (Some(_), None) => DeviceNames::Unsupported,
+                (None, None) => DeviceNames::None,
             },
             subnets: self.subnets(device),
             services_title: match selected.filter(|_| names_hubs && place.is_some()) {

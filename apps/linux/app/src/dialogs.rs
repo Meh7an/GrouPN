@@ -740,7 +740,7 @@ pub fn revoke_dialog(row: &AdminPeerRow, sink: &Sink) -> adw::AlertDialog {
         .heading(strings::admin_revoke_title(&row.name))
         .body(format!(
             "{}\n\n{}",
-            strings::admin_revoke_body(&row.name),
+            row.revoke_body(),
             strings::ADMIN_SIGNS_NOTE
         ))
         .close_response(CANCEL)

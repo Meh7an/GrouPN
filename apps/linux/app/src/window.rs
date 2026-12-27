@@ -394,7 +394,11 @@ impl Window {
         self.services.set_stacked(self.large.get());
         self.rules.set_stacked(self.large.get());
         self.hubs.set_stacked(self.large.get());
-        self.status.render(&shell.status, &shell.adapter_names);
+        self.status.render(
+            &shell.status,
+            &shell.adapter_names,
+            shell.lan.own_name().as_deref(),
+        );
         self.peers.render(&shell.lan);
         self.services.render(&shell.lan, &shell.local);
         self.rules.render(shell);
@@ -402,7 +406,7 @@ impl Window {
         self.hubs.render(&shell.hubs, shell.rules.lists());
         self.peer.render(&shell.lan);
         self.local.render(&shell.local);
-        self.admin.render(&shell.admin);
+        self.admin.render(&shell.admin, shell.lan.knows_names());
         self.diagnostics
             .render(&shell.diagnostics, shell.can_export_diagnostics());
         self.first_run.render(&shell.first_run);

@@ -11,6 +11,7 @@
 //! answer back (`finish_*`). The lists to read next wait in [`AdminModel::take_reads`].
 
 pub mod audit;
+pub mod peer_names;
 pub mod peers;
 pub mod services;
 pub mod settings;
@@ -21,13 +22,15 @@ use contract::{
     v1::{ExportedFile, QrCode},
 };
 use shared::{
-    AdminAction, AgentStatus, ConnectionState, Overlay, PeerName, Profile, ProfileId, Timestamp,
+    AdminAction, AgentStatus, ConnectionState, Overlay, PeerName, PeerStatus, Profile, ProfileId,
+    Timestamp,
     api::{AdminSettings, ApiError, AuditLog, FreeAddresses, PeerList, ServiceList},
 };
 
 use self::settings::Change;
 pub use self::{
     audit::{AdminClock, AuditRow},
+    peer_names::{EditedName, NamesForm},
     peers::{AddPeerForm, AdminPeerRow, HostField, MoveForm},
     services::{AdminServiceRow, AdminServices, ServicesPeerRow},
     settings::{CdnForm, ServerSettings, SniForm},
@@ -244,6 +247,11 @@ pub struct AdminModel {
     pub add_form: Option<AddPeerForm>,
     /// The Move dialog while it is open.
     pub move_form: Option<MoveForm>,
+    /// The Names dialog while it is open.
+    pub names_form: Option<NamesForm>,
+    /// Whether the hub takes names set by hand; an older one does not. `None` before its peers
+    /// were read.
+    takes_names: Option<bool>,
     /// The peer the Revoke confirmation asks about while it is open.
     revoking: Option<AdminPeerRow>,
 
@@ -262,6 +270,8 @@ pub struct AdminModel {
     hub: Option<ProfileId>,
     /// Its name, where there are several hubs.
     hub_name: Option<String>,
+    /// Its name, also where it is the only one.
+    selected_name: Option<String>,
     /// The unlock on its way was asked of a hub that is no longer the selected one.
     unlock_is_stale: bool,
 }
@@ -302,6 +312,8 @@ impl AdminModel {
             code: None,
             add_form: None,
             move_form: None,
+            names_form: None,
+            takes_names: None,
             revoking: None,
             audit: Vec::new(),
             audit_loaded: false,
@@ -312,6 +324,7 @@ impl AdminModel {
             overlay: Overlay::DEFAULT,
             hub: None,
             hub_name: None,
+            selected_name: None,
             unlock_is_stale: false,
         }
     }
@@ -503,6 +516,7 @@ impl AdminModel {
         self.hub_name = selected
             .filter(|_| status.profiles.len() > 1)
             .map(|hub| hub.name.to_string());
+        self.selected_name = selected.map(|hub| hub.name.to_string());
         let hub = selected.map(|hub| hub.id);
         if hub == self.hub {
             return;
@@ -514,6 +528,7 @@ impl AdminModel {
         }
         self.unlock_is_stale = self.unlocking;
         self.close_dialogs();
+        self.takes_names = None;
         self.peers.clear();
         self.peers_error = None;
         self.notice = None;
@@ -710,16 +725,98 @@ impl AdminModel {
     pub fn finish_load_peers(&mut self, answer: Result<PeerList, CallFailure>) {
         match answer {
             Ok(list) => {
+                let names_of = |status: &PeerStatus| {
+                    let given = list.names.iter().flatten();
+                    given
+                        .filter(|given| given.host == status.peer.host())
+                        .flat_map(|given| given.names.iter().cloned())
+                        .collect()
+                };
                 let mut rows: Vec<AdminPeerRow> = list
                     .peers
                     .iter()
-                    .map(|status| AdminPeerRow::from_status(status, self.overlay))
+                    .map(|status| AdminPeerRow::from_status(status, names_of(status), self.overlay))
                     .collect();
                 rows.sort_by_key(|row| row.host);
+                self.takes_names = Some(list.names.is_some());
                 self.peers = rows;
                 self.peers_error = None;
+                if let Some(form) = &mut self.names_form {
+                    form.finish_read(Ok(&self.peers));
+                }
             }
-            Err(failure) => self.peers_error = Some(names::describe(&failure)),
+            Err(failure) => {
+                let reason = names::describe(&failure);
+                if let Some(form) = &mut self.names_form {
+                    form.finish_read(Err(&reason));
+                }
+                self.peers_error = Some(reason);
+            }
+        }
+    }
+
+    /// Whether a peer's menu has Names….
+    pub fn can_name_peers(&self) -> bool {
+        self.takes_names == Some(true)
+    }
+
+    /// The line under the peers for a hub from before names set by hand; `None` for one that takes
+    /// them, and with an agent that does not know names itself (`knows_names`).
+    pub fn old_names_hub(&self, knows_names: bool) -> Option<String> {
+        let hub = self.selected_name.as_deref()?;
+        (knows_names && self.takes_names == Some(false)).then(|| strings::admin_names_old_hub(hub))
+    }
+
+    /// Opens Names for a peer, and reads the hub's list again for it.
+    pub fn open_names(&mut self, name: &str) {
+        if !self.can_change() || !self.can_name_peers() || self.section != Section::Peers {
+            return;
+        }
+        let row = self.peers.iter().find(|row| row.name == name);
+        let (Some(row), Some(hub)) = (row, &self.selected_name) else {
+            return;
+        };
+        self.names_form = NamesForm::new(row, hub, &self.peers);
+        self.want(AdminRead::Peers);
+    }
+
+    /// Signs the peer's whole list of names once, a typed one included.
+    pub fn begin_save_names(&mut self) -> Option<AdminRequest> {
+        if self.busy {
+            return None;
+        }
+        let action = self.names_form.as_mut()?.begin_save()?;
+        match self.request(action) {
+            Ok(request) => {
+                self.busy = true;
+                Some(request)
+            }
+            Err(reason) => {
+                if let Some(form) = &mut self.names_form {
+                    form.refuse(None, reason);
+                }
+                None
+            }
+        }
+    }
+
+    /// On success the dialog closes. A name another peer took meanwhile is marked in the list, once
+    /// the hub's list says who has it; any other refusal shows above it.
+    pub fn finish_save_names(&mut self, peer: &str, answer: &AdminAnswer) {
+        self.busy = false;
+        self.settle(answer);
+        match (answer, &mut self.names_form) {
+            (Ok(_), _) => {
+                self.notice = Some(strings::audit_names_changed(peer));
+                self.names_form = None;
+                self.want(AdminRead::Peers);
+            }
+            (Err(failure), Some(form)) => {
+                if form.refuse(server_refusal(failure), describe(failure)) {
+                    self.want(AdminRead::Peers);
+                }
+            }
+            (Err(failure), None) => self.peers_error = Some(describe(failure)),
         }
     }
 
@@ -816,7 +913,12 @@ impl AdminModel {
             Err(failure) => {
                 let reason = describe_in(failure, self.overlay);
                 match server_refusal(failure) {
-                    Some(ApiError::NameTaken { .. }) => form.refuse_name(reason),
+                    Some(ApiError::NameTaken { name }) => {
+                        form.refuse_name(match peer_names::owner(&self.peers, name) {
+                            Some(peer) => strings::error_name_used(name.as_str(), peer),
+                            None => reason,
+                        });
+                    }
                     Some(ApiError::AddressTaken { .. }) => form.host.refuse(reason),
                     _ => form.error = Some(reason),
                 }
@@ -1244,6 +1346,7 @@ impl AdminModel {
     fn close_dialogs(&mut self) {
         self.add_form = None;
         self.move_form = None;
+        self.names_form = None;
         self.revoking = None;
         self.services.close_editor();
         self.settings.close_dialogs();
@@ -1310,9 +1413,10 @@ fn server_refusal(failure: &AdminFailure) -> Option<&ApiError> {
 
 #[cfg(test)]
 mod tests {
+    use contract::AgentError;
     use shared::{
         DeviceKind, Exit, HostNumber, Peer, PeerStatus, Presence, Selection,
-        api::{AuditLog, FreeAddresses},
+        api::{AuditLog, FreeAddresses, ListedNames},
     };
 
     use super::{audit::tests::MovableClock, ssh::tests::test_key, *};
@@ -1695,6 +1799,308 @@ mod tests {
         assert!(form.host.error().unwrap().contains("desk-01"));
         assert_eq!(form.error(), None);
         assert!(admin.can_change());
+    }
+
+    fn peer_name(text: &str) -> PeerName {
+        text.parse().unwrap()
+    }
+
+    /// The sample peers with names set by hand, by host number.
+    fn named_peers(given: &[(u8, &[&str])]) -> PeerList {
+        PeerList {
+            names: Some(
+                given
+                    .iter()
+                    .map(|(number, names)| ListedNames {
+                        host: host(*number),
+                        names: names.iter().map(|name| peer_name(name)).collect(),
+                    })
+                    .collect(),
+            ),
+            ..sample_peers()
+        }
+    }
+
+    const GIVEN: [(u8, &[&str]); 2] = [(24, &["bank", "files"]), (22, &["photos"])];
+
+    /// On Admin > Peers of home, with the Names dialog of nas-04 open and the hub's list read.
+    fn naming() -> Fixture {
+        let mut fixture = Fixture::unlocked();
+        let admin = &mut fixture.admin;
+        admin.apply(&with_hubs(0));
+        admin.open_section(Section::Peers);
+        admin.finish_load_peers(Ok(named_peers(&GIVEN)));
+        admin.take_reads();
+        admin.open_names("nas-04");
+        assert_eq!(admin.take_reads(), vec![AdminRead::Peers]);
+        assert!(!admin.names_form.as_ref().unwrap().can_edit(), "reading");
+        admin.finish_load_peers(Ok(named_peers(&GIVEN)));
+        fixture
+    }
+
+    fn form(fixture: &mut Fixture) -> &mut NamesForm {
+        fixture.admin.names_form.as_mut().unwrap()
+    }
+
+    fn typed(fixture: &mut Fixture, name: &str) -> Option<String> {
+        let form = form(fixture);
+        form.set_input(name);
+        form.add();
+        form.input_error().map(str::to_owned)
+    }
+
+    fn listed(fixture: &mut Fixture) -> Vec<(String, Option<String>)> {
+        let names = form(fixture).names().into_iter();
+        names.map(|name| (name.name, name.error)).collect()
+    }
+
+    fn set_names(names: &[&str]) -> AdminAction {
+        AdminAction::SetPeerNames {
+            name: peer_name("nas-04"),
+            names: names.iter().map(|name| peer_name(name)).collect(),
+        }
+    }
+
+    #[test]
+    fn test_names_are_added_and_removed_and_signed_once_as_a_whole_list() {
+        let mut fixture = naming();
+        let names = form(&mut fixture);
+        assert_eq!(names.title(), "Names of nas-04");
+        assert_eq!(
+            names.intro(),
+            "Peers on home reach nas-04 by these names too. Its own name stays."
+        );
+        assert_eq!(names.count(), "2 of 8");
+        assert!(!names.can_save() && !names.can_add());
+
+        assert_eq!(typed(&mut fixture, " cloud "), None);
+        let names = form(&mut fixture);
+        assert_eq!(names.input(), "");
+        assert_eq!(
+            names.take_announcement().as_deref(),
+            Some("cloud added, 3 of 8")
+        );
+        assert!(names.can_save());
+        names.remove("cloud");
+        assert!(!names.can_save(), "as before");
+        names.remove("bank");
+        names.set_input("media");
+        assert!(names.can_save());
+
+        let request = fixture.admin.begin_save_names().unwrap();
+        assert_eq!(request.action, set_names(&["files", "media"]));
+        assert!(!fixture.admin.can_change());
+        let names = form(&mut fixture);
+        assert_eq!(names.note(), "Saving. Your key may ask you to confirm.");
+        assert!(!names.can_edit() && !names.can_save());
+        fixture
+            .admin
+            .finish_save_names("nas-04", &Ok(AdminDone::Done));
+        assert_eq!(fixture.admin.names_form, None);
+        assert_eq!(fixture.admin.notice(), Some("Changed the names of nas-04"));
+        assert_eq!(fixture.admin.take_reads(), vec![AdminRead::Peers]);
+    }
+
+    #[test]
+    fn test_a_name_that_cannot_be_is_refused_as_it_is_added() {
+        let mut fixture = naming();
+        for (name, why) in [
+            (
+                "Two words",
+                "Use lowercase letters, digits and inner hyphens, at most 63.",
+            ),
+            (
+                "wpad",
+                "Programs look up wpad by themselves, so no peer can have this name.",
+            ),
+            ("bank", "nas-04 already has the name bank."),
+            ("nas-04", "nas-04 already has the name nas-04."),
+            ("photos", "photos is used by desk-01. Pick another name."),
+            ("desk-01", "desk-01 is already a peer. Pick another name."),
+        ] {
+            assert_eq!(typed(&mut fixture, name).as_deref(), Some(why));
+            assert!(!form(&mut fixture).can_save());
+            assert_eq!(fixture.admin.begin_save_names(), None);
+        }
+        assert_eq!(listed(&mut fixture).len(), 2);
+        form(&mut fixture).set_input("photo");
+        assert_eq!(form(&mut fixture).input_error(), None);
+
+        form(&mut fixture).set_input("photos");
+        assert_eq!(
+            fixture.admin.begin_save_names(),
+            None,
+            "checked on Save too"
+        );
+        assert!(form(&mut fixture).input_error().is_some());
+        assert!(fixture.admin.can_change());
+    }
+
+    #[test]
+    fn test_eight_names_leave_a_sentence_in_place_of_the_field() {
+        let mut fixture = naming();
+        for name in ["a", "b", "c", "d", "e", "f"] {
+            assert_eq!(form(&mut fixture).limit(), None);
+            assert_eq!(typed(&mut fixture, name), None);
+        }
+        assert_eq!(
+            form(&mut fixture).limit().as_deref(),
+            Some("A peer can have 8 more names at most. Remove one to add another.")
+        );
+        assert!(form(&mut fixture).can_save());
+        form(&mut fixture).remove("a");
+        assert_eq!(form(&mut fixture).count(), "7 of 8");
+    }
+
+    #[test]
+    fn test_a_name_taken_meanwhile_is_marked_and_the_others_can_be_saved() {
+        let mut fixture = naming();
+        typed(&mut fixture, "cloud");
+        fixture.admin.begin_save_names().unwrap();
+        fixture.admin.finish_save_names(
+            "nas-04",
+            &refused(ApiError::NameTaken {
+                name: peer_name("cloud"),
+            }),
+        );
+        assert_eq!(fixture.admin.take_reads(), vec![AdminRead::Peers]);
+        assert!(
+            form(&mut fixture).is_saving(),
+            "until it is known who has it"
+        );
+        let now = [GIVEN[0], (26, &["cloud"] as &[&str])];
+        fixture.admin.finish_load_peers(Ok(named_peers(&now)));
+
+        assert_eq!(
+            listed(&mut fixture)[2],
+            (
+                "cloud".to_owned(),
+                Some(
+                    "cloud is used by phone-05 now. Remove it here to save the others.".to_owned()
+                )
+            )
+        );
+        assert!(!form(&mut fixture).can_save());
+        form(&mut fixture).remove("cloud");
+        form(&mut fixture).remove("bank");
+        let request = fixture.admin.begin_save_names().unwrap();
+        assert_eq!(request.action, set_names(&["files"]));
+    }
+
+    #[test]
+    fn test_a_save_that_fails_keeps_the_names_under_the_reason() {
+        let mut fixture = naming();
+        typed(&mut fixture, "cloud");
+        fixture.admin.begin_save_names().unwrap();
+        fixture.admin.finish_load_peers(Ok(named_peers(&GIVEN)));
+        assert!(form(&mut fixture).is_saving(), "a refresh ends no save");
+        let silent = AdminFailure::Call(CallFailure::Refused(Error::Agent(
+            AgentError::ServerUnreachable,
+        )));
+        fixture.admin.finish_save_names("nas-04", &Err(silent));
+
+        assert_eq!(
+            form(&mut fixture).error(),
+            Some(strings::ERROR_SERVER_UNREACHABLE)
+        );
+        assert_eq!(listed(&mut fixture).len(), 3);
+        assert!(form(&mut fixture).can_save());
+
+        let old = AgentError::ApplyFailed {
+            detail: "home is too old for names set by hand".to_owned(),
+        };
+        fixture.admin.begin_save_names().unwrap();
+        let old = AdminFailure::Call(CallFailure::Refused(Error::Agent(old)));
+        fixture.admin.finish_save_names("nas-04", &Err(old));
+        assert_eq!(
+            form(&mut fixture).error(),
+            Some("home is too old for names set by hand")
+        );
+    }
+
+    #[test]
+    fn test_the_dialog_takes_what_the_hub_has_now_and_keeps_what_was_changed() {
+        let mut fixture = naming();
+        fixture
+            .admin
+            .finish_load_peers(Ok(named_peers(&[(24, &["music"])])));
+        assert_eq!(listed(&mut fixture), [("music".to_owned(), None)]);
+
+        typed(&mut fixture, "cloud");
+        fixture.admin.finish_load_peers(Ok(named_peers(&[])));
+        assert_eq!(listed(&mut fixture).len(), 2);
+        assert!(form(&mut fixture).can_save());
+    }
+
+    #[test]
+    fn test_only_an_older_hub_beside_an_agent_with_names_gets_the_line() {
+        let mut fixture = Fixture::unlocked();
+        let admin = &mut fixture.admin;
+        admin.apply(&with_hubs(0));
+        admin.open_section(Section::Peers);
+        assert_eq!(
+            admin.old_names_hub(true).as_deref(),
+            Some("home needs a newer version to give peers more names.")
+        );
+        assert_eq!(
+            admin.old_names_hub(false),
+            None,
+            "the agent is the older one"
+        );
+        assert!(!admin.can_name_peers());
+        admin.open_names("nas-04");
+        assert_eq!(admin.names_form, None);
+
+        admin.finish_load_peers(Ok(named_peers(&[])));
+        assert_eq!(admin.old_names_hub(true), None);
+        assert!(admin.can_name_peers());
+    }
+
+    #[test]
+    fn test_a_row_and_its_revoke_say_the_names_set_by_hand() {
+        let mut fixture = naming();
+        let nas = &fixture.admin.peers()[2];
+        assert_eq!(nas.also().as_deref(), Some("Also bank, files"));
+        assert_eq!(
+            nas.accessible_name(),
+            "nas-04, Also bank, files, Node, 10.66.0.24 · 192.168.50.0/24"
+        );
+        let lost = "nas-04 loses access now. Its keys can't be restored; it would need a new \
+                    bundle.";
+        let five = ["a", "b", "c", "d", "e"];
+        for (names, end) in [
+            (&five[..0], ""),
+            (&five[..1], " Its name a becomes free."),
+            (&five[..2], " Its names a and b become free."),
+            (&five[..3], " Its names a, b and c become free."),
+            (&five[..], " Its 5 other names become free."),
+        ] {
+            fixture
+                .admin
+                .finish_load_peers(Ok(named_peers(&[(24, names)])));
+            assert_eq!(
+                fixture.admin.peers()[2].revoke_body(),
+                format!("{lost}{end}")
+            );
+        }
+    }
+
+    #[test]
+    fn test_a_new_peer_under_a_name_set_by_hand_says_who_has_it() {
+        let mut fixture = naming();
+        fixture.admin.names_form = None;
+        fixture.admin.open_add();
+        let form = fixture.admin.add_form.as_mut().unwrap();
+        form.set_name("bank");
+        form.host.set_input("40");
+        fixture.admin.begin_add().unwrap();
+        fixture.admin.finish_add(&refused(ApiError::NameTaken {
+            name: peer_name("bank"),
+        }));
+        assert_eq!(
+            fixture.admin.add_form.unwrap().name_error().as_deref(),
+            Some("bank is used by nas-04. Pick another name.")
+        );
     }
 
     #[test]

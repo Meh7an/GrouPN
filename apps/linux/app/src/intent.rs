@@ -32,6 +32,7 @@ pub enum DialogKind {
     RuleImport,
     AddPeer,
     MovePeer,
+    PeerNames,
     Revoke,
     AdminService,
     Sni,
@@ -80,6 +81,8 @@ pub enum Intent {
     OpenPeer(DeviceKey),
     /// Copies a peer's address.
     CopyAddress(String),
+    /// Copies a peer's name, or this device's own.
+    CopyName(String),
     ServiceAction(ServiceRow),
     CopyService(ServiceRow),
     OpenService(ServiceRow),
@@ -162,6 +165,13 @@ pub enum Intent {
     AdminMovePeer(String),
     AdminMoveHost(String),
     AdminMove,
+    /// Opens the Names dialog for a peer.
+    AdminShowNames(String),
+    AdminNameInput(String),
+    AdminAddName,
+    AdminRemoveName(String),
+    /// Signs the peer's whole list of names.
+    AdminSaveNames,
     /// Asks to confirm revoking a peer.
     AdminAskRevoke(String),
     /// The confirmation's Revoke, for this peer.

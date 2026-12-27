@@ -931,6 +931,54 @@ pub fn copy_address_named(address: &str, label: &str) -> String {
     format!("Copy {address}, {label}")
 }
 
+// The names of a peer
+pub const PEER_NAMES: &str = "Names";
+pub const PEER_NAMES_USE: &str = "Use them wherever you would type the address.";
+pub const PEER_NAME_OWN: &str = "Its own name";
+pub const PEER_NAME_BY_HAND: &str = "Set by hand";
+pub const PEER_NAMES_OFF_TITLE: &str = "Names don't work on this device yet";
+pub const PEER_NAMES_OFF_BODY: &str =
+    "They need the systemd-resolved package. Until it is installed, use the address.";
+pub const NAME_COPIED: &str = "Name copied";
+pub const MENU_COPY_PEER_NAME: &str = "Copy Peer Name";
+
+/// The line of a device with names set by hand: "Also cache, docs, 6 more".
+pub fn peer_also(names: &[&str], more: usize) -> String {
+    let names = names.join(NAME_SEPARATOR);
+    if more == 0 {
+        format!("Also {names}")
+    } else {
+        format!("Also {names}, {more} more")
+    }
+}
+
+/// [`PEER_NAMES_USE`] on the page of a device with several addresses.
+pub fn peer_names_lead_to(address: &str) -> String {
+    format!("{PEER_NAMES_USE} They lead to {address}.")
+}
+
+pub fn peer_name_on(hub: &str) -> String {
+    format!("Its name on {hub}")
+}
+
+/// Under a name whose short form leads to a peer of that name on another hub.
+pub fn peer_name_short_elsewhere(peer: &str, hub: &str) -> String {
+    format!("Its full name. The short one leads to {peer} on {hub}")
+}
+
+/// [`peer_name_short_elsewhere`] where that peer has another name of its own.
+pub fn peer_name_short_another(hub: &str) -> String {
+    format!("Its full name. The short one leads to another device on {hub}")
+}
+
+pub fn copy_peer_name(name: &str) -> String {
+    format!("Copy {name}")
+}
+
+pub fn copy_my_name(name: &str) -> String {
+    format!("Copy My Name ({name})")
+}
+
 /// On the page of a device that is not on the selected hub.
 pub fn services_of_selected(hub: &str) -> String {
     format!("Services show for the selected hub, {hub}.")
@@ -1254,7 +1302,16 @@ pub const ERROR_CHALLENGE_SPENT: &str =
     "The signing request ran out before the server got the signature. Try again.";
 
 pub fn error_name_taken(name: &str) -> String {
-    format!("{name} is already a peer. Pick another name.")
+    format!("{name} is taken. Pick another name.")
+}
+
+/// [`error_name_taken`] where the app knows which peer has the name, as its own or by hand.
+pub fn error_name_used(name: &str, peer: &str) -> String {
+    if name == peer {
+        format!("{name} is already a peer. Pick another name.")
+    } else {
+        format!("{name} is used by {peer}. Pick another name.")
+    }
 }
 
 pub fn error_peer_not_found(name: &str) -> String {
@@ -1417,6 +1474,74 @@ pub fn admin_revoke_body(name: &str) -> String {
     format!("{name} loses access now. Its keys can't be restored; it would need a new bundle.")
 }
 
+/// The confirmation's last sentence for a peer with names set by hand; all of them up to three,
+/// else how many.
+pub fn admin_revoke_names(names: &[&str]) -> String {
+    match names {
+        [one] => format!("Its name {one} becomes free."),
+        names if names.len() <= 3 => {
+            format!("Its names {} become free.", join_names(names))
+        }
+        names => format!("Its {} other names become free.", names.len()),
+    }
+}
+
+// Admin: the names of a peer
+pub const ADMIN_NAMES: &str = "Names…";
+pub const ADMIN_NAMES_FIELD: &str = "Another name";
+pub const ADMIN_NAMES_SAVE: &str = "Save Names";
+pub const ADMIN_NAMES_SAVING: &str = "Saving. Your key may ask you to confirm.";
+
+pub fn admin_names_title(peer: &str) -> String {
+    format!("Names of {peer}")
+}
+
+pub fn admin_names_intro(hub: &str, peer: &str) -> String {
+    format!("Peers on {hub} reach {peer} by these names too. Its own name stays.")
+}
+
+pub fn admin_names_none(peer: &str) -> String {
+    format!("{peer} has only its own name.")
+}
+
+pub fn admin_names_count(count: usize, most: usize) -> String {
+    format!("{count} of {most}")
+}
+
+pub fn admin_names_limit(most: usize) -> String {
+    format!("A peer can have {most} more names at most. Remove one to add another.")
+}
+
+pub fn admin_name_reserved(name: &str) -> String {
+    format!("Programs look up {name} by themselves, so no peer can have this name.")
+}
+
+pub fn admin_name_twice(peer: &str, name: &str) -> String {
+    format!("{peer} already has the name {name}.")
+}
+
+/// Under a name in the list that another peer took since the dialog opened.
+pub fn admin_name_lost(name: &str, peer: &str) -> String {
+    if name == peer {
+        format!("{name} is a peer now. Remove it here to save the others.")
+    } else {
+        format!("{name} is used by {peer} now. Remove it here to save the others.")
+    }
+}
+
+/// What a screen reader hears once a name is in the list: "cloud added, 3 of 8".
+pub fn admin_name_added(name: &str, count: &str) -> String {
+    format!("{name} added, {count}")
+}
+
+pub fn admin_name_remove(name: &str) -> String {
+    format!("Remove {name}")
+}
+
+pub fn admin_names_old_hub(hub: &str) -> String {
+    format!("{hub} needs a newer version to give peers more names.")
+}
+
 pub fn admin_revoke_button(name: &str) -> String {
     format!("Revoke {name}")
 }
@@ -1429,9 +1554,15 @@ pub fn admin_peer_options(name: &str) -> String {
     format!("More Options for {name}")
 }
 
-/// "desk-01, Node, 10.66.0.22", what a screen reader reads for a peer's row.
-pub fn admin_peer_row_name(name: &str, kind: &str, detail: &str) -> String {
-    format!("{name}, {kind}, {detail}")
+/// "desk-01, Node, 10.66.0.22", what a screen reader reads for a peer's row; with `also` before
+/// the kind for a peer with names set by hand.
+pub fn admin_peer_row_name(name: &str, also: Option<&str>, kind: &str, detail: &str) -> String {
+    let named = [Some(name), also, Some(kind), Some(detail)];
+    named
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(NAME_SEPARATOR)
 }
 
 pub fn admin_bundle_saved(name: &str) -> String {

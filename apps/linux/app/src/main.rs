@@ -36,6 +36,8 @@ mod intent;
 #[cfg(target_os = "linux")]
 mod lan_view;
 #[cfg(target_os = "linux")]
+mod names_dialog;
+#[cfg(target_os = "linux")]
 mod network_names;
 #[cfg(target_os = "linux")]
 mod peers_view;

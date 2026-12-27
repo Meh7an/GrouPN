@@ -29,6 +29,8 @@ const ROUTE_WIDTH: i32 = 56;
 const ROUTE_HEIGHT: i32 = 16;
 const ROUTE_STROKE: f64 = 3.0;
 const ROUTE_NODE: f64 = 5.0;
+/// How wide "Copy My Name (laptop-07)" may get before it wraps; a full name can be long.
+const OWN_NAME_CHARS: i32 = 40;
 
 /// The Status view's widgets. The app wires the hero and the copy button; the pickers and the
 /// row buttons send their intents.
@@ -38,6 +40,8 @@ pub struct StatusView {
     pub copy_button: gtk::Button,
     exit_button: gtk::Button,
     change_address: gtk::Button,
+    copy_name: gtk::Button,
+    own_name: Rc<RefCell<String>>,
     updating: Rc<Cell<bool>>,
     shown_selection: Cell<Option<(Option<Profile>, u64)>>,
     down_banner: adw::Banner,
@@ -190,10 +194,32 @@ impl StatusView {
             )
             .css_classes(["flat"])
             .build();
+        let copy_name = gtk::Button::builder()
+            .child(
+                &gtk::Label::builder()
+                    .xalign(0.0)
+                    .wrap(true)
+                    .wrap_mode(gtk::pango::WrapMode::WordChar)
+                    .max_width_chars(OWN_NAME_CHARS)
+                    .build(),
+            )
+            .css_classes(["flat"])
+            .build();
+        let address_items = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        address_items.append(&copy_name);
+        address_items.append(&change_address);
         let address_popover = gtk::Popover::builder()
-            .child(&change_address)
+            .child(&address_items)
             .css_classes(["menu"])
             .build();
+        let own_name = Rc::new(RefCell::new(String::new()));
+        let copied = Rc::clone(&own_name);
+        let copied_popover = address_popover.clone();
+        let name_sink = sink.clone();
+        copy_name.connect_clicked(move |_| {
+            copied_popover.popdown();
+            intent::send(&name_sink, Intent::CopyName(copied.borrow().clone()));
+        });
         let shown_popover = address_popover.clone();
         let address_sink = sink.clone();
         change_address.connect_clicked(move |_| {
@@ -358,6 +384,8 @@ impl StatusView {
             copy_button,
             exit_button,
             change_address,
+            copy_name,
+            own_name,
             updating,
             shown_selection: Cell::new(None),
             down_banner,
@@ -415,7 +443,15 @@ impl StatusView {
         }
     }
 
-    pub fn render(&self, status: &StatusModel, names: &AdapterNames) {
+    /// `own_name` is what others reach this device by, while a name of it answers.
+    pub fn render(&self, status: &StatusModel, names: &AdapterNames, own_name: Option<&str>) {
+        self.copy_name.set_visible(own_name.is_some());
+        if let Some(name) = own_name {
+            if let Some(label) = self.copy_name.child().and_downcast::<gtk::Label>() {
+                label.set_label(&strings::copy_my_name(name));
+            }
+            name.clone_into(&mut self.own_name.borrow_mut());
+        }
         reveal(&self.down_banner, status.is_down_banner_visible());
         reveal(&self.crash_banner, status.is_crash_banner_visible());
         match status.action_error() {

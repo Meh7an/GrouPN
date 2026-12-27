@@ -38,7 +38,7 @@ impl ServicesPeerRow {
     }
 
     pub fn accessible_name(&self) -> String {
-        strings::admin_peer_row_name(&self.name, self.kind_label(), &self.detail())
+        strings::admin_peer_row_name(&self.name, None, self.kind_label(), &self.detail())
     }
 }
 

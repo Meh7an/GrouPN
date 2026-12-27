@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use groupn_linux_core::{
     hubs::HubCall,
-    lan::TrayPeers,
+    lan::{TrayName, TrayPeers},
     names,
     status::{Switch, TrayMark, TrayView},
     strings,
@@ -146,6 +146,24 @@ fn peer_items(peers: &TrayPeers) -> Vec<MenuItem<Tray>> {
                 label: peer.label.clone(),
                 activate: Box::new(move |tray: &mut Tray| {
                     tray.send(TrayAction::CopyPeerAddress(address.clone()));
+                }),
+                ..Default::default()
+            }
+            .into()
+        })
+        .collect()
+}
+
+/// One item per listed peer that has a name; each copies it.
+fn name_items(names: &[TrayName]) -> Vec<MenuItem<Tray>> {
+    names
+        .iter()
+        .map(|peer| {
+            let name = peer.name.clone();
+            StandardItem {
+                label: peer.label.clone(),
+                activate: Box::new(move |tray: &mut Tray| {
+                    tray.send(TrayAction::CopyPeerName(name.clone()));
                 }),
                 ..Default::default()
             }
@@ -303,6 +321,18 @@ impl ksni::Tray for Tray {
                 label: groupn_linux_core::strings::MENU_COPY_PEER_ADDRESS.to_owned(),
                 enabled: !view.peers.items.is_empty(),
                 submenu: peer_items(&view.peers),
+                ..Default::default()
+            }
+            .into(),
+            SubMenu {
+                label: strings::MENU_COPY_PEER_NAME.to_owned(),
+                visible: view.peers.names.is_some(),
+                enabled: view
+                    .peers
+                    .names
+                    .as_ref()
+                    .is_some_and(|names| !names.is_empty()),
+                submenu: name_items(view.peers.names.as_deref().unwrap_or_default()),
                 ..Default::default()
             }
             .into(),

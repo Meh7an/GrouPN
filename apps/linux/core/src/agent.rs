@@ -38,7 +38,7 @@ use crate::{
     app_adapters::AppAdaptersCall,
     first_run::ImportRequest,
     hubs::HubCall,
-    lan::{LanAnswer, LanRead, SavedServices},
+    lan::{LanAnswer, LanRead, NamesAnswer, SavedServices},
     network::AdapterChange,
     rules::{ChangeAnswer, ImportReport, RuleChange},
     updates::{self, UpdatesRead},
@@ -296,7 +296,7 @@ impl Gateway {
         }))
     }
 
-    /// Makes the calls `read` wants, both at once: the agent may wait seconds for a slow hub.
+    /// Makes the calls `read` wants and asks for the peers' names, all at once: the agent may wait seconds for a slow hub.
     pub async fn read_lan(&self, read: LanRead) -> LanAnswer {
         let devices = async {
             if read.devices {
@@ -312,8 +312,33 @@ impl Gateway {
                 None
             }
         };
-        let (devices, selected) = tokio::join!(devices, selected);
-        LanAnswer { devices, selected }
+        let (devices, selected, names) = tokio::join!(devices, selected, self.list_peer_names());
+        LanAnswer {
+            devices,
+            selected,
+            names: Some(names),
+        }
+    }
+
+    /// Reads the names of this device and of every hub's peers; `None` from an agent before
+    /// contract revision 29, which knows none.
+    ///
+    /// # Errors
+    /// The agent's refusal, or why it did not answer.
+    pub async fn list_peer_names(&self) -> NamesAnswer {
+        let mut agent = self.client().await?;
+        let call = agent.list_peer_names(v1::ListPeerNamesRequest {});
+        let response = match time::timeout(CALL_TIMEOUT, call).await {
+            Ok(Ok(response)) => response.into_inner(),
+            Ok(Err(status)) if status.code() == Code::Unimplemented => return Ok(None),
+            Ok(Err(status)) => return Err(failure_of(&status)),
+            Err(_) => return Err(CallFailure::Unavailable),
+        };
+        mapped(response.result.map(|result| match result {
+            v1::list_peer_names_response::Result::Names(names) => Ok(names),
+            v1::list_peer_names_response::Result::Error(error) => Err(error),
+        }))
+        .map(Some)
     }
 
     /// Reads the peers of every connected hub, one entry per device; `None` from an agent before

@@ -138,6 +138,43 @@ pub fn presence_dot(dot: Dot) -> gtk::Box {
         .build()
 }
 
+/// Adds a line under a row's subtitle, in a style of its own: an action row dims its subtitle as
+/// a whole. Without the box libadwaita keeps a row's texts in, the line joins the subtitle.
+pub fn add_line(row: &adw::ActionRow, line: &str, classes: &[&str]) {
+    match find_class(row.upcast_ref(), "title") {
+        Some(texts) => texts.append(
+            &gtk::Label::builder()
+                .label(line)
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .css_classes(classes.to_vec())
+                .build(),
+        ),
+        None => {
+            let subtitle = row.subtitle().unwrap_or_default();
+            row.set_subtitle(&[subtitle.as_str(), line].join("\n"));
+        }
+    }
+}
+
+/// The first box under `widget` with the style class `class`.
+fn find_class(widget: &gtk::Widget, class: &str) -> Option<gtk::Box> {
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(found) = current.downcast_ref::<gtk::Box>()
+            && found.has_css_class(class)
+        {
+            return Some(found.clone());
+        }
+        if let Some(found) = find_class(&current, class) {
+            return Some(found);
+        }
+        child = current.next_sibling();
+    }
+    None
+}
+
 /// A flat menu item in a row's popover.
 pub struct MenuItem {
     pub label: String,

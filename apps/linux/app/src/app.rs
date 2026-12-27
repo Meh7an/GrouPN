@@ -22,7 +22,7 @@ use groupn_linux_core::{
     CallFailure,
     admin::{
         self, AddPeerForm, AdminAnswer, AdminFailure, AdminModel, AdminRead, AdminRequest,
-        BundleCode, BundleFiles, BundleSave, CdnForm, Section, SshAgentError,
+        BundleCode, BundleFiles, BundleSave, CdnForm, NamesForm, Section, SshAgentError,
         ssh::{self, SshAgentClient},
     },
     agent::{self, Gateway, StatusEvent},
@@ -63,6 +63,7 @@ use crate::{
     first_run_view::FirstRunView,
     hubs_view::{self, RenameHubDialog},
     intent::{DialogKind, Intent},
+    names_dialog::NamesDialog,
     network_names,
     preferences_view::PreferencesDialog,
     status_view::profile_from_key,
@@ -107,6 +108,8 @@ pub enum TrayAction {
     CopyAddress,
     /// Copy a peer's address from Copy Peer Address.
     CopyPeerAddress(String),
+    /// Copy a peer's name from Copy Peer Name.
+    CopyPeerName(String),
     /// Open the window, with the activation token the click carried.
     Open(Option<String>),
     /// "All 14 Peers…": open the window on the Peers view.
@@ -192,6 +195,7 @@ struct Dialogs {
     rule_import: Option<RuleImportDialog>,
     add_peer: Option<AddPeerDialog>,
     move_peer: Option<MoveDialog>,
+    names: Option<NamesDialog>,
     revoke: Option<adw::AlertDialog>,
     admin_service: Option<ServiceDialog>,
     sni: Option<SniDialog>,
@@ -354,6 +358,9 @@ impl App {
             Event::Tray(TrayAction::CopyPeerAddress(address)) => {
                 self.copy(&address, strings::ADDRESS_COPIED);
             }
+            Event::Tray(TrayAction::CopyPeerName(name)) => {
+                self.copy(&name, strings::NAME_COPIED);
+            }
             Event::Tray(TrayAction::Open(token)) => self.present(token.as_deref()),
             Event::Tray(TrayAction::ShowPeers(token)) => {
                 let read = self.shell.borrow_mut().show_view(View::Peers);
@@ -509,6 +516,7 @@ impl App {
             true
         });
         self.sync_lan_timer();
+        self.sync_names_read();
         self.sync_saved_read();
         self.sync_apps_timer();
         self.sync_stale_timer();
@@ -572,6 +580,14 @@ impl App {
         }
         if let Some(dialog) = &dialogs.move_peer {
             match &shell.admin.move_form {
+                Some(form) => dialog.render(form),
+                None => {
+                    dialog.dialog.close();
+                }
+            }
+        }
+        if let Some(dialog) = &dialogs.names {
+            match &shell.admin.names_form {
                 Some(form) => dialog.render(form),
                 None => {
                     dialog.dialog.close();
@@ -966,12 +982,12 @@ impl App {
         );
     }
 
-    /// The name a revoke or an export is about.
+    /// The name a revoke, an export or a change of names is about.
     fn peer_of(request: &AdminRequest) -> String {
         match &request.action {
-            AdminAction::RevokePeer { name } | AdminAction::ExportBundle { name } => {
-                name.to_string()
-            }
+            AdminAction::RevokePeer { name }
+            | AdminAction::ExportBundle { name }
+            | AdminAction::SetPeerNames { name, .. } => name.to_string(),
             _ => String::new(),
         }
     }
@@ -1020,6 +1036,22 @@ impl App {
         } else if !wants && let Some(timer) = self.lan_timer.borrow_mut().take() {
             timer.remove();
         }
+    }
+
+    /// Asks for the peers' names once the hubs changed: Status shows this device's own, with no
+    /// LAN page or tray that reads the lists.
+    fn sync_names_read(self: &Rc<Self>) {
+        let Some(read) = self.shell.borrow_mut().lan.take_names_read() else {
+            return;
+        };
+        let gateway = self.gateway.clone();
+        self.call(
+            async move { gateway.list_peer_names().await },
+            move |app, answer| {
+                app.shell.borrow_mut().lan.finish_names_read(read, answer);
+                app.render();
+            },
+        );
     }
 
     /// Reads the saved services list once a LAN page shows it while off or in the Internet
@@ -1267,6 +1299,7 @@ impl App {
                 self.render();
             }
             Intent::CopyAddress(address) => self.copy(&address, strings::ADDRESS_COPIED),
+            Intent::CopyName(name) => self.copy(&name, strings::NAME_COPIED),
             Intent::ServiceAction(row) => match row.action {
                 ServiceAction::Copy => self.act(Intent::CopyService(row)),
                 ServiceAction::Open => self.act(Intent::OpenService(row)),
@@ -1503,6 +1536,17 @@ impl App {
                     None
                 });
             }
+            Intent::AdminShowNames(name) => self.show_names_dialog(&name),
+            Intent::AdminNameInput(input) => self.edit_names(|form| form.set_input(&input)),
+            Intent::AdminAddName => self.add_name(),
+            Intent::AdminRemoveName(name) => self.edit_names(|form| form.remove(&name)),
+            Intent::AdminSaveNames => {
+                let request = self.shell.borrow_mut().admin.begin_save_names();
+                self.run_admin(request, |admin, request, answer| {
+                    admin.finish_save_names(&Self::peer_of(&request), answer);
+                    None
+                });
+            }
             Intent::AdminAskRevoke(name) => self.show_revoke_dialog(&name),
             Intent::AdminRevoke(name) => {
                 let request = self.shell.borrow_mut().admin.begin_revoke(&name);
@@ -1717,6 +1761,42 @@ impl App {
         self.render();
     }
 
+    fn show_names_dialog(self: &Rc<Self>, name: &str) {
+        let dialog = {
+            let mut shell = self.shell.borrow_mut();
+            shell.admin.open_names(name);
+            let Some(form) = &shell.admin.names_form else {
+                return;
+            };
+            NamesDialog::new(name, form, &self.events)
+        };
+        dialog.dialog.present(Some(&self.window.window));
+        self.dialogs.borrow_mut().names = Some(dialog);
+        self.render();
+    }
+
+    fn edit_names(self: &Rc<Self>, change: impl FnOnce(&mut NamesForm)) {
+        if let Some(form) = &mut self.shell.borrow_mut().admin.names_form {
+            change(form);
+        }
+        self.render();
+    }
+
+    /// Adds the typed name; the focus stays in the field for the next one.
+    fn add_name(self: &Rc<Self>) {
+        let mut added = None;
+        self.edit_names(|form| {
+            form.add();
+            added = form.take_announcement();
+        });
+        if let Some(dialog) = &self.dialogs.borrow().names {
+            dialog.focus_field();
+            if let Some(added) = added {
+                dialog.announce(&added);
+            }
+        }
+    }
+
     fn show_revoke_dialog(self: &Rc<Self>, name: &str) {
         let dialog = {
             let mut shell = self.shell.borrow_mut();
@@ -1867,6 +1947,7 @@ impl App {
         let mut shell = self.shell.borrow_mut();
         let mut hub = None;
         let mut app = None;
+        let mut peer = None;
         match kind {
             DialogKind::RenameHub => {
                 hub = dialogs.rename_hub.take().map(|dialog| dialog.hub);
@@ -1903,6 +1984,10 @@ impl App {
             DialogKind::MovePeer => {
                 dialogs.move_peer = None;
                 shell.admin.move_form = None;
+            }
+            DialogKind::PeerNames => {
+                peer = dialogs.names.take().map(|dialog| dialog.peer);
+                shell.admin.names_form = None;
             }
             DialogKind::Revoke => {
                 dialogs.revoke = None;
@@ -1957,6 +2042,9 @@ impl App {
         // opened it takes focus by its hub.
         if let Some(hub) = hub {
             self.window.hubs.focus_menu(hub);
+        }
+        if let Some(peer) = peer {
+            self.window.admin.focus_peer(&peer);
         }
         if let Some(app) = app {
             if self.shell.borrow().page() == Page::Adapters {

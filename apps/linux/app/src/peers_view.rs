@@ -6,7 +6,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use adw::prelude::*;
 use groupn_linux_core::{
-    lan::{AddressEntry, HubNotice, LanModel, PeerDetail, PeerRow, SubnetGroup},
+    lan::{
+        AddressEntry, DeviceNames, HubNotice, LanModel, PeerDetail, PeerNameRow, PeerRow,
+        SubnetGroup,
+    },
     strings,
 };
 use gtk::glib;
@@ -216,6 +219,7 @@ pub struct PeerPage {
     addresses: adw::PreferencesGroup,
     address: adw::ActionRow,
     path: adw::ActionRow,
+    names: adw::PreferencesGroup,
     subnets: adw::PreferencesGroup,
     services: adw::PreferencesGroup,
     services_note: gtk::Label,
@@ -224,6 +228,8 @@ pub struct PeerPage {
     shown: RefCell<Option<(PeerDetail, bool, Option<String>)>>,
     address_text: Rc<RefCell<String>>,
     entry_rows: RefCell<Vec<gtk::Widget>>,
+    shown_names: RefCell<DeviceNames>,
+    name_rows: RefCell<Vec<gtk::Widget>>,
     subnet_rows: RefCell<Vec<gtk::Widget>>,
     service_rows: RefCell<Vec<gtk::Widget>>,
 }
@@ -274,6 +280,10 @@ impl PeerPage {
         addresses.add(&address);
         addresses.add(&path);
 
+        let names = adw::PreferencesGroup::builder()
+            .title(strings::PEER_NAMES)
+            .visible(false)
+            .build();
         let subnets = adw::PreferencesGroup::new();
         let services = adw::PreferencesGroup::new();
         let services_note = wrapped("", &["dim-label"]);
@@ -288,6 +298,7 @@ impl PeerPage {
         content.append(&name);
         content.append(&subtitle);
         content.append(&addresses);
+        content.append(&names);
         content.append(&subnets);
         content.append(&services);
         content.append(&services_note);
@@ -323,6 +334,7 @@ impl PeerPage {
             addresses,
             address,
             path,
+            names,
             subnets,
             services,
             services_note,
@@ -331,6 +343,8 @@ impl PeerPage {
             shown: RefCell::new(None),
             address_text,
             entry_rows: RefCell::new(Vec::new()),
+            shown_names: RefCell::new(DeviceNames::None),
+            name_rows: RefCell::new(Vec::new()),
             subnet_rows: RefCell::new(Vec::new()),
             service_rows: RefCell::new(Vec::new()),
         }
@@ -364,6 +378,7 @@ impl PeerPage {
         self.name.set_label(&detail.name);
         self.subtitle.set_label(&detail.subtitle);
         self.show_addresses(detail);
+        self.show_names(&detail.names);
         self.services.set_title(&detail.services_title);
         self.services_note
             .set_visible(detail.services_note.is_some());
@@ -394,6 +409,45 @@ impl PeerPage {
             lan_view::focus_named(&self.services, &key);
         }
         self.phone_note.set_visible(detail.is_phone_note_visible);
+    }
+
+    /// The names that lead to the peer, each with Copy, or why none works here.
+    fn show_names(&self, names: &DeviceNames) {
+        if *self.shown_names.borrow() == *names {
+            return;
+        }
+        // Drawing the names again would drop focus: it goes back to the same Copy button.
+        let focused = lan_view::focused_key(&self.names, COPY_PREFIX);
+        for row in self.name_rows.borrow_mut().drain(..) {
+            self.names.remove(&row);
+        }
+        self.names.set_visible(*names != DeviceNames::None);
+        let (intro, rows): (&str, Vec<gtk::Widget>) = match names {
+            DeviceNames::None => ("", Vec::new()),
+            DeviceNames::Unsupported => {
+                let notice = hub_notice(&HubNotice {
+                    title: strings::PEER_NAMES_OFF_TITLE.to_owned(),
+                    body: strings::PEER_NAMES_OFF_BODY.to_owned(),
+                    is_warning: false,
+                });
+                ("", vec![notice.upcast()])
+            }
+            DeviceNames::Names { intro, rows } => (
+                intro.as_str(),
+                rows.iter()
+                    .map(|name| name_entry(name, &self.sink).upcast())
+                    .collect(),
+            ),
+        };
+        self.names.set_description(Some(intro));
+        for row in rows {
+            self.names.add(&row);
+            self.name_rows.borrow_mut().push(row);
+        }
+        if let Some(key) = focused {
+            lan_view::focus_named(&self.names, &key);
+        }
+        *self.shown_names.borrow_mut() = names.clone();
     }
 
     /// With one hub, Address and Path with the subnets in a group of their own; with several, an
@@ -449,21 +503,44 @@ impl PeerPage {
     }
 }
 
-/// What the Copy button of every address entry is named with, before the address.
+/// What the Copy button of every address and name is named with, before what it copies.
 const COPY_PREFIX: &str = "copy-";
 
 /// "On office", the address there and how it is reached, with Copy.
 fn address_entry(entry: &AddressEntry, sink: &Sink) -> adw::PreferencesRow {
+    let copied = Intent::CopyAddress(entry.address.clone());
+    let copy = copy_button(&entry.address, &entry.copy_name, copied, sink);
+    labelled_row(&entry.label, &entry.address, &entry.state, Some(&copy))
+}
+
+/// The Copy button for `text`, which a screen reader hears as `name`.
+fn copy_button(text: &str, name: &str, copied: Intent, sink: &Sink) -> gtk::Button {
     let copy = gtk::Button::builder()
         .label(strings::ACTION_COPY)
         .valign(gtk::Align::Center)
         .build();
     // Its own label names a button before the property does.
     copy.reset_relation(gtk::AccessibleRelation::LabelledBy);
-    copy.update_property(&[gtk::accessible::Property::Label(&entry.copy_name)]);
-    copy.set_widget_name(&format!("{COPY_PREFIX}{}", entry.address));
-    copy.connect_clicked(intent::on(sink, Intent::CopyAddress(entry.address.clone())));
-    labelled_row(&entry.label, &entry.address, &entry.state, Some(&copy))
+    copy.update_property(&[gtk::accessible::Property::Label(name)]);
+    copy.set_widget_name(&format!("{COPY_PREFIX}{text}"));
+    copy.connect_clicked(intent::on(sink, copied));
+    copy
+}
+
+/// A name that leads to the peer over what it is, with Copy.
+fn name_entry(name: &PeerNameRow, sink: &Sink) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title(&name.name)
+        .subtitle(&name.note)
+        .use_markup(false)
+        .build();
+    name_row(
+        &row,
+        &[name.name.as_str(), &name.note].join(strings::NAME_SEPARATOR),
+    );
+    let copied = Intent::CopyName(name.name.clone());
+    row.add_suffix(&copy_button(&name.name, &name.copy_name, copied, sink));
+    row
 }
 
 fn subnet_entry(group: &SubnetGroup) -> adw::PreferencesRow {
@@ -567,6 +644,9 @@ fn peer_row(row: &PeerRow, sink: &Sink) -> adw::ActionRow {
         .activatable(true)
         .use_markup(false)
         .build();
+    if let Some(also) = &row.also {
+        lan_view::add_line(&widget, also, &["caption"]);
+    }
     name_row(&widget, &row.accessible_name);
     widget.add_prefix(&lan_view::presence_dot(row.dot));
     widget.add_suffix(&row_addresses(row));

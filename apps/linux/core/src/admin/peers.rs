@@ -3,7 +3,11 @@
 
 use shared::{DeviceKind, HostNumber, Ipv4Network, Overlay, Peer, PeerName, PeerStatus};
 
-use crate::{address, lan::text::kind_name, strings};
+use crate::{
+    address,
+    lan::{peer_names::also_line, text::kind_name},
+    strings,
+};
 
 /// A peer on the admin lists, this device included.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,15 +19,18 @@ pub struct AdminPeerRow {
     pub overlay: Overlay,
     /// "192.168.50.0/24, 10.1.0.0/16"; empty for a peer that routes none.
     pub subnets: String,
+    /// The names an admin gave it besides its own, in their order.
+    pub names: Vec<PeerName>,
     /// A phone that runs GrouPN's Android app: its bundle is also shown as a code to scan.
     pub groupn_app: bool,
 }
 
 impl AdminPeerRow {
-    /// The row of a peer in the hub's `overlay`.
-    pub fn from_status(status: &PeerStatus, overlay: Overlay) -> Self {
+    /// The row of a peer in the hub's `overlay`, with the names the hub has for it.
+    pub fn from_status(status: &PeerStatus, names: Vec<PeerName>, overlay: Overlay) -> Self {
         let peer = &status.peer;
         Self {
+            names,
             name: peer.name().to_string(),
             kind: peer.kind(),
             host: peer.host(),
@@ -58,8 +65,29 @@ impl AdminPeerRow {
         }
     }
 
+    /// "Also bank, files", the row's last line; `None` for a peer with its own name only.
+    pub fn also(&self) -> Option<String> {
+        let names: Vec<&str> = self.names.iter().map(PeerName::as_str).collect();
+        also_line(&names)
+    }
+
     pub fn accessible_name(&self) -> String {
-        strings::admin_peer_row_name(&self.name, self.kind_label(), &self.detail())
+        strings::admin_peer_row_name(
+            &self.name,
+            self.also().as_deref(),
+            self.kind_label(),
+            &self.detail(),
+        )
+    }
+
+    /// The Revoke confirmation's text, with what happens to the names it was given.
+    pub fn revoke_body(&self) -> String {
+        let body = strings::admin_revoke_body(&self.name);
+        if self.names.is_empty() {
+            return body;
+        }
+        let names: Vec<&str> = self.names.iter().map(PeerName::as_str).collect();
+        format!("{body} {}", strings::admin_revoke_names(&names))
     }
 }
 

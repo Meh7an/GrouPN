@@ -12,6 +12,7 @@
 
 pub mod devices;
 pub mod levels;
+pub mod peer_names;
 pub mod rows;
 pub mod text;
 
@@ -23,16 +24,21 @@ use shared::{
     AccessLevel, AgentStatus, ConnectionState, Profile, ProfileId, ProfileStatus, Timestamp,
     api::PeerList,
     device_list::{DeviceList, HubListing, ListedHub},
+    peer_names::NameList,
 };
 
-use self::devices::{Devices, HubNow, SelectedServices};
 pub use self::{
     devices::{
         AddressEntry, DeviceKey, Dot, HubNotice, PeerDetail, PeerRow, RowAddress, SubnetGroup,
     },
     levels::LevelChoice,
+    peer_names::{DeviceNames, PeerNameRow},
     rows::{LanSnapshot, ServiceAction, ServiceGroup, ServiceRow},
     text::{LanText, Reach},
+};
+use self::{
+    devices::{Devices, HubNow, SelectedServices},
+    peer_names::Names,
 };
 use crate::{CallFailure, names, status::TimeText, strings};
 
@@ -51,11 +57,20 @@ pub struct TrayPeer {
     pub address: String,
 }
 
+/// One peer's name in the tray menu: "nas-04 · Online", which copies the name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayName {
+    pub label: String,
+    pub name: String,
+}
+
 /// The tray menu's peers: the first [`TRAY_PEER_LIMIT`] in the Peers view's order (online
 /// first, then by name), and "All 14 Peers…" when there are more.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TrayPeers {
     pub items: Vec<TrayPeer>,
+    /// The names of the same peers; `None` where no name works.
+    pub names: Option<Vec<TrayName>>,
     pub more: Option<String>,
 }
 
@@ -109,15 +124,26 @@ pub struct LanAnswer {
     /// Also `None` from an agent that lists one hub only.
     pub devices: Option<Result<DeviceList, CallFailure>>,
     pub selected: Option<Result<(PeerList, Vec<ServiceView>), CallFailure>>,
+    /// The peers' names, asked for with every read; `None` when that was not done.
+    pub names: Option<NamesAnswer>,
 }
 
 impl From<Result<(PeerList, Vec<ServiceView>), CallFailure>> for LanAnswer {
     fn from(selected: Result<(PeerList, Vec<ServiceView>), CallFailure>) -> Self {
         Self {
-            devices: None,
             selected: Some(selected),
+            ..Self::default()
         }
     }
+}
+
+/// The peers' names as the agent answers them; `Ok(None)` from one before there were any.
+pub type NamesAnswer = Result<Option<NameList>, CallFailure>;
+
+/// A read of the peers' names alone, for [`LanModel::take_names_read`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NamesRead {
+    generation: u64,
 }
 
 /// A read of the saved services list for [`LanModel::begin_saved_read`].
@@ -190,6 +216,12 @@ pub struct LanModel {
     devices_error: Option<String>,
     /// The last answer came from an agent that lists the selected hub only.
     is_older_agent: bool,
+    /// The names of this device and of every hub's peers; `None` before a read, and from an agent
+    /// before there were any.
+    names: Option<NameList>,
+    names_generation: u64,
+    /// The hubs changed since the names were last asked for.
+    names_wanted: bool,
     announcements: Vec<String>,
     open: Option<OpenPeer>,
     /// The peers of the last live read, for the saved list's addresses.
@@ -244,6 +276,9 @@ impl LanModel {
             devices: None,
             devices_error: None,
             is_older_agent: false,
+            names: None,
+            names_generation: 0,
+            names_wanted: false,
             announcements: Vec::new(),
             open: None,
             known_peers: None,
@@ -458,8 +493,47 @@ impl LanModel {
                 snapshot,
                 hub: self.hub_name(),
             }),
+            names: self.names.as_ref(),
             text: self.text(),
         }))
+    }
+
+    // The peers' names
+
+    /// The names to ask for now: a hub was added, renamed or selected, or its connection changed.
+    /// Every read of the lists asks for them too.
+    pub fn take_names_read(&mut self) -> Option<NamesRead> {
+        std::mem::take(&mut self.names_wanted).then(|| {
+            self.names_generation += 1;
+            NamesRead {
+                generation: self.names_generation,
+            }
+        })
+    }
+
+    /// Takes the answer to a read of the names alone, unless a newer one is on its way.
+    pub fn finish_names_read(&mut self, read: NamesRead, answer: NamesAnswer) {
+        if read.generation == self.names_generation {
+            self.set_names(answer);
+        }
+    }
+
+    /// The names stay as they were after a read that failed.
+    fn set_names(&mut self, answer: NamesAnswer) {
+        if let Ok(names) = answer {
+            self.names = names;
+        }
+    }
+
+    /// Whether the agent knows names of peers, so a hub that takes none by hand is an older one.
+    pub fn knows_names(&self) -> bool {
+        self.names.is_some()
+    }
+
+    /// The name others reach this device by on the selected hub, in the form that works; `None`
+    /// while none answers.
+    pub fn own_name(&self) -> Option<String> {
+        Names::of(self.names.as_ref()?)?.own(self.hub?, self.own?)
     }
 
     /// Takes a status from the agent's stream.
@@ -470,6 +544,12 @@ impl LanModel {
             &mut self.hubs,
             status.profiles.iter().map(hub_now).collect(),
         );
+        let named = |hubs: &[HubNow]| {
+            hubs.iter()
+                .map(|hub| (hub.id, hub.name.clone(), hub.phase, hub.is_internet))
+                .collect::<Vec<_>>()
+        };
+        self.names_wanted |= named(&hubs_before) != named(&self.hubs) || self.own != status.address;
         self.own = status.address;
         self.phase = Phase::of(&status.connection);
         self.internet = selection.is_some_and(|selection| selection.profile == Profile::Internet);
@@ -539,6 +619,9 @@ impl LanModel {
         let hubs_before = std::mem::take(&mut self.hubs);
         self.follow_hubs(&hubs_before);
         self.is_older_agent = false;
+        self.names = None;
+        self.names_wanted = false;
+        self.names_generation += 1;
     }
 
     // The saved list, while off or in the Internet profile
@@ -769,10 +852,23 @@ impl LanModel {
                     .take(TRAY_PEER_LIMIT)
                     .filter_map(|device| devices.tray_peer(device))
                     .collect(),
+                names: self.names_work().then(|| {
+                    all.iter()
+                        .take(TRAY_PEER_LIMIT)
+                        .filter_map(|device| devices.tray_name(device))
+                        .collect()
+                }),
                 more: (all.len() > TRAY_PEER_LIMIT).then(|| strings::menu_all_peers(all.len())),
             }
         })
-        .unwrap_or_default()
+        .unwrap_or_else(|| TrayPeers {
+            names: self.names_work().then(Vec::new),
+            ..TrayPeers::default()
+        })
+    }
+
+    fn names_work(&self) -> bool {
+        self.names.as_ref().and_then(Names::of).is_some()
     }
 
     /// Starts a read of the lists: returns it for the app to make, or `None` while no hub can
@@ -798,6 +894,9 @@ impl LanModel {
             return;
         }
         let answer = answer.into();
+        if let Some(names) = answer.names {
+            self.set_names(names);
+        }
         match answer.selected {
             Some(Ok((peers, services))) => {
                 self.error = None;
@@ -1122,7 +1221,10 @@ mod tests {
     use fake_agent::lan::Lan;
     use shared::{
         ConnectionState, DeviceKind, Exit, HostNumber, Overlay, Peer, PeerStatus, Presence,
-        Reachability, Routes, Selection, ServiceSpec, Timestamp, api::ServiceList,
+        Reachability, Routes, Selection, ServiceSpec, Timestamp,
+        api::ServiceList,
+        device_list::{DeviceAddress, ProvenPeer},
+        peer_names::{NameSupport, NamedHub, NamedPeer, PeerNames},
     };
 
     use super::*;
@@ -2119,6 +2221,7 @@ mod tests {
         LanAnswer {
             devices: Some(Ok(list)),
             selected: Some(Ok(live(sample()))),
+            names: None,
         }
     }
 
@@ -2213,6 +2316,324 @@ mod tests {
         );
         model.query = "Office".to_owned();
         assert_eq!(model.peer_rows().len(), 5);
+    }
+
+    /// The names of home's sample LAN and of office's, as the agent works them out. `change` plays
+    /// what happened to one of them.
+    fn name_list(support: NameSupport, change: impl FnOnce(&mut Lan, &mut Lan)) -> NameList {
+        let own = Peer::new(
+            "laptop-07".parse().unwrap(),
+            DeviceKind::Node,
+            HostNumber::new(21).unwrap(),
+            Vec::new(),
+        )
+        .unwrap();
+        let mut home = Lan::sample(NOW);
+        let mut office = Lan::office(&own);
+        change(&mut home, &mut office);
+        let hubs: Vec<NamedHub> = [("home", home), ("office", office)]
+            .into_iter()
+            .zip(0..)
+            .map(|((name, lan), slot)| {
+                let hub = hub(slot, name, UP);
+                let this = ProvenPeer {
+                    place: DeviceAddress {
+                        hub: hub.id,
+                        peer: own.clone(),
+                        address: hub.address,
+                        presence: Some(Presence::Online {
+                            last_handshake: NOW,
+                        }),
+                    },
+                    device: None,
+                    names: Vec::new(),
+                };
+                let overlay = Overlay::containing(hub.address);
+                let peers = lan.proven(hub.id, overlay, own.host(), NOW);
+                NamedHub {
+                    name: hub.name,
+                    peers: std::iter::once(this)
+                        .chain(peers)
+                        .map(|peer| NamedPeer {
+                            peer,
+                            reached: true,
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        NameList {
+            support,
+            entries: PeerNames::new(&hubs).entries().to_vec(),
+        }
+    }
+
+    fn named(names: NameList) -> LanModel {
+        let mut model = model(&with_hubs(0));
+        model.set_active(true);
+        let answer = LanAnswer {
+            names: Some(Ok(Some(names))),
+            ..answer(devices(BOTH, |_, _| {}))
+        };
+        refresh(&mut model, answer);
+        model
+    }
+
+    /// The intro of the open peer's Names, and each name with what stands under it.
+    fn page_names(model: &LanModel) -> (String, Vec<(String, String)>) {
+        match model.detail().unwrap().names {
+            DeviceNames::Names { intro, rows } => {
+                let rows = rows.into_iter().map(|row| {
+                    assert_eq!(row.copy_name, format!("Copy {}", row.name));
+                    (row.name, row.note)
+                });
+                (intro, rows.collect())
+            }
+            other => panic!("expected names, got {other:?}"),
+        }
+    }
+
+    fn pairs(names: &[(&str, &str)]) -> Vec<(String, String)> {
+        names
+            .iter()
+            .map(|(name, note)| ((*name).to_owned(), (*note).to_owned()))
+            .collect()
+    }
+
+    /// Each row's last line, for the rows that have one.
+    fn also(model: &LanModel) -> Vec<(String, String)> {
+        let rows = model.peer_rows().into_iter();
+        rows.filter_map(|row| Some((row.name, row.also?))).collect()
+    }
+
+    #[test]
+    fn test_a_row_has_the_names_set_by_hand_two_at_most() {
+        let model = named(name_list(NameSupport::Short, |_, _| {}));
+
+        assert_eq!(
+            also(&model),
+            pairs(&[
+                ("desk-01", "Also cache, docs, 6 more"),
+                ("desk-01", "Also workshop"),
+                ("laptop-02", "Also reception"),
+                ("nas-04", "Also bank, files"),
+            ])
+        );
+        assert_eq!(
+            model.peer_rows()[4].accessible_name,
+            "nas-04, Also bank, files, Node, Online, 1 subnet, 3 services, 10.66.0.24 on home, \
+             10.67.0.40 on office"
+        );
+    }
+
+    #[test]
+    fn test_search_finds_any_name_and_shows_the_match_first() {
+        let mut model = named(name_list(NameSupport::Short, |_, _| {}));
+
+        model.query = "Photos".to_owned();
+        assert_eq!(
+            also(&model),
+            pairs(&[("desk-01", "Also photos, cache, 6 more")])
+        );
+        model.query = "work".to_owned();
+        assert_eq!(
+            also(&model),
+            pairs(&[
+                ("desk-01", "Also workshop"),
+                ("phone-05", "Also work-phone")
+            ])
+        );
+        model.query = "nas".to_owned();
+        assert_eq!(also(&model), pairs(&[("nas-04", "Also bank, files")]));
+    }
+
+    #[test]
+    fn test_a_peers_page_has_each_name_once_with_what_it_is() {
+        let mut model = named(name_list(NameSupport::Short, |_, _| {}));
+
+        open(&mut model, "nas-04");
+        let (intro, names) = page_names(&model);
+        assert_eq!(
+            intro,
+            "Use them wherever you would type the address. They lead to 10.66.0.24."
+        );
+        assert_eq!(
+            names,
+            pairs(&[
+                ("nas-04", "Its own name"),
+                ("bank", "Set by hand"),
+                ("files", "Set by hand"),
+            ])
+        );
+
+        open(&mut model, "phone-05");
+        assert_eq!(
+            page_names(&model).1,
+            pairs(&[
+                ("phone-05", "Its name on home"),
+                ("work-phone", "Its name on office"),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_a_short_name_that_leads_elsewhere_shows_in_full_with_the_reason() {
+        let mut model = named(name_list(NameSupport::Short, |_, _| {}));
+        let office_desk = model.peer_rows()[2].key.clone();
+        model.open_detail(&office_desk);
+        let (intro, names) = page_names(&model);
+        assert_eq!(intro, "Use them wherever you would type the address.");
+        assert_eq!(
+            names,
+            pairs(&[
+                (
+                    "desk-01.office.groupn.internal",
+                    "Its full name. The short one leads to desk-01 on home"
+                ),
+                ("workshop", "Set by hand"),
+            ])
+        );
+
+        let mut by_hand = named(name_list(NameSupport::Short, |home, _| {
+            home.call("nas-04", &["build-01".parse().unwrap()]).unwrap();
+        }));
+        open(&mut by_hand, "build-01");
+        assert_eq!(
+            page_names(&by_hand).1,
+            pairs(&[(
+                "build-01.office.groupn.internal",
+                "Its full name. The short one leads to another device on home"
+            )])
+        );
+    }
+
+    #[test]
+    fn test_full_names_only_show_and_copy_with_the_ending() {
+        let mut model = named(name_list(NameSupport::FullOnly, |_, _| {}));
+
+        open(&mut model, "nas-04");
+        let names: Vec<String> = page_names(&model)
+            .1
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "nas-04.groupn.internal",
+                "bank.groupn.internal",
+                "files.groupn.internal"
+            ]
+        );
+        assert_eq!(
+            model.own_name().as_deref(),
+            Some("laptop-07.groupn.internal")
+        );
+        let tray = model.tray_peers().names.unwrap();
+        assert_eq!(tray[0].label, "build-01.groupn.internal · Online");
+    }
+
+    #[test]
+    fn test_where_no_name_works_the_page_says_so_and_nothing_else_shows() {
+        let mut model = named(name_list(NameSupport::Unsupported, |_, _| {}));
+
+        open(&mut model, "nas-04");
+        assert_eq!(model.detail().unwrap().names, DeviceNames::Unsupported);
+        assert_eq!(also(&model), []);
+        assert_eq!(model.tray_peers().names, None);
+        assert_eq!(model.own_name(), None);
+        assert!(model.knows_names());
+    }
+
+    #[test]
+    fn test_an_older_agent_and_an_answer_that_failed() {
+        let mut model = named(name_list(NameSupport::Short, |_, _| {}));
+        let failed = LanAnswer {
+            names: Some(Err(CallFailure::Unavailable)),
+            ..answer(devices(BOTH, |_, _| {}))
+        };
+        refresh(&mut model, failed);
+        assert_eq!(also(&model).len(), 4, "the names stay");
+
+        let older = LanAnswer {
+            names: Some(Ok(None)),
+            ..answer(devices(BOTH, |_, _| {}))
+        };
+        refresh(&mut model, older);
+        open(&mut model, "nas-04");
+        assert_eq!(model.detail().unwrap().names, DeviceNames::None);
+        assert_eq!(also(&model), []);
+        assert_eq!(model.tray_peers().names, None);
+        assert!(!model.knows_names());
+    }
+
+    #[test]
+    fn test_a_name_that_does_not_answer_now_is_left_out() {
+        let mut names = name_list(NameSupport::Short, |_, _| {});
+        for entry in &mut names.entries {
+            entry.active = entry.hub_name.as_str() == "office";
+        }
+        let mut model = named(names);
+
+        open(&mut model, "nas-04");
+        assert_eq!(
+            page_names(&model).1,
+            pairs(&[("nas-04", "Its own name")]),
+            "bank and files are home's"
+        );
+        assert_eq!(model.own_name(), None, "home is the selected hub");
+    }
+
+    #[test]
+    fn test_the_tray_copies_the_first_name_of_the_first_ten_devices() {
+        let model = named(name_list(NameSupport::Short, |_, _| {}));
+
+        let names = model.tray_peers().names.unwrap();
+        let labels: Vec<&str> = names.iter().map(|name| name.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "build-01 · Online",
+                "desk-01 · Online",
+                "desk-01.office.groupn.internal · Online",
+                "laptop-02 · Online",
+                "nas-04 · Online",
+                "phone-05 · Online",
+                "phone-03 · Last seen 2 h ago",
+            ]
+        );
+        assert_eq!(names[2].name, "desk-01.office.groupn.internal");
+
+        let mut many = named(name_list(NameSupport::Short, |_, _| {}));
+        let mut list = devices(BOTH, |_, _| {});
+        let copies: Vec<_> = list.devices.iter().cycle().take(14).cloned().collect();
+        list.devices = copies;
+        refresh(&mut many, answer(list));
+        assert_eq!(many.tray_peers().names.unwrap().len(), TRAY_PEER_LIMIT);
+    }
+
+    #[test]
+    fn test_names_are_asked_for_when_the_hubs_change_and_a_late_answer_is_dropped() {
+        let mut model = model(&with_hubs(0));
+        assert!(model.take_names_read().is_some());
+        assert!(model.take_names_read().is_none(), "asked once");
+        model.apply(&with_hubs(0));
+        assert!(model.take_names_read().is_none(), "nothing changed");
+
+        let mut renamed = with_hubs(0);
+        renamed.profiles[1].name = "work".parse().unwrap();
+        model.apply(&renamed);
+        let first = model.take_names_read().unwrap();
+        model.apply(&with_hubs(0));
+        let second = model.take_names_read().unwrap();
+        let names = name_list(NameSupport::Short, |_, _| {});
+        model.finish_names_read(first, Ok(Some(names.clone())));
+        assert!(!model.knows_names());
+        model.finish_names_read(second, Ok(Some(names)));
+        assert_eq!(model.own_name().as_deref(), Some("laptop-07"));
+
+        model.set_unreachable();
+        assert!(!model.knows_names());
     }
 
     #[test]
@@ -2350,7 +2771,7 @@ mod tests {
             read,
             LanAnswer {
                 devices: Some(Ok(devices(listings, |_, _| {}))),
-                selected: None,
+                ..LanAnswer::default()
             },
         );
 
@@ -2402,7 +2823,7 @@ mod tests {
             read,
             LanAnswer {
                 devices: Some(Ok(office)),
-                selected: None,
+                ..LanAnswer::default()
             },
         );
         assert_eq!(model.peers_count_line(), "5 peers on office · 5 online");
@@ -2446,6 +2867,7 @@ mod tests {
             LanAnswer {
                 devices: Some(Err(CallFailure::Unavailable)),
                 selected: Some(Err(CallFailure::Unavailable)),
+                names: None,
             },
         );
 
