@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peer names, Android</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1848px; height: 1000px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: Roboto, system-ui, sans-serif; font-size: 14px">
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">Peers</h2><dc-import name="NamePhone" view="list" hint-size="412px,892px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">A peer's page</h2><dc-import name="NamePhone" view="page" hint-size="412px,892px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">Another device has the short name, dark</h2><dc-import name="NamePhone" dark="{{ true }}" view="elsewhere" hint-size="412px,892px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">Private DNS set to one provider</h2><dc-import name="NamePhone" view="private" hint-size="412px,892px"></dc-import></section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1848,"height":1000}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

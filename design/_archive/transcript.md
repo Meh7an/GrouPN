@@ -105,3 +105,18 @@ Spec mode, on local renders of the sheets; no canvas was made. Today's Adapters 
 | UI lint, `lint_ui.py` over 8 files | 0 errors, 0 warnings |
 | Render | All six sheets seen in a local render; no text cut off. Fixed before showing: the off title wrapped, a menu covered its row, and a Linux row said two things at once |
 | Not run | Large text, keyboard and screen reader (M4.2b), separate evaluator, copy lint |
+
+## Peer names (v0.3 M5.2a, 2026-12-27)
+
+On the Design canvas "GrouPN peer names", which Mehran started, and on local renders of the same files.
+
+| Stage | Question | Shown | Answer |
+|---|---|---|---|
+| S7, S16 | Where do names show, which form is copied, how are they edited, what do the tray and Android 17 say? | The M5.2 gate, 14 questions with a recommendation each | "lets do all recommended" |
+| S20 | Do you approve the ten peer-names sheets? | Ten sheets, with six choices listed to check | "Approve all" |
+
+| Check | Result |
+|---|---|
+| Contrast | 43 of 43 |
+| Render | All ten sheets seen in a local render; no text cut off. Fixed before showing: unclear Android sentences, a hint too close to the focused field, a caption inside a mock-up |
+| Not run | `lint_ui.py`, large text, keyboard and screen reader (M5.2b), separate evaluator, copy lint |

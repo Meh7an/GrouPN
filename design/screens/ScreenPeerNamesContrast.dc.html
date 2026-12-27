@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peer names, wide, dark and high contrast</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2720px; height: 964px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">From 720 px: list and page, dark</h2><dc-import name="NamePeers" os="win" theme="dark" view="list" wide="{{ true }}" tall="720" hint-size="880px,720px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">High contrast, Peers</h2><dc-import name="NamePeers" os="win" theme="contrast" view="list" hint-size="400px,860px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">High contrast, a peer's page</h2><dc-import name="NamePeers" os="win" theme="contrast" view="page" hint-size="400px,860px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">High contrast, a refused name</h2><dc-import name="NameEditor" os="win" theme="contrast" view="taken" hint-size="400px,760px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">Dark, the hub refused one name</h2><dc-import name="NameEditor" os="win" theme="dark" view="refused" hint-size="400px,760px"></dc-import></section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2720,"height":964}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

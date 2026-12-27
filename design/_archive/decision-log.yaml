@@ -992,3 +992,117 @@ records:
     status: active
     supersedes: null
     date: 2026-12-26
+  - id: D053
+    stage: S7
+    title: Where a peer's names show
+    question: "Where do the names that lead to a device show?"
+    axis: null
+    options: [names.list-line-and-page, names.page-only, names.one-row-on-page]
+    recommended: names.list-line-and-page
+    choice: names.list-line-and-page
+    modules: []
+    values: ["list=Also bank, files, only on a device with names set by hand; two at most, then 6 more; a match of the search first", "page=a Names part after the addresses, one row per name with Copy", "own_device=Copy my name in the address row's menu on Status, desktop only", "services=copy stays an address and a port"]
+    reason: "The row's title already is the short name. A search for bank has to say why it finds nas-04."
+    decided_by: user
+    door: two-way
+    depends_on: [D044, D045]
+    constrains: []
+    revisit_if: null
+    status: active
+    supersedes: null
+    date: 2026-12-27
+  - id: D054
+    stage: S16
+    title: Which form of a name shows and is copied
+    question: "Short, with the zone, or with the hub?"
+    axis: null
+    options: [form.shortest-that-works, form.always-full]
+    recommended: form.shortest-that-works
+    choice: form.shortest-that-works
+    modules: []
+    values: ["short=where it leads to the device", "zone=nas-04.groupn.internal on a system with full names only", "hub=desk-01.office.groupn.internal when an earlier hub has the name, with the reason under it", "macos=a line under the names and Copy Full Name in a name's menu, since another network's name wins there", "none=one neutral line in place of the names, with the reason"]
+    reason: "The short name is what people type. The full one shows only where it is needed."
+    decided_by: user
+    door: two-way
+    depends_on: [D053]
+    constrains: []
+    revisit_if: "macOS lets GrouPN's names win over another network's."
+    status: active
+    supersedes: null
+    date: 2026-12-27
+  - id: D055
+    stage: S16
+    title: Names in the tray and menu bar
+    question: "How is a peer's name copied from the tray?"
+    axis: null
+    options: [tray.second-submenu, tray.submenu-per-peer, tray.both-lines-per-peer]
+    recommended: tray.second-submenu
+    choice: tray.second-submenu
+    modules: []
+    values: ["submenu=Copy peer name, under Copy peer address", "line=the name that is copied and the state", "limit=the first 10 peers, All 14 peers after both submenus", "left_out=names set by hand"]
+    reason: "Copying an address stays as many clicks as today, and no menu gets longer than 10 lines."
+    decided_by: user
+    door: two-way
+    depends_on: [D054]
+    constrains: []
+    revisit_if: null
+    status: active
+    supersedes: null
+    date: 2026-12-27
+  - id: D056
+    stage: S16
+    title: Editing names set by hand
+    question: "Where and how does a hub's admin edit them?"
+    axis: null
+    options: [edit.admin-dialog-with-list, edit.also-from-peer-page, edit.one-text-field]
+    recommended: edit.admin-dialog-with-list
+    choice: edit.admin-dialog-with-list
+    modules: []
+    values: ["way_in=Names in a peer's menu on Admin, Peers", "dialog=the list with Remove, a field with Add, Save signs once, Cancel drops the changes", "taken=names who has it, before signing where the app can know", "old_hub=no way in, one neutral line under the list", "revoke=one more sentence, only for a peer with such names"]
+    reason: "Admin is for the selected hub, a peer's page is for every hub. In a list an error can stand at its name."
+    decided_by: user
+    door: two-way
+    depends_on: [D053]
+    constrains: []
+    revisit_if: null
+    status: active
+    supersedes: null
+    date: 2026-12-27
+  - id: D057
+    stage: S16
+    title: Android 17 without the local network permission
+    question: "What do Peers, Services and Settings say when Android drops the calls to the hub?"
+    axis: null
+    options: [permission.peers-services-settings-sheet, permission.peers-and-settings]
+    recommended: permission.peers-services-settings-sheet
+    choice: permission.peers-services-settings-sheet
+    modules: []
+    values: ["page=the reason and the button that allows it, on Peers and Services, also with several hubs", "settings=also while the local network switch is off", "sheet=says before the question that peers, services and names depend on it"]
+    reason: "Today the profile, the hub or the direct path is blamed, and none of them is the reason."
+    decided_by: user
+    door: two-way
+    depends_on: [D042]
+    constrains: []
+    revisit_if: "Android stops counting the overlay as a local network."
+    status: active
+    supersedes: null
+    date: 2026-12-27
+  - id: D058
+    stage: S20
+    title: Peer names, verify and approve
+    question: "Do you approve the ten peer-names sheets?"
+    axis: null
+    options: []
+    recommended: null
+    choice: approved
+    modules: []
+    values: ["contrast=43 of 43 pairs pass (light, dark, high contrast)", "render=all ten sheets seen in a local render, no text cut off", "not_run=lint_ui, large text, keyboard and screen reader (checked in the apps, M5.2b), copy_lint, separate evaluator"]
+    reason: "Mehran: Approve all."
+    decided_by: user
+    door: one-way
+    depends_on: [D053, D054, D055, D056, D057]
+    constrains: []
+    revisit_if: "A change request reopens a stage (change mode)."
+    status: active
+    supersedes: null
+    date: 2026-12-27

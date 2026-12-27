@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Names set by hand, the editor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2240px; height: 864px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">Admin, Peers: the way in</h2><dc-import name="NameEditor" os="win" theme="light" view="menu" hint-size="400px,760px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">Two names, a third one added</h2><dc-import name="NameEditor" os="win" theme="light" view="edit" hint-size="400px,760px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">No other name yet</h2><dc-import name="NameEditor" os="win" theme="light" view="empty" hint-size="400px,760px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">A name another peer has</h2><dc-import name="NameEditor" os="win" theme="light" view="taken" hint-size="400px,760px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">Eight names</h2><dc-import name="NameEditor" os="win" theme="light" view="full" hint-size="400px,760px"></dc-import></section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2240,"height":864}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

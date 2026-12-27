@@ -4,12 +4,12 @@
 
 | Field | Value |
 |---|---|
-| State | Locked (approved by Mehran, M4.1; several hubs approved 2026-12-23; local network and peers of every hub approved 2026-12-25; adapters for apps approved 2026-12-26) |
+| State | Locked (approved by Mehran, M4.1; several hubs approved 2026-12-23; local network and peers of every hub approved 2026-12-25; adapters for apps approved 2026-12-26; peer names approved 2026-12-27) |
 | Locked on | 2026-11-28 |
 | Skill version | 1.0.0 |
 | Produced by | design-wizard, wizard mode, on Claude Code with a Design canvas |
-| Decision log | `design/_archive/decision-log.yaml` (52 records, 51 active) |
-| Visual reference | Design canvas "GrouPN Client Design" (private artifact): https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR, Screens page and the three Several hubs pages; explorations on its Explorations page, and for several hubs on the canvas "GrouPN several hubs", https://claude.ai/artifact/55uYcDDumxahxZtJYRC6BG; local network on the canvas "GrouPN local network screens", https://claude.ai/artifact/J6pe29EdDbPeWSzCRMcNk4 |
+| Decision log | `design/_archive/decision-log.yaml` (58 records, 57 active) |
+| Visual reference | Design canvas "GrouPN Client Design" (private artifact): https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR, Screens page and the three Several hubs pages; explorations on its Explorations page, and for several hubs on the canvas "GrouPN several hubs", https://claude.ai/artifact/55uYcDDumxahxZtJYRC6BG; local network on the canvas "GrouPN local network screens", https://claude.ai/artifact/J6pe29EdDbPeWSzCRMcNk4; peer names on the canvas "GrouPN peer names", https://claude.ai/artifact/HV3LUk3L9DqVEFv7wSeUnr |
 
 Load before designing anything in this project:
 
@@ -95,6 +95,12 @@ Generated from the decision log. One row per active record.
 | S16 | Warning before the first app | In the dialog and the import preview on Windows and macOS, then a standing note on the page | It changes the whole device, not one app | two-way | user | 2026-12-26 |
 | S16 | Off with adapters for apps | "Off · 2 app adapters active" and the off-with-rules icon | GrouPN is off, but not idle | two-way | user | 2026-12-26 |
 | S20 | Adapters for apps approved | The App adapters screens join the locked design | Mehran: "Approve all" | one-way | user | 2026-12-26 |
+| S7 | Where a peer's names show | A line in the list for names set by hand, and a Names part on the peer's page with Copy per name | The row's title already is the short name; a search has to say why it finds a device | two-way | user | 2026-12-27 |
+| S16 | Which form of a name | The shortest that works; on macOS the full one in a name's menu | People type the short name | two-way | user | 2026-12-27 |
+| S16 | Names in the tray | A second submenu, "Copy peer name" | Copying an address stays as it is, and no menu gets longer than 10 lines | two-way | user | 2026-12-27 |
+| S16 | Editing names set by hand | A dialog from Admin > Peers with the whole list; Save signs once | An error can stand at its name; a peer's page covers every hub, admin only the selected one | two-way | user | 2026-12-27 |
+| S16 | Android 17 without the local network permission | Peers, Services, Settings and the first sheet give the reason and the way to allow it | They blamed the profile, the hub or the direct path | two-way | user | 2026-12-27 |
+| S20 | Peer names approved | The peer names screens join the locked design | Mehran: "Approve all" | one-way | user | 2026-12-27 |
 
 Overrides waived by name: none.
 
@@ -232,6 +238,47 @@ Approved in v0.3 M3.5a, built in M3.5b.
 - A page whose device leaves the list says so: "build-01 is no longer on the peers list. Its hub may be disconnected, or an admin may have changed its address or removed it." It fills again when the device is back.
 - The note on a phone's page is for the sing-box app only: "This phone runs the sing-box app. It reaches every device, and peers reach it while it is online. It doesn't announce services." A phone with GrouPN's app has no note, and a services part only when it announces some. Android shows no note.
 
+### Peer names
+
+Approved in v0.3 M5.2a, for M5.2b. A device is reached by its own name on a hub and by up to 8 more that the hub's admin set by hand.
+
+- The list: a device with names set by hand has one more line, "Also bank, files", under its state. Two at most, then "6 more". While searching, a name that matches comes first, also a different name on another hub. Every other row looks as before.
+- Search finds a device by any of its names.
+- A peer's page: a Names part after the addresses, with a sentence on what they are for and one row per name with Copy. Under a name: "Its own name", "Its name on office" or "Set by hand". Each name shows once.
+- With several addresses the sentence says where the names lead: to the first address.
+- Android shows the same, without editing.
+- Copy takes the form that shows, the shortest that works:
+
+| Case | What shows and is copied |
+|---|---|
+| The short name leads to this device | "nas-04" |
+| The system takes full names only (Debian 13) | "nas-04.groupn.internal" |
+| An earlier hub has a peer of that name | "desk-01.office.groupn.internal" / "Its full name. The short one leads to desk-01 on home". It leads to the address on that hub |
+| macOS | "nas-04"; a name's menu has Copy Name and Copy Full Name, and a line under the names says when the full one is needed |
+| Linux without systemd-resolved, Android with Private DNS set to one provider | No names: a neutral line with the reason and what to do |
+| A name that doesn't answer now | Not shown |
+| An older service | No Names part, no line in the list, nothing in the tray |
+
+- Tray and menu bar: "Copy peer name" under "Copy peer address", with the first 10 peers. A line is the name that is copied and the state. Names set by hand stay out. "All 14 peers…" follows both submenus. Where names don't work, the submenu isn't there.
+- This device's own name: "Copy my name (laptop-07)" in the menu of the address row on Status, on the desktop apps.
+- Services still copy an address and a port.
+
+Names set by hand, for the admin of the selected hub, on the desktop apps:
+
+- Admin > Peers shows them in each peer's row. "Names…" in a peer's menu opens a dialog: the list with a Remove button each, a field with Add, the count, Cancel and Save. This device has the same menu.
+- Save signs the whole list once, and is disabled until something changed. A name typed but not added counts as added. Cancel drops the changes.
+- A name is checked as it is added: its letters, the reserved ones, one twice, and who has it. The hub decides in the end.
+
+| What happens | What shows |
+|---|---|
+| Another peer has the name | At the field: "photos is used by desk-01. Pick another name." |
+| Another peer took it meanwhile | At the name in the list; the dialog stays open and the others can be saved without it |
+| Eight names | A sentence in place of the field |
+| The hub doesn't answer | An error above the list; the names stay |
+| The hub is too old | No "Names…", and "home needs a newer version to give peers more names." under the list |
+| A new peer gets a name set by hand | The same sentence in Add a peer |
+| A peer with such names is revoked | "Its names bank and files become free." in the confirmation; from four names on, "Its 5 other names become free." |
+
 ### Local network
 
 Two devices on one LAN can send each other their traffic without the hub (LAN direct). Built in v0.3 M3.3b.
@@ -251,6 +298,8 @@ Two devices on one LAN can send each other their traffic without the hub (LAN di
 | This device can't use it | "This device can't use the local network now" (Linux: "yet"), with the reason or what to do |
 | Android 17 without the local network permission | A line and "Allow local network access"; once Android no longer asks, "Open Android settings" |
 | The service is older than the setting | No switch, and a sentence that says so |
+
+- Without Android 17's permission the phone also reaches no hub's companion, so it has no peers, services or names (v0.3 M5.2a). Peers and Services then show one page with the reason and the button that allows it, in place of the list and of any notice about a hub; This phone stays under it on Services. The lines in Settings show while the switch is off too. The sheet before the first connection says it before Android asks.
 
 ### Network adapters
 
@@ -330,6 +379,16 @@ Which adapter GrouPN uses, and which ones an app prefers. The first part was bui
 | Adapters for apps: Status, Rules, import | The same views with the new lines | `design/screens/ScreenAppAdaptersAround.dc.html` | off, connected, a rule's menu, a file that brings the first apps, a file with adapters only |
 | Adapters for apps: dark and high contrast | Page and dialog on Windows | `design/screens/ScreenAppAdaptersContrast.dc.html` | dark, high contrast |
 | Adapters for apps: tray and menu bar | Icon, tooltip and menu while off | `design/screens/ScreenAppAdaptersTray.dc.html` | off, the selected hub off |
+| Peer names | List, and a peer's page with the Names part | `design/screens/ScreenPeerNames.dc.html` | two hubs, one hub, search |
+| Peer names: other cases | List and page | `design/screens/ScreenPeerNamesStates.dc.html` | the short name leads elsewhere, two names, many and long names |
+| Peer names: macOS and Linux | List and page | `design/screens/ScreenPeerNamesMacLinux.dc.html` | a name's menu, full names only, no names; light and dark |
+| Peer names: tray, menu bar and Status | Copy peer name on three systems; the address row's menu | `design/screens/ScreenPeerNamesTray.dc.html` | 14 peers, two hubs with one name, full names only |
+| Peer names: wide, dark, high contrast | List and detail from 720 px; the editor | `design/screens/ScreenPeerNamesContrast.dc.html` | Windows |
+| Names set by hand: the editor | Dialog over Admin > Peers | `design/screens/ScreenPeerNamesEdit.dc.html` | the way in, a third name, none yet, a taken name, eight names |
+| Names set by hand: what can go wrong | Dialogs and the list | `design/screens/ScreenPeerNamesRefused.dc.html` | reserved name, taken meanwhile, no answer, old hub, revoke, add a peer |
+| Names set by hand: macOS and Linux | Dialog and menu | `design/screens/ScreenPeerNamesEditMacLinux.dc.html` | while the key signs; light and dark |
+| Peer names: Android | List and page | `design/screens/ScreenPeerNamesAndroid.dc.html` | the short name leads elsewhere, Private DNS; light and dark |
+| Android 17 without the permission | Peers, Services, Settings, the first sheet | `design/screens/ScreenLocalPermission.dc.html` | Android still asks, no longer asks, several hubs, switch on and off. Its texts replace those in `ScreenLocalAndroid.dc.html` |
 
 ### Scoped exceptions
 
@@ -465,6 +524,7 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
   - Local network: the path between two devices on one LAN that skips the hub. Never "direct", which means outside the VPN, and never "LAN", which is a profile.
   - Adapters for apps: the adapters one app prefers. An app "prefers" them and "uses" one now. Never "exception", which is the contract's word.
   - The device's order: the order on the Adapters page, which every other app follows.
+  - Names of a peer: its own name, and names set by hand. Never "alias", "hostname" or "DNS name". The full name is the one that ends in groupn.internal.
   - "Exit route" rather than "exit", because the tray menu also has Quit.
   - Kept out of the Status, Peers, Services and Rules views: WireGuard, sing-box, wgframe, handshake, AllowedIPs, SNI, endpoint, UUID, fail-open. Diagnostics and Admin may use them.
 - Numbers and dates: `Intl` for the locale. Relative times under 24 h ("2 h ago"), then the date, and times in the device's time zone.
@@ -499,7 +559,9 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
   - Any other cause, under the same title: "The link couldn't be opened. GrouPN tries again within 5 minutes."
   - Linux note: "Firewall rules that name groupn don't cover this link. Name groupn-d0 as well."
   - Older service: "Using the local network needs a newer GrouPN service."
-  - Android 17: "Android doesn't let GrouPN use your local network" / "Until you allow it, traffic between your devices goes through the hub."; once Android no longer asks, "Allow it for GrouPN in Android's settings. Until then, traffic between your devices goes through the hub."
+  - Android 17, in Settings: "Android doesn't let GrouPN use your local network" / "Until you allow it, this phone gets no peers, services or names, and traffic between your devices goes through the hub."; with the switch off, "Until you allow it, this phone gets no peers, services or names."; once Android no longer asks, "Allow it for GrouPN in Android's settings. Until then, this phone gets no peers, services or names, and traffic between your devices goes through the hub."
+  - Android 17, on Peers and Services, under the same title: "Your hub's address counts as local too. Until you allow access, this phone gets no peers, services or names. The VPN itself works." (several hubs: "Your hubs' addresses count as local too."); once Android no longer asks, "Your hub's address counts as local too. Allow access for GrouPN in Android's settings. Until then, this phone gets no peers, services or names. The VPN itself works."
+  - Android 17, before the first connection: "Let GrouPN reach your local network" / "To Android, your hub's address counts as local too. Without access, GrouPN can't show peers, services or names, and can't reach a hub on your Wi-Fi. Android asks you next."
 - Canonical strings for adapters for apps, in Windows casing:
   - Page: "An app can prefer adapters of its own, such as Wi-Fi for one program. Everything else keeps the device's order."
   - Standing note (Windows, macOS): "While an app is listed here, GrouPN handles all of this device's traffic, also while it is off. It can be slower, and ping and IPv6 don't work."
@@ -511,6 +573,19 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
   - Status and tray: "Off · 1 app adapter active", "Off · 2 app adapters active"; "2 apps have their own adapters"
   - Tooltips: "GrouPN: off. 2 apps have their own adapters."; "GrouPN: home is off. 2 apps have their own adapters."
   - Import: "The adapters of 2 apps will be set. An adapter this device doesn't have waits until it is connected."; with no rule in the file, "There are no new always or never rules in this file." and the button "Import adapters"
+- Canonical strings for peer names, in Windows casing:
+  - List: "Also bank, files"; "Also cache, docs, 6 more"
+  - Names part: "Names" / "Use them wherever you would type the address."; with several addresses also "They lead to 10.66.0.24."
+  - Under a name: "Its own name"; "Its name on office"; "Set by hand"; "Its full name. The short one leads to desk-01 on home" (a peer of another name there: "leads to another device on home")
+  - macOS: "Copy Name", "Copy Full Name"; "If this Mac's network or another VPN also has a device called nas-04, the short name leads there. The full name always leads here."
+  - Linux: "Names don't work on this device yet" / "They need the systemd-resolved package. Until it is installed, use the address."
+  - Android: "Names don't work on this phone now" / "Private DNS is set to one provider, so Android doesn't ask GrouPN for names. Set it to Automatic, or use the address." / "Open network settings"
+  - Tray: "Copy peer name"; Status: "Copy my name (laptop-07)"; toast: "Name copied"
+  - Editor: "Names…"; "Names of nas-04" / "Peers on home reach nas-04 by these names too. Its own name stays."; "Another name", "3 of 8", "Lowercase letters, digits and hyphens."; "nas-04 has only its own name."; "Save names"; "Saving. Your key may ask you to confirm."
+  - Refused: "photos is used by desk-01. Pick another name." (who has it isn't known: "photos is taken. Pick another name."); "Programs look up wpad by themselves, so no peer can have this name."; "nas-04 already has the name bank."; "cloud is used by build-02 now. Remove it here to save the others."
+  - Limit: "A peer can have 8 more names at most. Remove one to add another."
+  - Old hub: "home needs a newer version to give peers more names."
+  - Revoke: "Its names bank and files become free."; one name: "Its name bank becomes free."
 
 ### Content needed
 
@@ -557,6 +632,7 @@ Skipped (S18, D019): GrouPN shows no charts. Diagnostics shows plain numbers. If
 - Local network, checked 2026-12-25: 26 color pairs pass. "Local network" is part of a peer row's accessible name; a peer that changes its path is not announced, since it can happen often. The lines under the switch are its description.
 - Peers of every hub, checked 2026-12-25: 31 color pairs pass. A row's accessible name says each address with its hub ("nas-04, Node, Online, 10.66.0.24 on home, 10.67.0.24 on office"), and each Copy button names its address and hub. A hub that stops answering is announced once, as on Status.
 - Adapters for apps, checked 2026-12-26: 36 color pairs pass. An app's row reads as "Firefox, prefers Wi-Fi, then Ethernet 2, uses Wi-Fi now". The buttons name the adapter ("Move Wi-Fi up"), and a move is announced as "Wi-Fi: 1st of 2"; the focus stays on the row that moved. A change of the adapter in use is not announced, since it can happen often. A failed save is.
+- Peer names, checked 2026-12-27: 43 color pairs pass. A row's accessible name has the other names after the device's own ("nas-04, Also bank, files, Node, Online, …"). Copy buttons name what they copy ("Copy bank"), and Remove buttons what they remove. In the editor the focus stays in the field after Add, and a screen reader hears "cloud added, 3 of 8"; after Remove it goes to the next name's button, else to the field; after the dialog, back to the peer's menu. Enter in the field adds the name. Errors are announced and belong to their field or name.
 - Accepted exceptions: none.
 - Tests run at lock: listed in `design/_archive/transcript.md` under S20; per-platform screen-reader and keyboard passes belong to M6.2.
 
@@ -655,3 +731,4 @@ Paths as in the tables above. The agent merges and sorts the devices (`ListDevic
 | 2026-12-25 | Peers of every hub: one list, one entry per device with all its addresses, Unknown presence. Peers no longer follows the selected hub | v0.3 M3.5a; Mehran's request, and he approved all screens | D044-D047 |
 | 2026-12-26 | Peers of every hub as built: where it is in each app, the four cases the sheets didn't draw, and the phone note for the sing-box app only | v0.3 M3.5b; Mehran approved them at the gate | none (two-way, no decision reopened) |
 | 2026-12-26 | Network adapters recorded as built in v0.2, and adapters for apps: a second part of that page, its dialog, the warning on Windows and macOS, the off state and the import | v0.3 M4.2a; Mehran approved all screens | D048-D052 |
+| 2026-12-27 | Peer names: a line in the list, the Names part of a peer's page, a second tray submenu, the editor for names set by hand, and the texts for Android 17 without the local network permission | v0.3 M5.2a; Mehran approved all screens | D053-D058 |

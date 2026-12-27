@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peer names, Windows</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2240px; height: 964px; box-sizing: border-box; display: flex; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px">
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">Two hubs: names set by hand in the list</h2><dc-import name="NamePeers" os="win" theme="light" view="list" hint-size="400px,860px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">A peer's page, on both hubs</h2><dc-import name="NamePeers" os="win" theme="light" view="page" hint-size="400px,860px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">Search: the name that matches comes first</h2><dc-import name="NamePeers" os="win" theme="light" view="search" hint-size="400px,860px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">One hub</h2><dc-import name="NamePeers" os="win" theme="light" view="one" hint-size="400px,860px"></dc-import></section>
+  <section style="display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 14px; line-height: 16px; font-weight: 600">A peer's page, one hub</h2><dc-import name="NamePeers" os="win" theme="light" view="single" hint-size="400px,860px"></dc-import></section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2240,"height":964}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

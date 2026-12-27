@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Admin, the names of a peer</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 400px; height: {{t.height}}px; box-sizing: border-box; display: flex; flex-direction: column; background: {{t.win}}; border: {{t.edgeW}}px solid {{t.edge}}; border-radius: {{t.corner}}px; overflow: hidden; font-family: {{t.font}}; font-size: {{t.size}}px; color: {{t.fg}}">
+  <dc-import name="Head" os="{{os}}" theme="{{theme}}" page="{{headPage}}" name-of-peer="{{pageTitle}}" hint-size="100%,52px"></dc-import>
+  <main style="flex-grow: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 8px 16px 16px">
+    <div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><sc-if value="{{titled}}" hint-placeholder-val="{{ true }}"><h3 style="margin: 0; flex-grow: 1; font-size: 20px; line-height: 27px; font-weight: 600">{{pageTitle}}</h3></sc-if><button style="height: {{t.btnH}}px; padding: 0 14px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.accent}}; background: {{t.accent}}; color: {{t.onAccent}}; font: inherit; font-weight: 600; cursor: pointer">{{addPeer}}</button></div>
+    <div role="list" aria-label="Peers" style="background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+      <sc-for list="{{peers}}" as="p" hint-placeholder-count="5">
+        <div role="listitem" aria-label="{{p.spoken}}" style="position: relative; display: flex; align-items: center; gap: 8px; min-height: 56px; box-sizing: border-box; padding: 8px 8px 8px 14px; border-top: {{p.divider}}"><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span><span style="font-weight: 600">{{p.name}}</span><span style="color: {{t.muted}}">{{p.kind}}</span></span><span style="font-family: {{t.mono}}; font-size: 12px; line-height: 17px; color: {{t.muted}}">{{p.detail}}</span><sc-if value="{{p.also}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; overflow-wrap: anywhere">{{p.also}}</span></sc-if></span><button aria-label="{{p.more}}" style="width: 32px; height: 32px; flex-shrink: 0; border: none; border-radius: {{t.btnR}}px; background: {{p.pressed}}; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.5" stroke-linecap="round"><path d="{{t.dots}}"></path></svg></button><sc-if value="{{p.menu}}" hint-placeholder-val="{{ false }}"><div role="menu" aria-label="{{p.more}}" style="position: absolute; z-index: 2; top: 48px; right: 8px; width: 228px; padding: 4px; box-sizing: border-box; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.ctlLine}}; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.18); display: flex; flex-direction: column"><sc-for list="{{p.menu}}" as="i" hint-placeholder-count="4"><span role="menuitem" style="height: 32px; display: flex; align-items: center; padding: 0 12px; border-radius: 4px; background: {{i.bg}}">{{i.label}}</span></sc-for></div></sc-if></div>
+      </sc-for>
+    </div>
+    <sc-if value="{{old}}" hint-placeholder-val="{{ false }}"><div style="display: flex; gap: 8px; font-size: 13px; line-height: 18px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><path d="{{icons.info}}"></path></svg><span>home needs a newer version to give peers more names.</span></div></sc-if>
+    <span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{signs}}</span>
+  </main>
+  <sc-if value="{{dialog}}" hint-placeholder-val="{{ true }}">
+    <div style="position: absolute; inset: 0; box-sizing: border-box; padding: 16px; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center">
+      <div role="dialog" aria-label="{{d.title}}" style="width: 100%; box-sizing: border-box; padding: 20px; background: {{t.win}}; border: {{t.edgeW}}px solid {{t.edge}}; border-radius: {{t.dialogR}}px; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; flex-direction: column; gap: 4px"><h3 style="margin: 0; font-size: {{t.titleSize}}px; line-height: 26px; font-weight: 600; text-align: {{t.titleAlign}}; overflow-wrap: anywhere">{{d.title}}</h3><span style="line-height: 19px; color: {{d.introInk}}">{{d.intro}}</span></div>
+        <sc-if value="{{d.failure}}" hint-placeholder-val="{{ false }}"><div role="alert" style="display: flex; gap: 8px; padding: 10px 12px; background: {{t.downBg}}; border: {{t.edgeW}}px solid {{t.down}}; border-radius: {{t.cardR}}px; font-size: 13px; line-height: 18px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.down}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><path d="{{icons.bad}}"></path></svg><span>{{d.failure}}</span></div></sc-if>
+        <sc-if value="{{d.names}}" hint-placeholder-val="{{ true }}">
+          <div role="list" aria-label="{{d.title}}" style="background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+            <sc-for list="{{d.names}}" as="n" hint-placeholder-count="2"><div role="listitem" style="display: flex; align-items: center; gap: 8px; min-height: 40px; box-sizing: border-box; padding: 3px 4px 3px 12px; border-top: {{n.divider}}"><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600; overflow-wrap: anywhere">{{n.name}}</span><sc-if value="{{n.error}}" hint-placeholder-val="{{ false }}"><span role="alert" style="display: flex; gap: 4px; padding-bottom: 4px; font-size: 12px; line-height: 16px; color: {{t.down}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.down}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 2px"><path d="{{icons.bad}}"></path></svg><span>{{n.error}}</span></span></sc-if></span><button aria-label="{{n.remove}}" aria-disabled="{{d.off}}" style="width: 32px; height: 32px; flex-shrink: 0; border: none; border-radius: {{t.btnR}}px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{d.ink}}" stroke-width="2.25" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg></button></div></sc-for>
+          </div>
+        </sc-if>
+        <sc-if value="{{d.nothing}}" hint-placeholder-val="{{ false }}"><div style="min-height: 40px; box-sizing: border-box; display: flex; align-items: center; padding: 8px 12px; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; color: {{t.muted}}">{{d.nothing}}</div></sc-if>
+        <sc-if value="{{d.field}}" hint-placeholder-val="{{ true }}">
+          <div style="display: flex; flex-direction: column; gap: 7px">
+            <div style="display: flex; justify-content: space-between; font-size: 13px; line-height: 18px"><label for="new-name">{{d.fieldLabel}}</label><sc-if value="{{d.count}}" hint-placeholder-val="{{ true }}"><span style="color: {{t.muted}}">{{d.count}}</span></sc-if></div>
+            <div style="display: flex; gap: 8px"><input id="new-name" type="text" value="{{d.typed}}" readonly aria-disabled="{{d.off}}" style="flex: 1 1 0; min-width: 0; height: {{t.btnH}}px; box-sizing: border-box; padding: 0 12px; border-radius: {{t.fieldR}}px; border: {{d.fieldLine}}; background: {{t.field}}; font: inherit; color: {{d.ink}}; outline: {{d.focus}}; outline-offset: 2px"><sc-if value="{{d.add}}" hint-placeholder-val="{{ true }}"><button aria-disabled="{{d.addOff}}" style="height: {{t.btnH}}px; padding: 0 16px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{d.addInk}}; font: inherit; cursor: pointer">Add</button></sc-if></div>
+            <sc-if value="{{d.error}}" hint-placeholder-val="{{ false }}"><span role="alert" style="display: flex; gap: 4px; font-size: 12px; line-height: 16px; color: {{t.down}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.down}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 2px"><path d="{{icons.bad}}"></path></svg><span>{{d.error}}</span></span></sc-if>
+            <sc-if value="{{d.hint}}" hint-placeholder-val="{{ true }}"><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{d.hint}}</span></sc-if>
+          </div>
+        </sc-if>
+        <sc-if value="{{d.rest}}" hint-placeholder-val="{{ false }}"><sc-for list="{{d.rest}}" as="f" hint-placeholder-count="3"><label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 18px">{{f.label}}<input type="text" value="{{f.value}}" readonly style="height: {{t.btnH}}px; box-sizing: border-box; padding: 0 12px; border-radius: {{t.fieldR}}px; border: {{t.edgeW}}px solid {{t.fieldLine}}; background: {{t.field}}; font: inherit; color: {{t.fg}}"></label></sc-for></sc-if>
+        <sc-if value="{{d.limit}}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; line-height: 18px">{{d.limit}}</span></sc-if>
+        <span role="status" style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{d.sign}}</span>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px"><button aria-disabled="{{d.off}}" style="height: {{t.btnH}}px; padding: 0 16px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{d.ink}}; font: inherit; cursor: pointer">Cancel</button><button aria-disabled="{{d.saveOff}}" style="height: {{t.btnH}}px; padding: 0 16px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{d.saveLine}}; background: {{d.saveBg}}; color: {{d.saveInk}}; font: inherit; font-weight: 600; cursor: pointer">{{d.action}}</button></div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"os":{"editor":"enum","options":["win","mac","linux"],"default":"win"},"theme":{"editor":"enum","options":["light","dark","contrast"],"default":"light"},"view":{"editor":"enum","options":["list","menu","old","edit","empty","taken","reserved","full","saving","refused","silent","revoke","add"],"default":"edit"},"$preview":{"width":400,"height":760}}'>
+class Component extends DCLogic {
+renderVals() {
+const os = this.props.os ?? 'win';
+const theme = this.props.theme ?? 'light';
+const view = this.props.view ?? 'edit';
+const dark = theme === 'dark';
+const row = 'M5 12h.01M12 12h.01M19 12h.01';
+const shape = {
+  win: { corner: 8, size: 14, cardR: 6, dialogR: 8, btnH: 32, btnR: 4, fieldR: 4, titleSize: 20, titleAlign: 'left', dots: row, font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif' },
+  mac: { corner: 16, size: 13, cardR: 14, dialogR: 18, btnH: 30, btnR: 16, fieldR: 8, titleSize: 15, titleAlign: 'left', dots: row, font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' },
+  linux: { corner: 15, size: 14, cardR: 12, dialogR: 15, btnH: 34, btnR: 9, fieldR: 9, titleSize: 15, titleAlign: 'center', dots: 'M12 5h.01M12 12h.01M12 19h.01', font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif' },
+};
+const looks = {
+  win: dark
+    ? { win: '#14181c', edge: '#2e353b', card: '#1d2226', cardLine: '#2e353b', inner: '#2e353b', fg: '#e8ecef', muted: '#9aa4ab', ctl: '#2e353b', ctlLine: '#6b7379', field: '#1d2226', fieldLine: '#6b7379', accent: '#e8ecef', onAccent: '#14181c' }
+    : { win: '#f6f7f8', edge: '#dde1e4', card: '#ffffff', cardLine: '#dde1e4', inner: '#eceef0', fg: '#15191c', muted: '#545c63', ctl: '#ffffff', ctlLine: '#6b7379', field: '#ffffff', fieldLine: '#6b7379', accent: '#15191c', onAccent: '#ffffff' },
+  mac: dark
+    ? { win: '#1c1e20', edge: '#3a3d40', card: '#26292c', cardLine: '#303437', inner: '#34383b', fg: '#e8ecef', muted: '#9aa3aa', ctl: '#34383b', ctlLine: '#4a4f53', field: '#26292c', fieldLine: '#6f767b', accent: '#0a6fd6', onAccent: '#ffffff' }
+    : { win: '#f2f3f4', edge: '#cfd3d6', card: '#ffffff', cardLine: '#e3e6e8', inner: '#eceef0', fg: '#1d1d1f', muted: '#5c6266', ctl: '#ffffff', ctlLine: '#d3d7da', field: '#ffffff', fieldLine: '#7d8489', accent: '#0a6fd6', onAccent: '#ffffff' },
+  linux: dark
+    ? { win: '#222226', edge: '#38383d', card: '#343438', cardLine: '#343438', inner: '#45454a', fg: '#ffffff', muted: '#b6b6bb', ctl: '#4a4a4f', ctlLine: '#4a4a4f', field: '#343438', fieldLine: '#7d7d84', accent: '#1c71d8', onAccent: '#ffffff' }
+    : { win: '#fafafb', edge: '#d5d5d9', card: '#ffffff', cardLine: '#e2e2e5', inner: '#ebebed', fg: '#2e2e33', muted: '#5e5e66', ctl: '#e4e4e6', ctlLine: '#e4e4e6', field: '#ffffff', fieldLine: '#7d7d84', accent: '#1c71d8', onAccent: '#ffffff' },
+};
+const contrast = theme === 'contrast'
+  ? { win: '#ffffff', edge: '#15191c', cardLine: '#15191c', inner: '#15191c', muted: '#15191c', ctlLine: '#15191c', fieldLine: '#15191c', edgeW: 2, down: '#8c1d18', downBg: '#ffffff' }
+  : {};
+const t = {
+  mono: '\'Cascadia Mono\', ui-monospace, \'SF Mono\', Consolas, monospace',
+  edgeW: 1, height: 760, down: dark ? '#ff8f85' : '#b3261e', downBg: dark ? '#33201f' : '#fdeeed',
+  ...shape[os], ...looks[os], ...contrast,
+};
+const caps = os !== 'win';
+const cased = (plain, title) => caps ? title : plain;
+const dot = ' ' + String.fromCharCode(183) + ' ';
+const divider = (index) => index === 0 ? 'none' : t.edgeW + 'px solid ' + t.inner;
+const icons = {
+  info: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 16v-4M12 8h.01',
+  bad: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM15 9l-6 6M9 9l6 6',
+};
+const old = view === 'old';
+const signs = 'Your key signs this change when you confirm, and it is written to the audit log.';
+const menu = [cased('Names…', 'Names…'), cased('Move to another address…', 'Move…'), cased('Save bundle…', 'Save Bundle…'), cased('Revoke…', 'Revoke…')];
+const peers = [
+  ['laptop-07', 'Node', '10.66.0.21', ''],
+  ['desk-01', 'Node', '10.66.0.22', 'Also photos'],
+  ['laptop-02', 'Node', '10.66.0.23', 'Also reception'],
+  ['nas-04', 'Node', '10.66.0.24' + dot + '192.168.50.0/24', 'Also bank, files'],
+  ['phone-03', 'Phone', '10.66.0.25', ''],
+  ['phone-05', 'Phone', '10.66.0.26', ''],
+];
+const base = {
+  title: 'Names of nas-04', intro: 'Peers on home reach nas-04 by these names too. Its own name stays.',
+  names: ['bank', 'files'], field: true, fieldLabel: cased('Another name', 'Another name'), typed: '', add: true,
+  hint: 'Lowercase letters, digits and hyphens.', sign: signs, action: cased('Save names', 'Save Names'), changed: true,
+};
+const dialogs = {
+  edit: { ...base, names: ['bank', 'files', 'cloud'], focused: true },
+  empty: { ...base, names: [], nothing: 'nas-04 has only its own name.', focused: true, changed: false },
+  taken: { ...base, typed: 'photos', error: 'photos is used by desk-01. Pick another name.', hint: '', changed: false, focused: true },
+  reserved: { ...base, typed: 'wpad', error: 'Programs look up wpad by themselves, so no peer can have this name.', hint: '', changed: false, focused: true },
+  full: { ...base, names: ['bank', 'files', 'cloud', 'media', 'backup', 'print', 'git', 'visitor-registration-terminal'], field: false, limit: 'A peer can have 8 more names at most. Remove one to add another.' },
+  saving: { ...base, names: ['bank', 'files', 'cloud'], busy: true, sign: 'Saving. Your key may ask you to confirm.' },
+  refused: { ...base, names: ['bank', 'files', 'cloud'], errors: { cloud: 'cloud is used by build-02 now. Remove it here to save the others.' }, changed: false },
+  silent: { ...base, names: ['bank', 'files', 'cloud'], failure: 'The server didn\'t answer. Check this device\'s internet connection.' },
+  revoke: { title: 'Revoke nas-04?', intro: 'nas-04 loses access now. Its keys can\'t be restored; it would need a new bundle. Its names bank and files become free.', names: [], field: false, sign: signs, action: 'Revoke nas-04', changed: true, danger: true },
+  add: { title: cased('Add a peer', 'Add a Peer'), intro: '', names: [], field: true, fieldLabel: 'Name', typed: 'bank', error: 'bank is used by nas-04. Pick another name.', hint: '', add: false, count: '', sign: 'Your key signs this change, and it is written to the audit log. Save the new peer\'s bundle next and send it to the device.', action: 'Add', changed: false, focused: true, rest: [['Kind', 'Node: a computer running GrouPN'], ['Address', '10.66.0.27'], ['Subnets it publishes', 'None']].map(([label, value]) => ({ label, value })) },
+};
+const raw = dialogs[view];
+const d = raw ?? base;
+const busy = Boolean(d.busy);
+const pale = theme === 'contrast' ? '#5c6266' : t.muted;
+const canSave = d.changed && !busy;
+const ink = busy ? pale : t.fg;
+return {
+  os, theme, t, icons, old, signs,
+  titled: os !== 'linux',
+  headPage: os === 'linux' ? 'peer' : 'settings', pageTitle: 'Admin' + dot + 'Peers',
+  addPeer: cased('Add peer…', 'Add Peer…'),
+  peers: peers.map(([name, kind, detail, also], index) => ({
+    name, detail, also: old ? '' : also, kind: dot + kind, divider: divider(index), more: 'More options for ' + name,
+    spoken: [name, old ? '' : also, kind, detail].filter(Boolean).join(', '),
+    pressed: view === 'menu' && name === 'nas-04' ? t.inner : 'transparent',
+    menu: view === 'menu' && name === 'nas-04' ? menu.map((label, at) => ({ label, bg: at === 0 && theme !== 'contrast' ? t.inner : 'transparent' })) : null,
+  })),
+  dialog: Boolean(raw),
+  d: {
+    rest: null, failure: '', nothing: '', error: '', limit: '', typed: '', hint: '', ...d,
+    introInk: d.danger ? t.fg : t.muted,
+    names: d.names.length === 0 ? null : d.names.map((name, index) => ({ name, divider: divider(index), remove: 'Remove ' + name, error: d.errors?.[name] ?? '' })),
+    count: d.count ?? d.names.length + ' of 8',
+    off: busy ? 'true' : 'false', ink,
+    addOff: d.typed && !d.error && !busy ? 'false' : 'true', addInk: d.typed && !d.error && !busy ? t.fg : pale,
+    fieldLine: d.error ? '2px solid ' + t.down : t.edgeW + 'px solid ' + t.fieldLine,
+    focus: d.focused ? '2px solid ' + t.fg : 'none',
+    saveOff: canSave ? 'false' : 'true',
+    saveBg: d.danger ? t.ctl : canSave ? t.accent : 'transparent',
+    saveInk: d.danger ? t.down : canSave ? t.onAccent : pale,
+    saveLine: d.danger ? t.down : canSave ? t.accent : t.ctlLine,
+  },
+};
+}
+}
+</script>
+</body>
+</html>

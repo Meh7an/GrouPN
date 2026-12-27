@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peers with their names</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: {{t.width}}px; height: {{t.height}}px; box-sizing: border-box; display: flex; flex-direction: column; background: {{t.win}}; border: {{t.edgeW}}px solid {{t.edge}}; border-radius: {{t.corner}}px; overflow: hidden; font-family: {{t.font}}; font-size: {{t.size}}px; color: {{t.fg}}">
+  <sc-if value="{{narrow}}" hint-placeholder-val="{{ true }}"><dc-import name="Head" os="{{os}}" theme="{{theme}}" page="{{headPage}}" name-of-peer="{{peerName}}" hint-size="100%,52px"></dc-import></sc-if>
+  <sc-if value="{{wide}}" hint-placeholder-val="{{ false }}">
+    <div style="height: 48px; flex-shrink: 0; display: flex; align-items: center; padding: 0 8px 0 16px; border-bottom: {{t.edgeW}}px solid {{t.edge}}"><span style="width: 120px; font-weight: 600">GrouPN</span><nav aria-label="Views" style="flex-grow: 1; display: flex; justify-content: center; gap: 4px"><sc-for list="{{tabs}}" as="v" hint-placeholder-count="4"><a href="#" aria-current="{{v.current}}" style="height: 36px; box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; border-radius: {{t.btnR}}px; background: {{v.bg}}; color: {{t.fg}}; text-decoration: none; font-weight: {{v.weight}}">{{v.label}}</a></sc-for></nav><span style="width: 120px; display: flex; justify-content: flex-end"><button aria-label="More options" style="width: 32px; height: 32px; border: none; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></span></div>
+  </sc-if>
+  <main style="flex-grow: 1; min-height: 0; display: flex">
+    <sc-if value="{{list}}" hint-placeholder-val="{{ true }}">
+      <div style="width: {{t.listW}}; box-sizing: border-box; flex-shrink: 0; border-right: {{t.split}}; display: flex; flex-direction: column">
+        <div style="padding: 14px 16px 4px; display: flex; flex-direction: column">
+          <input type="search" aria-label="Search peers" placeholder="{{searchHint}}" value="{{query}}" readonly style="height: {{t.btnH}}px; box-sizing: border-box; padding: 0 12px; border-radius: {{t.fieldR}}px; border: {{t.edgeW}}px solid {{t.fieldLine}}; background: {{t.field}}; font: inherit; color: {{t.fg}}">
+        </div>
+        <div style="margin: 4px 16px 2px; min-height: 24px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: {{t.muted}}"><span>{{count}}</span><sc-if value="{{several}}" hint-placeholder-val="{{ true }}"><a href="#" style="color: {{t.link}}; line-height: 24px; white-space: nowrap">{{manageHubs}}</a></sc-if></div>
+        <div style="margin: 0 16px; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; overflow: hidden; display: flex; flex-direction: column">
+          <sc-for list="{{peers}}" as="p" hint-placeholder-count="7">
+            <a href="#" aria-label="{{p.spoken}}" aria-current="{{p.current}}" style="display: flex; align-items: center; gap: 12px; min-height: 56px; box-sizing: border-box; padding: 8px 12px 8px 14px; border-top: {{p.divider}}; background: {{p.bg}}; color: {{t.fg}}; text-decoration: none"><span aria-hidden="true" style="width: 10px; height: 10px; box-sizing: border-box; border-radius: 9999px; background: {{p.dot}}; border: {{p.ring}}; flex-shrink: 0"></span><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600; overflow-wrap: anywhere">{{p.name}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{p.detail}}</span><sc-if value="{{p.also}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; color: {{t.fg}}; overflow-wrap: anywhere">{{p.also}}</span></sc-if></span><span style="flex-shrink: 0; max-width: 55%; display: flex; flex-direction: column; gap: 2px"><sc-for list="{{p.addresses}}" as="a" hint-placeholder-count="1"><span style="display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; line-height: 18px"><sc-if value="{{a.hub}}" hint-placeholder-val="{{ true }}"><span style="max-width: 88px; overflow-wrap: anywhere; text-align: right; font-size: 12px; color: {{t.muted}}">{{a.hub}}</span></sc-if><span style="font-family: {{t.mono}}; font-size: 13px; color: {{t.fg}}">{{a.address}}</span></span></sc-for></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="m9 18 6-6-6-6"></path></svg></a>
+          </sc-for>
+        </div>
+      </div>
+    </sc-if>
+    <sc-if value="{{detail}}" hint-placeholder-val="{{ false }}">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column">
+        <div style="padding: {{t.titlePad}}; display: flex; flex-direction: column; gap: 2px">
+          <h3 style="margin: 0; font-size: 20px; line-height: 27px; font-weight: 600; overflow-wrap: anywhere">{{peerName}}</h3>
+          <span style="color: {{t.muted}}; font-size: 13px">{{page.line}}</span>
+        </div>
+        <div style="margin: 0 16px; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+          <sc-for list="{{page.addresses}}" as="a" hint-placeholder-count="2">
+            <div style="display: flex; align-items: center; gap: 12px; min-height: 72px; box-sizing: border-box; padding: 8px 10px 8px 14px; border-top: {{a.divider}}"><span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: {{t.muted}}; overflow-wrap: anywhere">{{a.label}}</span><span style="font-family: {{t.mono}}; font-size: 14px">{{a.address}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{a.state}}</span></span><button aria-label="{{a.copyLabel}}" style="height: {{t.btnH}}px; flex-shrink: 0; padding: 0 12px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">Copy</button></div>
+          </sc-for>
+        </div>
+        <sc-if value="{{page.names}}" hint-placeholder-val="{{ true }}">
+          <div style="margin: 16px 16px 6px; display: flex; flex-direction: column; gap: 2px"><h4 style="margin: 0; font-size: 14px; line-height: 20px; font-weight: 600">Names</h4><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}">{{page.use}}</span></div>
+          <div role="list" aria-label="{{page.namesList}}" style="margin: 0 16px; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+            <sc-for list="{{page.names}}" as="n" hint-placeholder-count="3">
+              <div role="listitem" style="position: relative; display: flex; align-items: center; gap: 8px; min-height: 52px; box-sizing: border-box; padding: 6px 10px 6px 14px; border-top: {{n.divider}}"><span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600; line-height: 19px; overflow-wrap: anywhere">{{n.name}}</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}; overflow-wrap: anywhere">{{n.note}}</span></span><button aria-label="{{n.copyLabel}}" style="height: {{t.btnH}}px; flex-shrink: 0; padding: 0 12px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">Copy</button><sc-if value="{{mac}}" hint-placeholder-val="{{ false }}"><button aria-label="{{n.moreLabel}}" style="width: 28px; height: 30px; flex-shrink: 0; border: none; border-radius: {{t.btnR}}px; background: {{n.pressed}}; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></sc-if><sc-if value="{{n.open}}" hint-placeholder-val="{{ false }}"><div role="menu" aria-label="{{n.moreLabel}}" style="position: absolute; z-index: 2; top: 44px; right: 10px; width: 292px; padding: 5px; box-sizing: border-box; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.ctlLine}}; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.18); display: flex; flex-direction: column"><span role="menuitem" style="min-height: 28px; display: flex; align-items: center; padding: 0 10px">Copy Name</span><span role="menuitem" style="min-height: 44px; display: flex; flex-direction: column; justify-content: center; padding: 0 10px"><span>Copy Full Name</span><span style="font-size: 12px; line-height: 16px; color: {{t.muted}}; overflow-wrap: anywhere">{{n.full}}</span></span></div></sc-if></div>
+            </sc-for>
+          </div>
+          <sc-if value="{{page.clash}}" hint-placeholder-val="{{ false }}"><p style="margin: 8px 16px 0; font-size: 12px; line-height: 16px; color: {{t.muted}}">{{page.clash}}</p></sc-if>
+        </sc-if>
+        <sc-if value="{{page.without}}" hint-placeholder-val="{{ false }}">
+          <h4 style="margin: 16px 16px 6px; font-size: 14px; line-height: 20px; font-weight: 600">Names</h4>
+          <div style="margin: 0 16px; display: flex; gap: 8px; padding: 10px 12px; background: {{t.sunken}}; border: {{t.noteLine}}; border-radius: {{t.cardR}}px; font-size: 13px; line-height: 18px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 1px"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 16v-4M12 8h.01"></path></svg><span style="display: flex; flex-direction: column"><span style="font-weight: 600">{{page.without.title}}</span><span>{{page.without.body}}</span></span></div>
+        </sc-if>
+        <h4 style="margin: 16px 16px 6px; font-size: 14px; line-height: 20px; font-weight: 600">{{page.servicesTitle}}</h4>
+        <sc-if value="{{page.note}}" hint-placeholder-val="{{ false }}"><p style="margin: 0 16px; font-size: 13px; line-height: 18px; color: {{t.muted}}; overflow-wrap: anywhere">{{page.note}}</p></sc-if>
+        <sc-if value="{{page.services}}" hint-placeholder-val="{{ false }}">
+          <div style="margin: 0 16px; background: {{t.card}}; border: {{t.edgeW}}px solid {{t.cardLine}}; border-radius: {{t.cardR}}px; display: flex; flex-direction: column">
+            <sc-for list="{{page.services}}" as="s" hint-placeholder-count="2">
+              <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 10px 0 14px; border-top: {{s.divider}}"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600">{{s.name}}</span><span style="display: flex; align-items: center; gap: 4px; font-size: 12px; color: {{t.muted}}">{{s.port}} ·<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.tunnel}}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>Reachable</span></span><button aria-label="{{s.copyLabel}}" style="height: {{t.btnH}}px; padding: 0 12px; border-radius: {{t.btnR}}px; border: {{t.edgeW}}px solid {{t.ctlLine}}; background: {{t.ctl}}; color: {{t.fg}}; font: inherit; cursor: pointer">Copy</button></div>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+  </main>
+  <sc-if value="{{macBar}}" hint-placeholder-val="{{ false }}"><div style="position: absolute; left: 16px; right: 16px; bottom: 16px"><dc-import name="Nav" os="mac" dark="{{dark}}" hint-size="100%,62px"></dc-import></div></sc-if>
+  <sc-if value="{{linuxBar}}" hint-placeholder-val="{{ false }}"><dc-import name="Nav" os="linux" dark="{{dark}}" hint-size="100%,56px"></dc-import></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"os":{"editor":"enum","options":["win","mac","linux"],"default":"win"},"theme":{"editor":"enum","options":["light","dark","contrast"],"default":"light"},"view":{"editor":"enum","options":["list","one","search","many","page","menu","single","elsewhere","names","long","full","without"],"default":"list"},"wide":{"editor":"boolean","default":false},"tall":{"editor":"int","default":0},"$preview":{"width":400,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+const os = this.props.os ?? 'win';
+const theme = this.props.theme ?? 'light';
+const view = this.props.view ?? 'list';
+const wide = this.props.wide ?? false;
+const tall = Number(this.props.tall ?? 0);
+const dark = theme === 'dark';
+const mono = '\'Cascadia Mono\', ui-monospace, \'SF Mono\', Consolas, monospace';
+const shape = {
+  win: { corner: 8, size: 14, cardR: 6, btnH: 32, btnR: 4, fieldR: 4, titlePad: '4px 16px 12px', font: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif' },
+  mac: { corner: 16, size: 13, cardR: 14, btnH: 30, btnR: 16, fieldR: 15, titlePad: '8px 20px 12px', font: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' },
+  linux: { corner: 15, size: 14, cardR: 12, btnH: 34, btnR: 9, fieldR: 9, titlePad: '12px 20px 12px', font: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif' },
+};
+const looks = {
+  win: dark
+    ? { win: '#14181c', edge: '#2e353b', card: '#1d2226', cardLine: '#2e353b', inner: '#2e353b', sunken: '#2e353b', fg: '#e8ecef', muted: '#9aa4ab', ctl: '#2e353b', ctlLine: '#6b7379', field: '#1d2226', fieldLine: '#6b7379', link: '#e8ecef' }
+    : { win: '#f6f7f8', edge: '#dde1e4', card: '#ffffff', cardLine: '#dde1e4', inner: '#eceef0', sunken: '#eceef0', fg: '#15191c', muted: '#545c63', ctl: '#ffffff', ctlLine: '#6b7379', field: '#ffffff', fieldLine: '#6b7379', link: '#15191c' },
+  mac: dark
+    ? { win: '#1c1e20', edge: '#3a3d40', card: '#26292c', cardLine: '#303437', inner: '#34383b', sunken: '#2f3336', fg: '#e8ecef', muted: '#9aa3aa', ctl: '#34383b', ctlLine: '#4a4f53', field: '#26292c', fieldLine: '#6f767b', link: '#8ab8f5' }
+    : { win: '#f2f3f4', edge: '#cfd3d6', card: '#ffffff', cardLine: '#e3e6e8', inner: '#eceef0', sunken: '#e6e8ea', fg: '#1d1d1f', muted: '#5c6266', ctl: '#f4f5f6', ctlLine: '#d3d7da', field: '#ffffff', fieldLine: '#7d8489', link: '#0a5fb8' },
+  linux: dark
+    ? { win: '#222226', edge: '#38383d', card: '#343438', cardLine: '#343438', inner: '#45454a', sunken: '#3a3a3f', fg: '#ffffff', muted: '#b6b6bb', ctl: '#4a4a4f', ctlLine: '#4a4a4f', field: '#343438', fieldLine: '#7d7d84', link: '#81baf5' }
+    : { win: '#fafafb', edge: '#d5d5d9', card: '#ffffff', cardLine: '#e2e2e5', inner: '#ebebed', sunken: '#ececee', fg: '#2e2e33', muted: '#5e5e66', ctl: '#ececee', ctlLine: '#ececee', field: '#ffffff', fieldLine: '#7d7d84', link: '#1a63bd' },
+};
+const contrast = theme === 'contrast'
+  ? { win: '#ffffff', edge: '#15191c', cardLine: '#15191c', inner: '#15191c', sunken: '#ffffff', muted: '#15191c', ctlLine: '#15191c', fieldLine: '#15191c', noteLine: '2px solid #15191c', edgeW: 2 }
+  : {};
+const t = { mono, edgeW: 1, noteLine: '0 solid transparent', tunnel: dark ? '#7bcdd9' : theme === 'contrast' ? '#004c54' : '#00646e', ring: dark ? '#8b949b' : '#6b7379', ...shape[os], ...looks[os], ...contrast };
+t.width = wide ? 880 : 400;
+t.height = tall || (wide ? 640 : 860);
+t.listW = wide ? '400px' : '100%';
+t.split = wide ? t.edgeW + 'px solid ' + t.edge : 'none';
+if (wide) t.titlePad = '16px 16px 12px';
+
+const caps = os !== 'win';
+const space = String.fromCharCode(160);
+const dot = String.fromCharCode(183);
+const line = (parts) => parts.map((part) => part.replaceAll(' ', space)).join(space + dot + ' ');
+const divider = (index) => index === 0 ? 'none' : t.edgeW + 'px solid ' + t.inner;
+
+const home = (host) => ({ hub: 'home', address: '10.66.0.' + host });
+const office = (host) => ({ hub: 'office', address: '10.67.0.' + host });
+const site = (host) => ({ hub: 'customer-site-amsterdam', address: '10.201.120.' + host });
+const seen = 'Last seen 2 h ago';
+const nas = ['nas-04', ['Node', 'Online', 'Local network', '1 subnet', '2 services'], [home(24), office(24)], 'Also bank, files'];
+const lists = {
+  list: [
+    ['build-02', ['Node', 'Online'], [office(31)]],
+    ['desk-01', ['Node', 'Online', '2 services'], [home(22)]],
+    ['desk-01', ['Node', 'Online'], [office(22)]],
+    ['laptop-02', ['Node', 'Online'], [office(23), home(23)], 'Also reception'],
+    nas,
+    ['phone-05', ['Phone', 'Online'], [home(26), office(26)]],
+    ['phone-03', ['Phone', seen], [home(25)]],
+  ],
+  one: [
+    ['desk-01', ['Node', 'Online', '2 services'], [home(22)]],
+    ['nas-04', ['Node', 'Online', '1 subnet', '2 services'], [home(24)], 'Also bank, files'],
+    ['phone-05', ['Phone', 'Online'], [home(26)]],
+    ['laptop-02', ['Node', seen], [home(23)], 'Also reception'],
+    ['phone-03', ['Phone', seen], [home(25)]],
+  ],
+  search: [
+    ['build-02', ['Node', 'Online'], [office(31)], 'Also photos-archive, cache, 6 more'],
+    ['desk-01', ['Node', 'Online', '2 services'], [home(22)], 'Also photos'],
+  ],
+  many: [
+    ['desk-01', ['Node', 'Online', '2 services'], [home(22)], 'Also cache, docs, 6 more'],
+    ['kiosk-front-desk-ground-floor', ['Node', 'Online'], [site(131)], 'Also visitor-registration-terminal, badge-printer'],
+    ['laptop-02', ['Node', 'Online'], [home(23), site(23)], 'Also reception'],
+    nas,
+    ['phone-03', ['Phone', seen], [home(25)]],
+  ],
+};
+const counts = {
+  list: '7 peers on 2 hubs ' + dot + ' 6 online',
+  one: '5 peers ' + dot + ' 3 online',
+  search: '7 peers on 2 hubs ' + dot + ' 6 online',
+  many: '5 peers on 3 hubs ' + dot + ' 4 online',
+};
+const listView = lists[view] ? view : 'list';
+const several = listView !== 'one';
+
+const zone = 'groupn.internal';
+const local = 'Online ' + dot + ' Local network, encrypted';
+const through = (hub) => 'Online ' + dot + ' Through ' + hub;
+const use = 'Use them wherever you would type the address.';
+const leads = (address) => use + ' They lead to ' + address + '.';
+const nasServices = [['File share', 'TCP 445'], ['Photos web app', 'TCP 8080']];
+const onBoth = [['On home', '10.66.0.24', local], ['On office', '10.67.0.24', through('office')]];
+const own = 'Its own name';
+const byHand = 'Set by hand';
+const nasNames = [['nas-04', own], ['bank', byHand], ['files', byHand]];
+const pages = {
+  page: { name: 'nas-04', addresses: onBoth, use: leads('10.66.0.24'), names: nasNames, servicesTitle: 'Services on home', services: nasServices },
+  single: { name: 'nas-04', addresses: [['Address', '10.66.0.24', local]], use, names: nasNames, servicesTitle: 'Services', services: nasServices },
+  elsewhere: {
+    name: 'desk-01', addresses: [['On office', '10.67.0.22', through('office')]], use,
+    names: [['desk-01.office.' + zone, 'Its full name. The short one leads to desk-01 on home'], ['workshop', byHand]],
+    servicesTitle: 'Services', note: 'Services show for the selected hub, home.',
+  },
+  names: {
+    name: 'phone-05', kind: 'Phone', addresses: [['On home', '10.66.0.26', through('home')], ['On office, as work-phone', '10.67.0.26', through('office')]], use: leads('10.66.0.26'),
+    names: [['phone-05', 'Its name on home'], ['work-phone', 'Its name on office']],
+    servicesTitle: 'Services on home', note: 'phone-05 announces no services on home.',
+  },
+  long: {
+    name: 'kiosk-front-desk-ground-floor', addresses: [['On customer-site-amsterdam', '10.201.120.131', through('customer-site-amsterdam')]], use,
+    names: [['kiosk-front-desk-ground-floor.customer-site-amsterdam.' + zone, 'Its full name. The short one leads to another device on home'], ['visitor-registration-terminal', byHand], ['badge-printer', byHand]],
+    servicesTitle: 'Services', note: 'Services show for the selected hub, home.',
+  },
+  full: { name: 'nas-04', addresses: onBoth, use: leads('10.66.0.24'), names: nasNames.map(([name, note]) => [name + '.' + zone, note]), servicesTitle: 'Services on home', services: nasServices },
+  without: {
+    name: 'nas-04', addresses: onBoth, names: null,
+    without: { title: 'Names don\'t work on this device yet', body: 'They need the systemd-resolved package. Until it is installed, use the address.' },
+    servicesTitle: 'Services on home', services: nasServices,
+  },
+};
+const isPage = !lists[view];
+const picked = view === 'menu' ? pages.page : pages[view] ?? pages.page;
+const chosen = picked.name;
+const tabNames = ['Status', 'Peers', 'Services', 'Rules'];
+return {
+  os, theme, dark, t, wide, several,
+  narrow: !wide, mac: os === 'mac',
+  macBar: os === 'mac' && !wide, linuxBar: os === 'linux' && !wide,
+  list: wide || !isPage, detail: wide || isPage,
+  headPage: isPage ? 'peer' : 'peers',
+  peerName: chosen,
+  query: view === 'search' ? 'photos' : '',
+  searchHint: caps ? 'Search Peers' : 'Search peers',
+  manageHubs: caps ? 'Manage Hubs' : 'Manage hubs',
+  count: counts[listView],
+  tabs: tabNames.map((label) => ({ label, current: label === 'Peers' ? 'page' : 'false', weight: label === 'Peers' ? 600 : 400, bg: label === 'Peers' ? t.inner : 'transparent' })),
+  peers: lists[listView].map(([name, parts, addresses, also], index) => {
+    const online = parts.includes('Online');
+    const current = wide && name === chosen;
+    return {
+      name, also: also ?? '', detail: line(parts), divider: divider(index),
+      current: current ? 'true' : 'false', bg: current ? t.inner : 'transparent',
+      addresses: addresses.map((entry) => ({ address: entry.address, hub: several ? entry.hub : '' })),
+      spoken: [name, also, ...parts, ...addresses.map((entry) => entry.address + (several ? ' on ' + entry.hub : ''))].filter(Boolean).join(', '),
+      dot: online ? t.tunnel : 'transparent',
+      ring: '2px solid ' + (online ? t.tunnel : t.ring),
+    };
+  }),
+  page: {
+    without: null, note: '', services: null, ...picked,
+    line: line([picked.kind ?? 'Node', 'Online']),
+    namesList: 'Names of ' + chosen,
+    clash: os === 'mac' && picked.names ? 'If this Mac\'s network or another VPN also has a device called ' + chosen + ', the short name leads there. The full name always leads here.' : '',
+    addresses: picked.addresses.map(([label, address, state], index) => ({ label, address, state, divider: divider(index), copyLabel: 'Copy ' + address + ', ' + label })),
+    names: picked.names?.map(([name, note], index) => ({
+      name, note, divider: divider(index), copyLabel: 'Copy ' + name, moreLabel: 'More for ' + name,
+      full: name.includes('.') ? name : name + '.' + zone,
+      open: os === 'mac' && view === 'menu' && index === 0,
+      pressed: view === 'menu' && index === 0 ? t.inner : 'transparent',
+    })) ?? null,
+    services: picked.services?.map(([name, port], index) => ({ name, port, divider: divider(index), copyLabel: 'Copy 10.66.0.24:' + port.slice(4) })) ?? null,
+  },
+};
+}
+}
+</script>
+</body>
+</html>

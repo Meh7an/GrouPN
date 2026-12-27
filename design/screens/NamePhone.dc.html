@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peer names on Android</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 412px; height: 892px; box-sizing: border-box; display: flex; flex-direction: column; background: {{t.surface}}; border: 1px solid {{t.frame}}; border-radius: 28px; overflow: hidden; font-family: Roboto, system-ui, sans-serif; font-size: 14px; line-height: 20px; color: {{t.fg}}">
+  <sc-if value="{{tab}}" hint-placeholder-val="{{ true }}">
+    <div style="flex-grow: 1; min-height: 0; padding: 24px 16px 0; display: flex; flex-direction: column">
+      <sc-if value="{{list}}" hint-placeholder-val="{{ true }}">
+        <input type="search" aria-label="Search peers" placeholder="Search peers" style="height: 56px; flex-shrink: 0; box-sizing: border-box; padding: 0 20px; border: none; border-radius: 28px; background: {{t.track}}; color: {{t.fg}}; font: inherit; font-size: 16px">
+        <div style="min-height: 48px; display: flex; align-items: center; justify-content: space-between; padding: 4px 8px"><span style="color: {{t.muted}}">6 peers on 2 hubs · 5 online</span><a href="#" style="line-height: 48px; font-weight: 500; color: {{t.primary}}; text-decoration: none">Manage hubs</a></div>
+        <div style="display: flex; flex-direction: column; gap: 2px"><sc-for list="{{peers}}" as="p" hint-placeholder-count="6"><a href="#" aria-label="{{p.spoken}}" style="min-height: 72px; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 10px 20px; border-radius: {{p.r}}; background: {{t.low}}; color: {{t.fg}}; text-decoration: none"><span aria-hidden="true" style="width: 12px; height: 12px; box-sizing: border-box; flex-shrink: 0; border-radius: 6px; background: {{p.dot}}; border: {{p.ring}}"></span><span style="min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; line-height: 24px; font-weight: 500">{{p.name}}</span><span>{{p.addresses}}</span><span style="color: {{t.muted}}">{{p.line}}</span><sc-if value="{{p.also}}" hint-placeholder-val="{{ false }}"><span>{{p.also}}</span></sc-if></span></a></sc-for></div>
+      </sc-if>
+      <sc-if value="{{blocked}}" hint-placeholder-val="{{ false }}">
+        <div role="status" style="padding: 56px 12px 40px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center"><svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 16v-4M12 8h.01"></path></svg><h3 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 500">{{blocked.title}}</h3><p style="margin: 0; font-size: 16px; line-height: 24px; color: {{t.muted}}">{{blocked.body}}</p><button style="min-height: 48px; margin-top: 8px; padding: 0 24px; border: none; border-radius: 24px; background: {{t.pill}}; color: {{t.onPill}}; font: inherit; font-weight: 500; cursor: pointer">{{blocked.action}}</button></div>
+        <sc-if value="{{services}}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-direction: column"><h4 style="margin: 0; padding: 12px 0 8px 8px; font-size: 14px; font-weight: 500; color: {{t.primary}}">This phone</h4><p style="margin: 0; padding: 0 8px 12px; color: {{t.muted}}">This phone announces no services.</p><button style="align-self: flex-start; min-height: 48px; padding: 0 24px; border: 1px solid {{t.outline}}; border-radius: 24px; background: transparent; color: {{t.primary}}; font: inherit; font-weight: 500; cursor: pointer">Add a service</button></div></sc-if>
+      </sc-if>
+    </div>
+    <nav aria-label="Views" style="height: 80px; flex-shrink: 0; box-sizing: border-box; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 12px 0 16px; background: {{t.low}}"><sc-for list="{{tabs}}" as="v" hint-placeholder-count="4"><a href="#" aria-current="{{v.current}}" style="display: flex; flex-direction: column; align-items: center; gap: 4px; text-decoration: none; color: {{v.fg}}; font-size: 12px; line-height: 16px; font-weight: {{v.weight}}"><span style="width: 64px; height: 32px; border-radius: 16px; background: {{v.pill}}; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{{v.ink}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{v.icon}}"></path></svg></span>{{v.label}}</a></sc-for></nav>
+  </sc-if>
+  <sc-if value="{{page}}" hint-placeholder-val="{{ false }}">
+    <div style="height: 64px; flex-shrink: 0; display: flex; align-items: center; padding: 8px 4px 0"><button aria-label="Back to Peers" style="width: 48px; height: 48px; border: none; border-radius: 24px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"></path></svg></button></div>
+    <div style="padding: 0 16px; display: flex; flex-direction: column">
+      <h3 style="margin: 0; padding: 0 8px; font-size: 36px; line-height: 44px; font-weight: 600; overflow-wrap: anywhere">{{page.name}}</h3>
+      <div style="display: flex; align-items: center; gap: 8px; padding: 0 8px 12px; color: {{t.muted}}"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 5px; background: {{t.tunnel}}"></span>Online · Computer</div>
+      <h4 style="margin: 0; padding: 8px 0 8px 8px; font-size: 14px; font-weight: 500; color: {{t.primary}}">Addresses</h4>
+      <div style="display: flex; flex-direction: column; gap: 2px"><sc-for list="{{page.addresses}}" as="a" hint-placeholder-count="2">
+        <div style="min-height: 88px; box-sizing: border-box; display: flex; align-items: center; padding: 10px 8px 10px 20px; border-radius: {{a.r}}; background: {{t.low}}"><span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.muted}}">{{a.label}}</span><span style="font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 16px; line-height: 24px">{{a.address}}</span><span style="color: {{t.muted}}">{{a.state}}</span></span><button aria-label="{{a.copyLabel}}" style="width: 48px; height: 48px; flex-shrink: 0; border: none; border-radius: 24px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{{t.primary}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{copyIcon}}"></path></svg></button></div>
+      </sc-for></div>
+      <h4 style="margin: 0; padding: 20px 0 0 8px; font-size: 14px; font-weight: 500; color: {{t.primary}}">Names</h4>
+      <sc-if value="{{page.names}}" hint-placeholder-val="{{ true }}">
+        <p style="margin: 0; padding: 0 8px 8px; color: {{t.muted}}">{{page.use}}</p>
+        <div style="display: flex; flex-direction: column; gap: 2px"><sc-for list="{{page.names}}" as="n" hint-placeholder-count="3"><div style="min-height: 64px; box-sizing: border-box; display: flex; align-items: center; padding: 8px 8px 8px 20px; border-radius: {{n.r}}; background: {{t.low}}"><span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; line-height: 24px; font-weight: 500; overflow-wrap: anywhere">{{n.name}}</span><span style="color: {{t.muted}}">{{n.note}}</span></span><button aria-label="{{n.copyLabel}}" style="width: 48px; height: 48px; flex-shrink: 0; border: none; border-radius: 24px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{{t.primary}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{copyIcon}}"></path></svg></button></div></sc-for></div>
+      </sc-if>
+      <sc-if value="{{page.private}}" hint-placeholder-val="{{ false }}">
+        <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 2px"><div style="display: flex; flex-direction: column; padding: 14px 20px; border-radius: 24px 24px 8px 8px; background: {{t.low}}"><span style="font-size: 16px; line-height: 24px">Names don't work on this phone now</span><span style="color: {{t.muted}}">Private DNS is set to one provider, so Android doesn't ask GrouPN for names. Set it to Automatic, or use the address.</span></div><button style="min-height: 64px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; border: none; border-radius: 8px 8px 24px 24px; background: {{t.low}}; color: {{t.primary}}; font: inherit; font-size: 16px; font-weight: 600; text-align: left; cursor: pointer"><span>Open network settings</span><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="{{t.primary}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg></button></div>
+      </sc-if>
+      <h4 style="margin: 0; padding: 20px 0 8px 8px; font-size: 14px; font-weight: 500; color: {{t.primary}}">{{page.servicesTitle}}</h4>
+      <sc-if value="{{page.service}}" hint-placeholder-val="{{ true }}"><div style="min-height: 72px; box-sizing: border-box; display: flex; align-items: center; padding: 8px 8px 8px 20px; border-radius: 24px; background: {{t.low}}"><span style="flex-grow: 1; display: flex; flex-direction: column"><span style="font-size: 16px; line-height: 24px; font-weight: 500">File share</span><span style="color: {{t.muted}}">TCP 445 · Reachable</span></span><button aria-label="Copy 10.66.0.24:445" style="width: 48px; height: 48px; border: none; border-radius: 24px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{{t.primary}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{copyIcon}}"></path></svg></button></div></sc-if>
+      <sc-if value="{{page.note}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 0 8px; color: {{t.muted}}">{{page.note}}</p></sc-if>
+    </div>
+  </sc-if>
+  <sc-if value="{{settings}}" hint-placeholder-val="{{ false }}">
+    <div style="height: 64px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 8px 4px 0"><button aria-label="Back" style="width: 48px; height: 48px; border: none; border-radius: 24px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{{t.fg}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"></path></svg></button><h3 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 400">Settings</h3></div>
+    <div style="padding: 0 16px; display: flex; flex-direction: column; gap: 16px">
+      <sc-for list="{{settings}}" as="g" hint-placeholder-count="2">
+        <div style="display: flex; flex-direction: column">
+          <h4 style="margin: 0; padding: 12px 0 8px 8px; font-size: 14px; font-weight: 500; color: {{t.primary}}">{{g.heading}}</h4>
+          <div style="display: flex; flex-direction: column; gap: 2px">
+            <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-radius: 24px 24px 8px 8px; background: {{t.low}}"><span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; line-height: 24px">Use the local network between devices</span><span style="color: {{t.muted}}">{{g.about}}</span></span><button role="switch" aria-checked="{{g.checked}}" aria-label="Use the local network between devices" style="width: 52px; height: 48px; flex-shrink: 0; padding: 8px 0; border: none; background: transparent; cursor: pointer"><span aria-hidden="true" style="width: 52px; height: 32px; box-sizing: border-box; padding: 0 {{g.pad}}px; border: 2px solid {{g.line}}; border-radius: 16px; background: {{g.bg}}; display: flex; align-items: center; justify-content: {{g.side}}"><span style="width: {{g.knob}}px; height: {{g.knob}}px; border-radius: 12px; background: {{g.dot}}"></span></span></button></div>
+            <div style="display: flex; flex-direction: column; padding: 14px 20px; border-radius: 8px; background: {{t.low}}"><span style="font-size: 16px; line-height: 24px">Android doesn't let GrouPN use your local network</span><span style="color: {{t.muted}}">{{g.why}}</span></div>
+            <button style="min-height: 64px; padding: 0 20px; border: none; border-radius: 8px 8px 24px 24px; background: {{t.low}}; color: {{t.primary}}; font: inherit; font-size: 16px; font-weight: 600; text-align: left; cursor: pointer">{{g.action}}</button>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </sc-if>
+  <sc-if value="{{sheet}}" hint-placeholder-val="{{ false }}">
+    <div style="position: absolute; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: flex-end"><div role="dialog" aria-label="Let GrouPN reach your local network" style="width: 100%; box-sizing: border-box; padding: 16px 24px 24px; border-radius: 28px 28px 0 0; background: {{t.low}}; display: flex; flex-direction: column"><span aria-hidden="true" style="align-self: center; width: 32px; height: 4px; margin-bottom: 24px; border-radius: 2px; background: {{t.outline}}"></span><h3 style="margin: 0; font-size: 24px; line-height: 32px; font-weight: 600">Let GrouPN reach your local network</h3><p style="margin: 12px 0 20px; font-size: 16px; line-height: 24px; color: {{t.muted}}">To Android, your hub's address counts as local too. Without access, GrouPN can't show peers, services or names, and can't reach a hub on your Wi-Fi. Android asks you next.</p><button style="min-height: 56px; border: none; border-radius: 28px; background: {{t.primary}}; color: {{t.onPrimary}}; font: inherit; font-size: 16px; font-weight: 500; cursor: pointer">Continue</button><button style="min-height: 48px; margin-top: 4px; border: none; border-radius: 24px; background: transparent; color: {{t.primary}}; font: inherit; font-weight: 500; cursor: pointer">Connect without it</button></div></div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"view":{"editor":"enum","options":["list","page","elsewhere","private","ask","refused","services","settings","sheet"],"default":"page"},"$preview":{"width":412,"height":892}}'>
+class Component extends DCLogic {
+renderVals() {
+const dark = this.props.dark ?? false;
+const view = this.props.view ?? 'page';
+const t = dark
+  ? { surface: '#111318', low: '#1d2024', frame: '#44474e', fg: '#e2e2e9', muted: '#c4c6d0', primary: '#aac7ff', onPrimary: '#0a305f', outline: '#8e9099', track: '#282a2f', tunnel: '#7bcdd9', direct: '#8b949b', pill: '#3e4759', onPill: '#dae2f9' }
+  : { surface: '#f9f9ff', low: '#f3f3fa', frame: '#c4c6d0', fg: '#191c20', muted: '#44474e', primary: '#415f91', onPrimary: '#ffffff', outline: '#74777f', track: '#e2e2e9', tunnel: '#00646e', direct: '#6b7379', pill: '#dae2f9', onPill: '#131c2b' };
+const corners = (index, count) => (index === 0 ? '24px 24px' : '8px 8px') + ' ' + (index === count - 1 ? '24px 24px' : '8px 8px');
+const dot = String.fromCharCode(183);
+const space = String.fromCharCode(160);
+const join = (parts) => parts.map((part) => part.replaceAll(' ', space)).join(space + dot + ' ');
+const rows = [
+  ['build-02', ['10.67.0.31 on office'], ['Online', 'Computer']],
+  ['desk-01', ['10.66.0.22 on home'], ['Online', 'Computer']],
+  ['desk-01', ['10.67.0.22 on office'], ['Online', 'Computer']],
+  ['laptop-02', ['10.67.0.23 on office', '10.66.0.23 on home'], ['Online', 'Computer'], 'Also reception'],
+  ['nas-04', ['10.66.0.24 on home', '10.67.0.24 on office'], ['Online', 'Computer', 'Local network'], 'Also bank, files'],
+  ['phone-03', ['10.66.0.25 on home'], ['Seen 2 h ago', 'Phone']],
+];
+const use = 'Use them wherever you would type the address.';
+const both = [['On home', '10.66.0.24', 'Online ' + dot + ' Local network, encrypted'], ['On office', '10.67.0.24', 'Online ' + dot + ' Through office']];
+const pages = {
+  page: { name: 'nas-04', addresses: both, use: use + ' They lead to 10.66.0.24.', names: [['nas-04', 'Its own name'], ['bank', 'Set by hand'], ['files', 'Set by hand']], servicesTitle: 'Services on home', service: true, note: '' },
+  elsewhere: { name: 'desk-01', addresses: [['On office', '10.67.0.22', 'Online ' + dot + ' Through office']], use, names: [['desk-01.office.groupn.internal', 'Its full name. The short one leads to desk-01 on home'], ['workshop', 'Set by hand']], servicesTitle: 'Services', service: false, note: 'Services show for the selected hub, home.' },
+  private: { name: 'nas-04', addresses: both, names: null, private: true, servicesTitle: 'Services on home', service: true, note: '' },
+};
+const found = pages[view];
+const blocks = {
+  ask: { body: 'Your hub\'s address counts as local too. Until you allow access, this phone gets no peers, services or names. The VPN itself works.', action: 'Allow local network access' },
+  services: { body: 'Your hubs\' addresses count as local too. Until you allow access, this phone gets no peers, services or names. The VPN itself works.', action: 'Allow local network access' },
+  refused: { body: 'Your hub\'s address counts as local too. Allow access for GrouPN in Android\'s settings. Until then, this phone gets no peers, services or names. The VPN itself works.', action: 'Open Android settings' },
+};
+const blocked = blocks[view] ? { title: 'Android doesn\'t let GrouPN use your local network', ...blocks[view] } : null;
+const about = 'Devices on the same network reach each other without the hub, still encrypted. This phone does so only while you use it.';
+const settings = [
+  { heading: 'Local network', about: about + ' Turning this off can pause traffic between them for a few seconds.', checked: 'true', why: 'Until you allow it, this phone gets no peers, services or names, and traffic between your devices goes through the hub.', action: 'Allow local network access', bg: t.primary, line: t.primary, side: 'flex-end', dot: t.onPrimary, knob: 24, pad: 2 },
+  { heading: 'Local network', about, checked: 'false', why: 'Until you allow it, this phone gets no peers, services or names.', action: 'Allow local network access', bg: t.track, line: t.outline, side: 'flex-start', dot: t.outline, knob: 16, pad: 6 },
+];
+const tabs = [
+  ['Status', 'M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04'],
+  ['Peers', 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75'],
+  ['Services', 'M4 2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM4 14h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM6 6h.01M6 18h.01'],
+  ['Rules', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'],
+];
+const active = { services: 'Services', sheet: 'Status' }[view] ?? 'Peers';
+return {
+  t, blocked,
+  copyIcon: 'M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2',
+  tab: !found && view !== 'settings', list: view === 'list', services: view === 'services', sheet: view === 'sheet',
+  settings: view === 'settings' ? settings : null,
+  peers: rows.map(([name, addresses, parts, also], index) => {
+    const online = parts[0] === 'Online';
+    return { name, also: also ?? '', addresses: join(addresses), line: join(parts), r: corners(index, rows.length), spoken: [name, also, ...addresses, ...parts].filter(Boolean).join(', '), dot: online ? t.tunnel : 'transparent', ring: '2px solid ' + (online ? t.tunnel : t.direct) };
+  }),
+  page: found ? {
+    private: false, ...found,
+    addresses: found.addresses.map(([label, address, state], index) => ({ label, address, state, r: corners(index, found.addresses.length), copyLabel: 'Copy ' + address + ', ' + label })),
+    names: found.names?.map(([name, note], index) => ({ name, note, r: corners(index, found.names.length), copyLabel: 'Copy ' + name })) ?? null,
+  } : null,
+  tabs: tabs.map(([label, icon]) => {
+    const on = label === active;
+    return { label, icon, current: on ? 'page' : 'false', pill: on ? t.pill : 'transparent', ink: on ? t.onPill : t.muted, fg: on ? t.fg : t.muted, weight: on ? 600 : 500 };
+  }),
+};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Copy peer name in the tray, and my name on Status</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2140px; height: 860px; box-sizing: border-box; display: flex; flex-direction: column; gap: 40px; padding: 40px; background: #ffffff; color: #15191c; font-size: 13px">
+  <div style="display: flex; gap: 40px">
+    <sc-for list="{{trays}}" as="m" hint-placeholder-count="3">
+      <section style="width: 660px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px">
+        <h2 style="margin: 0; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; font-size: 14px; font-weight: 600">{{m.title}}</h2>
+        <div style="display: flex; align-items: flex-start; gap: 4px; font-family: {{m.font}}; color: {{m.fg}}">
+          <div role="menu" aria-label="GrouPN" style="width: 252px; flex-shrink: 0; box-sizing: border-box; padding: 4px; background: {{m.bg}}; border: 1px solid {{m.line}}; border-radius: {{m.r}}px; display: flex; flex-direction: column">
+            <sc-for list="{{m.main}}" as="i" hint-placeholder-count="10"><div style="display: flex; flex-direction: column"><sc-if value="{{i.rule}}" hint-placeholder-val="{{ false }}"><span role="separator" style="height: 1px; margin: 4px 0; background: {{m.rule}}"></span></sc-if><span role="menuitem" aria-disabled="{{i.disabled}}" style="height: 28px; display: flex; align-items: center; padding: 0 10px 0 24px; border-radius: {{m.itemR}}px; background: {{i.bg}}; color: {{i.color}}"><span style="flex-grow: 1">{{i.label}}</span><sc-if value="{{i.sub}}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{i.color}}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></sc-if></span></div></sc-for>
+          </div>
+          <div role="menu" aria-label="{{m.sub}}" style="flex-shrink: 0; box-sizing: border-box; margin-top: 184px; padding: 4px; background: {{m.bg}}; border: 1px solid {{m.line}}; border-radius: {{m.r}}px; display: flex; flex-direction: column">
+            <sc-for list="{{m.peers}}" as="p" hint-placeholder-count="7"><span role="menuitem" style="height: 28px; display: flex; align-items: center; padding: 0 16px 0 12px; white-space: nowrap">{{p}}</span></sc-for>
+          </div>
+        </div>
+      </section>
+    </sc-for>
+  </div>
+  <div style="display: flex; gap: 40px">
+    <sc-for list="{{own}}" as="s" hint-placeholder-count="3">
+      <section style="width: 660px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px">
+        <h2 style="margin: 0; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; font-size: 14px; font-weight: 600">{{s.title}}</h2>
+        <div style="width: 400px; box-sizing: border-box; padding: 16px 16px 20px; background: {{s.win}}; border: 1px solid {{s.edge}}; border-radius: 8px; display: flex; flex-direction: column; font-family: {{s.font}}; font-size: {{s.size}}px; color: {{s.fg}}">
+          <div style="min-height: 56px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 14px; background: {{s.card}}; border: 1px solid {{s.edge}}; border-radius: {{s.r}}px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: {{s.muted}}">My address</span><span style="font-family: 'Cascadia Mono', ui-monospace, 'SF Mono', Consolas, monospace; font-size: 14px">10.66.0.21</span></span><button aria-label="{{s.copy}}" style="width: 32px; height: 32px; border: none; border-radius: {{s.btnR}}px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{s.fg}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"></path></svg></button><button aria-label="More options for my address" style="width: 32px; height: 32px; border: none; border-radius: {{s.btnR}}px; background: {{s.pressed}}; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{s.fg}}" stroke-width="2.5" stroke-linecap="round"><path d="{{s.dots}}"></path></svg></button></div>
+          <div role="menu" aria-label="More options for my address" style="align-self: flex-end; width: 236px; margin-top: 4px; padding: 4px; box-sizing: border-box; background: {{s.card}}; border: 1px solid {{s.menuLine}}; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.18); display: flex; flex-direction: column"><sc-for list="{{s.items}}" as="i" hint-placeholder-count="2"><span role="menuitem" style="height: 32px; display: flex; align-items: center; padding: 0 12px">{{i}}</span></sc-for></div>
+        </div>
+      </section>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2140,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+const separator = ' ' + String.fromCharCode(183) + ' ';
+const line = (name, state = 'Online') => name + separator + state;
+const fonts = {
+  win: '\'Segoe UI Variable Text\', \'Segoe UI\', system-ui, sans-serif',
+  mac: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif',
+  linux: '\'Adwaita Sans\', Inter, Cantarell, system-ui, sans-serif',
+};
+const menu = (caps, hubs, more, peers, look) => {
+  const item = (label, extra) => ({ label, disabled: 'false', color: look.fg, bg: 'transparent', sub: false, rule: false, ...extra });
+  return {
+    ...look, peers,
+    sub: caps ? 'Copy Peer Name' : 'Copy peer name',
+    main: [
+      item('GrouPN' + separator + (hubs ? 'home connected in Full' : 'connected in Full'), { disabled: 'true', color: look.muted }),
+      item(hubs ? 'Disconnect home' : 'Disconnect', { rule: true }),
+      item(hubs ? 'Hubs' : 'Profile', { sub: true }),
+      item(caps ? 'Exit Route' : 'Exit route', { sub: true }),
+      item(caps ? 'Copy My Address' : 'Copy my address', { rule: true }),
+      item(caps ? 'Copy Peer Address' : 'Copy peer address', { sub: true }),
+      item(caps ? 'Copy Peer Name' : 'Copy peer name', { sub: true, bg: look.pick, color: look.onPick }),
+      ...(more ? [item(caps ? 'All 14 Peers…' : 'All 14 peers…')] : []),
+      item('Open GrouPN'),
+      item(caps ? 'Quit GrouPN (VPN Stays On)' : 'Quit GrouPN (VPN stays on)', { rule: true }),
+    ],
+  };
+};
+const ten = [line('build-02'), line('desk-01'), line('desk-02'), line('laptop-02'), line('media-01'), line('nas-04'), line('phone-05'), line('printer'), line('kiosk-01', 'Last seen 2 h ago'), line('phone-03', 'Last seen 2 h ago')];
+const two = [line('build-02'), line('desk-01'), line('desk-01.office.groupn.internal'), line('laptop-02'), line('nas-04'), line('phone-05'), line('phone-03', 'Last seen 2 h ago')];
+const full = [line('desk-01.groupn.internal'), line('nas-04.groupn.internal'), line('phone-05.groupn.internal'), line('laptop-02.groupn.internal', 'Last seen 2 h ago'), line('phone-03.groupn.internal', 'Last seen 2 h ago')];
+const dots = 'M5 12h.01M12 12h.01M19 12h.01';
+return {
+  trays: [
+    menu(false, false, true, ten, { title: 'Windows, one hub with 14 peers', font: fonts.win, bg: '#f9f9f9', line: '#c8ccd0', rule: '#dde1e4', fg: '#15191c', muted: '#636b72', pick: '#e4e7ea', onPick: '#15191c', r: 8, itemR: 4 }),
+    menu(true, true, false, two, { title: 'macOS, two hubs that both have a desk-01', font: fonts.mac, bg: '#333b40', line: '#4a5358', rule: '#4a5358', fg: '#e8ecef', muted: '#a9b3b9', pick: '#0a6fd6', onPick: '#ffffff', r: 14, itemR: 8 }),
+    menu(true, false, false, full, { title: 'Linux with full names only (Debian 13)', font: fonts.linux, bg: '#fcfcfc', line: '#c8ccd0', rule: '#dde1e4', fg: '#15191c', muted: '#636b72', pick: '#e4e7ea', onPick: '#15191c', r: 6, itemR: 4 }),
+  ],
+  own: [
+    { title: 'Windows, Status: my address', font: fonts.win, size: 14, win: '#f6f7f8', edge: '#dde1e4', card: '#ffffff', menuLine: '#6b7379', fg: '#15191c', muted: '#545c63', pressed: '#eceef0', r: 6, btnR: 4, dots, copy: 'Copy my address', items: ['Copy my name (laptop-07)', 'Change my address…'] },
+    { title: 'macOS, Status: my address', font: fonts.mac, size: 13, win: '#1c1e20', edge: '#3a3d40', card: '#26292c', menuLine: '#4a4f53', fg: '#e8ecef', muted: '#9aa3aa', pressed: '#34383b', r: 14, btnR: 16, dots, copy: 'Copy My Address', items: ['Copy My Name (laptop-07)', 'Change My Address…'] },
+    { title: 'Linux, Status: my address', font: fonts.linux, size: 14, win: '#fafafb', edge: '#d5d5d9', card: '#ffffff', menuLine: '#d5d5d9', fg: '#2e2e33', muted: '#5e5e66', pressed: '#ebebed', r: 12, btnR: 9, dots: 'M12 5h.01M12 12h.01M12 19h.01', copy: 'Copy My Address', items: ['Copy My Name (laptop-07)', 'Change My Address…'] },
+  ],
+};
+}
+}
+</script>
+</body>
+</html>
