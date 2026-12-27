@@ -61,6 +61,7 @@ mod adapters;
 mod admin;
 mod devices;
 mod errors;
+mod names;
 mod peers;
 mod place;
 mod rules;

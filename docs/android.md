@@ -94,6 +94,12 @@ phone** announces services the phone itself offers. With several hubs, a level c
 hub or only while the selected one is. **My address** on Status copies the phone's address, and
 **Change my address** moves it to a free one.
 
+A peer is also reached by its name, such as `nas` in a browser or an SSH app
+([usage.md](usage.md#reaching-a-peer-by-its-name)). Android asks the VPN for names only while **Private
+DNS**, in Android's network settings, is **Off** or **Automatic**. With one provider set there, use
+addresses. While names work, all of the phone's lookups pass through GrouPN, in the LAN profile too;
+there it sends the others to the network's own DNS servers.
+
 ## Routing rules
 
 The **Rules** tab holds domain, address and port rules (**Always** via VPN, **Never** via VPN) and

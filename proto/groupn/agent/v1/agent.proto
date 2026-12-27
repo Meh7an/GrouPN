@@ -51,6 +51,9 @@ service Agent {
   // same on several hubs is one entry with all its addresses. It waits a few seconds at most for a
   // hub that is slow, and answers with an empty list while no hub is connected.
   rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse);
+  // Lists the names this device and the peers of its hubs are reached by (revision 29), as they
+  // answer now. It asks no hub: the names come from what each last listed.
+  rpc ListPeerNames(ListPeerNamesRequest) returns (ListPeerNamesResponse);
   // Lists every service the peers announce, with reachability. Needs the overlay.
   rpc ListServices(ListServicesRequest) returns (ListServicesResponse);
   // Lists the addresses still free in the server's pool.
@@ -669,6 +672,45 @@ message DeviceList {
   // Online first, then those with no presence, then offline, each by name. This device is not
   // among them. Two devices can have one name.
   repeated Device devices = 2;
+}
+
+// Which of the names work with this device's OS (revision 29).
+enum NameSupport {
+  NAME_SUPPORT_UNSPECIFIED = 0;
+  // None: the OS cannot be made to ask the agent (Linux without systemd-resolved).
+  NAME_SUPPORT_UNSUPPORTED = 1;
+  // Those with the zone behind them, such as "nas.groupn.internal" (Linux with a systemd before
+  // 259).
+  NAME_SUPPORT_FULL_ONLY = 2;
+  // Every form, "nas" too.
+  NAME_SUPPORT_SHORT = 3;
+}
+
+// The name of this device or of a peer on one hub (revision 29).
+message PeerNameEntry {
+  // One DNS label, such as "nas". It works alone, and with the zone behind it.
+  string name = 1;
+  // The hub's id, as in ProfileStatus.
+  string hub = 2;
+  // The hub's name, which goes between the peer's and the zone: "nas.home.groupn.internal" is
+  // this peer whatever other hubs call theirs.
+  string hub_name = 3;
+  // An IPv4 address: the peer's on this hub.
+  string address = 4;
+  // Whether the names answer now: a connected hub carries traffic to the peer.
+  bool active = 5;
+  // Whether the name without the hub's leads to this device. It leads to another when a hub
+  // before this one has a peer of the same name.
+  bool short = 6;
+}
+
+// The names of this device and its hubs' peers (revision 29).
+message PeerNameList {
+  // What the full names end in: "groupn.internal".
+  string zone = 1;
+  NameSupport support = 2;
+  // Hub by hub, the selected one first; on each, this device comes first.
+  repeated PeerNameEntry entries = 3;
 }
 
 // A peer's address in the server's pool.
@@ -1641,6 +1683,15 @@ message ListDevicesRequest {}
 message ListDevicesResponse {
   oneof result {
     DeviceList devices = 1;
+    Error error = 2;
+  }
+}
+
+message ListPeerNamesRequest {}
+
+message ListPeerNamesResponse {
+  oneof result {
+    PeerNameList names = 1;
     Error error = 2;
   }
 }

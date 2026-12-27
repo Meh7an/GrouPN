@@ -11,7 +11,12 @@ use std::{
 };
 
 use overlay_core::{Mode, RouterInput, RouterPlan, ServicePin, TunnelState, WhenDown};
-use shared::{DomainMatch, ProfileId, Protocol, RoutingRule, RuleListKind, RuleLists, WgPublicKey};
+use shared::{
+    DeviceKind, DomainMatch, HostNumber, Peer, ProfileId, Protocol, RoutingRule, RuleListKind,
+    RuleLists, WgPublicKey,
+    device_list::{DeviceAddress, ProvenPeer},
+    peer_names::{NamedHub, NamedPeer, PeerNames},
+};
 use simple_dns::{RCODE, TYPE};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -27,7 +32,7 @@ use crate::{
     fake::{Asked, DOH_ANSWER, FakeExit, FakePlatform, Host, Outcome, PROFILE, VPN},
     net::Target,
     packet,
-    platform::{AppGroup, DnsCapture, NetworkConfig},
+    platform::{AppGroup, DnsCapture, NetworkConfig, PeerNaming},
 };
 
 const DIRECT: &[u8] = b"direct";
@@ -915,6 +920,139 @@ async fn test_pins_open_the_tun_and_hand_the_platform_their_overlay_routes() {
     assert_eq!(texts(&wanted.overlay_routes), ["127.0.0.1/32"]);
     assert!(wanted.excluded_routes.is_empty());
     assert_eq!(wanted.dns, DnsCapture::None);
+}
+
+/// The names of `royalmac`, which is reached at the returned address, and of `nas`, which is not
+/// reached now.
+fn peer_names() -> (PeerNames, Ipv4Addr) {
+    let address = Ipv4Addr::new(10, 201, 0, 20);
+    let peer = |name: &str, host: u8, reached| NamedPeer {
+        peer: ProvenPeer {
+            place: DeviceAddress {
+                hub: PROFILE,
+                peer: Peer::new(
+                    name.parse().unwrap(),
+                    DeviceKind::Node,
+                    HostNumber::new(host).unwrap(),
+                    Vec::new(),
+                )
+                .unwrap(),
+                address: Ipv4Addr::new(10, 201, 0, host),
+                presence: None,
+            },
+            device: None,
+        },
+        reached,
+    };
+    let hub = NamedHub {
+        name: "home".parse().unwrap(),
+        peers: vec![peer("royalmac", 20, true), peer("nas", 24, false)],
+    };
+    (PeerNames::new(&[hub]), address)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_peers_name_is_answered_here_and_never_asked_of_another_resolver() {
+    let (names, address) = peer_names();
+    for mode in Mode::ALL {
+        for tunnel in [TunnelState::Up, TunnelState::Down] {
+            let physical = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let rig = Rig::new().await;
+            rig.platform.set_resolver(physical.local_addr().unwrap());
+            rig.router.set_peer_names(names.clone());
+            rig.router
+                .apply(&plan(&sample(), mode, tunnel).with_peer_names(true))
+                .await
+                .unwrap();
+            let host = rig.platform.host();
+
+            for known in [
+                "royalmac",
+                "RoyalMac",
+                "royalmac.groupn.internal",
+                "royalmac.home.groupn.internal",
+            ] {
+                assert_eq!(host.address(known), address, "{mode:?} {known}");
+                let v6 = host.ask(known, TYPE::AAAA);
+                assert_eq!(dns::tests::rcode(&v6), RCODE::NoError);
+                assert!(dns::addresses(&v6).is_empty());
+            }
+            for missing in [
+                "nas",
+                "nas.groupn.internal",
+                "nas.home.groupn.internal",
+                "nosuch.groupn.internal",
+                "royalmac.nohub.groupn.internal",
+            ] {
+                for kind in [TYPE::A, TYPE::AAAA, TYPE::MX] {
+                    let reply = host.ask(missing, kind);
+                    let case = format!("{mode:?} {missing} {kind:?}");
+                    assert_eq!(dns::tests::rcode(&reply), RCODE::NameError, "{case}");
+                }
+            }
+
+            let mut buffer = [0; 512];
+            let asked = physical.try_recv_from(&mut buffer);
+            assert!(asked.is_err(), "{mode:?} {tunnel:?}: the home network");
+            assert_eq!(rig.exit.tls_dials(), 0, "{mode:?} {tunnel:?}: the hub");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_peer_names_open_the_tun_for_its_resolver_alone_and_close_it_again() {
+    let rig = Rig::new().await;
+    let lan = plan(&RuleLists::new(), Mode::Lan, TunnelState::Up);
+
+    rig.router
+        .apply(&lan.clone().with_peer_names(true))
+        .await
+        .unwrap();
+    assert_eq!(rig.router.tun_up(), Some(true));
+    assert_eq!(
+        rig.platform.host().address("example.com"),
+        Ipv4Addr::LOCALHOST,
+        "other names go to the physical network's resolver"
+    );
+    rig.router.apply(&lan).await.unwrap();
+    assert_eq!(rig.router.tun_up(), None);
+
+    let asked = rig.platform.asked();
+    let [
+        Asked::Sweep,
+        Asked::Open,
+        Asked::Configure(wanted),
+        Asked::Clear,
+    ] = asked.as_slice()
+    else {
+        panic!("{asked:?}");
+    };
+    assert!(wanted.peer_names && wanted.tun_routes.is_empty());
+    assert_eq!(
+        wanted.dns,
+        DnsCapture::Names(vec!["groupn.internal".to_owned()])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_peer_names_need_no_tun_where_the_platform_has_another_way_or_none() {
+    for naming in [PeerNaming::Direct, PeerNaming::Unsupported] {
+        let rig = Rig::new().await;
+        *rig.platform.naming.lock().unwrap() = Some(naming);
+
+        for (mode, tun) in [(Mode::Lan, None), (Mode::Full, Some(true))] {
+            let plan = plan(&RuleLists::new(), mode, TunnelState::Up);
+            rig.router.apply(&plan.with_peer_names(true)).await.unwrap();
+            assert_eq!(rig.router.tun_up(), tun, "{naming:?} {mode:?}");
+        }
+
+        let asked = rig.platform.asked();
+        let Some(Asked::Configure(full)) = asked.last() else {
+            panic!("{asked:?}");
+        };
+        assert!(!full.peer_names);
+        assert_eq!(full.dns, DnsCapture::All);
+    }
 }
 
 #[tokio::test]

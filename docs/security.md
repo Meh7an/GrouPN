@@ -149,6 +149,12 @@ checksums, the signature and the attestation before installing
 - The hub holds every WireGuard key. Whoever controls the hub controls the network, and what it says
   of its own peers is taken as it is. For a device that joined both hubs, that includes which address
   it has here. It cannot make a peer pass for a device that never joined it.
+- The agent never passes a peer's name on to another DNS server, but it does not see every lookup. macOS
+  asks the network it is on, or another VPN, for a short name first, so that network's DNS server sees
+  it. While no name answers (off with no kept service and no other hub), the system looks a peer's name
+  up like any other, also one that ends in `.groupn.internal`. A program that does its own DNS asks
+  whom it likes ([usage.md](usage.md#reaching-a-peer-by-its-name)).
+- Every program and user of the device can look peers' names up, as with any DNS name.
 - A computer cloned with its `agent.json`, then joined to another hub, looks like the original to
   devices on both hubs. Two entries of one hub with the same device key are never merged with
   another hub's.

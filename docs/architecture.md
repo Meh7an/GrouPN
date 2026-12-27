@@ -88,6 +88,26 @@ each connection to the hub through the transport. DNS goes to a DNS-over-HTTPS r
 the same path and answers with IPv4 addresses only. Private address ranges always go direct.
 Switching profile or exit route reconfigures the agent in place.
 
+**Peers' names** are answered on the device. The agent makes them from what each hub's companion last
+listed, which it saves, under the private zone `groupn.internal`; the router answers every query for
+that zone, and for a known peer's bare name, before any rule and any resolver. How the OS is made to
+ask differs:
+
+- **Windows:** a name resolution (NRPT) rule for the zone, and the zone as the DNS suffix of the TUN's
+  adapter, whose metric is 1: Windows completes a bare name with the suffix of the adapter it prefers.
+- **Linux:** a hook that systemd-resolved (259 or later) asks before any DNS server, on
+  `/run/systemd/resolve.hook/tech.mehran.groupn`, which only resolved's group may open. It needs no TUN.
+  A search domain on the TUN's link would not do: resolved asks every link at once and takes the first
+  answer. An older resolved gets a routing domain for the zone, so only full names work.
+- **macOS:** a DNS entry of its own in the dynamic store whose match domain is also searched, after
+  the search domains of the network the Mac is on.
+- **Android:** the zone as the VPN's search domain.
+
+Except on Linux with the hook, the LAN profile therefore opens the router's TUN for DNS alone, with no
+routes into it. When that fails, the agent connects without names. On Android a VPN cannot take only
+some names, so in LAN too every lookup passes through the router, which sends the others to the
+network's own resolvers.
+
 In the Internet profile there is no WireGuard path to the companion, so peers, services and
 admin mode show as unavailable rather than failing.
 

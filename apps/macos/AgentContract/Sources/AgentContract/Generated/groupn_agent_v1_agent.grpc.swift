@@ -141,6 +141,19 @@ public enum Groupn_Agent_V1_Agent: Sendable {
                 type: .unary
             )
         }
+        /// Namespace for "ListPeerNames" metadata.
+        public enum ListPeerNames: Sendable {
+            /// Request type for "ListPeerNames".
+            public typealias Input = Groupn_Agent_V1_ListPeerNamesRequest
+            /// Response type for "ListPeerNames".
+            public typealias Output = Groupn_Agent_V1_ListPeerNamesResponse
+            /// Descriptor for "ListPeerNames".
+            public static let descriptor = GRPCCore.MethodDescriptor(
+                service: GRPCCore.ServiceDescriptor(fullyQualifiedService: "groupn.agent.v1.Agent"),
+                method: "ListPeerNames",
+                type: .unary
+            )
+        }
         /// Namespace for "ListServices" metadata.
         public enum ListServices: Sendable {
             /// Request type for "ListServices".
@@ -619,6 +632,7 @@ public enum Groupn_Agent_V1_Agent: Sendable {
             SetExit.descriptor,
             ListPeers.descriptor,
             ListDevices.descriptor,
+            ListPeerNames.descriptor,
             ListServices.descriptor,
             ListFreeAddresses.descriptor,
             RequestAddress.descriptor,
@@ -867,6 +881,30 @@ extension Groupn_Agent_V1_Agent {
             deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ListDevicesResponse>,
             options: GRPCCore.CallOptions,
             onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListDevicesResponse>) async throws -> Result
+        ) async throws -> Result where Result: Sendable
+
+        /// Call the "ListPeerNames" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Lists the names this device and the peers of its hubs are reached by (revision 29), as they
+        /// > answer now. It asks no hub: the names come from what each last listed.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ListPeerNamesRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ListPeerNamesRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ListPeerNamesResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        func listPeerNames<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListPeerNamesRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ListPeerNamesRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ListPeerNamesResponse>,
+            options: GRPCCore.CallOptions,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListPeerNamesResponse>) async throws -> Result
         ) async throws -> Result where Result: Sendable
 
         /// Call the "ListServices" method.
@@ -2022,6 +2060,41 @@ extension Groupn_Agent_V1_Agent {
             try await self.client.unary(
                 request: request,
                 descriptor: Groupn_Agent_V1_Agent.Method.ListDevices.descriptor,
+                serializer: serializer,
+                deserializer: deserializer,
+                options: options,
+                onResponse: handleResponse
+            )
+        }
+
+        /// Call the "ListPeerNames" method.
+        ///
+        /// > Source IDL Documentation:
+        /// >
+        /// > Lists the names this device and the peers of its hubs are reached by (revision 29), as they
+        /// > answer now. It asks no hub: the names come from what each last listed.
+        ///
+        /// - Parameters:
+        ///   - request: A request containing a single `Groupn_Agent_V1_ListPeerNamesRequest` message.
+        ///   - serializer: A serializer for `Groupn_Agent_V1_ListPeerNamesRequest` messages.
+        ///   - deserializer: A deserializer for `Groupn_Agent_V1_ListPeerNamesResponse` messages.
+        ///   - options: Options to apply to this RPC.
+        ///   - handleResponse: A closure which handles the response and returns its result to
+        ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+        ///       already finished.
+        /// - Returns: The result of `handleResponse`.
+        public func listPeerNames<Result>(
+            request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListPeerNamesRequest>,
+            serializer: some GRPCCore.MessageSerializer<Groupn_Agent_V1_ListPeerNamesRequest>,
+            deserializer: some GRPCCore.MessageDeserializer<Groupn_Agent_V1_ListPeerNamesResponse>,
+            options: GRPCCore.CallOptions = .defaults,
+            onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListPeerNamesResponse>) async throws -> Result = { response in
+                try response.message
+            }
+        ) async throws -> Result where Result: Sendable {
+            try await self.client.unary(
+                request: request,
+                descriptor: Groupn_Agent_V1_Agent.Method.ListPeerNames.descriptor,
                 serializer: serializer,
                 deserializer: deserializer,
                 options: options,
@@ -3528,6 +3601,36 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
         )
     }
 
+    /// Call the "ListPeerNames" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Lists the names this device and the peers of its hubs are reached by (revision 29), as they
+    /// > answer now. It asks no hub: the names come from what each last listed.
+    ///
+    /// - Parameters:
+    ///   - request: A request containing a single `Groupn_Agent_V1_ListPeerNamesRequest` message.
+    ///   - options: Options to apply to this RPC.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func listPeerNames<Result>(
+        request: GRPCCore.ClientRequest<Groupn_Agent_V1_ListPeerNamesRequest>,
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListPeerNamesResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        try await self.listPeerNames(
+            request: request,
+            serializer: GRPCProtobuf.ProtobufSerializer<Groupn_Agent_V1_ListPeerNamesRequest>(),
+            deserializer: GRPCProtobuf.ProtobufDeserializer<Groupn_Agent_V1_ListPeerNamesResponse>(),
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
     /// Call the "ListServices" method.
     ///
     /// > Source IDL Documentation:
@@ -4872,6 +4975,40 @@ extension Groupn_Agent_V1_Agent.ClientProtocol {
             metadata: metadata
         )
         return try await self.listDevices(
+            request: request,
+            options: options,
+            onResponse: handleResponse
+        )
+    }
+
+    /// Call the "ListPeerNames" method.
+    ///
+    /// > Source IDL Documentation:
+    /// >
+    /// > Lists the names this device and the peers of its hubs are reached by (revision 29), as they
+    /// > answer now. It asks no hub: the names come from what each last listed.
+    ///
+    /// - Parameters:
+    ///   - message: request message to send.
+    ///   - metadata: Additional metadata to send, defaults to empty.
+    ///   - options: Options to apply to this RPC, defaults to `.defaults`.
+    ///   - handleResponse: A closure which handles the response and returns its result to
+    ///       the caller. Returning from the closure will cancel the RPC if it hasn't
+    ///       already finished.
+    /// - Returns: The result of `handleResponse`.
+    public func listPeerNames<Result>(
+        _ message: Groupn_Agent_V1_ListPeerNamesRequest,
+        metadata: GRPCCore.Metadata = [:],
+        options: GRPCCore.CallOptions = .defaults,
+        onResponse handleResponse: @Sendable @escaping (GRPCCore.ClientResponse<Groupn_Agent_V1_ListPeerNamesResponse>) async throws -> Result = { response in
+            try response.message
+        }
+    ) async throws -> Result where Result: Sendable {
+        let request = GRPCCore.ClientRequest<Groupn_Agent_V1_ListPeerNamesRequest>(
+            message: message,
+            metadata: metadata
+        )
+        return try await self.listPeerNames(
             request: request,
             options: options,
             onResponse: handleResponse

@@ -82,6 +82,17 @@ impl HubPeers {
             .collect()
     }
 
+    /// What each hub that answered lately lists.
+    pub(crate) fn current(&self) -> BTreeMap<ProfileId, Vec<ProvenPeer>> {
+        self.hubs()
+            .iter()
+            .filter_map(|(id, hub)| {
+                let answer = hub.answer.as_ref()?;
+                (answer.at.elapsed() < CURRENT_FOR).then(|| (*id, answer.peers.clone()))
+            })
+            .collect()
+    }
+
     /// Forgets the hubs no longer connected, and asks each of the others that is `wanted` unless a
     /// call to it is still on its way.
     fn ask(
@@ -204,7 +215,12 @@ fn listing(hub: &ProfileStatus, answer: Option<&Answer>) -> Option<HubListing> {
 }
 
 /// The other peers `hub` lists, each with the device its proof holds for.
-fn proven(hub: ProfileId, overlay: Overlay, own: Ipv4Addr, list: PeerList) -> Vec<ProvenPeer> {
+pub(crate) fn proven(
+    hub: ProfileId,
+    overlay: Overlay,
+    own: Ipv4Addr,
+    list: PeerList,
+) -> Vec<ProvenPeer> {
     let devices: BTreeMap<_, _> = list
         .devices
         .iter()

@@ -1386,6 +1386,21 @@ impl v1::agent_server::Agent for FakeAgent {
         )))
     }
 
+    async fn list_peer_names(
+        &self,
+        _request: Request<v1::ListPeerNamesRequest>,
+    ) -> Result<Response<v1::ListPeerNamesResponse>, Status> {
+        let result = self.begin().map(|world| world.peer_names(Timestamp::now()));
+        self.log("ListPeerNames", &result);
+        let result = result.map(v1::PeerNameList::from);
+        Ok(Response::new(reply!(
+            ListPeerNamesResponse,
+            list_peer_names_response,
+            Names,
+            result
+        )))
+    }
+
     async fn list_services(
         &self,
         _request: Request<v1::ListServicesRequest>,

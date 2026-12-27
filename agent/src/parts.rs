@@ -4,10 +4,11 @@
 use std::{net::Ipv4Addr, time::Duration};
 
 use overlay_core::{RouterPlan, TransportConfig};
-use router::{AppFailure, AppGroup, AppPaths, PhysicalPath};
+use router::{AppFailure, AppGroup, AppPaths, PeerNaming, PhysicalPath};
 use shared::{
     DomainName, Exit, ExitFailure, Overlay, PortHealth, ProfileId, Timestamp, WgPublicKey,
     direct::LinkProblem,
+    peer_names::PeerNames,
     tunnel::{LinkSpec, PeerSpec, Slot},
 };
 
@@ -407,7 +408,7 @@ pub trait Router: Send + Sync + 'static {
     /// counts as down.
     fn set_exits(&self, exits: Vec<(ProfileId, Self::Exit)>);
 
-    /// Switches to `plan`; a plan with no TUN routes takes the TUN down.
+    /// Switches to `plan`; a plan that needs no TUN takes it down.
     ///
     /// # Errors
     /// Returns why the TUN, its routes or its DNS could not be set.
@@ -450,6 +451,16 @@ pub trait Router: Send + Sync + 'static {
     fn set_adapter(&self, index: Option<u32>) -> impl Future<Output = ()> + Send {
         let _ = index;
         async {}
+    }
+
+    /// Answers for the peers in `names` from now on; a plan with `peer_names` makes the OS ask.
+    fn set_peer_names(&self, names: PeerNames) {
+        let _ = names;
+    }
+
+    /// How the OS gets the peers' names answered, which never changes.
+    fn peer_naming(&self) -> PeerNaming {
+        PeerNaming::Router
     }
 
     /// Says which adapters the applications with an exception use from now on; a router that

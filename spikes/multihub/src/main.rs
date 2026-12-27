@@ -171,6 +171,7 @@ const DISPATCHED: ProfileId = ProfileId::from_hub_key(WgPublicKey::from_bytes([0
 async fn platform(args: &Args) -> anyhow::Result<backend::linux::TunPlatform> {
     Ok(backend::linux::TunPlatform::new(backend::linux::Settings {
         state_file: args.state_dir.join("routes"),
+        peer_naming: router::PeerNaming::Unsupported,
     })
     .await?)
 }

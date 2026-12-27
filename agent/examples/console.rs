@@ -170,6 +170,7 @@ mod console {
     async fn os_parts(_args: &Args) -> Result<(TunPlatform, WireGuard, LinuxProbe)> {
         let platform = TunPlatform::new(Settings {
             state_file: PathBuf::from("/run/groupn/routes"),
+            peer_naming: router::PeerNaming::RouterFullOnly,
         })
         .await?;
         let wireguard = WireGuard::new();

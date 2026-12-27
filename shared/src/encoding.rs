@@ -72,7 +72,8 @@ fn decode_32(engine: &impl Engine, text_len: usize, text: &str) -> Option<[u8; 3
     }
 }
 
-pub(crate) fn encode_std_base64(bytes: &[u8]) -> String {
+/// `bytes` in standard, padded base64.
+pub fn encode_std_base64(bytes: &[u8]) -> String {
     STANDARD.encode(bytes)
 }
 

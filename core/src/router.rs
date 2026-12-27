@@ -305,6 +305,10 @@ pub struct RouterPlan {
     /// Whether the TUN takes all traffic for an *always* port rule, whatever the mode.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub port_capture: bool,
+    /// Whether the router answers the peers' names (v0.3 M5.1), which may need its TUN where
+    /// nothing else does.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub peer_names: bool,
     /// Every entry, in the order that decides: pins, then application rules, then the rest most
     /// specific first. The first one that matches decides, one for a profile that is down left
     /// out; such an entry has the route of a flow that matches nothing else.
@@ -429,10 +433,17 @@ impl RouterPlan {
             app_capture,
             excepted,
             port_capture,
+            peer_names: false,
             entries,
             unmatched: policy.route([], public, up),
             unmatched_private: policy.route([], private, up),
         }
+    }
+
+    /// The same plan, with the peers' names answered or not.
+    #[must_use]
+    pub fn with_peer_names(self, peer_names: bool) -> Self {
+        Self { peer_names, ..self }
     }
 
     /// Whether the TUN takes all internet traffic: in `internet` and `full`, and while an

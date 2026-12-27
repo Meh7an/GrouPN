@@ -7,14 +7,14 @@
 //! address changes, and the [`sync`] task keeps the profile current (M3.4). Rules files wait
 //! for their format (M5.5).
 
-use std::{fmt, io, num::NonZeroU16, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, fmt, io, num::NonZeroU16, sync::Arc, time::Duration};
 
 use contract::{
     AgentError, BundleHub, BundleSummary, CONTRACT_REVISION, InOverlay, MappingError, PlaceRefusal,
     ServiceLevelChange, ServiceView, admin_outcome_to_proto, rule_to_proto, v1,
 };
 use ipc::PeerInfo;
-use router::{AppGroup, PhysicalPath};
+use router::{AppGroup, PeerNaming, PhysicalPath};
 use shared::{
     AccessLevel, AdapterException, AdapterExceptions, AdapterId, AdapterRule, AdapterRuleEntry,
     AdapterRules, AddressLease, AdminOutcome, AgentStatus, AppId, ClientProfile, ConnectionState,
@@ -27,8 +27,9 @@ use shared::{
         ServiceList, SetServices, SignedAdminAction, check_services,
     },
     bundle::{BUNDLE_EXTENSION, BundleFile},
-    device_list::DeviceList,
+    device_list::{DeviceList, ProvenPeer},
     direct::LanAddress,
+    peer_names::{NameList, NameSupport},
 };
 use tokio::sync::{Mutex, MutexGuard, Notify, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
@@ -43,7 +44,7 @@ use crate::{
     direct::{self, Candidates},
     identity::{self, Identity},
     parts::{SystemClock, TunnelBackend},
-    peers::HubPeers,
+    peers::{self, HubPeers},
     pins::{self, Known},
     resume::Start,
     store::{Directory, Imported, Saved, Store},
@@ -258,6 +259,7 @@ impl AgentService {
             connect,
             left: start.left,
             known: saved.known(),
+            peers: saved.listed_peers(),
         };
         if let Err(error) = handle.resume(resumed).await {
             warn!(%error, "the saved state was refused");
@@ -466,11 +468,54 @@ impl AgentService {
             ));
         }
         let exits = self.companion().exits().await?;
+        let hub = self.selected_hub_now();
         let peers = self.companion().peers().await?;
         let services = self.companion().services().await?;
         self.refresh(Some(&exits), Some(&peers.peers)).await;
         self.learn(Some(&peers.peers), Some(&services)).await;
+        self.learn_names(hub, peers).await;
         self.announce(Some(&services)).await
+    }
+
+    /// The selected hub as the status has it now.
+    fn selected_hub_now(&self) -> Option<ProfileStatus> {
+        let status = self.status();
+        let hub = status
+            .borrow()
+            .profiles
+            .iter()
+            .find(|hub| hub.selected)?
+            .clone();
+        Some(hub)
+    }
+
+    /// Takes the names of the peers in `list`, which `hub` gave, unless this device selected
+    /// another hub or got another address there meanwhile.
+    async fn learn_names(&self, hub: Option<ProfileStatus>, list: PeerList) {
+        let now = self.selected_hub_now();
+        let place = |hub: &ProfileStatus| (hub.id, hub.address);
+        let Some((id, own)) = hub.as_ref().map(place) else {
+            return;
+        };
+        if now.as_ref().map(place) != Some((id, own)) {
+            return;
+        }
+        let peers = peers::proven(id, Overlay::containing(own), own, list);
+        self.keep_names(BTreeMap::from([(id, peers)])).await;
+    }
+
+    /// Saves the peers each hub lists now, and gives the agent their names.
+    async fn keep_names(&self, listed: BTreeMap<ProfileId, Vec<ProvenPeer>>) {
+        if listed.is_empty() {
+            return;
+        }
+        let mut saved = self.saved().await;
+        if saved.keep_peers(&listed) {
+            self.save(&saved);
+        }
+        if let Err(error) = self.handle().set_peers(listed).await {
+            warn!(%error, "the peers' names were not taken");
+        }
     }
 
     /// Keeps the peers and services the server listed, and gives the agent the services with
@@ -528,6 +573,7 @@ impl AgentService {
     pub(crate) async fn refresh_others(&self) {
         let status = self.status().borrow().clone();
         let listed = self.hub_peers.of_others(&status, &self.companion).await;
+        self.keep_names(self.hub_peers.current()).await;
         let mut saved = self.saved().await;
         let mut others = saved.profiles.clone();
         for hub in &mut others {
@@ -653,9 +699,11 @@ impl AgentService {
     /// Without the overlay, or when the server does not answer.
     pub async fn peers(&self) -> Result<PeerList, Fault> {
         self.check_overlay()?;
+        let hub = self.selected_hub_now();
         let peers = self.companion().peers().await?;
         self.refresh(None, Some(&peers.peers)).await;
         self.learn(Some(&peers.peers), None).await;
+        self.learn_names(hub, peers.clone()).await;
         Ok(peers)
     }
 
@@ -663,7 +711,23 @@ impl AgentService {
     /// does not answer is in the list with how it stands, so this never fails.
     pub async fn devices(&self) -> DeviceList {
         let status = self.status().borrow().clone();
-        self.hub_peers.list(&status, &self.companion).await
+        let devices = self.hub_peers.list(&status, &self.companion).await;
+        self.keep_names(self.hub_peers.current()).await;
+        devices
+    }
+
+    /// The names this device and its hubs' peers are reached by, as they answer now.
+    pub fn peer_names(&self) -> NameList {
+        let handle = self.handle();
+        let naming = handle.peer_naming();
+        NameList {
+            support: match naming {
+                PeerNaming::Unsupported => NameSupport::Unsupported,
+                _ if naming.has_short_names() => NameSupport::Short,
+                _ => NameSupport::FullOnly,
+            },
+            entries: handle.peer_names().borrow().entries().to_vec(),
+        }
     }
 
     async fn list_services_now(&self) -> Result<v1::ServiceList, Fault> {
@@ -1788,6 +1852,16 @@ impl v1::agent_server::Agent for AgentService {
         let devices = self.devices().await;
         Ok(Response::new(v1::ListDevicesResponse {
             result: Some(v1::list_devices_response::Result::Devices(devices.into())),
+        }))
+    }
+
+    async fn list_peer_names(
+        &self,
+        _request: Request<v1::ListPeerNamesRequest>,
+    ) -> Result<Response<v1::ListPeerNamesResponse>, Status> {
+        let names = self.peer_names();
+        Ok(Response::new(v1::ListPeerNamesResponse {
+            result: Some(v1::list_peer_names_response::Result::Names(names.into())),
         }))
     }
 

@@ -12,7 +12,10 @@ use std::{
 };
 
 use overlay_core::{PlanEntry, ROUTER_FAKE_IP_RANGE, RouterPlan, Verdict};
-use shared::{AppPlatform, ProfileId, RoutingRule, RuleListKind};
+use shared::{
+    AppPlatform, ProfileId, RoutingRule, RuleListKind,
+    peer_names::{PEER_ZONE, PeerNames},
+};
 use tokio::{
     runtime::Handle,
     sync::{mpsc, watch},
@@ -29,8 +32,8 @@ use crate::{
     fakeip::FakePool,
     net::Network,
     platform::{
-        AppGroup, AppMarks, Device, DnsCapture, NetworkConfig, PhysicalPath, Platform, TunConfig,
-        Wake,
+        AppGroup, AppMarks, Device, DnsCapture, NetworkConfig, PeerNaming, PhysicalPath, Platform,
+        TunConfig, Wake,
     },
     stack,
     table::Table,
@@ -177,13 +180,14 @@ impl<P: Platform, E: Exit> Router<P, E> {
     }
 
     /// Switches to `plan`: new flows follow it at once, live ones only when a change of mode or
-    /// rules moves them. A plan with no TUN routes takes the TUN down. The first call also takes
+    /// rules moves them. A plan that needs no TUN takes it down. The first call also takes
     /// over the TUN an earlier run handed over, or removes what a crashed run left.
     ///
     /// # Errors
     /// Returns why the TUN, its routes or its DNS could not be set; the TUN is closed then.
     pub async fn apply(&self, plan: &RouterPlan) -> Result<(), Error> {
-        let wanted = network(plan, self.core.platform.marks_apps())?;
+        let platform = &self.core.platform;
+        let wanted = network(plan, platform.marks_apps(), platform.peer_naming())?;
         let mut life = self.life.lock().await;
         if !life.swept {
             match self.core.platform.resume().await {
@@ -196,8 +200,9 @@ impl<P: Platform, E: Exit> Router<P, E> {
         self.core.exits.forget_all_but(table.up());
         self.core.flows.switch(table);
         // The marked traffic of an *always* application, or of one with an adapter exception, is
-        // routed into the TUN, whatever the routes.
-        let needs_tun = !wanted.tun_routes.is_empty() || wanted.app_marks.need_tun();
+        // routed into the TUN, whatever the routes. The peers' names need its resolver alone.
+        let needs_tun =
+            !wanted.tun_routes.is_empty() || wanted.app_marks.need_tun() || wanted.peer_names;
         self.wanted.store(needs_tun, Ordering::Release);
         if !needs_tun {
             let closed = self
@@ -265,6 +270,12 @@ impl<P: Platform, E: Exit> Router<P, E> {
         self.core.platform.prefer_adapters(&preferred);
         self.core.paths.set(&paths);
         self.core.flows.set_ready(paths.ready);
+    }
+
+    /// Answers for the peers in `names` from now on, whenever a query reaches the router. A
+    /// plan with [`RouterPlan::peer_names`] makes the OS send them here.
+    pub fn set_peer_names(&self, names: PeerNames) {
+        self.core.set_names(names);
     }
 
     /// The adapters passed over now, each for one application.
@@ -432,12 +443,21 @@ fn app_marks(plan: &RouterPlan) -> AppMarks {
 }
 
 /// What `plan` needs the platform to set; each pinned address also needs its overlay route. Only
-/// a platform that `marks_apps` is given the application marks.
-fn network(plan: &RouterPlan, marks_apps: bool) -> Result<NetworkConfig, Error> {
+/// a platform that `marks_apps` is given the application marks, and only one whose `naming` goes
+/// through the router the peers' names.
+fn network(
+    plan: &RouterPlan,
+    marks_apps: bool,
+    naming: PeerNaming,
+) -> Result<NetworkConfig, Error> {
     let networks = |texts: &[String]| -> Result<Vec<Network>, Error> {
         texts.iter().map(|text| text.parse()).collect()
     };
+    let peer_names = plan.peer_names && naming.needs_router();
     let mut names = plan.fake_ip_domains.clone();
+    if peer_names {
+        names.push(PEER_ZONE.to_owned());
+    }
     names.sort();
     names.dedup();
     let dns = if plan.captures_all() {
@@ -454,6 +474,7 @@ fn network(plan: &RouterPlan, marks_apps: bool) -> Result<NetworkConfig, Error> 
         tun_routes: networks(&plan.tun_routes)?,
         excluded_routes: networks(&plan.excluded_routes)?,
         dns,
+        peer_names,
         overlay_routes: pinned
             .into_iter()
             .map(|address| Network {

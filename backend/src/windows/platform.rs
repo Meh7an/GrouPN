@@ -20,6 +20,7 @@ use router::{
     TunConfig, Wake,
     socket2::{Domain, Socket},
 };
+use shared::peer_names::PEER_ZONE;
 use tokio::{sync::watch, task::spawn_blocking};
 use tun_rs::{DeviceBuilder, InterruptEvent, SyncDevice};
 use windows_sys::Win32::Networking::WinSock::{
@@ -97,6 +98,8 @@ struct Applied {
     wanted: Option<NetworkConfig>,
     routes: Vec<Route>,
     dns: bool,
+    /// Whether the TUN's DNS suffix is the peers' zone; `None` while this run has not set it.
+    searches: Option<bool>,
 }
 
 impl TunPlatform {
@@ -315,6 +318,16 @@ impl Shared {
             applied.dns = true;
             registry::set_rules(&rules, TUN.resolver)?;
         }
+        if let Some(tun) = applied.tun
+            && applied.searches != Some(wanted.peer_names)
+        {
+            let suffix = wanted.peer_names.then_some(PEER_ZONE);
+            match network::prefer_suffix(tun, suffix) {
+                Ok(()) => applied.searches = Some(wanted.peer_names),
+                // The names still work with the zone behind them.
+                Err(error) => tracing::warn!(%error, "setting the TUN's DNS suffix failed"),
+            }
+        }
         Ok(())
     }
 
@@ -523,6 +536,7 @@ impl Shared {
         }
         let mut applied = lock(&self.network);
         applied.tun = Some(luid);
+        applied.searches = None;
         Ok(TunDevice {
             device,
             event: Arc::new(InterruptEvent::new()?),
@@ -772,6 +786,7 @@ mod tests {
             tun_routes: vec!["198.18.0.0/16".parse().unwrap()],
             excluded_routes: Vec::new(),
             dns: DnsCapture::None,
+            peer_names: false,
             overlay_routes: Vec::new(),
             app_marks: Default::default(),
         };

@@ -13,7 +13,7 @@ use std::{
 };
 
 use overlay_core::{Route, is_private};
-use shared::{AppId, ProfileId, Protocol};
+use shared::{AppId, ProfileId, Protocol, peer_names::PeerNames};
 use tokio::{
     sync::mpsc,
     time::{Instant, sleep_until, timeout},
@@ -148,6 +148,7 @@ pub struct Core<P, E: Exit> {
     pub paths: Paths,
     events: mpsc::Sender<Event>,
     pool: Mutex<FakePool>,
+    names: Mutex<PeerNames>,
     sessions: Mutex<HashMap<SessionKey, Session>>,
     next_session: AtomicU64,
     /// Whether the last pinned socket could not be bound to WireGuard, so that a run of such
@@ -282,11 +283,17 @@ impl<P: Platform, E: Exit> Core<P, E> {
             paths: Paths::default(),
             events,
             pool: Mutex::new(pool),
+            names: Mutex::default(),
             sessions: Mutex::default(),
             next_session: AtomicU64::new(0),
             pin_unbound: AtomicBool::new(false),
             direct_failing: AtomicBool::new(false),
         }
+    }
+
+    /// Answers for the peers in `names` from now on.
+    pub fn set_names(&self, names: PeerNames) {
+        *lock(&self.names) = names;
     }
 
     /// Ends every flow.
@@ -643,6 +650,12 @@ impl<P: Platform, E: Exit> Core<P, E> {
     /// Answers one DNS query; `None` for what is not one.
     async fn answer(&self, query: &[u8], over_tcp: bool) -> Option<Vec<u8>> {
         let parsed = Query::parse(query)?;
+        // Before every rule and resolver: a peer's name is never asked of anyone else, whether or
+        // not a peer has it.
+        let peer = lock(&self.names).lookup(parsed.name());
+        if let Some(answer) = peer {
+            return parsed.peer_reply(answer);
+        }
         let table = self.flows.table()?;
         let list = table.list(parsed.name());
         let reply = match parsed.answer(list, &self.pool, table.captures_all()) {

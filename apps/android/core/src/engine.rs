@@ -182,6 +182,7 @@ impl Engine {
             connect: false,
             left: Left::default(),
             known: saved.known(),
+            peers: saved.listed_peers(),
         };
         if let Err(error) = handle.resume(resumed).await {
             warn!(%error, "the saved state was refused");

@@ -3,6 +3,7 @@
 //! minutes at once.
 
 use std::{
+    collections::BTreeMap,
     net::{Ipv4Addr, SocketAddr},
     num::NonZeroU16,
     sync::{Arc, atomic::Ordering},
@@ -856,6 +857,7 @@ async fn test_a_tunnel_taken_over_from_the_run_before_is_nudged_once_its_stream_
                 ..Left::default()
             },
             known: Known::default(),
+            peers: BTreeMap::new(),
         })
         .await
         .unwrap();

@@ -102,6 +102,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The names this device and its hubs' peers are reached by, each with its address: `nas`,
+    /// `nas.groupn.internal`, or `nas.home.groupn.internal` for the one on the hub `home`.
+    Names {
+        /// Print JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
     /// The services the peers announce with their levels, this device's own (`services local`),
     /// or how far a peer's service reaches here (`services level`).
     Services(overlay::ServicesArgs),
@@ -338,6 +345,7 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Rules(command) => rules(&mut client, command).await,
         Command::Adapters(command) => adapters::run(&mut client, command).await,
         Command::Peers { json } => overlay::peers(&mut client, json).await,
+        Command::Names { json } => overlay::names(&mut client, json).await,
         Command::Services(args) => overlay::services(&mut client, args).await,
         Command::Address(command) => overlay::address(&mut client, command).await,
         Command::Run(args) => run::run(&mut client, args).await,

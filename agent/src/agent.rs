@@ -4,6 +4,7 @@
 //! It drives the selected profile as it always has; the other connected profiles (v0.3 M2.1),
 //! each on a link slot of its own, follow in [`others`].
 
+mod names;
 mod others;
 
 use std::{
@@ -19,15 +20,17 @@ use overlay_core::{
     Mode, RouterInput, RouterPlan, ServicePin, TransportConfig, TunnelState, Verdict, WhenDown,
     active_app_rules,
 };
-use router::{AppGroup, AppPaths, PhysicalPath, Steps};
+use router::{AppGroup, AppPaths, PeerNaming, PhysicalPath, Steps};
 use shared::{
     AdapterEnforcement, AdapterExceptions, AdapterId, AdapterRules, AgentStatus, AppId,
     AppRuleStatus, CdnEndpoint, ClientProfile, ConnectionState, DomainName, Exit, ExitFailure,
     ExitHealth, HealthCheck, Host, HubProfile, PortHealth, ProcessEntry, ProcessHealth, Profile,
     ProfileId, ProfileName, ReconnectCause as Cause, RoutingRule, RuleEntry, RuleListKind,
     RuleLists, Selection, StreamHealth, Timestamp, TunnelHealth,
+    device_list::ProvenPeer,
     direct::LanAddress,
     method::LOCAL_FRAME_UDP_PORT,
+    peer_names::PeerNames,
     tunnel::{LinkSpec, Slot},
 };
 use tokio::{
@@ -172,6 +175,8 @@ pub struct Resumed {
     /// The peers and services the server last listed, with this device's levels, so services
     /// kept while off are kept from the start.
     pub known: Known,
+    /// The peers each hub last listed, so their names answer before the hubs do.
+    pub peers: BTreeMap<ProfileId, Vec<ProvenPeer>>,
 }
 
 #[derive(Debug)]
@@ -217,6 +222,10 @@ enum Command {
     },
     SetServices {
         known: Box<Known>,
+        reply: Reply,
+    },
+    SetPeers {
+        listed: BTreeMap<ProfileId, Vec<ProvenPeer>>,
         reply: Reply,
     },
     Place {
@@ -268,6 +277,8 @@ pub struct AgentHandle {
     physical: watch::Receiver<PhysicalPath>,
     lans: watch::Receiver<Vec<LanAddress>>,
     lan_direct: Board,
+    names: watch::Receiver<PeerNames>,
+    naming: PeerNaming,
 }
 
 impl AgentHandle {
@@ -399,6 +410,28 @@ impl AgentHandle {
             reply,
         })
         .await
+    }
+
+    /// Takes the peers each hub in `listed` lists now, with the devices their proofs hold for,
+    /// which the names they are reached by follow. A hub that is not in it keeps its last list.
+    ///
+    /// # Errors
+    /// [`Error::Stopped`] when the agent has stopped.
+    pub async fn set_peers(
+        &self,
+        listed: BTreeMap<ProfileId, Vec<ProvenPeer>>,
+    ) -> Result<(), Error> {
+        self.call(|reply| Command::SetPeers { listed, reply }).await
+    }
+
+    /// The names the peers are reached by, as they answer now.
+    pub fn peer_names(&self) -> watch::Receiver<PeerNames> {
+        self.names.clone()
+    }
+
+    /// How this device's OS gets the peers' names answered.
+    pub fn peer_naming(&self) -> PeerNaming {
+        self.naming
     }
 
     /// Places the calling process where `place` says: its traffic, and its children's, follows the
@@ -577,6 +610,12 @@ struct State {
     rules: RuleLists,
     /// The peers and services the pins are chosen from.
     known: Known,
+    /// What each hub last listed, for the peers' names.
+    listed: BTreeMap<ProfileId, names::Listed>,
+    /// Whether the last plan has the peers' names answered.
+    names_planned: bool,
+    /// Whether the router refused to answer them where they alone needed its TUN.
+    names_refused: bool,
     selection: Option<Selection>,
     connection: ConnectionState,
     reconnect: Option<Cause>,
@@ -686,6 +725,9 @@ impl Default for State {
             transport_config: None,
             rules: RuleLists::new(),
             known: Known::default(),
+            listed: BTreeMap::new(),
+            names_planned: false,
+            names_refused: false,
             selection: None,
             connection: ConnectionState::Off,
             reconnect: None,
@@ -736,6 +778,7 @@ pub struct Agent<T, R, W, S, C> {
     events: EventLog,
     physical: watch::Sender<PhysicalPath>,
     lans: watch::Sender<Vec<LanAddress>>,
+    names: watch::Sender<PeerNames>,
     lan_direct: watch::Receiver<Standing>,
     adapters: Adapters,
     probe_reports: mpsc::Receiver<ProbeReport>,
@@ -787,6 +830,8 @@ where
         let events = EventLog::default();
         let (physical, physical_rx) = watch::channel(state.path.clone());
         let (lans, lans_rx) = watch::channel(Vec::new());
+        let (names, names_rx) = watch::channel(PeerNames::default());
+        let naming = parts.router.peer_naming();
         let lan_direct = Board::default();
         let (status, status_rx) = watch::channel(AgentStatus {
             connection: ConnectionState::Off,
@@ -821,6 +866,7 @@ where
             events: events.clone(),
             physical,
             lans,
+            names,
             lan_direct: lan_direct.subscribe(),
             adapters: Adapters::new(system_source()),
             probe_reports,
@@ -837,6 +883,8 @@ where
             physical: physical_rx,
             lans: lans_rx,
             lan_direct,
+            names: names_rx,
+            naming,
         };
         (agent, handle)
     }
@@ -1007,6 +1055,10 @@ where
             Command::Select { selection, reply } => (self.select(selection).await, reply),
             Command::Update { profile, reply } => (self.update(*profile).await, reply),
             Command::SetServices { known, reply } => (self.set_services(*known).await, reply),
+            Command::SetPeers { listed, reply } => {
+                self.set_peers(listed).await;
+                (Ok(()), reply)
+            }
             Command::Place {
                 caller,
                 place,
@@ -1241,6 +1293,11 @@ where
         self.refresh_adapters().await;
         self.steps.done("adapters read");
         self.state.known = saved.known;
+        self.state.listed = saved
+            .peers
+            .into_iter()
+            .map(|(hub, peers)| (hub, names::Listed::saved(peers)))
+            .collect();
         self.state.edge = saved.left.edge;
         self.state.adopt_tunnel = saved.left.tunnel;
         self.state.adopt_slots = saved.left.links;
@@ -2200,8 +2257,7 @@ where
     }
 
     async fn apply_router(&mut self) -> Result<(), Error> {
-        let mode = self.state.switching.unwrap_or_else(|| self.current_mode());
-        self.apply_plan(mode).await
+        self.apply_plan(self.planned_mode()).await
     }
 
     fn current_mode(&self) -> Mode {
@@ -2250,9 +2306,27 @@ where
             pins: &pins,
             apps_capture_all: self.settings.apps.captures_all(),
         };
-        let plan = RouterPlan::with_exceptions(input, self.excepted());
+        let names = self.names_in(mode);
+        let plan =
+            RouterPlan::with_exceptions(input, self.excepted()).with_peer_names(names.is_active());
+        self.state.names_planned = plan.peer_names;
+        self.parts.router.set_peer_names(names);
         self.state.captured = None;
-        if let Err(error) = self.parts.router.apply(&plan).await {
+        let mut applied = self.parts.router.apply(&plan).await;
+        let names_alone = plan.peer_names && plan.tun_routes.is_empty();
+        match &applied {
+            Err(error) if names_alone => {
+                let error = error.clone();
+                let without = plan.clone().with_peer_names(false);
+                applied = self.parts.router.apply(&without).await;
+                if applied.is_ok() {
+                    self.names_failed(&error);
+                }
+            }
+            Err(_) => {}
+            Ok(()) => self.state.names_refused = false,
+        }
+        if let Err(error) = applied {
             self.router_failed(&error);
             return Err(error.into());
         }
@@ -2466,6 +2540,7 @@ where
     fn publish(&mut self) {
         // The status names the adapters in use now, so the router must know them by then.
         self.sync_app_paths();
+        self.publish_names();
         let state = &self.state;
         let status = AgentStatus {
             connection: state.connection,
@@ -2736,7 +2811,10 @@ mod tests {
     use std::sync::Arc;
 
     use overlay_core::Route;
-    use shared::{AppPlatform, DomainMatch, Overlay, RouteState, RoutingRule, RuleListKind};
+    use shared::{
+        AppPlatform, DomainMatch, Overlay, RouteState, RoutingRule, RuleListKind,
+        peer_names::NameAnswer,
+    };
     use tokio::time::{sleep, timeout};
 
     use super::*;
@@ -4205,6 +4283,99 @@ mod tests {
         assert_eq!(health.processes[0].name, WGFRAME);
     }
 
+    /// The peer `name` as the sample profile's hub lists it, at host `number`.
+    fn listed(name: &str, number: u8) -> ProvenPeer {
+        let peer = shared::Peer::new(
+            name.parse().unwrap(),
+            shared::DeviceKind::Node,
+            shared::HostNumber::new(number).unwrap(),
+            Vec::new(),
+        )
+        .unwrap();
+        ProvenPeer {
+            place: shared::device_list::DeviceAddress {
+                hub: ProfileId::of(&sample_profile()),
+                address: peer.address(Overlay::DEFAULT),
+                peer,
+                presence: None,
+            },
+            device: None,
+        }
+    }
+
+    impl Harness {
+        async fn list_peers(&self, peers: Vec<ProvenPeer>) {
+            let hub = ProfileId::of(&sample_profile());
+            self.handle
+                .set_peers(BTreeMap::from([(hub, peers)]))
+                .await
+                .unwrap();
+        }
+
+        fn lookup(&self, name: &str) -> Option<NameAnswer> {
+            self.router.names().lookup(name)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_off_and_internet_answer_only_for_peers_with_a_kept_service() {
+        for profile in [None, Some(Profile::Internet)] {
+            let agent = Harness::imported(Profile::Internet).await;
+            if profile.is_some() {
+                agent.handle.connect(None).await.unwrap();
+            }
+            agent
+                .list_peers(vec![listed("nas-04", 21), listed("desk-09", 29)])
+                .await;
+            assert!(!agent.router.last_plan().peer_names, "{profile:?}");
+            assert_eq!(agent.lookup("nas-04"), Some(NameAnswer::NoSuchName));
+
+            agent
+                .handle
+                .set_services(known_at(shared::AccessLevel::Full))
+                .await
+                .unwrap();
+
+            assert!(agent.router.last_plan().peer_names, "{profile:?}");
+            let nas = NameAnswer::Address(Ipv4Addr::new(10, 66, 0, 21));
+            assert_eq!(agent.lookup("nas-04"), Some(nas));
+            for other in ["desk-09", "desk-01", "desk-09.groupn.internal"] {
+                assert_eq!(agent.lookup(other), Some(NameAnswer::NoSuchName), "{other}");
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_lan_answers_for_every_peer_and_goes_on_without_names_the_router_refuses() {
+        let agent = Harness::imported(Profile::Lan).await;
+        agent.list_peers(vec![listed("nas-04", 21)]).await;
+        agent.router.refuse_name_plans(Some("no resolver"));
+
+        agent.handle.connect(None).await.unwrap();
+
+        assert!(is_connected(&agent.status()));
+        let plan = agent.router.last_plan();
+        assert!(!plan.peer_names && plan.tun_routes.is_empty());
+        assert_eq!(agent.handle.peer_names().borrow().entries(), []);
+        assert!(
+            texts(&agent)
+                .iter()
+                .any(|text| text.contains("by name: no resolver"))
+        );
+
+        agent.router.refuse_name_plans(None);
+        agent
+            .handle
+            .select(selection(Profile::Lan, Exit::Reality))
+            .await
+            .unwrap();
+
+        assert!(agent.router.last_plan().peer_names);
+        let nas = NameAnswer::Address(Ipv4Addr::new(10, 66, 0, 21));
+        assert_eq!(agent.lookup("nas-04"), Some(nas));
+        assert!(agent.handle.peer_names().borrow().is_active());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn test_off_without_a_full_pin_is_unchanged() {
         let agent = Harness::imported(Profile::Full).await;
@@ -4500,6 +4671,7 @@ mod tests {
                     tunnel: true,
                     ..Left::default()
                 },
+                peers: BTreeMap::new(),
                 known: known_at(shared::AccessLevel::Full),
             })
             .await
@@ -4802,6 +4974,7 @@ mod tests {
                 adapter_exceptions: AdapterExceptions::new(),
                 connect: false,
                 left: Left::default(),
+                peers: BTreeMap::new(),
                 known: known_at(shared::AccessLevel::Full),
             })
             .await
@@ -4966,6 +5139,7 @@ mod tests {
                 connect: false,
                 left: Left::default(),
                 known: Known::default(),
+                peers: BTreeMap::new(),
             })
             .await
             .unwrap();

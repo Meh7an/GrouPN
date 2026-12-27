@@ -12,6 +12,7 @@ use shared::{
     RuleImport, RuleListKind, RuleLists, SkipReason, Timestamp,
     api::{AuditLog, PeerList},
     device_list::{DeviceList, HubListing},
+    peer_names::{NameEntry, NameList, NameSupport, PEER_ZONE},
     status_text::{ago, exception_text},
 };
 
@@ -452,6 +453,66 @@ pub fn devices(list: &DeviceList, now: Timestamp) -> String {
     text
 }
 
+/// Each name on a line: the shortest that leads to the peer, its address, and its full name.
+pub fn names(list: &NameList) -> String {
+    let mut text = String::new();
+    if list.entries.is_empty() {
+        text.push_str(
+            "(no names: this device has no hub, or its hubs have not listed any peers)\n",
+        );
+    }
+    let shortest = |entry: &NameEntry| match (entry.short, list.support) {
+        (true, NameSupport::Short) => entry.name.to_string(),
+        (true, _) => format!("{}.{PEER_ZONE}", entry.name),
+        (false, _) => entry.full_name(),
+    };
+    let width = list.entries.iter().map(|entry| shortest(entry).len()).max();
+    let width = width.unwrap_or(0) + 2;
+    for entry in &list.entries {
+        let name = shortest(entry);
+        let address = entry.address.to_string();
+        let _ = write!(text, "{name:<width$}{address:<17}");
+        let _ = if entry.active {
+            writeln!(text, "{}", entry.full_name())
+        } else {
+            writeln!(text, "not reached now ({} is off)", entry.hub_name)
+        };
+    }
+    match list.support {
+        NameSupport::Short => {}
+        NameSupport::FullOnly => text.push_str(
+            "(names need their ending on this device: systemd-resolved 259 or later takes short \
+             ones)\n",
+        ),
+        NameSupport::Unsupported => {
+            text.push_str("(names do not work on this device: they need systemd-resolved)\n");
+        }
+    }
+    text
+}
+
+/// The names as JSON, each with every form it has.
+pub fn names_json(list: &NameList) -> serde_json::Value {
+    let names: Vec<_> = list
+        .entries
+        .iter()
+        .map(|entry| {
+            serde_json::json!({
+                "name": entry.name,
+                "full_name": entry.full_name(),
+                "address": entry.address,
+                "hub": entry.hub_name,
+                "active": entry.active,
+                "short": entry.short && list.support == NameSupport::Short,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "zone": PEER_ZONE,
+        "names": names,
+    })
+}
+
 const fn kind(kind: DeviceKind) -> &'static str {
     match kind {
         DeviceKind::Node => "node",
@@ -612,6 +673,51 @@ mod tests {
     use shared::{AccessLevel, ServiceEntry, ServiceSpec};
 
     use super::*;
+
+    fn named(name: &str, hub: (&str, u8), host: u8, active: bool, short: bool) -> NameEntry {
+        let (hub_name, key) = hub;
+        NameEntry {
+            name: name.parse().unwrap(),
+            hub: ProfileId::from_hub_key(shared::WgPublicKey::from_bytes([key; 32])),
+            hub_name: hub_name.parse().unwrap(),
+            address: std::net::Ipv4Addr::new(10, 200 + key, 0, host),
+            active,
+            short,
+        }
+    }
+
+    #[test]
+    fn test_names_shows_the_shortest_that_leads_to_each_peer() {
+        let entries = vec![
+            named("nas", ("home", 1), 24, true, true),
+            named("nas", ("office", 2), 40, true, false),
+            named("tv", ("lab", 3), 9, false, false),
+        ];
+        let list = |support| NameList {
+            support,
+            entries: entries.clone(),
+        };
+
+        let short = names(&list(NameSupport::Short));
+        assert_eq!(
+            short.lines().collect::<Vec<_>>(),
+            [
+                "nas                         10.201.0.24      nas.home.groupn.internal",
+                "nas.office.groupn.internal  10.202.0.40      nas.office.groupn.internal",
+                "tv.lab.groupn.internal      10.203.0.9       not reached now (lab is off)",
+            ]
+        );
+        let full = names(&list(NameSupport::FullOnly));
+        assert!(full.starts_with("nas.groupn.internal  "), "{full}");
+        assert!(full.contains("systemd-resolved 259"));
+        assert!(names(&list(NameSupport::Unsupported)).contains("do not work"));
+
+        let json = names_json(&list(NameSupport::FullOnly));
+        assert_eq!(json["zone"], "groupn.internal");
+        assert_eq!(json["names"][0]["full_name"], "nas.home.groupn.internal");
+        assert_eq!(json["names"][0]["address"], "10.201.0.24");
+        assert_eq!(json["names"][0]["short"], false);
+    }
 
     #[test]
     fn test_updates_names_the_tool_only_when_the_service_is_older() {

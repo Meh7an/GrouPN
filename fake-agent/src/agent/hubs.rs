@@ -3,10 +3,11 @@
 
 use contract::{AgentError, BundleHub, BundleSummary};
 use shared::{
-    ConnectionState, Exit, HostNumber, Overlay, Profile, ProfileId, ProfileName, ProfileNames,
-    ProfileStatus, RuleListKind, Selection, Timestamp, WgPublicKey,
-    device_list::{self, DeviceList, HubListing, ListedHub},
+    ConnectionState, Exit, HostNumber, Overlay, Presence, Profile, ProfileId, ProfileName,
+    ProfileNames, ProfileStatus, RuleListKind, Selection, Timestamp, WgPublicKey,
+    device_list::{self, DeviceAddress, DeviceList, HubListing, ListedHub, ProvenPeer},
     direct::{HubLanDirect, LanDirectOffer, LinkProblem},
+    peer_names::{NameList, NameSupport, NamedHub, NamedPeer, PeerNames},
     tunnel::Slot,
 };
 
@@ -375,6 +376,51 @@ impl World {
         DeviceList {
             hubs,
             devices: device_list::merge(peers),
+        }
+    }
+
+    /// The names of this device and every hub's peers, as the real agent lists them. No kept
+    /// service gives a name an answer here.
+    pub(super) fn peer_names(&self, now: Timestamp) -> NameList {
+        let lans = std::iter::once(&self.lan).chain(self.others.iter().map(|other| &other.lan));
+        let devices = self
+            .device
+            .iter()
+            .chain(self.others.iter().map(|other| &other.device));
+        let hubs: Vec<NamedHub> = self
+            .profiles()
+            .into_iter()
+            .zip(lans)
+            .zip(devices)
+            .filter_map(|((status, lan), device)| {
+                let selection = status.connection.selection();
+                let reached = selection
+                    .is_some_and(|selection| !status.selected || selection.profile.uses_overlay());
+                let overlay = Overlay::containing(status.address);
+                let own = HostNumber::new(status.address.octets()[3]).ok()?;
+                let this = ProvenPeer {
+                    place: DeviceAddress {
+                        hub: status.id,
+                        peer: device.peer.clone(),
+                        address: status.address,
+                        presence: Some(Presence::Online {
+                            last_handshake: now,
+                        }),
+                    },
+                    device: None,
+                };
+                Some(NamedHub {
+                    name: status.name,
+                    peers: std::iter::once(this)
+                        .chain(lan.proven(status.id, overlay, own, now))
+                        .map(|peer| NamedPeer { peer, reached })
+                        .collect(),
+                })
+            })
+            .collect();
+        NameList {
+            support: NameSupport::Short,
+            entries: PeerNames::new(&hubs).entries().to_vec(),
         }
     }
 

@@ -27,7 +27,7 @@ use tokio::sync::watch;
 
 use crate::{
     Host, PhysicalNetwork,
-    tun::{RouterDevice, Tun},
+    tun::{RouterDevice, RouterDns, Tun},
 };
 
 const DNS_PORT: u16 = 53;
@@ -264,15 +264,21 @@ impl Platform for AndroidPlatform {
             .write()
             .unwrap_or_else(PoisonError::into_inner) =
             wanted.app_marks.rule(AppGroup::Always(None)).cloned();
+        let dns = match &wanted.dns {
+            _ if wanted.peer_names => RouterDns::Searched,
+            DnsCapture::None => RouterDns::Unused,
+            DnsCapture::Names(_) | DnsCapture::All => RouterDns::Asked,
+        };
         self.tun.set_router_network(
             wanted.tun_routes.clone(),
             wanted.excluded_routes.clone(),
-            wanted.dns != DnsCapture::None,
+            dns,
         )
     }
 
     async fn clear(&self) -> io::Result<()> {
-        self.tun.set_router_network(Vec::new(), Vec::new(), false)
+        self.tun
+            .set_router_network(Vec::new(), Vec::new(), RouterDns::Unused)
     }
 
     async fn sweep(&self) -> io::Result<()> {

@@ -30,6 +30,7 @@ use gotatun::{
 use router::{Device, Network, PacketIo, TunConfig, Wake};
 use shared::{
     lan_packet,
+    peer_names::PEER_ZONE,
     tunnel::{LAN_DIRECT_MTU, Slot},
 };
 use tokio::sync::mpsc;
@@ -68,13 +69,33 @@ pub struct OverlayWants {
     pub split: Vec<Network>,
 }
 
-/// What the router wants of the interface. Its address and DNS are set only with its routes.
+/// What Android's resolver asks the router's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RouterDns {
+    /// Nothing.
+    #[default]
+    Unused,
+    /// Every name: a VPN cannot take only some.
+    Asked,
+    /// Every name, and bare ones in the zone of the peers' names too (v0.3 M5.1).
+    Searched,
+}
+
+/// What the router wants of the interface. Its address is set only with its routes or its DNS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RouterWants {
     tun: TunConfig,
     routes: Vec<Network>,
     excluded: Vec<Network>,
-    dns: bool,
+    dns: RouterDns,
+}
+
+impl RouterWants {
+    /// Whether the interface is to have the router's address: it has routes into the router, or
+    /// the peers' names are the router's to answer. Rules for names come with routes.
+    fn is_wanted(&self) -> bool {
+        !self.routes.is_empty() || self.dns == RouterDns::Searched
+    }
 }
 
 /// The applications the VpnService takes, by package name: VpnService takes one list, so at
@@ -106,7 +127,7 @@ impl Wants {
         let router = self
             .router
             .as_ref()
-            .filter(|wants| always_apps || !wants.routes.is_empty());
+            .filter(|wants| always_apps || wants.is_wanted());
         if self.overlays.is_empty() && router.is_none() {
             return None;
         }
@@ -115,6 +136,7 @@ impl Wants {
             routes: Vec::new(),
             excluded_routes: Vec::new(),
             dns_servers: Vec::new(),
+            search_domains: Vec::new(),
             mtu: WIREGUARD_MTU,
             allowed_apps: self.apps.allowed.clone(),
             disallowed_apps: if always_apps {
@@ -138,8 +160,11 @@ impl Wants {
                 add_networks(&mut request.routes, &[DEFAULT_ROUTE]);
             }
             add_networks(&mut request.excluded_routes, &router.excluded);
-            if router.dns {
+            if router.dns != RouterDns::Unused {
                 request.dns_servers.push(router.tun.resolver.to_string());
+            }
+            if router.dns == RouterDns::Searched {
+                request.search_domains.push(PEER_ZONE.to_owned());
             }
             request.mtu = request.mtu.min(router.tun.mtu);
         }
@@ -368,7 +393,7 @@ impl Tun {
             tun,
             routes: Vec::new(),
             excluded: Vec::new(),
-            dns: false,
+            dns: RouterDns::Unused,
         });
         RouterDevice {
             tun: Arc::clone(self),
@@ -385,7 +410,7 @@ impl Tun {
         &self,
         routes: Vec<Network>,
         excluded: Vec<Network>,
-        dns: bool,
+        dns: RouterDns,
     ) -> io::Result<()> {
         let mut wants = lock(&self.wants);
         if let Some(router) = &mut wants.router {
@@ -1041,7 +1066,7 @@ mod tests {
                 tun: router::TUN,
                 routes: router_routes(),
                 excluded: vec![network("203.0.113.7/32")],
-                dns: true,
+                dns: RouterDns::Asked,
             }),
             apps: AppLists::default(),
             anchored: false,
@@ -1064,7 +1089,7 @@ mod tests {
                 tun: router::TUN,
                 routes: Vec::new(),
                 excluded: Vec::new(),
-                dns: true,
+                dns: RouterDns::Asked,
             }),
             apps: AppLists::default(),
             anchored: false,
@@ -1077,6 +1102,30 @@ mod tests {
     }
 
     #[test]
+    fn test_request_for_the_peers_names_alone_has_the_resolver_and_the_zone_and_no_routes() {
+        let mut wants = Wants {
+            overlays: BTreeMap::from([(Slot::FIRST, overlay())]),
+            router: Some(RouterWants {
+                tun: router::TUN,
+                routes: Vec::new(),
+                excluded: Vec::new(),
+                dns: RouterDns::Searched,
+            }),
+            apps: AppLists::default(),
+            anchored: false,
+        };
+
+        let request = wants.request(false).unwrap();
+
+        assert_eq!(request.addresses, ["10.66.0.202/24", "198.19.0.1/30"]);
+        assert_eq!(request.routes, ["10.66.0.0/24"]);
+        assert_eq!(request.dns_servers, ["198.19.0.2"]);
+        assert_eq!(request.search_domains, ["groupn.internal"]);
+        wants.router.as_mut().unwrap().dns = RouterDns::Unused;
+        assert!(wants.request(false).unwrap().search_domains.is_empty());
+    }
+
+    #[test]
     fn test_allowed_apps_take_the_router_with_a_default_route_and_win_over_disallowed() {
         let wants = Wants {
             overlays: BTreeMap::new(),
@@ -1084,7 +1133,7 @@ mod tests {
                 tun: router::TUN,
                 routes: Vec::new(),
                 excluded: Vec::new(),
-                dns: false,
+                dns: RouterDns::Unused,
             }),
             apps: AppLists {
                 allowed: vec!["com.example.mail".to_owned()],
@@ -1151,7 +1200,7 @@ mod tests {
         tun.set_overlay(Slot::FIRST, Some((overlay(), to_wireguard)))
             .unwrap();
         let mut device = tun.attach_router(router::TUN);
-        tun.set_router_network(router_routes(), Vec::new(), true)
+        tun.set_router_network(router_routes(), Vec::new(), RouterDns::Asked)
             .unwrap();
         let mut far = host.far_end();
 
@@ -1173,7 +1222,7 @@ mod tests {
         let host = Arc::new(FakeHost::default());
         let tun = Tun::new(Arc::clone(&host) as Arc<dyn Host>).unwrap();
         let mut device = tun.attach_router(router::TUN);
-        tun.set_router_network(router_routes(), Vec::new(), false)
+        tun.set_router_network(router_routes(), Vec::new(), RouterDns::Unused)
             .unwrap();
 
         device.send(&packet_to([10, 0, 0, 9])).unwrap();
@@ -1192,9 +1241,9 @@ mod tests {
             .unwrap();
         let device = tun.attach_router(router::TUN);
 
-        tun.set_router_network(router_routes(), Vec::new(), true)
+        tun.set_router_network(router_routes(), Vec::new(), RouterDns::Asked)
             .unwrap();
-        tun.set_router_network(router_routes(), Vec::new(), true)
+        tun.set_router_network(router_routes(), Vec::new(), RouterDns::Asked)
             .unwrap();
         drop(device);
 
@@ -1242,9 +1291,9 @@ mod tests {
         tun.set_overlay(slot, Some((wants, to_second))).unwrap();
         tun.set_overlay(slot, None).unwrap();
         let _router = tun.attach_router(router::TUN);
-        tun.set_router_network(router_routes(), Vec::new(), true)
+        tun.set_router_network(router_routes(), Vec::new(), RouterDns::Asked)
             .unwrap();
-        tun.set_router_network(Vec::new(), Vec::new(), false)
+        tun.set_router_network(Vec::new(), Vec::new(), RouterDns::Unused)
             .unwrap();
         tun.set_overlay(Slot::FIRST, None).unwrap();
         tun.set_overlay(Slot::FIRST, Some((overlay(), to_first)))
@@ -1455,7 +1504,7 @@ mod tests {
         let (signals, mut received) = mpsc::channel(4);
         tun.report_loss_to(signals);
         let mut device = tun.attach_router(router::TUN);
-        tun.set_router_network(router_routes(), Vec::new(), false)
+        tun.set_router_network(router_routes(), Vec::new(), RouterDns::Unused)
             .unwrap();
 
         drop(lock(&host.opened).pop());

@@ -25,6 +25,7 @@ use shared::{
     WgPublicKey,
     device::{DeviceKey, ListedDevice},
     device_list::{DeviceList, HubListing},
+    peer_names::{NameAnswer, NameList, NameSupport},
     tunnel::Slot,
 };
 use tempfile::TempDir;
@@ -184,6 +185,7 @@ struct Lab {
     office: Hub,
     service: AgentService,
     transport: Arc<FakeTransport>,
+    router: Arc<FakeRouter>,
     tunnel: Arc<FakeTunnel>,
     store: Store,
     _state: TempDir,
@@ -196,10 +198,11 @@ impl Lab {
         let home = Hub::new("10.66.0.0/24", 0x41, "this-device").await;
         let office = Hub::new("10.67.0.0/24", 0x42, "work-device").await;
         let transport = Arc::new(FakeTransport::default());
+        let router = Arc::new(FakeRouter::default());
         let tunnel = Arc::new(FakeTunnel::default());
         let parts = Parts {
             transport: Arc::clone(&transport),
-            router: Arc::new(FakeRouter::default()),
+            router: Arc::clone(&router),
             tunnel: Arc::clone(&tunnel),
             probe: Arc::new(FakeProbe::default()),
             clock: FakeClock::default(),
@@ -226,6 +229,7 @@ impl Lab {
             office,
             service,
             transport,
+            router,
             tunnel,
             store,
             _state: state,
@@ -278,6 +282,29 @@ impl Lab {
 
     fn saved(&self) -> Saved {
         self.store.load().unwrap()
+    }
+
+    /// What the router answers for `name` now: an address, `none`, or `not ours`.
+    fn lookup(&self, name: &str) -> String {
+        match self.router.names().lookup(name) {
+            Some(NameAnswer::Address(address)) => address.to_string(),
+            Some(NameAnswer::Empty | NameAnswer::NoSuchName) => "none".to_owned(),
+            None => "not ours".to_owned(),
+        }
+    }
+
+    /// The names as an app gets them.
+    async fn names(&self) -> NameList {
+        let response = self
+            .service
+            .list_peer_names(Request::new(v1::ListPeerNamesRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        match response.result.unwrap() {
+            v1::list_peer_names_response::Result::Names(list) => list.try_into().unwrap(),
+            v1::list_peer_names_response::Result::Error(error) => panic!("{error:?}"),
+        }
     }
 }
 
@@ -398,6 +425,95 @@ async fn test_a_subnet_published_on_a_hub_that_is_not_selected_is_routed_without
     })
     .await;
     assert_eq!(lab.tunnel.downs(), home_downs, "home's link is left alone");
+}
+
+#[tokio::test]
+async fn test_the_peers_the_companions_list_are_reached_by_name() {
+    let lab = Lab::new().await;
+    lab.home.add_device("royalmac", 60, 1);
+    lab.office.add_device("royalmac", 61, 2);
+    lab.office.add_device("build-02", 62, 3);
+    assert_eq!(lab.lookup("royalmac"), "not ours");
+
+    let _sync = lab.service.spawn_sync();
+    until("both hubs' names", || {
+        lab.lookup("royalmac") == "10.66.0.60" && lab.lookup("build-02") == "10.67.0.62"
+    })
+    .await;
+
+    for (name, answer) in [
+        ("royalmac.groupn.internal", "10.66.0.60"),
+        ("royalmac.home.groupn.internal", "10.66.0.60"),
+        ("royalmac.office.groupn.internal", "10.67.0.61"),
+        ("build-02.home.groupn.internal", "none"),
+        ("nosuch.groupn.internal", "none"),
+        ("this-device", "10.66.0.50"),
+        ("work-device", "10.67.0.50"),
+        ("nosuch", "not ours"),
+        ("royalmac.lan", "not ours"),
+    ] {
+        assert_eq!(lab.lookup(name), answer, "{name}");
+    }
+    assert!(lab.router.last_plan().peer_names);
+    let list = lab.names().await;
+    assert_eq!(list.support, NameSupport::Short);
+    let macs: Vec<_> = list
+        .entries
+        .iter()
+        .filter(|entry| entry.name.as_str() == "royalmac")
+        .map(|entry| (entry.full_name(), entry.active, entry.short))
+        .collect();
+    assert_eq!(
+        macs,
+        [
+            ("royalmac.home.groupn.internal".to_owned(), true, true),
+            ("royalmac.office.groupn.internal".to_owned(), true, false),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn test_names_follow_the_hubs_that_are_on_and_are_known_again_after_a_restart() {
+    let lab = Lab::new().await;
+    lab.home.add_device("royalmac", 60, 1);
+    lab.office.add_device("royalmac", 61, 2);
+    let sync = lab.service.spawn_sync();
+    until("home's name", || lab.lookup("royalmac") == "10.66.0.60").await;
+    until("office's list", || lab.saved().hub_peers.len() == 2).await;
+    drop(sync);
+
+    lab.service.disconnect_now().await.unwrap();
+    until("the name going to office", || {
+        lab.lookup("royalmac") == "10.67.0.61"
+    })
+    .await;
+    assert_eq!(lab.lookup("royalmac.home.groupn.internal"), "none");
+    lab.service.disconnect_profile("office").await.unwrap();
+    until("no name answering", || lab.lookup("royalmac") == "none").await;
+    assert!(!lab.router.last_plan().peer_names);
+
+    let listed = lab.saved().listed_peers();
+    let macs: Vec<_> = listed
+        .values()
+        .flatten()
+        .filter(|peer| peer.place.peer.name().as_str() == "royalmac")
+        .map(|peer| {
+            (
+                peer.place.address.to_string(),
+                peer.place.presence,
+                peer.device.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        macs,
+        [
+            ("10.66.0.60".to_owned(), None, true),
+            ("10.67.0.61".to_owned(), None, true),
+        ]
+    );
+    lab.service.remove_profile("office").await.unwrap();
+    assert_eq!(lab.saved().listed_peers().len(), 1);
 }
 
 #[tokio::test]

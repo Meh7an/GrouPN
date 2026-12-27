@@ -14,6 +14,7 @@ use shared::{
     AccessLevel, AddressLease, HostNumber, LocalService, Protocol, ServiceSpec, Timestamp,
     api::{FreeAddresses, PeerList},
     device_list::{DeviceList, HubListing},
+    peer_names::NameList,
 };
 use tonic::Code;
 
@@ -141,6 +142,33 @@ async fn devices(client: &mut Client) -> Result<Option<DeviceList>> {
         Some(v1::list_devices_response::Result::Error(error)) => Err(refused(error)),
         None => bail!("the agent sent an empty answer"),
     }
+}
+
+/// The names this device and its hubs' peers are reached by. No hub is asked.
+///
+/// # Errors
+/// An agent before contract revision 29, a refusal, or an answer this build cannot read.
+pub async fn names(client: &mut Client, json: bool) -> Result<()> {
+    let answer = match client.list_peer_names(v1::ListPeerNamesRequest {}).await {
+        Ok(answer) => answer,
+        Err(status) if status.code() == Code::Unimplemented => {
+            bail!("this agent is older and gives peers no names; update GrouPN")
+        }
+        Err(status) => return Err(status.into()),
+    };
+    let names = match answer.into_inner().result {
+        Some(v1::list_peer_names_response::Result::Names(names)) => {
+            NameList::try_from(names).context("the agent sent names this build cannot read")?
+        }
+        Some(v1::list_peer_names_response::Result::Error(error)) => return Err(refused(error)),
+        None => bail!("the agent sent an empty answer"),
+    };
+    if json {
+        println!("{}", show::names_json(&names));
+    } else {
+        print!("{}", show::names(&names));
+    }
+    Ok(())
 }
 
 /// Every announced service, or this device's own and changes to them.

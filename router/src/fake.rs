@@ -31,7 +31,9 @@ use crate::{
     net::Target,
     owner::{FlowKey, FlowOwners, Lookup},
     packet,
-    platform::{Device, NetworkConfig, PacketIo, PhysicalPath, Platform, TunConfig, Wake},
+    platform::{
+        Device, NetworkConfig, PacketIo, PeerNaming, PhysicalPath, Platform, TunConfig, Wake,
+    },
     router::TUN,
     stack::device::QueueDevice,
 };
@@ -493,6 +495,8 @@ pub struct FakePlatform {
     pub refuse_overlay: AtomicBool,
     /// What [`Platform::marks_apps`] answers.
     pub marks_apps: AtomicBool,
+    /// What [`Platform::peer_naming`] answers, when not through the router.
+    pub naming: Mutex<Option<PeerNaming>>,
     /// How many times [`Platform::release_apps`] was asked.
     pub released: AtomicU32,
     pub path: watch::Sender<PhysicalPath>,
@@ -620,6 +624,10 @@ impl Platform for Arc<FakePlatform> {
 
     fn marks_apps(&self) -> bool {
         self.marks_apps.load(Ordering::Relaxed)
+    }
+
+    fn peer_naming(&self) -> PeerNaming {
+        self.naming.lock().unwrap().unwrap_or(PeerNaming::Router)
     }
 
     async fn release_apps(&self) -> io::Result<()> {

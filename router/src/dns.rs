@@ -3,7 +3,10 @@
 
 use std::{net::Ipv4Addr, sync::Mutex};
 
-use shared::RuleListKind;
+use shared::{
+    RuleListKind,
+    peer_names::{NameAnswer, PEER_TTL},
+};
 use simple_dns::{
     CLASS, OPCODE, Packet, PacketFlag, QCLASS, QTYPE, Question, RCODE, ResourceRecord, TYPE,
     rdata::{A, RData},
@@ -96,6 +99,22 @@ impl<'a> Query<'a> {
         Answer::Upstream
     }
 
+    /// The reply to a query for a peer's name, which `answer` is the lookup of. The overlay has
+    /// IPv4 addresses only, so a name that exists has no other record.
+    pub fn peer_reply(&self, answer: NameAnswer) -> Option<Vec<u8>> {
+        let qtype = self.packet.questions[0].qtype;
+        let asks_address = qtype == QTYPE::TYPE(TYPE::A) || qtype == QTYPE::ANY;
+        let (rcode, address) = match answer {
+            NameAnswer::Address(address) => (RCODE::NoError, asks_address.then_some(address)),
+            NameAnswer::Empty => (RCODE::NoError, None),
+            NameAnswer::NoSuchName => (RCODE::NameError, None),
+        };
+        match self.reply_for(rcode, address, PEER_TTL) {
+            Answer::Reply(reply) => Some(reply),
+            Answer::Upstream => None,
+        }
+    }
+
     /// The reply when no resolver could be asked.
     pub fn server_failure(&self) -> Option<Vec<u8>> {
         match self.reply(RCODE::ServerFailure, None) {
@@ -105,6 +124,10 @@ impl<'a> Query<'a> {
     }
 
     fn reply(&self, rcode: RCODE, address: Option<Ipv4Addr>) -> Answer {
+        self.reply_for(rcode, address, FAKE_TTL)
+    }
+
+    fn reply_for(&self, rcode: RCODE, address: Option<Ipv4Addr>, ttl: u32) -> Answer {
         let question = &self.packet.questions[0];
         let mut reply = self.empty_reply(PacketFlag::empty());
         *reply.rcode_mut() = rcode;
@@ -112,7 +135,7 @@ impl<'a> Query<'a> {
             reply.answers.push(ResourceRecord::new(
                 question.qname.clone(),
                 CLASS::IN,
-                FAKE_TTL,
+                ttl,
                 RData::A(A::from(address)),
             ));
         }
@@ -328,6 +351,29 @@ pub mod tests {
         assert_eq!(answer(&a, true), Answer::Upstream);
         assert_eq!(answer(&aaaa, false), Answer::Upstream);
         assert!(reply_addresses(&answer(&aaaa, true)).is_empty());
+    }
+
+    #[test]
+    fn test_peer_reply_gives_the_address_and_no_other_record() {
+        let peer = Ipv4Addr::new(10, 201, 0, 20);
+        let ask = |kind, answer| {
+            let bytes = query("royalmac", kind);
+            Query::parse(&bytes).unwrap().peer_reply(answer).unwrap()
+        };
+
+        let found = ask(TYPE::A, NameAnswer::Address(peer));
+        assert_eq!(addresses(&found), [peer]);
+        assert_eq!(Packet::parse(&found).unwrap().answers[0].ttl, PEER_TTL);
+        for kind in [TYPE::AAAA, TYPE::HTTPS, TYPE::MX, TYPE::TXT] {
+            let reply = ask(kind, NameAnswer::Address(peer));
+            assert_eq!(rcode(&reply), RCODE::NoError, "{kind:?}");
+            assert!(Packet::parse(&reply).unwrap().answers.is_empty());
+        }
+        let missing = ask(TYPE::A, NameAnswer::NoSuchName);
+        assert_eq!(rcode(&missing), RCODE::NameError);
+        let empty = ask(TYPE::A, NameAnswer::Empty);
+        assert_eq!(rcode(&empty), RCODE::NoError);
+        assert!(addresses(&empty).is_empty());
     }
 
     #[test]

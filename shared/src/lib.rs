@@ -13,7 +13,8 @@
 //! - [`api`]: the messages between the agent and the server companion.
 //! - [`direct`]: what devices announce of their LANs, and the peers to try there (v0.3 M3.1).
 //! - [`device`]: how a device proves to be the same one on several hubs; [`device_list`], the
-//!   peers of every connected hub as one list of devices (v0.3 M3.5).
+//!   peers of every connected hub as one list of devices (v0.3 M3.5); [`peer_names`], the names
+//!   they are reached by (v0.3 M5.1).
 //! - [`bundle`]: the `.groupn` file that carries a node's profile from the server to the agent.
 //! - [`hub`]: the hub server's config file, which the companion renders for `groupn-hub`.
 //! - [`survey`]: the report of a VPS's survey over SSH (v0.3 M1.1), which the planner reads;
@@ -43,6 +44,7 @@ pub mod lan_packet;
 pub mod method;
 mod net;
 mod peer;
+pub mod peer_names;
 mod port_rule;
 mod profile;
 mod rules;
@@ -74,6 +76,7 @@ pub use admin::{
     KeyFingerprint,
 };
 pub use app::{AppId, AppPlatform, AppRule, MAX_APP_ID_CHARS};
+pub use encoding::encode_std_base64;
 pub use error::{DomainProblem, EncodedKind, LabelProblem, TextProblem, ValidationError};
 pub use hub_profile::{
     HubProfile, ProfileConflict, ProfileId, ProfileName, ProfileNames, check_overlay,

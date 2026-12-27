@@ -86,6 +86,8 @@ pub struct TunRequest {
     /// Kept on the physical network although a route covers them (`excludeRoute`, API 33).
     pub excluded_routes: Vec<String>,
     pub dns_servers: Vec<String>,
+    /// The zones a bare name is looked up in (`addSearchDomain`).
+    pub search_domains: Vec<String>,
     pub mtu: u16,
     /// Only these packages use the VPN (`addAllowedApplication`, with the app itself); when
     /// empty, every package but `disallowed_apps` does.

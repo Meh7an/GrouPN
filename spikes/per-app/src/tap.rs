@@ -116,6 +116,7 @@ fn plan(routes: Vec<String>) -> RouterPlan {
         app_capture: false,
         excepted: Vec::new(),
         port_capture: false,
+        peer_names: false,
         entries: Vec::new(),
         unmatched: Route::Direct,
         unmatched_private: Route::Direct,
@@ -131,7 +132,11 @@ async fn backend_platform() -> Result<backend::macos::TunPlatform> {
 #[cfg(target_os = "linux")]
 async fn backend_platform() -> Result<backend::linux::TunPlatform> {
     let state = std::env::temp_dir().join("per-app-spike-routes");
-    Ok(backend::linux::TunPlatform::new(backend::linux::Settings { state_file: state }).await?)
+    let settings = backend::linux::Settings {
+        state_file: state,
+        peer_naming: router::PeerNaming::Unsupported,
+    };
+    Ok(backend::linux::TunPlatform::new(settings).await?)
 }
 
 #[cfg(windows)]

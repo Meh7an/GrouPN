@@ -18,6 +18,7 @@ use shared::{
     ExitFailure, Host, HostNumber, Overlay, Peer, PortHealth, Profile, ProfileId, ProfileStatus,
     Selection, ServerEndpoint, Timestamp, WgPublicKey,
     direct::{HubLanDirect, LinkProblem},
+    peer_names::PeerNames,
     tunnel::{LinkSpec, PeerSpec, Slot},
 };
 use tokio::{
@@ -370,6 +371,9 @@ pub struct FakeRouter {
     /// Why a plan that holds an application rule is refused, while set: what a Linux without
     /// nftables does.
     app_refusal: Mutex<Option<String>>,
+    /// Why a plan that has the peers' names answered is refused, while set.
+    names_refusal: Mutex<Option<String>>,
+    names: Mutex<PeerNames>,
     refused: AtomicU32,
     /// Each set of exits the agent gave, by profile.
     exits: Mutex<Vec<Exits>>,
@@ -468,6 +472,16 @@ impl FakeRouter {
         *lock(&self.app_refusal) = reason.map(str::to_owned);
     }
 
+    /// Makes a plan that has the peers' names answered fail with `reason`; `None` stops it.
+    pub fn refuse_name_plans(&self, reason: Option<&str>) {
+        *lock(&self.names_refusal) = reason.map(str::to_owned);
+    }
+
+    /// The names the agent gave last.
+    pub fn names(&self) -> PeerNames {
+        lock(&self.names).clone()
+    }
+
     /// How many plans were refused.
     pub fn refused(&self) -> u32 {
         self.refused.load(Ordering::Relaxed)
@@ -498,7 +512,12 @@ impl Router for Arc<FakeRouter> {
             .any(|entry| entry.list_entry().is_some_and(|entry| entry.rule.is_app()));
         let refusal = lock(&self.apply_refusal)
             .clone()
-            .or_else(|| lock(&self.app_refusal).clone().filter(|_| has_app));
+            .or_else(|| lock(&self.app_refusal).clone().filter(|_| has_app))
+            .or_else(|| {
+                lock(&self.names_refusal)
+                    .clone()
+                    .filter(|_| plan.peer_names)
+            });
         if let Some(reason) = refusal {
             self.refused.fetch_add(1, Ordering::Relaxed);
             return Err(BackendError::new(reason));
@@ -515,7 +534,7 @@ impl Router for Arc<FakeRouter> {
     fn tun_up(&self) -> Option<bool> {
         lock(&self.plans)
             .last()
-            .is_some_and(|plan| !plan.tun_routes.is_empty())
+            .is_some_and(|plan| !plan.tun_routes.is_empty() || plan.peer_names)
             .then_some(true)
     }
 
@@ -538,6 +557,10 @@ impl Router for Arc<FakeRouter> {
 
     fn set_app_paths(&self, paths: AppPaths) {
         lock(&self.app_paths).push(paths);
+    }
+
+    fn set_peer_names(&self, names: PeerNames) {
+        *lock(&self.names) = names;
     }
 
     fn app_failures(&self) -> Vec<AppFailure> {

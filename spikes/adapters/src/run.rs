@@ -650,7 +650,11 @@ fn wireguard(dlls: &Path) -> WireGuard {
 #[cfg(target_os = "linux")]
 async fn backend_platform(_dlls: &Path) -> Result<Backend> {
     let state = std::env::temp_dir().join("adapter-spike-routes");
-    Ok(Backend::new(backend::linux::Settings { state_file: state }).await?)
+    let settings = backend::linux::Settings {
+        state_file: state,
+        peer_naming: router::PeerNaming::Unsupported,
+    };
+    Ok(Backend::new(settings).await?)
 }
 
 #[cfg(windows)]

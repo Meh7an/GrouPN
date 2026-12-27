@@ -5,6 +5,9 @@
 //! macOS yet. With every name captured, the key has an empty match domain, and the
 //! physical resolvers' addresses are routed into the utun too, so a resolver on the local subnet
 //! is captured as well; one that is also the gateway is not, or the gateway would go with it.
+//! The zone of the peers' names has a key of its own, which also makes it a search domain. macOS
+//! puts it after the physical network's (measured on macOS 27), so where both know a bare name,
+//! the physical network's device is found.
 //! The owner of a flow, for the per-app rules, is the process that holds its socket
 //! (`owners`); the TUN takes all traffic while such a rule needs it, and nothing here differs.
 
@@ -22,6 +25,7 @@ use router::{
     Steps, TUN, TunConfig, Wake,
     socket2::{Domain, Socket},
 };
+use shared::peer_names::PEER_ZONE;
 use tokio::{
     sync::{Mutex as AsyncMutex, mpsc, watch},
     task::{JoinHandle, spawn_blocking},
@@ -31,7 +35,7 @@ use tun_rs::{DeviceBuilder, InterruptEvent, SyncDevice};
 
 use super::{
     adapters,
-    dns::Store,
+    dns::{Captured, Store},
     notices,
     owners::{self, MacOwners},
     sys::{self, interface_name},
@@ -99,8 +103,8 @@ struct Applied {
     tun: Option<String>,
     wanted: Option<NetworkConfig>,
     routes: Vec<Route>,
-    /// The names configd sends to the router; empty for none.
-    names: Vec<String>,
+    /// The names configd sends to the router.
+    captured: Captured,
 }
 
 /// The physical network as it is now.
@@ -405,15 +409,10 @@ impl Shared {
         self.step("network read");
         self.route(&mut applied, wanted).await?;
         applied.wanted = Some(wanted.clone());
-        let names = match &wanted.dns {
-            DnsCapture::Names(names) => names.clone(),
-            // An empty match domain makes the key the resolver for every name.
-            DnsCapture::All => vec![String::new()],
-            DnsCapture::None => Vec::new(),
-        };
-        if applied.names != names {
-            self.store.capture(names.clone(), TUN.resolver).await?;
-            applied.names = names;
+        let captured = captured(wanted);
+        if applied.captured != captured {
+            self.store.capture(captured.clone(), TUN.resolver).await?;
+            applied.captured = captured;
             self.step("DNS set");
         }
         Ok(())
@@ -494,9 +493,9 @@ impl Shared {
                 failure = Some(error);
             }
         }
-        if !applied.names.is_empty() {
-            match self.store.capture(Vec::new(), TUN.resolver).await {
-                Ok(()) => applied.names.clear(),
+        if applied.captured != Captured::default() {
+            match self.store.capture(Captured::default(), TUN.resolver).await {
+                Ok(()) => applied.captured = Captured::default(),
                 Err(error) => failure = Some(error),
             }
         }
@@ -541,6 +540,22 @@ impl Shared {
             Err(error) => Err(error),
         }
     }
+}
+
+/// The names configd is to send to the router for `wanted`.
+fn captured(wanted: &NetworkConfig) -> Captured {
+    let searched = wanted.peer_names.then_some(PEER_ZONE);
+    let names = match &wanted.dns {
+        DnsCapture::Names(names) => names
+            .iter()
+            .filter(|name| Some(name.as_str()) != searched)
+            .cloned()
+            .collect(),
+        // An empty match domain makes the key the resolver for every name.
+        DnsCapture::All => vec![String::new()],
+        DnsCapture::None => Vec::new(),
+    };
+    Captured { names, searched }
 }
 
 async fn add_route(route: Route) -> io::Result<()> {
@@ -748,5 +763,31 @@ mod tests {
             "route -n add: add net default: gateway 10.0.0.1: File exists"
         )));
         assert!(!exists(&io::Error::other("route: bad address")));
+    }
+
+    #[test]
+    fn test_only_the_peers_zone_is_searched() {
+        let captured = |dns, peer_names| {
+            captured(&NetworkConfig {
+                tun_routes: Vec::new(),
+                excluded_routes: Vec::new(),
+                dns,
+                peer_names,
+                overlay_routes: Vec::new(),
+                app_marks: Default::default(),
+            })
+        };
+        let rule = "always.example".to_owned();
+        let both = DnsCapture::Names(vec![rule.clone(), PEER_ZONE.to_owned()]);
+
+        let with_names = captured(both, true);
+        assert_eq!(with_names.names, ["always.example"]);
+        assert_eq!(with_names.searched, Some(PEER_ZONE));
+        let all = captured(DnsCapture::All, true);
+        assert_eq!(all.names, [""]);
+        assert_eq!(all.searched, Some(PEER_ZONE));
+        let without = captured(DnsCapture::Names(vec![rule.clone()]), false);
+        assert_eq!((without.names, without.searched), (vec![rule], None));
+        assert_eq!(captured(DnsCapture::None, false), Captured::default());
     }
 }

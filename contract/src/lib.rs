@@ -86,7 +86,9 @@ pub use types::{BundleHub, BundleSummary, PlaceRefusal, ServiceLevelChange, Serv
 /// `AdapterExceptions`, `AgentStatus.adapter_exceptions` with `AdapterExceptionStatus` and
 /// `PreferredAdapter`, `RuleImport.exceptions_applied`, `PlaceCallerRequest.app`, and the rules
 /// file `groupn-rules/5`.
-pub const CONTRACT_REVISION: u32 = 28;
+/// Revision 29 adds the names peers are reached by (v0.3 M5.1): `ListPeerNames` with
+/// `PeerNameList`, `PeerNameEntry` and `NameSupport`.
+pub const CONTRACT_REVISION: u32 = 29;
 
 /// The code tonic and prost generate from the contract.
 pub mod v1 {

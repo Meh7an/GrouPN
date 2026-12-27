@@ -26,6 +26,7 @@ use shared::{
     },
     device_list::{Device, DeviceAddress, DeviceList, HubListing, ListedHub},
     direct::{HubLanDirect, LanDirectOffer},
+    peer_names::{NameEntry, NameList, NameSupport},
     tunnel::Slot,
 };
 
@@ -890,6 +891,43 @@ fn test_device_list_round_trips_with_every_listing_and_an_unknown_presence() {
         DeviceList::try_from(nowhere),
         Err(MappingError::Missing {
             field: "Device.addresses"
+        })
+    ));
+}
+
+#[test]
+fn test_peer_names_round_trip() {
+    let entry = |label: &str, host, active| NameEntry {
+        name: name(label),
+        hub: ProfileId::from_hub_key(WgPublicKey::from_bytes([1; 32])),
+        hub_name: "home".parse().unwrap(),
+        address: Ipv4Addr::new(10, 66, 0, host),
+        active,
+        short: active,
+    };
+    for support in [
+        NameSupport::Unsupported,
+        NameSupport::FullOnly,
+        NameSupport::Short,
+    ] {
+        round_trip::<_, v1::PeerNameList>(NameList {
+            support,
+            entries: vec![entry("nas-04", 24, true), entry("phone-05", 26, false)],
+        });
+    }
+
+    let list = NameList {
+        support: NameSupport::Short,
+        entries: vec![entry("nas-04", 24, true)],
+    };
+    let mut broken = v1::PeerNameList::from(list);
+    assert_eq!(broken.zone, "groupn.internal");
+    broken.entries[0].address = "nowhere".to_owned();
+    assert!(matches!(
+        NameList::try_from(broken),
+        Err(MappingError::Invalid {
+            field: "PeerNameEntry.address",
+            ..
         })
     ));
 }

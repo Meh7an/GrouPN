@@ -21,7 +21,7 @@ use std::{
 
 use router::{
     AppGroup, Device, DnsCapture, FlowOwners, NetworkConfig, NoOwners, PacketIo, PathLink,
-    PhysicalPath, Platform, TUN, TunConfig, Wake,
+    PeerNaming, PhysicalPath, Platform, TUN, TunConfig, Wake,
     socket2::{Domain, Socket},
 };
 use tokio::{
@@ -64,6 +64,9 @@ const STRICT: u8 = 1;
 pub struct Settings {
     /// The file that lists the routes in place, for the sweep after a crash.
     pub state_file: PathBuf,
+    /// How systemd-resolved gets the peers' names answered: it asks the agent itself where it
+    /// can, and its version decides that.
+    pub peer_naming: PeerNaming,
 }
 
 /// The router's TUN, routes and DNS on Linux.
@@ -860,6 +863,10 @@ impl Platform for TunPlatform {
         true
     }
 
+    fn peer_naming(&self) -> PeerNaming {
+        self.shared.settings.peer_naming
+    }
+
     fn place_process(&self, pid: u32, uid: u32, group: AppGroup) -> io::Result<()> {
         lock(&self.shared.apps).place(group, pid, uid)
     }
@@ -949,6 +956,7 @@ mod tests {
                 state_file: std::env::temp_dir()
                     .join(format!("groupn-{dir}-{}", std::process::id()))
                     .join("routes"),
+                peer_naming: PeerNaming::Direct,
             },
             network: AsyncMutex::default(),
             physical: Mutex::default(),
@@ -974,6 +982,7 @@ mod tests {
             tun_routes: vec!["198.18.0.0/16".parse().unwrap()],
             excluded_routes: Vec::new(),
             dns: DnsCapture::None,
+            peer_names: false,
             overlay_routes: Vec::new(),
             app_marks: Default::default(),
         };
@@ -1015,6 +1024,7 @@ mod tests {
                 tun_routes: vec!["192.0.2.0/24".parse().unwrap()],
                 excluded_routes: Vec::new(),
                 dns: DnsCapture::All,
+                peer_names: false,
                 overlay_routes: Vec::new(),
                 app_marks: Default::default(),
             });

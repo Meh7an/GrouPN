@@ -278,6 +278,7 @@ class GroupnVpnService : VpnService(), VpnHost {
             }
         }
         request.dnsServers.forEach { builder.addDnsServer(it) }
+        request.searchDomains.forEach { builder.addSearchDomain(it) }
         if (request.allowedApps.isNotEmpty()) {
             (request.allowedApps + packageName).forEach { name -> takeApp(name) { builder.addAllowedApplication(it) } }
         } else {

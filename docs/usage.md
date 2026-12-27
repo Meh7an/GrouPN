@@ -76,6 +76,41 @@ sent to the network meanwhile. The service list is the exception: in the Interne
 while off, it is the list saved at the last sync. **Peers** still lists the devices of your other
 connected hubs then.
 
+## Reaching a peer by its name
+
+A peer answers to the name **Peers** shows for it, wherever you would type its address:
+`ssh royalmac`, `http://nas:8080` or `\\nas\files`. This device's own name works too. The admin sets
+the names on the hub; there is nothing to set up here.
+
+| Name | Leads to |
+| --- | --- |
+| `nas` | The selected hub's `nas`, else the first other connected hub that has one |
+| `nas.groupn.internal` | The same device |
+| `nas.home.groupn.internal` | The `nas` of the hub this device calls `home` |
+
+- A device that is on several of your hubs is reached where it is online, as **Peers** shows it.
+- Names answer while a connected hub carries its peers: in LAN and Full, and for every other
+  connected hub. In the Internet profile and while off, the selected hub's peers answer only when they
+  have a service that is kept there ([routing.md](routing.md#service-levels)).
+- `localhost`, `wpad` and `isatap` never lead to a peer by their short name.
+- The agent answers these names itself and never passes them on to another DNS server, also when
+  nobody has the name.
+
+What each system does with a short name:
+
+| System | Short names |
+| --- | --- |
+| Windows | Work, also when the home network has a device of the same name |
+| Linux with systemd 259 or later (Ubuntu 26.04, Fedora) | The same |
+| macOS | Work. The Mac asks the network it is on, or another VPN such as Tailscale, first: that one sees the name, and wins when it has a device of the same name. Use `nas.groupn.internal` there |
+| Android | Work, unless **Private DNS** is set to one provider: then no peer has a name |
+| Debian 13 | Only names with `.groupn.internal` work, and only with the `systemd-resolved` package installed |
+
+A program that does its own DNS, such as a browser with secure DNS set to one provider, may not ask
+the system and then finds no peer.
+
+`groupn names` lists every name with its address.
+
 ## Local network
 
 Devices on the same network reach each other without the hub, which is faster; the traffic stays
@@ -136,6 +171,7 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn profiles connect\|disconnect\|select\|remove HUB` | Connects, disconnects, selects or removes one hub, by its name |
 | `groupn profiles rename HUB NAME` | Renames a hub on this device |
 | `groupn peers [--json]` | The peers of every connected hub with their presence, a device on several hubs once with each address; with `--json`, the selected hub's peers (LAN or Full) |
+| `groupn names [--json]` | The names this device and its hubs' peers are reached by, with their addresses |
 | `groupn services [--json]` | The services the peers announce, with levels; the saved list while off or in Internet |
 | `groupn services level PEER tcp/22 lan\|internet\|full\|default [--via HUB]` | Sets or clears your own level for a peer's service, for every hub or for one |
 | `groupn services local` | This device's own services |

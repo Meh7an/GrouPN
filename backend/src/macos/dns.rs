@@ -24,14 +24,27 @@ use tokio::sync::oneshot;
 
 const SESSION: &str = "groupn-agent";
 const DNS_KEY: &str = "State:/Network/Service/groupn-router/DNS";
+/// A key of its own for the zone of the peers' names, since its domain is to be searched and those
+/// of [`DNS_KEY`] are not.
+const ZONE_KEY: &str = "State:/Network/Service/groupn-names/DNS";
 const GLOBAL_IPV4: &str = "State:/Network/Global/IPv4";
 const GLOBAL_DNS: &str = "State:/Network/Global/DNS";
 const DNS_PORT: u16 = 53;
 
+/// The names configd sends to the router.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Captured {
+    /// These and their subdomains; an empty one stands for every name.
+    pub names: Vec<String>,
+    /// A zone that a bare name is looked up in too, after the search domains of the physical
+    /// network.
+    pub searched: Option<&'static str>,
+}
+
 enum Request {
-    /// Sends `names` (or none, when empty) to `server`.
+    /// Sends `captured` to `server`.
     Capture {
-        names: Vec<String>,
+        captured: Captured,
         server: Ipv4Addr,
         reply: oneshot::Sender<io::Result<()>>,
     },
@@ -41,7 +54,7 @@ enum Request {
 }
 
 /// The thread that holds the dynamic store session. Dropping it ends the session, and configd
-/// removes the key with it.
+/// removes the keys with it.
 #[derive(Debug)]
 pub struct Store {
     requests: std_mpsc::Sender<Request>,
@@ -75,14 +88,14 @@ impl Store {
         }
     }
 
-    /// Sends `names` and their subdomains to `server`; none when `names` is empty.
+    /// Sends the names of `captured` to `server`, and no others.
     ///
     /// # Errors
-    /// Returns why configd refused the key.
-    pub async fn capture(&self, names: Vec<String>, server: Ipv4Addr) -> io::Result<()> {
+    /// Returns why configd refused a key.
+    pub async fn capture(&self, captured: Captured, server: Ipv4Addr) -> io::Result<()> {
         let (reply, answer) = oneshot::channel();
         self.send(Request::Capture {
-            names,
+            captured,
             server,
             reply,
         })?;
@@ -110,11 +123,14 @@ fn serve(store: &SCDynamicStore, requests: &std_mpsc::Receiver<Request>) {
     while let Ok(request) = requests.recv() {
         match request {
             Request::Capture {
-                names,
+                captured,
                 server,
                 reply,
             } => {
-                let _ = reply.send(capture(store, &names, server));
+                let zone: Vec<String> = captured.searched.map(str::to_owned).into_iter().collect();
+                let set = capture(store, DNS_KEY, &captured.names, false, server)
+                    .and_then(|()| capture(store, ZONE_KEY, &zone, true, server));
+                let _ = reply.send(set);
             }
             Request::Resolvers { reply } => {
                 let _ = reply.send(resolvers(store));
@@ -123,10 +139,18 @@ fn serve(store: &SCDynamicStore, requests: &std_mpsc::Receiver<Request>) {
     }
 }
 
-fn capture(store: &SCDynamicStore, names: &[String], server: Ipv4Addr) -> io::Result<()> {
+/// Sends `names` to `server` with the key `key`; `searched` says whether a bare name is looked up
+/// in them too.
+fn capture(
+    store: &SCDynamicStore,
+    key: &str,
+    names: &[String],
+    searched: bool,
+    server: Ipv4Addr,
+) -> io::Result<()> {
     if names.is_empty() {
         // A key that is already gone is no error.
-        store.remove(DNS_KEY);
+        store.remove(key);
         return Ok(());
     }
     let servers = CFArray::from_CFTypes(&[CFString::new(&server.to_string())]);
@@ -140,16 +164,16 @@ fn capture(store: &SCDynamicStore, names: &[String], server: Ipv4Addr) -> io::Re
             CFString::from_static_string("SupplementalMatchDomains"),
             CFArray::from_CFTypes(&domains).as_CFType(),
         ),
-        // Keeps the names out of the primary resolver's search list.
+        // Keeps names that are not searched out of the primary resolver's search list.
         (
             CFString::from_static_string("SupplementalMatchDomainsNoSearch"),
-            CFNumber::from(1).as_CFType(),
+            CFNumber::from(i32::from(!searched)).as_CFType(),
         ),
     ]);
-    if store.set(DNS_KEY, service.to_untyped()) {
+    if store.set(key, service.to_untyped()) {
         Ok(())
     } else {
-        Err(io::Error::other(format!("configd refused {DNS_KEY}")))
+        Err(io::Error::other(format!("configd refused {key}")))
     }
 }
 

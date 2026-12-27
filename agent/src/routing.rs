@@ -7,8 +7,8 @@ use std::{
 };
 
 use overlay_core::RouterPlan;
-use router::{AppFailure, AppGroup, AppPaths, PhysicalPath};
-use shared::{DomainName, ProfileId};
+use router::{AppFailure, AppGroup, AppPaths, PeerNaming, PhysicalPath};
+use shared::{DomainName, ProfileId, peer_names::PeerNames};
 use tokio::{
     io::{ReadHalf, WriteHalf},
     runtime::{Handle, RuntimeFlavor},
@@ -124,6 +124,14 @@ impl<P: OverlayPlatform, E: router::Exit> Router for router::Router<P, E> {
 
     async fn set_adapter(&self, index: Option<u32>) {
         router::Router::platform(self).set_adapter(index);
+    }
+
+    fn set_peer_names(&self, names: PeerNames) {
+        router::Router::set_peer_names(self, names);
+    }
+
+    fn peer_naming(&self) -> PeerNaming {
+        router::Platform::peer_naming(router::Router::platform(self))
     }
 
     fn set_app_paths(&self, paths: AppPaths) {

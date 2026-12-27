@@ -75,6 +75,32 @@ pub enum DnsCapture {
     All,
 }
 
+/// How the OS is made to know the peers' names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerNaming {
+    /// Through the router's resolver, bare names too.
+    Router,
+    /// Through the router's resolver, and only with the zone behind them: the OS has no way that
+    /// keeps a bare name from the physical network's resolvers.
+    RouterFullOnly,
+    /// Past the router: the OS asks the agent itself, bare names too, and needs no TUN for it.
+    Direct,
+    /// Not at all.
+    Unsupported,
+}
+
+impl PeerNaming {
+    /// Whether the names need the router's resolver, and so its TUN.
+    pub const fn needs_router(self) -> bool {
+        matches!(self, Self::Router | Self::RouterFullOnly)
+    }
+
+    /// Whether a peer's bare name works.
+    pub const fn has_short_names(self) -> bool {
+        matches!(self, Self::Router | Self::Direct)
+    }
+}
+
 /// The applications whose rules send their traffic the same way, which a marking platform keeps
 /// together (Linux: one cgroup per group).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -188,8 +214,12 @@ pub struct NetworkConfig {
     pub tun_routes: Vec<Network>,
     /// The networks kept on the physical interface although a TUN route covers them.
     pub excluded_routes: Vec<Network>,
-    /// The names sent to the router's resolver.
+    /// The names sent to the router's resolver, the peers' zone among them with `peer_names`.
     pub dns: DnsCapture,
+    /// Whether the peers' names are the router's to answer. The platform then makes the zone
+    /// [`PEER_ZONE`](shared::peer_names::PEER_ZONE) a search domain where it can, so that a bare
+    /// name is looked up in it, before the physical network's where the OS allows that.
+    pub peer_names: bool,
     /// The pinned addresses' `/32`s, which the platform must be able to route on the WireGuard
     /// interface at a high metric, below the TUN's own routes: where a socket bound to an
     /// interface with no route to its destination fails (Windows) this lets the pinned flows'
@@ -325,6 +355,11 @@ pub trait Platform: Send + Sync + 'static {
     /// returns [`NoOwners`], under which no flow has an application rule.
     fn owners(&self) -> &dyn FlowOwners {
         &NoOwners
+    }
+
+    /// How the OS gets the peers' names answered; the same for as long as the platform lives.
+    fn peer_naming(&self) -> PeerNaming {
+        PeerNaming::Router
     }
 
     /// Whether the platform marks an application's traffic itself, by the groups in

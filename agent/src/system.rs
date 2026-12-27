@@ -167,8 +167,10 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
     let left = run_dir.take_left();
     let steps = run_dir.steps();
     steps.done("hand-over read");
+    let (hook, peer_naming) = agent::resolved_hook::open();
     let platform = TunPlatform::new(Settings {
         state_file: run.join("routes"),
+        peer_naming,
     })
     .await
     .context("cannot set up the router's TUN")?;
@@ -191,6 +193,7 @@ pub async fn run(shutdown: impl Future<Output = ()>, log_ring: LogRing) -> Resul
         tunnel,
         LinuxProbe::new(),
         Keep {
+            hook,
             store: Store::in_dir(&state),
             diagnostics: DiagnosticsSources {
                 log_ring,
@@ -315,6 +318,9 @@ where
 /// Where the agent keeps its state, the logs its diagnostics export reads, where its start is
 /// reported, and what the run before handed over.
 struct Keep {
+    /// Where systemd-resolved asks for the peers' names, when it does.
+    #[cfg(target_os = "linux")]
+    hook: Option<agent::resolved_hook::Hook>,
     store: Store,
     diagnostics: DiagnosticsSources,
     steps: Steps,
@@ -393,6 +399,10 @@ where
             )
         }
     };
+    #[cfg(target_os = "linux")]
+    if let Some(hook) = keep.hook {
+        tokio::spawn(hook.serve(handle.peer_names()));
+    }
     tokio::spawn(relay_events(transport_received, handle.signals()));
     tokio::spawn(relay_router_events(router_received, handle.signals()));
     tokio::spawn(relay_network_changes(network_changes, handle.signals()));

@@ -176,6 +176,7 @@ mod tests {
             tun_routes: networks(tun),
             excluded_routes: networks(excluded),
             dns: DnsCapture::None,
+            peer_names: false,
             overlay_routes: Vec::new(),
             app_marks: Default::default(),
         }

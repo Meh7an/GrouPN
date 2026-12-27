@@ -65,7 +65,7 @@ pub use exit::{DatagramReceiver, DatagramSender, Exit};
 pub use net::{Network, Target};
 pub use owner::{FlowKey, FlowOwners, Lookup, NoOwners, resolve};
 pub use platform::{
-    AppGroup, AppMarks, Device, DnsCapture, Marking, NetworkConfig, PacketIo, PathLink,
+    AppGroup, AppMarks, Device, DnsCapture, Marking, NetworkConfig, PacketIo, PathLink, PeerNaming,
     PhysicalPath, Platform, TunConfig, Wake,
 };
 pub use router::{Event, Limits, MAX_TCP_FLOWS, Router, TUN};

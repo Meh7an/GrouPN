@@ -27,6 +27,7 @@
 //! and writes the others back untouched.
 
 use std::{
+    collections::BTreeMap,
     fmt,
     fs::{self, OpenOptions},
     io::{self, Write},
@@ -39,7 +40,10 @@ use serde::{Deserialize, Serialize};
 use shared::{
     AdapterExceptions, AdapterRules, ClientProfile, Exit, HubProfile, LocalService, Peer, PeerName,
     Profile, ProfileConflict, ProfileId, ProfileName, ProfileNames, Protocol, RuleLists, Selection,
-    ServiceEntry, ServiceLevelOverride, Timestamp, device::DeviceKey, tunnel::Slot,
+    ServiceEntry, ServiceLevelOverride, Timestamp,
+    device::{DeviceId, DeviceKey},
+    device_list::{DeviceAddress, ProvenPeer},
+    tunnel::Slot,
 };
 use tracing::error;
 
@@ -73,6 +77,21 @@ impl Directory {
             &entry.peer == peer && entry.service.protocol == protocol && entry.service.port == port
         })
     }
+}
+
+/// The peers a hub last listed (v0.3 M5.1), without whether they were online.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HubPeerList {
+    pub hub: ProfileId,
+    pub peers: Vec<ListedPeer>,
+}
+
+/// One peer of a [`HubPeerList`], with the device its proof held for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedPeer {
+    pub peer: Peer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceId>,
 }
 
 /// The fields of the file that this build does not know, written by a newer one. `Debug` shows
@@ -141,6 +160,10 @@ pub struct Saved {
     /// Absent on a device with one hub, which has nothing to link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_key: Option<DeviceKey>,
+    /// The peers each hub last listed (v0.3 M5.1), so their names answer after a restart while a
+    /// hub does not; absent until one listed any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hub_peers: Vec<HubPeerList>,
     /// Fields a newer build wrote, kept for it.
     #[serde(flatten)]
     pub unknown: Unknown,
@@ -223,6 +246,72 @@ impl Saved {
     /// The peers and services last read, with this device's levels under the selected profile.
     pub fn known(&self) -> Known {
         Known::new(&self.directory, &self.service_levels, self.selected_id())
+    }
+
+    /// Keeps what each hub in `listed` lists now, and forgets the lists of hubs no longer here.
+    /// Returns whether that changed anything.
+    pub fn keep_peers(&mut self, listed: &BTreeMap<ProfileId, Vec<ProvenPeer>>) -> bool {
+        let ids: Vec<ProfileId> = self.hubs().iter().map(HubProfile::id).collect();
+        let mut kept: Vec<HubPeerList> = self
+            .hub_peers
+            .iter()
+            .filter(|list| ids.contains(&list.hub) && !listed.contains_key(&list.hub))
+            .cloned()
+            .collect();
+        kept.extend(
+            listed
+                .iter()
+                .filter(|(hub, _)| ids.contains(hub))
+                .map(|(hub, peers)| HubPeerList {
+                    hub: *hub,
+                    peers: peers
+                        .iter()
+                        .map(|proven| ListedPeer {
+                            peer: proven.place.peer.clone(),
+                            device: proven.device,
+                        })
+                        .collect(),
+                }),
+        );
+        kept.sort_by_key(|list| list.hub);
+        let changed = kept != self.hub_peers;
+        self.hub_peers = kept;
+        changed
+    }
+
+    /// The peers each hub last listed, whether they are online not known. The selected hub's come
+    /// from the directory on a device that has not kept its list yet.
+    pub fn listed_peers(&self) -> BTreeMap<ProfileId, Vec<ProvenPeer>> {
+        let selected = self.selected_id();
+        self.hubs()
+            .into_iter()
+            .map(|hub| {
+                let (id, overlay) = (hub.id(), hub.profile.overlay);
+                let place = |peer: &Peer, device| ProvenPeer {
+                    place: DeviceAddress {
+                        hub: id,
+                        address: peer.address(overlay),
+                        peer: peer.clone(),
+                        presence: None,
+                    },
+                    device,
+                };
+                let kept = self.hub_peers.iter().find(|list| list.hub == id);
+                let peers = match kept {
+                    Some(list) => list
+                        .peers
+                        .iter()
+                        .map(|listed| place(&listed.peer, listed.device))
+                        .collect(),
+                    None if Some(id) == selected => {
+                        let peers = self.directory.peers.iter();
+                        peers.map(|peer| place(peer, None)).collect()
+                    }
+                    None => Vec::new(),
+                };
+                (id, peers)
+            })
+            .collect()
     }
 
     /// The name `name` asked for, or the profile's default, made unique among the profiles
@@ -392,6 +481,7 @@ impl Default for Saved {
             profiles: Vec::new(),
             lan_direct: None,
             device_key: None,
+            hub_peers: Vec::new(),
             unknown: Unknown::default(),
         }
     }

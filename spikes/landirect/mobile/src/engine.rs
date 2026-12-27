@@ -140,6 +140,7 @@ impl Engine {
             warn!(%error, "the saved application lists were refused");
         }
         let resumed = Resumed {
+            peers: saved.listed_peers(),
             profile: saved.profile.clone(),
             hub: saved.hub.clone(),
             others: saved.profiles.clone(),
