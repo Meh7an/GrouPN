@@ -1,6 +1,7 @@
 //! GrouPN's own styling: the token colors as CSS variables for the current theme, and the rules
 //! for the few custom pieces (the hero, the drop zone, error text, presence dots, the rules
-//! line and tags). Everything else is libadwaita's. With animations off
+//! line and tags). Everything else is libadwaita's. Sizes that hold text are in points, which
+//! follow the desktop's text scale as pixels do not: 3pt are 4px at 100 %. With animations off
 //! (`gtk-enable-animations`), GTK runs no CSS animation or transition, so the connecting pulse
 //! stops and state changes swap at once.
 
@@ -9,8 +10,8 @@ use gtk::gdk;
 
 const STYLESHEET: &str = "
 .groupn-hero {
-  min-width: 112px;
-  min-height: 112px;
+  min-width: 84pt;
+  min-height: 84pt;
   padding: 0;
   border-radius: 9999px;
   border: var(--groupn-border-width) solid transparent;
@@ -48,11 +49,11 @@ const STYLESHEET: &str = "
   50% { border-color: var(--groupn-card); }
 }
 .groupn-hero-label {
-  font-size: 14px;
+  font-size: 10.5pt;
   font-weight: 600;
 }
 .groupn-hero-glyph {
-  -gtk-icon-size: 24px;
+  -gtk-icon-size: 18pt;
 }
 .groupn-drop-zone {
   padding: 24px 16px;
@@ -87,12 +88,12 @@ const STYLESHEET: &str = "
   padding-left: 8px;
 }
 .groupn-rule-tag {
-  min-height: 20px;
-  min-width: 52px;
+  min-height: 15pt;
+  min-width: 39pt;
   padding: 0 6px;
   margin-right: 4px;
   border-radius: 9999px;
-  font-size: 12px;
+  font-size: 9pt;
   font-weight: 600;
 }
 .groupn-rule-tag.always {

@@ -391,6 +391,7 @@ impl Window {
         }
 
         self.status.set_stacked(self.large.get());
+        self.peers.set_stacked(self.large.get());
         self.services.set_stacked(self.large.get());
         self.rules.set_stacked(self.large.get());
         self.hubs.set_stacked(self.large.get());

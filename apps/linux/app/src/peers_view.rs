@@ -2,7 +2,10 @@
 //! what a hub that is not listed as usual needs said, one row per peer; the page shows presence,
 //! the addresses, published subnets and services.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use adw::prelude::*;
 use groupn_linux_core::{
@@ -36,7 +39,9 @@ pub struct PeersView {
     list: gtk::ListBox,
     no_match: gtk::Label,
     sink: Sink,
-    shown: RefCell<Vec<PeerRow>>,
+    stacked: Cell<bool>,
+    /// The rows, and whether they were drawn stacked.
+    shown: RefCell<(Vec<PeerRow>, bool)>,
     shown_notices: RefCell<Vec<HubNotice>>,
 }
 
@@ -113,9 +118,15 @@ impl PeersView {
             list,
             no_match,
             sink: sink.clone(),
-            shown: RefCell::new(Vec::new()),
+            stacked: Cell::new(false),
+            shown: RefCell::new((Vec::new(), false)),
             shown_notices: RefCell::new(Vec::new()),
         }
+    }
+
+    /// Puts each row's addresses under its text, for large text in a narrow window.
+    pub fn set_stacked(&self, stacked: bool) {
+        self.stacked.set(stacked);
     }
 
     pub fn render(&self, lan: &LanModel) {
@@ -144,14 +155,15 @@ impl PeersView {
 
         let rows = lan.peer_rows();
         self.list.set_visible(!rows.is_empty());
-        if *self.shown.borrow() == rows {
+        let shown = (rows, self.stacked.get());
+        if *self.shown.borrow() == shown {
             return;
         }
         self.list.remove_all();
-        for row in &rows {
-            self.list.append(&peer_row(row, &self.sink));
+        for row in &shown.0 {
+            self.list.append(&peer_row(row, shown.1, &self.sink));
         }
-        *self.shown.borrow_mut() = rows;
+        *self.shown.borrow_mut() = shown;
     }
 
     fn render_notices(&self, notices: Vec<HubNotice>) {
@@ -587,17 +599,14 @@ fn labelled_row(
 }
 
 /// A row's addresses, each after its hub's name where hubs are named, and "2 more".
-fn row_addresses(row: &PeerRow) -> gtk::Box {
+fn row_addresses(row: &PeerRow, side: gtk::Align) -> gtk::Box {
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(2)
         .valign(gtk::Align::Center)
         .build();
     for shown in &row.addresses {
-        let line = gtk::Box::builder()
-            .spacing(6)
-            .halign(gtk::Align::End)
-            .build();
+        let line = gtk::Box::builder().spacing(6).halign(side).build();
         if let Some(hub) = &shown.hub {
             // Without a width of its own, a long row squeezes a short name until it breaks.
             let chars = i32::try_from(hub.chars().count())
@@ -605,7 +614,7 @@ fn row_addresses(row: &PeerRow) -> gtk::Box {
             line.append(
                 &gtk::Label::builder()
                     .label(hub)
-                    .xalign(1.0)
+                    .xalign(if side == gtk::Align::Start { 0.0 } else { 1.0 })
                     .wrap(true)
                     .wrap_mode(gtk::pango::WrapMode::WordChar)
                     .width_chars(chars)
@@ -626,7 +635,7 @@ fn row_addresses(row: &PeerRow) -> gtk::Box {
         column.append(
             &gtk::Label::builder()
                 .label(more)
-                .halign(gtk::Align::End)
+                .halign(side)
                 .css_classes(["dim-label", "caption"])
                 .build(),
         );
@@ -637,7 +646,7 @@ fn row_addresses(row: &PeerRow) -> gtk::Box {
 /// How wide a hub's name may get beside an address before it wraps.
 const HUB_NAME_CHARS: i32 = 12;
 
-fn peer_row(row: &PeerRow, sink: &Sink) -> adw::ActionRow {
+fn peer_row(row: &PeerRow, stacked: bool, sink: &Sink) -> adw::ActionRow {
     let widget = adw::ActionRow::builder()
         .title(&row.name)
         .subtitle(&row.line)
@@ -649,7 +658,10 @@ fn peer_row(row: &PeerRow, sink: &Sink) -> adw::ActionRow {
     }
     name_row(&widget, &row.accessible_name);
     widget.add_prefix(&lan_view::presence_dot(row.dot));
-    widget.add_suffix(&row_addresses(row));
+    let under = stacked && lan_view::add_under(&widget, &row_addresses(row, gtk::Align::Start));
+    if !under {
+        widget.add_suffix(&row_addresses(row, gtk::Align::End));
+    }
     widget.add_suffix(
         &gtk::Image::builder()
             .icon_name("go-next-symbolic")

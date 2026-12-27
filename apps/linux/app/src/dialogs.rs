@@ -116,9 +116,12 @@ pub(crate) fn text(label: &str, classes: &[&str]) -> gtk::Label {
         .build()
 }
 
+/// A dialog's main button. With large text it shortens its label where it would widen the dialog
+/// past the window.
 pub(crate) fn primary(label: &str) -> gtk::Button {
     gtk::Button::builder()
         .label(label)
+        .can_shrink(true)
         .css_classes(["suggested-action"])
         .build()
 }

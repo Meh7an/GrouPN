@@ -158,6 +158,15 @@ pub fn add_line(row: &adw::ActionRow, line: &str, classes: &[&str]) {
     }
 }
 
+/// Puts `widget` under a row's texts. Whether it did: not without the box libadwaita keeps them in.
+pub fn add_under(row: &adw::ActionRow, widget: &gtk::Box) -> bool {
+    let texts = find_class(row.upcast_ref(), "title");
+    if let Some(texts) = &texts {
+        texts.append(widget);
+    }
+    texts.is_some()
+}
+
 /// The first box under `widget` with the style class `class`.
 fn find_class(widget: &gtk::Widget, class: &str) -> Option<gtk::Box> {
     let mut child = widget.first_child();
