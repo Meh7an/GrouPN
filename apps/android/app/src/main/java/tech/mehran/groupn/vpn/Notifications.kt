@@ -31,7 +31,10 @@ object Notifications {
     private const val ALERT_ID = 2
     private const val HUB_ALERT_ID = 3
     private const val CHANNEL_VPN = "vpn"
-    private const val CHANNEL_ALERTS = "alerts"
+    private const val CHANNEL_ALERTS = "alerts-silent"
+
+    /** The alerts' channel up to 0.3.4. Android lets no app silence a channel the user has changed. */
+    private const val CHANNEL_LOUD_ALERTS = "alerts"
 
     private val clock = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -44,11 +47,20 @@ object Notifications {
             NotificationChannel(CHANNEL_VPN, Strings.CHANNEL_VPN, NotificationManager.IMPORTANCE_LOW)
                 .apply { description = Strings.CHANNEL_VPN_BODY },
         )
+        val loud = manager.getNotificationChannel(CHANNEL_LOUD_ALERTS)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ALERTS, Strings.CHANNEL_ALERTS, NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(CHANNEL_ALERTS, Strings.CHANNEL_ALERTS, alertsImportance(loud?.importance))
                 .apply { description = Strings.CHANNEL_ALERTS_BODY },
         )
+        if (loud != null) manager.deleteNotificationChannel(CHANNEL_LOUD_ALERTS)
     }
+
+    /**
+     * How the alerts' channel starts: with no sound and no vibration, and no louder than the user
+     * had the one it replaces, whose importance `before` was; off stays off.
+     */
+    fun alertsImportance(before: Int?): Int =
+        minOf(before ?: NotificationManager.IMPORTANCE_LOW, NotificationManager.IMPORTANCE_LOW)
 
     /**
      * What the service's notification says: the hero's title and first route, and its one action;

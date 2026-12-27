@@ -1,5 +1,6 @@
 package tech.mehran.groupn.vpn
 
+import android.app.NotificationManager
 import android.service.quicksettings.Tile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -18,6 +19,18 @@ import uniffi.mobile_core.Routes
 /** What the alerts, the running notification and the tile say with several hubs. */
 class HubAlertsTest {
     private val through = Routes(RouteState.THROUGH, RouteState.THROUGH, null, null)
+
+    @Test
+    fun theAlertsAreSilentAndStayOffWhereTheUserHadThemOff() {
+        val silent = NotificationManager.IMPORTANCE_LOW
+
+        listOf(null, silent, NotificationManager.IMPORTANCE_DEFAULT, NotificationManager.IMPORTANCE_HIGH).forEach { before ->
+            assertEquals("$before", silent, Notifications.alertsImportance(before))
+        }
+        listOf(NotificationManager.IMPORTANCE_NONE, NotificationManager.IMPORTANCE_MIN).forEach { before ->
+            assertEquals("$before", before, Notifications.alertsImportance(before))
+        }
+    }
 
     @Test
     fun anOutageIsToldOnceAndEndedOnce() {
