@@ -494,7 +494,7 @@ Which adapter GrouPN uses, and which ones an app prefers. The first part was bui
 - **Hubs page:** the same rows as on desktop, with an extended FAB "Add hub". On a tablet it stays one column beside the navigation rail and shows this device's address on each hub.
 - **Rules:** Always rules for domains, addresses and ports get the Through field, as a menu in the rule sheet. The app list has no hub field: on Android it decides only which apps use the VPN.
 - **Quick Settings tile:** a tap connects or disconnects the selected hub; a long press opens Hubs. Labels: "home · Full", "home off · office on".
-- **Notification:** the title names the selected hub ("Connected to home · Full"), and other hubs follow in the text.
+- **Notification:** the title names the selected hub ("Connected to home · Full"), and other hubs follow in the text. The alerts for down and back make no sound and don't vibrate (Mehran, 2026-12-27).
 - **Targets:** 48 dp at least. The radio and the button in a hub row are separate targets.
 - **Updates (M2.7):** one group in Settings. The middle row says how things stand, and the last row holds the one action for it. The Google Play build has no switch and no check. The Updates notification channel is silent, and each of its two notifications shows once per release.
 

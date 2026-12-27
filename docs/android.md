@@ -32,8 +32,9 @@ On the phone, GrouPN opens the camera at first start: point it at the code. With
 choose **Open a bundle file**, and delete the file once it is imported.
 
 GrouPN shows what the bundle holds: the device, its address and profiles. **Import and connect**
-asks for the VPN permission. Android asks for the local network before the first connection and
-for notifications after it; both can be declined.
+asks for the VPN permission. Android 17 asks for the local network before the first connection, and
+from Android 13 on Android asks for notifications after it. Both can be declined, but without the
+local network the phone gets no peers, services or names ([Local network](#local-network)).
 
 ## Connecting
 
@@ -44,6 +45,10 @@ from the shade (add it from the quick-settings editor), and a long press on it o
 
 **Off** keeps a narrow VPN up when always rules or kept services need it, and the notification
 says how many rules are active ("Off · 3 rules active"). With none, Off turns the VPN off entirely.
+
+GrouPN also tells you when the VPN goes down and when it is back, without sound or vibration.
+**Settings > Alert when the VPN goes down** turns these alerts off. For a sound, open Android's
+notification settings for GrouPN and change **Alerts** there.
 
 ### Always-on and lockdown
 
@@ -68,9 +73,13 @@ traffic goes through the hub.
 
 While you use the phone on Wi-Fi, it and your other devices on the same network reach each other
 without the hub, still encrypted ([usage.md](usage.md#local-network)). **Settings > Local network**
-turns that off. From Android 17 on it needs Android's permission for the local network. If you
-declined it, the same place offers **Allow local network access**, or **Open Android settings** once
-Android no longer asks; until then the traffic goes through the hub.
+turns that off.
+
+**Android's permission.** From Android 17 on GrouPN needs Android's permission for the local
+network, also with that switch off: to Android a hub's address inside the VPN counts as local too.
+Without it the VPN itself works, but the phone gets no peers, services or names, and traffic between
+your devices goes through the hub. **Peers**, **Services** and **Settings > Local network** then
+offer **Allow local network access**, or **Open Android settings** once Android no longer asks.
 
 ## Several hubs
 
@@ -79,8 +88,9 @@ lists them; [usage.md](usage.md#several-hubs) explains the selected hub and what
 
 - **Add hub** scans or opens another hub's bundle. A review page says whether it adds a hub or
   replaces the keys and address of one you have; nothing changes before you confirm there.
-- The round button, the profile, the quick-settings tile, **Peers** and **Services** act on the
-  selected hub. Each other hub has its own **Connect** and **Disconnect** on the Hubs page.
+- The round button, the profile, the quick-settings tile and **Services** act on the selected hub;
+  **Peers** lists the devices of every connected hub. Each other hub has its own **Connect** and
+  **Disconnect** on the Hubs page.
 - **Use GrouPN on**, always-on and Android's own switch for the VPN cover every hub.
 - GrouPN tells you when a hub you did not select can't be reached and when it is back, under
   **Settings**, with the other alerts.
@@ -95,9 +105,13 @@ hub or only while the selected one is. **My address** on Status copies the phone
 **Change my address** moves it to a free one.
 
 A peer is also reached by its name, such as `nas` in a browser or an SSH app
-([usage.md](usage.md#reaching-a-peer-by-its-name)). Android asks the VPN for names only while **Private
-DNS**, in Android's network settings, is **Off** or **Automatic**. With one provider set there, use
-addresses. While names work, all of the phone's lookups pass through GrouPN, in the LAN profile too;
+([usage.md](usage.md#reaching-a-peer-by-its-name)). Its page lists its names, each with **Copy**, and
+search finds it by any of them. A row in the list adds the names an admin set by hand, such as "Also
+bank, files"; they are set on a computer ([admin.md](admin.md#what-an-admin-can-do)).
+
+Android asks the VPN for names only while **Private DNS**, in Android's network settings, is **Off**
+or **Automatic**. With one provider set there no name works: a peer's page says so and opens those
+settings, and addresses go on working. While names work, all of the phone's lookups pass through GrouPN, in the LAN profile too;
 there it sends the others to the network's own DNS servers.
 
 ## Routing rules
